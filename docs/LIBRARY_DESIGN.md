@@ -531,7 +531,7 @@ logs or diagnostics. The frontend never records optimistic success, retries an
 unknown commit as a new operation or replaces an active modal/draft from a late
 response. Preserve HA debug/browser-frame privacy caveats from ARCHITECTURE.md.
 
-The parent spec remains authoritative. contracts.lock.json admits the Library
+The parent spec remains authoritative. contracts/locks/contracts.lock.json admits the Library
 naming/Unicode recovery cases and protected Saved identity alongside the existing
 message/composition/animation contracts, not a complete Library/sync schema.
 Before portable Library adapters/catalogs are implemented, review and freeze the

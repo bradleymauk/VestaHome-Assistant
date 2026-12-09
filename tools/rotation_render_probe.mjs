@@ -3,7 +3,7 @@
 import {performance} from 'node:perf_hooks';
 import {readFileSync} from 'node:fs';
 import {RotationCarousel} from '../custom_components/vestahome/frontend/rotation-components.js';
-import {recordNode} from '../tests_frontend/record-test-dom.mjs';
+import {recordNode} from '../tests/frontend/record-test-dom.mjs';
 import {renderBoard} from '../custom_components/vestahome/frontend/board-renderer.js';
 
 if(process.version!=='v'+readFileSync(new URL('../.node-version',import.meta.url),'utf8').trim())throw Error('Use the pinned Node runtime.');

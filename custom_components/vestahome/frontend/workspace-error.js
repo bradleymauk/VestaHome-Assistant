@@ -1,7 +1,30 @@
 // The existing load owner performs read-only recovery; this surface never sends.
 export class WorkspaceErrorOverlay {
   constructor(host,retry){this.host=host;this.retry=retry;}
-  sync(reason,checking=false){
+  syncWorkspace(changed){
+    const {capabilities,loading,notePlayground,session,workspaceFailure}=this.host;
+    const offline=this.observe(this.host._hass?.connection,changed);
+    const noteAvailable=notePlayground?.active||capabilities?.note_boards?.length;
+    const reconnecting=offline||workspaceFailure==='reconnecting'||(!notePlayground?.active&&session.reconnecting);
+    this.sync(reconnecting?'reconnecting':noteAvailable?null:workspaceFailure,loading,offline);
+  }
+  observe(connection,changed){
+    if(this.connection!==connection){
+      this.stopObserving?.();
+      this.connection=connection;
+      this.offline=connection?.connected===false;
+      const lost=()=>{this.offline=true;changed();};
+      const ready=()=>{this.offline=false;changed();};
+      connection?.addEventListener?.('disconnected',lost);
+      connection?.addEventListener?.('ready',ready);
+      this.stopObserving=()=>{
+        connection?.removeEventListener?.('disconnected',lost);
+        connection?.removeEventListener?.('ready',ready);
+      };
+    }
+    return this.offline||connection?.connected===false;
+  }
+  sync(reason,checking=false,offline=false){
     if(!reason){this.close();return;}
     if(!this.dialog?.isConnected){
       const dialog=this.host.ownerDocument.createElement('dialog');
@@ -17,10 +40,22 @@ export class WorkspaceErrorOverlay {
     this.dialog.querySelector('h2').textContent=reconnecting?'Reconnecting to VestaHome':empty?'No boards are configured':setup?'VestaHome Assistant is waiting to start':'VestaHome Assistant could not start';
     this.dialog.querySelector('#workspace-error-help').textContent=reconnecting?'Waiting for Home Assistant. Your draft is retained.':empty?'Add a Vestaboard or Playground in Integration settings, then check again.':setup?'Home Assistant is retrying setup. Your draft is retained.':'The workspace is unavailable. Your draft is retained.';
     this.dialog.querySelector('[data-log-help]').hidden=empty||reconnecting;
-    const retry=this.dialog.querySelector('[data-workspace-retry]');retry.disabled=checking;retry.textContent=checking?'Checking…':reconnecting?'Reconnect':'Check again';
+    this.dialog.querySelector('[data-open-logs]').hidden=reconnecting;
+    this.dialog.querySelector('[data-open-integration]').hidden=reconnecting;
+    const retry=this.dialog.querySelector('[data-workspace-retry]');
+    retry.hidden=offline;retry.disabled=offline||checking;
+    retry.textContent=checking?'Checking…':reconnecting?'Reconnect':'Check again';
+    this.host.toggleAttribute('workspace-reconnecting',reconnecting);
     this.host.toggleAttribute('workspace-error',true);
     if(!this.dialog.open&&this.host.isConnected){this.dialog.showModal();this.dialog.querySelector('h2').focus();}
   }
-  close(){if(this.dialog?.open)this.dialog.close();this.host.removeAttribute('workspace-error');}
-  dispose(){this.close();this.dialog?.remove();this.dialog=null;}
+  close(){
+    this.host.removeAttribute('workspace-reconnecting');
+    this.host.removeAttribute('workspace-error');
+    if(this.dialog?.open)this.dialog.close();
+  }
+  dispose(){
+    this.stopObserving?.();this.stopObserving=null;this.connection=null;
+    this.close();this.dialog?.remove();this.dialog=null;
+  }
 }

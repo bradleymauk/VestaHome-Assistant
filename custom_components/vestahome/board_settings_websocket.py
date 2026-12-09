@@ -157,7 +157,12 @@ async def websocket_board_settings(hass, connection, msg):
                 NATIVE_ACTOR.reset(token)
         admission()
         if lease.active:
-            connection.send_result(msg["id"], settings_snapshot(state, configured_boards(hass)))
+            connection.send_result(
+                msg["id"],
+                settings_snapshot(
+                    state, configured_boards(hass), note_revision=owner.note_startup_revision()
+                ),
+            )
     except asyncio.CancelledError:
         raise
     except Exception as error:

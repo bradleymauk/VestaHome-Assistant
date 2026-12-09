@@ -548,6 +548,10 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
         shown = await reopened.set_preferences(hidden["revision"], visible=True)
         self.assertTrue(shown["visible"])
         self.assertFalse(shown["favorite"])
+        self.assertEqual(reopened.startup_visibility_revision, hidden["revision"])
+        restarted = NotePlayground(storage)
+        await restarted.snapshot()
+        self.assertEqual(restarted.startup_visibility_revision, hidden["revision"])
 
     async def test_paired_favorite_is_typed_exact_and_never_captures_history(self):
         collection, operation = str(uuid4()), str(uuid4())

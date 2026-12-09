@@ -195,14 +195,18 @@ name, native Area and appearance draft inline, plus physical automatic reads;
 cancelling it restores that board's admitted values.
 Physical and Virtual tabs filter this list for both products. Switching tabs
 preserves pending Settings edits.
-Visible physical Notes and Flagships can be the startup default. The Settings
-star changes only the draft. Explicit Save still commits
-the complete generation through the combined journal. Removed default references
-stay explicit. The decorative blank thumbnail is not an observed board read.
-When no configured, linked, active or explicitly preferred board takes
-precedence, a fresh workspace opens Playground Assistant Note if its verified
-preference marks it as a visible favorite. Authorization loss or an unavailable
-Note read falls back to normal board discovery.
+Any visible, available Board can be the startup default, including Playground
+Assistant Note. The Settings star changes the draft. Explicit Save commits
+the complete generation through the combined journal. Hiding the virtual Note
+retires that startup selection together with the visibility change. Showing it
+again or restarting HA leaves the default cleared until an administrator
+chooses it again. Existing installations can still open a legacy visible Note
+favorite until the shared startup setting is changed.
+
+A confirmed Settings read or Save updates both products in the same picker.
+If the active Board is retired, selection considers the available Note and
+Flagship targets. Choosing the virtual Note requires a fresh visible read.
+The decorative blank thumbnail does not represent an observed board read.
 
 The owner selected **native Home Assistant Areas** for Location on 2026-10-22,
 not a VestaHome-only room-label store. Playground registers a native virtual

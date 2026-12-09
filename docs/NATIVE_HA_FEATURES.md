@@ -181,7 +181,7 @@ and 40,000 occurrences and fail explicitly instead of truncating.
 
 `tests/test_native_ha_features.py` uses fake HA boundaries and disposable stores,
 including real publication permits, virtual commit, rotation originals and stop
-precommit rollback. `tests_ha/test_native_features.py` additionally exercises actual
+precommit rollback. `tests/ha/test_native_features.py` additionally exercises actual
 HA registration and device-trigger attachment in the isolated Linux lane. Those
 native tests cannot run in the Windows foundation environment. Neither lane
 claims installed deployment, browser acceptance or physical hardware testing.

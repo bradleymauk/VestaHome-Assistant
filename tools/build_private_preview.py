@@ -195,7 +195,7 @@ MODULES = (
 def review_module_path(name):
     """Resolve a review module to its source checkout path."""
     if name == "library-review.js":
-        return "tests_frontend/library-review.js"
+        return "tests/frontend/library-review.js"
     return "custom_components/vestahome/frontend/" + name
 
 
@@ -216,8 +216,8 @@ def snapshot_identity(sources):
     digest = hashlib.sha256()
     for name, data in sorted(sources.items()):
         if not name.startswith("custom_components/vestahome/") and name not in (
-            "tests_frontend/workspace-review.html",
-            "tests_frontend/library-review.js",
+            "tests/frontend/workspace-review.html",
+            "tests/frontend/library-review.js",
             "docs/PRIVATE_PREVIEW.md",
         ):
             continue
@@ -236,8 +236,8 @@ def working_tree_sources(root):
         path for path in directory.rglob("*") if "__pycache__" not in path.parts and path.is_file()
     ]
     paths += [
-        root / "tests_frontend/workspace-review.html",
-        root / "tests_frontend/library-review.js",
+        root / "tests/frontend/workspace-review.html",
+        root / "tests/frontend/library-review.js",
         root / "docs/PRIVATE_PREVIEW.md",
     ]
     sources = {}
@@ -289,7 +289,7 @@ def package_bytes(
     icon = "custom_components/vestahome/frontend/icon.png"
     if icon in files:
         files["www/vestahome-preview/icon.png"] = files[icon]
-    review = sources["tests_frontend/workspace-review.html"].decode("utf-8")
+    review = sources["tests/frontend/workspace-review.html"].decode("utf-8")
     if review.count("__TYPING_METADATA__") != 1 or review.count("__PREVIEW_VERSION__") != 1:
         raise ValueError("Review template must declare metadata and version placeholders once.")
     review = version_review_imports(review, revision)
@@ -392,8 +392,8 @@ def main(argv=None):
         "--format=zip",
         revision,
         "custom_components/vestahome",
-        "tests_frontend/workspace-review.html",
-        "tests_frontend/library-review.js",
+        "tests/frontend/workspace-review.html",
+        "tests/frontend/library-review.js",
         "docs/PRIVATE_PREVIEW.md",
     )
     with zipfile.ZipFile(io.BytesIO(source_archive)) as archive:

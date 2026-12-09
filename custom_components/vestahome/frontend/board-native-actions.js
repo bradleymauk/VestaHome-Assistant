@@ -58,15 +58,7 @@ export class BoardNativeActions {
     this.busy=true;this.panel.lock();
     try{
       await hass.callApi('DELETE',`config/config_entries/entry/${entry.entry_id}`);
-      if(this.panel.active(generation,connection)){
-        await this.panel.open();
-        const workspace=this.panel.workspace,current=this.panel.snapshot;
-        if(current&&!current.recovery&&workspace.hass?.connection===connection&&workspace.entryId===entry.entry_id){
-          const remaining=current.boards.filter(board=>board.available&&board.product!=='Note'),index=snapshot.boards.indexOf(entry),order=[...snapshot.boards.slice(index+1),...snapshot.boards.slice(0,index)];
-          const next=order.find(board=>!board.virtual&&remaining.some(row=>row.entry_id===board.entry_id))||remaining.find(board=>!board.virtual)||remaining.find(board=>board.virtual);
-          if(next)await workspace.selectFlagshipTarget(next.entry_id);
-        }
-      }
+      if(this.panel.active(generation,connection))await this.panel.open();
     }
     catch{if(this.panel.active(generation,connection)){this.panel.client.uncertain=true;this.panel.report(T.unknown);}}
     finally{this.busy=false;this.panel.lock();}

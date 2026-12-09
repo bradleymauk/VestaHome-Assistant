@@ -59,6 +59,8 @@ export class LibraryCategoryRail {
   setPendingView(view) {
     this.pendingView=view;
     this.host.inert=Boolean(view);
+    // Keep the verified labels in place while destination counts are read.
+    // The outgoing rows are inert until the destination projection commits.
     if(view)this.host.dataset.categoryPending='';
     else delete this.host.dataset.categoryPending;
   }
@@ -116,7 +118,7 @@ export class LibraryCategoryRail {
       if(name.textContent!==row.name)name.textContent=row.name;
       paintProjectionCount(button,count,row.name,total);
       count.className='category-count';if(!retained.has(row.id))button.append(name,count);button.disabled=(api.working||!ready)&&api.selectingRow!==button;
-      const current=()=>this.api===api&&(projection?this.projection===projection:api.page===page&&api.view===view)
+      const current=()=>!this.pendingView&&this.api===api&&(projection?this.projection===projection:api.page===page&&api.view===view)
         &&button.isConnected!==false&&!button.disabled&&host.contains(button);
       button.onclick=event=>{if(current())return api.select(row,button,event);};button.ondblclick=()=>{if(current())return api.doubleClick(button);};const container=retained.has(row.id)?button.parentElement:document.createElement('div');container.className='category-row';if(!retained.has(row.id))container.append(button);containers.push(container);
     }

@@ -13,6 +13,7 @@ from custom_components.vestahome.board_settings_host import BoardSettingsHost, s
 from custom_components.vestahome.board_settings_store import BoardSettingsStore, _plain
 from custom_components.vestahome.domain.board_settings import (
     MAX_REVISION,
+    VIRTUAL_NOTE_STARTUP_ENTRY_ID,
     BoardSettings,
     BoardSettingsError,
     parse_request,
@@ -43,6 +44,19 @@ class DomainTests(unittest.TestCase):
         self.assertIs(
             result.edit(draft(result, keys=("board-a", "board-b")), {"board-a", "board-b"}), result
         )
+
+    def test_virtual_note_uses_one_preference_and_disables_legacy_fallback_after_clear(self):
+        initial = BoardSettings()
+        selection = draft(preferred=VIRTUAL_NOTE_STARTUP_ENTRY_ID)
+        with self.assertRaises(BoardSettingsError):
+            initial.edit(selection, {"board-a"})
+        note = initial.edit(selection, {"board-a"}, virtual_note_admitted=True)
+        self.assertEqual(BoardSettings.from_document(note.document()), note)
+        self.assertNotIn(VIRTUAL_NOTE_STARTUP_ENTRY_ID, dict(note.profiles))
+        cleared = note.edit(draft(note, preferred=None), {"board-a"})
+        self.assertTrue(cleared.note_startup_migrated)
+        self.assertIsNone(cleared.preferred)
+        self.assertEqual(BoardSettings.from_document(cleared.document()), cleared)
 
     def test_bad_values_and_partial_or_changed_membership_never_change_state(self):
         initial = BoardSettings()

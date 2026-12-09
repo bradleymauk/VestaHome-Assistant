@@ -127,4 +127,5 @@ See [third-party acknowledgements and notice status](docs/LICENSE_AND_NOTICES.md
 
 ## ![For developers](docs/assets/headings/for-developers.svg)
 
-The existing engineering instructions are preserved in [the developer guide](DEVELOPMENT.md).
+The existing engineering instructions are preserved in [the developer guide](docs/DEVELOPMENT.md).
+See [repository layout](docs/REPOSITORY_LAYOUT.md) for development folders and separate validation lanes.

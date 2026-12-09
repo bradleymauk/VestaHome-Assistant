@@ -1,5 +1,5 @@
 // Read-only native startup discovery. No command, original or publication is retried.
-import {VIRTUAL_NOTE_WORKSPACE_TARGET_ID,readCurrentNote,readNoteSnapshot} from './note-board-settings.js';
+import {VIRTUAL_NOTE_STARTUP_ENTRY_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,readCurrentNote,readNoteSnapshot} from './note-board-settings.js';
 
 // Keep a startup check close to readiness, even on slower Core boots.
 const DELAYS=[1000,2000,4000,8000,...Array(8).fill(10000)];
@@ -15,11 +15,11 @@ export class WorkspaceStartupRecovery{
     try{return await this.read(owner,hass);}
     finally{if(this.initialRead===owner)this.initialRead=null;}
   }
-  async preferredVirtualNote(hass, values){
+  async preferredVirtualNote(hass, values, requireLegacyFavorite=true){
     const owner={};this.initialRead=owner;
     try{
       const note=readNoteSnapshot(await this.read(owner,hass,readCurrentNote),values);
-      return note?.visible===true&&note.favorite===true;
+      return note?.visible===true&&(!requireLegacyFavorite||note.favorite===true);
     }catch{return false;}
     finally{if(this.initialRead===owner)this.initialRead=null;}
   }
@@ -75,7 +75,11 @@ export class WorkspaceStartupRecovery{
         return;
       }
       const requested=requestedStartupBoard(scope.config,query,scope.entry,fresh.preferred_entry_id);
-      const target=this.workspace.resolveStartupTarget(fresh,requested);
+      if(requested===VIRTUAL_NOTE_STARTUP_ENTRY_ID&&this.workspace.hasAttribute?.('workspace')){
+        await this.workspace.load(fresh);
+        return;
+      }
+      const target=this.workspace.resolveStartupTarget(fresh,requested===VIRTUAL_NOTE_STARTUP_ENTRY_ID?null:requested);
       if(target){
         scope.adopted=target.entry_id;
         await this.workspace.adoptStartupBoard(fresh,target,()=>this.valid(scope)&&scope.connection?.connected!==false);

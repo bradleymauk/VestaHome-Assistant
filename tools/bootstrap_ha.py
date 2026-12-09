@@ -15,7 +15,7 @@ from tools.review_ha_lock import SOURCE_EXCEPTIONS, read_pins  # noqa: E402 - Sc
 
 
 def check_review():
-    lock = (ROOT / "requirements-ha-linux.lock").read_bytes()
+    lock = (ROOT / "requirements/requirements-ha-linux.lock").read_bytes()
     report = json.loads((ROOT / "docs/ha-dependencies.json").read_text(encoding="utf-8"))
     if hashlib.sha256(lock).hexdigest() != report["lockSha256"]:
         raise ValueError("The reviewed HA lock changed.")
@@ -74,7 +74,7 @@ def main():
         "--no-config",
         "pip",
         "sync",
-        "requirements-ha-linux.lock",
+        "requirements/requirements-ha-linux.lock",
         "--python",
         str(destination / "bin/python"),
         "--require-hashes",
@@ -83,7 +83,7 @@ def main():
         "--no-binary",
         "mock-open,pyric",
         "--build-constraints",
-        "requirements-build.lock",
+        "requirements/requirements-build.lock",
         "--require-build-hashes",
         "--no-python-downloads",
         "--default-index",

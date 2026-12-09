@@ -1,8 +1,10 @@
 # Validation and development code artifacts
 
-ENG-009 / BACK-040 owns this delivery process. VestaHome's current backlog is the
-cross-repository status owner; README/architecture describe behavior, not pending
-acceptance snapshots. Shared NuGets are unrelated to this Python implementation.
+ENG-009 / BACK-040 owns this delivery process. Repository GitHub Issues own
+live task and acceptance status; TODO is an index and historical archive.
+[The developer guide](DEVELOPMENT.md) owns pinned local commands, and
+[repository layout](REPOSITORY_LAYOUT.md) describes isolated test lanes.
+Shared NuGets are unrelated to this Python implementation.
 
 Validation runs frontend and complete foundation checks on Linux and Windows,
 installed-HA integration and all seven browser suites on Chromium and Firefox.
@@ -35,3 +37,43 @@ releases, access live HA data, connect to Samba or restart HA. Deployment remain
 an authorized local operation with backup/hash verification and
 [installed checks](HA_TEST_ENVIRONMENT.md#installed-owner-ha-access).
 No integration runtime changed in this delivery-automation pass.
+
+## Updating an owner installation over Samba
+
+Use the ZIP and matching manifest from the verified development bundle. Keep the
+bundle and the rollback directory on the deployment workstation. Keep the
+separate coherent HA/content backup required by [Backup and recovery](BACKUP_RECOVERY.md).
+The deployment workstation must have enough room for the bundle and previous
+versions of changed files.
+
+From the repository root, use the pinned Python to plan the update. Substitute
+the authorized configuration share and a fresh directory on a local disk.
+
+```powershell
+python -m tools.install_release_bundle C:/HA-deploy/bundle/manifest.json '//ha/config/custom_components/vestahome' C:/HA-deploy/run-01
+```
+
+The plan verifies the archive and every candidate file, compares installed
+hashes, and reports bytes to transfer, the largest temporary file, and available
+space reported for the share. A full staging copy and backup on Samba can fail
+even when HA reports ample total storage. The share's available space, user quota,
+and storage backing are distinct from the server's volume-wide reading. Retain
+the exact operation error if a write still fails. The server's capacity report
+alone cannot diagnose that failure.
+
+Review the plan and pause clients and automations that might use the integration
+during the update. Repeat the command with `--apply` in the approved deployment
+window. The installer verifies the old bytes into a local backup before any
+replacement. It uploads one changed file at a time, verifies it, and replaces
+the installed file by rename. Total space needed on the share includes final
+file growth and filesystem allocation overhead. A handled copy failure attempts
+to restore earlier replacements and reports any recovery failures. After an
+interruption or failed rollback, keep the evidence and reconcile against
+`plan.json` and the local backup before restarting HA.
+
+The installer leaves files outside the bundle alone. Review known obsolete
+tracked source files separately when the candidate removes or renames a file.
+The installer verifies the full bundle inventory at the destination. After
+successful verification, restart HA and perform the [installed readiness and
+debug logging checks](HA_TEST_ENVIRONMENT.md#installed-owner-ha-access).
+A physical board publication is unnecessary for this check.

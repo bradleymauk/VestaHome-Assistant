@@ -118,6 +118,7 @@ class NotePlayground:
         self._dispatch_allowed = dispatch_allowed
         self._lock = asyncio.Lock()
         self.visibility_epoch = 0
+        self.startup_visibility_revision = None
         self._rotation_presentation = None
 
     def activity(self, kind, **details):
@@ -141,6 +142,7 @@ class NotePlayground:
         """Return one consistent frame and its owner-controlled presentation."""
         async with self._lock:
             frame, revision, preferences = await self._load_current()
+            self._adopt_startup_visibility(preferences)
             return self._current_snapshot(frame, revision, preferences)
 
     async def schedules(self, access=None, quiet=None):
@@ -485,6 +487,8 @@ class NotePlayground:
                 else self._preferences(previous, visible, favorite)
             )
             if visible is False:
+                if previous["visible"]:
+                    updated["startup_hidden_revision"] = current + 1
                 rows = pause_active(rows, lambda _row: True)
             if updated != previous:
                 area = profile["area_id"] if profile is not None else None
@@ -514,6 +518,11 @@ class NotePlayground:
                 if updated["visible"] != previous["visible"]:
                     self.visibility_epoch += 1
             return self._snapshot(frame, current, updated) | {"committed": True}
+
+    def _adopt_startup_visibility(self, preferences):
+        self.startup_visibility_revision = (
+            preferences.get("startup_hidden_revision", 0) if preferences["visible"] else None
+        )
 
     @staticmethod
     def _preferences(previous, visible, favorite):
@@ -742,13 +751,10 @@ class NotePlayground:
         finally:
             if fence is not None:
                 fence.retire()
-            if (
-                rotation_options is not None
-                and save.done()
-                and not save.cancelled()
-                and save.exception() is None
-            ):
-                self._rotation_presentation = (revision, dict(rotation_options))
+            if save.done() and not save.cancelled() and save.exception() is None:
+                self._adopt_startup_visibility(preferences)
+                if rotation_options is not None:
+                    self._rotation_presentation = (revision, dict(rotation_options))
 
     async def _load_current(self):
         load = getattr(self._store, "async_load_current", self._store.async_load)
@@ -798,6 +804,11 @@ class NotePlayground:
         if type(visible) is not bool or type(favorite) is not bool or (favorite and not visible):
             raise ValueError("Invalid Note preferences.")
         preferences = {"visible": visible, "favorite": favorite}
+        hidden_revision = data.get("startup_hidden_revision", 0 if visible else revision)
+        if type(hidden_revision) is not int or not 0 <= hidden_revision <= revision:
+            raise ValueError("Invalid Note startup visibility revision.")
+        if hidden_revision:
+            preferences["startup_hidden_revision"] = hidden_revision
         if "profile" in data:
             preferences["profile"] = note_profile(data["profile"])
         _validate_receipts(receipts, revision, frame, preferences)

@@ -15,11 +15,13 @@ you want to do.
 | Fix a connection, startup, or content problem | [Troubleshooting](TROUBLESHOOTING.md) |
 | Prepare for an update or recover safely | [Backup and recovery](BACKUP_RECOVERY.md) |
 | Understand stored data and sharing | [Privacy](PRIVACY.md) |
-| Understand permitted use | [License and notice status](LICENSE_AND_NOTICES.md), [notice status](LICENSE_AND_NOTICES.md) |
+| Understand permitted use | [Third-party acknowledgements and license status](LICENSE_AND_NOTICES.md) |
 | Report a bug or ask for help | [Support](../SUPPORT.md) |
 | Report a security problem privately | [Security policy](../SECURITY.md) |
 | Suggest an improvement or contribution | [Contribution guide](../CONTRIBUTING.md) |
 | Choose the right community channel | [Discussion guidance](COMMUNITY.md) |
+| Develop or validate the integration | [Developer guide](DEVELOPMENT.md) |
+| Find development folders and isolated test lanes | [Repository layout](REPOSITORY_LAYOUT.md) |
 
 You can use VestaHome Assistant directly in Home Assistant. The Windows client
 is optional. Start with a virtual Playground to learn the workflow before

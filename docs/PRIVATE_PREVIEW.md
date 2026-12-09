@@ -43,7 +43,7 @@ checkout and the full approved commit SHA to the same command.
 ```
 
 Candidate preparation refreshes the AppText snapshots, prints the wording
-diff and records the commit in `contracts.lock.json` before validation.
+diff and records the commit in `contracts/locks/contracts.lock.json` before validation.
 The importer checks each `Pinned to HA` region against its allowlist. Commit
 the updated pin, snapshots and generated labels together. Regular builds use
 the recorded pin.
@@ -135,7 +135,7 @@ Their behavior belongs to their recorded source identity, not this implementatio
 Their original package instructions remain inside the unchanged artifact.
 
 The current static graph is fifteen files: index.html plus the fourteen modules
-declared by tools/build_private_preview.py. tests_frontend/library-review.js is
+declared by tools/build_private_preview.py. tests/frontend/library-review.js is
 the loopback transport and is packaged only for the private preview. Static hosting
 on HA cannot provide the local synthetic storage endpoint or page capability.
 The page warns about that limitation and refuses HA/remote-origin storage calls;

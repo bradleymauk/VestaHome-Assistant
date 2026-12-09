@@ -2,6 +2,7 @@ import {BoardSettingsClient} from './board-settings-client.js';
 import {UI_LABELS} from './board-labels.js';
 import {dialogChrome} from './dialog-chrome.js';
 import {visibleConfiguredTargets} from './board-identity.js';
+import {VIRTUAL_NOTE_STARTUP_ENTRY_ID} from './note-board-settings.js';
 
 // Startup preference only: no board selection, draft, native edit or publication.
 export class LiveBoardFavorite {
@@ -10,25 +11,22 @@ export class LiveBoardFavorite {
     this.targetRevision=0;
     this.reviewActors=new Set();
     this.button=workspace.shadowRoot.querySelector('[data-favorite-board]');
-    this.button.onclick=()=>{
-      const note=this.workspace.notePlayground;
-      if(note?.active&&!note.physicalTarget)return note.toggleFavorite();
-      return this.needsReview?this.showFailure():this.save();
-    };
+    this.button.onclick=()=>this.needsReview?this.showFailure():this.save();
     this.sync();
   }
   get targetId(){
     const note=this.workspace.notePlayground;
-    return note?.active?(note.physicalTarget?.entry_id??null):this.workspace.entryId;
+    return note?.active?(note.physicalTarget?.entry_id??VIRTUAL_NOTE_STARTUP_ENTRY_ID):this.workspace.entryId;
   }
   sync(){
     const workspace=this.workspace,editor=workspace.notePlayground,note=editor?.active&&!editor.physicalTarget?editor:null;
-    const target=this.targetId,favorite=note?note.canBrowse&&note.snapshot?.favorite===true:Boolean(target)&&workspace.capabilities?.preferred_entry_id===target;
+    const target=this.targetId,favorite=Boolean(target)&&workspace.capabilities?.preferred_entry_id===target;
     if(this.observedTarget!==target){this.observedTarget=target;this.targetRevision++;}
-    this.button.title=note?(favorite?UI_LABELS.NoteRemoveFavorite:UI_LABELS.NoteFavorite):UI_LABELS.StartupBoard;
+    this.button.title=UI_LABELS.StartupBoard;
     this.button.setAttribute('aria-label',this.button.title);
     this.button.setAttribute('aria-pressed',String(favorite));
-    this.button.disabled=note?!note.canChangeFavorite:this.busy||workspace.isConnected===false||workspace.hass?.connection?.connected===false||workspace.hass?.user?.is_admin!==true||!visibleConfiguredTargets(workspace.capabilities).some(board=>board.entry_id===target);
+    const available=note?note.canBrowse&&note.snapshot?.visible===true:visibleConfiguredTargets(workspace.capabilities).some(board=>board.entry_id===target);
+    this.button.disabled=this.busy||workspace.isConnected===false||workspace.hass?.connection?.connected===false||workspace.hass?.user?.is_admin!==true||!available;
     if(this.dialog?.open&&!this.needsReview)this.dialog.close();
   }
   get needsReview(){
@@ -52,7 +50,7 @@ export class LiveBoardFavorite {
     try{
       const before=await this.client.read();
       if(!current())return;
-      if(!before.boards.some(board=>board.entry_id===target&&board.available))throw new Error('board_settings_changed');
+      if(target!==VIRTUAL_NOTE_STARTUP_ENTRY_ID&&!before.boards.some(board=>board.entry_id===target&&board.available))throw new Error('board_settings_changed');
       if(before.preferred_entry_id===target){this.adopt(before);return;}
       const appearances=before.boards.map(board=>({entry_id:board.entry_id,appearance:board.appearance}));
       this.reviewActors.add(actor);dispatched=true;

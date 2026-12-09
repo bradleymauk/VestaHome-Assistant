@@ -49,7 +49,7 @@ def main():
     root.mkdir(parents=True, exist_ok=True)
     temporary = Path(tempfile.mkdtemp(prefix="run-", dir=root))
     sys.addaudithook(LoopbackPolicy())
-    return run_required_tests("pytest-ha-frontend.ini", "tests_ha_frontend", temporary)
+    return run_required_tests("tests/pytest-ha-frontend.ini", "tests/ha_frontend", temporary)
 
 
 if __name__ == "__main__":

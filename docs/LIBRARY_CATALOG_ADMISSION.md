@@ -77,7 +77,7 @@ observable ordering/keep/delete cases. Python independently checks all four,
 including identity-safe recreation after name reuse; that extra recovery behavior
 is not claimed as complete Windows parity. The normal offline gate consumes
 authenticated checked-in snapshots, not a patched candidate input. The current
-full revision and per-file hashes live in contracts.lock.json. All prior contract
+full revision and per-file hashes live in contracts/locks/contracts.lock.json. All prior contract
 bytes remain unchanged. Source/import commits remain local only. No schema/runtime
 activation may bypass its separate persistence and deployment gates.
 

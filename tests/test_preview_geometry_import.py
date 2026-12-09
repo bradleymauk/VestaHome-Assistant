@@ -31,12 +31,13 @@ class PreviewGeometryImportTests(unittest.TestCase):
                     geometry.generated(json.dumps(invalid))
 
     def test_changed_source_hash_is_rejected_before_any_output_write(self):
-        lock = (geometry.ROOT / "preview-geometry-contracts.lock.json").read_bytes()
+        lock = (geometry.ROOT / "contracts/locks/preview-geometry-contracts.lock.json").read_bytes()
         with tempfile.TemporaryDirectory(prefix="vh-preview-geometry-") as temporary:
             root = Path(temporary) / "destination"
             source = Path(temporary) / "source"
             root.mkdir()
-            (root / "preview-geometry-contracts.lock.json").write_bytes(lock)
+            (root / "contracts/locks").mkdir(parents=True)
+            (root / "contracts/locks/preview-geometry-contracts.lock.json").write_bytes(lock)
             candidate = source / geometry.SOURCE
             candidate.parent.mkdir(parents=True)
             candidate.write_bytes(b'{"version":1}')
@@ -44,4 +45,4 @@ class PreviewGeometryImportTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "hash mismatch"):
                     geometry.import_or_check(source)
             self.assertFalse((root / geometry.JAVASCRIPT).exists())
-            self.assertFalse((root / "contracts").exists())
+            self.assertFalse((root / "contracts" / geometry.SOURCE).exists())

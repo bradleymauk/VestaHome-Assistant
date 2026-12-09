@@ -13,7 +13,7 @@ deferred decisions and acceptance. Archived evidence is not execution permission
   without changing the original checkpoint body; no link-target rebasing inside
   that body was needed because its Markdown links were absolute URLs.
 - The retired scheduling UI prototype is preserved under
-  ../../tests_frontend/archive/schedule-prototype.js for its existing pure
+  ../../tests/frontend/archive/schedule-prototype.js for its existing pure
   design tests. It is not imported by product or preview composition roots and
   is not a feature-availability or implementation claim.
 

@@ -5,7 +5,13 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from ..const import DEFAULT_POLL_INTERVAL_MINUTES, POLL_INTERVAL_OPTION, valid_poll_interval
-from .board_settings import MAX_BOARDS, BoardSettings, BoardSettingsError, identity
+from .board_settings import (
+    MAX_BOARDS,
+    VIRTUAL_NOTE_STARTUP_ENTRY_ID,
+    BoardSettings,
+    BoardSettingsError,
+    identity,
+)
 from .configuration import normalize_setup_origin
 from .hardware_identity import board_identity
 
@@ -218,6 +224,9 @@ class BoardSaveIntent:
             },
             keys,
             hidden_entry_ids=list(after.hidden),
+            virtual_note_admitted=after.preferred == VIRTUAL_NOTE_STARTUP_ENTRY_ID,
+            mark_startup_preference=after.note_startup_migrated,
+            note_startup_revision=after.note_startup_revision,
         )
         if expected != after:
             raise BoardSettingsError("invalid_board_settings")

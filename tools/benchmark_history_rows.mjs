@@ -1,7 +1,7 @@
 // Offline product-UI benchmark; no origin, credentials or production paths.
-import {withRecordDom} from '../tests_frontend/record-test-dom.mjs';
-import {historyRenderFixture} from '../tests_frontend/history-render-fixture.mjs';
-import '../tests_frontend/isolation.mjs';
+import {withRecordDom} from '../tests/frontend/record-test-dom.mjs';
+import {historyRenderFixture} from '../tests/frontend/history-render-fixture.mjs';
+import '../tests/frontend/isolation.mjs';
 const percentile=(values,fraction)=>values.toSorted((a,b)=>a-b)[Math.floor((values.length-1)*fraction)];
 for(const size of [10,30])await withRecordDom(async document=>{
   const start=performance.now(),f=historyRenderFixture(document,size),initialMs=performance.now()-start;

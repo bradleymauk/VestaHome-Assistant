@@ -18,7 +18,9 @@ PATHS = frozenset(
 
 
 def import_or_check(source=None):
-    pin = json.loads((ROOT / "rotation-contracts.lock.json").read_text(encoding="utf-8"))
+    pin = json.loads(
+        (ROOT / "contracts/locks/rotation-contracts.lock.json").read_text(encoding="utf-8")
+    )
     if pin.get("version") != 1 or set(pin.get("files", {})) != PATHS:
         raise ValueError("invalid_rotation_contract_pin")
     checked = []

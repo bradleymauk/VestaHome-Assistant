@@ -16,7 +16,7 @@ def synthetic_sources():
         "custom_components/vestahome/manifest.json": b'{"version":"0.0.1"}',
         "custom_components/vestahome/__init__.py": b"# Synthetic product source.\n",
         "docs/PRIVATE_PREVIEW.md": b"Synthetic private-preview instructions.\n",
-        "tests_frontend/workspace-review.html": b"__PREVIEW_VERSION__ <script>const data=__TYPING_METADATA__;</script>",
+        "tests/frontend/workspace-review.html": b"__PREVIEW_VERSION__ <script>const data=__TYPING_METADATA__;</script>",
         "secrets.yaml": b"must-not-be-packaged",
         "artifacts/private.txt": b"must-not-be-packaged",
     }
@@ -90,7 +90,7 @@ class PrivatePreviewTests(unittest.TestCase):
                 self.assertEqual(evidence["files"][path], hashlib.sha256(sources[path]).hexdigest())
 
     def test_review_uses_product_ui_and_admits_only_a_loopback_synthetic_library(self):
-        template = (builder.ROOT / "tests_frontend/workspace-review.html").read_text(
+        template = (builder.ROOT / "tests/frontend/workspace-review.html").read_text(
             encoding="utf-8"
         )
         for required in (
@@ -143,12 +143,12 @@ class PrivatePreviewTests(unittest.TestCase):
 
     def test_demo_versions_the_entire_module_graph_without_changing_installed_assets(self):
         sources = synthetic_sources()
-        sources["tests_frontend/workspace-review.html"] = (
+        sources["tests/frontend/workspace-review.html"] = (
             b"__PREVIEW_VERSION__ __TYPING_METADATA__ <script type='module'>import './index.js';</script>"
         )
         product = b"import { Draft } from './editor.js';\nimport './styles.js';\nimport './shared-labels.js';\n"
         sources["custom_components/vestahome/frontend/index.js"] = product
-        sources["tests_frontend/library-review.js"] = b'import "./editor.js";\n'
+        sources["tests/frontend/library-review.js"] = b'import "./editor.js";\n'
         revision = "b" * 40
         with zipfile.ZipFile(io.BytesIO(builder.package_bytes(sources, revision, {}))) as archive:
             self.assertEqual(archive.read("custom_components/vestahome/frontend/index.js"), product)
@@ -179,7 +179,7 @@ class PrivatePreviewTests(unittest.TestCase):
         with self.assertRaises(KeyError):
             builder.package_bytes(sources, "a" * 40, {})
         sources = synthetic_sources()
-        sources["tests_frontend/workspace-review.html"] = b"Unversioned review"
+        sources["tests/frontend/workspace-review.html"] = b"Unversioned review"
         with self.assertRaises(ValueError):
             builder.package_bytes(sources, "a" * 40, {})
 

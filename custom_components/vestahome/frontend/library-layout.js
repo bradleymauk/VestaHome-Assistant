@@ -278,7 +278,7 @@ export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=f
     .desktop-library [data-library-sidebar]>details[open]::details-content{display:flex;flex-direction:column;flex:1;min-height:0}
     .desktop-library [data-categories],.desktop-library [data-category-rail]{flex:1;min-height:0;overflow:auto;max-height:none;align-content:start}
     .desktop-library [data-category-rail]{box-sizing:border-box;grid-template-columns:minmax(0,1fr);overflow-x:hidden}
-    .desktop-library [data-category-rail][data-category-pending]{visibility:hidden}
+    .desktop-library [data-category-rail][data-category-pending] .category-count{visibility:hidden}
     .desktop-library [data-library-sidebar] :is([data-category-rail],.rotation-categories){padding-inline-end:8px;scrollbar-gutter:stable}
     .desktop-library .category-row{min-width:0}
     .desktop-library [data-library-sidebar] [data-category-id]{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-width:0;box-sizing:border-box;text-align:left}
@@ -298,8 +298,8 @@ export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=f
     .desktop-library[data-rotation-active="true"] .category-sidebar>details>[data-add-category]{display:none}
     .desktop-library [data-library-content]{position:relative;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:auto;padding-inline-start:var(--library-content-inset,8px)}
     .desktop-library [data-library-layout].flat [data-library-content]{padding-inline-start:0}
-    .desktop-library[data-library-view] button[data-library-busy]:disabled,
-    .desktop-library[data-library-switching] .deleted-section-header:disabled{opacity:1;cursor:progress}
+    .desktop-library[data-library-view] button[data-library-busy]:disabled{opacity:1;cursor:progress}
+    .desktop-library .deleted-section-header:disabled{opacity:1;cursor:default}
     .desktop-library [data-library-splitter]{display:flex;align-items:center;justify-content:center;cursor:col-resize;border-inline:1px solid var(--divider-color);border-radius:4px;touch-action:none;min-height:100%}
     .desktop-library [data-library-splitter]::after{content:"";width:4px;height:40px;border-radius:2px;background:var(--vh-text-secondary)}
     .desktop-library [data-library-splitter]:hover{background:var(--secondary-background-color)}

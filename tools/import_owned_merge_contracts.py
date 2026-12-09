@@ -9,7 +9,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def import_or_check(source=None):
-    pin = json.loads((ROOT / "owned-merge-contracts.lock.json").read_text(encoding="utf-8"))
+    pin = json.loads(
+        (ROOT / "contracts/locks/owned-merge-contracts.lock.json").read_text(encoding="utf-8")
+    )
     checked = []
     for relative, expected in pin["files"].items():
         if relative not in {

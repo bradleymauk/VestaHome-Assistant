@@ -99,7 +99,7 @@ class NegotiationCodecTests(unittest.TestCase):
     def test_additive_pin_rejects_forgery_without_changing_ordinary_pins(self):
         contents = {path: (pins.ROOT / "contracts" / path).read_bytes() for path in pins.PATHS}
         lock = json.loads((pins.ROOT / pins.LOCK).read_bytes())
-        baseline = (pins.ROOT / "contracts.lock.json").read_bytes()
+        baseline = (pins.ROOT / "contracts/locks/contracts.lock.json").read_bytes()
         for field, value in (
             ("revision", "main"),
             ("repository", "https://untrusted.invalid/"),
@@ -118,7 +118,7 @@ class NegotiationCodecTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             pins.descriptor(json.dumps(altered_descriptor).encode())
         pins.import_or_check()
-        self.assertEqual((pins.ROOT / "contracts.lock.json").read_bytes(), baseline)
+        self.assertEqual((pins.ROOT / "contracts/locks/contracts.lock.json").read_bytes(), baseline)
 
 
 class NegotiationHostTests(unittest.IsolatedAsyncioTestCase):

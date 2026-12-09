@@ -55,7 +55,7 @@ def configure_selection(options):
     if options.engine not in (*ENGINES, None) or options.suite not in (*SUITES, None):
         raise ValueError("Unknown browser partition.")
     os.environ[ENGINE_ENV] = options.engine or "all"
-    return f"tests_ha_browser/test_{options.suite}.py" if options.suite else "tests_ha_browser"
+    return f"tests/ha_browser/test_{options.suite}.py" if options.suite else "tests/ha_browser"
 
 
 def check_namespace():
@@ -84,7 +84,7 @@ def main(arguments=None):
     root.mkdir(parents=True, exist_ok=True)
     temporary = Path(tempfile.mkdtemp(prefix="browser-", dir=root))
     sys.addaudithook(LoopbackPolicy())
-    return run_required_tests("pytest-ha-browser.ini", tests, temporary)
+    return run_required_tests("tests/pytest-ha-browser.ini", tests, temporary)
 
 
 if __name__ == "__main__":

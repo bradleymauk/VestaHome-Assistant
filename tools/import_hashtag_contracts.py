@@ -23,7 +23,9 @@ RUNTIME = {
 
 
 def import_or_check(source=None):
-    pin = json.loads((ROOT / "hashtag-contracts.lock.json").read_text(encoding="utf-8"))
+    pin = json.loads(
+        (ROOT / "contracts/locks/hashtag-contracts.lock.json").read_text(encoding="utf-8")
+    )
     if (
         type(pin.get("version")) is not int
         or pin["version"] != 1

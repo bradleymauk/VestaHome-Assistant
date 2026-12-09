@@ -1,6 +1,9 @@
 """Payload-free in-memory operation outcomes, not wire or delivery receipts."""
 
+from __future__ import annotations
+
 from enum import StrEnum
+from typing import cast
 
 
 class PublishStatus(StrEnum):
@@ -22,16 +25,32 @@ class PublicationOutcome(StrEnum):
     FAILED = "failed"
 
     @classmethod
-    def from_receipt(cls, receipt, *, rotation=False, verified=None):
-        state = receipt.get("state") if type(receipt) is dict else None
-        status = {
+    def from_receipt(
+        cls, receipt: object, *, rotation: bool = False, verified: str | None = None
+    ) -> PublicationOutcome:
+        """Interpret an already reviewed result for the caller."""
+        fields = cast(dict[object, object], receipt) if type(receipt) is dict else None
+        state = fields.get("state") if fields is not None else None
+        outcomes: dict[object, PublicationOutcome] = {
             "published": cls.PUBLISHED,
             "running": cls.STARTED,
             "blocked": cls.BLOCKED,
             "expired": cls.BLOCKED,
-        }.get(state, cls.UNCERTAIN)
-        if rotation and state in {"active", "completed", "replaced", "interrupted", "blocked"}:
-            acknowledged = receipt.get("acknowledged_slots")
+        }
+        status = outcomes.get(state, cls.UNCERTAIN)
+        if (
+            fields is not None
+            and rotation
+            and state
+            in {
+                "active",
+                "completed",
+                "replaced",
+                "interrupted",
+                "blocked",
+            }
+        ):
+            acknowledged = fields.get("acknowledged_slots")
             if type(acknowledged) is int and acknowledged > 0:
                 return cls.STARTED
         if status == cls.UNCERTAIN and verified == "publish_failed":

@@ -5,6 +5,7 @@ export const VIRTUAL_NOTE_WORKSPACE_TARGET_ID = 'urn:vestahome:assistant-playgro
 export const VIRTUAL_NOTE_PLAYBACK_TARGET_ID = '871e0d15-b915-56a9-b614-8930634a34d8';
 // The Schedule store and playback target have separate identities that currently share a wire value.
 export const VIRTUAL_NOTE_SCHEDULE_STORE_ID = '871e0d15-b915-56a9-b614-8930634a34d8';
+export const VIRTUAL_NOTE_STARTUP_ENTRY_ID = 'vestahome-virtual-note';
 export const VIRTUAL_NOTE_DISPLAY_NAME = 'Playground Assistant Note';
 
 export function noteBoardIdentity(snapshot){

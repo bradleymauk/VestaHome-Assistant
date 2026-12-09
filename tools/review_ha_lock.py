@@ -137,7 +137,7 @@ def main():
             ]
         )
     lock = ("\n".join(lines) + "\n").encode("utf-8")
-    (ROOT / "requirements-ha-linux.lock").write_bytes(lock)
+    (ROOT / "requirements/requirements-ha-linux.lock").write_bytes(lock)
     report = {
         "schemaVersion": 1,
         "reviewedDate": "2026-10-15",

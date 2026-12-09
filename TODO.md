@@ -8,6 +8,15 @@ See [FRONTEND.md](docs/FRONTEND.md) for implementation ownership.
 
 ## Historical evidence archive — live tracking moved 2026-12-06
 
+December 9 local documentation reconciliation preserves the public reader
+pages and current developer instructions at [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+The documentation home, contributor entry points, guide links, and tracking
+ownership references are reconciled; release qualification remains separate.
+
+December 9 local development-folder cleanup is recorded in
+[repository layout](docs/REPOSITORY_LAYOUT.md). Test lanes and original pins are
+preserved; no product change, Git publication, CI run, or HA deployment is claimed.
+
 All dated work-status and pending/complete statements below are retained evidence
 at their recorded candidate, not a competing live backlog. Later references to
 the parent TODO as canonical are superseded by repository Issues. Installed
@@ -722,7 +731,7 @@ Parent TODO 18/16/62/27 and CALENDAR_SQL_PROVENANCE_STARTUP report own evidence.
 No runtime, Git/remote CI/package or AI changes.
 
 2026-11-26 calendar service qualification: four authored cases in
-tests_ha/test_native_calendar_service.py invoke real registered calendar service,
+tests/ha/test_native_calendar_service.py invoke real registered calendar service,
 entity, authority and retained projection owners with synthetic snapshot/target
 data. Target/privacy/rename/range/DST/read-only assertions are source checked,
 NOT Linux-executed. Twenty-one existing offline calendar/read/SQL tests pass.
@@ -780,7 +789,7 @@ and docs/validation/HA_NATIVE_STOP_2026-11-26.md own qualification and remaining
 postclaim/registry/calendar gates. No restart, deployment or Git publication.
 
 2026-11-26 native lifecycle fixture review (NOT native-executed): eleven additional
-cases in tests_ha/test_native_features.py cover review refusal, same-service-task
+cases in tests/ha/test_native_features.py cover review refusal, same-service-task
 cancellation cleanup, entry unload during source admission, trigger filter/detach
 and calendar late-result/privacy boundaries. Runtime modules and installation are
 unchanged. These are authored assertions, not Linux or installed passes. Parent
@@ -2526,7 +2535,7 @@ existing post-ACK dispatcher, publisher/rotation metadata and causal-loop guard;
 reads never invoke actions, and action failure cannot fail or repeat publication.
 All 846 frontend and 84 focused socket-denied backend tests pass with pinned
 lint/format/source checks. A real HA Playground-action test is authored in
-tests_ha/test_playground.py; its Linux-only gate has not run on Windows.
+tests/ha/test_playground.py; its Linux-only gate has not run on Windows.
 Ten component files are backed up/deployed/checksummed, and restart/discovery is
 verified in parent artifacts/ha-library-header-playground. The earlier five-file
 computer-details/version update is in artifacts/ha-computer-details. Parent WPF
@@ -2605,7 +2614,7 @@ change passes 653 Gateway and 106 connected cases in both WPF configurations.
 All five component files were backed up, deployed and checksum verified. HA
 restarted and discovery returned ready. The excluded API-token probe now returns
 unauthorized rather than library_unavailable. The additional actual HA dispatcher
-regression is authored in tests_ha but was not run on this Windows host.
+regression is authored in tests/ha but was not run on this Windows host.
 
 2026-11-04, HA-003/BACK-130 branding: the integration card's rendered V bit now
 has the Home Assistant Blue (#18bcf2) border; WPF keeps orange. The sidebar uses
@@ -3991,7 +4000,7 @@ cannot Prepare, Execute or look up adoption originals; Library reads and ordinar
 edits remain available. Replacing an owner requires explicit renegotiation.
 The separate authenticated adoption pin imports the committed descriptor, owning
 specification, 133 operation vectors and 18 negotiation vectors. Existing
-`contracts.lock.json` and WPF resource pins are unchanged. Offline pin checks and
+`contracts/locks/contracts.lock.json` and WPF resource pins are unchanged. Offline pin checks and
 independent codecs run in foundation validation. All 151 socket-blocked focused
 Python tests and source/toolchain gates pass; Windows' 495 focused tests and
 zero-warning Release build pass. All 11 isolated Windows/Python stdio scenarios
@@ -5014,7 +5023,7 @@ source decorator/registration order. The full pinned offline gate passes all 861
 tests without failures/skips; lint/format/text/contracts pass. Parent Release
 gateway and connection/discovery focused tests pass; see parent TODO for final
 counts and evidence. The actual HA decorator/dispatch regression is authored in
-tests_ha/test_gateway_connection.py but not executed on this Windows offline host.
+tests/ha/test_gateway_connection.py but not executed on this Windows offline host.
 No real HA, credentials, board, installed TLS/browser/native UI, full Strict,
 commit or push. BACK-055 as a whole remains incomplete. Next is the trusted
 Library-read identity/authorization and snapshot contract before BACK-054 cache
@@ -6275,7 +6284,7 @@ are unchanged. Product UI only; no preview-specific behavior or new schema.
 HA-003 production-UI review replacement (2026-10-18): owner explicitly prohibited
 parallel demo interfaces. The review now boots the normal workspace, LibraryPanel
 and LibraryClient. library-review.js is transport only; its old model/dialogs were
-removed. The scheduling UI prototype moved to tests_frontend/archive and is not
+removed. The scheduling UI prototype moved to tests/frontend/archive and is not
 mounted or packaged as a runtime/static module. Product scheduling remains disabled.
 The loopback fixture admits only Library JSON with an exact Host/Origin and random
 per-server capability. One no-queue worker uses the real installation selector,

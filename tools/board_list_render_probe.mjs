@@ -1,7 +1,7 @@
 import {performance} from 'node:perf_hooks';
 import {readFileSync} from 'node:fs';
-import {withRecordDom} from '../tests_frontend/record-test-dom.mjs';
-import {boardListFixture} from '../tests_frontend/board-list-render-fixture.mjs';
+import {withRecordDom} from '../tests/frontend/record-test-dom.mjs';
+import {boardListFixture} from '../tests/frontend/board-list-render-fixture.mjs';
 
 if(process.version!=='v'+readFileSync(new URL('../.node-version',import.meta.url),'utf8').trim())throw Error('Use the pinned Node runtime.');
 const median=values=>values.toSorted((a,b)=>a-b)[Math.floor(values.length/2)],cases=[];

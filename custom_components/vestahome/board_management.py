@@ -5,12 +5,24 @@ from uuid import uuid4
 
 from .attribution_store import NATIVE_ACTOR
 from .domain.board_save import BoardSaveIntent, native_boards
-from .domain.board_settings import BoardSettingsError
+from .domain.board_settings import VIRTUAL_NOTE_STARTUP_ENTRY_ID, BoardSettingsError
 
 
 class BoardManagement:
-    def __init__(self, owner, transaction, native):
+    def __init__(self, owner, transaction, native, *, verify_note_startup=None):
         self.owner, self.transaction, self.native = owner, transaction, native
+        self.verify_note_startup = verify_note_startup
+
+    async def startup_admission(self, request, admission):
+        if (
+            isinstance(request, dict)
+            and request.get("preferred_entry_id") == VIRTUAL_NOTE_STARTUP_ENTRY_ID
+        ):
+            if self.verify_note_startup is None:
+                raise BoardSettingsError("board_settings_changed")
+            revision, current = await self.verify_note_startup(admission)
+            return True, revision, current
+        return False, None, admission
 
     @staticmethod
     def intent(state, proposed, before, after):
@@ -62,10 +74,16 @@ class BoardManagement:
         rows = self.native.capture()
         if {row.entry_id for row in rows} != set(configured):
             raise BoardSettingsError("board_settings_changed")
+        note, note_revision, admission = await self.startup_admission(request, admission)
+        proposed = state.edit(
+            request,
+            configured,
+            virtual_note_admitted=note,
+            mark_startup_preference=True,
+            note_startup_revision=note_revision,
+        )
         with getattr(self.native, "fence", nullcontext)():
-            await self.transaction.save(
-                self.intent(state, state.edit(request, configured), rows, rows), admission
-            )
+            await self.transaction.save(self.intent(state, proposed, rows, rows), admission)
         return await self.legacy_read()
 
     async def snapshot(self, admission):
@@ -84,7 +102,7 @@ class BoardManagement:
         return {
             "version": 2,
             "revision": str(state.revision),
-            "preferred_entry_id": state.preferred,
+            "preferred_entry_id": state.preferred_for(self.owner.note_startup_revision()),
             "baseline": self.transaction.review_token(state, receipt),
             "areas": areas,
             "boards": [
@@ -158,10 +176,14 @@ class BoardManagement:
                 native_boards(request["native_after"]),
             )
             self.native.validate(after)
+            note, note_revision, admission = await self.startup_admission(request, admission)
             proposed = state.edit(
                 {key: request[key] for key in ("revision", "preferred_entry_id", "appearances")},
                 {row.entry_id for row in before},
                 hidden_entry_ids=request.get("hidden_entry_ids"),
+                virtual_note_admitted=note,
+                mark_startup_preference=True,
+                note_startup_revision=note_revision,
             )
             await self.transaction.save(self.intent(state, proposed, before, after), admission)
         elif action in ("finish", "keep_current"):

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 MAX_BOARDS = 256
 MAX_PROFILES = 1024
 MAX_REVISION = 2**63 - 1
+VIRTUAL_NOTE_STARTUP_ENTRY_ID = "vestahome-virtual-note"
 
 
 def parse_request(raw):
@@ -91,6 +92,16 @@ class BoardSettings:
     profiles: tuple[tuple[str, str], ...] = ()
     preferred: str | None = None
     hidden: tuple[str, ...] = ()
+    note_startup_migrated: bool = False
+    note_startup_revision: int = 0
+
+    def preferred_for(self, note_revision):
+        if (
+            self.preferred == VIRTUAL_NOTE_STARTUP_ENTRY_ID
+            and self.note_startup_revision != note_revision
+        ):
+            return None
+        return self.preferred
 
     def is_visible(self, entry_id):
         return entry_id not in self.hidden
@@ -100,7 +111,7 @@ class BoardSettings:
         """Unknown schemas/fields are errors, never first-run defaults."""
         if (
             type(value) is not dict
-            or set(value) - {"hidden_entry_ids"}
+            or set(value) - {"hidden_entry_ids", "note_startup_migrated", "note_startup_revision"}
             != {"version", "revision", "appearances", "preferred_entry_id"}
             or type(value["version"]) is not int
             or value["version"] != 1
@@ -111,11 +122,22 @@ class BoardSettings:
             identity(preferred)
         profiles = appearances(value["appearances"])
         hidden = hidden_entries(value.get("hidden_entry_ids", []))
-        if not set(hidden).issubset(dict(profiles)) or (
-            preferred is not None and (preferred not in dict(profiles) or preferred in hidden)
+        migrated = value.get("note_startup_migrated", False)
+        note_revision = revision(value.get("note_startup_revision", "0"))
+        if (
+            (note_revision != 0 and preferred != VIRTUAL_NOTE_STARTUP_ENTRY_ID)
+            or type(migrated) is not bool
+            or not set(hidden).issubset(dict(profiles))
+            or (preferred == VIRTUAL_NOTE_STARTUP_ENTRY_ID and not migrated)
+            or (
+                preferred not in (None, VIRTUAL_NOTE_STARTUP_ENTRY_ID)
+                and (preferred not in dict(profiles) or preferred in hidden)
+            )
         ):
             raise BoardSettingsError("invalid_board_settings")
-        return cls(revision(value["revision"]), profiles, preferred, hidden)
+        return cls(
+            revision(value["revision"]), profiles, preferred, hidden, migrated, note_revision
+        )
 
     def document(self):
         return {
@@ -124,9 +146,24 @@ class BoardSettings:
             "appearances": [{"entry_id": key, "appearance": value} for key, value in self.profiles],
             "preferred_entry_id": self.preferred,
             **({"hidden_entry_ids": list(self.hidden)} if self.hidden else {}),
+            **({"note_startup_migrated": True} if self.note_startup_migrated else {}),
+            **(
+                {"note_startup_revision": str(self.note_startup_revision)}
+                if self.note_startup_revision
+                else {}
+            ),
         }
 
-    def edit(self, request, configured, *, hidden_entry_ids=None):
+    def edit(
+        self,
+        request,
+        configured,
+        *,
+        hidden_entry_ids=None,
+        virtual_note_admitted=False,
+        mark_startup_preference=False,
+        note_startup_revision=None,
+    ):
         """Validate the whole draft before replacing any preference."""
         if type(request) is not dict or set(request) != {
             "revision",
@@ -150,7 +187,8 @@ class BoardSettings:
         if preferred is not None:
             identity(preferred)
             if preferred not in known and preferred != self.preferred:
-                raise BoardSettingsError("board_settings_changed")
+                if preferred != VIRTUAL_NOTE_STARTUP_ENTRY_ID or not virtual_note_admitted:
+                    raise BoardSettingsError("board_settings_changed")
             if preferred in hidden:
                 if preferred not in self.hidden and preferred == self.preferred:
                     preferred = None
@@ -160,8 +198,26 @@ class BoardSettings:
         if len(merged) > MAX_PROFILES:
             raise BoardSettingsError("board_settings_limit")
         profiles = tuple(sorted(merged.items()))
-        if profiles == self.profiles and preferred == self.preferred and hidden == self.hidden:
+        note_revision = 0
+        if preferred == VIRTUAL_NOTE_STARTUP_ENTRY_ID:
+            note_revision = (
+                self.note_startup_revision
+                if note_startup_revision is None
+                else note_startup_revision
+            )
+            if type(note_revision) is not int or not 0 <= note_revision <= MAX_REVISION:
+                raise BoardSettingsError("invalid_board_settings")
+        preference_changed = (
+            preferred != self.preferred or note_revision != self.note_startup_revision
+        )
+        if profiles == self.profiles and not preference_changed and hidden == self.hidden:
             return self
         if self.revision == MAX_REVISION:
             raise BoardSettingsError("board_settings_limit")
-        return BoardSettings(self.revision + 1, profiles, preferred, hidden)
+        migrated = self.note_startup_migrated or (
+            preferred == VIRTUAL_NOTE_STARTUP_ENTRY_ID
+            or (mark_startup_preference and preference_changed)
+        )
+        return BoardSettings(
+            self.revision + 1, profiles, preferred, hidden, migrated, note_revision
+        )

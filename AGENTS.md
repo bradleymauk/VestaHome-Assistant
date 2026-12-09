@@ -1,6 +1,6 @@
 # VestaHome Assistant contributor instructions
 
-Read README.md, docs/ARCHITECTURE.md and TODO.md before changes.
+Read README.md, docs/DEVELOPMENT.md, docs/ARCHITECTURE.md, and TODO.md before changes.
 Repository GitHub Issues own live work/backlog status; TODO.md is an index and
 historical evidence archive. Use the one private VestaHome Development Project
 as a cross-product view; preserve existing BACK/ENG/HA IDs. Resolve the
@@ -11,7 +11,7 @@ explicitly authorized. Preserve user changes.
 - HA frontend use is desktop-only. Do not implement phone/mobile-specific UX or
   run phone/mobile reviews, emulation or viewport tests. Validate desktop window
   resizing and desktop zoom only; the owner must explicitly reopen mobile scope.
-- VestaHome/spec is authoritative; contracts.lock.json pins imported evidence.
+- VestaHome/spec is authoritative; contracts/locks/contracts.lock.json pins imported evidence.
   Never edit imported contracts or generated logical values manually.
 - Public consumers use logical values, never native character codes.
 - Flagship is exactly 6 by 22. Reject overflow, malformed messages, unknown
@@ -31,9 +31,9 @@ explicitly authorized. Preserve user changes.
   belong only at transport/data boundaries; do not create parallel Library rows,
   dialogs, business models or preview-only feature availability. Local review
   data must remain isolated from HA, physical boards and production data paths.
-- Run the README's offline checks after changes. Do not imply those checks prove
+- Run docs/DEVELOPMENT.md's offline checks after changes. Do not imply those checks prove
   HA runtime integration, packaging, deployment or device parity.
-- Use exact .python-version and requirements-dev.lock through the documented
+- Use exact .python-version and requirements/requirements-dev.lock through the documented
   bootstrap/gate. Do not bypass lint, formatting, warning or no-skip gates.
 - Do not install dependencies or copy community implementation code without a
   reviewed license/provenance and pinned dependency plan.

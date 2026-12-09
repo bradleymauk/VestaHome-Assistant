@@ -45,6 +45,9 @@ integration domain and existing identities. Exact takeover/restart steps are
 pending disposable migration testing; do not delete an integration or its data
 to make Marketplace installation succeed.
 
+For owner development-bundle updates over Samba, follow the
+[local staging and verification procedure](DELIVERY_AUTOMATION.md#updating-an-owner-installation-over-samba).
+
 ## Updates and recovery
 
 Read the release notes and back up before updating. Updates of a loaded custom

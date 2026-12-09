@@ -157,7 +157,20 @@ def websocket_capabilities(hass, connection, msg):
                 if admitted and shared_execution_required(owner)
                 else {}
             ),
-            **({"preferred_entry_id": settings.state.preferred} if admitted else {}),
+            **(
+                {
+                    "preferred_entry_id": settings.state.preferred_for(
+                        getattr(settings, "note_startup_revision", lambda: 0)()
+                    )
+                }
+                if admitted
+                else {}
+            ),
+            **(
+                {"note_startup_migrated": True}
+                if admitted and getattr(settings.state, "note_startup_migrated", False)
+                else {}
+            ),
             **(
                 {"has_hidden_boards": True}
                 if admitted

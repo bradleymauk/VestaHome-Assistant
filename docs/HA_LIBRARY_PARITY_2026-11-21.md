@@ -16,7 +16,7 @@ status. This evidence is offline source/synthetic qualification only.
   Author/privacy badges remain overlays outside the board's measured geometry.
   CSS uses one shared set of column/row coordinates rather than per-cell JS
   measurement or retained view-model geometry.
-- `preview-geometry-contracts.lock.json` pins
+- `contracts/locks/preview-geometry-contracts.lock.json` pins
   `spec/flagship-preview-geometry-v1.json` by normalized SHA-256:
   `588a39327ce6c6cc9b8a579007b2f4095cffe7b0c81051822233fca39ae01638`.
   The dedicated importer follows the existing reviewed-working-tree transition

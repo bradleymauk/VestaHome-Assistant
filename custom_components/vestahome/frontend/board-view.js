@@ -13,7 +13,7 @@ import {PlaygroundRoomSetup} from './playground-room-setup.js';
 import {observeDashboardContext} from './dashboard-handoff.js';
 import {watchRefresh} from './refresh-subscription.js';
 import {renderBoard} from './board-renderer.js';
-import {VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from './note-board-settings.js';
+import {VIRTUAL_NOTE_STARTUP_ENTRY_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from './note-board-settings.js';
 import {captureBrowserAuthority} from './record-read-scope.js';
 import {reportWorkspaceReadFailure} from './library-timing.js';
 const STATUS = { idle:'', sending:'Sending…', acknowledged:'Acknowledged · not proof of delivery', delivery_uncertain:'Delivery uncertain · refresh before deciding to send again', failed:'Send failed', cancelled_before_dispatch:'Cancelled before dispatch' };
@@ -90,13 +90,15 @@ export class VestaHomeView extends HTMLElement {
       const query=new URLSearchParams(location.search).get('entry_id');
       const requested=requestedStartupBoard(this.config?.entry_id,this.hasAttribute('workspace')?query:null,
         this.notePlayground?.physicalTarget?.entry_id||this.entryId,capabilities.preferred_entry_id);
-      const entry=this.resolveStartupTarget(capabilities,requested);
+      const sharedNote=requested===VIRTUAL_NOTE_STARTUP_ENTRY_ID;
+      const entry=this.resolveStartupTarget(capabilities,sharedNote?null:requested);
       const note=this.notePlayground;
       const noteLink=!this.config?.entry_id&&query===VIRTUAL_NOTE_WORKSPACE_TARGET_ID&&!this.noteLinkHandled;
       const canOpenVirtualNote=this.hasAttribute('workspace')&&note?.available&&!note.active;
       const beforeNoteStartup=this.entryId,connection=this._hass.connection,user=this._hass.user;
-      const implicitNote=canOpenVirtualNote&&!this.config?.entry_id&&!query&&!requested
-        &&await this.startupRecovery.preferredVirtualNote(this._hass,note.values);
+      const legacyNote=!requested&&!capabilities.note_startup_migrated;
+      const implicitNote=canOpenVirtualNote&&!this.config?.entry_id&&!query&&(sharedNote||legacyNote)
+        &&await this.startupRecovery.preferredVirtualNote(this._hass,note.values,!sharedNote);
       if(!current())return;
       if(this._hass.connection!==connection||this._hass.user?.id!==user?.id||this._hass.user?.is_admin!==user?.is_admin
         ||this.entryId!==beforeNoteStartup||this.notePlayground!==note

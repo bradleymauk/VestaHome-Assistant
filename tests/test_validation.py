@@ -159,7 +159,7 @@ print(json.dumps(blocked))
 
     def test_requirements_are_exactly_the_reviewed_zero_dependency_tools(self):
         toolchain = json.loads((validate.ROOT / "toolchain.json").read_text(encoding="utf-8"))
-        lock = (validate.ROOT / "requirements-dev.lock").read_text(encoding="utf-8")
+        lock = (validate.ROOT / "requirements/requirements-dev.lock").read_text(encoding="utf-8")
         declarations = [
             line.strip()
             for line in lock.splitlines()

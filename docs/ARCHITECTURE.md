@@ -1,5 +1,8 @@
 # Python foundation and boundaries
 
+[Repository layout](REPOSITORY_LAYOUT.md) owns development paths and isolated
+validation-lane boundaries; deployable integration paths are unchanged.
+
 Live task status belongs to repository GitHub Issues. TODO.md retains historical
 evidence and the parent Issue index; the private Development Project is a view.
 Architecture/specifications remain the durable behavioral owners.
@@ -2249,7 +2252,7 @@ remaining delivery and verification state.
 domain.rotations owns immutable ordered occurrences, source IDs, captured logical
 content/transitions, minute timing, source-deletion filtering and pure elapsed-slot
 calculation. Core and Python consume the same separately hash-pinned evidence in
-rotation-contracts.lock.json through tools/import_rotation_contracts.py. The normal
+contracts/locks/rotation-contracts.lock.json through tools/import_rotation_contracts.py. The normal
 offline gate checks these snapshots without refreshing existing protocol pins.
 This defines no SQL schema, gateway capability, timer, authority or runtime UI.
 BACK-116–121 in the parent backlog own reusable frontend/editor/storage, durable
@@ -2311,7 +2314,7 @@ checks, not installed HA, physical-device or Mac/runtime acceptance.
 
 The approved-computer v2 carrier exposes the separately versioned owned-merge
 capability and five operations pinned by contracts/spec/owned-merge-v1.json.
-The independent owned-merge-contracts.lock.json also pins the shared naming
+The independent contracts/locks/owned-merge-contracts.lock.json also pins the shared naming
 corpus. The offline gate checks both; generated snapshots use the importer.
 
 The retained worker admits current computer/role/collection authority and fences
@@ -2985,7 +2988,7 @@ readiness is implied; no content, identity, registration or protected-secret sto
 is opened. Existing private pairing/ledger/identity owners remain unregistered.
 The pure independent response classifier shares explicit original-byte vectors
 with .NET without changing imported locks. Offline principal/codec/source-order
-tests pass; tests_ha/test_gateway_connection.py supplies the separate actual-HA
+tests pass; tests/ha/test_gateway_connection.py supplies the separate actual-HA
 decorator/dispatch lane with memory-backed clients, not a live-server test. That
 lane and installed TLS interoperability have not been executed in this slice.
 
@@ -3070,7 +3073,7 @@ credential provisioning, timer, import or send. Parent preflight/specifications
 remain authoritative; design-only vectors are not promoted. Explicit pairing
 protocol/UI, verified origin/coordinator wire binding
 and real host/worker integration must precede deployment. Foundation tests use
-synthetic identity seams; `tests_ha/test_gateway_authorization.py` requires the
+synthetic identity seams; `tests/ha/test_gateway_authorization.py` requires the
 separate Linux HA gate for actual API/callback compatibility evidence.
 
 Sources rechecked 2026-10-21 (documentation/source reads only):
@@ -3168,7 +3171,7 @@ No request field supplies trustworthy TLS/authentication/administrator facts.
 
 `tools/check_gateway_pairing_candidate.py` consumes an explicitly supplied
 candidate file with an exact SHA-256 and bounded strict corpus. It does not copy
-uncommitted files into `contracts/`, update contracts.lock.json, access another
+uncommitted files into `contracts/`, update contracts/locks/contracts.lock.json, access another
 checkout at runtime or weaken committed-source import rules. Ordinary foundation
 tests exercise the Python owner and checker's rejection behavior using synthetic
 fixtures. The opt-in cross-repository check uses the same parent candidate vectors
@@ -4777,9 +4780,9 @@ to a legacy bundle. Valid legacy versions one/two without adoption remain
 readable. Restore uses the existing new-directory pending/activation boundary and
 never executes originals; Windows independently verifies the restored outcome.
 Attribution retention includes adoption in its archive fingerprint and locks.
-The additive `adoption-contracts.lock.json` authenticates the committed descriptor,
+The additive `contracts/locks/adoption-contracts.lock.json` authenticates the committed descriptor,
 owning specification and both shared vector corpora; generated version/digest
-metadata stays independent of the ordinary `contracts.lock.json` and WPF pins.
+metadata stays independent of the ordinary `contracts/locks/contracts.lock.json` and WPF pins.
 The ordinary offline contract check also verifies this additive snapshot.
 See [CONTENT_BACKUP.md](CONTENT_BACKUP.md). Production activation still requires
 trusted gateway provider/identity configuration, confirmation/recovery UI and

@@ -21,6 +21,10 @@ See [license and notice status](docs/LICENSE_AND_NOTICES.md).
 
 ## Work boundaries
 
+For agreed implementation work, use the [developer guide](docs/DEVELOPMENT.md)
+and [repository layout](docs/REPOSITORY_LAYOUT.md). Commands run from the
+repository root; offline and native validation lanes remain separate.
+
 Keep existing BACK/ENG/HA references when discussing accepted work. Follow
 repository instructions, pinned tooling, isolated data, and shared specifications
 for later agreed implementation. Preserve authorization, integrity, receipt

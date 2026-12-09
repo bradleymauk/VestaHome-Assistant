@@ -581,20 +581,22 @@ export class SchedulePanel {
   scheduleObservationBlocked(){
     return this.working||(!this.readsNoteBoards&&this.client.busy)||!this.dialog.open||this.edit.open||this.confirm.open||Boolean(this.schedulePending);
   }
-  async run(operation,{background=false,afterAdopt,onFailure=error=>this.handleScheduleActionFailure(error)}={}){
+  async run(operation,{background=false,retainControls=false,afterAdopt,onFailure=error=>this.handleScheduleActionFailure(error)}={}){
     if(this.working)return;const focused=this.workspace.shadowRoot?.activeElement;this.working=true;
     const current=recordReadCurrent(this,this.dialog);
     let finish;const drain=this.workDrain=new Promise(resolve=>finish=resolve);
+    const retained=retainControls?[...this.dialog.querySelectorAll('button:not(:disabled)')]:[];
+    for(const control of retained)control.dataset.retainedReadControl='';
     if(!background)for(const control of this.dialog.querySelectorAll('button'))control.disabled=!control.matches('[data-close],[data-cancel]');
     this.q('[data-refresh]').disabled=true;this.readRetry?.sync();this.manager?.syncRefresh?.();
     try{if(this.observation)await this.observation;if(!current())return;const page=await operation();if(!current())return;if(page){this.adopt(page);afterAdopt?.();}const error=page?.publication_outcome&&page.publication_outcome!=='published'?page.publication_outcome==='blocked'?'No publication: admission was blocked. The schedule is unchanged.':'Publication outcome: '+page.publication_outcome.replaceAll('_',' ')+'. Review before deciding on another publication.':'';boardFeedback(this.q('[data-status]'),error,error?'error':'idle');}
     catch(error){if(current())onFailure(error);}
-    finally{finish();if(this.workDrain===drain)this.workDrain=null;this.working=false;if(current()){this.controls();if(!background&&!this.edit.open&&!this.confirm.open){const target=focused?.isConnected&&this.dialog.contains(focused)&&!focused.disabled?focused:this.refreshFocus();target.focus({preventScroll:true});}}this.connectedWatch?.poke();}
+    finally{for(const control of retained)delete control.dataset.retainedReadControl;finish();if(this.workDrain===drain)this.workDrain=null;this.working=false;if(current()){this.controls();if(!background&&!this.edit.open&&!this.confirm.open){const target=focused?.isConnected&&this.dialog.contains(focused)&&!focused.disabled?focused:this.refreshFocus();target.focus({preventScroll:true});}}this.connectedWatch?.poke();}
   }
   async open(refresh=false,managed=false){if(this.manager&&!managed&&!(refresh&&this.dialog.open))return this.manager.open('scheduled');if(!this.dialog.open){this.epoch++;if(managed)this.dialog.show();else this.dialog.showModal();}const epoch=this.epoch;await this.workDrain;if(epoch!==this.epoch||!this.dialog.open||!this.workspace.isConnected||this.working)return;
     if(this.noteSchedulePicker){this.noteSchedulePicker.hidden=!this.noteMode||Boolean(this.physicalNoteScheduleEntry);this.noteSchedulePicker.value=this.readsNoteBoards?'boards':'rotations';}
     if(!this.page){const rows=this.q('[data-rows]');rows.dataset.listState='loading';rows.textContent=UI_LABELS.ScheduleLoading;this.q('[data-initialize]').hidden=true;this.q('[data-policy]').hidden=true;}
-    return this.run(()=>this.readSchedulePage(),{onFailure:error=>this.handleScheduleListReadFailure(error)});
+    return this.run(()=>this.readSchedulePage(),{retainControls:Boolean(this.page),onFailure:error=>this.handleScheduleListReadFailure(error)});
   }
   scheduleReadCurrent(page){
     const mode=this.noteMode;

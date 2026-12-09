@@ -7,7 +7,7 @@ and independent corrupt-ledger isolation. The registered native calendar
 service fixtures cover the separate Linux runtime. Combined native registration/SQL,
 user permissions/HTTP and disabled/recreated target acceptance remain open.
 
-Registered-calendar continuation: tests_ha/test_native_calendar_service.py has
+Registered-calendar continuation: tests/ha/test_native_calendar_service.py has
 four authored service-dispatch cases using the real registered HA entity,
 connected authority and retained read/projection path. Only schedule snapshot
 and target discovery are synthetic. These cover privacy/target/terminal rows,
@@ -16,13 +16,13 @@ read-only feature refusal. Source/lint/format checks are not Linux execution;
 actual connected ScheduleStore SQL/permissions/HTTP/disabled/recreated entity
 acceptance remain separate. Parent HA_CALENDAR_DOC_CONTRACTS report owns evidence.
 
-The registry continuation in tests_ha/test_activity_sources.py adds four authored
+The registry continuation in tests/ha/test_activity_sources.py adds four authored
 physical/Playground cases for renamed-then-disabled Activity sources and refused
 platform unload preserving the runtime owner/state. Pinned source checks pass;
 these are NOT collected/executed on Windows. The parent HA_STOP_DEPLOYMENT_REGISTRY
 report separates installed readiness from this remaining Linux qualification.
 
-BACK-145's tests_ha_frontend/test_worker_isolation.py uses this same real HA
+BACK-145's tests/ha_frontend/test_worker_isolation.py uses this same real HA
 HTTP/WebSocket fixture with a test-only async adapter waiting on an isolated
 synthetic child. A separate thread owns client/deadline clocks. Non-yielding,
 locked-store and pre/post-claim exits must leave HA responsive; claims remain
@@ -76,7 +76,7 @@ unavailable, record the logging check as pending.
 
 ## Reproducible setup and execution
 
-BACK-148's tests_ha/test_board_room_lifecycle.py uses the real device/entity/Area
+BACK-148's tests/ha/test_board_room_lifecycle.py uses the real device/entity/Area
 registries and HA's target resolver with diagnostic entities explicitly included.
 Physical entity platforms and Playground's native Activity source are product
 fixtures; synthetic future registry entities also test device linkage. The cases
@@ -87,12 +87,12 @@ tests/test_board_room_lifecycle.py checks the actual NativeBoards adapter over
 disposable registry boundaries, including stale/deleted room and device guards;
 it does not execute HA's entity inheritance engine. TODO owns execution status.
 
-`tests_ha/test_activity_sources.py` checks real physical/Playground Activity sensor
+`tests/ha/test_activity_sources.py` checks real physical/Playground Activity sensor
 registration, native device target expansion, owner entity renames and the raw
 event association. It requires the same isolated Linux harness; Windows foundation
 tests cover the adapter and lifecycle boundaries, not native Recorder execution.
 
-`tests_ha/test_native_features.py` includes status/calendar registration, native
+`tests/ha/test_native_features.py` includes status/calendar registration, native
 administrator/service/script admission, response variables, causal suppression,
 lost-reply original lookup and Activity-independent device triggers. The additional
 2026-11-26 fixtures cover Quiet Hours/conflict refusal, cancellation context cleanup,
@@ -113,7 +113,7 @@ packet and installed Playground checklist; see its requirement mapping in
 docs/requirements/native-home-assistant.md. Reuse this isolated Linux environment,
 never the owner's live HA, credentials or physical boards, for those native tests.
 
-`tests_ha/test_native_stop.py` includes eleven native service cases: active stop, no run,
+`tests/ha/test_native_stop.py` includes eleven native service cases: active stop, no run,
 retained terminal, uncertain, foreign ownership, viewer refusal and precommit HA
 administrator demotion, lost postcommit replies, late admin demotion and single/
 repeated cancellation of the actual service task while a committed reply is held.
@@ -130,7 +130,7 @@ Additional offline SQL fault tests reproduce late authority/result errors and
 early gate release on cancellation, then require uncertain outcomes and retained
 pre/postclaim drainage. Offline proofs are distinct from this native execution.
 
-`tests_ha/test_publish_actions.py` includes script-only registry/rename/selection
+`tests/ha/test_publish_actions.py` includes script-only registry/rename/selection
 checks and a native Script integration case whose held sequence outlives the
 accepted `script.turn_on` call while retaining action-origin context. Foundation
 tests use synthetic service boundaries; they do not substitute for this Linux
@@ -146,7 +146,7 @@ harness below and is not part of the passing offline foundation count.
 On a fresh Linux x64 checkout with the pinned Python:
 
 ```sh
-python -m pip --isolated --disable-pip-version-check --no-cache-dir install --require-hashes --only-binary=:all: --no-deps -r requirements-resolver.lock
+python -m pip --isolated --disable-pip-version-check --no-cache-dir install --require-hashes --only-binary=:all: --no-deps -r requirements/requirements-resolver.lock
 python -B -W error tools/bootstrap_ha.py
 artifacts/ha-env/bin/python -B -W error tools/run_ha_tests.py
 ```
@@ -167,8 +167,8 @@ After the existing reviewed Linux environment has been bootstrapped, run:
 artifacts/ha-env/bin/python -B -W error tools/run_ha_tests.py --native-attribution
 ```
 
-This selects only tests_ha/test_native_attribution.py; the default command still
-runs all tests_ha. The selector does not install anything, accept paths or forward
+This selects only tests/ha/test_native_attribution.py; the default command still
+runs all tests/ha. The selector does not install anything, accept paths or forward
 pytest flags. Exact Linux/Python/dependency admission, fatal warnings, no-skip
 results, private temporary directories, denied external sockets/DNS and denied
 file logging are unchanged. No new dependency or runtime pin is introduced.
@@ -222,12 +222,12 @@ developer laptop's OS or any configured Home Assistant instance.
 
 ## Dependency admission
 
-requirements-ha.in defines exact HA/harness and source-exception versions.
+requirements/requirements-ha.in defines exact HA/harness and source-exception versions.
 The optional pinned uv resolver produces an ignored candidate for explicit review;
 it does not rewrite the installed environment. tools/review_ha_lock.py verifies
 candidate hashes against version-specific public PyPI metadata, selects only
 CPython 3.14/Linux-compatible artifacts and records license declarations/advisory
-observations in ha-dependencies.json. requirements-ha-linux.lock admits one exact
+observations in ha-dependencies.json. requirements/requirements-ha-linux.lock admits one exact
 artifact per package, with its complete reviewed graph. The snapshot contains
 license declarations for all 152 packages and no PyPI advisory records at retrieval
 on 2026-10-15. Metadata is not a comprehensive security audit or legal opinion.

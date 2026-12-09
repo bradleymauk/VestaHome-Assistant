@@ -56,13 +56,13 @@ def listen_board_visibility(hass, entry_id, listener):
     return remove
 
 
-def settings_snapshot(state, boards):
+def settings_snapshot(state, boards, *, note_revision=0):
     """Private UI metadata only, never a synchronization or credential record."""
     profiles = dict(state.profiles)
     return {
         "version": 1,
         "revision": str(state.revision),
-        "preferred_entry_id": state.preferred,
+        "preferred_entry_id": state.preferred_for(note_revision),
         "boards": [
             {**row, "appearance": profiles.get(row["entry_id"], row.get("appearance"))}
             for row in boards
@@ -82,6 +82,7 @@ class BoardSettingsHost:
         self._loop = None
         self._stop_deadline = None
         self.management = None
+        self.note_startup_revision = lambda: 0
         self.visibility_listeners = {}
 
     def _hidden_boards(self):
@@ -223,9 +224,16 @@ async def async_setup_board_settings(hass):
     from .board_native import NativeBoards
     from .board_save_journal import BoardSaveJournal
     from .board_save_transaction import CombinedBoardSave
+    from .domain.board_settings import VIRTUAL_NOTE_STARTUP_ENTRY_ID
     from .domain.library import LibraryError
     from .library_host import DATA_KEY as LIBRARY_KEY
     from .native_attribution import record_save
+    from .note_playground import STORAGE_KEY as NOTE_KEY
+
+    def note_startup_revision():
+        return getattr(hass.data.get(NOTE_KEY), "startup_visibility_revision", None)
+
+    owner.note_startup_revision = note_startup_revision
 
     async def pause_schedules(identities, admission):
         library = hass.data.get(LIBRARY_KEY)
@@ -239,6 +247,28 @@ async def async_setup_board_settings(hass):
             raise BoardSettingsError("board_save_recovery_required") from error
         admission()
 
+    async def verify_note_startup(admission):
+        target = hass.data.get(NOTE_KEY)
+        if target is None:
+            raise BoardSettingsError("board_settings_changed")
+        epoch = target.visibility_epoch
+        snapshot = await target.snapshot()
+        revision = target.startup_visibility_revision
+
+        def current():
+            admission()
+            if (
+                hass.data.get(NOTE_KEY) is not target
+                or target.visibility_epoch != epoch
+                or target.startup_visibility_revision != revision
+            ):
+                raise BoardSettingsError("board_settings_changed")
+
+        current()
+        if not snapshot["visible"] or revision is None:
+            raise BoardSettingsError("board_settings_changed")
+        return revision, current
+
     native = NativeBoards(hass)
     owner.management = BoardManagement(
         owner,
@@ -251,6 +281,7 @@ async def async_setup_board_settings(hass):
             pause_schedules=pause_schedules,
         ),
         native,
+        verify_note_startup=verify_note_startup,
     )
     owner.ready = False
     try:
@@ -258,4 +289,12 @@ async def async_setup_board_settings(hass):
     except BoardSettingsError:
         # Detect incomplete native persistence without replaying on startup.
         pass
+    if owner.ready and owner.state.preferred == VIRTUAL_NOTE_STARTUP_ENTRY_ID:
+        target = hass.data.get(NOTE_KEY)
+        if target is not None:
+            try:
+                await target.snapshot()
+            except OSError, ValueError:
+                # A missing or corrupt Note cannot validate a startup preference.
+                pass
     return owner

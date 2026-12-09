@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = "https://github.com/bradleymauk/VestaHome.git"
-LOCK = "adoption-contracts.lock.json"
+LOCK = "contracts/locks/adoption-contracts.lock.json"
 DESCRIPTOR = "spec/home-assistant-library-adoption-v1.json"
 PATHS = frozenset(
     {
@@ -133,6 +133,7 @@ def _write(contents, lock):
         destination.write_bytes(data)
     (ROOT / GENERATED).parent.mkdir(parents=True, exist_ok=True)
     (ROOT / GENERATED).write_bytes(code)
+    (ROOT / LOCK).parent.mkdir(parents=True, exist_ok=True)
     (ROOT / LOCK).write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 

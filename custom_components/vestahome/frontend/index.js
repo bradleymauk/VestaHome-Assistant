@@ -28,15 +28,14 @@ import {publicationControls} from './publication-controls.js';
 import {installBoardColors} from './board-editor-colors.js';
 import {bindBoardEditorPointer,boardCellAt,boardEditingSurface,routeBoardEditorKey} from './board-editor-input.js';
 import {NotePlayground} from './note-playground.js';
-import {VIRTUAL_NOTE_DISPLAY_NAME,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,noteBoardIdentity,physicalNoteTargets} from './note-board-settings.js';
+import {VIRTUAL_NOTE_DISPLAY_NAME,VIRTUAL_NOTE_STARTUP_ENTRY_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,noteBoardIdentity,physicalNoteTargets,readCurrentNote,readNoteSnapshot} from './note-board-settings.js';
 import {BOARD_SETTINGS_TEXT} from './settings-text.js';
 import {renderNotePreview} from './board-renderer.js';
 class VestaHomeWorkspace extends VestaHomeView {
   restoreReconnectDraft(){restoreReconnectDraft(this);}
   syncWorkspaceError(){
     this.errorOverlay ||= new WorkspaceErrorOverlay(this,()=>this.load());
-    const failure=this.notePlayground?.active||this.capabilities?.note_boards?.length?null:this.workspaceFailure||(this.session.reconnecting?'reconnecting':null);
-    this.errorOverlay.sync(failure,this.loading);
+    this.errorOverlay.syncWorkspace(()=>this.syncWorkspaceError());
   }
   disconnectedCallback() {
     retainReconnectDraft(this);
@@ -385,10 +384,10 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.stepSize.value=size;this.stepDelay.value=delay;
     this.updateTransitionControls();
   }
-  applyPhysicalNoteMetadata(snapshot){
+  applyPhysicalNoteMetadata(snapshot,source){
     const note=this.notePlayground;
-    if(this.physicalNoteCapabilities?.owner!==this.capabilities)
-      this.physicalNoteCapabilities={owner:this.capabilities,boards:this.capabilities.note_boards};
+    const baseline=this.physicalNoteCapabilities?.owner===source?this.physicalNoteCapabilities.boards:source.note_boards;
+    this.physicalNoteCapabilities={owner:this.capabilities,boards:baseline};
     const boards=physicalNoteTargets(this.physicalNoteCapabilities.boards,snapshot);
     this.capabilities.note_boards=boards;
     if(note?.physicalTarget){
@@ -396,7 +395,23 @@ class VestaHomeWorkspace extends VestaHomeView {
       if(!note.updatePhysicalTarget(board))this.leaveNotePlayground();
       else this.syncNotePlayground();
     }
-    this.updatePicker();
+  }
+  async selectVisibleVirtualNoteFallback(capabilities,fallbackEntry){
+    const note=this.notePlayground,hass=this.hass,generation=this.loadGeneration;
+    if(!note?.available||note.active||this.entryId)return;
+    let snapshot;
+    try{
+      snapshot=readNoteSnapshot(await readCurrentNote(hass),note.values);
+    }catch{/* A failed read cannot admit a fallback target. */}
+    if(!this.isConnected||this.capabilities!==capabilities||this.loadGeneration!==generation
+      ||this.hass?.connection!==hass.connection||this.hass.user?.id!==hass.user?.id
+      ||note!==this.notePlayground||!note.available||note.active||this.entryId)return;
+    const targets=visibleConfiguredTargets(capabilities);
+    const virtualPreferred=capabilities.preferred_entry_id===VIRTUAL_NOTE_STARTUP_ENTRY_ID;
+    const configured=targets.find(board=>board.entry_id===capabilities.preferred_entry_id)
+      ||targets.find(board=>board.entry_id===fallbackEntry)||targets.find(board=>!board.virtual)||targets[0];
+    const target=snapshot?.visible&&(virtualPreferred||!configured)?VIRTUAL_NOTE_WORKSPACE_TARGET_ID:configured?.entry_id;
+    if(target)await this.selectEditorTarget(target);
   }
   syncEditorTarget(){
     if(!this.picker)return;

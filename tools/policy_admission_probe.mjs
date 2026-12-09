@@ -3,7 +3,7 @@
 import {performance} from 'node:perf_hooks';
 import assert from 'node:assert/strict';
 import {pathToFileURL} from 'node:url';
-import {bulkBoardFixture} from '../tests_frontend/library-bulk-fixture.mjs';
+import {bulkBoardFixture} from '../tests/frontend/library-bulk-fixture.mjs';
 import {libraryError} from '../custom_components/vestahome/frontend/library-client.js';
 
 export async function profilePolicy(records,mode='warm',enabled=true){

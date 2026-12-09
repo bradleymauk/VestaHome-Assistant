@@ -1,0 +1,24 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {PATTERN_COLORS,createColorPattern,ColorPatternState} from '../../custom_components/vestahome/frontend/color-pattern.js';
+
+const vectors=JSON.parse(readFileSync(new URL('../../contracts/spec/test-vectors/color-pattern-v1.json',import.meta.url),'utf8'));
+test('Browser generator independently matches all seventeen shared complete-board cases',()=>{
+  assert.equal(vectors.schemaVersion,1);assert.deepEqual(PATTERN_COLORS,vectors.palette);assert.equal(vectors.cases.length,17);
+  for(const entry of vectors.cases){const {color,randomColors,density,seed}=entry,message=createColorPattern({color,randomColors,density,seed});assert.deepEqual(message,{version:1,rows:6,columns:22,bits:entry.rows.map(row=>[...row].map(symbol=>vectors.legend[symbol]))},entry.id);assert.equal(Object.isFrozen(message.bits[0]),true);}
+});
+test('Pattern inputs reject coercion, non-finite or out-of-range values and unknown members',()=>{
+  const base={color:'Blue',randomColors:false,density:.5,seed:42};
+  for(const invalid of [null,undefined,[],{...base,extra:true},{...base,seed:undefined}])assert.throws(()=>createColorPattern(invalid),{code:'invalid_color_pattern'});
+  for(const [key,values] of Object.entries({color:['Blank','blue',true,null],randomColors:[1,'true',null],density:[-.1,1.1,NaN,Infinity,-Infinity,true,'0.5'],seed:[true,42.5,'42',-2147483649,2147483648]}))for(const value of values)assert.throws(()=>createColorPattern({...base,[key]:value}),{code:'invalid_color_pattern'});
+});
+test('Color state preserves its seed on mode/color edits, retains hidden solid color, and renews density only on a real change',()=>{
+  let calls=0;const state=new ColorPatternState({seedSource:()=>++calls});assert.equal(calls,1);assert.deepEqual(state.snapshot(),{color:'Orange',randomColors:false,density:1,seed:1});
+  state.configure({color:'Blue'});state.configure({randomColors:true});const random=createColorPattern(state.snapshot());state.configure({color:'Red'});assert.deepEqual(createColorPattern(state.snapshot()),random);assert.equal(calls,1);state.configure({randomColors:false});assert.equal(state.color,'Red');
+  assert.equal(state.configure({percent:37.5}),true);assert.equal(calls,2);assert.equal(state.snapshot().density,.375);assert.equal(state.configure({percent:37.5}),false);assert.equal(calls,2);assert.equal(state.configure({}),false);assert.equal(Object.isFrozen(state.snapshot()),true);
+});
+test('Failed controls or entropy never partially change options or request persistence',()=>{
+  const state=new ColorPatternState({seedSource:()=>42}),before=state.snapshot();for(const change of [{percent:NaN},{percent:101},{percent:'50'},{randomColors:1},{color:'Blank'},{extra:1},null]){assert.throws(()=>state.configure(change),{code:'invalid_color_pattern'});assert.deepEqual(state.snapshot(),before);}
+  state.seedSource=()=>NaN;assert.throws(()=>state.configure({percent:25}),{code:'invalid_color_pattern'});assert.deepEqual(state.snapshot(),before);
+});

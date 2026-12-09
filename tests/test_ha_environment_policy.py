@@ -47,9 +47,9 @@ class HaEnvironmentPolicyTests(unittest.TestCase):
 
     def test_native_attribution_selection_keeps_fixed_path_and_isolation_guards(self):
         for arguments, selected in (
-            ([], "tests_ha"),
-            (["--coverage"], "tests_ha"),
-            (["--native-attribution"], "tests_ha/test_native_attribution.py"),
+            ([], "tests/ha"),
+            (["--coverage"], "tests/ha"),
+            (["--native-attribution"], "tests/ha/test_native_attribution.py"),
         ):
             with self.subTest(arguments=arguments), tempfile.TemporaryDirectory() as temporary:
                 with (
@@ -69,7 +69,7 @@ class HaEnvironmentPolicyTests(unittest.TestCase):
                     self.assertEqual(
                         required.call_args.kwargs, {"coverage": "--coverage" in arguments}
                     )
-                    self.assertEqual((configuration, tests), ("pytest-ha.ini", selected))
+                    self.assertEqual((configuration, tests), ("tests/pytest-ha.ini", selected))
                     self.assertTrue(
                         directory.is_relative_to(Path(temporary) / "artifacts/ha-tests")
                     )
@@ -151,7 +151,9 @@ class HaEnvironmentPolicyTests(unittest.TestCase):
                 review_ha_lock.metadata_url(name, version)
 
     def test_changed_reviewed_lock_is_rejected(self):
-        original = bootstrap_ha.ROOT.joinpath("requirements-ha-linux.lock").read_bytes()
+        original = bootstrap_ha.ROOT.joinpath(
+            "requirements/requirements-ha-linux.lock"
+        ).read_bytes()
         with patch("pathlib.Path.read_bytes", return_value=original + b" "):
             with self.assertRaises(ValueError):
                 bootstrap_ha.check_review()

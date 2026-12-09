@@ -418,7 +418,13 @@ export class RotationBrowser{
     // The opt-in review must follow this browser's asynchronous metadata read,
     // including category changes that do not resync the outer Library panel.
     this.editor.owner.moveBenchmark?.sync();
-    const busy=this.busy(),rowBusy=busy||!this.authorized();
+    const busy=this.busy(),authorized=this.authorized(),rowBusy=busy||!authorized;
+    const retaining=authorized&&Boolean(this.readOwner||this.editor.refreshPending);
+    const controls=[...this.host.querySelectorAll('button')];
+    for(const control of controls){
+      if(retaining&&!control.disabled)control.dataset.retainedReadControl='';
+      else if(!retaining)delete control.dataset.retainedReadControl;
+    }
     for(const carousel of this.carousels?.values()||[])carousel.setDisabled(rowBusy);
     const owner=this.editor.owner,selectionVisible=Boolean(this.records.get(this.editor.savedSelect.value)?.definition)&&!owner.isCarouselMovePending?.(this.editor.savedSelect.value);
     const firstVisible=[...this.host.querySelectorAll('[data-record]')].find(row=>this.records.get(row.dataset.record)?.definition&&!owner.isCarouselMovePending?.(row.dataset.record));

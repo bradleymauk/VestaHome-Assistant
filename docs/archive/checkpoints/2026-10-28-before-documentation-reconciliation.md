@@ -334,7 +334,7 @@ cannot Prepare, Execute or look up adoption originals; Library reads and ordinar
 edits remain available. Replacing an owner requires explicit renegotiation.
 The separate authenticated adoption pin imports the committed descriptor, owning
 specification, 133 operation vectors and 18 negotiation vectors. Existing
-`contracts.lock.json` and WPF resource pins are unchanged. Offline pin checks and
+`contracts/locks/contracts.lock.json` and WPF resource pins are unchanged. Offline pin checks and
 independent codecs run in foundation validation. All 151 socket-blocked focused
 Python tests and source/toolchain gates pass; Windows' 495 focused tests and
 zero-warning Release build pass. All 11 isolated Windows/Python stdio scenarios
@@ -1357,7 +1357,7 @@ source decorator/registration order. The full pinned offline gate passes all 861
 tests without failures/skips; lint/format/text/contracts pass. Parent Release
 gateway and connection/discovery focused tests pass; see parent TODO for final
 counts and evidence. The actual HA decorator/dispatch regression is authored in
-tests_ha/test_gateway_connection.py but not executed on this Windows offline host.
+tests/ha/test_gateway_connection.py but not executed on this Windows offline host.
 No real HA, credentials, board, installed TLS/browser/native UI, full Strict,
 commit or push. BACK-055 as a whole remains incomplete. Next is the trusted
 Library-read identity/authorization and snapshot contract before BACK-054 cache
@@ -2611,7 +2611,7 @@ are unchanged. Product UI only; no preview-specific behavior or new schema.
 HA-003 production-UI review replacement (2026-10-18): owner explicitly prohibited
 parallel demo interfaces. The review now boots the normal workspace, LibraryPanel
 and LibraryClient. library-review.js is transport only; its old model/dialogs were
-removed. The scheduling UI prototype moved to tests_frontend/archive and is not
+removed. The scheduling UI prototype moved to tests/frontend/archive and is not
 mounted or packaged as a runtime/static module. Product scheduling remains disabled.
 The loopback fixture admits only Library JSON with an exact Host/Origin and random
 per-server capability. One no-queue worker uses the real installation selector,

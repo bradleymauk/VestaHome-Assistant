@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {performance} from 'node:perf_hooks';
 import {RotationBrowser} from '../custom_components/vestahome/frontend/rotation-browser.js';
-import {recordNode,withRecordDom} from '../tests_frontend/record-test-dom.mjs';
+import {recordNode,withRecordDom} from '../tests/frontend/record-test-dom.mjs';
 
 if(process.version!=='v'+readFileSync(new URL('../.node-version',import.meta.url),'utf8').trim())throw Error('Use the pinned Node runtime.');
 const id=n=>n.toString(16).padStart(8,'0')+'-1111-4111-8111-111111111111';

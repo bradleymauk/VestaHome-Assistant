@@ -65,7 +65,7 @@ jobs:
           python-version-file: .python-version
       - name: Install hash-locked foundation tooling
         run: >-
-          python -m pip --isolated --disable-pip-version-check --no-cache-dir install --require-hashes --only-binary=:all: --no-deps -r requirements-dev.lock
+          python -m pip --isolated --disable-pip-version-check --no-cache-dir install --require-hashes --only-binary=:all: --no-deps -r requirements/requirements-dev.lock
       - name: Run offline foundation gate
         run: python -B -W error tools/validate.py --shard ${{ matrix.shard }}/2
       - name: Publish exhaustive shard evidence
@@ -116,7 +116,7 @@ jobs:
           python-version-file: .python-version
       - name: Install hash-locked foundation tooling
         run: >-
-          python -m pip --isolated --disable-pip-version-check --no-cache-dir install --require-hashes --only-binary=:all: --no-deps -r requirements-dev.lock
+          python -m pip --isolated --disable-pip-version-check --no-cache-dir install --require-hashes --only-binary=:all: --no-deps -r requirements/requirements-dev.lock
       - name: Run isolated Library scale gate
         run: python -B -W error tools/validate_library_storage.py
 
@@ -134,7 +134,7 @@ jobs:
           python-version-file: .python-version
       - name: Install hash-locked environment installer
         run: >-
-          python -m pip --isolated --disable-pip-version-check --no-cache-dir install --require-hashes --only-binary=:all: --no-deps -r requirements-resolver.lock
+          python -m pip --isolated --disable-pip-version-check --no-cache-dir install --require-hashes --only-binary=:all: --no-deps -r requirements/requirements-resolver.lock
       - name: Prepare isolated reviewed Linux environment
         run: python -B -W error tools/bootstrap_ha.py
       - name: Run required isolated HA health checks
@@ -170,7 +170,7 @@ jobs:
           python-version-file: .python-version
       - name: Install hash-locked environment installer
         run: >-
-          python -m pip --isolated --disable-pip-version-check --no-cache-dir install --require-hashes --only-binary=:all: --no-deps -r requirements-resolver.lock
+          python -m pip --isolated --disable-pip-version-check --no-cache-dir install --require-hashes --only-binary=:all: --no-deps -r requirements/requirements-resolver.lock
       - name: Prepare isolated reviewed Linux environment
         run: python -B -W error tools/bootstrap_ha.py
       - name: Install reviewed optional HA frontend assets

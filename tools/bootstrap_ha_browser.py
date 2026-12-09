@@ -69,11 +69,13 @@ def validate_archive_members(members, root):
 
 def check_browser_review():
     report = json.loads((ROOT / "docs/ha-browser-dependencies.json").read_text(encoding="utf-8"))
-    pins = read_pins((ROOT / "requirements-ha-browser.lock").read_text(encoding="utf-8"))
+    pins = read_pins(
+        (ROOT / "requirements/requirements-ha-browser.lock").read_text(encoding="utf-8")
+    )
     expected = {
         p["name"]: {"version": p["version"], "hashes": {p["sha256"]}} for p in report["packages"]
     }
-    base = read_pins((ROOT / "requirements-ha-linux.lock").read_text(encoding="utf-8"))
+    base = read_pins((ROOT / "requirements/requirements-ha-linux.lock").read_text(encoding="utf-8"))
     if (
         report["schemaVersion"] != 1
         or set(expected) != {"playwright", "pyee"}
@@ -144,7 +146,7 @@ def main():
         raise ValueError(
             "Use a fresh browser directory; never overwrite an existing profile/install."
         )
-    install_supplement("requirements-ha-browser.lock")
+    install_supplement("requirements/requirements-ha-browser.lock")
     for browser in browser_entries(report):
         prepare_browser(browser, destination)
     print("Hash-reviewed browser prepared; no browser/HA started and no Windows installation.")

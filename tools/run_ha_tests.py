@@ -40,7 +40,7 @@ def check_environment():
     if platform.system() != "Linux" or platform.python_version() != toolchain["python"]:
         raise ValueError("HA tests require the pinned Linux environment.")
     for name, pin in read_pins(
-        (ROOT / "requirements-ha-linux.lock").read_text(encoding="utf-8")
+        (ROOT / "requirements/requirements-ha-linux.lock").read_text(encoding="utf-8")
     ).items():
         if importlib.metadata.version(name) != pin["version"]:
             raise ValueError("The installed HA test environment does not match its lock.")
@@ -108,6 +108,8 @@ def run_required_tests(configuration, tests, temporary, *, coverage=False):
             [
                 "-c",
                 str(ROOT / configuration),
+                "--rootdir",
+                str(ROOT),
                 "--basetemp",
                 str(temporary),
                 *coverage_options,
@@ -143,8 +145,8 @@ def main(arguments=None):
     # A private Unix socketpair is required by asyncio's event-loop self-pipe.
     # No network socket, DNS, bind/connect or external Unix service is admitted.
     sys.addaudithook(deny_network)
-    tests = "tests_ha/test_native_attribution.py" if options.native_attribution else "tests_ha"
-    return run_required_tests("pytest-ha.ini", tests, temporary, coverage=options.coverage)
+    tests = "tests/ha/test_native_attribution.py" if options.native_attribution else "tests/ha"
+    return run_required_tests("tests/pytest-ha.ini", tests, temporary, coverage=options.coverage)
 
 
 if __name__ == "__main__":

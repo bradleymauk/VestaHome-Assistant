@@ -218,7 +218,7 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await note.snapshot())["visible"])
         self.assertEqual(events, [])
         await note.set_preferences(0, visible=False)
-        self.assertEqual(events, [("note_schedules", "note_current", "schedules")])
+        self.assertEqual(events, [("note_schedules", "boards", "note_current", "schedules")])
         note = await self.reopen(path)
         self.assertFalse((await note.snapshot())["visible"])
         await note.set_preferences(1, visible=True)

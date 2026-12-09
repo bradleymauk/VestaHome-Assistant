@@ -237,6 +237,8 @@ class NoteHistoryStore:
             or NotePlayground.schedule_revision(data) != previous_schedule_revision
         ):
             scopes += ("note_schedules",)
+        if data["visible"] != previous_data.get("visible", True):
+            scopes += ("boards",)
         if (
             captures
             or data["visible"] != previous_data.get("visible", True)

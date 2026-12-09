@@ -1,0 +1,251 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {ScheduleClient,SchedulePanel,defaultScheduleLocal,ownScheduleCancel} from '../../custom_components/vestahome/frontend/schedule-panel.js';
+import {BoardSession} from '../../custom_components/vestahome/frontend/session.js';
+import {Draft} from '../../custom_components/vestahome/frontend/editor.js';
+import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from '../../custom_components/vestahome/frontend/note-board-settings.js';
+import {CAPTURED_NOTE_SOURCE_ID} from '../../custom_components/vestahome/frontend/rotation-blank-source.js';
+
+const identity='00000000-0000-4000-8000-000000000001',requestId='00000000-0000-4000-8000-000000000002';
+const message=()=>({version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))});
+const response=outcome=>({payload:JSON.stringify({state:'ready',store_id:identity,generation:'2',operation_id:requestId,publication_outcome:outcome,entries:[],quiet:{enabled:false,periods:Array.from({length:7},()=>({enabled:true,start:'20:30',end:'07:00'}))}})});
+const deferred=()=>{let resolve;return {promise:new Promise(yes=>resolve=yes),resolve};};
+
+test('Schedule confirmation cannot acknowledge a replacement original at the same generation',()=>{
+  const connection={},page={connected:true,generation:'1'},original={operation:requestId};
+  const panel=Object.assign(Object.create(SchedulePanel.prototype),{
+    workspace:{_hass:{connection}},page,epoch:0,
+    action:{op:'acknowledge_original',scope:page,epoch:0,connection,original},
+    confirm:{querySelector:()=>({checked:false}),close(){}},
+    client:{pendingOriginal:()=>({...original})},
+    run:()=>assert.fail('The reviewed original was replaced'),
+  });
+  panel.confirmChoice();
+  assert.equal(panel.action,null);
+});
+
+for(const rotation of [false,true])test(`Direct physical Note ${rotation?'Rotation':'Board'} Schedule recovers a lost create reply by reading the receipt`,async()=>{
+  const native='direct-note',calls=[];
+  const {payload}=response('published');
+  const page=JSON.parse(payload);
+  let captured;
+  const workspace={isConnected:true,draft:new Draft({A:'A'},'Note'),error:{},update(){},
+    readTransition:()=>({strategy:'column'}),_hass:{connection:{connected:true},user:{id:'owner',is_admin:true},
+      async callWS(command){
+        if(command.type==='vestahome/library')return {connected:false};
+        const data=JSON.parse(command.payload);
+        calls.push(data.op);
+        if(data.op==='create'){captured=data;throw new Error('reply lost');}
+        if(data.op==='get')return {payload:JSON.stringify({...page,entry:{id:captured.id,...captured.definition}})};
+        return {payload:JSON.stringify({...page,operation_id:captured?.request_id,original_outcome:'committed'})};
+      }}};
+  const physicalTarget={entry_id:native,product:'Note',publication_mode:'direct'};
+  workspace.capabilities={note_boards:[physicalTarget]};
+  workspace.notePlayground={active:true,canSchedule:true,canBrowse:true,generation:0,physicalTarget};
+  const client=new ScheduleClient(()=>workspace._hass,new Set(['Blank','A']));
+  const panel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,client,scheduledMode:true,
+    epoch:0,dialog:{open:false},inlineFields:{local:{value:'2027-01-01T12:00',reportValidity:()=>true},repeat:{value:'weekly'}}});
+  if(rotation){
+    const entries=[identity,requestId].map((id,index)=>({id,board:CAPTURED_NOTE_SOURCE_ID,
+      message:workspace.draft.message(),transition:{strategy:index?'reverse-column':'column'}}));
+    const definition={target_id:native,message:{version:1,kind:'rotation',
+      definition:{version:2,product:'Note',frequency_minutes:5,duration_minutes:20,entries}},
+      options:{},local:'2027-01-01T12:00',repeat:'weekly'};
+    await assert.rejects(panel.createCapturedInline(definition,()=>{}));
+    assert.equal(captured.definition.message.definition.entries[1].transition.strategy,'reverse-column');
+  }else await panel.createInline();
+  assert.equal(captured.definition.target_id,native);
+  if(!rotation){
+    assert.equal(captured.definition.message.product,'Note');
+    assert.equal(captured.definition.message.frame.columns,15);
+    assert.equal(captured.definition.options.strategy,'column');
+  }
+  await client.reconcile();
+  assert.equal(client.pending,null);
+  const entry=await client.request({op:'get',store_id:identity,generation:page.generation,id:captured.id});
+  assert.deepEqual(entry.message,captured.definition.message);
+  assert.deepEqual(calls,['list','create','original','get']);
+});
+
+test('Scheduled Delete uses one existing cancellation review for single and selected rows, including action-button focus',()=>{
+  for(const mode of ['single','bulk','action-focus','repeat','claimed','denied','pending','editor']){
+    const calls=[],entry={id:identity,state:mode==='claimed'?'claimed':'missed',can_cancel:mode!=='denied'},row={},target=mode==='action-focus'?{closest:selector=>selector==='.schedule-row'?row:null}:row;
+    const panel=Object.assign(Object.create(SchedulePanel.prototype),{page:{connected:true},client:{pending:mode==='pending'?{}:null},cancelSelection:new Set(mode==='bulk'?[identity,requestId]:[]),cancelEntries:()=>assert.fail('Delete wrote without review'),ask:(kind,row)=>calls.push([kind,row])});
+    if(mode==='editor')target.matches=()=>true;
+    panel.key({key:'Delete',target,currentTarget:row,repeat:mode==='repeat',preventDefault(){},stopPropagation(){}},entry,0);
+    assert.equal(calls.length,['single','bulk','action-focus'].includes(mode)?1:0,mode);
+    if(calls.length)assert.deepEqual(calls[0],mode==='bulk'?['delete_selected',undefined]:['delete',entry]);
+  }
+});
+
+test('Default schedule time uses the scheduler zone, rounds up, and carries midnight',()=>{
+  assert.equal(defaultScheduleLocal(new Date('2026-11-10T04:54:01Z'),'America/New_York'),'2026-11-10T00:00');
+  assert.equal(defaultScheduleLocal(new Date('2026-11-09T14:20:00Z'),'America/New_York'),'2026-11-09T09:25');
+});
+
+test('Inline Schedule submits the selected live board and refuses a target switch during the read',async()=>{
+  const calls=[],local={value:'2027-01-01T12:00',reportValidity:()=>true},repeat={value:'weekly'};
+  const workspace={entryId:'selected-board',_hass:{connection:{}},session:{canSend:true},isConnected:true,
+    draft:new Draft({}),readTransition:()=>({strategy:'classic'}),update(){},error:{}};
+  const page={state:'ready',store_id:identity,generation:'1'};
+  const panel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,scheduledMode:true,epoch:0,dialog:{open:false},
+    inlineFields:{local,repeat},
+    client:{generation:0,pending:null,list:async()=>page,change:async payload=>calls.push(payload)}});
+  await SchedulePanel.prototype.createInline.call(panel);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].definition.target_id,'selected-board');
+  assert.equal(calls[0].definition.local,local.value);
+  assert.equal(calls[0].definition.repeat,'weekly');
+  const wait=deferred();
+  panel.client.list=()=>wait.promise;
+  const submission=SchedulePanel.prototype.createInline.call(panel);
+  workspace.entryId='another-board';
+  wait.resolve(page);
+  await submission;
+  assert.equal(calls.length,1);
+});
+
+test('Connected Playground schedule uses the admitted portable ID and rejects missing or changed mapping',async()=>{
+  for(const mode of ['mapped','missing','changed','wrong-target']){
+    const native='native-playground',calls=[],local={value:'2027-01-01T12:00',reportValidity:()=>true},repeat={value:'once'};
+    const board={entry_id:native,shared_board:mode==='missing'?undefined:identity};
+    const quiet={enabled:false,time_zone:'UTC',days:Array.from({length:7},(_,day)=>({day,enabled:false,start_minute:0,end_minute:0}))};
+    const workspace={entryId:native,capabilities:{boards:[board]},_hass:{connection:{connected:true},async callWS(command){
+      const {op}=JSON.parse(command.payload);
+      return {payload:JSON.stringify({version:2,result:op==='policy'?{collection:identity,policy_revision:'1',role:null,group:null}:{collection:identity,revision:'1',quiet_hours:quiet}})};
+    }},session:{canSend:true},isConnected:true,draft:new Draft({}),readTransition:()=>({}),update(){},error:{}};
+    const panel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,scheduledMode:true,epoch:0,dialog:{open:false},
+      inlineFields:{local,repeat},client:{generation:0,pending:null,
+        async list(){if(mode==='changed')board.shared_board=requestId;return {state:'ready',connected:true,store_id:identity,generation:'1',targets:[{id:mode==='wrong-target'?requestId:identity}]};},
+        async change(payload){calls.push(payload);return null;}}});
+    await panel.createInline();
+    assert.equal(calls.length,mode==='mapped'?1:0,mode);
+    if(calls.length)assert.equal(calls[0].definition.target_id,identity);
+  }
+});
+
+test('The shared inline Schedule controls retain separate mode, date and repeat for Note and Flagship',()=>{
+  const toggle=()=>({attrs:{},getAttribute(key){return this.attrs[key];},setAttribute(key,value){this.attrs[key]=value;}});
+  const workspace={send:{},update(){},notePlayground:{active:false,canSchedule:true}};
+  const local={value:''},repeat={value:'once'},now=toggle(),schedule=toggle();
+  const panel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,inlineDrafts:new Map(),inlineTiming:{dataset:{}},
+    inlineFields:{local,repeat,now,schedule,calendar:{sync(){}},suggestedDate:()=> '2027-01-01T12:00'}});
+  panel.setInlineMode(true);local.value='2027-02-01T12:00';repeat.value='daily';
+  workspace.notePlayground.active=true;panel.syncInlineMode();
+  assert.equal(panel.scheduledMode,false);
+  panel.setInlineMode(true);local.value='2027-03-01T12:00';repeat.value='weekly';
+  assert.equal(schedule.getAttribute('aria-pressed'),'true');
+  assert.equal(now.getAttribute('aria-pressed'),'false');
+  workspace.notePlayground.active=false;panel.syncInlineMode();
+  assert.deepEqual([panel.scheduledMode,local.value,repeat.value],[true,'2027-02-01T12:00','daily']);
+  workspace.notePlayground.active=true;panel.syncInlineMode();
+  assert.deepEqual([panel.scheduledMode,local.value,repeat.value],[true,'2027-03-01T12:00','weekly']);
+});
+
+test('Note inline Schedule uses the real checkpoint owner and recovers a lost reply without replay',async()=>{
+  const draft=new Draft({A:'A'},'Note');draft.type('A');
+  const requests=[],local={value:'2027-01-01T12:00',reportValidity:()=>true},repeat={value:'weekly'};
+  const note={active:true,canBrowse:true,canSchedule:true,generation:2},hass={connection:{connected:true},user:{id:'inline-admin',is_admin:true}};
+  const workspace={_hass:hass,draft,notePlayground:note,isConnected:true,error:{},update(){},
+    readTransition(){assert.fail('Note cannot use Flagship transitions.');}};
+  const client=new ScheduleClient(()=>workspace._hass,new Set(['Blank','A']));
+  const panel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,scheduledMode:true,epoch:0,dialog:{open:false},inlineFields:{local,repeat},client});
+  const idForAnotherSchedule=identity;
+  let row,committed,loseReply=false,hidden=false,wrongRow=false;
+  hass.callWS=async command=>{
+    if(command.action==='status')return {};
+    assert.equal(command.type,'vestahome/schedules');
+    const request=JSON.parse(command.payload);
+    requests.push(request);
+    if(request.op==='create'){
+      row={id:wrongRow?idForAnotherSchedule:request.id,target:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,product:'Note',local:local.value,repeat:repeat.value,state:'active',zone:'UTC'};
+      committed={request_id:request.request_id,revision:Number(request.generation)+1};
+      if(loseReply)throw Error('synthetic lost reply');
+    }
+    return {payload:JSON.stringify({target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,visible:!hidden,revision:committed?.revision??1,
+      entries:row?[row]:[],...(request.op!=='list'?{receipt:committed}:{})})};
+  };
+  await panel.createInline();
+  assert.equal(client.pendingNoteSchedule,null);
+  assert.deepEqual(requests[1].definition,{target_id:VIRTUAL_NOTE_PLAYBACK_TARGET_ID,local:local.value,repeat:'weekly',options:{},message:draft.message()});
+  assert.equal(requests[1].generation,'1');
+  hidden=true;await panel.createInline();assert.match(workspace.error.textContent,/unavailable/);
+  hidden=false;loseReply=true;await panel.createInline();await panel.createInline();
+  assert.match(workspace.error.textContent,/unresolved/);
+  assert.equal(client.pendingNoteSchedule.request_id,committed.request_id);
+  await client.reconcile({note:true});
+  assert.equal(client.pendingNoteSchedule,null);
+  assert.deepEqual(requests.map(row=>row.op),['list','create','list','list','create','original']);
+  assert.equal(requests.at(-1).operation,committed.request_id);
+
+  loseReply=false;wrongRow=true;
+  await panel.createInline();
+  assert.equal(client.pendingNoteSchedule.request_id,committed.request_id);
+  assert.match(workspace.error.textContent,/unresolved/);
+  await panel.createInline();
+  assert.deepEqual(requests.slice(-2).map(request=>request.op),['list','create']);
+});
+
+test('Retired Note inline Schedule reads cannot dispatch after a draft edit or product switch',async()=>{
+  for(const mode of ['draft','switch','authority']){
+    const draft=new Draft({A:'A'},'Note'),local={value:'2027-01-01T12:00',reportValidity:()=>true},wait=deferred();
+    const note={active:true,canBrowse:true,canSchedule:true,generation:2};
+    const workspace={_hass:{connection:{},user:{id:'inline-admin'}},draft,notePlayground:note,isConnected:true,error:{},update(){}};
+    const panel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,scheduledMode:true,epoch:0,dialog:{open:false},
+      inlineFields:{local,repeat:{value:'once'}},client:{generation:0,list:()=>wait.promise,change(){assert.fail('retired create');}}});
+    const creating=panel.createInline();
+    if(mode==='draft')draft.type('A');else if(mode==='switch')note.active=false;else note.canBrowse=false;
+    wait.resolve({note:true,state:'ready',store_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,generation:4,targets:[{id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID}]});
+    await creating;
+    assert.equal(panel.working,false);
+  }
+});
+
+test('Rotation inline scheduling shares the verified writer and retires stale authority before creating anything',async()=>{
+  for(const mode of ['success','connection','epoch','generation','pending','unavailable','target','failure']){
+    const calls=[],workspace={_hass:{connection:{}},isConnected:true,update(){}},definition={target_id:'board',message:{version:1,kind:'rotation',definition:{entries:[]}},local:'2027-01-01T12:00',repeat:'once',options:{}};
+    const panel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,epoch:0,dialog:{open:false},client:{generation:0,pending:null,
+      async list(){if(mode==='connection')workspace._hass.connection={};if(mode==='epoch')panel.epoch++;if(mode==='generation')this.generation++;if(mode==='pending')this.pending={request_id:requestId};return {state:mode==='unavailable'?'unavailable':'ready',store_id:identity,generation:'1',connected:false};},
+      async change(payload){calls.push(payload);if(mode==='failure'){this.pending=payload;throw Error('lost reply');}return {state:'ready'};}}});
+    if(mode==='target')panel.client.list=async()=>({state:'ready',connected:true,targets:[]});
+    if(mode==='success')await panel.createRotationInline(definition,()=>{},null);else await assert.rejects(panel.createRotationInline(definition,()=>{},null));
+    assert.equal(panel.working,false);assert.equal(calls.length,['success','failure'].includes(mode)?1:0,mode);
+    if(calls.length){assert.equal(calls[0].definition,definition);assert.equal(calls[0].store_id,identity);assert.equal(calls[0].generation,'1');assert.ok(calls[0].request_id);}
+    if(mode==='failure'){const original=panel.client.pending;await assert.rejects(panel.createRotationInline(definition,()=>{},null));assert.equal(panel.client.pending,original);assert.equal(calls.length,1);}
+  }
+});
+
+test('Escape unwinds only the innermost schedule editor or review, never its management dialog too',()=>{
+  const closed=[],dialog=name=>({open:true,close(){this.open=false;closed.push(name);}}),main=dialog('main'),edit=dialog('edit'),confirm=dialog('confirm');let prevented=0;const event={preventDefault(){prevented++;},stopPropagation(){}};
+  ownScheduleCancel(event,main,edit,confirm);assert.deepEqual(closed,['confirm']);assert.equal(main.open,true);ownScheduleCancel(event,main,edit,confirm);assert.deepEqual(closed,['confirm','edit']);assert.equal(main.open,true);ownScheduleCancel(event,main,edit,confirm);assert.deepEqual(closed,['confirm','edit','main']);assert.equal(prevented,3);
+});
+
+test('Schedule original request deeply owns its board snapshot and survives same-connection disconnect',async()=>{
+  const wait=deferred(),listeners=new Map(),connection={addEventListener:(key,fn)=>listeners.set(key,fn),removeEventListener:key=>listeners.delete(key)};
+  const client=new ScheduleClient(()=>({connection,callWS:()=>wait.promise}),new Set(['Blank']));
+  const payload={op:'create',store_id:identity,generation:'1',request_id:requestId,id:identity,definition:{target_id:'synthetic',local:'2027-01-01T12:00',repeat:'once',message:message(),options:{}}};
+  const action=client.change(payload);payload.definition.message.bits[0][0]='A';listeners.get('disconnected')();wait.resolve(response('committed'));await assert.rejects(action);
+  assert.equal(client.pending.definition.message.bits[0][0],'Blank');assert.ok(Object.isFrozen(client.pending.definition.message.bits[0]));assert.equal(listeners.size,0);
+});
+test('Pending manual publication is checked by reading the original outcome without issuing a new send',async()=>{
+  let outcome='pending';const calls=[],hass={connection:{},callWS:async command=>{
+    const request=JSON.parse(command.payload);calls.push(request);
+    const reply=response(outcome);
+    if(request.op==='original')reply.payload=JSON.stringify({...JSON.parse(reply.payload),original_outcome:outcome});
+    return reply;
+  }};
+  const client=new ScheduleClient(()=>hass,new Set(['Blank'])),payload={op:'publish_now',request_id:requestId,store_id:identity,generation:'1',id:identity,revision:1,confirm:true,override_quiet:false};
+  await assert.rejects(client.change(payload),{code:'schedule_action_pending'});
+  await assert.rejects(client.reconcile(),{code:'schedule_action_pending'});
+  assert.ok(client.pending);outcome='blocked';
+  assert.equal((await client.reconcile()).publication_outcome,'blocked');
+  const original={op:'original',request:payload};
+  assert.deepEqual(calls,[payload,original,original]);assert.equal(client.pending,null);
+});
+test('Quiet-hours refusal never silently retries and a subsequent explicit request carries only its one-send approval',async()=>{
+  const calls=[],callbacks=[],connection={connected:true,addEventListener(){},removeEventListener(){},subscribeMessage:async callback=>{callbacks.push(callback);return()=>{};}};
+  const hass={connection,callWS:async command=>{calls.push(command);if(calls.length===1)throw Object.assign(new Error('synthetic refusal'),{code:'quiet_hours'});return {publish_status:'acknowledged'};}};
+  const session=new BoardSession(()=>{});await session.connect(hass,'synthetic',new Set(['Blank','A']));callbacks[0]({sequence:1,state:{current:message(),read_success:true,stale:false,publish_status:'idle',readback_status:'idle'}});
+  const draft=new Draft({A:'A'});await session.send(draft);assert.equal(calls.length,1);assert.equal(session.quietBlocked,true);assert.match(session.notice,/blocked/);
+  await session.send(draft,undefined,{quiet_override:true});assert.equal(calls.length,2);assert.equal(calls[1].quiet_override,true);assert.equal(session.quietBlocked,false);session.disconnect();
+});

@@ -39,7 +39,7 @@ if ($LASTEXITCODE -ne 0 -or $actualVersion -cne $toolchain.python) {
 }
 & $python -I -m ensurepip
 if ($LASTEXITCODE -ne 0) { throw 'Private runtime pip initialization failed.' }
-& $python -I -m pip --isolated --disable-pip-version-check --no-cache-dir install --require-hashes --only-binary=:all: --no-deps -r (Join-Path $repositoryRoot 'requirements-dev.lock')
+& $python -I -m pip --isolated --disable-pip-version-check --no-cache-dir install --require-hashes --only-binary=:all: --no-deps -r (Join-Path $repositoryRoot 'requirements/requirements-dev.lock')
 if ($LASTEXITCODE -ne 0) { throw 'Hash-locked foundation-tool installation failed.' }
 Write-Host "Private runtime ready: $python"
 Write-Host 'No PATH, registry, system Python, HA installation or device configuration was changed.'

@@ -18,6 +18,10 @@ export const styles = `
   :host([workspace-error])>main{opacity:.12;filter:grayscale(1);pointer-events:none;user-select:none;}
   dialog.workspace-error{box-sizing:border-box;width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;border-radius:0;padding:32px;background:transparent;color:var(--vh-text-primary);}
   dialog.workspace-error[open]{display:grid;place-items:center;}
+  :host([workspace-reconnecting]) :is(header,main){visibility:hidden;}
+  :host([workspace-reconnecting]) dialog.workspace-error{background:var(--vh-surface-window);}
+  .workspace-error-message nav:not(:has(>button:not([hidden]))){display:none;}
+  .workspace-error-message button[hidden]{display:none;}
   dialog.workspace-error::backdrop{background:rgba(0,0,0,.78);}
   .workspace-error-message{box-sizing:border-box;max-width:720px;padding:32px;border:1px solid var(--vh-text-error);border-radius:12px;background:var(--vh-surface-window);text-align:center;}
   .workspace-error-message h2{margin:0 0 16px;color:var(--vh-text-error);font-size:28px;line-height:1.3;}
@@ -39,6 +43,7 @@ export const styles = `
   .rotation-browser-rows{display:flex;flex-direction:column;gap:8px;flex:1;min-height:0;overflow:auto;}
   .rotation-browser-rows>.rotation-browse-row{flex:none;}
   [data-rotation-browser][hidden]{display:none;}
+  :is(.schedule-panel,[data-rotation-browser]) button[data-retained-read-control]:disabled{opacity:1;}
   .rotation-browser-empty{display:grid;place-items:center;min-height:180px;text-align:center;}
   .category-sidebar>details[open]{display:flex;flex-direction:column;flex:1;min-height:0;overflow:auto;}
   .category-sidebar>details[hidden],.category-sidebar>details>summary[hidden]{display:none;}

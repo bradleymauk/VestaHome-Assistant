@@ -18,11 +18,13 @@ export class NativeRoomRefresh{
   apply(snapshot){
     const workspace=this.workspace,panel=workspace.settingsPanel?.boards;
     if(!workspace.capabilities||snapshot.recovery)return;
-    workspace.boardSettings=snapshot;panel?.updateMetadata(snapshot);workspace.applyPhysicalNoteMetadata?.(snapshot);workspace.applyBoardAppearance?.();
-    if(workspace.settingsPanel?.dialog?.open&&panel?.snapshot&&!panel.busy){
-      if(!panel.dirty())panel.adopt(snapshot);
-      else panel.q('[data-board-status]').textContent=T.changed;
+    if(workspace.settingsPanel?.dialog?.open&&panel?.snapshot&&!panel.busy&&!panel.dirty()){
+      panel.adopt(snapshot);
+      return;
     }
+    workspace.boardSettings=snapshot;panel?.updateMetadata(snapshot);workspace.applyBoardAppearance?.();
+    if(workspace.settingsPanel?.dialog?.open&&panel?.snapshot&&!panel.busy)
+      panel.q('[data-board-status]').textContent=T.changed;
   }
   refresh(){
     if(!this.workspace.isConnected||!this.workspace.capabilities)return Promise.resolve();

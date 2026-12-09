@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {reconcileCategoryRows} from '../custom_components/vestahome/frontend/library-layout.js';
-import {recordNode} from '../tests_frontend/record-test-dom.mjs';
+import {recordNode} from '../tests/frontend/record-test-dom.mjs';
 
 if(process.version!=='v'+readFileSync(new URL('../.node-version',import.meta.url),'utf8').trim())throw Error('Use the pinned Node runtime.');
 const cases=[];

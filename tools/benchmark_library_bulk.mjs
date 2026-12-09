@@ -2,9 +2,9 @@
 // carriers. No URL, credentials, production path or UI automation is accepted.
 import {performance} from 'node:perf_hooks';
 import assert from 'node:assert/strict';
-import {bulkBoardFixture} from '../tests_frontend/library-bulk-fixture.mjs';
-import {deletedFixture} from '../tests_frontend/deleted-rotation-fixture.mjs';
-import {withRecordDom} from '../tests_frontend/record-test-dom.mjs';
+import {bulkBoardFixture} from '../tests/frontend/library-bulk-fixture.mjs';
+import {deletedFixture} from '../tests/frontend/deleted-rotation-fixture.mjs';
+import {withRecordDom} from '../tests/frontend/record-test-dom.mjs';
 
 const median=values=>[...values].sort((a,b)=>a-b)[Math.floor(values.length/2)];
 const results=[];

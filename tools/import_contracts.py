@@ -421,7 +421,7 @@ def generated_ui_labels(contents):
 
 
 def load_lock():
-    lock = json.loads((ROOT / "contracts.lock.json").read_text(encoding="utf-8"))
+    lock = json.loads((ROOT / "contracts/locks/contracts.lock.json").read_text(encoding="utf-8"))
     overrides = lock.get("textResourceOverrides", {})
     text_revision = lock.get("textResourceRevision")
     if (
@@ -524,7 +524,9 @@ def refresh_ui_labels(source, revision):
         (ROOT / "contracts" / path).write_bytes(data)
     if labels != previous:
         UI_LABELS.write_bytes(labels)
-    (ROOT / "contracts.lock.json").write_bytes((json.dumps(updated, indent=2) + "\n").encode())
+    (ROOT / "contracts/locks/contracts.lock.json").write_bytes(
+        (json.dumps(updated, indent=2) + "\n").encode()
+    )
 
 
 def generated_values(contents):

@@ -593,8 +593,9 @@ Saved/Deleted rotation chronology preserves canonical fractional date precision
 below milliseconds, equivalent UTC offsets, identity ties and undated-last order.
 Date keys are computed once per admitted metadata row; no occurrence payload is
 read for sorting and no stored ordering or record is rewritten.
-The canonical numbered WPF/HA Library parity inventory lives in VestaHome TODO.md
-under BACK-150 / HA-003; do not duplicate its open-item status here.
+Repository Issues own live WPF/HA Library parity status under BACK-150 /
+HA-003. VestaHome TODO retains the numbered inventory as historical evidence;
+do not duplicate open-item status here.
 
 Board rendering retains unchanged preview-marker/accessibility attributes.
 Accessible text is still derived from current logical cells, the current glyph
@@ -925,7 +926,7 @@ the list. Text inputs, IME composition, row actions and disabled/retired authori
 retain ownership; repeated Delete never starts another destructive action.
 
 Board housing/bit-face geometry derives from the hash-pinned measured Flagship
-profile in `preview-geometry-contracts.lock.json`. The independent JS fit matches
+profile in `contracts/locks/preview-geometry-contracts.lock.json`. The independent JS fit matches
 WPF's 90% measured gaps and halved vertical housing margins, with centered faces
 inside the 888:329 housing. CSS coordinates scale with the housing; author/privacy
 badges remain overlays and do not participate in the board dimensions. Empty
@@ -1255,6 +1256,27 @@ Surviving single/bulk selection, inline previews, category, frame offset, focus 
 both scroll axes remain. A fallback resets position and gives list focus when the
 old focused row disappeared. Navigating to another page/frame retires the quiet
 read before it can publish. Installed desktop clamping/compositing remains separate.
+
+On HA connection loss, the workspace uses the startup recovery dialog to cover
+the editor and any open dialogs. The draft is retained; reconnection never
+replays an action. Note and Flagship both observe the HA transport directly.
+
+The browser stores the Playground Assistant Note startup selection through the
+same Board Settings transaction as configured Boards. A legacy visible Note
+favorite can still start the workspace until a shared startup preference is
+changed. Choosing, clearing or replacing the shared selection retires that fallback.
+Hiding the virtual Note retires its startup default even after Show or restart.
+The hide commits its visibility revision with the Note and schedules. Board
+Settings compares the saved startup selection to that revision, leaving existing
+transaction and publication originals intact. A confirmed Settings snapshot
+updates the picker for both products before choosing a visible replacement.
+
+When entering Saved or Deleted, the rail keeps its labels and scroll position.
+The outgoing rail is inert and suppresses its counts until the verified
+destination rows are ready. The disclosure headings retain their styling during
+that read. Schedule refreshes and verified Rotation Browse reads keep the
+appearance of controls that were enabled when temporarily locking them.
+Settings keeps unchanged Board cards mounted through refresh.
 
 The Library category rail animates only a reorder within the same view and
 unchanged row membership. Returning filtered categories on a tab switch settles
@@ -2616,7 +2638,7 @@ reconciliation across board/template stores. Source/data editors and AI are not
 enabled. Static hosting cannot
 provide these command backends; no parallel Templates interface is permitted.
 
-The owner prohibits parallel demo interfaces. tests_frontend/workspace-review.html mounts
+The owner prohibits parallel demo interfaces. tests/frontend/workspace-review.html mounts
 the normal workspace from index.js, including the same LibraryPanel and
 LibraryClient used by the installed product. There is no review-mode UI bypass,
 ReviewLibrary model or alternate Saved/Deleted renderer. The loopback-only
@@ -2628,7 +2650,7 @@ Refresh retains them; stopping the server removes the owned temporary store.
 The same production Saved/Deleted row actions, metadata, inline edit, selection,
 hover, confirmation and receipt handling now drive local visual review. Fixes
 belong in product components. Historical scheduling prototype code is under
-tests_frontend/archive for test/design evidence only, not product or preview
+tests/frontend/archive for test/design evidence only, not product or preview
 imports. Product scheduling, History and publication/storage owners now back this
 review as well; only its host/provider/clock wake are synthetic. Actual HA auth
 and installed lifecycle are not established by this loopback fixture.
@@ -2697,7 +2719,7 @@ fallback guidance remains platform-specific.
 
 The editing tests read contracts/spec/test-vectors/playground-editing-v1.json,
 authenticated from committed WPF source through the existing importer and pinned
-contracts.lock.json. The temporary candidate mirror is replaced by that owned
+contracts/locks/contracts.lock.json. The temporary candidate mirror is replaced by that owned
 contract; runtime imports still do not load .NET code. Offline Draft/event tests
 do not prove native clipboard/IME, dialog geometry or installed HA browser acceptance.
 

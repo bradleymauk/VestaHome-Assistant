@@ -56,7 +56,9 @@ def generated(data):
 
 
 def import_or_check(source=None):
-    lock = json.loads((ROOT / "transition-contracts.lock.json").read_text(encoding="utf-8"))
+    lock = json.loads(
+        (ROOT / "contracts/locks/transition-contracts.lock.json").read_text(encoding="utf-8")
+    )
     if (
         set(lock) != {"schemaVersion", "sourcePath", "sourceKind", "sha256"}
         or type(lock["schemaVersion"]) is not int

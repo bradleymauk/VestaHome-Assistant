@@ -1,7 +1,7 @@
 # Reviewed foundation toolchain
 
 Reviewed 2026-10-15. Versions are owned by toolchain.json, .python-version and
-requirements-dev.lock; upgrades are reviewed changes, never floating installs.
+requirements/requirements-dev.lock; upgrades are reviewed changes, never floating installs.
 
 ## Installed developer tools
 
@@ -55,7 +55,7 @@ install HA into the private Windows foundation runtime.
 ## Optional HA lock maintenance
 
 uv 0.13.1 (MIT OR Apache-2.0, no Python runtime dependencies) is approved only
-as a metadata resolver, through requirements-resolver.lock's exact Windows x64
+as a metadata resolver, through requirements/requirements-resolver.lock's exact Windows x64
 wheel hash. PyPI listed no vulnerability records at review on 2026-10-15.
 Resolve for Linux x64/CPython 3.14.8 explicitly, with public PyPI, disabled user
 configuration, no managed Python downloads and no source builds. Resolution does
@@ -106,7 +106,7 @@ https://pypi.org/pypi/PyRIC/0.1.6.3/json
 
 Playwright Python 1.64.0's exact Linux x64 wheel (Apache-2.0, bundled Node and
 third-party notices retained) and pyee 14.0.0's pure wheel (original MIT license
-inspected) are admitted by requirements-ha-browser.lock. Their public
+inspected) are admitted by requirements/requirements-ha-browser.lock. Their public
 version-specific PyPI metadata lists no advisories at review; this is a snapshot,
 not a comprehensive vulnerability audit. Playwright requires pyee >=13,<15 and
 greenlet >=3.1.1,<4; pyee requires typing-extensions. The existing reviewed base
@@ -163,7 +163,7 @@ https://www.mozilla.org/MPL/2.0/
 The official HA 2026.10.1 frontend manifest selects
 `home-assistant-frontend==20260930.3`. Its public PyPI metadata declares
 Apache-2.0, no Python dependencies and no listed vulnerability records at review.
-`requirements-ha-frontend.lock` admits only the exact 110,733,872-byte pure-Python
+`requirements/requirements-ha-frontend.lock` admits only the exact 110,733,872-byte pure-Python
 wheel, SHA-256 `700acb1eda07b03cf104e037310575c4626ed4ba56868a80f56851d661bf1c1e`.
 `ha-frontend-dependency.json` records provenance and review observations. The
 sdist is not admitted. This is test-only serving of upstream compiled assets,

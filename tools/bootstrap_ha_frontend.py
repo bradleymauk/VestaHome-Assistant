@@ -17,7 +17,9 @@ from tools.review_ha_lock import read_pins  # noqa: E402 - Script-root bootstrap
 def check_frontend_review():
     report = json.loads((ROOT / "docs/ha-frontend-dependency.json").read_text(encoding="utf-8"))
     toolchain = json.loads((ROOT / "toolchain.json").read_text(encoding="utf-8"))
-    pins = read_pins((ROOT / "requirements-ha-frontend.lock").read_text(encoding="utf-8"))
+    pins = read_pins(
+        (ROOT / "requirements/requirements-ha-frontend.lock").read_text(encoding="utf-8")
+    )
     if (
         report["schemaVersion"] != 1
         or report["homeassistantBaseline"] != toolchain["homeassistantBaseline"]
@@ -86,7 +88,7 @@ def install_supplement(lock_name):
 
 def main():
     check_frontend_review()
-    install_supplement("requirements-ha-frontend.lock")
+    install_supplement("requirements/requirements-ha-frontend.lock")
     print("Reviewed frontend assets installed in disposable Linux venv; no HA server started.")
 
 

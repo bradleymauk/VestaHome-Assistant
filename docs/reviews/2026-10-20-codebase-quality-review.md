@@ -18,7 +18,7 @@ runtime, frontend and delivery/test tooling. Direct boundary inspection included
 | Lifetimes and background work | coordinator.py, presentation_source.py, history_capture.py, library_service.py, library_host.py, schedule_runtime.py | Generation fencing, retained worker ownership and acknowledgement/History separation are valuable. Scheduler-first shutdown leaves an admission hole: BACK-065. |
 | Storage and recovery | library_database.py, installation/service ownership, content_backup.py, content_admin.py, mixed-recovery ownership and existing crash tests | Explicit paths, transactional generations/receipts, offline non-overwriting restore and retained template stores should be preserved. No new migration, data-loss or corruption defect was established by this review. |
 | Frontend and accessibility | index.js, session.js, editor.js, Library/History/Manage/Settings panels, shared chrome/styles and associated tests | Session fencing and local-only preferences are positive. Settings dismissal and duplicate preview CSS are confirmed defects: BACK-067/068. |
-| Test and delivery consistency | tests_ha/test_schedules.py, test_library_host.py, tests_ha_browser/test_workspace.py, review.html/transport, module packaging, README/ARCHITECTURE/FRONTEND | Offline suites miss the observed paths. Installed browser fixture/assertions and active feature descriptions have drifted: BACK-066/069. |
+| Test and delivery consistency | tests/ha/test_schedules.py, test_library_host.py, tests/ha_browser/test_workspace.py, review.html/transport, module packaging, README/ARCHITECTURE/FRONTEND | Offline suites miss the observed paths. Installed browser fixture/assertions and active feature descriptions have drifted: BACK-066/069. |
 
 Generated catalogs/mappings were assessed through their integrity/consumer
 boundaries rather than manually re-deriving protocol data. No vendor protocol
@@ -77,8 +77,8 @@ SQL or discard an owner to satisfy the deadline.
 
 ## BACK-066: P2 installed browser acceptance has stale fixtures and assertions
 
-Source: tests_ha_browser/test_workspace.py:210-281, 361, 489;
-tests_frontend/review.html:17/29; frontend/library-review.js:7.
+Source: tests/ha_browser/test_workspace.py:210-281, 361, 489;
+tests/frontend/review.html:17/29; frontend/library-review.js:7.
 
 The older synthetic Library browser case serves current review.html but replaces
 neither its review capability token nor its production review transport endpoint.

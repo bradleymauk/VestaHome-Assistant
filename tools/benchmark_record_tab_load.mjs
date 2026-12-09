@@ -1,7 +1,7 @@
 // Offline production-path projection benchmark. No credentials/origin/data paths.
-import {withRecordDom} from '../tests_frontend/record-test-dom.mjs';
-import {recordTabLoadFixture} from '../tests_frontend/record-tab-load-fixture.mjs';
-import '../tests_frontend/isolation.mjs';
+import {withRecordDom} from '../tests/frontend/record-test-dom.mjs';
+import {recordTabLoadFixture} from '../tests/frontend/record-tab-load-fixture.mjs';
+import '../tests/frontend/isolation.mjs';
 
 for(const size of [32,129,500])for(const saved of [false,true])for(const mode of ['eager','deferred'])await withRecordDom(async document=>{
   const create=document.createElement;let created=0;document.createElement=tag=>{created++;return create(tag);};

@@ -1,6 +1,6 @@
 import {readFileSync} from 'node:fs';
 import {performance} from 'node:perf_hooks';
-import {recordNode,withRecordDom} from '../tests_frontend/record-test-dom.mjs';
+import {recordNode,withRecordDom} from '../tests/frontend/record-test-dom.mjs';
 if(process.version!=='v'+readFileSync(new URL('../.node-version',import.meta.url),'utf8').trim())throw Error('Use pinned Node.');
 const registry=new Map(),saved=new Map();for(const name of ['HTMLElement','customElements','window'])saved.set(name,Object.getOwnPropertyDescriptor(globalThis,name));
 globalThis.HTMLElement=class{};globalThis.customElements={get:name=>registry.get(name),define:(name,value)=>registry.set(name,value)};globalThis.window={};

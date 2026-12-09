@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import {performance} from 'node:perf_hooks';
 import {renderBoard} from '../custom_components/vestahome/frontend/board-renderer.js';
 import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
-import {recordNode,withRecordDom} from '../tests_frontend/record-test-dom.mjs';
+import {recordNode,withRecordDom} from '../tests/frontend/record-test-dom.mjs';
 if(process.version!=='v'+readFileSync(new URL('../.node-version',import.meta.url),'utf8').trim())throw Error('Use pinned Node.');
 const cases=[];
 for(const count of [64,128,200]){

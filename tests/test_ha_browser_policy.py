@@ -17,7 +17,7 @@ class BrowserPolicyTests(unittest.TestCase):
         root = run_ha_browser_tests.ROOT
         modules = {
             path.stem.removeprefix("test_")
-            for path in (root / "tests_ha_browser").glob("test_*.py")
+            for path in (root / "tests/ha_browser").glob("test_*.py")
         }
         self.assertEqual(set(run_ha_browser_tests.SUITES), modules)
         workflow = (root / ".github/workflows/validation.yml").read_text(encoding="utf-8")
@@ -41,7 +41,7 @@ class BrowserPolicyTests(unittest.TestCase):
             run_ha_browser_tests.os.environ, {run_ha_browser_tests.ENGINE_ENV: "firefox"}
         ):
             options = run_ha_browser_tests.parse_arguments([])
-            self.assertEqual(run_ha_browser_tests.configure_selection(options), "tests_ha_browser")
+            self.assertEqual(run_ha_browser_tests.configure_selection(options), "tests/ha_browser")
             self.assertEqual(run_ha_browser_tests.browser_engines(), ("chromium", "firefox"))
             for engine in run_ha_browser_tests.ENGINES:
                 for suite in run_ha_browser_tests.SUITES:
@@ -50,7 +50,7 @@ class BrowserPolicyTests(unittest.TestCase):
                     )
                     self.assertEqual(
                         run_ha_browser_tests.configure_selection(options),
-                        f"tests_ha_browser/test_{suite}.py",
+                        f"tests/ha_browser/test_{suite}.py",
                     )
                     self.assertEqual(run_ha_browser_tests.browser_engines(), (engine,))
             run_ha_browser_tests.os.environ[run_ha_browser_tests.ENGINE_ENV] = "unreviewed"
@@ -70,7 +70,7 @@ class BrowserPolicyTests(unittest.TestCase):
 
     def test_browser_collects_cases_without_relaxing_limits_or_discovery(self):
         configuration = configparser.ConfigParser()
-        configuration.read(run_ha_browser_tests.ROOT / "pytest-ha-browser.ini")
+        configuration.read(run_ha_browser_tests.ROOT / "tests/pytest-ha-browser.ini")
         self.assertEqual(
             configuration["pytest"]["addopts"].split(),
             ["-vv", "--tb=short", "--strict-config", "--strict-markers", "--timeout=90"],

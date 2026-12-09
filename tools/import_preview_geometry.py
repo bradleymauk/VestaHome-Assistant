@@ -47,7 +47,7 @@ def generated(data):
 
 
 def import_or_check(source=None):
-    lock = json.loads((ROOT / "preview-geometry-contracts.lock.json").read_text())
+    lock = json.loads((ROOT / "contracts/locks/preview-geometry-contracts.lock.json").read_text())
     if (
         set(lock) != {"schemaVersion", "sourcePath", "sourceKind", "sha256"}
         or type(lock["schemaVersion"]) is not int

@@ -9,9 +9,9 @@ import {boardDetailsEditor,validateBoardDetails,setBoardFieldError} from './boar
 import {dialogChrome,syncDialogChrome,savedFeedback,confirmDialogOnEnter} from './dialog-chrome.js';
 import {boardFeedback} from './board-feedback.js';
 import {NativeBoardMetadataSync,changedNativeBoards} from './native-board-metadata-sync.js';
-import {boardIdentity,boardDisplayName,boardRoom} from './board-identity.js';
+import {boardIdentity,boardDisplayName,boardRoom,visibleConfiguredTargets} from './board-identity.js';
 import {buttonFamily} from './button-families.js';
-import {VIRTUAL_NOTE_DISPLAY_NAME,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,NoteBoardSettings} from './note-board-settings.js';
+import {VIRTUAL_NOTE_DISPLAY_NAME,VIRTUAL_NOTE_STARTUP_ENTRY_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,NoteBoardSettings} from './note-board-settings.js';
 import {renderNotePreview} from './board-renderer.js';
 import {ROWS,COLUMNS,NOTE_ROWS,NOTE_COLUMNS} from './editor.js';
 import {installTabNavigation} from './tab-theme.js';
@@ -72,9 +72,10 @@ export class BoardSettingsPanel {
     for(const input of this.inputs.values())input.disabled=disabled||Boolean(this.snapshot?.recovery);
     for(const fields of this.fields?.values()||[])for(const [name,input] of Object.entries(fields))input.disabled=disabled||Boolean(this.snapshot?.recovery)||(name==='area'&&input.dataset.unavailable==='true');
     for(const button of this.host.querySelectorAll('[data-board-row-action]')){
-      button.disabled=button.dataset.noteSetting
+      const noteSetting=button.dataset.noteSetting;
+      button.disabled=noteSetting&&noteSetting!=='favorite'
         ?this.busy||this.note.busy||button.dataset.boardUnavailable==='true'
-        :disabled||this.client.uncertain||button.dataset.boardUnavailable==='true';
+        :disabled||this.client.uncertain||Boolean(this.snapshot?.recovery)||button.dataset.boardUnavailable==='true';
     }
     for(const fields of this.fields?.values()||[])fields.area?.syncAreaPicker?.();
     this.q('[data-preferred]').disabled=disabled||Boolean(this.snapshot?.recovery);
@@ -170,7 +171,8 @@ export class BoardSettingsPanel {
       }
     }
     const options=[new Option(B.noPreferredBoard,''),...value.boards.filter(board=>board.visible!==false).map(board=>new Option(boardDisplayName(board)+(board.available?'':' · Unavailable'),board.entry_id))];
-    if(value.preferred_entry_id&&!value.boards.some(board=>board.entry_id===value.preferred_entry_id))options.push(new Option(B.unavailableBoardNotConfigured,value.preferred_entry_id));
+    options.push(new Option(VIRTUAL_NOTE_DISPLAY_NAME,VIRTUAL_NOTE_STARTUP_ENTRY_ID));
+    if(value.preferred_entry_id&&value.preferred_entry_id!==VIRTUAL_NOTE_STARTUP_ENTRY_ID&&!value.boards.some(board=>board.entry_id===value.preferred_entry_id))options.push(new Option(B.unavailableBoardNotConfigured,value.preferred_entry_id));
     this.q('[data-preferred]').replaceChildren(...options);this.q('[data-preferred]').value=value.preferred_entry_id??'';
     this.draw();
     this.drawRecovery();
@@ -251,11 +253,16 @@ export class BoardSettingsPanel {
     visual.setAttribute('aria-hidden','true');
     renderNotePreview(visual,note.bits,this.workspace.capabilities.display);
     this.markHiddenPreview(visual,note.visible);
-    editButton(action(UI_LABELS.LibraryCategoryEdit,()=>this.openNoteEditor(note)),UI_LABELS.LibraryCategoryEdit+' — '+VIRTUAL_NOTE_DISPLAY_NAME).dataset.noteSetting='edit';
+    editButton(action(UI_LABELS.LibraryCategoryEdit,()=>this.openNoteEditor(this.note.snapshot)),UI_LABELS.LibraryCategoryEdit+' — '+VIRTUAL_NOTE_DISPLAY_NAME).dataset.noteSetting='edit';
     this.visibilityButton(action,note.visible,()=>this.changeNotePreference('visible')).dataset.noteSetting='visible';
-    this.favoriteButton(action,note.favorite?UI_LABELS.NoteRemoveFavorite:UI_LABELS.NoteFavorite,note.favorite,note.visible,
-      ()=>this.changeNotePreference('favorite')).dataset.noteSetting='favorite';
-    row.append(identity,visual,actions);return row;
+    const preferred=this.q('[data-preferred]');
+    this.favoriteButton(action,UI_LABELS.StartupBoard,note.visible&&preferred.value===VIRTUAL_NOTE_STARTUP_ENTRY_ID,note.visible,()=>{
+      if(!this.snapshot||this.snapshot.recovery||this.busy||this.client.uncertain||!this.note.snapshot?.visible)return;
+      preferred.value=preferred.value===VIRTUAL_NOTE_STARTUP_ENTRY_ID?'':VIRTUAL_NOTE_STARTUP_ENTRY_ID;
+      this.q('[data-board-status]').textContent='';this.draw();
+    }).dataset.noteSetting='favorite';
+    row.append(identity,visual,actions);
+    return this.retainCard(row,this.noteCardSignature(note));
   }
   openNoteEditor(note){
     if(this.editorDialog||this.note.busy||this.note.needsRefresh||this.note.snapshot!==note)return;
@@ -276,17 +283,27 @@ export class BoardSettingsPanel {
     if(await this.note.change(field)===false&&this.settings.dialog.open&&this.settings.pageName==='boards')
       this.q('[data-board-status]').textContent='Note settings could not be confirmed. Refresh to check the current settings.';
   }
+  cardSignature(row){return this.renderedCards?.get(row);}
+  noteCardSignature(note){
+    return JSON.stringify([note.visible,note.profile,note.bits,this.q('[data-preferred]').value===VIRTUAL_NOTE_STARTUP_ENTRY_ID]);
+  }
+  retainCard(row,signature){
+    (this.renderedCards??=new WeakMap()).set(row,signature);
+    return row;
+  }
   syncNoteCard(){
     const host=this.q('[data-board-rows]');
     const old=[...host.children].find(row=>row.dataset.boardId===VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
-    const focused=old?.getRootNode()?.activeElement;
+    const focused=old?.getRootNode?.().activeElement;
     if(this.note.busy&&old){this.lock();return;}
-    const card=this.noteCard();
-    if(card){
+    const note=this.note.snapshot;
+    if(note&&(!old||this.cardSignature(old)!==this.noteCardSignature(note))){
+      const card=this.noteCard();
       if(old)old.replaceWith(card);
       else{host.querySelector('[data-no-board-cards]')?.remove();host.append(card);}
-      if(old?.contains(focused))card.querySelector(`[data-note-setting="${focused.dataset.noteSetting}"]`)?.focus({preventScroll:true});
-    }else old?.remove();
+      if(focused===old)card.focus({preventScroll:true});
+      else if(focused&&old?.contains(focused))card.querySelector(`[data-note-setting="${focused.dataset.noteSetting}"]`)?.focus({preventScroll:true});
+    }else if(!note)old?.remove();
     this.syncBoardKind();
     this.lock();
   }
@@ -295,9 +312,16 @@ export class BoardSettingsPanel {
     if(dismissed!==VIRTUAL_NOTE_WORKSPACE_TARGET_ID){
       this.editorDialog?.close();this.editorDialog?.remove();this.editorDialog=null;
     }
-    const preferred=this.q('[data-preferred]').value,rows=[];
+    const preferred=this.q('[data-preferred]').value,rows=[],host=this.q('[data-board-rows]');
+    const oldRows=new Map([...host.children].map(row=>[row.dataset.boardId,row]));
+    const focused=host.getRootNode?.().activeElement,scroll=host.scrollTop;
     if(!(this.selectedBoardId===VIRTUAL_NOTE_WORKSPACE_TARGET_ID&&this.note?.snapshot)&&!this.snapshot?.boards.some(board=>board.entry_id===this.selectedBoardId))this.selectedBoardId=this.snapshot?.boards[0]?.entry_id??null;
     for(const board of this.snapshot?.boards||[]){
+      const old=oldRows.get(board.entry_id);
+      const signature=JSON.stringify([board,this.snapshot.version,this.snapshot.areas?.find(area=>area.area_id===board.area_id),
+        this.workspace.hass?.areas?.[board.area_id]?.icon,this.inputs.get(board.entry_id).value,
+        preferred===board.entry_id]);
+      if(old&&!this.editing&&old.dataset.editing==='false'&&this.cardSignature(old)===signature){rows.push(old);continue;}
       const {row,identity,actions,action}=this.boardCard(board.entry_id,boardDisplayName(board));
       row.dataset.boardKind=board.virtual?'virtual':'physical';
       row.dataset.editing=String(this.editing===board.entry_id);
@@ -319,23 +343,27 @@ export class BoardSettingsPanel {
       if(this.editing===board.entry_id){
         row.append(this.createEditor(board,input));
       }
-      rows.push(row);
+      rows.push(this.retainCard(row,signature));
     }
-    const host=this.q('[data-board-rows]');
-    const existingNote=this.note?.snapshot&&[...host.children].find(row=>row.dataset.boardId===VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
-    if(existingNote){
-      // A native Board settings read may finish after the Note received focus.
-      for(const row of [...host.children])if(row!==existingNote)row.remove();
-      for(const row of rows)host.insertBefore(row,existingNote);
-    }else{
-      const note=this.noteCard();if(note)rows.push(note);
-      if(!rows.length){const empty=document.createElement('p');empty.dataset.noBoardCards='';empty.className='muted';empty.textContent=B.noConfiguredBoards;rows.push(empty);}
-      host.replaceChildren(...rows);
+    const existingNote=this.note?.snapshot&&oldRows.get(VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
+    if(existingNote)rows.push(existingNote);
+    else{const note=this.noteCard();if(note)rows.push(note);}
+    if(!rows.length){
+      const empty=oldRows.get(undefined)??document.createElement('p');empty.dataset.noBoardCards='';
+      empty.className='muted';empty.textContent=B.noConfiguredBoards;rows.push(empty);
     }
+    for(const old of [...host.children])if(!rows.includes(old))old.remove();
+    rows.forEach((row,index)=>{
+      if(host.children[index]!==row)host.insertBefore(row,host.children[index]??null);
+    });
+    if(existingNote)this.syncNoteCard();
+    this.selectBoard(this.selectedBoardId);
     this.syncBoardKind();
+    if(focused?.isConnected&&host.contains(focused)&&host.getRootNode().activeElement!==focused)focused.focus({preventScroll:true});
+    if(scroll!==undefined&&host.scrollTop!==scroll)host.scrollTop=scroll;
     this.workspace.initialRoomSetup?.mount(this.q('form'));
     if(this.editorDialog&&!this.editorDialog.open){dialogChrome(this.editorDialog,'[data-editor-cancel]');this.editorDialog.showModal();(this.snapshot.boards.find(board=>board.entry_id===this.editing)?.virtual?this.fields?.get(this.editing)?.name:this.fields?.get(this.editing)?.origin||this.fields?.get(this.editing)?.name)?.focus();}
-    const missing=this.q('[data-board-missing-default]');missing.hidden=!preferred||this.snapshot.boards.some(board=>board.entry_id===preferred);missing.textContent=missing.hidden?'':B.startupDefaultUnavailableBoardNotConfigured;
+    const missing=this.q('[data-board-missing-default]');missing.hidden=!preferred||preferred===VIRTUAL_NOTE_STARTUP_ENTRY_ID||this.snapshot.boards.some(board=>board.entry_id===preferred);missing.textContent=missing.hidden?'':B.startupDefaultUnavailableBoardNotConfigured;
     this.lock();
     if(dismissed&&!this.editorDialog)[...this.q('[data-board-rows]').children].find(row=>row.dataset.boardId===dismissed)?.querySelector('.edit-button')?.focus();
   }
@@ -418,21 +446,35 @@ export class BoardSettingsPanel {
   updateMetadata(value){
     if(value.version!==2||!Array.isArray(this.workspace.capabilities?.boards))return;
     const previous=new Map(this.workspace.capabilities.boards.map(board=>[board.entry_id,board]));
-    const active=this.workspace.entryId,boards=value.boards.filter(board=>board.available&&board.visible!==false&&board.product!=='Note').map(board=>({entry_id:board.entry_id,name:boardDisplayName(board),virtual:board.virtual,appearance:board.appearance,area_id:board.area_id,...(previous.get(board.entry_id)?.shared_board?{shared_board:previous.get(board.entry_id).shared_board}:{}),...(previous.get(board.entry_id)?.room_setup_required===true?{room_setup_required:true}:{}),...(board.special_bit==='Degree'?{special_bit:'Degree'}:{})}));
-    this.workspace.capabilities={...this.workspace.capabilities,boards,preferred_entry_id:value.preferred_entry_id};
-    this.workspace.updatePicker?.();
-    if(this.workspace.name){const selected=boards.find(board=>board.entry_id===active);this.workspace.name.textContent=selected?boardDisplayName(selected,this.workspace.hass):B.unavailableBoard;}
-    if(this.workspace.picker&&(!active&&boards.length||value.boards.some(board=>board.entry_id===active&&board.visible===false))){
-      const next=boards.find(board=>board.entry_id===value.preferred_entry_id)||boards[0];
-      if(next){
-        this.workspace.selectFlagshipTarget(next.entry_id).catch(()=>{});
-      }else{
-        this.workspace.entryId=null;
-        this.workspace.session.disconnect({preserveState:true});
-        this.workspace.session.setNotice('No visible board is selected. Manage board visibility in Settings.',true);
-        this.workspace.update();
-      }
+    const workspace=this.workspace,note=workspace.notePlayground;
+    const active=note?.active?(note.physicalTarget?.entry_id??VIRTUAL_NOTE_WORKSPACE_TARGET_ID):workspace.entryId;
+    const boards=value.boards.filter(board=>board.available&&board.visible!==false&&board.product!=='Note').map(board=>({
+      ...previous.get(board.entry_id),entry_id:board.entry_id,name:boardDisplayName(board),virtual:board.virtual,
+      appearance:board.appearance,area_id:board.area_id,special_bit:board.special_bit,
+    }));
+    const source=workspace.capabilities;
+    const capabilities=workspace.capabilities={...source,boards,preferred_entry_id:value.preferred_entry_id};
+    workspace.applyPhysicalNoteMetadata?.(value,source);
+    workspace.updatePicker?.();
+    const targets=visibleConfiguredTargets(capabilities);
+    if(workspace.name){
+      const selected=targets.find(board=>board.entry_id===active);
+      workspace.name.textContent=selected?boardDisplayName(selected,workspace.hass):B.unavailableBoard;
     }
+    const retired=active&&active!==VIRTUAL_NOTE_WORKSPACE_TARGET_ID&&!targets.some(board=>board.entry_id===active);
+    if(!workspace.picker||active&&!retired)return;
+    const first=targets.find(board=>board.entry_id===value.preferred_entry_id)||targets.find(board=>!board.virtual)||targets[0];
+    const preferVirtualNote=value.preferred_entry_id===VIRTUAL_NOTE_STARTUP_ENTRY_ID
+      &&note?.available&&workspace.selectVisibleVirtualNoteFallback;
+    if(first&&!preferVirtualNote){
+      void Promise.resolve(workspace.selectEditorTarget(first.entry_id)).catch(()=>{});
+      return;
+    }
+    workspace.entryId=null;
+    workspace.session.disconnect({preserveState:true});
+    workspace.session.setNotice('No visible board is selected. Manage board visibility in Settings.',true);
+    workspace.update();
+    void workspace.selectVisibleVirtualNoteFallback?.(capabilities,first?.entry_id).catch(()=>{});
   }
   dirty(){return Boolean(this.snapshot&&(this.q('[data-preferred]').value!==(this.snapshot.preferred_entry_id??'')||this.snapshot.boards.some(board=>{const fields=this.fields?.get(board.entry_id);return this.inputs.get(board.entry_id)?.value!==(board.appearance??this.settings.current.finish)||(fields&&((fields.bit?.value||'Heart')!==(board.special_bit||'Heart')||fields.name.value!==boardDisplayName(board)||(fields.area.value||null)!==board.area_id||(!board.virtual&&(fields.polling.checked!==board.polling||fields.origin.value!==(board.origin||'')||(fields.pollInterval&&fields.pollInterval.value!==fields.pollInterval.defaultValue)))));})));}
   canNativeAction(){if(!this.settings.dialog.open||!this.workspace.isConnected||this.confirmDialog?.open||this.busy||this.client.uncertain||!this.snapshot||this.snapshot.recovery)return false;if(this.dirty()){this.report(T.saveFirst);return false;}return true;}

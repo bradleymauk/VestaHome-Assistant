@@ -276,6 +276,39 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNotNone(self.journal.value)
             self.assertIsNotNone((await self.request())["recovery"])
 
+    async def test_virtual_note_startup_uses_shared_journal_and_survives_readback(self):
+        from custom_components.vestahome.domain.board_settings import VIRTUAL_NOTE_STARTUP_ENTRY_ID
+
+        target = VIRTUAL_NOTE_STARTUP_ENTRY_ID
+        requested = draft(preferred=target)
+        with self.assertRaisesRegex(BoardSettingsError, "board_settings_changed"):
+            await self.owner.save(requested, {"board-a"})
+        self.assertIsNone(self.journal.value)
+
+        visibility = 0
+        self.owner.note_startup_revision = lambda: visibility
+
+        async def verify_note(admission):
+            admission()
+            if visibility is None:
+                raise BoardSettingsError("board_settings_changed")
+            return visibility, admission
+
+        self.manager.verify_note_startup = verify_note
+        saved = await self.owner.save(requested, {"board-a"})
+        self.assertEqual(saved.preferred, target)
+        self.assertEqual(self.journal.value.after, saved)
+        self.assertEqual((await self.request())["preferred_entry_id"], target)
+        self.assertEqual(self.entries.writes, [])
+        visibility = None
+        self.assertIsNone((await self.request())["preferred_entry_id"])
+        visibility = 4
+        self.assertIsNone((await self.request())["preferred_entry_id"])
+        selected = await self.owner.save(draft(saved, preferred=target), {"board-a"})
+        self.assertEqual(selected.note_startup_revision, 4)
+        self.assertEqual(selected.revision, saved.revision + 1)
+        self.assertEqual((await self.request())["preferred_entry_id"], target)
+
     async def test_legacy_read_and_save_use_same_gate_and_journal(self):
         state = await self.owner.save(draft(), {"board-a"})
         self.assertEqual(state.preferred, "board-a")

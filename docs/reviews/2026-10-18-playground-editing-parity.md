@@ -89,10 +89,10 @@ HA paths:
 - custom_components/vestahome/frontend/editor.js: Draft operations/state/errors.
 - custom_components/vestahome/frontend/index.js: key/input/copy/paste/palette.
 - custom_components/vestahome/domain/presentation.py: glyph metadata.
-- tests_frontend/editor-wpf-parity.test.mjs: seven fixed arrow/paste cases.
-- tests_frontend/editor.test.mjs: ranges, alignment, clipboard, atomic text;
+- tests/frontend/editor-wpf-parity.test.mjs: seven fixed arrow/paste cases.
+- tests/frontend/editor.test.mjs: ranges, alignment, clipboard, atomic text;
   tests alone do not assert WPF deletion/Enter/undo-depth expectations.
-- tests_ha_browser/test_workspace.py: existing keyboard case explicitly expects
+- tests/ha_browser/test_workspace.py: existing keyboard case explicitly expects
   Delete to stay put, Backspace to clear previous, Enter to advance, and
   Ctrl+Shift+Z to redo. Update these with parity changes, not just unit tests.
 
