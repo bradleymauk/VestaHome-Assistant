@@ -7,6 +7,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 
 from .activity import emit_target
 from .attribution_store import PUBLICATION_ACTOR
+from .connected_library_repository import is_connected_repository
 from .domain.library import LibraryError
 from .domain.message import LogicalMessage, NoteMessage
 from .domain.rotation_execution import RunError, RunRecord, RunStatus
@@ -61,6 +62,18 @@ class NativeRotationHost:
         if type(repository) is CatalogRepository:
             return repository._transaction(
                 lambda catalog: operation(catalog.records), write=write, before_commit=before_commit
+            )
+        if is_connected_repository(repository):
+
+            def admit():
+                if self.scheduler.connected is not None or not self.scheduler.direct_note_allowed():
+                    raise ScheduleError("connected_policy_required")
+
+            return repository._native_rotation_transaction(
+                lambda catalog: operation(catalog.records),
+                write=write,
+                admission=admit,
+                before_commit=before_commit,
             )
         return repository._transaction(operation, write=write, before_commit=before_commit)
 

@@ -113,6 +113,17 @@ class ConnectedLibraryRepository(CatalogRepository):
         except ApprovalError:
             raise LibraryError("native_metadata_retired") from None
 
+    def _native_rotation_transaction(self, operation, *, write, admission, before_commit=None):
+        """Run native Rotation storage work while direct execution still owns the ledger."""
+
+        def check():
+            admission()
+            if before_commit is not None:
+                before_commit()
+
+        admission()
+        return super()._transaction(operation, write=write, before_commit=check if write else None)
+
     def _transaction(
         self,
         operation,

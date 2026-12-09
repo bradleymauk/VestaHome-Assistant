@@ -31,7 +31,7 @@ def read_publication_activity(hass):
 
 
 async def test_recorder_persists_only_typed_activity_metadata(hass, playground):
-    assert await async_setup_component(hass, "recorder", {"recorder": {"db_url": "sqlite://"}})
+    assert await async_setup_component(hass, "recorder", {"recorder": {}})
     recorder = get_instance(hass)
     registry = entity_registry.async_get(hass)
     expected = {}

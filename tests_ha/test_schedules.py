@@ -130,7 +130,7 @@ async def test_manual_schedule_dispatch_rechecks_authority_after_wait(hass, load
     entered, release = asyncio.Event(), asyncio.Event()
     dispatched = []
 
-    async def held(_payload, *, admission):
+    async def held(_payload, *, admission, publisher):
         entered.set()
         await release.wait()
         admission()

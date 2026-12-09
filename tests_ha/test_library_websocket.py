@@ -86,6 +86,7 @@ async def test_fresh_catalog_status_and_original_review_use_registered_admin_bou
             "error": None,
             "catalog": True,
             "connected": True,
+            "shared_execution": False,
         }
 
         async def connected(op, **values):
