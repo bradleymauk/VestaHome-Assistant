@@ -1,0 +1,70 @@
+{
+  "title": "[Question] ",
+  "body": [
+    {
+      "type": "markdown",
+      "attributes": {
+        "value": "Ask a usage/setup question here. Bugs use Issues; vulnerabilities use private security reporting. Do not share keys, passwords, addresses, private messages, databases or backups. Do not repeat an uncertain write to collect an example."
+      }
+    },
+    {
+      "type": "textarea",
+      "id": "question",
+      "attributes": {
+        "label": "What would you like help with?",
+        "description": "Describe the task and where you are stuck."
+      },
+      "validations": {
+        "required": true
+      }
+    },
+    {
+      "type": "input",
+      "id": "versions",
+      "attributes": {
+        "label": "Application and Home Assistant versions"
+      },
+      "validations": {
+        "required": true
+      }
+    },
+    {
+      "type": "dropdown",
+      "id": "mode",
+      "attributes": {
+        "label": "How are you using VestaHome?",
+        "options": [
+          "Standalone Home Assistant",
+          "Home Assistant with connected VestaHome Windows client"
+        ]
+      },
+      "validations": {
+        "required": true
+      }
+    },
+    {
+      "type": "textarea",
+      "id": "tried",
+      "attributes": {
+        "label": "What have you tried or read?",
+        "description": "Link relevant documentation and describe observations without private data."
+      },
+      "validations": {
+        "required": false
+      }
+    },
+    {
+      "type": "checkboxes",
+      "id": "privacy",
+      "attributes": {
+        "label": "Privacy check",
+        "options": [
+          {
+            "label": "I reviewed my question and attachments for sensitive information.",
+            "required": true
+          }
+        ]
+      }
+    }
+  ]
+}

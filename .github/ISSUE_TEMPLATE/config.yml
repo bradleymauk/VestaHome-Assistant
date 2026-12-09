@@ -1,0 +1,20 @@
+{
+  "blank_issues_enabled": false,
+  "contact_links": [
+    {
+      "name": "Questions and setup help",
+      "url": "https://github.com/bradleymauk/VestaHome-Assistant/discussions/categories/q-a",
+      "about": "Ask usage questions without private data."
+    },
+    {
+      "name": "Feature ideas",
+      "url": "https://github.com/bradleymauk/VestaHome-Assistant/discussions/categories/ideas",
+      "about": "Discuss an improvement before it becomes accepted work."
+    },
+    {
+      "name": "Private security report",
+      "url": "https://github.com/bradleymauk/VestaHome-Assistant/security/advisories",
+      "about": "Report vulnerabilities privately; do not put secrets or exploit details in public Issues."
+    }
+  ]
+}

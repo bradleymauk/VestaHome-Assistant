@@ -1,0 +1,196 @@
+{
+  "name": "Bug report",
+  "description": "Report a reproducible problem with VestaHome Assistant.",
+  "title": "[Bug] ",
+  "labels": [
+    "bug"
+  ],
+  "body": [
+    {
+      "type": "markdown",
+      "attributes": {
+        "value": "This report is public. Never include passwords, API keys, private board content, device addresses/IDs, databases, backups or unredacted diagnostics. Security vulnerabilities belong in private reporting: https://github.com/bradleymauk/VestaHome-Assistant/security/advisories . Describe an uncertain operation without sending it again."
+      }
+    },
+    {
+      "type": "input",
+      "id": "app-version",
+      "attributes": {
+        "label": "VestaHome Assistant version",
+        "description": "Use the installed version or identify the development build; do not guess."
+      },
+      "validations": {
+        "required": true
+      }
+    },
+    {
+      "type": "input",
+      "id": "ha-version",
+      "attributes": {
+        "label": "Home Assistant version"
+      },
+      "validations": {
+        "required": true
+      }
+    },
+    {
+      "type": "dropdown",
+      "id": "installation",
+      "attributes": {
+        "label": "HA installation type",
+        "options": [
+          "Home Assistant OS",
+          "Home Assistant Container",
+          "Other / unsure"
+        ]
+      },
+      "validations": {
+        "required": true
+      }
+    },
+    {
+      "type": "dropdown",
+      "id": "mode",
+      "attributes": {
+        "label": "How are you using VestaHome?",
+        "options": [
+          "Standalone Home Assistant",
+          "Home Assistant with connected VestaHome Windows client"
+        ]
+      },
+      "validations": {
+        "required": true
+      }
+    },
+    {
+      "type": "input",
+      "id": "wpf-version",
+      "attributes": {
+        "label": "Windows client version (if connected)",
+        "description": "Leave blank for standalone HA."
+      },
+      "validations": {
+        "required": false
+      }
+    },
+    {
+      "type": "input",
+      "id": "desktop",
+      "attributes": {
+        "label": "Desktop browser/version and operating system"
+      },
+      "validations": {
+        "required": true
+      }
+    },
+    {
+      "type": "input",
+      "id": "model",
+      "attributes": {
+        "label": "Target or board model",
+        "description": "For example: virtual Playground or a board model. Omit names, serials, addresses and credentials."
+      },
+      "validations": {
+        "required": false
+      }
+    },
+    {
+      "type": "textarea",
+      "id": "expected",
+      "attributes": {
+        "label": "Expected result",
+        "description": "What did you expect to happen?"
+      },
+      "validations": {
+        "required": true
+      }
+    },
+    {
+      "type": "textarea",
+      "id": "actual",
+      "attributes": {
+        "label": "Actual result",
+        "description": "What happened instead? Include the displayed error/reference, with private details removed."
+      },
+      "validations": {
+        "required": true
+      }
+    },
+    {
+      "type": "textarea",
+      "id": "steps",
+      "attributes": {
+        "label": "Steps leading to the problem",
+        "description": "Describe the sequence. Do not repeat a publication or uncertain mutation just to reproduce it."
+      },
+      "validations": {
+        "required": true
+      }
+    },
+    {
+      "type": "dropdown",
+      "id": "frequency",
+      "attributes": {
+        "label": "How often does it happen?",
+        "options": [
+          "Every time",
+          "Intermittently",
+          "Observed once"
+        ]
+      },
+      "validations": {
+        "required": true
+      }
+    },
+    {
+      "type": "input",
+      "id": "time",
+      "attributes": {
+        "label": "Approximate time and time zone",
+        "description": "Useful for your own log correlation; omit if not relevant."
+      },
+      "validations": {
+        "required": false
+      }
+    },
+    {
+      "type": "input",
+      "id": "previous",
+      "attributes": {
+        "label": "Previous working version or recent change",
+        "description": "Mention an update or mode change if known."
+      },
+      "validations": {
+        "required": false
+      }
+    },
+    {
+      "type": "textarea",
+      "id": "evidence",
+      "attributes": {
+        "label": "Optional redacted supporting information",
+        "description": "Only minimal reviewed screenshots/log excerpts. No full diagnostics, database or backup is required."
+      },
+      "validations": {
+        "required": false
+      }
+    },
+    {
+      "type": "checkboxes",
+      "id": "privacy",
+      "attributes": {
+        "label": "Before submitting",
+        "options": [
+          {
+            "label": "I searched existing Issues and am not reporting a security vulnerability publicly.",
+            "required": true
+          },
+          {
+            "label": "I reviewed the text and any attachments for credentials, private content and personal information.",
+            "required": true
+          }
+        ]
+      }
+    }
+  ]
+}

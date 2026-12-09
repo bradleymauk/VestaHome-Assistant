@@ -1,739 +1,119 @@
 # VestaHome Assistant
 
-Native HA actions, visual device triggers, content-free status and per-board
-read-only schedule calendars are documented in [Native HA features](docs/NATIVE_HA_FEATURES.md).
-Source qualification is separate from installed/native acceptance.
-
-For joined-category admission measurements, use the pinned Python with
-`-B -W error -m tools.category_validation_probe`. It alternates previous/current
-full startup admission over disposable 400/2,500-board stores and compares exact
-metadata. Decoder counting is separate from timing; no live paths/network are
-accepted. Large-case improvement does not establish an installed speedup.
-
-Start with [Issues](https://github.com/bradleymauk/VestaHome-Assistant/issues)
-for live HA work and beta tracking. [TODO.md](TODO.md) retains dated source and
-deployment evidence; the parent VestaHome TODO is an Issue index/archive.
-The private VestaHome Development Project is a cross-product view of the same
-Issues. Dated reports do not create competing priorities. HA implements the shared
-specification in Python and does not consume the .NET Shared NuGet assemblies.
-
-For paired fresh identity-validation measurements, run the pinned Python with
-`-B -W error -m tools.identity_validation_probe`. Complete cold validation uses
-disposable 400/2,500-board stores and compares identical admission counts and
-metadata against the former double-parse implementation. No live path/key input
-is accepted and networking is blocked.
-
-For paired batch-local rotation-decoding measurements, run the pinned Python with
-`-B -W error -m tools.rotation_decode_probe`. It compares full cold validation and
-codec costs on disposable 400/2,500-board stores with both repeated and unique
-definitions. `--profile` prints content-free function counts/times. No live path
-or credential input is accepted; networking is blocked.
-
-Using the pinned Node release, `node tools/retained_attribute_probe.mjs` measures
-production renderer attribute writes and local timings for 64/128/200 unchanged,
-caret-only and one-cell-changing renders. It uses owned synthetic DOM/data only;
-it does not contact HA or measure browser/accessibility-service latency.
-
-For alternating point-read versus bounded rotation-admission comparison, run
-the pinned Python with `-B -W error -m tools.rotation_validation_probe`.
-Six paired full starts use owned disposable 400/2,500-board fixtures with
-200/1,250 rotations and compare unchanged startup metadata. SELECT counts omit
-SQL/content. This measures local validation, not installed HA startup latency.
-
-For alternating point-read versus streamed base-admission comparison, run the
-pinned Python with `-B -W error -m tools.base_validation_probe`. Six paired cold
-starts use each owned disposable fixture, reverse execution order on alternate
-pairs and count SELECT statements without recording SQL or contents. Inputs
-cannot select a live path or credential. Platform timing uses fixed import,
-forward, callback and entity-added labels; no board identity is logged.
-
-For measured cold startup and retained-rotation codec comparisons, run the pinned
-Python with `-B -W error -m tools.startup_validation_probe`. Five samples use only
-internally owned disposable 400/2,500-board stores with 200/1,250 rotations and
-clear the immutable bundled-catalog cache before each startup. No production path
-or credential is accepted. See docs/STARTUP_CONTENTION_2026-11-24.md.
-
-For the isolated unchanged-attribution startup/contention comparison, run the
-pinned Python with `-B -W error -m tools.attribution_startup_probe`. It creates
-disposable metadata stores only, checks unchanged bytes, counts writer reservations
-and measures replay while another disposable connection reserves the writer.
-It accepts no live path or credential. Setup diagnostics now report closed-label
-stage/total times at DEBUG; attempts exceeding ten seconds also report a bounded
-slow-stage/loop-delay warning. See docs/STARTUP_CONTENTION_2026-11-24.md.
-
-For a matched offline three-rotation move profile, run the pinned Python with
-`-B -W error -m tools.rotation_move_probe --samples 3`. It mirrors the current
-13 fresh policy exchanges per fully fenced, no-dialog burst, moves three synthetic records out and back,
-and checks every committed delta against original recovery in disposable stores.
-It reports local processing only, excluding HA scheduling and network delay.
-`--legacy-execute-policy` retains the former sixteen-exchange comparison path.
-`tools/rotation_navigation_probe.mjs` benchmarks production navigation node reuse
-across three cumulative metadata updates, using disposable synthetic DOM/data.
-The opt-in `library_read_timing` logger also attributes rotation-move queue,
-worker, reservation, Execute substages and return-to-loop time with closed labels.
-
-Delivery automation is documented in [docs/DELIVERY_AUTOMATION.md](docs/DELIVERY_AUTOMATION.md):
-complete partitioned CI, weekly validation and exact-commit development code
-artifacts. These workflows do not publish a HACS release or deploy to live HA.
-
-Board previews use the same measured Flagship housing and fitted bit geometry as
-WPF. `preview-geometry-contracts.lock.json` independently authenticates the inert
-profile; `tools/import_preview_geometry.py --source C:\Dev\Vestaboard` imports only
-the reviewed hash, never source code or a moving baseline. The normal
-`tools/import_contracts.py --check` verifies this generated module offline too.
-See `docs/FRONTEND.md` for keyboard selection, hold arrows and action parity.
-
-For an isolated backend policy profile, use the pinned Python:
-`python -B -W error -m tools.policy_read_probe --boards 128 2500 --computers 1 64 256`.
-`--uncached` compares the same fresh source/authority path with JSON/schema reuse
-disabled only in development tooling. No production path or credential is accepted.
-Keep temporary-directory environment and sample sizes matched when comparing;
-filesystem parent checks depend on path depth. Enable the existing
-`custom_components.vestahome.library_read_timing` DEBUG logger for closed policy
-substages; normal operation stays silent. The backend decode cache always reads
-fresh policy bytes and does not replace permission checks or receipt verification.
-`--copy-authority` compares the previous defensive-copy authority input with the
-fresh immutable read path. Mutable store consumers still receive private copies.
-The bulk probe now records 13 policy requests for four completely fenced,
-no-confirmation batches; confirmed actions retain their extra policy exchange.
-For isolated Execute comparison, run `python -B -W error -m tools.bulk_execution_probe
---sizes 128 2500 --samples 5`; `--uncached-mutations` disables only development
-per-target read reuse. Both paths verify the same receipts/deltas on disposable
-stores. Selected-action Execute substages use the existing opt-in timing logger;
-no record identities, content or permission values are logged.
-The bulk profiler includes bounded metadata-only delta capture and one global
-View-filtered rank query for multi-board Deleted projections. Full board checks
-remain at admission/mutation/projection boundaries; no stale permission cache or
-larger transaction is introduced. Single-board projection keeps its scalar path.
-
-For sequential rotation Delete/Restore profiling, run the pinned Python with
-`-B -W error -m tools.rotation_bulk_probe --sizes 512 2500 --selections 64 128 200
---samples 3`. The development-only probe allocates its own disposable stores,
-uses at most 64 targets per transaction and reconciles every original. Strict
-stored-payload reads remain at both admission and mutation. Lifecycle updates
-encode once and verify unchanged source/tag indexes instead of rebuilding them.
-See `docs/ROTATION_LIFECYCLE_PROFILE_2026-11-22.md` for results and limits.
-
-Offline policy/admission profiling uses the production client and bulk writer:
-`node --permission --allow-fs-read=./ --import ./tests_frontend/isolation.mjs tools/policy_admission_probe.mjs`.
-It covers 64/128/200 records with a synthetic carrier and projection sink.
-Admission and busy-retry waits are imposed inputs, not live HA measurements.
-Enable `vestahome_timing=1` for closed timing stages; native reload reasons also
-require the administrator-only `vestahome_bulk_diagnostic=1` opt-in. A reload
-diagnostic distinguishes page/navigation work from mutation fallback and original
-receipt recovery; it does not claim every page request is a full Library refresh.
-
-Saved/Deleted board lists support Ctrl+A across the current category using verified
-metadata only. Rotations retain their category-wide selection. Large reviewed
-selections run as sequential batches of at most 64 records, with per-batch authority,
-receipt verification and deltas/refresh fallback. Partial failures stop remaining
-batches; checking the original outcome never automatically resumes the selection.
-Restore and permanent Delete filter permissions separately. Changing page/category/
-tab clears selection. This matched frontend/backend update requires deployment
-together; validation and deployment status live in the parent TODO (BACK-150).
-
-Run the isolated code/request-count benchmark with the pinned Node executable:
-`node tools/benchmark_library_bulk.mjs`. It measures 64, 128 and 200 synthetic records
-through production readers, writer and view owners; it accepts no live credentials
-or production paths and does not measure network latency.
-
-Offline index candidates can be measured with the pinned Python runtime using
-`python -B -W error tools/benchmark_library_indexes.py --sizes 100 1000 2500`.
-It owns disposable synthetic stores, checks the real page projections and query
-plans, and compares category, expression-timestamp and stored-key candidates.
-It accepts no production path or credentials and does not install an index.
-
-Matching desktop builds request up to 64 Library board details per metadata page.
-Responses stay within the existing 256-KiB envelope limit and explicitly list any
-remaining identity suffix for another generation-checked read. Every requested
-identity authorizes before delivery; malformed continuations or changed authority
-never become partial Library snapshots. Deploy the matching Assistant before
-using the desktop's new batch contract; no older-server retry is provided.
-
-Administrator approval of a guided pairing request has no time limit. Approved
-attempts survive a Home Assistant restart and remain visible until the computer
-finishes pairing or the request is cancelled. Delivery always rechecks current
-administrator and policy authority. Use **cancel pairing** on an approved
-unfinished request to revoke any credential issued for that attempt.
-
-To remove a revoked computer from Settings → VestaHome, open its details,
-choose **forget computer**, and confirm. Approved computers must first have
-their access revoked. Forgetting retires the enrollment from the Computers
-list and requires a fresh pairing for that computer to connect again.
-Historical content, ownership, author profiles and recovery receipts remain.
-
-Rotations offer the immutable public source `blank`, containing exactly 132
-logical Blank cells. It appears only in the Rotation All category, never as a
-stored or ordinary Boards Library row. Its stable source identity survives saved
-rotations, playback, scheduling and imports without a board association. New
-rotations still need two occurrences; repeating blank counts twice. The trimmed,
-case-insensitive Library board name blank is reserved for new writes, while
-retained conflicting data stays readable and can be explicitly renamed away.
-Category, rotation and physical-device names retain their existing rules.
-
-The stable bundled Color Field identity is ineligible for rotations across save,
-publish, schedule and merge services. Roles, display names and captured pixels
-cannot bypass that source rule; a normal saved board with its own identity remains
-eligible. Imports validate incoming and canonical source IDs and retain Held
-receipts without mutating the incoming content. Retained definitions/originals
-remain readable and never dispatch. Ordinary Color Field publication is unchanged.
-
-New rotation saves, publication prepares and schedule creates/edits require two
-included occurrences; repeats count independently. Retained/pruned definitions
-remain readable. Source deletion stops runs below two without clearing the last
-display: one member is interrupted and zero is empty. Claimed delivery settles
-before termination; unknown delivery retains its target hold. Pending schedules
-pruned to one become Missed with rotation_minimum, and restoration never resumes
-them. Parent TODO BACK-130 tracks the separately resumed Rotation UX parity.
-
-The first client release is LAN-only. Local HTTP/WS and optional HTTPS/WSS use
-the same origin/identity model; HTTPS keeps normal certificate validation.
-Configured internal URLs take precedence, and an HTTP listener can use HA's own
-configured API address when no URL is configured. An SSL listener never causes
-an HTTP guess. Public client destinations and silent scheme changes are refused
-by the shared client transport. Installed acceptance remains separate.
-
-Board and saved-rotation metadata reads project metadata without constructing
-logical board messages. Full content reads, mutations and startup still validate
-complete payloads. Only the immutable bundled baseline is reused; mutable state
-and access decisions remain transaction-local. Parent TODO owns validation and
-the remaining native-test admission/installed acceptance gates.
-
-Current-format local rotation schedules merge automatically from an admitted
-VestaHome computer using the negotiated metadata schedule carrier. Assistant
-remaps canonical board sources, enforces live private-source access and accepts
-private schedule ownership only after the computer fences/drains local work.
-Import and original lookup never publish. Existing due-time execution preserves
-the original publisher; source deletion, foreign-run conflict, startup-overdue
-and uncertain-delivery rules remain in force. Installed HA and physical-board
-acceptance are separate from the offline fixture evidence in the parent TODO.
-
-Home Assistant scripts are configured per physical Vestaboard or Playground under
-Settings > Home Assistant. Select one registered script, or clear
-the selection to disable it. Manual, scheduled, connected-computer and rotation
-member publications use the existing acknowledgement/virtual-commit hook.
-The script starts through `script.turn_on` without waiting for its sequence.
-Start outcomes appear separately in this Settings page;
-they never change a successful board publication or stop its rotation.
-
-Actions receive only the `vestahome` identity namespace: `board_id` (configured
-hardware ID, or entry identity for a legacy entry), `entry_id`, `publisher_id`,
-`publication_id`, nullable `rotation_id`/`member_id` and nullable zero-based
-`occurrence`. No message, saved name, tag or credential is included. A script
-entity is resolved through its stable registry identity after renames.
-Removed/unavailable selections remain visible for explicit replacement/clearing.
-
-For an action that itself publishes, call `vestahome.publish_from_action` with
-`entry_id` and a complete logical `message` object (or its portable JSON string).
-The bridge requires trusted action-origin context, uses the normal publisher,
-Quiet Hours/role/rotation admission and records Assistant as the new publisher.
-Its follow-up action is suppressed across targets. Independent manual/scheduled
-publishes remain eligible. Browser/client requests cannot supply trusted context;
-outbound HTTP/WS requests are separate requests, not a supported causal bridge.
-
-Selections and the last metadata-only action outcome live in native config-entry
-options, so normal HA configuration backup/restore retains them. Content-only
-Library archives do not copy HA-specific entity selections. Restored pending
-outcomes become uncertain; startup, History import and original lookup never run
-an action. Start calls have a 30-second bound and retain/cancel/drain their own tasks;
-timeout or interrupted shutdown is uncertain and never automatically retried.
-The 32-call concurrency budget and bounded active-context index fail closed with
-separate feedback. HA script modes still govern their own execution. A completed
-start means HA accepted the start, not that the sequence finished; later failures
-are visible in HA's script trace. Failed or policy/Quiet Hours-blocked publications
-never start the script. The owner confirmed no automation assignments exist, so
-no migration workflow or automatic options rewrite is included. Retained old
-automation IDs are never converted into script IDs or executed.
-Offline tests do not replace the authored real-HA registry/service tests in
-tests_ha/test_publish_actions.py or installed backup/runtime acceptance.
-
-
-Reviewed uncommitted WPF text can be pinned in contracts.lock.json through
-textResourceOverrides (AppText sources only, SHA-256 of LF-normalized UTF-8).
-The original revision/files baseline remains unchanged. The existing explicit
-tools/import_contracts.py --source command reads only these reviewed text paths
-from the source checkout and verifies every hash before writing snapshots or
-generated labels. --check verifies the resulting checked-in evidence offline.
-Overrides must be retired into a future reviewed commit pin; importing never
-updates hashes automatically and this does not permit a protocol baseline refresh.
-
-Independent Python/Home Assistant implementation for Vestaboard Flagship,
-governed by VestaHome's shared logical contracts. It does not load .NET code.
-
-Templates functionality is deferred and its Library tab is hidden in both
-products. The retained [template owners](docs/TEMPLATE_PRESETS.md), compilers,
-mixed-recovery transactions and four-store backups preserve existing data; they
-do not expose an active Templates or mixed-template Deleted interface. Source/data
-editors and AI remain deferred; no live installation or full desktop parity is implied.
-
-This is a development foundation, **not a HACS release or ready for live use**.
-
-The fresh role-bound Library backend uses schema nine with atomic ownership,
-privacy and archive lineage; group-scoped names; and guarded v2 browser/client
-operations on the normal retained worker. Core and Python share strict ownership
-metadata vectors. Read-only clients may receive private data, while server writes
-enforce current role and ownership. Everyone can view Quiet Hours; only Admin or
-the HA controller can edit them. HA startup uses a verified backup before upgrading
-a connected schema-seven Library. Fresh setup exclusively creates schema-nine
-content and empty role authority in a new directory. Existing connected stores require their
-canonical policy. Reviewed enrollment creates a User group and reconnect preserves
-its role. The HA
-Users screen supports reviewed role/link/replacement/approval and restore
-review with original-outcome lookup. Role-bound Library and schedule UI use the
-same owned backend; ordinary UX filters private content. Current-format local
-content and schedules merge automatically, without a migration-review screen;
-board-name collisions preserve both using the incoming author suffix, categories
-reuse the canonical category, and physical boards reuse an existing ID/URL and
-its saved name. Schedule imports default private; board/Deleted imports default
-public. History imports preserve provenance and never publish again. Shared
-Name, Accent and board-preview preferences apply across linked computers. See the parent's
-spec/connected-library-v2.md and spec/connected-identity-integration-v2.md.
-
-Portable shared preferences have an explicitly composed backend with complete
-versioned profiles, revision-checked updates and retained original outcomes.
-The approved client carrier binds settings to the exact resumed principal and
-per-board profile permissions. Combined content bundle four preserves settings
-and originals through explicit restore/activation. An explicitly composed private
-participant now persists native bindings, receives credentials/removals and returns
-metadata-only original receipts on the exact approved carrier. It is not encrypted
-at rest; ordinary HA backups may contain board credentials. Content bundles exclude
-this facility. Explicit native application now reuses the board metadata journal
-and config-entry owner with restart holds and retained drain. Activation UX,
-automatic global preference application and schedule handoff remain separate.
-See the shared-settings boundary in
-[the architecture](docs/ARCHITECTURE.md).
-
-The existing candidate client carrier can route typed saved-board mutations only
-through an explicitly resumed approved content session and the retained Library
-worker. Windows binds protected operation history to that same connection;
-neither loading history nor setup replays edits. The production provider remains
-unconfigured by default; optional trusted local configuration is described below.
-See the authority and activation boundaries in
-[the architecture](docs/ARCHITECTURE.md); the legacy candidate carrier described
-here is distinct from the role-bound v2 UI and does not waive
-installed interoperability, terminal-recovery policy or release validation.
-
-The [2026-10-30 architecture/lifetime review](docs/REVIEW-2026-10-30.md)
-records traced boundaries, the confirmed BACK-110 shutdown follow-up and focused
-frontend consolidation work. Parent TODO.md remains the active backlog.
-
-Whole-selection saved-copy adoption also has an opt-in backend. It requires an
-explicit bounded receipt participant, a live content Resume and the same retained
-transaction fence. Normal setup leaves that participant disabled. Its
-original-outcome lookup never executes adoption, and receipts never age out.
-See [candidate adoption storage](docs/ARCHITECTURE.md#candidate-adoption-storage).
-Version-three coherent backup/restore now preserves its originals with content;
-the candidate negotiates a separately pinned version/digest on each resumed
-connection before any adoption exchange. Ordinary contract/resource pins remain
-unchanged. Windows owns explicit history/review lifetimes and drains them before
-connection replacement. The admin-only `vestahome/library/adoption` command now
-offers explicit process-local status/enable/disable of an existing canonical
-receipt set, with fresh normal-browser administrator checks and retained shutdown
-drain. It never creates or repairs receipts. Gateway configuration publishes only
-a suspended provider; explicit activation/Resume, confirmation/recovery UI and
-installed acceptance remain required.
-The offline harness is not installed HA validation.
-
-### Managed Sharing and optional external checkpoint
-
-Normal setup derives the trusted HTTPS HA origin and manages fresh gateway and
-checkpoint storage under HA configuration. Shared Library is inherent; Settings /
-Sharing manages computers, independently default-on publishing/scheduling and
-default-off auto-approval. Restored HA backup snapshots require fresh approval;
-uncertain operations never replay. HA uses the fixed author VestaHome Assistant.
-See [Settings](docs/SETTINGS.md) for current UX and backup safeguards.
-
-The explicit external-checkpoint mode below remains available.
-
-For already prepared identity/ledger stores and an independently prepared guarded
-checkpoint, the local configuration can explicitly enable provider composition:
-
-```yaml
-vestahome:
-  gateway:
-    enabled: true
-    origin: "https://ha.example.invalid/"
-    checkpoint_directory: "/independent/vestahome-checkpoint"
-```
-
-This YAML does not perform first use. Identity/ledger files must already exist under
-`<HA configuration>/vestahome/gateway/identity` and `ledger`; the checkpoint must
-be outside HA's configuration tree and independently maintained. Missing, foreign,
-future or inconsistent stores are unavailable and never created or repaired.
-Use only `gateway: {enabled: false}` to disable the connection provider. Omitting
-`gateway` selects the managed setup above. Shared Library itself stays inherent.
-No token or client-supplied path participates in this configuration. This external mode does
-not activate authority, Resume clients or enable adoption. Existing browser
-checkpoint inspection/confirmation, client Resume and adoption enablement remain
-explicit. Reload/stop retire the provider and drain actual work before path reuse.
-Configuration applies at domain setup/startup; no YAML reload service or UI editor
-is added. Board-entry lifecycle does not own this process-wide runtime. This source-tested
-configuration does not establish installed HA acceptance.
-
-The backend-only `vestahome/gateway/provision` command now supplies explicit
-first-use review/confirmation for wholly absent stores, using that trusted
-configuration and a fresh normal-browser administrator. It creates an empty
-identity/ledger, independently seeded checkpoint and adoption receipts, with an
-original-operation record before creation and completion last. Existing/partial
-state is never reset. Original status and explicitly confirmed completion recovery
-do not recreate missing stores. Setup, activation, pairing approval, Resume and
-adoption enablement remain separate; the UX bundle is deferred. See the pinned
-`spec/home-assistant-library-adoption.md` for exact fields and recovery rules.
-
-Existing catalog schema-five stores have an explicit offline
-[upgrade with verified backup and guarded rollback](docs/CATALOG_UPGRADE.md).
-Startup never migrates them automatically; existing schema-four user-only stores
-retain their separate owner. The maintenance commands require named offline files
-and operator confirmation, not a live HA connection or credentials.
-
-Windows connection setup now tests a constant authenticated connection descriptor
-through `vestahome/connection/check` after HA token authentication. A fresh dedicated
-administrator principal and completed integration setup are required; incompatible
-versions block Windows connection Save. This exposes no Library/board content,
-pairing identity or write grant and does not enable synchronization. See the parent
-`spec/home-assistant-connection-check.md` and the architecture boundary. Isolated
-HA dispatch/TLS and installed interoperability acceptance remain pending.
-
-The unregistered Library-read seam requires approved content permission and a
-validated current coordinator before admitting data. Its host-only bridge now
-uses the retained Library worker and one read-only SQL transaction for logical
-content, collection/generation and installed catalog binding. Independent stamp
-parsers pin one collection generation; no Library endpoint or cache is enabled.
-Internal Python handoff bytes are not a frozen cross-platform page API.
-See parent spec/home-assistant-library-read.md and docs/ARCHITECTURE.md. Its
-explicit checker is `tools/check_gateway_snapshot_stamp.py --vectors
-<explicit-file> --sha256 <exact-lowercase-SHA256>`; no imported lock changes.
-
-Settings Boards uses one recoverable Save for native names, Areas, automatic
-reads, appearance, and the startup default. Visible physical Notes and
-Flagships use the same startup preference. Settings also offers Add, connection
-editing, Delete, and a read-only Test. Cards update without HA notifications.
-[Boards management](docs/BOARD_SETTINGS.md) documents the journal, explicit
-recovery and credential boundaries. Offline/local UI evidence is not installed
-HA or physical-device acceptance.
-For a private board-free interface review, see
-[private preview installation and removal](docs/PRIVATE_PREVIEW.md). The clearly
-labeled local review uses the product workspace/Library components and production
-wire/storage over disposable synthetic data. There is no parallel demo interface;
-it requires no board or key and does not bypass physical-board verification.
-Setup offers a no-key virtual Playground or a physical board. Playground Publish
-updates a persistent local Current board; it never sends to hardware. Its editor
-and virtual status remain distinct from observed physical state. Permanent
-Save/Library UI and cancellable virtual Current interpolation are implemented.
-Fresh installations now create a catalog-backed Library; existing user-only
-stores remain unchanged and usable, without automatic migration. The client/panel
-uses the admitted owner's explicit capability. Isolated installed checks remain
-required before a live pilot. Publish History now has runtime capture and an admin
-browse/preview/undoable Playground transfer UI, with explicit first-use initialization;
-confirmed single/bulk History deletion and Ctrl/Shift selection are also implemented.
-Existing History stores require a separate explicit upgrade to enable deletion;
-startup never migrates or resets them. Current and Saved remain independent.
-Actual isolated HA/browser acceptance is still pending. Standalone durable
-scheduling now includes recurrence, management, quiet hours and restart-safe
-claims; see [scheduling boundaries](docs/SCHEDULING.md). History also captures
-changed actively viewed physical boards, with an explicit upgrade for older
-stores. Physical setup now offers board details/hostname discovery and either
-an existing key or explicit emailed-token enablement with new-key backup before
-read verification and Save. No HA notifications are sent. Listener-driven periodic/manual refresh and
-shutdown coordination are implemented for physical targets.
-Read-verified reauthentication and connection editing are implemented. A diagnostic
-Connection entity and read-only Refresh button now use the shared coordinator;
-the first packaged dashboard/workspace frontend now adds observed-board display,
-direct typing and explicit send controls. An explicit
-logical-message send backend now validates/encodes and makes one bounded POST;
-it is now owned by the coordinator's serialized read/send gate, cancellation and
-one-time delayed readback. An admin-only authenticated `vestahome/send` command
-now exposes an explicit logical-message send. Admin-only cached Current/status
-reads and lifecycle-owned subscriptions provide the frontend data boundary;
-they do not expose keys/origins or add message attributes to entity state.
-No Send entity/service is installed. Frontend assets are package-owned and use
-HA's authenticated command channel; disposable installation validation remains
-required. See [frontend setup and validation](docs/FRONTEND.md). Observed
-current content remains distinct from acknowledgement and preview.
-No live HA, physical device or real credentials are needed for tests.
-Board Settings now offers per-board appearance and a startup default with explicit
-Save/Cancel and HA-owned atomic metadata persistence. It does not publish or sync
-with WPF yet; see [board-settings boundaries](docs/BOARD_SETTINGS.md).
-Settings also includes Categories over the existing Library, read-only session
-Diagnostics and package-aware About with pinned WPF labels/links. See
-[Settings ownership and acceptance boundaries](docs/SETTINGS.md).
-TODO.md is the current status/priority and acceptance entry point; superseded
-delivery narratives are preserved under [docs/archive](docs/archive/README.md).
-Archived approvals and next steps are evidence only, not standing authorization.
-Frontend changes also require the exact Node `.node-version` and
-`python -B -W error tools/validate_frontend.py`; see FRONTEND.md. No npm install.
-Proposed desktop/mobile dashboard and workspace layouts are documented in
-[interface design review](docs/INTERFACE_DESIGN.md); these are disconnected
-historical mockups, not an installed HA interface. The owner has since selected
-direct board typing only for the first release: no separate text/VBML/template
-editor. Dashboard card presentation is approved; revised workspace layouts place
-Current board above the editable Preview and are also approved. These are design
-approvals; FRONTEND.md separates current implementation from remaining evidence.
-Pure logical text formatting now consumes all pinned shared text vectors,
-including typed errors, replacement warnings and UTF-16 offsets. Local VBML and
-safe-template compilers now consume the remaining composition vectors. Pure
-animation planning and cancellable playback have shared-vector and lifecycle
-tests, with frontend preview/virtual Current consumers. Both implementations
-consume the shared VBML/template rejection cases with typed errors and declared
-source paths. TODO.md owns SPEC-006 completion and the separate installed
-HA/browser, hardware and release gates; shared tests do not establish those gates.
-
-## Offline development
-
-Windows pairing now has explicit inspection/comparison, protected local identity/
-intent history, independent HA browser approval, manual result lookup, Resume and
-unpair/disconnect controls. The HA management page's inspect installation action
-shows only validated identity/base metadata for that comparison. Neither path
-enables a default checkpoint provider or initializes/approves/resumes on startup.
-The independent inspection checker is `tools/check_gateway_pairing_context.py
---vectors <explicit-file> --sha256 <exact-lowercase-SHA256>`. It changes no imported
-contracts or locks; actual HA/WSS and production checkpoint decisions remain gates.
-
-The retained client Library-read candidate is checked independently with
-`tools/check_gateway_library_request.py --vectors <explicit-file> --sha256
-<exact-lowercase-SHA256>`. It does not import contracts or update locks. The
-foundation suite exercises actual temporary SQL behind fake authenticated client
-dispatch, including revocation, owner replacement and exact stamp pinning. These
-checks do not establish installed HA/WSS interoperability or enable a default
-pairing/checkpoint provider.
-
-The offline adoption request/response candidate has an independent checker:
-`tools/check_gateway_library_adoption.py --vectors <explicit-parent-file>
---sha256 <exact-lowercase-SHA256>`, using the pinned Python runtime with `-B -W error`.
-Pass the parent's `spec/test-vectors/home-assistant-library-adoption-v1.json`
-and hash its exact current bytes. Run pinned source checks and socket-blocked
-`test_gateway_library*` tests as well. This does not import or lock the candidate,
-enable adoption or execute the deferred Linux harness. The parent adoption spec
-and architecture document the remaining gates.
-
-BACK-055 confirmed discovery now has a credential-free product-presence HTTP view
-and independent strict decoder. It exposes only constant product/version metadata,
-not pairing or sync. The parent owns the contract. Shared cases can be checked with
-the pinned runtime and `tools/check_gateway_discovery.py --vectors <explicit-file>
---sha256 <exact-lowercase-SHA256>`. No uncommitted contract import is required.
-Actual installed HTTPS/discovery acceptance and the isolated HA view tests remain
-separate from the socket-free foundation gate.
-
-BACK-055's unregistered gateway authorization foundation is described in
-[architecture](docs/ARCHITECTURE.md#unregistered-gateway-authorization-foundation-back-055).
-It now has private durable approval storage and restart-safe, explicit activation,
-but adds no pairing endpoint or synchronization. Its foundation tests run in the
-offline gate below; the authored real-HA identity tests require
-the separate isolated Linux lane, not an owner's installation or credentials.
-
-An unregistered typed Pair/Resume/Unpair binding consumer also has an explicit
-candidate-vector checker. It takes `--vectors` and `--sha256` arguments via
-`python -B -W error tools/check_gateway_pairing_candidate.py`, with no default
-neighboring checkout. Candidate bytes may be uncommitted; they are not admitted
-through the immutable contract importer or installed as a protocol. This check
-and the .NET counterpart prove typed binding transitions only, not full permission
-or live pairing acceptance. The parent pairing candidate owns the remaining gates.
-
-The separate pure candidate inner-JSON decoder and exact reviewed scope/board
-comparison use `tools/check_gateway_pairing_wire.py --vectors <explicit-file>
---sha256 <exact-lowercase-SHA256>` with the same pinned Python runtime. This
-hash-bound, socket-free check does not import uncommitted contracts. A decoded
-review is not host approval; no endpoint, UI or synchronization is exposed.
-
-Candidate read-only receipt/query decoding has a separate explicit-path/hash
-checker: `tools/check_gateway_reconciliation.py --vectors <explicit-file>
---sha256 <exact-lowercase-SHA256>`. It compares original reviewed metadata under
-the pinned coordinator/history and fresh lookup. It does not implement an atomic
-receipt ledger or establish current grants; see the parent reconciliation candidate.
-
-Candidate mutation/Describe/failure envelopes have a separate explicit-path/hash
-checker: `tools/check_gateway_exchange.py --vectors <explicit-file> --sha256
-<exact-lowercase-SHA256>` with the same pinned Python runtime. Independent strict
-admission and retained-intent/review/correlation comparisons enable no command,
-identity trust, replay, durable client intent owner or active grant. See the
-architecture's offline exchange boundary and the parent exchange candidate.
-Candidate Resume history framing/equality has its own explicit checker:
-`tools/check_gateway_resume_frame.py --vectors <explicit-file> --sha256
-<exact-lowercase-SHA256>`. It consumes the parent's
-home-assistant-resume-frame-v1.json without importing/copying candidate contracts
-or changing locks. Compare with the Windows Gateway suite; matching metadata
-establishes no transport provenance, callback consumption or runtime grant.
-The initial connection-check corpus has its own explicit-path/hash checker:
-`tools/check_gateway_connection.py --vectors <explicit-file> --sha256
-<exact-lowercase-SHA256>`. It independently classifies bounded responses without
-importing contracts or changing locks. Run the pinned offline gate as well; its
-synthetic principal tests are not installed HA/TLS or Library-access evidence.
-The separate unregistered version-two private ledger now stores approval changes
-and receipts atomically, with permanent retired markers and original-principal
-lookup. It has no production identity source, v1 migration, endpoints or active
-grants; see [its boundary](docs/ARCHITECTURE.md#offline-private-approvalreceipt-ledger-back-055).
-An unregistered persistent coordinator/history owner adds explicit first use and
-independently expected restore-checkpoint comparison. It has no installed identity
-adapter or independent checkpoint persistence provider; mutable ledger/checkpoint
-composition remains gated. See [identity ownership](docs/ARCHITECTURE.md#offline-persistent-coordinatorhistory-owner-back-055).
-
-The internal [content backup/restore boundary](docs/CONTENT_BACKUP.md) covers
-Library, Templates, History and Schedules coherently. Restore stages a new offline
-directory, requires exact-bundle activation and keeps schedule execution held for
-separate review. This is not a live HA backup command or installation approval.
-The package-owned offline `content_admin` module exposes the maintenance workflow
-with explicit stopped-host/client declarations and metadata-only output. A
-disposable copied-product rehearsal and its report are documented there; they do
-not bypass the committed-source installation-package gate.
-
-The domain/tests use the Python standard library. The required development
-runtime is exact CPython 3.14.8, with hash-locked Ruff and YAML validation tools. Home Assistant
-2026.10.1 is the selected integration baseline, installed only in the separate
-isolated Linux job, not the foundation workflow or Windows environment.
-See [dependency review](docs/DEPENDENCIES.md).
-
-Windows x64, PowerShell 7 (explicit network-enabled developer-tool setup):
-
-```powershell
-pwsh -NoProfile -File tools/bootstrap_windows.ps1
-```
-
-This verifies the official runtime archive hash and installs only hash-locked
-binary developer tools beneath ignored `artifacts/tooling`, without changing
-system Python, PATH or registry. Then run the offline gate:
-
-```powershell
-.\artifacts\tooling\python-3.14.8\python.exe -B -W error tools/validate.py
-```
-
-On Linux x64, use exact Python from `.python-version`, then install
-`python -m pip --isolated --disable-pip-version-check --no-cache-dir install --require-hashes --only-binary=:all: --no-deps -r requirements-dev.lock`
-and run `python -B -W error tools/validate.py`. CI uses the same installation
-flags and gate on Windows/Linux. Bootstrap installation is network-enabled;
-validation and tests are offline. Other runtime versions fail rather than silently
-falling back to an unverified interpreter.
-
-Run from this repository's root. This gate enforces runtime/linter pins, Ruff
-lint/format checks, source-text/contract integrity, fatal warnings and all required
-tests. It blocks socket operations and rejects skipped/expected-failure/empty
-test runs. Inputs are
-synthetic logical messages only. Generated contract/value files must not be edited
-by hand. `python -B tools/import_contracts.py --check` is the smaller drift check;
-direct unittest discovery alone does not establish the full gate.
-
-Run `python -B -W error tools/validate_types.py --bootstrap` once to fetch the
-reviewed [Microsoft Pyright 1.1.408 release](https://github.com/microsoft/pyright/releases/tag/1.1.408)
-into ignored tooling storage. The runner verifies the npm archive's SHA-512
-integrity before using it and invokes no npm install scripts. Use the pinned
-Python and Node versions. Subsequent runs of
-`python -B -W error tools/validate_types.py` use the cached archive offline.
-
-The strict type check covers the modules listed in `pyrightconfig.json`,
-including the shared Board and Note frame codec, identity and History
-contracts, frontend metadata, and Rotation definitions, scheduled payloads,
-and retained run evidence. This is a scoped check. Repository-wide typing and
-native Home Assistant validation have separate coverage.
-
-Library/storage changes additionally require the network-free synthetic scale gate:
-`python -B -W error tools/validate_library_storage.py`. It uses owned temporary
-1k/2k/2.5k stores, not HA or board access, and runs in both foundation CI lanes.
-See [storage validation](docs/LIBRARY_STORAGE_VALIDATION.md) for measurements,
-abrupt-process recovery evidence, limits and remaining admission work.
-Domain setup owns one private Library service independently of board entries;
-first-use/stop behavior is tested in disposable stores. An admin-only Library
-command exposes bounded reads and receipted mutations without a board entry.
-The permanent workspace now uses it for Save, collision review, paged selection,
-rename/move, deletion/undo and recovery. The hosted demo remains memory-only.
-Offline checks do not establish owner installation or physical-board acceptance;
-TODO records deployment and installed validation separately.
-
-## Contract delivery
-
-For offline carousel creation/paint attribution, use the pinned Node runtime:
-
-```powershell
-.\artifacts\tooling\node-v24.19.0-win-x64\node.exe --permission --allow-fs-read=./ --import ./tests_frontend/isolation.mjs tools/rotation_render_probe.mjs eager
-.\artifacts\tooling\node-v24.19.0-win-x64\node.exe --permission --allow-fs-read=./ --import ./tests_frontend/isolation.mjs tools/rotation_render_probe.mjs deferred
-```
-
-The probe uses actual carousel/bit painting with synthetic messages and geometry.
-It samples one component at a time and reports recorded element/paint counts and
-Node timings; twenty-row totals are arithmetic projections, not browser layout,
-GPU or peak-memory benchmarks. No HA, devices, credentials or WPF are involved.
-
-For board-thumbnail repaint attribution through actual LibraryPanel verified
-move/delete projections, run:
-
-```powershell
-.\artifacts\tooling\node-v24.19.0-win-x64\node.exe --permission --allow-fs-read=./ --import ./tests_frontend/isolation.mjs tools/thumbnail_render_probe.mjs
-```
-
-This probe covers complete 8/16/32-board metadata pages and a four-tile frame,
-using the product bit painter with synthetic DOM and transport boundaries.
-It reports allocations, paint calls and sequential Node medians, not native
-browser layout/paint latency or HA queue/receipt timings.
-
-For Saved/Deleted board-row refresh and verified bulk-settlement attribution:
-
-```powershell
-.\artifacts\tooling\node-v24.19.0-win-x64\node.exe --permission --allow-fs-read=./ --import ./tests_frontend/isolation.mjs tools/board_list_render_probe.mjs
-```
-
-This uses actual product rows, inline previews, quiet refresh and delta paths
-with synthetic transport/DOM boundaries. It covers 8/32-row pages and reports
-recorded allocations, reused wrappers, preview paints and sequential Node
-medians; it does not establish browser layout or live HA performance.
-
-For Schedule partial-update/cancellation row attribution:
-
-```powershell
-.\artifacts\tooling\node-v24.19.0-win-x64\node.exe --permission --allow-fs-read=./ --import ./tests_frontend/isolation.mjs tools/schedule_render_probe.mjs
-```
-
-The Schedule probe uses actual adoption, cancellation and preview rendering with
-synthetic metadata/transport/DOM boundaries at 8, 32 and 200 schedules. It counts
-elements, glyph/preview painter calls and retained rows, with sequential Node
-medians. It does not establish browser layout or live HA/receipt latency.
-
-For offline delete reservation/commit attribution and FIFO contention, see
-[delete latency profiling](docs/DELETE_LATENCY_PROFILING.md). The development
-probes own disposable stores and prohibit network access; they never accept
-production paths, HA credentials or a pairing context.
-
-`contracts.lock.json` pins the authoritative VestaHome Git commit and SHA-256 of
-each selected contract. `contracts/` contains byte-for-byte LF snapshots, not a
-second specification owner. The pinned WPF AppText source subset additionally
-owns matching command-bar wording/case, generated into shared-labels.js; HA-only
-messages remain local. Normal tests/checks never download or update these inputs.
-The 2026-11-26 reviewed promotion pins committed VestaHome main source at
-956904e156513fbb87f32863045411876be8cc81 and retires the temporary text overrides.
-Every declaration in an imported `Pinned to HA` region must exactly match the
-explicit label allowlist; the offline gate rejects missing or extra declarations.
-Independent adoption, rotation and hashtag evidence retains its own import owner.
-An explicit offline import reads committed Git blobs from a supplied source checkout:
-
-```powershell
-python -B tools/import_contracts.py --source C:\Dev\Vestaboard
-```
-
-The source path is an argument, not a build dependency. Another clean checkout
-needs only the committed snapshots. Updating the baseline requires reviewing the
-source commit/hashes and all imported changes together; neither floating branches
-nor automatic fixture acceptance is allowed. The tool generates the packaged
-logical-value vocabulary from the pinned schema, excluding native API mappings.
-The separately generated private Flagship decoder uses the pinned bit-values
-contract; only the transport layer interprets native codes. Public consumers
-receive complete logical messages.
-
-See [architecture](docs/ARCHITECTURE.md), [work status](TODO.md) and
-[contributor instructions](AGENTS.md).
-
-## Isolated Home Assistant tests
-
-The separate Linux-only environment installs the reviewed 152-package HA/test
-graph, not the Windows environment or a real HA installation. Its setup and
-network/file-log isolation are documented in
-[HA test environment](docs/HA_TEST_ENVIRONMENT.md). The ordinary foundation gate
-still runs without HA. Installing dependencies requires public package-download
-access; the actual HA test process forbids external network/DNS/service access.
-
-An additional optional Linux-only HTTP/frontend gate installs one separately
-reviewed HA asset wheel after the socket-free suite. It serves disposable HA on
-owned ephemeral loopback ports, with synthetic auth/storage/board reads, never
-the owner's HA or locally stored keys. See HA_TEST_ENVIRONMENT.md for commands
-and the distinction between HTTP installation checks and browser-rendering proof.
-
-The optional browser gate additionally uses hash-reviewed Playwright/Chromium/Firefox in
-a fresh Linux network namespace with only loopback enabled. It uses generated
-synthetic auth, an ephemeral profile and fake board I/O, never your live HA or
-locally stored keys. It installs nothing on the developer's Windows computer.
+Compose, organize and schedule Vestaboard content from Home Assistant.
+Use a virtual Playground to try your ideas, connect a supported physical board,
+or work with the optional VestaHome Windows client.
+
+**0.9.0 public beta — coming soon.**
+The code repository and preparation pages are public; an approved beta
+installation package has not been announced.
+
+[Documentation](docs/README.md) ·
+[Getting started](docs/GETTING_STARTED.md) ·
+[Questions](https://github.com/bradleymauk/VestaHome-Assistant/discussions) ·
+[Report a bug](https://github.com/bradleymauk/VestaHome-Assistant/issues)
+
+## Create content, then decide where it goes
+
+| Feature | What you can do |
+| --- | --- |
+| Playground | Compose and preview a draft before choosing to publish |
+| Saved Boards | Keep reusable content organized by category; edit names and categories |
+| Rotations | Assemble content in the Rotation editor and review its sequence |
+| Schedule and History | Plan publications and review recorded outcomes |
+| Home Assistant workflows | Use the integration's native actions, events, status and read-only calendars |
+| Optional Windows companion | Use a compatible VestaHome client alongside standalone HA operation |
+
+The frontend is designed for desktop browsers. Hardware and version support
+will be listed in the qualified [compatibility matrix](docs/COMPATIBILITY.md).
+The separate AI Composer requires its own provider information; AI–Integrated
+is excluded from this release. Optional external services may have their own
+requirements or charges.
+
+## See the workspace
+
+> **Playground screenshot space**
+> A clean example draft and its preview. Caption: “Compose and preview before
+> selecting a physical target.”
+
+> **Library screenshot space**
+> Saved Boards and Rotations with original demonstration content.
+> Caption: “Keep reusable content organized without changing its publication target.”
+
+> **Schedule screenshot space**
+> Example schedules and the read-only native calendar.
+> Caption: “Plan in VestaHome and view scheduled publications in Home Assistant.”
+
+Screenshots will come from the approved candidate, with captions and alternative
+text. No private messages, personal room names or connection details will appear.
+
+## Start with a virtual Playground
+
+You do not need a physical board to learn the editor. Follow
+[getting started](docs/GETTING_STARTED.md), then use the
+[everyday guide](docs/USER_GUIDE.md) for saving content, Rotations and schedules.
+Loading a saved item, saving a draft and publishing it are separate actions.
+
+<!-- ha-marketplace:exclude-start -->
+
+## Install in Home Assistant
+
+**Install in Home Assistant — coming with the approved 0.9.0 beta.**
+
+The installation button will be activated after the beta is approved. It will
+open VestaHome Assistant in the Marketplace of your own Home Assistant.
+
+Follow [installation and upgrades](docs/INSTALLATION.md). If you already use a
+manual/Samba installation, use its documented transition procedure rather than
+deleting the integration or its data. A public repository or installation link
+alone does not establish package availability or searchable catalog inclusion.
+
+<!-- ha-marketplace:exclude-end -->
+
+## Check compatibility before connecting hardware
+
+The release will identify its minimum/tested Home Assistant versions, installation
+types, desktop browsers, compatible Windows release and verified hardware.
+Other environments must be labeled untested.
+[Compatibility and beta limitations](docs/COMPATIBILITY.md) owns that information.
+
+Back up before installing or updating. A successful request acknowledgement and
+observed physical readback are different evidence. If an operation's result is
+uncertain, review the original outcome instead of sending it again.
+See [troubleshooting](docs/TROUBLESHOOTING.md) and
+[backup and recovery](docs/BACKUP_RECOVERY.md).
+
+## Common questions
+
+**Do I need Windows?** No. Standalone Home Assistant use is in scope; Windows is
+an optional companion.
+
+**Is it free?** Yes—the agreed policy is permanently free personal and business
+use. The original application remains proprietary. See the
+[license and notice status](docs/LICENSE_AND_NOTICES.md) and [third-party notice status](docs/LICENSE_AND_NOTICES.md).
+
+**Is it an official Home Assistant or Vestaboard product?** No. VestaHome Assistant
+is an independent community project.
+
+[Read all frequently asked questions](docs/FAQ.md).
+
+## Help, privacy and feedback
+
+Use [Issues](https://github.com/bradleymauk/VestaHome-Assistant/issues) for bugs and
+[Discussions](https://github.com/bradleymauk/VestaHome-Assistant/discussions) for
+questions and feature proposals. Support is best effort without a guaranteed
+response time. Public progress is tracked in the
+[0.9.0 beta milestone](https://github.com/bradleymauk/VestaHome-Assistant/milestone/1).
+
+Use [private security reporting](https://github.com/bradleymauk/VestaHome-Assistant/security/advisories)
+for vulnerabilities. Never post keys, private messages, databases or unredacted
+diagnostics. [Privacy](docs/PRIVACY.md), [support](SUPPORT.md) and
+[contribution guidance](CONTRIBUTING.md) explain the proposed policies.
+
+No new usage analytics or automatic diagnostic uploads are part of the agreed
+release policy. This is not a blanket claim about every optional provider or
+network connection; final disclosures follow the approved candidate.
+
+## For developers
+
+The existing engineering instructions are preserved in [the developer guide](DEVELOPMENT.md).

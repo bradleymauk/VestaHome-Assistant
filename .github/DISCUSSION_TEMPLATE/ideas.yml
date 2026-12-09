@@ -1,0 +1,83 @@
+{
+  "title": "[Idea] ",
+  "body": [
+    {
+      "type": "markdown",
+      "attributes": {
+        "value": "Discuss a desired outcome before implementation. Search existing Ideas first. Keep examples free of private data. Acceptance, votes and discussion do not promise delivery dates. Report bugs in Issues and vulnerabilities privately."
+      }
+    },
+    {
+      "type": "dropdown",
+      "id": "product",
+      "attributes": {
+        "label": "Where would this help?",
+        "options": [
+          "Standalone Home Assistant",
+          "Connected Windows use",
+          "Both"
+        ]
+      },
+      "validations": {
+        "required": true
+      }
+    },
+    {
+      "type": "textarea",
+      "id": "problem",
+      "attributes": {
+        "label": "What task are you trying to accomplish?",
+        "description": "Describe the user problem or limitation."
+      },
+      "validations": {
+        "required": true
+      }
+    },
+    {
+      "type": "textarea",
+      "id": "outcome",
+      "attributes": {
+        "label": "What outcome would help?",
+        "description": "Explain the desired result with a safe concrete example."
+      },
+      "validations": {
+        "required": true
+      }
+    },
+    {
+      "type": "textarea",
+      "id": "alternatives",
+      "attributes": {
+        "label": "Alternatives or workaround",
+        "description": "What have you tried, if anything?"
+      },
+      "validations": {
+        "required": false
+      }
+    },
+    {
+      "type": "textarea",
+      "id": "considerations",
+      "attributes": {
+        "label": "Accessibility, consistency or other considerations",
+        "description": "Include relevant constraints without credentials or personal content."
+      },
+      "validations": {
+        "required": false
+      }
+    },
+    {
+      "type": "checkboxes",
+      "id": "review",
+      "attributes": {
+        "label": "Before submitting",
+        "options": [
+          {
+            "label": "I searched existing proposals and removed private information.",
+            "required": true
+          }
+        ]
+      }
+    }
+  ]
+}
