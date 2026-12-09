@@ -56,6 +56,7 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage 
         self._generation = 0
         self._refresh_generation = None
         self._publishing = False
+        self._publication_admitted = False
         self._send_task = None
         self._verification_task = None
         self._verification_tasks = set()
@@ -211,10 +212,18 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage 
     ):
         """Arbitrate every external publisher before entering the provider."""
         self._validate_publication(message, options)
+        if self._closing:
+            raise asyncio.CancelledError()
+        if self._publication_admitted or self._publishing:
+            raise OperationBusy()
         from .publication_events import operation
 
-        with operation(self):
-            return await self._async_publish_arbitrated(message, admission=admission, **options)
+        self._publication_admitted = True
+        try:
+            with operation(self):
+                return await self._async_publish_arbitrated(message, admission=admission, **options)
+        finally:
+            self._publication_admitted = False
 
     async def _async_publish_arbitrated(self, message, *, admission=None, **options):
         from .frontend_targets import publication_execution_owner
