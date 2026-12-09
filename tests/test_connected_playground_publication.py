@@ -23,9 +23,10 @@ from tests.test_connected_library import ConnectedLibraryFixture, live
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 
 
-def playground_type():
-    path = Path(__file__).parents[1] / "custom_components/vestahome/playground.py"
-    presentation_path = path.with_name("presentation_source.py")
+def presentation_type():
+    presentation_path = (
+        Path(__file__).parents[1] / "custom_components/vestahome/presentation_source.py"
+    )
     presentation = ast.parse(presentation_path.read_text(encoding="utf-8"))
     presentation.body = [
         node
@@ -38,6 +39,11 @@ def playground_type():
         callback=lambda function: function,
     )
     exec(compile(presentation, str(presentation_path), "exec"), presentation_namespace)
+    return presentation_namespace["PresentationSource"]
+
+
+def playground_type():
+    path = Path(__file__).parents[1] / "custom_components/vestahome/playground.py"
     tree = ast.parse(path.read_text(encoding="utf-8"))
     # The only substituted boundary is HA's native setup exception. Execute the
     # complete product coordinator and all storage/authority owners unchanged.
@@ -51,7 +57,7 @@ def playground_type():
         __name__="custom_components.vestahome.playground_offline",
         __package__="custom_components.vestahome",
         ConfigEntryError=RuntimeError,
-        PresentationSource=presentation_namespace["PresentationSource"],
+        PresentationSource=presentation_type(),
     )
     exec(compile(tree, str(path), "exec"), namespace)
     return namespace["PlaygroundCoordinator"]
@@ -129,6 +135,50 @@ class ConnectedPlaygroundPublicationTests(
             target._notify_presentation()
             self.assertEqual(updates, [True])
             self.assertEqual(closes, [])
+
+    async def test_callback_removal_fences_delivery_and_new_listeners_wait_for_next_update(self):
+        target = await self.virtual(history=False)
+        events = []
+
+        def update():
+            remove_retired()
+            target.async_add_metadata_listener(lambda: events.append("new"), lambda: None)
+
+        remove_first = target.async_add_presentation_listener(update, lambda: None)
+        remove_retired = target.async_add_metadata_listener(
+            lambda: events.append("retired"), lambda: None
+        )
+        target._notify_presentation()
+        self.assertEqual(events, [])
+        remove_first()
+        target._notify_presentation()
+        self.assertEqual(events, ["new"])
+
+    async def test_failed_content_listener_releases_polling_and_leaves_metadata_active(self):
+        target = await self.virtual(history=False)
+        events = []
+
+        def failed_update():
+            raise RuntimeError("private failure details")
+
+        with patch.object(
+            target, "_attach_presentation", return_value=lambda: events.append("detach")
+        ):
+            remove = target.async_add_presentation_listener(
+                failed_update, lambda: events.append("close")
+            )
+        target.async_add_metadata_listener(
+            lambda: events.append("metadata"), lambda: events.append("metadata close")
+        )
+        with self.assertLogs(level="ERROR") as captured:
+            target._notify_presentation()
+        self.assertNotIn("private failure details", "\n".join(captured.output))
+        target._notify_presentation()
+        remove()
+        await target.async_shutdown()
+        self.assertEqual(events, ["detach", "close", "metadata", "metadata", "metadata close"])
+        self.assertFalse(target._presentation_listeners)
+        self.assertFalse(target._metadata_listeners)
 
     async def test_playground_ack_runs_selected_action_once_and_current_reads_do_not_repeat_it(
         self,

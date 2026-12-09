@@ -1,9 +1,11 @@
-"""Strict version-one playback snapshots, separate from saved metadata and run claims."""
+"""Strict product-scoped playback snapshots, separate from saved metadata and run claims."""
 
 import json
+from collections.abc import Iterable
+from typing import Literal, Never, NotRequired, TypedDict, cast
 from uuid import UUID
 
-from .message import LogicalMessage
+from .message import LogicalMessage, MessageData, NoteMessage
 from .rotations import (
     BoardRotation,
     RotationEntry,
@@ -15,12 +17,37 @@ from .rotations import (
 MAX_CHARACTERS = 2 * 1024 * 1024
 
 
-def fields(value, names):
-    if type(value) is not dict or set(value) != set(names):
+class TransitionData(TypedDict):
+    strategy: str
+    step_interval_ms: int | None
+    step_size: int | None
+
+
+class RotationEntryData(TypedDict):
+    id: str
+    board: str
+    message: MessageData
+    transition: TransitionData | None
+
+
+class RotationData(TypedDict):
+    version: int
+    frequency_minutes: int
+    duration_minutes: int
+    entries: list[RotationEntryData]
+    product: NotRequired[Literal["Note"]]
+
+
+def fields(value: object, names: Iterable[str]) -> dict[object, object]:
+    if type(value) is not dict:
         raise RotationError()
+    document = cast(dict[object, object], value)
+    if set(document) != set(names):
+        raise RotationError()
+    return document
 
 
-def identity(value):
+def identity(value: object) -> UUID:
     if type(value) is not str:
         raise RotationError()
     result = UUID(value)
@@ -29,8 +56,8 @@ def identity(value):
     return result
 
 
-def _pairs(values):
-    result = {}
+def _pairs(values: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
     for key, value in values:
         if key in result:
             raise RotationError()
@@ -38,11 +65,11 @@ def _pairs(values):
     return result
 
 
-def _constant(_value):
+def _constant(_value: str) -> Never:
     raise RotationError()
 
 
-def object_from_json(text, maximum=MAX_CHARACTERS):
+def object_from_json(text: object, maximum: int = MAX_CHARACTERS) -> object:
     if type(text) is not str or not 1 <= len(text) <= maximum:
         raise RotationError()
     try:
@@ -51,80 +78,116 @@ def object_from_json(text, maximum=MAX_CHARACTERS):
         raise RotationError() from None
 
 
-def from_json(text):
+def from_json(text: object, *, product: str | None = "Flagship") -> BoardRotation:
     try:
-        return _from_data(object_from_json(text))
+        return _from_data(object_from_json(text), product)
     except ValueError, TypeError, KeyError, RecursionError, OverflowError:
         raise RotationError() from None
 
 
-def from_data(value):
+def from_data(value: object, *, product: str | None = "Flagship") -> BoardRotation:
     """Admit an already parsed definition with the same nested JSON size bound."""
     try:
-        # Saved metadata previously encoded this nested definition with json.dumps
-        # defaults before parsing again. Retain that exact length boundary.
-        if len(json.dumps(value)) > MAX_CHARACTERS:
-            raise RotationError()
-        return _from_data(value)
+        return RotationDocument(value).decode(product)
     except ValueError, TypeError, KeyError, RecursionError, OverflowError:
         raise RotationError() from None
 
 
-def _from_data(value):
-    try:
-        fields(value, ("version", "frequency_minutes", "duration_minutes", "entries"))
-        if (
-            type(value["version"]) is not int
-            or value["version"] != 1
-            or type(value["entries"]) is not list
-        ):
+class RotationDocument:
+    """Keep the default-JSON size check and batch key on one parsed definition."""
+
+    def __init__(self, value: object) -> None:
+        self._value = value
+        self.cache_key = json.dumps(value)
+        if len(self.cache_key) > MAX_CHARACTERS:
             raise RotationError()
-        timing = RotationTiming(value["frequency_minutes"], value["duration_minutes"])
-        return BoardRotation(tuple(_entry(part) for part in value["entries"]), timing)
-    except ValueError, TypeError, KeyError, RecursionError, OverflowError:
-        raise RotationError() from None
+
+    def decode(self, product: str | None) -> BoardRotation:
+        return _from_data(self._value, product)
 
 
-def _entry(value):
-    fields(value, ("id", "board", "message", "transition"))
-    transition = value["transition"]
-    if transition is not None:
-        fields(transition, ("strategy", "step_interval_ms", "step_size"))
-        transition = RotationTransition(**transition)
+def _infer_product(value: object) -> Literal["Flagship", "Note"]:
+    marker = cast(dict[object, object], value).get("version") if type(value) is dict else None
+    return "Note" if marker == 2 else "Flagship"
+
+
+def _from_data(value: object, product: str | None) -> BoardRotation:
+    if product is None:
+        product = _infer_product(value)
+    names = ("version", "frequency_minutes", "duration_minutes", "entries")
+    if product == "Note":
+        data = fields(value, (*names, "product"))
+        if data["product"] != product:
+            raise RotationError()
+        version, message_type = 2, NoteMessage
+    elif product == "Flagship":
+        data = fields(value, names)
+        version, message_type = 1, LogicalMessage
+    else:
+        raise RotationError()
+    frequency, duration, entries = (
+        data["frequency_minutes"],
+        data["duration_minutes"],
+        data["entries"],
+    )
+    if (
+        type(data["version"]) is not int
+        or data["version"] != version
+        or type(entries) is not list
+        or type(frequency) is not int
+        or type(duration) is not int
+    ):
+        raise RotationError()
+    timing = RotationTiming(frequency, duration)
+    return BoardRotation(
+        tuple(_entry(part, message_type) for part in cast(list[object], entries)), timing, product
+    )
+
+
+def _entry(value: object, message_type: type[LogicalMessage] | type[NoteMessage]) -> RotationEntry:
+    data = fields(value, ("id", "board", "message", "transition"))
+    transition = None
+    if data["transition"] is not None:
+        options = fields(data["transition"], ("strategy", "step_interval_ms", "step_size"))
+        # The constructor checks the concrete values and bounds after the field check.
+        transition = RotationTransition(**cast(TransitionData, options))
     return RotationEntry(
-        identity(value["id"]),
-        identity(value["board"]),
-        LogicalMessage.from_data(value["message"]),
+        identity(data["id"]),
+        identity(data["board"]),
+        message_type.from_data(data["message"]),
         transition,
     )
 
 
-def to_data(value):
+def to_data(value: BoardRotation) -> RotationData:
     if type(value) is not BoardRotation:
         raise RotationError()
-    return dict(
-        version=1,
-        frequency_minutes=value.timing.frequency_minutes,
-        duration_minutes=value.timing.duration_minutes,
-        entries=[
-            dict(
-                id=str(entry.id),
-                board=str(entry.board_id),
-                message=entry.message.to_data(),
-                transition=None
+    result: RotationData = {
+        "version": 2 if value.product == "Note" else 1,
+        "frequency_minutes": value.timing.frequency_minutes,
+        "duration_minutes": value.timing.duration_minutes,
+        "entries": [
+            {
+                "id": str(entry.id),
+                "board": str(entry.board_id),
+                "message": entry.message.to_data(),
+                "transition": None
                 if entry.transition is None
-                else dict(
-                    strategy=entry.transition.strategy,
-                    step_interval_ms=entry.transition.step_interval_ms,
-                    step_size=entry.transition.step_size,
-                ),
-            )
+                else {
+                    "strategy": entry.transition.strategy,
+                    "step_interval_ms": entry.transition.step_interval_ms,
+                    "step_size": entry.transition.step_size,
+                },
+            }
             for entry in value.entries
         ],
-    )
+    }
+    if value.product == "Note":
+        result["product"] = "Note"
+    return result
 
 
-def to_json(value):
+def to_json(value: BoardRotation) -> str:
     text = json.dumps(to_data(value), ensure_ascii=True, separators=(",", ":"))
     if len(text) > MAX_CHARACTERS:
         raise RotationError()

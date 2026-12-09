@@ -1,6 +1,16 @@
 """User-initiated, read-only refresh through the shared coordinator."""
 
+from typing import TYPE_CHECKING
+
 from .platform_setup import measure
+
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
+    from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+
+    from .native_entry import VestaHomeConfigEntry
+
+PARALLEL_UPDATES = 0
 
 with measure("button_import"):
     from homeassistant.components.button import ButtonEntity
@@ -10,7 +20,11 @@ with measure("button_import"):
     from .entity import BoardEntity
 
 
-async def async_setup_entry(hass, entry, async_add_entities):
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: VestaHomeConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
     with measure("button_callback"):
         async_add_entities([BoardRefresh(entry)])
 

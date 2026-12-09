@@ -71,6 +71,7 @@ test('Malformed final page refuses a deferred move and preserves full refresh fa
 test('Prepared and executing owned originals admit another gesture, never unknown or unrelated originals',()=>{
   const v=Object.assign(Object.create(LibraryPanel.prototype),{library:{open:true},workspace:{isConnected:true},working:true,
     carouselMutations:{active:{id:'first'}},client:{owned:true,unresolved:true,pending:{descriptor:{arguments:{identity:'first'}}}}});
+  v.carouselMutations.active.client=v.client;
   for(const phase of ['prepared','executing']){v.client.pending.phase=phase;assert.equal(v.admitsCarouselGesture(),true);}
   for(const phase of ['unknown','failed']){v.client.pending.phase=phase;assert.equal(v.admitsCarouselGesture(),false);}
   v.client.pending.phase='prepared';v.client.pending.descriptor.arguments.identity='other';assert.equal(v.admitsCarouselGesture(),false);

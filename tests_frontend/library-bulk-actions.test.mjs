@@ -19,7 +19,10 @@ test('Lost second reply stops 200-board plan; original recovery settles only tha
   const f=await bulkBoardFixture(200,{dropAt:2});
   await assert.rejects(f.recovery.executeOwnedBulk(f.capture,()=>{}),error=>{assert.deepEqual(error.bulkProgress,{completed:64,total:200,uncertain:true});return true;});
   assert.equal(f.state.executes,2);assert.equal(f.client.pending.phase,'unknown');assert.equal(f.visible.size,137);
-  const receipt=await f.client.reconcile();await f.recovery.confirmRecovered(f.api.library,receipt,()=>{});
+  const receipt=await f.client.reconcile();
+  assert.equal(await f.api.bulkSequence.recover({...receipt},()=>{}),false);
+  assert.equal(f.visible.size,137);
+  await f.recovery.confirmRecovered(f.api.library,receipt,()=>{});
   assert.equal(f.state.executes,2);assert.equal(f.visible.size,73);assert.equal(f.client.unresolved,false);assert.match(f.api.library.querySelector('[data-error]').textContent,/128 of 200/);
   assert.equal(f.api.bulkSequence,null);
 });
@@ -62,6 +65,21 @@ test('Metadata collection rejects duplicate pages and authority turnover',async(
     await assert.rejects(readBulkBoardSelection(f.client,f.capture.scope,f.capture.filters,()=>{}),{code:mode==='duplicate'?'invalid_library_response':'connected_unauthorized'});assert.equal(f.state.executes,0);
   }
 });
+for(const [fault,code] of [['category','stale_page'],['lifecycle','stale_page'],['cursor','invalid_page_cursor']])
+  test('Bulk Board review rejects a mismatched '+fault+' before dispatch',async()=>{
+    const f=await bulkBoardFixture(128),read=f.client.page.bind(f.client);
+    let firstCursor;
+    f.client.page=async(op,args,check)=>{
+      const page=await read(op,args,check);
+      if(!args.cursor)firstCursor=page.next_cursor;
+      else if(fault==='cursor')page.next_cursor=firstCursor;
+      else if(fault==='category')page.entries[0]={...page.entries[0],category_id:'different category'};
+      else page.entries[0]={...page.entries[0],trashed:true};
+      return page;
+    };
+    await assert.rejects(readBulkBoardSelection(f.client,f.capture.scope,f.capture.filters,()=>{}),{code});
+    assert.equal(f.state.executes,0);
+  });
 test('Confirmation is bound to the reviewed subset and cannot approve a different descriptor',async()=>{
   const f=await bulkBoardFixture(128,{action:'purge'}),original=f.client.confirmOwnedChange;
   f.client.confirmOwnedChange=async descriptor=>{assert.equal(f.api.bulkSequence.confirms({...descriptor,command:'delete_selected'}),false);assert.equal(f.api.bulkSequence.confirms({...descriptor,arguments:{...descriptor.arguments,identities:[f.state.entries.at(-1).id]}}),false);return original(descriptor);};
@@ -85,12 +103,29 @@ test('A continuation object cannot be reused to replay its reviewed selection',a
   await run.run([{id:'one'}],{generation:'1'});await assert.rejects(run.run([{id:'one'}],{generation:'1'}));assert.equal(writes,1);
 });
 
-test('Category-wide board selection collects metadata across pages and preserves focus/scroll without writes',async()=>{
+test('Category-wide board selection collects metadata across pages and preserves focus/scroll without writes',()=>withRecordDom(async()=>{
   const f=await bulkBoardFixture(200);f.state.entries[100].can_delete=false;
   const p=Object.create(LibraryPanel.prototype),library=recordNode('dialog'),list=recordNode('div');library.open=true;list.dataset.items='';list.scrollTop=420;library.append(list);
-  Object.assign(p,{library,client:f.client,view:'saved',pageScope:{generation:'1',category_id:f.capture.filters.category_id,authority:{collection:f.capture.scope.collection,policy_revision:'1'}},pageEntries:[],workspace:{shadowRoot:{}},async run(_dialog,action){await action(()=>{});},async drawItems(){list.replaceChildren(...this.pageEntries.map(entry=>{const row=recordNode('button');row.dataset.item=entry.id;return row;}));},buttons(){}});
-  await p.selectAllRecordBoards();assert.equal(p.pageEntries.length,201);assert.equal(p.savedSelection.size,200);assert.equal(p.savedSelection.has(f.state.entries[100].id),false);assert.equal(p.itemNext,null);assert.equal(list.scrollTop,420);assert.equal(p.focusAfterElement,list);assert.equal(f.state.executes,0);
-});
+  Object.assign(p,{library,client:f.client,view:'saved',pageScope:{generation:'1',category_id:f.capture.filters.category_id,authority:{collection:f.capture.scope.collection,policy_revision:'1'}},pageEntries:[],workspace:{shadowRoot:{}},run(){assert.fail('Selection must not acquire the global Library lock');},clearInlineLibraryPreview(){},async drawItems(){list.replaceChildren(...this.pageEntries.map(entry=>{const row=recordNode('button');row.dataset.item=entry.id;return row;}));},buttons(){}});
+  assert.equal(await p.selectAllRecordBoards(),true);assert.equal(p.pageEntries.length,201);assert.equal(p.savedSelection.size,200);assert.equal(p.savedSelection.has(f.state.entries[100].id),false);assert.equal(p.itemNext,null);assert.equal(list.scrollTop,420);assert.equal(f.state.executes,0);
+
+  const visible=p.pageEntries,source=p.savedSelection,scope=p.pageScope;
+  for(const change of ['focus','selection','category']){
+    const entered=Promise.withResolvers(),release=Promise.withResolvers(),read=f.client.page.bind(f.client);
+    p.workspace.shadowRoot.activeElement=list.children[0];
+    f.client.page=async(...args)=>{entered.resolve();await release.promise;return read(...args);};
+    const pending=p.selectAllRecordBoards();
+    await entered.promise;
+    if(change==='focus')p.workspace.shadowRoot.activeElement=list.children[1];
+    else if(change==='selection')p.savedSelection=new Set([f.state.entries[0].id]);
+    else p.pageScope={...scope,category_id:'other'};
+    release.resolve();
+    assert.equal(await pending,false);
+    assert.equal(p.pageEntries,visible);
+    if(change==='selection')assert.equal(p.savedSelection.size,1);
+    f.client.page=read;p.savedSelection=source;p.pageScope=scope;
+  }
+}));
 
 test('One immutable 200-board review authorizes the exact sequential batches',()=>withRecordDom(async document=>{
   const f=await bulkBoardFixture(200),purge=f.api.purge;

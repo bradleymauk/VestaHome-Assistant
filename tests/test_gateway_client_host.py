@@ -660,19 +660,64 @@ class ClientTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.manager.clients, set())
 
     async def test_rotation_preview_does_not_hold_primary_mutation_admission(self):
-        _, mutation = await self.mutation_fixture()
+        await self.verify_preview_does_not_hold_primary_admission(
+            {
+                "version": 2,
+                "op": "rotation_get",
+                "collection": "11111111-1111-4111-8111-111111111111",
+                "identity": "22222222-2222-4222-8222-222222222222",
+            }
+        )
+
+    async def test_bounded_board_preview_does_not_hold_primary_mutation_admission(self):
+        identities = [f"22222222-2222-4222-8222-{index:012d}" for index in range(1, 6)]
         preview = {
             "version": 2,
-            "op": "rotation_get",
-            "collection": "11111111-1111-4111-8111-111111111111",
-            "identity": "22222222-2222-4222-8222-222222222222",
+            "op": "get_boards",
+            "generation": "1",
+            "identities": identities[:4],
+            "presentation": True,
         }
+        await self.verify_preview_does_not_hold_primary_admission(preview)
+        self.assertEqual(
+            (await self.send(dict(preview, identities=identities), rotation_preview=True))[1],
+            "invalid_format",
+        )
+        self.assertEqual(
+            (await self.send(dict(preview, generation="bad"), rotation_preview=True))[1],
+            "invalid_format",
+        )
+
+    async def test_flagship_exact_board_preview_does_not_hold_primary_admission(self):
+        await self.verify_preview_does_not_hold_primary_admission(
+            {
+                "version": 2,
+                "op": "get",
+                "identity": "22222222-2222-4222-8222-222222222222",
+                "presentation": True,
+            }
+        )
+
+    async def test_note_schedule_point_preview_does_not_hold_primary_admission(self):
+        await self.verify_preview_does_not_hold_primary_admission(
+            {
+                "version": 2,
+                "product": "Note",
+                "op": "schedule_get",
+                "collection": "11111111-1111-4111-8111-111111111111",
+                "id": "22222222-2222-4222-8222-222222222222",
+                "generation": "1",
+            }
+        )
+
+    async def verify_preview_does_not_hold_primary_admission(self, preview):
+        _, mutation = await self.mutation_fixture()
         self.assertEqual((await self.send(mutation, rotation_preview=True))[1], "invalid_format")
         entered, release = asyncio.Event(), asyncio.Event()
         dispatch = gateway_client_host._dispatch
 
         async def hold_preview(manager, client, payload, library, current, closed):
-            if json.loads(payload).get("op") == "rotation_get":
+            if json.loads(payload).get("op") == preview["op"]:
                 current()
                 entered.set()
                 await release.wait()

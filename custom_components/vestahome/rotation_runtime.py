@@ -17,6 +17,29 @@ class RotationSourceUnavailable(RunError):
     """Trusted adapter preflight only; never report this after provider admission."""
 
 
+class RotationSlotBlocked(RunError):
+    """The target refused admission before any send."""
+
+
+async def finish_rotation_work(worker, *, name, retire=None):
+    """Retain the operation gate until its worker settles after caller cancellation."""
+    task = asyncio.create_task(worker, name=name)
+    cancellation = None
+    while not task.done():
+        try:
+            await asyncio.wait((task,))
+        except asyncio.CancelledError as error:
+            if retire is not None:
+                retire()
+            if cancellation is None:
+                cancellation = error
+    try:
+        return task.result()
+    finally:
+        if cancellation is not None:
+            raise cancellation from None
+
+
 class RotationRuntime:
     def __init__(
         self,
@@ -72,6 +95,7 @@ class RotationRuntime:
         scheduled=False,
         admission=None,
         savers=None,
+        before_admit=None,
     ):
         async with self.operation():
             await self._initialize()
@@ -103,14 +127,19 @@ class RotationRuntime:
                     and (scheduled or current.group == candidate.group)
                 ):
                     expected = current.id
-                admitted = await self.call(
-                    self.store.admit,
-                    candidate,
-                    expected,
-                    confirmed=confirmed,
-                    scheduled=scheduled,
-                    **({"savers": savers} if savers is not None else {}),
-                )
+
+                def admit():
+                    if before_admit is not None:
+                        before_admit()
+                    return self.store.admit(
+                        candidate,
+                        expected,
+                        confirmed=confirmed,
+                        scheduled=scheduled,
+                        **({"savers": savers} if savers is not None else {}),
+                    )
+
+                admitted = await self.call(admit)
                 if admitted.status != RunStatus.ACTIVE:
                     return admitted
                 if current and current.status == RunStatus.ACTIVE and current.id != admitted.id:
@@ -157,14 +186,19 @@ class RotationRuntime:
         ):
             return claimed
         slot = claimed.last
+        entered_dispatch = False
         try:
             if not await self.authorize(claimed):
                 return await self.call(self.store.settle, run.id, slot.slot, SlotOutcome.BLOCKED)
+            entered_dispatch = True
             await self.publish(claimed, slot)
         except RotationSourceUnavailable:
             return await self.call(self.store.settle, run.id, slot.slot, SlotOutcome.SKIPPED)
+        except RotationSlotBlocked:
+            return await self.call(self.store.settle, run.id, slot.slot, SlotOutcome.BLOCKED)
         except BaseException:
-            settled = await self.call(self.store.settle, run.id, slot.slot, SlotOutcome.UNCERTAIN)
+            outcome = SlotOutcome.UNCERTAIN if entered_dispatch else SlotOutcome.BLOCKED
+            settled = await self.call(self.store.settle, run.id, slot.slot, outcome)
             self.notify_activity(settled, str(settled.status))
             raise
         published = await self.call(self.store.settle, run.id, slot.slot, SlotOutcome.PUBLISHED)
@@ -225,11 +259,40 @@ class RotationRuntime:
                     if run.group != group and (scheduled or not confirmed or expected != run.id):
                         raise RotationConflict(run.id)
                     stopped = await self.call(self.store.end, run.id, RunStatus.REPLACED)
-                    self.notify_activity(stopped, str(stopped.status))
+                    self._observe_end(target, stopped)
                     if stopped.status == RunStatus.UNCERTAIN:
                         raise RunError()
-                    self.clocks.pop(target, None)
                 return await send()
+
+    def _observe_end(self, target, stopped):
+        if stopped.status != RunStatus.UNCERTAIN:
+            self.clocks.pop(target, None)
+        self.notify_activity(stopped, str(stopped.status))
+
+    async def stop_active(self, target, admission, review, end, *, retire):
+        """End the reviewed active run under the same gate as a replacement send."""
+        async with self.operation():
+            await self._initialize()
+            async with self.gate(target):
+                admission()
+                run = await self.call(self.store.active, target)
+                admission()
+                review(run)
+                if run is None or run.status not in {RunStatus.ACTIVE, RunStatus.UNCERTAIN}:
+                    return None
+                if run.status == RunStatus.UNCERTAIN:
+                    return run
+
+                async def settle():
+                    stopped = await end(run)
+                    self._observe_end(target, stopped)
+                    return stopped
+
+                stopped = await finish_rotation_work(
+                    settle(), name="VestaHome Rotation Stop", retire=retire
+                )
+                admission()
+                return stopped
 
     async def acknowledge(self, reviewed, group, *, admission=None):
         async with self.operation():

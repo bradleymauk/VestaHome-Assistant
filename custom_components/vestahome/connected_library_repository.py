@@ -14,7 +14,7 @@ from . import library_catalog_pages, library_catalog_wire, library_receipts, lib
 from .connected_library_authority import AccessContext, ConnectedAuthority
 from .connected_library_commands import ConnectedCommands
 from .connected_library_records import ConnectedRecords
-from .connected_library_schema import SCHEMA_VERSION, initialize
+from .connected_library_schema import PRODUCT_SCHEMA_VERSION, SCHEMA_VERSION, initialize
 from .domain.catalog_library import CatalogOverlay, CatalogReview
 from .domain.connected_ownership import Ownership
 from .domain.library import LibraryCategory, LibraryError, LibraryItem
@@ -77,6 +77,7 @@ def is_connected_repository(repository):
 
 class ConnectedLibraryRepository(CatalogRepository):
     schema_version = SCHEMA_VERSION
+    operation_product = False
     peer_delta_generation_window = 128
 
     def __init__(self, *args, **kwargs):
@@ -182,11 +183,26 @@ class ConnectedLibraryRepository(CatalogRepository):
             commands = ConnectedCommands(catalog, access, new_id=self.new_id, now=self.now)
             warning = commands.admit(command, arguments)
             token = library_receipts.reserve(catalog.records, digest)
-            catalog.connection.execute(
-                "INSERT INTO connected_operations VALUES (?,?,?,?,?)",
-                (token.sequence, access.actor.digest, access.revision, generation, int(warning)),
+            parameters = (
+                token.sequence,
+                access.actor.digest,
+                access.revision,
+                generation,
+                int(warning),
             )
-            if catalog.records.products and catalog.records.product_scope == "Note":
+            if self.operation_product:
+                catalog.connection.execute(
+                    "INSERT INTO connected_operations VALUES (?,?,?,?,?,?)",
+                    (*parameters, catalog.records.product_scope),
+                )
+            else:
+                catalog.connection.execute(
+                    "INSERT INTO connected_operations VALUES (?,?,?,?,?)", parameters
+                )
+            if (
+                self.schema_version == PRODUCT_SCHEMA_VERSION
+                and catalog.records.product_scope == "Note"
+            ):
                 catalog.connection.execute(
                     "INSERT INTO note_library_operations VALUES (?)", (token.sequence,)
                 )
@@ -207,16 +223,21 @@ class ConnectedLibraryRepository(CatalogRepository):
         if type(generation) is not int or generation != catalog.records.generation:
             raise LibraryError("stale_generation")
 
-    @staticmethod
-    def _original(catalog, access, token):
+    def _original(self, catalog, access, token):
         digest, payload = library_receipts.lookup(catalog.records, token)
+        unified = self.operation_product
+        fields = "actor,policy_revision,generation,warning" + (",product" if unified else "")
         row = catalog.connection.execute(
-            "SELECT actor,policy_revision,generation,warning FROM connected_operations WHERE sequence=?",
+            f"SELECT {fields} FROM connected_operations WHERE sequence=?",
             (token.sequence,),
         ).fetchone()
         if row is None or row[0] != access.actor.digest:
             raise LibraryError("connected_unauthorized")
-        if catalog.records.products:
+        if unified:
+            if row[4] != catalog.records.product_scope:
+                raise LibraryError("operation_mismatch")
+            row = row[:4]
+        elif catalog.records.products:
             note = catalog.connection.execute(
                 "SELECT 1 FROM note_library_operations WHERE sequence=?", (token.sequence,)
             ).fetchone()
@@ -337,6 +358,17 @@ class ConnectedLibraryRepository(CatalogRepository):
                     )
                     for asset in catalog.catalog.assets
                 )
+                if single_board and catalog.records.products:
+                    # The receipt covers both products. A product-scoped baseline
+                    # cannot prove the mixed affected count.
+                    single_board = (
+                        catalog.connection.execute(
+                            "SELECT 1 FROM main.items WHERE category_id=? AND trashed=0 "
+                            "AND device_type<>? LIMIT 1",
+                            (arguments["identity"], catalog.records.product_scope),
+                        ).fetchone()
+                        is None
+                    )
             # Renaming a replacement can remove its link and restore the bundled
             # original. Capture isolation before mutation so those side effects
             # cannot be mistaken for a single-record peer change afterward.
@@ -481,7 +513,22 @@ class ConnectedLibraryRepository(CatalogRepository):
         outcome = self._transaction(
             operation, write=True, before_commit=before_commit, access=access
         )
-        if pending_change is not None and self._share_peer_change():
+        if (self.operation_product or self.schema_version == PRODUCT_SCHEMA_VERSION) and (
+            outcome.generation == generation + 1
+            and command
+            in {
+                "add_category",
+                "rename_category",
+                "delete_category",
+                "reorder_categories",
+                "move_to_new_category",
+                "move_graphic_to_new_category",
+            }
+        ):
+            from .refresh_changes import changed
+
+            changed(self, "note_library")
+        if pending_change is not None:
             with self.peer_changes_lock:
                 self.peer_changes.append(pending_change)
         if saved_delete_delta and category_delta is None:
@@ -495,9 +542,6 @@ class ConnectedLibraryRepository(CatalogRepository):
                 )
             log_saved_delete_delta_omission(omission_reason)
         return (outcome, category_delta) if include_category_delta else outcome
-
-    def _share_peer_change(self):
-        return True
 
     def reconcile(self, access, token):
         def operation(catalog):
@@ -526,20 +570,28 @@ class ConnectedLibraryRepository(CatalogRepository):
             return self._run_authorized_transaction(query, access, write=False, before_commit=None)
 
     def query(self, access, request):
-        return self._transaction(
-            lambda catalog: self._query(catalog, access, request), access=access
-        )
+        def read(catalog):
+            if request["op"] == "get":
+                with catalog.records.board_detail_read_scope():
+                    return self._query(catalog, access, request)
+            return self._query(catalog, access, request)
 
-    def _board_details(self, catalog, access, request, generation):
+        if request.get("product") == "Note":
+            scope = getattr(self, "note_scope", None)
+            if not callable(scope):
+                raise LibraryError("unsupported_connected_library")
+            with scope():
+                return self._transaction(read, access=access)
+        return self._transaction(read, access=access)
+
+    def _board_details(self, catalog, access, identities, generation):
         from .connected_board_deletions import read_many as read_deleters
         from .connected_board_savers import read_many as read_savers
 
         with catalog.records.board_detail_read_scope():
             commands = ConnectedCommands(catalog, access, new_id=self.new_id, now=self.now)
             # Finish every member's admission before reading any attribution.
-            resources = {
-                identity: commands.item(identity, "View") for identity in request["identities"]
-            }
+            resources = {identity: commands.item(identity, "View") for identity in identities}
             saved = [
                 identity
                 for identity, resource in resources.items()
@@ -558,7 +610,7 @@ class ConnectedLibraryRepository(CatalogRepository):
                         resources[identity],
                         (savers.get(identity), deleters.get(identity)),
                     )
-                    for identity in request["identities"]
+                    for identity in identities
                 ],
             )
 
@@ -599,6 +651,15 @@ class ConnectedLibraryRepository(CatalogRepository):
 
     def _query(self, catalog, access, request):
         op = request["op"]
+        observation = self._board_observation(catalog, access, request) if op == "items" else None
+        if request.get("product") == "Note" and op in {"categories", "items"}:
+            from .connected_library_product_reads import read_page
+
+            result = read_page(catalog, access, request)
+            self._attach_item_categories(catalog, access, request, result)
+            if observation:
+                result["observation"] = observation
+            return result
         if op == "library_peer_delta":
             from .connected_library_delta import peer_delta
 
@@ -672,11 +733,11 @@ class ConnectedLibraryRepository(CatalogRepository):
         if op == "get_boards":
             if request["generation"] != catalog.records.generation:
                 raise LibraryError("stale_generation")
-            return self._board_details(catalog, access, request, generation)
+            return self._board_details(catalog, access, request["identities"], generation)
         if op == "get":
             identity = request["identity"]
             resource = None
-            if request.get("presentation", False):
+            if catalog.records.product_scope == "Note" or request.get("presentation", False):
                 resource = ConnectedCommands(
                     catalog, access, new_id=self.new_id, now=self.now
                 ).item(identity, "View")
@@ -732,10 +793,10 @@ class ConnectedLibraryRepository(CatalogRepository):
             scope = access.owners(access.principal.group)
             rows = catalog.connection.execute(
                 "SELECT i.id FROM items i JOIN item_ownership o ON o.id=i.id "
-                "WHERE i.device_type='Flagship' AND i.trashed=0 AND i.name_key=? AND ("
+                "WHERE i.device_type=? AND i.trashed=0 AND i.name_key=? AND ("
                 + " OR ".join("o.owner_group IS ?" for _ in scope)
                 + ") ORDER BY i.id LIMIT 65",
-                (key, *scope),
+                (request.get("product", "Flagship"), key, *scope),
             ).fetchall()
             return dict(
                 generation=generation, ids=[row[0] for row in rows[:64]], more=len(rows) > 64
@@ -752,16 +813,6 @@ class ConnectedLibraryRepository(CatalogRepository):
                     **options,
                 )
             )
-        observation = request.get("observation")
-        if observation:
-            collection = catalog.connection.execute(
-                "SELECT collection_id FROM collection"
-            ).fetchone()[0]
-            if (
-                observation["collection"] != collection
-                or observation["policy_revision"] != access.revision
-            ):
-                raise LibraryError("connected_unauthorized")
         page = library_catalog_pages.items(
             catalog,
             category_id=request["category_id"],
@@ -776,9 +827,7 @@ class ConnectedLibraryRepository(CatalogRepository):
         )
         result = library_catalog_wire.page(page)
         if observation:
-            result["observation"] = dict(
-                collection=collection, policy_revision=str(access.revision)
-            )
+            result["observation"] = observation
             if request["trashed"]:
                 result["deleted_originals"] = self._query(
                     catalog, access, {"op": "deleted_originals"}
@@ -788,32 +837,19 @@ class ConnectedLibraryRepository(CatalogRepository):
                 None if entry["is_original"] else self._metadata(catalog, entry["id"])
             )
             if request.get("include_permissions", False):
-                from .domain.connected_access import Resource
+                from .connected_library_projection import board_lifecycle_permissions
 
-                ownership = entry["ownership"]
                 linked = None if entry["is_original"] else catalog.linked(entry["id"])
-                resource = (
-                    Resource(
-                        "CatalogOriginal", deleted=request["trashed"], catalog_asset=entry["id"]
-                    )
-                    if entry["is_original"]
-                    else Resource(
-                        "LibraryItem",
-                        access.owner(ownership["owner_group"]),
-                        ownership["private"],
-                        request["trashed"],
-                        linked.original_id if linked else None,
+                entry.update(
+                    board_lifecycle_permissions(
+                        access,
+                        entry["id"],
+                        deleted=request["trashed"],
+                        ownership=entry["ownership"],
+                        linked=linked.original_id if linked else None,
                     )
                 )
-                for action in ("Delete", "Restore", "Purge"):
-                    entry["can_" + action.lower()] = access.decision(
-                        action, resource
-                    ) == "Allowed" and not (action == "Purge" and entry["is_original"])
-        if request.get("include_categories", False):
-            categories = self._query_item_categories(catalog, access, request)
-            if categories["generation"] != result["generation"]:
-                raise LibraryError("stale_generation")
-            result["category_page"] = categories
+        self._attach_item_categories(catalog, access, request, result)
         if count := request.get("preview_count"):
             from .domain.connected_access import COLOR_FIELD
 
@@ -823,9 +859,7 @@ class ConnectedLibraryRepository(CatalogRepository):
                 if not request.get("rotation_sources") or entry["id"] != COLOR_FIELD
             ][:count]
             result["previews"] = (
-                self._board_details(catalog, access, {"identities": identities}, generation)[
-                    "entries"
-                ]
+                self._board_details(catalog, access, identities, generation)["entries"]
                 if identities
                 else []
             )
@@ -838,27 +872,52 @@ class ConnectedLibraryRepository(CatalogRepository):
             result["rotation_blank"] = blank
         return result
 
-    def _query_item_categories(self, catalog, access, request):
-        options = self._presentation(access, request)
-        users_only = request.get("users_only", False)
-        first = library_catalog_pages.categories(
-            catalog, limit=64, include_counts=True, users_only=users_only, **options
+    @staticmethod
+    def _board_observation(catalog, access, request):
+        observation = request.get("observation")
+        if not observation:
+            return None
+        collection = catalog.connection.execute("SELECT collection_id FROM collection").fetchone()[
+            0
+        ]
+        if (
+            observation["collection"] != collection
+            or observation["policy_revision"] != access.revision
+        ):
+            raise LibraryError("connected_unauthorized")
+        return dict(collection=collection, policy_revision=str(access.revision))
+
+    def _attach_item_categories(self, catalog, access, request, items):
+        if not request.get("include_categories"):
+            return
+        query = dict(
+            op="categories",
+            limit=64,
+            cursor=None,
+            presentation=request.get("presentation", False),
+            users_only=request.get("users_only", False),
         )
-        result = library_wire.page(first)
-        if request.get("observation") and first.next_cursor:
+        if request.get("product") == "Note":
+            query = dict(op="categories", limit=64, cursor=None, product="Note")
+        result = self._query(catalog, access, query)
+        if result["generation"] != items["generation"]:
+            raise LibraryError("stale_generation")
+        items["category_page"] = result
+        if (request.get("observation") or request.get("product") == "Note") and result[
+            "next_cursor"
+        ]:
             # Keep the common two-page rail in the same snapshot as its rows.
-            second = library_catalog_pages.categories(
-                catalog,
-                limit=64,
-                cursor=first.next_cursor,
-                include_counts=True,
-                users_only=users_only,
-                **options,
+            from .library_wire import _cursor
+
+            query["cursor"] = _cursor(
+                result["next_cursor"],
+                ("categories", "catalog-categories", "catalog-user-categories"),
+                product="Note" if request.get("product") == "Note" else None,
             )
-            if not second.next_cursor:
-                result["entries"].extend(library_wire.page(second)["entries"])
+            second = self._query(catalog, access, query)
+            if not second["next_cursor"]:
+                result["entries"].extend(second["entries"])
                 result["next_cursor"] = None
-        return result
 
     @staticmethod
     def _presentation(access, request):

@@ -91,6 +91,32 @@ class HistoryDeletionTests(unittest.TestCase):
         self.assertEqual(self.store.list_metadata(), before)
         self.assertEqual(self.delete([item], operation)[1:], (2, 1))
 
+    def test_native_delete_checks_commit_authority_but_original_lookup_does_not_claim_it(self):
+        item = self.append()
+        before = self.store.list_metadata()
+        command = {
+            "op": "delete",
+            "store_id": self.state.store_id,
+            "revision": str(self.state.revision),
+            "operation_id": str(uuid4()),
+            "identities": [item],
+            "confirm": True,
+        }
+
+        def revoked():
+            raise HistoryError("unauthorized")
+
+        with self.assertRaisesRegex(HistoryError, "unauthorized"):
+            dispatch(self.store, json.dumps(command), before_commit=revoked)
+        self.assertEqual(self.store.list_metadata(), before)
+        committed = json.loads(dispatch(self.store, json.dumps(command)))
+        found = json.loads(
+            dispatch(
+                self.store, json.dumps(command | {"original_only": True}), before_commit=revoked
+            )
+        )
+        self.assertEqual(found["deletion"], committed["deletion"])
+
     def test_lost_reply_exact_receipt_replay_does_not_delete_later_items(self):
         first = self.append()
         operation = str(uuid4())
@@ -189,6 +215,8 @@ class HistoryDeletionTests(unittest.TestCase):
             {"confirm": False},
             {"revision": 1},
             {"identities": [item, item]},
+            {"original_only": 1},
+            {"original_only": False},
             {"extra": True},
         ]:
             with (
@@ -196,6 +224,11 @@ class HistoryDeletionTests(unittest.TestCase):
                 self.assertRaisesRegex(HistoryError, "invalid_history_request"),
             ):
                 dispatch(self.store, json.dumps(request | change))
+        lookup = json.dumps(request | {"original_only": True})
+        before = self.store.list_metadata()
+        with self.assertRaisesRegex(HistoryError, "history_original_missing"):
+            dispatch(self.store, lookup)
+        self.assertEqual(self.store.list_metadata(), before)
         result = json.loads(dispatch(self.store, json.dumps(request)))
         self.assertEqual(result["schema_version"], 3)
         self.assertEqual(result["entries"], [])
@@ -203,4 +236,5 @@ class HistoryDeletionTests(unittest.TestCase):
             result["deletion"],
             {"operation_id": request["operation_id"], "revision": "2", "deleted_count": 1},
         )
-        self.assertEqual(json.loads(dispatch(self.store, json.dumps(request))), result)
+        with patch.object(self.store, "_before_commit", side_effect=OSError("unexpected write")):
+            self.assertEqual(json.loads(dispatch(self.store, lookup)), result)

@@ -79,7 +79,7 @@ test('Short two-entry rotations keep eager paint without adding a resize observe
 }));
 
 test('Browse reuses unchanged carousel observers and disposes replaced pages and cleared rows',()=>fixture(async({document,observers,frames})=>{
-  const {owner,state}=await deletedFixture(document,45);extendDefinitions(state);for(const row of state.entries)Object.assign(row,{trashed:false,deleted_utc:null});owner.view='graphics';
+  const {owner,state}=await deletedFixture(document,45);extendDefinitions(state);for(const row of state.entries)Object.assign(row,{trashed:false,deleted_utc:null});owner.view='boards';
   const editor=Object.assign(Object.create(RotationEditor.prototype),{owner,active:true,epoch:1,savedSelect:recordNode('select'),rotationsNav:{open:true},entries:[]});
   editor.navigation=new RotationNavigation(recordNode('nav'),editor.savedSelect,()=>{});editor.navigation.update(state.categories,state.entries,{collection:state.collection,generation:String(state.generation),policyRevision:state.revision});
   const browser=editor.browser=new RotationBrowser(editor,recordNode());

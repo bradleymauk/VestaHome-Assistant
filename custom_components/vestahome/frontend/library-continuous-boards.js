@@ -1,44 +1,117 @@
-import {libraryError} from './library-client.js';
+import {admitLibraryBoardPage,libraryError,openLibraryPresentation,readLibraryBoardPage,verifyLibraryPresentation} from './library-client.js';
+import {libraryReadFailure} from './record-read-scope.js';
+
+const sameRows=(left,right)=>left===right||Boolean(right&&left.length===right.length
+  &&left.every((row,index)=>row===right[index]));
+const sameQuery=(before,after)=>after?.authority&&before.authority.collection===after.authority.collection
+  &&before.authority.policy_revision===after.authority.policy_revision&&before.category_id===after.category_id
+  &&before.trashed===after.trashed&&(before.recent??true)===(after.recent??true)
+  &&Boolean(before.users_only)===Boolean(after.users_only);
 
 // One continuous metadata projection, fed by bounded, generation-bound reads.
 // It owns neither authority nor mutation/receipt state.
 export class ContinuousBoardList {
   constructor(api){this.api=api;}
+  get readingCurrentWindow(){
+    const read=this.read;
+    return Boolean(read?.pending&&read.scope===this.api.scope&&read.client===this.api.client);
+  }
   async end(){
     const api=this.api,scope=api.scope;
     while(api.enabled&&!api.blocked&&api.scope===scope&&api.next){const before=api.next;await this.load();if(api.next===before)return;}
     if(api.enabled&&!api.blocked&&api.scope===scope&&api.entries.length)return api.select(api.entries.at(-1),{});
   }
   observe(){
-    const host=this.api.host;
-    if(host.clientHeight>0&&host.scrollHeight-host.clientHeight-host.scrollTop<160)return this.load();
+    const api=this.api,host=api.host;
+    if(!api.enabled||!api.scope||!api.next||!this.nearEnd(host)){
+      this.pendingEdge=null;
+      return;
+    }
+    if(api.blocked||this.readingCurrentWindow){
+      this.pendingEdge={host,scope:api.scope,cursor:api.next,view:api.view,session:api.session,epoch:api.epoch,client:api.client};
+      return;
+    }
+    this.pendingEdge=null;
+    return this.load();
   }
-  load({selectionOffset=null,modifiers={}}={}){
+  nearEnd(host){
+    return host?.clientHeight>0&&host.scrollHeight-host.clientHeight-host.scrollTop<160;
+  }
+  async resume(){
+    const edge=this.pendingEdge,api=this.api;
+    if(!edge||api.blocked||this.readingCurrentWindow||this.resumeQueued)return;
+    this.resumeQueued=true;
+    // Let the owner settle its controls and focus before an append starts.
+    await Promise.resolve();
+    this.resumeQueued=false;
+    if(this.pendingEdge!==edge||api.blocked||this.readingCurrentWindow)return;
+    this.pendingEdge=null;
+    if(api.enabled&&edge.host===api.host&&edge.scope===api.scope&&edge.cursor===api.next
+      &&edge.view===api.view&&edge.session===api.session&&edge.epoch===api.epoch
+      &&edge.client===api.client&&this.nearEnd(edge.host))return this.load();
+  }
+  load({selectionOffset=null,modifiers={}}={},resumeSelection=true){
     const api=this.api;
-    if(!api.enabled||api.blocked||!api.scope||!api.next)return;
-    const scope=api.scope,entries=api.entries,cursor=api.next,view=api.view,session=api.session,epoch=api.epoch;
+    if(!api.enabled||api.blocked||this.readingCurrentWindow||!api.scope||!api.next)return;
+    const scope=api.scope,entries=api.entries,cursor=api.next,view=api.view,session=api.session,epoch=api.epoch,client=api.client;
+    const read=this.read={scope,client,pending:true};
     const focused=api.focused;let appended=null,next=cursor;
-    const current=()=>api.enabled&&api.scope===scope&&(api.entries===entries||api.entries===appended)&&api.next===next&&api.view===view&&api.session===session&&api.epoch===epoch;
-    let loaded=false;
-    const task=api.run(async valid=>{
+    const selection=selectionOffset!==null&&api.selection?[...api.selection]:null;
+    const selectionCurrent=()=>selection===null||selection.length===api.selection?.size&&selection.every(id=>api.selection.has(id));
+    const attached=()=>this.read===read&&api.enabled&&!api.blocked&&api.client===client
+      &&api.view===view&&api.session===session&&api.epoch===epoch;
+    const current=()=>attached()&&api.scope===scope&&(sameRows(api.entries,entries)||sameRows(api.entries,appended))&&api.next===next;
+    let loaded=false,recovered=null,retainFocus=false;
+    const task=(async()=>{
+      const valid=()=>{if(!attached())throw libraryError('owned_cancelled');};
       const check=()=>{valid();if(!current())throw libraryError('owned_cancelled');};
       try{
-        const before=await api.policy();check();
-        if(before.generation!==scope.generation||before.collection!==scope.authority?.collection||before.policy_revision!==scope.authority?.policy_revision)throw libraryError('stale_page');
-        const page=await api.page({limit:32,cursor,trashed:scope.trashed,category_id:scope.category_id,...(scope.users_only?{users_only:true}:{}),recent:true,include_details:true});check();
-        const after=await api.policy();check();
+        if(!scope.authority)throw libraryError('connected_unauthorized');
+        const before=await openLibraryPresentation(client,check,scope.authority);
+        if(before.generation!==scope.generation)throw libraryError('stale_page');
+        const page=await readLibraryBoardPage(client,{limit:32,cursor,trashed:scope.trashed,category_id:scope.category_id,...(scope.users_only?{users_only:true}:{}),recent:scope.recent??true,include_details:true},check);
+        await verifyLibraryPresentation(client,before,[page],check,{requireClosing:true});
         const ids=new Set(entries.map(row=>row.id));
-        // Metadata pages can omit point-read lifecycle flags. The admitted
-        // request and signed cursor own that filter; validate flags if supplied.
-        const wrongLifecycle=row=>Object.hasOwn(row,'trashed')?row.trashed!==scope.trashed:Object.hasOwn(row,'hidden')?Boolean(row.hidden||row.purged)!==scope.trashed:false;
-        if(page.generation!==scope.generation||after.generation!==before.generation||after.collection!==before.collection||after.policy_revision!==before.policy_revision||page.entries.length>32||!page.entries.length&&page.next_cursor||page.next_cursor&&JSON.stringify(page.next_cursor)===JSON.stringify(cursor)||page.entries.some(row=>wrongLifecycle(row)||scope.category_id&&row.category_id!==scope.category_id||ids.has(row.id)||!ids.add(row.id)))throw libraryError('stale_page');
+        admitLibraryBoardPage(page,ids,cursor,32);
+        retainFocus=api.focused===focused;
         appended=[...entries,...page.entries];next=page.next_cursor;api.commit(appended,next);
-        await api.draw(valid);valid();loaded=true;api.restoreFocus(focused);
-      }catch(error){if(current()&&error.code!=='owned_cancelled')api.invalidate();throw error;}
+        await api.draw(valid);valid();loaded=true;
+        if(retainFocus&&api.focused===focused)api.restoreFocus(focused);
+      }catch(error){
+        if(!current()||libraryReadFailure(error.code)==='retired')return;
+        if(error.code==='invalid_page_cursor'||libraryReadFailure(error.code)==='retry'){
+          try{
+            await api.restoreWindow(scope,check,valid);
+            if(resumeSelection&&selectionOffset!==null&&api.scope!==scope&&sameQuery(scope,api.scope))
+              recovered={scope:api.scope,epoch:api.epoch};
+            return;
+          }catch(failure){
+            if(current()&&libraryReadFailure(failure.code)!=='retired')api.reportFailure(failure);
+            return;
+          }
+        }
+        api.reportFailure(error);
+      }
+    })().finally(()=>{
+      read.pending=false;
+      if(attached())api.settled?.();
     });
     if(selectionOffset===null)return task;
     return Promise.resolve(task).then(()=>{
-      if(!loaded||api.blocked||api.view!==view||api.session!==session||api.epoch!==epoch||api.scope!==scope)return;
+      if(!selectionCurrent())return;
+      if(recovered){
+        if(!api.enabled||api.blocked||api.scope!==recovered.scope||api.epoch!==recovered.epoch
+          ||api.client!==client||api.session!==session||api.view!==view||api.focused!==focused)return;
+        const edge=api.entries.findIndex(entry=>entry.id===entries.at(-1)?.id);
+        const anchor=modifiers.selectionAnchor;
+        if(edge<0||anchor&&!api.entries.some(entry=>entry.id===anchor))return;
+        const target=edge+1+Math.max(0,selectionOffset);
+        // Keep the original boundary after the scoped rebuild. One retry can
+        // append the missing row, while losing focus or authority retires it.
+        if(target>=api.entries.length)return this.load({selectionOffset:target-api.entries.length,modifiers},false);
+        return api.select(api.entries[target],modifiers);
+      }
+      if(!loaded||!retainFocus||api.blocked||!current())return;
       const entry=api.entries[Math.min(api.entries.length-1,entries.length+Math.max(0,selectionOffset))];
       if(entry) return api.select(entry,modifiers);
     });

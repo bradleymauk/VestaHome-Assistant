@@ -10,7 +10,7 @@ const deferred=()=>{let resolve;const promise=new Promise(yes=>resolve=yes);retu
 async function fixture(action){return withRecordDom(async document=>{
   const {owner,state,client,folder,root}=await deletedFixture(document,100);
   for(const row of state.entries)Object.assign(row,{trashed:false,deleted_utc:null,available:true});
-  owner.view='graphics';
+  owner.view='boards';
   const host=recordNode('section'),rail=recordNode('nav'),savedSelect=recordNode('select');owner.library.append(host,rail,savedSelect);
   const editor=owner.rotation=Object.assign(Object.create(RotationEditor.prototype),{owner,host:recordNode(),savedSelect,active:true,epoch:1,
     entries:[{draft:'preserved'}],rotationsNav:{open:true},boardsNav:{open:false},scope:'browse',pending:null,
@@ -197,6 +197,28 @@ test('The fixed Browse target keeps keyboard focus and the scrolling list keeps 
   await editor.browse({reset:false});assert.equal(owner.workspace.shadowRoot.activeElement,target);assert.equal(label.parentElement,home);assert.equal(list.scrollTop,219);assert.equal(list.scrollLeft,31);assert.equal(browser.authorized(),true);
 }));
 
+test('Browse edit, copy and direct mutations share the active product command scope',()=>fixture(async({editor,browser,client,owner,host})=>{
+  const row=browser.records.values().next().value;
+  const edit=host.querySelector('[data-rotation-row-edit]'),copy=host.querySelector('[data-rotation-row-copy]');
+  const active={working:false,client:{unresolved:false}};
+  Object.defineProperty(editor,'actionScope',{get:()=>active});
+  const original=owner.client;
+  const queue=owner.getCarouselMutations;
+  owner.getCarouselMutations=undefined;
+  owner.client={...client,unresolved:true};
+  try{
+    browser.sync();
+    assert.deepEqual([edit.disabled,copy.disabled],[false,false]);
+    assert.deepEqual([browser.canEdit(row),browser.canCopy(row)],[true,true]);
+    assert.equal(browser.canQueue(row,'delete'),true);
+    active.client.unresolved=true;
+    browser.sync();
+    assert.deepEqual([edit.disabled,copy.disabled],[true,true]);
+    assert.deepEqual([browser.canEdit(row),browser.canCopy(row)],[false,false]);
+    assert.equal(browser.canQueue(row,'delete'),false);
+  }finally{owner.client=original;owner.getCarouselMutations=queue;}
+}));
+
 test('Exact Rotation preview hydration retains the focused row and scroll position',()=>fixture(async({editor,browser,owner,host})=>{
   const verified=browser.records.values().next().value;
   const {definition,occurrences,...metadata}=verified;
@@ -210,6 +232,18 @@ test('Exact Rotation preview hydration retains the focused row and scroll positi
   assert.equal(owner.workspace.shadowRoot.activeElement,control);
   assert.deepEqual([list.scrollTop,list.scrollLeft],[137,9]);
   assert.equal(row.querySelector('[data-rotation-preview]').tag,'div');
+  const hydrated=browser.records.get(metadata.id);
+  browser.paintPreview(hydrated,metadata);
+  assert.equal(browser.records.get(metadata.id),metadata);
+  assert.equal(browser.current(metadata),false);
+  assert.equal(browser.carousels.has(metadata.id),false);
+  assert.equal(row.querySelector('[data-rotation-preview]').tag,'p');
+  assert.equal(row.querySelector('[data-rotation-timing]'),null);
+  assert.equal(row.querySelector('.record-row-select'),control);
+  assert.equal(owner.workspace.shadowRoot.activeElement,control);
+  assert.deepEqual([list.scrollTop,list.scrollLeft],[137,9]);
+  browser.paintPreview(hydrated,verified);
+  assert.equal(browser.records.get(metadata.id),metadata);
 }));
 
 test('A captured preview for the selected Rotation cannot publish after that Rotation moves', {timeout:5000},

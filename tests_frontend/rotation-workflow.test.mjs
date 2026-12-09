@@ -2,8 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {RotationEditor} from '../custom_components/vestahome/frontend/rotation-editor.js';
 import {RotationNavigation} from '../custom_components/vestahome/frontend/rotation-navigation.js';
+import {boardTransitionChoices,boardTransitionOptions} from '../custom_components/vestahome/frontend/editor.js';
 import {wireTransitionTuning,syncTransitionTuning} from '../custom_components/vestahome/frontend/transition-controls.js';
 const id=n=>n.toString(16).padStart(8,'0')+'-1111-4111-8111-111111111111';
+
+test('board transition choices and validation match the single Note capabilities',()=>{
+  assert.deepEqual(boardTransitionChoices('Note').map(choice=>choice.value),['','column','reverse-column']);
+  assert.equal(boardTransitionChoices('Flagship').length,7);
+  assert.deepEqual(boardTransitionOptions('reverse-column',15,25,'Note'),{strategy:'reverse-column',step_size:15,step_interval_ms:25});
+  assert.throws(()=>boardTransitionOptions('edges-to-center',1,0,'Note'));
+  assert.throws(()=>boardTransitionOptions('column',16,0,'Note'));
+});
 
 test('A failed full refresh after a verified rotation save asks for a refresh without repeating the save',async()=>{
   const error={textContent:''};let writes=0,refreshes=0;

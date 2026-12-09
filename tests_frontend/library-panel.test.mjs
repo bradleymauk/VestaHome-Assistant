@@ -1,51 +1,152 @@
+import {LibraryClient} from '../custom_components/vestahome/frontend/library-client.js';
+import {installLibrarySurfaceActions} from '../custom_components/vestahome/frontend/library-surface-actions.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {LibraryPanel,libraryOrder,moveLibraryIdentity,insertLibraryIdentity,libraryThumbnails,LIBRARY_THUMBNAILS,libraryCategoryRows,libraryItemCommand,libraryTrashed,libraryDeletedSelection,LIBRARY_RECOVERY_LIMIT} from '../custom_components/vestahome/frontend/library-panel.js';
+import {LibraryPanel,libraryOrder,moveLibraryIdentity,insertLibraryIdentity,libraryThumbnails,LIBRARY_THUMBNAILS,libraryCategoryRows,libraryItemCommand,libraryTrashed,LIBRARY_RECOVERY_LIMIT} from '../custom_components/vestahome/frontend/library-panel.js';
+import {recordSelection} from '../custom_components/vestahome/frontend/record-navigation.js';
 import {navigationRoot} from './library-test-dom.mjs';
+import {LibraryCategoryRail} from '../custom_components/vestahome/frontend/library-category-rail.js';
+import {LibraryBoardPresentation} from '../custom_components/vestahome/frontend/library-board-presentation.js';
 import {recordNode,withRecordDom} from './record-test-dom.mjs';
 
+test('A held preview from the prior product cannot block or replace the current preview',async()=>{
+  const owner=new LibraryBoardPresentation().previews;
+  const flagship=owner.forSurface(()=>true),note=owner.forSurface(()=>true),painted=[];
+  let release;
+  const previous=flagship.select({current:()=>true,
+    read:()=>new Promise(resolve=>{release=resolve;}),
+    publish:frame=>painted.push(frame),failed:error=>{throw error;}});
+  await Promise.resolve();
+  await note.select({current:()=>true,read:()=>Promise.resolve('Note'),
+    publish:frame=>painted.push(frame),failed:error=>{throw error;}});
+  flagship.retire();
+  release('Flagship');
+  await previous;
+  assert.deepEqual(painted,['Note']);
+});
+
+test('The Library original-review control keeps one handler across product switches',async()=>{
+  const controls=new Map(),calls=[];
+  const surface={querySelector(selector){
+    if(!controls.has(selector))controls.set(selector,{});
+    return controls.get(selector);
+  }};
+  const panel=Object.assign(Object.create(LibraryPanel.prototype),{
+    library:surface,
+    client:{unresolved:false},
+    ownedUi:{reviewCurrent:host=>calls.push(host===surface?'flagship':'incorrect surface')},
+    boardPresentation:{runSurfaceAction:action=>calls.push(action)},
+  });
+  installLibrarySurfaceActions(surface,action=>panel.runSurfaceAction(action));
+  const button=surface.querySelector('[data-owned-acknowledge]'),handler=button.onclick;
+  await button.onclick();
+  panel.noteLibraryOpener={};
+  await button.onclick();
+  panel.client.unresolved=true;
+  await button.onclick();
+  panel.client.unresolved=false;
+  panel.noteLibraryOpener=null;
+  await button.onclick();
+  assert.strictEqual(button.onclick,handler);
+  assert.deepEqual(calls,['flagship','acknowledge','flagship','flagship']);
+});
+
 test('Note Library shows empty compatible tabs and returns to the Flagship read path on close',()=>withRecordDom(async()=>{
-  const library=recordNode('dialog'),noteCatalog=recordNode('section'),status=recordNode('p'),trigger=recordNode('button');
-  status.setAttribute('role','status');noteCatalog.append(status);
+  const library=recordNode('dialog'),status=recordNode('p'),trigger=recordNode('button');
+  status.setAttribute('role','status');library.append(status);
   const rotation=recordNode('button'),advanced=recordNode('button'),boards=recordNode('button'),empty=recordNode('p'),category=recordNode('select');
   rotation.hidden=false;advanced.hidden=false;
-  boards.dataset.view='graphics';empty.dataset.empty='';category.dataset.category='';
-  library.append(boards,empty,category,noteCatalog);
+  boards.dataset.view='boards';empty.dataset.empty='';category.dataset.category='';
+  library.append(boards,empty,category);
   const calls=[];
+  const nodes=new Map([['[data-status]',status],['[data-empty]',empty],['[data-category]',category],['[data-view="boards"]',boards]]);
+  library.querySelector=selector=>{
+    if(!nodes.has(selector))nodes.set(selector,recordNode());
+    return nodes.get(selector);
+  };
+  const rail=recordNode();
+  rail.dataset.categoryRail='';
+  library.append(rail);
+  const flagshipRailSource={host:rail};
+  const categoryRail=new LibraryCategoryRail(flagshipRailSource);
+  const boardPresentation=new LibraryBoardPresentation();
+  boardPresentation.bindTypedRecords(library,new LibraryClient(new Set(),'Note'),{},'saved',categoryRail);
+  boardPresentation.client.statusWhenIdle=async()=>{};
+  boardPresentation.client.ownedPolicy=async()=>({collection:'collection',generation:'1',policy_revision:'1'});
+  boardPresentation.client.readRequest=async request=>({product:'Note',generation:'1',policy_revision:'1',entries:[],
+    counts:{active:'0',deleted:'0'},next_cursor:null});
   const panel=Object.assign(Object.create(LibraryPanel.prototype),{
-    library,noteCatalog,rotation:{tab:rotation},advanced:{tab:advanced},workspace:{isConnected:true},
-    client:{owned:true},tabNavigation:{sync(){}},
-    show(dialog){dialog.showModal();},run(_dialog,action){return action(()=>{});},
+    library,boardPresentation,categoryRail,flagshipRailSource,rotation:{tab:rotation},advanced:{tab:advanced},workspace:{isConnected:true},
+    client:{owned:true,hass:{}},tabNavigation:{sync(){}},
+    show(dialog){this.getDialogLifecycle().present(dialog);},run(_dialog,action){return action(()=>{});},
     admitted:async()=>calls.push('admission'),items:async()=>calls.push('items'),selectInitialLibraryItem:async()=>calls.push('selection'),
   });
-  library.onclose=()=>panel.retireLibraryDialog(library)?.focus();
-  panel.openLibraryForNote(trigger);
-  assert.equal(noteCatalog.hidden,false);
-  assert.equal(status.textContent,'No compatible Note boards');
-  assert.equal(rotation.hidden,true);
-  assert.equal(advanced.hidden,true);
-  panel.switchLibraryView('saved');
-  assert.equal(status.textContent,'No saved Note boards');
-  panel.switchLibraryView('deleted');
-  assert.equal(status.textContent,'No deleted Note boards');
+  await panel.openLibraryForNote(trigger);
+  assert.ok(Object.hasOwn(library.dataset,'libraryBoardSource'));
+  assert.equal(empty.textContent,'no boards are available in this category');
+  const noteCategory=rail.children[0];
+  assert.ok(noteCategory);
+  assert.equal(panel.getCategoryRail(),boardPresentation.rail);
+  categoryRail.clear(flagshipRailSource);
+  assert.equal(rail.children[0],noteCategory);
+  const retiredClick=noteCategory.children[0].onclick;
+  panel.currentPeerBoardCounts=()=>{throw new Error('Flagship counts have no lease on the Note rail');};
+  panel.paintPeerBoardCounts();
+  assert.equal(rotation.hidden,false);
+  assert.equal(advanced.hidden,false);
+  await panel.switchLibraryView('saved');
+  assert.equal(empty.textContent,'no saved boards');
+  await panel.switchLibraryView('deleted');
+  assert.equal(empty.textContent,'no deleted boards');
   assert.deepEqual(calls,[]);
+  const retire=boardPresentation.close.bind(boardPresentation);
+  let retirements=0, lateClose;
+  boardPresentation.close=()=>{retirements++;return retire();};
+  library.close=()=>{library.open=false;lateClose=library.onclose;};
   panel.closeNoteLibrary();
+  assert.equal(retirements,1);
+  assert.equal(boardPresentation.reviewPage,null);
   assert.equal(trigger.focused,true);
-  assert.equal(noteCatalog.hidden,true);
+  assert.ok(!Object.hasOwn(library.dataset,'libraryBoardSource'));
   assert.equal(rotation.hidden,false);
   await panel.openLibrary();
-  assert.equal(panel.view,'graphics');
+  lateClose();
+  assert.equal(retirements,1);
+  assert.equal(panel.view,'boards');
+  const liveNoteRefresh=boardPresentation.refresh;
+  boardPresentation.refresh=()=>{throw new Error('A retired Note category handled a click');};
+  retiredClick({});
+  boardPresentation.refresh=liveNoteRefresh;
+  const flagshipCategory=recordNode();
+  rail.append(flagshipCategory);
+  const flagshipRead=boardPresentation.startPage(current=>current);
+  panel.closeNoteLibrary();
+  assert.equal(flagshipRead.current(),true,'Note teardown must not clear a later Flagship ticket');
+  assert.deepEqual(rail.children,[flagshipCategory]);
   assert.deepEqual(calls,['admission','items','selection']);
+  await panel.openLibrary();
+  const flagshipSession=panel.librarySession;
+  let retiredFlagshipReads=0;
+  panel.client.cancelReads=()=>{retiredFlagshipReads++;};
+  library.close();
+  await panel.openLibraryForNote(trigger);
+  assert.equal(retiredFlagshipReads,1,'The pending Flagship close must retire before Note presents');
+  assert.equal(flagshipRead.current(),false);
+  assert.ok(panel.librarySession>flagshipSession);
+  lateClose();
+  assert.ok(library.open);
+  assert.ok(Object.hasOwn(library.dataset,'libraryBoardSource'));
+  assert.equal(empty.textContent,'no boards are available in this category');
 }));
 
 test('Deleted selection follows Ctrl toggle and Shift ranges in visible order, never off-page identities',()=>{
   const entries=['a','b','c','d'].map(id=>({id}));assert.equal(LIBRARY_RECOVERY_LIMIT,64);
-  assert.deepEqual(libraryDeletedSelection(entries,['off-page'],'b'),{identities:['b'],anchor:'b'});
-  assert.deepEqual(libraryDeletedSelection(entries,['a','b'],'b',{toggle:true}),{identities:['a'],anchor:'b'});
-  assert.deepEqual(libraryDeletedSelection(entries,['d'],'a',{range:true,anchor:'c'}),{identities:['a','b','c'],anchor:'c'});
-  assert.deepEqual(libraryDeletedSelection(entries,['d'],'a',{range:true,toggle:true,anchor:'b'}),{identities:['a','b','d'],anchor:'b'});
-  assert.deepEqual(libraryDeletedSelection(entries,['d'],'a',{range:true,anchor:'off-page'}),{identities:['a'],anchor:'a'});
-  assert.throws(()=>libraryDeletedSelection(entries,[],'missing'),{code:'stale_revision'});
+  assert.deepEqual(recordSelection(entries,['off-page'],'b'),{identities:['b'],anchor:'b'});
+  assert.deepEqual(recordSelection(entries,['a','b'],'b',{toggle:true}),{identities:['a'],anchor:'b'});
+  assert.deepEqual(recordSelection(entries,['d'],'a',{range:true,anchor:'c'}),{identities:['a','b','c'],anchor:'c'});
+  assert.deepEqual(recordSelection(entries,['d'],'a',{range:true,toggle:true,anchor:'b'}),{identities:['a','b','d'],anchor:'b'});
+  assert.deepEqual(recordSelection(entries,['d'],'a',{range:true,anchor:'off-page'}),{identities:['a'],anchor:'a'});
+  assert.equal(recordSelection(entries,[],'missing'),null);
 });
 
 test('Committed bulk recovery is refresh-only after lost-reply reconciliation, never another mutation',async()=>{
@@ -98,7 +199,7 @@ test('A verified move updates a complete filtered or All gallery, while stale pr
     const moved={id:'board',revision:'1',category_id:'from',is_original:false};
     const other=['one','two'].map(id=>({id,revision:'1',category_id:'to',is_original:false}));
     value.library.querySelector=selector=>({'[data-items]':list,'[data-category]':category,'[data-empty]':empty}[selector]);
-    Object.assign(value,{view:'graphics',savedId:'to',galleryOffset:0,
+    Object.assign(value,{view:'boards',savedId:'to',galleryOffset:0,
       pageScope:{generation:'4',category_id:all?null:'from',trashed:false,authority:{collection:'collection',policy_revision:'3'}},
       categoryPage:{generation:'4',entries:[{id:'from',active_count:'1'},{id:'to',active_count:'2'}],counts:{active:'3',saved_active:'2'}},
       pageEntries:all?[moved,...other]:[moved],
@@ -141,7 +242,7 @@ test('Paginated board moves reload the current page and fall back if the new pag
     const value=panel(),category={value:'from'},list={scrollLeft:80},events=[],addedPage=['first','empty-first'].includes(mode)?null:anchor;
     const nodes={'[data-category]':category,'[data-items]':list,'[data-empty]':{},'[data-status]':{}};
     value.library.querySelector=selector=>nodes[selector];
-    Object.assign(value,{view:'graphics',savedId:'to',galleryOffset:0,
+    Object.assign(value,{view:'boards',savedId:'to',galleryOffset:0,
       itemPageAnchor:mode==='wrong-anchor'?{...anchor,generation:'3'}:addedPage,itemNext:{},itemBackwards:Boolean(addedPage),
       pageScope:{generation:'4',category_id:'from',trashed:false,authority:{collection:'collection',policy_revision:'3'}},
       categoryPage:{generation:'4',entries:[{id:'from',active_count:'33'},{id:'to',active_count:'1'}],counts:{active:'34',saved_active:'1'}},
@@ -215,12 +316,15 @@ function panel() {
 
 test('Item refresh never admits rail counts or destructive targets from a different generation',async()=>{
   for(const mode of ['same','refresh','stale','detached']){
-    const value=Object.create(LibraryPanel.prototype),events=[],nodes=new Map(),itemPage={generation:'4',entries:[{id:'item'}],next_cursor:null};
+    const value=Object.create(LibraryPanel.prototype),events=[],nodes=new Map(),itemPage={generation:'4',entries:[{id:'item',category_id:'category'}],next_cursor:null};
     value.workspace={isConnected:true};
     value.library=navigationRoot({querySelector(selector){if(!nodes.has(selector))nodes.set(selector,{style:{},value:'category',replaceChildren(){},textContent:''});return nodes.get(selector);},querySelectorAll(){return [];}});
     value.view='saved';value.categoryPage={generation:mode==='same'?'4':'3'};value.selected={id:'old'};
     value.drawCategoryRail=ready=>events.push(['rail',Boolean(ready)]);value.clearSelection=()=>{value.selected=null;};value.drawItems=async()=>events.push(['draw']);
-    value.client={page:async()=>itemPage};value.categories=async()=>{events.push(['categories']);value.categoryPage={generation:mode==='stale'?'5':'4'};};
+    value.client={page:async()=>itemPage};value.readCatalogCategories=async()=>{
+      events.push(['categories']);return {generation:mode==='stale'?'5':'4'};
+    };
+    value.installCategoryPage=(_dialog,page)=>{value.categoryPage=page;};
     const valid=()=>{if(mode==='detached')throw new Error('detached');};
     if(mode==='stale'||mode==='detached'){
       await assert.rejects(value.items(null,valid),mode==='stale'?{code:'stale_page'}:/detached/);
@@ -228,6 +332,13 @@ test('Item refresh never admits rail counts or destructive targets from a differ
     }else{await value.items(null,valid);assert.equal(value.pageScope.generation,'4');assert.deepEqual(events.at(-1),['rail',true]);assert.equal(events.some(event=>event[0]==='categories'),mode==='refresh');}
   }
 });
+
+function stagedBoardWindow(value,generation){
+  value.library.querySelectorAll=()=>[];
+  const categories={generation,entries:[]};
+  value.installCategoryPage=(_dialog,page)=>{value.categoryPage=page;};
+  return {page:{generation,entries:[],next_cursor:null},categories,scope:{},entries:[],offset:0};
+}
 
 test('A committed bulk deletion retries only a transient display read, then preserves the verified outcome on failure',async()=>{
   for(const mode of ['stale_page','library_busy','persistent','authority']){
@@ -242,12 +353,13 @@ test('A committed bulk deletion retries only a transient display read, then pres
     value.client={owned:true,ownedPolicy:async()=>({...authority,policy_revision:mode==='authority'?'8':'3',generation:'5'})};
     value.drawCategoryRail=value.clearSelection=value.cancelLibraryHover=value.clearInlineLibraryPreview=value.closeInlineCategory=()=>{};
     value.invalidateOwnedLibrary=message=>invalidations.push(message);
-    value.readItems=async(_cursor,valid,_offset,{retainedGraphics})=>{
-      valid();readPolicies.push(retainedGraphics.renderAuthority);
+    value.readCatalogBoardWindow=async(_cursor,valid,_offset,{retainedBoards})=>{
+      valid();readPolicies.push(retainedBoards.renderAuthority);
       value.pageScope=null;
       if(mode==='persistent'||readPolicies.length===1)throw {code:mode==='persistent'?'stale_page':mode};
-      value.pageScope={generation:'5'};
+      return stagedBoardWindow(value,'5');
     };
+    value.publishBoardWindow=async valid=>valid();
     const message='64 of 129 selected boards were moved to Deleted.';
     const result=value.items(null,()=>{},0,{reason:'mutation-fallback',committedDelete:message});
     if(mode==='persistent'||mode==='authority'){
@@ -279,10 +391,11 @@ test('A Saved page superseded by peer writes retries the first page under the sa
     value.invalidateOwnedLibrary=message=>failures.push(message);
     const backoff=[];
     value.waitForLibraryPageRetry=async attempt=>backoff.push(attempt);
-    value.readItems=async(cursor,valid,_offset,{retainedGraphics})=>{
+    value.publishBoardWindow=async valid=>valid();
+    value.readCatalogBoardWindow=async(cursor,valid,_offset,{retainedBoards})=>{
       valid();reads.push(cursor);value.pageScope=null;
       if(reads.length<4||mode==='persisting')throw {code:'stale_page'};
-      value.pageScope={generation:retainedGraphics.renderAuthority.generation};
+      return stagedBoardWindow(value,retainedBoards.renderAuthority.generation);
     };
     const cursor={generation:'4'},read=value.items(cursor,()=>{},0,{reason:'page',expectedGeneration:'4'});
     if(mode==='settled'){
@@ -299,7 +412,7 @@ test('A Saved page superseded by peer writes retries the first page under the sa
 });
 
 test('Board and Rotation tab reads restart a stale page under the same authority',async()=>{
-  for(const view of ['graphics','saved','deleted']){
+  for(const view of ['boards','saved','deleted']){
     for(const rotations of [false,true])for(const revoked of [false,true]){
       const value=panel(),nodes=new Map(),reads=[],invalidations=[];
       value.library=navigationRoot({querySelector(selector){
@@ -316,14 +429,15 @@ test('Board and Rotation tab reads restart a stale page under the same authority
         assert.deepEqual(scope.authority,authority);
         return replacement;
       };
-      if(rotations&&view==='graphics')value.rotation={active:true,refreshRotations:async(_valid,policy)=>policy.generation};
-      if(rotations&&view!=='graphics')value.recordRotations={section:'rotations',active:()=>true,begin(){},prepare:async()=>null};
+      if(rotations&&view==='boards')value.rotation={active:true,refreshRotations:async(_valid,policy)=>policy.generation};
+      if(rotations&&view!=='boards')value.recordRotations={section:'rotations',active:()=>true,begin(){},prepare:async()=>null};
       value.drawCategoryRail=value.clearSelection=value.cancelLibraryHover=value.clearInlineLibraryPreview=value.closeInlineCategory=()=>{};
       value.invalidateOwnedLibrary=message=>invalidations.push(message);
-      value.readItems=async(cursor,valid,_offset,options)=>{
+      value.publishBoardWindow=async valid=>valid();
+      value.readCatalogBoardWindow=async(cursor,valid,_offset,options)=>{
         valid();reads.push([cursor,options.prepared]);
         if(reads.length===1)throw {code:'stale_page'};
-        value.pageScope={generation:'5'};
+        return stagedBoardWindow(value,'5');
       };
       const read=value.items(null,()=>{},0,{reason:'navigation',prepared});
       if(revoked){
@@ -485,7 +599,7 @@ function queuedBoardPanel(entries){
   const value=panel(),calls=[],node={value:'old'},generation='10';
   Object.assign(value,{
     library:{open:true,querySelector:()=>node,querySelectorAll:()=>[]},
-    workspace:{isConnected:true},view:'graphics',railReady:true,savedId:'saved',pageEntries:entries,
+    workspace:{isConnected:true},view:'boards',railReady:true,savedId:'saved',pageEntries:entries,
     pageScope:{category_id:'old',trashed:false,generation,authority:{collection:'collection',policy_revision:'4'}},
     categoryPage:{entries:[{id:'new',revision:'3'}]},
     client:{owned:true,get:async(id,op)=>{
@@ -568,7 +682,7 @@ test('Five deletion undos retain typed original references, not board payloads, 
 
 test('Undo reveals the restored card window before assigning native focus without another mutation',async()=>{
   const value=panel(),gallery={},restored={dataset:{item:'restored'}},nodes={textContent:''},mutations=[];let reads=0,draws=0;
-  value.view='graphics';value.galleryOffset=0;value.pageEntries=Array.from({length:5},(_,index)=>({id:index===4?'restored':String(index)}));value.undo=[{id:'restored',revision:'2'}];
+  value.view='boards';value.galleryOffset=0;value.pageEntries=Array.from({length:5},(_,index)=>({id:index===4?'restored':String(index)}));value.undo=[{id:'restored',revision:'2'}];
   value.library.querySelector=selector=>selector==='[data-items]'?gallery:nodes;value.library.querySelectorAll=()=>draws?[restored]:[];
   value.run=async(_dialog,action)=>action(()=>{});value.client.get=async()=>({id:'restored',revision:'2',trashed:reads++===0,is_original:false});value.mutation=async(command,args)=>mutations.push([command,args]);value.categories=value.items=async()=>{};
   value.drawItems=async valid=>{valid();draws++;assert.equal(value.galleryOffset,4);};

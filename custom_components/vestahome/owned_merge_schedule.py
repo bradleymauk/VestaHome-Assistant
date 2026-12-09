@@ -5,6 +5,7 @@ from functools import partial
 from uuid import uuid4
 
 from .domain.library import LibraryError
+from .domain.publication_content import decode, product
 from .domain.scheduling import LIMIT, definition, instant, local_time, zone
 from .owned_merge_schedule_records import admit, apply, lookup, resolve
 
@@ -97,7 +98,17 @@ async def request(host, captured, admission, fence, *, legacy=False):
                 or row["connected"]["zone"] != timezone
             ):
                 raise LibraryError("merge_schedule_context")
-            if entry["target"] not in {target["id"] for target in scheduler.targets(settings)}:
+            selected = next(
+                (
+                    target
+                    for target in scheduler.targets(settings)
+                    if target["id"] == entry["target"]
+                ),
+                None,
+            )
+            if selected is None or selected.get("product", "Flagship") != product(
+                decode(entry["message"])
+            ):
                 raise LibraryError("merge_schedule_target")
             content, source_generation, rotation_savers = entry["message"], None, None
             if rotation:
@@ -110,7 +121,7 @@ async def request(host, captured, admission, fence, *, legacy=False):
                     local=entry["local"],
                     repeat=entry["repeat"],
                     message=content,
-                    options={},
+                    options=entry.get("options", {}),
                 )
             )
             when = local_time(entry["local"])

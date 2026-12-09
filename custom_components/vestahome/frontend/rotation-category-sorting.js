@@ -9,7 +9,7 @@ export class RotationCategorySorting{
     this.editor=editor;
     editor.navigation.host.addEventListener('keydown',event=>{if(event.key==='Escape'&&this.drag&&!event.isComposing){event.preventDefault();event.stopPropagation();this.clear();}});
   }
-  blocked(){const editor=this.editor,nav=editor.navigation;return !editor.active||!editor.rotationsNav.open||!editor.owner.library.open||!editor.owner.workspace.isConnected||editor.owner.working||editor.owner.client.unresolved||!nav.loaded||!nav.collection||!nav.order||nav.generation===null||!!editor.categories?.inline.category;}
+  blocked(){const editor=this.editor,nav=editor.navigation;return !editor.active||!editor.rotationsNav.open||!editor.owner.library.open||!editor.owner.workspace.isConnected||editor.owner.working||(editor.client??editor.owner.client).unresolved||!nav.loaded||!nav.collection||!nav.order||nav.generation===null||!!editor.categories?.inline.category;}
   rows(){return this.editor.navigation.host.querySelectorAll('[data-rotation-category-id]');}
   clear(){this.preview?.();this.preview=null;this.drag=null;for(const row of this.rows()){delete row.dataset.categoryDrop;row.classList.remove('category-dragging');}}
   sync(){const nav=this.editor.navigation,custom=new Set((nav.categories||[]).filter(row=>row.parent).map(row=>row.id)),blocked=this.blocked();for(const row of this.rows())row.draggable=!blocked&&custom.has(row.dataset.rotationCategoryId);}
@@ -33,7 +33,7 @@ export class RotationCategorySorting{
     const editor=this.editor,nav=editor.navigation,source=nav.categories.find(row=>row.id===identity);if(!source?.parent)return;
     const captured=gesture||{epoch:editor.epoch,collection:nav.collection,generation:nav.generation,policyRevision:nav.policyRevision,orderRevision:nav.order.revision(nav.collection)};
     return editor.run(async check=>{
-      const page=await readRotationCategoryOrder(editor.owner.client,check);check();
+      const page=await readRotationCategoryOrder((editor.client??editor.owner.client),check);check();
       if(!editor.rotationsNav.open||captured.epoch!==editor.epoch||captured.collection!==page.collection||captured.policyRevision!==page.policyRevision||captured.generation!==page.generation||captured.orderRevision!==nav.order.revision(page.collection)||!nav.categories.includes(source))throw new Error('Rotation categories changed.');
       const fresh=page.entries.find(row=>row.id===identity);if(!fresh?.parent||fresh.parent!==source.parent||fresh.revision!==source.revision)throw new Error('Rotation categories changed.');
       const labels=rotationCategoryOptions(page.entries),byId=new Map(page.entries.map(row=>[row.id,row])),root=page.entries.find(row=>row.parent===null);

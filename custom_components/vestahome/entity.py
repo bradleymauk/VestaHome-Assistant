@@ -28,7 +28,7 @@ class BoardEntity(CoordinatorEntity[BoardCoordinator]):
             identifiers={(DOMAIN, entry.entry_id)},
             name=entry.title,
             manufacturer="Vestaboard",
-            model="Flagship",
+            model=getattr(self.coordinator, "product", "Flagship"),
         )
 
     @property

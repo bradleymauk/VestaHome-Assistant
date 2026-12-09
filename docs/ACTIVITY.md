@@ -27,6 +27,12 @@ are not rewritten: older device-only events remain visible on the device page
 but cannot acquire an entity association retroactively. Source exclusions and
 disabled entities still follow HA's native recording/filter rules.
 
+When the native Playground entry is configured, Playground Assistant Note
+has its own Activity device, filter sensor and recording preferences under that
+entry. A confirmed new Note publication, scheduled occurrence or Rotation
+outcome can record the same bounded metadata. Original lookups and duplicate
+requests never add Activity. VestaHome History remains the durable frame record.
+
 The event carries version 1, native device/config-entry identity and a closed
 `kind`. Optional `source` is a closed manual/schedule/rotation/script label;
 optional `reason` is a closed scheduling discriminator. It carries no board

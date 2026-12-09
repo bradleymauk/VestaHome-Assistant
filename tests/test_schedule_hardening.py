@@ -10,12 +10,18 @@ from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from unittest.mock import patch
 
+from test_note_schedule_failures import synthetic_clock
 from test_scheduling import NOW, definition, request
 
 from custom_components.vestahome import content_backup
 from custom_components.vestahome.domain.library import LibraryError
-from custom_components.vestahome.domain.scheduling import ScheduleError, next_local
+from custom_components.vestahome.domain.scheduling import (
+    ScheduleError,
+    next_local,
+    recurrence_settlement,
+)
 from custom_components.vestahome.library_repository import SqliteLibrary
 from custom_components.vestahome.library_service import LibraryService
 from custom_components.vestahome.schedule_runtime import ScheduleRuntime
@@ -93,6 +99,15 @@ class ScheduleHardeningTests(unittest.TestCase):
                 self.assertEqual(
                     next_local({"repeat": repeat, "local": local, "zone": "UTC"}, now), expected
                 )
+
+    def test_settlement_retains_elapsed_first_fold_before_the_repeated_local_time(self):
+        timezone = synthetic_clock()
+        row = {"local": "2026-10-24T01:30", "repeat": "daily", "zone": timezone.key}
+        now = datetime(2026, 10, 25, 1, 15, tzinfo=UTC)
+        with patch("custom_components.vestahome.domain.scheduling.ZoneInfo", return_value=timezone):
+            upcoming, elapsed = recurrence_settlement(row, now, delivered=False)
+        self.assertEqual(upcoming, "2026-10-26T01:30")
+        self.assertEqual(elapsed, ["2026-10-24T01:30", "2026-10-25T01:30"])
 
     def test_calendar_exhaustion_commits_published_manual_receipt_and_removes_finished_job(self):
         for repeat in ("daily", "weekly"):

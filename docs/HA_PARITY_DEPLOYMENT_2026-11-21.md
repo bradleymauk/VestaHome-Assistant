@@ -1,5 +1,7 @@
 # HA parity deployment qualification
 
+Documentation privacy note (2026-12-06): <HA_HOST> in backup/share paths is an illustrative placeholder. Recorded backup names and validation outcomes are unchanged.
+
 The owner authorized deployment and desktop-only live acceptance of the Library
 keyboard, carousel, preview geometry, restore-caption, intent and drop-outline
 changes. No WPF control or .NET builds belong to this HA worker.
@@ -14,7 +16,7 @@ changes. No WPF control or .NET builds belong to this HA worker.
 - Package CRC, manifest hashes, exact runtime inventory and source stability
   verified before extracting 465 integration files.
 - All 465 staged Samba file hashes verified at
-  `\\192.168.5.40\config\vestahome-code-backups\vestahome-stage-20261122-042937`.
+  `\\<HA_HOST>\config\vestahome-code-backups\vestahome-stage-20261122-042937`.
 - Installed frontend revision before deployment:
   `847771b82a732a3d289c1860`.
 
@@ -26,7 +28,7 @@ After the main-chat Browser runtime discovered the authenticated HA session and
 the restart control was ready, the worker reverified every staged file and all
 462 recorded original code hashes. Directory-switch promotion completed with
 all 465 installed candidate hashes verified. The previous integration is retained
-at `\\192.168.5.40\config\vestahome-code-backups\20261122-142519\vestahome`.
+at `\\<HA_HOST>\config\vestahome-code-backups\20261122-142519\vestahome`.
 `ha-deployment.json` records the switch. The root agent owns the authenticated
 restart and native desktop acceptance. Promotion and restart occurred on
 November 22, 2026; the document filename retains the source qualification date.
@@ -82,7 +84,7 @@ follow-up is separately qualified and deployed as frontend
 `81d33774de018fc2c0703d9132832396578d7255`, review ZIP SHA-256
 `89c4f0fa44e33b15db9afc0f574031ee3140731162a78461b25969f86e92dd70`.
 It passes the 1,529-case full frontend gate and retains this first bundle at
-`\\192.168.5.40\config\vestahome-code-backups\20261122-145111\vestahome`.
+`\\<HA_HOST>\config\vestahome-code-backups\20261122-145111\vestahome`.
 After the authenticated follow-up restart, all 140 served JavaScript hashes
 matched at `2026-11-22T14:53:31.0904748Z`. The original manifests in this document's
 artifact directory remain unchanged; follow-up evidence is separate under

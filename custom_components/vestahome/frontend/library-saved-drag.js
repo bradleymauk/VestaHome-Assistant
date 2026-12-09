@@ -6,6 +6,7 @@ import {beginSavedMoveTiming} from './library-timing.js';
 import {readRotationCategoryOrder,reorderedRotationCategories,rotationCategoryOrder} from './rotation-category-order.js';
 import {ROTATION_PREVIEW_BATCH_SIZE} from './rotation-preview-reader.js';
 import {verifiedMoveRows} from './library-move-projection.js';
+import {commitLibraryMoves} from './library-move-batch.js';
 
 const TYPE='application/x-vestahome-saved-records';
 const changed=()=>libraryError('stale_revision');
@@ -13,7 +14,8 @@ const changed=()=>libraryError('stale_revision');
 // verified receipts and original-only recovery; a suffix is never retained.
 export class LibrarySavedDrag{
   constructor(records){this.records=records;this.owner=records.owner;this.source=null;}
-  ready(){const r=this.records,o=this.owner;return r.active()&&r.saved&&!o.working&&!o.client.unresolved&&!o.inlineSaved&&!o.inlineCategory&&!r.refreshing&&!r.visibilityPending;}
+  get client(){return this.records.client??this.owner.client;}
+  ready(){const r=this.records,o=this.owner;return r.active()&&r.saved&&!o.working&&!this.client.unresolved&&!o.inlineSaved&&!o.inlineCategory&&!r.refreshing&&!r.visibilityPending;}
   createCategory(kind){
     const entry=kind==='boards'?this.owner.categoryPage?.entries[0]:this.records.catalog?.categories[0];
     const source=entry&&this.capture(kind,entry,true);if(source)return this.drop({...source,category:false,entries:[]},{create:true});
@@ -39,6 +41,7 @@ export class LibrarySavedDrag{
       this.clear();
       const target=event.target.closest?.('[data-saved-row],[data-record],[data-category-id],[data-deleted-rotation-category]');if(!target)return;
       const category=target.hasAttribute('data-category-id')||target.hasAttribute('data-deleted-rotation-category'),kind=target.closest('[data-record-rotations]')||target.hasAttribute('data-deleted-rotation-category')?'rotations':'boards';
+      if(this.owner.noteLibraryOpener&&kind==='boards')return;
       const id=category?target.dataset.categoryId??target.dataset.deletedRotationCategory:target.dataset.savedRow??target.dataset.record;
       const entries=category?kind==='boards'?this.owner.categoryPage?.entries:this.records.catalog?.categories:kind==='boards'?this.owner.pageEntries:this.records.filtered();
       const entry=entries?.find(row=>row.id===id),protectedId=kind==='boards'?this.owner.savedId:this.records.catalog?.categories.find(row=>row.parent===null)?.id;
@@ -69,7 +72,7 @@ export class LibrarySavedDrag{
     const check=()=>{if(this.source!==source||!this.ready())throw libraryError('owned_cancelled');this.check(source);};
     check();let message;
     if(source.kind==='boards'){
-      const current=await this.owner.client.get(entry.id,'get',check);check();
+      const current=await this.client.get(entry.id,'get',check);check();
       if(current.id===entry.id&&current.revision===entry.revision&&current.category_id===entry.category_id&&!current.trashed&&!current.is_original)message=current.message;
     }else{
       const current=this.records.payloads.get(entry.id)??(await this.records.readPayloads(source.scope,[entry],check)).get(entry.id);check();
@@ -97,7 +100,7 @@ export class LibrarySavedDrag{
     if(source.category&&source.kind==='boards'){
       const entry=source.entries[0];return this.owner.applyDrop({kind:'category',id:entry.id,revision:entry.revision,generation:source.scope.generation,epoch:source.epoch,session:source.session,view:'saved'},{kind:'category',...target});
     }
-    const moving=source.entries.filter(entry=>entry.category_id!==target.id);
+    const moving=source.entries.filter(entry=>entry.category_id!==target.id),note=this.client.product==='Note';
     const hass=this.owner.workspace.hass;
     const report=hass?.callWS? summary=>hass.callWS({type:'vestahome/library',action:'bulk_timing',payload:summary}):null;
     const timing=!source.category&&!target.create?beginSavedMoveTiming(source.kind,moving.length,report):null;
@@ -123,16 +126,16 @@ export class LibrarySavedDrag{
           const existing=[ROTATION_LABELS.DefaultCategory,...(this.owner.categoryPage?.entries??[]).map(row=>row.name)];
           const name=await creation.name(null,{existing});check();if(name===null)return;
           await this.policy(scope,check);await this.verify(source,scope.generation,check);
-          const result=await this.owner.client.mutate('add_category',{name},{expectedGeneration:scope.generation,expectedCollection:scope.collection,expectedPolicyRevision:scope.policyRevision});check();
+          const result=await this.client.mutate('add_category',{name},{expectedGeneration:scope.generation,expectedCollection:scope.collection,expectedPolicyRevision:scope.policyRevision});check();
           if(result.status!=='committed'||result.references?.length!==1||result.references[0].revision!=='1'||result.affected!==null)throw libraryError('library_action_pending');
-          const folder=await this.owner.client.get(result.references[0].id,'get_category');check();if(folder.name!==name)throw changed();
+          const folder=await this.client.get(result.references[0].id,'get_category');check();if(folder.name!==name)throw changed();
           destination=folder.id;scope={...scope,generation:result.generation};
         }
         scope=await this.policy(scope,check);await this.verify(source,scope.generation,check);
       }
       const pendingRows=[];
       try{
-        if(source.entries.length)admission=this.owner.beginSavedMoveBrowsing?.(source.kind,source.entries,destination,check);
+        if(source.entries.length)admission=this.owner.beginSavedMoveBrowsing?.(source.kind,source.entries,destination,check,this.client);
         for(const entry of source.entries){
           if(entry.category_id===destination)continue;
           const row=source.kind==='boards'?this.owner.library.querySelector(`[data-saved-row="${entry.id}"]`):this.records.rows.get(entry.id)?.row;
@@ -140,27 +143,37 @@ export class LibrarySavedDrag{
           pendingRows.push(row);row.dataset.savedMovePending='';
           row.inert=true;
         }
-        for(const entry of source.entries){
-          check();if(entry.category_id===destination)continue;
-          if(admission)admission.activeIdentity=entry.id;
-          const category=source.kind==='boards'?this.owner.pageScope?.category_id:this.records.category;
-          const visible=this.owner.view==='saved'&&this.records.section===source.kind&&(!category||category===destination);
-          const result=await this.owner.client.mutate(source.kind==='boards'?'move':'rotation_move',{identity:entry.id,revision:entry.revision,category_id:destination},
-            {expectedGeneration:scope.generation,expectedCollection:scope.collection,expectedPolicyRevision:scope.policyRevision,checkCurrent:check,savedMove:true,requestDelta:visible});check();
-          if(result.status!=='committed'||result.affected!==null||!result.references?.length||result.references.length>2||result.references[0].id!==entry.id||result.references[0].revision!==String(BigInt(entry.revision)+1n)||result.generation!==String(BigInt(scope.generation)+1n))throw libraryError('library_action_pending');
-          timing?.receipt();
-          if(admission)admission.activeIdentity=null;
-          if(visible&&admission)this.queueSettledRow(source.kind,entry,destination,scope,result,admission,check);
-          scope={...scope,generation:result.generation};
-          if(source.kind==='boards'&&admission)this.owner.settleSavedMoveSourceBoard?.(entry,scope,admission);
-          if(source.kind==='rotations'&&admission)this.records.settleSavedMoveSourceRotation?.(entry,scope,admission);
-          if(admission)this.owner.publishSavedMoveCounts(admission,entry,destination,scope.generation,scope);
-          this.owner.loadSavedMoveTab?.(admission,check);
-        }
+        let visible=false;
+        await commitLibraryMoves(source.entries,destination,scope.generation,{
+          check,
+          write:(entry,generation)=>{
+            if(admission)admission.activeIdentity=entry.id;
+            const category=source.kind==='boards'?this.owner.pageScope?.category_id:this.records.category;
+            visible=(this.records.view??this.owner.view)==='saved'&&this.records.section===source.kind&&(!category||category===destination);
+            return this.client.mutate(source.kind==='boards'?'move':'rotation_move',{identity:entry.id,revision:entry.revision,category_id:destination},
+              {expectedGeneration:generation,expectedCollection:scope.collection,expectedPolicyRevision:scope.policyRevision,checkCurrent:check,savedMove:true,requestDelta:visible});
+          },
+          publish:(entry,result)=>{
+            timing?.receipt();
+            if(admission)admission.activeIdentity=null;
+            const projected=note&&this.records.applyCommittedProductMove(entry,destination,scope,result);
+            if(visible&&admission&&!projected)this.queueSettledRow(source.kind,entry,destination,scope,result,admission,check);
+            scope={...scope,generation:result.generation};
+            if(source.kind==='boards'&&admission)this.owner.settleSavedMoveSourceBoard?.(entry,scope,admission);
+            if(source.kind==='rotations'&&admission)this.records.settleSavedMoveSourceRotation?.(entry,scope,admission);
+            if(admission)this.owner.publishSavedMoveCounts(admission,entry,destination,scope.generation,scope);
+            this.owner.loadSavedMoveTab?.(admission,check);
+          },
+        });
         await this.policy(scope,check,true);
         settledGeneration=scope.generation;
         if(admission&&!admission.recovery&&(admission.rowPaint||admission.galleryRefresh||admission.navigationTask||admission.navigation)){
           admission.refreshAfterSettlement=true;
+          return;
+        }
+        if(note){
+          if(this.records.active()&&this.records.section==='rotations'&&this.records.scope?.generation!==scope.generation)
+            await this.records.openCatalog({waitForPreview:false});
           return;
         }
         await admission?.galleryRefresh;
@@ -184,7 +197,7 @@ export class LibrarySavedDrag{
           this.owner.libraryLayout?.view(this.owner.view);
         }
         throw error;
-      }finally{if(!this.owner.client.unresolved)for(const row of pendingRows)if(row.isConnected){
+      }finally{if(!this.client.unresolved)for(const row of pendingRows)if(row.isConnected){
         row.inert=false;
         delete row.dataset.savedMovePending;
       }}
@@ -201,6 +214,7 @@ export class LibrarySavedDrag{
           &&button.getClientRects().length).length===countTargets.size;
       });
       if(admission)await owner.finishSavedMoveBrowsing(admission,completed);
+      if(note)owner.boardPresentation.recoveryControls();
     }
   }
   queueSettledRow(kind,entry,destination,scope,result,move,check){
@@ -238,12 +252,12 @@ export class LibrarySavedDrag{
       this.records.projectSettledSavedRotation(entry,moved,scope,admission);
     }
   }
-  async policy(expected,check,settlingMove=false){const p=await this.owner.client.ownedPolicy(false,check,'policy-total',settlingMove);check();if(p.collection!==expected.collection||p.policy_revision!==expected.policyRevision||p.generation!==expected.generation)throw changed();return expected;}
+  async policy(expected,check,settlingMove=false){const p=await this.client.ownedPolicy(false,check,'policy-total',settlingMove);check();if(p.collection!==expected.collection||p.policy_revision!==expected.policyRevision||p.generation!==expected.generation)throw changed();return expected;}
   async verify(source,generation,check){
     if(source.kind==='rotations'&&source.entries.length>1){
       for(let offset=0;offset<source.entries.length;offset+=ROTATION_PREVIEW_BATCH_SIZE){
         const entries=source.entries.slice(offset,offset+ROTATION_PREVIEW_BATCH_SIZE);
-        const fresh=await this.owner.client.readRequest({version:2,op:'rotation_metadata_batch',
+        const fresh=await this.client.readRequest({version:2,op:'rotation_metadata_batch',
           collection:source.scope.collection,generation,identities:entries.map(row=>row.id)},check);
         check();
         if(fresh?.generation!==generation||!Array.isArray(fresh.entries)||fresh.entries.length!==entries.length)throw changed();
@@ -251,20 +265,20 @@ export class LibrarySavedDrag{
       }
       return;
     }
-    if(source.kind==='boards'&&this.owner.client.owned&&source.entries.length>1){
+    if(source.kind==='boards'&&this.client.owned&&source.entries.length>1){
       // Prove every captured row before the first write, with the same bounded
       // generation-scoped read used by other owned Board operations.
       for(let offset=0;offset<source.entries.length;offset+=16){
         check();
         const entries=source.entries.slice(offset,offset+16);
-        const fresh=await this.owner.client.boardDetails(entries,generation,check);
+        const fresh=await this.client.boardDetails(entries,generation,check);
         check();
         for(const [index,entry] of entries.entries())this.verifyRow(source.kind,entry,fresh[index]);
       }
       return;
     }
     for(const entry of source.entries){
-      const fresh=source.kind==='boards'?await this.owner.client.get(entry.id,'get',check):await this.owner.client.transport('request',{version:2,op:'rotation_metadata',collection:source.scope.collection,identity:entry.id});check();
+      const fresh=source.kind==='boards'?await this.client.get(entry.id,'get',check):await this.client.transport('request',{version:2,op:'rotation_metadata',collection:source.scope.collection,identity:entry.id});check();
       this.verifyRow(source.kind,entry,fresh);
     }
   }
@@ -272,7 +286,7 @@ export class LibrarySavedDrag{
     if(fresh?.id!==expected.id||fresh.revision!==expected.revision||fresh.category_id!==expected.category_id||fresh.trashed!==false||kind==='rotations'&&fresh.can_edit!==true||kind==='boards'&&fresh.is_original)throw changed();
   }
   async sortRotations(source,target,check){
-    await this.policy(source.scope,check);const fresh=await readRotationCategoryOrder(this.owner.client,check);check();
+    await this.policy(source.scope,check);const fresh=await readRotationCategoryOrder(this.client,check);check();
     if(fresh.collection!==source.scope.collection||fresh.policyRevision!==source.scope.policyRevision||fresh.generation!==source.scope.generation)throw changed();
     const order=rotationCategoryOrder(this.records.workspace),revision=order.revision(fresh.collection),rows=order.project(fresh.collection,fresh.entries,fresh.entries.find(row=>row.parent===null).id);
     const identities=reorderedRotationCategories(rows,source.entries[0].id,{target:target.id,after:target.after});if(!identities)return;

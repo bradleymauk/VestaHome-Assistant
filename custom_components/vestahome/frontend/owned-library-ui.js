@@ -1,5 +1,11 @@
 import {dialogChrome,confirmDialogOnEnter} from './dialog-chrome.js';
 import {BOARD_LABELS,UI_LABELS,permanentBoardDeletePrompt} from './board-labels.js';
+import {libraryError} from './library-client.js';
+
+export function unknownLibraryOriginal(client){
+  const original=client.pending;
+  return original?.owned&&original.phase==='unknown'?original:null;
+}
 
 // Explicit user intent can cover an ordinary prepared warning, never a
 // destructive purge, a different descriptor or an unknown original outcome.
@@ -8,6 +14,24 @@ export function acceptsPreparedOwnedIntent(client,descriptor,acceptImmediateInte
     &&client.pending.descriptor===descriptor&&Object.isFrozen(descriptor)
     &&!['purge','purge_original','purge_selected','rotation_purge','rotation_purge_selected'].includes(descriptor.command);
   if(accepted)acceptImmediateIntent?.();return accepted;
+}
+
+export function createOwnedLibraryConsent(client,{sequence,boardName,rotationName,confirmPurge,confirmOverwrite}){
+  return (descriptor,acceptImmediateIntent)=>{
+    const active=sequence();
+    if(active?.client===client&&active.confirms(descriptor))return Promise.resolve(true);
+    const {command,arguments:args}=descriptor,identity=args.identity??args.review?.original_id;
+    if(command==='overwrite'&&confirmOverwrite)return confirmOverwrite(descriptor);
+    if(['rotation_purge','rotation_purge_selected'].includes(command)){
+      const names=(args.targets??[{identity}]).map(row=>rotationName(row.identity)??'Selected rotation');
+      return confirmPurge(names,'rotation');
+    }
+    if(['purge','purge_original','purge_selected'].includes(command)){
+      const names=(args.identities??[identity]).map(id=>boardName(id)??'Selected board');
+      return confirmPurge(names,'board');
+    }
+    return Promise.resolve(acceptsPreparedOwnedIntent(client,descriptor,acceptImmediateIntent));
+  };
 }
 
 // A production confirmation view over the retained v2 writer. It never grants
@@ -51,38 +75,43 @@ export function installOwnedLibraryWrites(panel){
     for(const item of items){const row=document.createElement('details'),title=document.createElement('summary'),preview=document.createElement('div');title.textContent=`${item.name} · ${item.trashed||item.hidden||item.purged?'Deleted':'Saved'}`;preview.className='board';row.append(title,preview);row.addEventListener('toggle',()=>{if(row.open&&!preview.childElementCount)panel.board(preview,item.message);});current.append(row);}
     dialog.showModal();q(dialog,'[data-close]').focus();return new Promise(resolve=>{settle=resolve;});
   };
-  panel.client.nameKey=value=>panel.names.key(value);
-  panel.client.confirmOwnedChange=(descriptor,acceptImmediateIntent)=>{
-    if(panel.bulkSequence?.confirms(descriptor))return Promise.resolve(true);
-    const args=descriptor.arguments,identity=args.identity??args.review?.original_id;
-    const target=panel.target?.id===identity?panel.target:panel.selected?.id===identity?panel.selected:null;
-    if(['rotation_purge','rotation_purge_selected'].includes(descriptor.command)){
-      const labels=(args.targets??[{identity}]).map(row=>panel.recordRotations?.catalog?.entries.find(entry=>entry.id===row.identity)?.name??'Selected rotation');
-      return show(`Delete the ${labels.length} selected rotation${labels.length===1?'':'s'}? This cannot be undone.`,null,null,false,[],labels);
-    }
-    if(['purge','purge_original','purge_selected'].includes(descriptor.command)){
-      const ids=Array.isArray(args.identities)?args.identities:[identity];
-      const labels=ids.map(id=>panel.pageEntries?.find(entry=>entry.id===id)?.name??(target?.id===id?target?.name:null)??'Selected board');
-      return show(permanentBoardDeletePrompt(labels.length),null,null,false,[],labels);
-    }
-    // The initiating Save/Move/Edit action owns this exact frozen intent. The
-    // writer still binds consent to its current reservation, rechecks authority
-    // and verifies the original receipt; no unknown outcome is approved here.
-    return Promise.resolve(acceptsPreparedOwnedIntent(panel.client,descriptor,acceptImmediateIntent));
+  const confirmPurge=(labels,kind='board')=>show(kind==='rotation'
+    ?`Delete the ${labels.length} selected rotation${labels.length===1?'':'s'}? This cannot be undone.`
+    :permanentBoardDeletePrompt(labels.length),null,null,false,[],labels);
+  const bindClient=(client,options)=>{
+    client.confirmOwnedChange=createOwnedLibraryConsent(client,{...options,sequence:()=>panel.bulkSequence,confirmPurge});
   };
+  panel.client.nameKey=value=>panel.names.key(value);
+  bindClient(panel.client,{
+    boardName:id=>panel.pageEntries?.find(entry=>entry.id===id)?.name
+      ??[panel.target,panel.selected].find(row=>row?.id===id)?.name,
+    rotationName:id=>panel.recordRotations?.catalog?.entries.find(row=>row.id===id)?.name,
+  });
+  const confirmLibraryReview=review=>show(`Review ${review.boards} currently visible boards below. The original outcome remains unknown. Acknowledge only after reviewing the current Library; this will not resend the action.`,null,null,true,review.items);
+  const reviewCurrent=host=>panel.run(host,async valid=>{
+    const view=panel.view,scope=panel.pageScope,note=panel.noteLibraryOpener;
+    const current=()=>{
+      valid();
+      if(host===panel.library&&(view!==panel.view||scope!==panel.pageScope||note!==panel.noteLibraryOpener))
+        throw libraryError('owned_cancelled');
+    };
+    const original=await panel.client.ownedWriter.reviewAndRecoverOriginal({admitted:current,confirm:confirmLibraryReview});
+    current();
+    if(original?.status==='committed')await panel.confirmRecovered(host,original,valid);
+    else if(original)q(host,'[data-status]').textContent='';
+  });
   const reviewButtons=[];
   for(const host of [panel.save,panel.overwrite,panel.library,panel.purge,panel.edit,panel.categoryCreate,panel.categoryEdit,panel.categoryDelete]){
     const button=document.createElement('button');button.type='button';button.textContent='review current Library';button.dataset.ownedAcknowledge='';q(host,'.outcome').append(button);reviewButtons.push(button);
-    button.onclick=()=>panel.run(host,async valid=>{
-      const review=await panel.client.ownedWriter.review();valid();
-      if(!await show(`Review ${review.boards} currently visible boards below. The original outcome remains unknown. Acknowledge only after reviewing the current Library; this will not resend the action.`,null,null,true,review.items))return;
-      valid();await panel.client.ownedWriter.acknowledge(review);valid();q(host,'[data-status]').textContent='';
-    });
+    if(host!==panel.library)button.onclick=()=>reviewCurrent(host);
   }
   return {
+    bindClient,confirmPurge,reviewCurrent,confirmLibraryReview,
+    confirmOverwrite:(name,before,after)=>show(`${name}. ${UI_LABELS.OverwriteRecoveryHelp}`,before,after),
+    confirmCurrentReview:(message='Acknowledge the original outcome after reviewing the current Library. This will not resend the action.')=>show(message,null,null,true),
     cancel(){finish(false);},
     sync(){
-      for(const button of reviewButtons){button.hidden=!panel.client.pending?.owned||panel.client.pending.phase!=='unknown';button.disabled=panel.working;}
+      for(const button of reviewButtons){button.hidden=!unknownLibraryOriginal(panel.client);button.disabled=panel.working;}
     },
   };
 }

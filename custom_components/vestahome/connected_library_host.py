@@ -1,6 +1,7 @@
 """Explicit owned-Library composition on the normal retained Library worker."""
 
 import json
+import logging
 from functools import partial
 
 from .connected_library_authority import ConnectedAuthority, ServerActor
@@ -11,7 +12,6 @@ from .connected_library_wire import (
     ManagementRequest,
     MergeRequest,
     NativeBoardEditRequest,
-    NoteRequest,
     PhysicalImportRequest,
     PublicationRequest,
     QuietRequest,
@@ -30,6 +30,8 @@ from .library_read_timing import scheduled_read
 from .library_receipts import REQUEST_BYTES
 from .rotation_publication import RotationPublicationRequest
 
+_LOGGER = logging.getLogger(__name__)
+
 
 def read_only_request(payload):
     """Scheduling hint only; the worker still strictly parses and authorizes it."""
@@ -40,55 +42,66 @@ def read_only_request(payload):
     return (
         type(request) is dict
         and type(request.get("op")) is str
-        and request["op"]
-        in {
-            "binding",
-            "policy",
-            "note_pair_current",
-            "note_pair_original",
-            "note_history_list",
-            "note_history_get",
-            "categories",
-            "board_category_counts",
-            "items",
-            "get",
-            "get_boards",
-            "library_metadata",
-            "library_peer_delta",
-            "metadata_capabilities",
-            "metadata_get",
-            "metadata_items",
-            "metadata_tags",
-            "get_category",
-            "get_original_variant",
-            "deleted_originals",
-            "find_name",
-            "rotation_categories",
-            "rotation_items",
-            "rotation_metadata",
-            "rotation_metadata_batch",
-            "rotation_get",
-            "rotation_get_batch",
-            "rotation_blank_source",
-        }
+        and (
+            request.get("product") == "Note"
+            and request["op"] in {"target_current", "publish_original", "board_settings_original"}
+            or request["op"]
+            in {
+                "binding",
+                "policy",
+                "history_list",
+                "history_get",
+                "categories",
+                "board_category_counts",
+                "items",
+                "get",
+                "get_boards",
+                "library_metadata",
+                "library_peer_delta",
+                "metadata_capabilities",
+                "metadata_get",
+                "metadata_items",
+                "metadata_tags",
+                "get_category",
+                "get_original_variant",
+                "deleted_originals",
+                "find_name",
+                "rotation_categories",
+                "rotation_items",
+                "rotation_metadata",
+                "rotation_metadata_batch",
+                "rotation_get",
+                "rotation_get_batch",
+                "rotation_blank_source",
+            }
+        )
     )
 
 
-def attach(service, store, before_commit):
+def attach(service, store, before_commit, claim_registration):
     repository = service._repository
     if type(repository) is InstallationRepository:
         repository = repository.repository
     if not is_connected_repository(repository):
         raise LibraryError("unsupported_connected_library")
-    if (
-        store.path.parent != repository.database._path.parent
-        or store.path.name != "roles.json"
-        or not store.path.is_file()
-    ):
+    if store.path.parent != repository.database._path.parent or store.path.name != "roles.json":
         raise LibraryError("connected_unauthorized")
-    store.read()
+    if not store.path.is_file():
+        raise LibraryError("connected_role_store_unavailable")
+    try:
+        store.read()
+    except ApprovalError, OSError:
+        raise LibraryError("connected_role_store_unavailable") from None
     from .connected_category_permissions import activate
+    from .publication_originals import PublicationOriginals
 
+    try:
+        PublicationOriginals(store.path.parent).admit(claim_registration)
+    except LibraryError as error:
+        if error.code != "publication_original_unavailable":
+            raise
+        # This participant cannot lose or fabricate an original. Other Library reads remain valid.
+        _LOGGER.error("Physical publication unavailable: %s", error.code)
     activate(store, before_commit)
     return repository, ConnectedAuthority(store)
 
@@ -234,9 +247,7 @@ class ConnectedLibraryHost:
             )
             if type(result) is str and json.loads(payload)["op"] == "policy":
                 document = json.loads(result)
-                if json.loads(payload).get("note_library") == 1 and callable(
-                    getattr(self.repository, "query_product", None)
-                ):
+                if callable(getattr(self.repository, "note_scope", None)):
                     document["result"]["note_library_version"] = 1
                 if library.connected_rotations is not None:
                     document["result"]["rotation_execution"] = 1
@@ -280,17 +291,35 @@ class ConnectedLibraryHost:
             elif type(result) is HistoryRequest:
                 from .connected_history import read
 
-                provider = getattr(library, "assistant_playground", None)
+                note = result.request.get("product") == "Note"
+                note_owner = getattr(library, "note_playground", None) if note else None
+                provider = getattr(library, "assistant_playground", None) if not note else None
                 virtual = provider() if provider is not None else None
+
+                def check_history_scope():
+                    if note:
+                        changed = getattr(library, "note_playground", None) is not note_owner
+                    else:
+                        changed = (
+                            getattr(library, "assistant_playground", None) is not provider
+                            or provider is not None
+                            and provider() != virtual
+                        )
+                    if changed:
+                        raise LibraryError("publication_target_unavailable")
+
+                checks.append(check_history_scope)
                 result = await self._call(
-                    partial(read, self, result, fence, virtual), ready=admitted
+                    partial(
+                        read,
+                        self,
+                        result,
+                        fence,
+                        virtual,
+                        allow_virtual_note=note_owner is not None,
+                    ),
+                    ready=admitted,
                 )
-                if (
-                    getattr(library, "assistant_playground", None) is not provider
-                    or provider is not None
-                    and provider() != virtual
-                ):
-                    raise LibraryError("publication_target_unavailable")
             elif type(result) is BoardSettingsRequest:
                 settings = getattr(library, "connected_board_settings", None)
                 if settings is None:
@@ -321,39 +350,40 @@ class ConnectedLibraryHost:
                     ),
                     separators=(",", ":"),
                 )
-            elif type(result) is NoteRequest:
-                result = json.dumps(
-                    dict(version=2, result=await self._note(result, current, fence)),
-                    separators=(",", ":"),
-                )
             elif type(result) is TargetRequest:
-                from .connected_target_current import read as read_current
-                from .connected_targets import read as read_targets
-
-                if result.request["op"] == "targets_activate":
-                    from .connected_target_activation import activate
-
-                    await activate(
-                        self, result.access, result.request, current, fence, checks.append
+                if result.request.get("product") == "Note":
+                    response = await self.publications.request(
+                        result.access, result.request, current, fence, checks.append
                     )
-                read_target = (
-                    read_current
-                    if result.request["op"] in {"target_current", "target_observed"}
-                    else read_targets
-                )
-                result = json.dumps(
-                    dict(
-                        version=2,
-                        result=await read_target(self, result.access, result.request, current),
-                    ),
-                    separators=(",", ":"),
-                )
+                    result = json.dumps(dict(version=2, result=response), separators=(",", ":"))
+                else:
+                    from .connected_target_current import read as read_current
+                    from .connected_targets import read as read_targets
+
+                    if result.request["op"] == "targets_activate":
+                        from .connected_target_activation import activate
+
+                        await activate(
+                            self, result.access, result.request, current, fence, checks.append
+                        )
+                    read_target = (
+                        read_current
+                        if result.request["op"] in {"target_current", "target_observed"}
+                        else read_targets
+                    )
+                    result = json.dumps(
+                        dict(
+                            version=2,
+                            result=await read_target(self, result.access, result.request, current),
+                        ),
+                        separators=(",", ":"),
+                    )
             elif type(result) is PublicationRequest:
                 result = json.dumps(
                     dict(
                         version=2,
                         result=await self.publications.request(
-                            result.access, result.request, current
+                            result.access, result.request, current, fence, checks.append
                         ),
                     ),
                     separators=(",", ":"),
@@ -362,14 +392,20 @@ class ConnectedLibraryHost:
                 result = await self._quiet(result, current, fence)
             elif type(result) is ScheduleRequest:
                 scheduler = library.connected_schedules
-                if scheduler is None:
-                    raise LibraryError("schedules_unavailable")
+                if result.request.get("product") == "Note":
+                    response = await self._dispatch_virtual_note_schedule(
+                        result, current, fence, checks.append
+                    )
+                else:
+                    if scheduler is None:
+                        raise LibraryError("schedules_unavailable")
+                    response = await scheduler.request(
+                        result.access, result.request, current, fence, checks.append
+                    )
                 result = json.dumps(
                     dict(
                         version=2,
-                        result=await scheduler.request(
-                            result.access, result.request, current, fence, checks.append
-                        ),
+                        result=response,
                     ),
                     separators=(",", ":"),
                 )
@@ -383,49 +419,118 @@ class ConnectedLibraryHost:
             fence.retire()
             service._gateway_fences.discard(fence)
 
-    async def _note(self, note, admission, fence):
-        owner = getattr(self.library, "note_playground", None)
-        if owner is None:
-            raise LibraryError("publication_target_unavailable")
+    async def _dispatch_virtual_note_schedule(self, request, admission, fence, register_check):
+        from .note_schedule_request import execute_note_schedule, virtual_note_schedule_command
 
-        async def check():
-            admission()
-            policy = await self._call(partial(self.repository.query, note.access, {"op": "policy"}))
-            admission()
-            if policy["collection"] != note.request["collection"]:
-                raise LibraryError("connected_library_changed")
-            if note.request["op"] == "note_pair_publish" and self.library.service.backup_paused:
+        access = request.access
+        owner = getattr(self.library, "note_playground", None)
+        scheduler = self.library.scheduler
+        if owner is None or scheduler is None or scheduler.closed:
+            raise LibraryError("schedules_unavailable")
+        collection = request.request["collection"]
+        policy = await self._call(partial(self.repository.query, access, {"op": "policy"}))
+        if policy["collection"] != collection:
+            raise LibraryError("connected_library_changed")
+        change = request.request["op"] in ("schedule_change", "schedule_retime")
+        original_read = request.request["op"] == "schedule_original"
+        if original_read:
+            review, quiet, timezone = None, None, scheduler.timezone()
+        else:
+            review = await self._read_note_schedule_policy(collection, admission)
+            quiet, timezone = review.quiet, review.timezone
+
+        def check():
+            if (
+                getattr(self.library, "note_playground", None) is not owner
+                or self.library.scheduler is not scheduler
+                or scheduler.closed
+            ):
+                raise LibraryError("connected_policy_changed")
+            if review is not None:
+                review.demand_current()
+            if change and self.library.service.backup_paused:
                 raise LibraryError("library_busy")
 
-        def before_commit():
-            note.access.check()
+        def commit():
+            access.check()
             try:
                 fence.claim()
             except ApprovalError:
                 raise LibraryError("connected_unauthorized") from None
-            note.access.check()
+            access.check()
 
-        try:
-            if note.request["op"].startswith("note_history_"):
-                from .connected_history import read_note
+        register_check(check)
+        result = await execute_note_schedule(
+            owner,
+            virtual_note_schedule_command(request.request, policy_revision=access.revision),
+            timezone,
+            admission,
+            actor_id=f"paired-schedule:{collection}:{access.actor.digest.hex()}",
+            before_commit=commit if change else None,
+            access=access,
+            private=request.request.get("private"),
+            confirmed=request.request.get("confirmed", False),
+            quiet=quiet,
+        )
+        await self._call(access.check)
+        admission()
+        return result | {
+            "collection": collection,
+            "time_zone": timezone,
+            "policy_revision": str(access.revision),
+        }
 
-                await check()
-                result = await self._call(partial(read_note, self, note))
-                await check()
-                return result
-            from .publication_author import computer_actor
+    async def _read_note_schedule_policy(self, collection, admission):
+        from .connected_schedule_host import capture_schedule_policy
+        from .domain.scheduling import ScheduleError
 
-            return await owner.paired(
-                note.request,
-                note.access.actor.digest.hex(),
-                check,
-                publisher=computer_actor(note.access.actor.client),
-                before_commit=before_commit,
-            )
-        except LibraryError:
-            raise
-        except OSError, ValueError:
-            raise LibraryError("publication_target_unavailable") from None
+        settings = self.library.shared_settings
+        if settings is None:
+            loader = getattr(self.library, "connected_board_settings", None)
+            if loader is not None:
+                await loader.load_existing()
+            settings = self.library.shared_settings
+        if settings is None:
+            raise ScheduleError("quiet_hours_unavailable")
+        return await capture_schedule_policy(self.library, self, settings, admission, collection)
+
+    async def review_note_schedule_execution(self, rows):
+        """Reuse connected enrollment and group ownership before delivering an occurrence."""
+        from .domain.note_scheduling import permissions
+        from .domain.scheduling import ScheduleError
+
+        roles = self.authority.store
+        policy = await self._read_note_schedule_policy(None, lambda: None)
+
+        def review():
+            epoch = roles.execution_epoch
+            computers = roles.read()["computers"]
+            denied = set()
+            for row in rows:
+                client = row["ownership"]["authorized_by"]
+                record = computers.get(client)
+                if record is None:
+                    denied.add(row["id"])
+                    continue
+                try:
+                    access = self.authority.capture(
+                        ServerActor(client, record["user"], record["token"])
+                    )
+                except LibraryError:
+                    denied.add(row["id"])
+                    continue
+                if not permissions(row, access)["can_edit"] or row["zone"] != policy.timezone:
+                    denied.add(row["id"])
+            return epoch, denied
+
+        epoch, denied = await self._call(review)
+
+        def check():
+            if epoch != roles.execution_epoch or not policy.is_current():
+                raise ScheduleError("connected_policy_changed")
+
+        check()
+        return denied, check, policy.quiet
 
     async def _quiet(self, quiet, admission, fence):
         service = self.library.service

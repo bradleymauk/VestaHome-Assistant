@@ -31,17 +31,28 @@ export class LibraryInlineEditors {
     if(target.isConnected&&!target.disabled&&state.connected&&state.open)target.focus();
   }
   createSaved(item,row,kind='board') {
-    const element=document.createElement('div');element.className='saved-inline-editor';element.setAttribute('role','group');element.setAttribute('aria-label','Edit saved board');element.dataset.savedEditor='';
-    element.innerHTML=`<label><input data-library-name maxlength="80" aria-label="Saved board name"></label><label><select data-category aria-label="${UI_LABELS.CategoryName}"></select></label><div class="saved-edit-actions"><button data-inline-cancel>${UI_LABELS.Cancel}</button><button data-inline-save class="primary">${UI_LABELS.Save}</button></div>`;
-    const input=q(element,'[data-library-name]'),select=q(element,'[data-category]'),save=q(element,'[data-inline-save]');input.value=item.name;
-    if(kind==='rotation'){element.setAttribute('aria-label','Edit saved rotation');input.setAttribute('aria-label','Saved rotation name');}
-    const state=this.api.state();return {element,input,select,save,row,kind,identity:item.id,revision:item.revision,originalName:item.name,originalCategory:item.category_id,generation:state.generation,epoch:state.epoch,session:state.session};
+    const rotation=kind==='rotation';
+    const element=document.createElement('div'),nameLabel=document.createElement('label');
+    const input=document.createElement('input'),actions=document.createElement('div');
+    const cancel=document.createElement('button'),save=document.createElement('button');
+    element.className='saved-inline-editor';element.setAttribute('role','group');element.dataset.savedEditor='';
+    element.setAttribute('aria-label',rotation?'Edit saved rotation':'Edit saved board');
+    input.setAttribute('aria-label',rotation?'Saved rotation name':'Saved board name');input.dataset.libraryName='';
+    input.maxLength=80;input.value=item.name;nameLabel.append(input);element.append(nameLabel);
+    const categoryLabel=document.createElement('label'),select=document.createElement('select');
+    select.dataset.category='';select.setAttribute('aria-label',UI_LABELS.CategoryName);
+    categoryLabel.append(select);element.append(categoryLabel);
+    actions.className='saved-edit-actions';cancel.dataset.inlineCancel='';save.dataset.inlineSave='';
+    cancel.textContent=UI_LABELS.Cancel;save.textContent=UI_LABELS.Save;save.className='primary';
+    actions.append(cancel,save);element.append(actions);
+    const state=this.api.state();return {element,input,select,save,row,kind,identity:item.id,revision:item.revision,
+      originalName:item.name,originalCategory:item.category_id,generation:state.generation,epoch:state.epoch,session:state.session};
   }
   attachSaved(editing) {
     const current=()=>this.current('saved',editing);
     const changed=()=>{if(current()){if(editing.duplicate){editing.duplicate=false;editing.input.removeAttribute('aria-invalid');delete editing.element.dataset.invalid;}this.api.changed();}};
     editing.input.oninput=changed;
-    editing.select.addEventListener?.('change',()=>{if(current())this.api.changed();});
+    editing.select?.addEventListener?.('change',()=>{if(current())this.api.changed();});
     const cancel=()=>{if(current()&&!this.api.state().working){this.close('saved',false);this.api.changed();this.restoreFocus(editing);}};
     q(editing.element,'[data-inline-cancel]').onclick=cancel;
     editing.element.onkeydown=event=>{if(!['Escape','Enter'].includes(event.key)||event.isComposing||event.keyCode===229||event.repeat||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey||event.key==='Enter'&&event.target!==editing.input)return;event.preventDefault();event.stopPropagation();if(event.key==='Escape')cancel();else if(current()&&!this.api.state().working&&!editing.save.disabled)return this.api.saveSaved();};
@@ -49,7 +60,7 @@ export class LibraryInlineEditors {
     const host=editing.row.closest?.('[data-record-list-row]')??(editing.kind==='rotation'?editing.row:editing.row.closest?.('[data-saved-row]'));
     if(host){editing.host=host;host.dataset.savedEditing='';host.append(editing.element);}
     else{editing.row.parentElement.insertBefore(editing.element,editing.row.nextSibling);editing.row.hidden=true;editing.hidRow=true;}
-    refreshInlineCategoryPicker(editing.select);
+    if(editing.select)refreshInlineCategoryPicker(editing.select);
     this.api.focus(editing.input);
   }
   openCategory(category,target) {

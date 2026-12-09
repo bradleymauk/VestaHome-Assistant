@@ -46,6 +46,9 @@ class CatalogRepository:
         self.new_id, self.now = new_id, now
         self._admitted = False
 
+    def _refresh_scope(self):
+        return "library"
+
     def _transaction(
         self, operation, *, write=False, startup=False, recover=False, before_commit=None
     ):
@@ -95,7 +98,7 @@ class CatalogRepository:
                     if records.changed:
                         from .refresh_changes import changed
 
-                        changed(self, "library")
+                        changed(self, self._refresh_scope())
                     if write:
                         self._after_commit()
                     return result

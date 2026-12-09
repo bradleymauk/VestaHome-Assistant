@@ -7,7 +7,7 @@ import probatio
 from homeassistant.helpers import area_registry
 from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType
 
-from .const import CONF_ORIGIN, DOMAIN
+from .const import CONF_ORIGIN, CONF_PRODUCT, DOMAIN
 from .domain.configuration import (
     ConnectionDraft,
     InvalidCredential,
@@ -29,7 +29,13 @@ class ImportedBoardCollision(ConfigurationFileError):
 class BoardSetupFlow:
     """No settings writes, notifications, device sends or automatic activation retries."""
 
-    def _setup_alive(self):
+    async def async_step_note(self, user_input=None):
+        """Select Note before entering the shared physical board form."""
+        return await self._async_board_setup(user_input, select_note=True)
+
+    def _setup_alive(self, details=None):
+        if details is not None and getattr(self, "_board_details", None) is not details:
+            raise asyncio.CancelledError()
         if not any(
             row["flow_id"] == self.flow_id
             for row in self.hass.config_entries.flow.async_progress_by_handler(
@@ -40,6 +46,8 @@ class BoardSetupFlow:
 
     def _setup_form(self, errors=None, checked_origin=None, imported=None):
         details = getattr(self, "_board_details", {})
+        note = details.get(CONF_PRODUCT) == "Note"
+        importing = getattr(self, "_importing", False)
         return self.async_show_form(
             step_id="board",
             data_schema=probatio.Schema(
@@ -53,9 +61,24 @@ class BoardSetupFlow:
                         "appearance", default=details.get("appearance", "Black")
                     ): probatio.In(["Black", "White"]),
                     probatio.Optional("area_id", default=details.get("area_id", "")): str,
-                    probatio.Optional(
-                        "special_bit", default=details.get("special_bit", "Heart")
-                    ): probatio.In(["Heart", "Degree"]),
+                    **(
+                        {
+                            probatio.Optional(
+                                "area_reviewed", default=details.get("area_reviewed", False)
+                            ): bool
+                        }
+                        if importing
+                        else {}
+                    ),
+                    **(
+                        {}
+                        if note
+                        else {
+                            probatio.Optional(
+                                "special_bit", default=details.get("special_bit", "Heart")
+                            ): probatio.In(["Heart", "Degree"])
+                        }
+                    ),
                     probatio.Optional("polling", default=details.get("polling", True)): bool,
                     probatio.Optional("action", default="verify"): probatio.In(
                         ["verify", "discover", "check_address", "back"]
@@ -72,8 +95,9 @@ class BoardSetupFlow:
             errors=errors or {},
             description_placeholders={
                 "address_checked_origin": checked_origin or "",
-                "import_ready": "true" if imported else "",
-                "import_location": imported["Location"] if imported else "",
+                "configuration_product": details.get(CONF_PRODUCT, "Flagship"),
+                "import_ready": "true" if importing else "",
+                "import_location": getattr(self, "_import_location", ""),
             },
         )
 
@@ -89,7 +113,18 @@ class BoardSetupFlow:
                 if (existing.hostname, existing.port or 80) == (parsed.hostname, parsed.port or 80):
                     raise ImportedBoardCollision("duplicate_configuration_endpoint")
 
+    async def _async_enablement_review(self):
+        if getattr(self, "_enablement_uncertain", False):
+            return self.async_abort(reason="activation_uncertain")
+        if getattr(self, "_enablement_in_progress", False):
+            return self._setup_form({"base": "activation_in_progress"})
+        if getattr(self, "_generated", None) is not None:
+            return await self.async_step_activated()
+        return None
+
     async def async_step_import_configuration(self, user_input=None):
+        if (review := await self._async_enablement_review()) is not None:
+            return review
         errors = {}
         if user_input is not None:
             try:
@@ -99,6 +134,8 @@ class BoardSetupFlow:
                 )
                 await async_check_origin(imported["Endpoint"])
                 self._setup_alive()
+                if (review := await self._async_enablement_review()) is not None:
+                    return review
                 self._check_import_unique(
                     imported["Endpoint"], imported["Name"], imported["Board ID"]
                 )
@@ -116,8 +153,10 @@ class BoardSetupFlow:
                     "special_bit": imported.get("Bit", "Heart"),
                     "area_id": area,
                     "polling": True,
+                    CONF_PRODUCT: imported["Product"],
                 }
                 self._importing = True
+                self._import_location = imported["Location"]
                 return self._setup_form(checked_origin=imported["Endpoint"], imported=imported)
             except ImportedBoardCollision as error:
                 errors["base"] = error.code
@@ -131,17 +170,28 @@ class BoardSetupFlow:
             errors=errors,
         )
 
-    async def _async_board_setup(self, user_input):
+    async def _async_board_setup(self, user_input, *, select_note=False):
+        if (review := await self._async_enablement_review()) is not None:
+            return review
+        if select_note:
+            self._board_details = {CONF_PRODUCT: "Note", "name": "Vestaboard Note"}
         if user_input is None:
             return self._setup_form()
+        if user_input.get("action") == "back":
+            self._board_details = {}
+            self._importing = False
+            self._import_location = ""
+            return await self.async_step_user()
         errors = {}
+        details = None
         try:
+            product = getattr(self, "_board_details", {}).get(CONF_PRODUCT, "Flagship")
             origin = normalize_setup_origin(user_input["origin"])
             try:
                 hardware_id = board_identity(user_input.get("board_id"))
             except ValueError:
                 return self._setup_form({"board_id": "invalid_board_id"})
-            name = user_input.get("name", "Vestaboard Flagship").strip()
+            name = user_input.get("name", f"Vestaboard {product}").strip()
             appearance, area, polling = (
                 user_input.get("appearance", "Black"),
                 user_input.get("area_id", ""),
@@ -160,15 +210,15 @@ class BoardSetupFlow:
                 or type(polling) is not bool
                 or type(user_input.get("subscribe_to_updates", True)) is not bool
                 or special_bit not in ("Heart", "Degree")
+                or (product == "Note" and special_bit != "Heart")
             ):
                 errors["base"] = "invalid_response"
-            if (getattr(self, "_importing", False) and not area) or (
-                area and area_registry.async_get(self.hass).async_get_area(area) is None
-            ):
+            area_reviewed = not area and user_input.get("area_reviewed") is True
+            if not self._setup_area_valid(area, area_reviewed):
                 errors["area_id"] = "invalid_area"
             if errors:
                 return self._setup_form(errors)
-            self._board_details = {
+            details = self._board_details = {
                 "board_id": hardware_id,
                 "origin": origin,
                 "name": name,
@@ -177,6 +227,8 @@ class BoardSetupFlow:
                 "area_id": area,
                 "polling": polling,
                 "subscribe_to_updates": user_input.get("subscribe_to_updates", True),
+                "area_reviewed": area_reviewed,
+                CONF_PRODUCT: product,
             }
             self._async_abort_entries_match({CONF_ORIGIN: origin})
             try:
@@ -185,12 +237,12 @@ class BoardSetupFlow:
                 return self._setup_form({"base": error.code})
             if user_input.get("action") == "check_address":
                 await async_check_origin(origin)
-                self._setup_alive()
+                self._setup_alive(details)
                 return self._setup_form(checked_origin=origin)
             if user_input.get("action") == "discover":
                 resolved = await async_resolve_origin(origin)
-                self._setup_alive()
-                self._board_details["origin"] = resolved
+                self._setup_alive(details)
+                details["origin"] = resolved
                 return self._setup_form()
             token, key = user_input.get("enablement_token", ""), user_input.get("api_key", "")
             if token:
@@ -199,9 +251,18 @@ class BoardSetupFlow:
                 ConnectionDraft(origin, token)
             if token and not key:
                 # The returned key stays only in this flow until explicit save.
-                self._generated = await async_activate(self.hass, origin, token)
+                self._enablement_in_progress = True
+                try:
+                    generated = await async_activate(self.hass, origin, token)
+                except DeliveryUncertain, asyncio.CancelledError:
+                    self._enablement_uncertain = True
+                    raise
+                finally:
+                    self._enablement_in_progress = False
+                self._setup_alive(details)
+                self._generated = generated
+                self._generated_details = details
                 self._generated_token = token
-                self._setup_alive()
                 return await self.async_step_activated()
             draft = ConnectionDraft(origin, key)
             return await self._async_finish_setup(draft)
@@ -210,10 +271,12 @@ class BoardSetupFlow:
         except InvalidCredential:
             errors["api_key"] = "invalid_key"
         except DeliveryUncertain:
+            self._setup_alive(details)
             # Do not leave an activation form that can silently repeat the POST.
             self._generated = None
             return self.async_abort(reason="activation_uncertain")
         except LocalApiError as error:
+            self._setup_alive(details)
             if user_input.get("action") == "check_address":
                 errors["origin"] = "address_unreachable"
             else:
@@ -223,7 +286,7 @@ class BoardSetupFlow:
     async def async_step_activated(self, user_input=None):
         """Only a newly issued, not stored key is offered for explicit backup."""
         draft = getattr(self, "_generated", None)
-        if draft is None:
+        if draft is None or getattr(self, "_generated_details", None) is not self._board_details:
             return self.async_abort(reason="configuration_changed")
         errors = {}
         if user_input is not None:
@@ -259,34 +322,40 @@ class BoardSetupFlow:
                 ),
                 "configuration_color": self._board_details["appearance"],
                 "configuration_bit": self._board_details.get("special_bit", "Heart"),
+                "configuration_product": self._board_details.get(CONF_PRODUCT, "Flagship"),
                 "configuration_endpoint": draft.origin,
             },
             errors=errors,
         )
 
+    def _setup_area_valid(self, area, reviewed):
+        if area:
+            return area_registry.async_get(self.hass).async_get_area(area) is not None
+        return not getattr(self, "_importing", False) or reviewed
+
     async def _async_finish_setup(self, draft):
         from .config_flow import async_verify_connection
 
-        self._setup_alive()
+        details = self._board_details
+        self._setup_alive(details)
         self._async_abort_entries_match({CONF_ORIGIN: draft.origin})
-        await async_verify_connection(self.hass, draft)
-        self._setup_alive()
+        product = details.get(CONF_PRODUCT, "Flagship")
+        try:
+            await async_verify_connection(
+                self.hass, draft, **({"product": "Note"} if product == "Note" else {})
+            )
+        finally:
+            self._setup_alive(details)
+        await self.async_set_unique_id(identity_key(details["board_id"]))
+        self._setup_alive(details)
         self._async_abort_entries_match({CONF_ORIGIN: draft.origin})
         try:
-            self._check_import_unique(
-                draft.origin, self._board_details["name"], self._board_details["board_id"]
-            )
+            self._check_import_unique(draft.origin, details["name"], details["board_id"])
         except ImportedBoardCollision as error:
             return self._setup_form({"base": error.code})
-        self._async_abort_entries_match({CONF_ORIGIN: draft.origin})
-        details = self._board_details
-        await self.async_set_unique_id(identity_key(details["board_id"]))
-        self._setup_alive()
         self._abort_if_unique_id_configured()
         area = details["area_id"]
-        if (getattr(self, "_importing", False) and not area) or (
-            area and area_registry.async_get(self.hass).async_get_area(area) is None
-        ):
+        if not self._setup_area_valid(area, details.get("area_reviewed", False)):
             return self._setup_form({"area_id": "invalid_area"})
         result = self.async_create_entry(
             title=details["name"],
@@ -294,6 +363,7 @@ class BoardSetupFlow:
                 CONF_ORIGIN: draft.origin,
                 "api_key": draft.api_key,
                 "board_id": details["board_id"],
+                **({CONF_PRODUCT: product} if product == "Note" else {}),
             },
             options={
                 "setup_appearance": details["appearance"],

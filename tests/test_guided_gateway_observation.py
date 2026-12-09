@@ -108,10 +108,23 @@ class GuidedGatewayObservationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(upstream.maximum_readers, 1)
 
     async def test_held_rotation_preview_allows_primary_result_to_overtake_it(self):
+        await self._verify_primary_overtakes_preview(dict(version=2, op="rotation_get"))
+
+    async def test_held_note_preview_allows_primary_result_to_overtake_it(self):
+        await self._verify_primary_overtakes_preview(
+            dict(
+                version=2,
+                product="Note",
+                op="get",
+                identity="11111111-1111-4111-8111-111111111111",
+            )
+        )
+
+    async def _verify_primary_overtakes_preview(self, payload):
         preview = dict(
             id=4,
             type="vestahome/gateway/client",
-            payload=json.dumps(dict(version=2, op="rotation_get")),
+            payload=json.dumps(payload),
             rotation_preview=True,
         )
         primary = dict(id=5, type="vestahome/gateway/client", payload="{}")

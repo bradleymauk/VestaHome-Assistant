@@ -10,9 +10,11 @@ full startup admission over disposable 400/2,500-board stores and compares exact
 metadata. Decoder counting is separate from timing; no live paths/network are
 accepted. Large-case improvement does not establish an installed speedup.
 
-Start with [TODO.md](TODO.md) for current source/deployment evidence. The parent
-VestaHome TODO.md owns the reconciled product roadmap and owner-involvement tags;
-dated reports below do not create competing priorities. HA implements the shared
+Start with [Issues](https://github.com/bradleymauk/VestaHome-Assistant/issues)
+for live HA work and beta tracking. [TODO.md](TODO.md) retains dated source and
+deployment evidence; the parent VestaHome TODO is an Issue index/archive.
+The private VestaHome Development Project is a cross-product view of the same
+Issues. Dated reports do not create competing priorities. HA implements the shared
 specification in Python and does not consume the .NET Shared NuGet assemblies.
 
 For paired fresh identity-validation measurements, run the pinned Python with
@@ -266,14 +268,14 @@ editors and AI remain deferred; no live installation or full desktop parity is i
 
 This is a development foundation, **not a HACS release or ready for live use**.
 
-The fresh role-bound Library backend uses schema seven with atomic ownership,
+The fresh role-bound Library backend uses schema nine with atomic ownership,
 privacy and archive lineage; group-scoped names; and guarded v2 browser/client
 operations on the normal retained worker. Core and Python share strict ownership
 metadata vectors. Read-only clients may receive private data, while server writes
 enforce current role and ownership. Everyone can view Quiet Hours; only Admin or
-the HA controller can edit them. Explicit composition never upgrades/resets an
-existing store. Fresh setup exclusively creates schema-seven content and empty
-role authority in a new directory; existing connected stores always require their
+the HA controller can edit them. HA startup uses a verified backup before upgrading
+a connected schema-seven Library. Fresh setup exclusively creates schema-nine
+content and empty role authority in a new directory. Existing connected stores require their
 canonical policy. Reviewed enrollment creates a User group and reconnect preserves
 its role. The HA
 Users screen supports reviewed role/link/replacement/approval and restore
@@ -402,9 +404,10 @@ See parent spec/home-assistant-library-read.md and docs/ARCHITECTURE.md. Its
 explicit checker is `tools/check_gateway_snapshot_stamp.py --vectors
 <explicit-file> --sha256 <exact-lowercase-SHA256>`; no imported lock changes.
 
-Settings Boards now includes native names/Areas/automatic reads, appearance and
-startup default in one recoverable Save, plus native Add/connection/Delete and
-read-only Test actions. Cards update silently without HA notifications.
+Settings Boards uses one recoverable Save for native names, Areas, automatic
+reads, appearance, and the startup default. Visible physical Notes and
+Flagships use the same startup preference. Settings also offers Add, connection
+editing, Delete, and a read-only Test. Cards update without HA notifications.
 [Boards management](docs/BOARD_SETTINGS.md) documents the journal, explicit
 recovery and credential boundaries. Offline/local UI evidence is not installed
 HA or physical-device acceptance.
@@ -607,6 +610,19 @@ test runs. Inputs are
 synthetic logical messages only. Generated contract/value files must not be edited
 by hand. `python -B tools/import_contracts.py --check` is the smaller drift check;
 direct unittest discovery alone does not establish the full gate.
+
+Run `python -B -W error tools/validate_types.py --bootstrap` once to fetch the
+reviewed [Microsoft Pyright 1.1.408 release](https://github.com/microsoft/pyright/releases/tag/1.1.408)
+into ignored tooling storage. The runner verifies the npm archive's SHA-512
+integrity before using it and invokes no npm install scripts. Use the pinned
+Python and Node versions. Subsequent runs of
+`python -B -W error tools/validate_types.py` use the cached archive offline.
+
+The strict type check covers the modules listed in `pyrightconfig.json`,
+including the shared Board and Note frame codec, identity and History
+contracts, frontend metadata, and Rotation definitions, scheduled payloads,
+and retained run evidence. This is a scoped check. Repository-wide typing and
+native Home Assistant validation have separate coverage.
 
 Library/storage changes additionally require the network-free synthetic scale gate:
 `python -B -W error tools/validate_library_storage.py`. It uses owned temporary

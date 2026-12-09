@@ -33,6 +33,8 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
             page = await self.api("controller", "rotation_history_mixed")
         self.assertEqual([row["identity"] for row in page["entries"]], [prepared["operation"]])
         self.assertNotIn("definition", page["entries"][0])
+        policy = await self.send("controller", "policy")
+        self.assertEqual(page["policy_revision"], policy["policy_revision"])
 
     async def test_global_retention_does_not_reveal_an_expired_run_after_a_newer_entry_is_hidden(
         self,
@@ -114,13 +116,18 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
         args = dict(
             operation=operation, snapshot=page["snapshot"], identities=identities, confirmed=True
         )
+        with self.assertRaises(LibraryError):
+            await self.api("controller", "rotation_history_hide", original_only=True, **args)
+        self.assertEqual(
+            (await self.api("controller", "rotation_history_mixed"))["snapshot"], page["snapshot"]
+        )
         hidden = await self.api("controller", "rotation_history_hide", **args)
         self.assertEqual(hidden["entries"], [])
         original = await self.api(
             "controller", "rotation_publish_original", operation=prepared["operation"]
         )
         self.assertEqual(original["acknowledged_slots"], 1)
-        repeated = await self.api("controller", "rotation_history_hide", **args)
+        repeated = await self.api("controller", "rotation_history_hide", original_only=True, **args)
         self.assertEqual(repeated["deletion"], hidden["deletion"])
         self.assertEqual(len(self.sends), 1)
         self.assertEqual((await self.api("alice", "history_list"))["entries"], [])
@@ -131,6 +138,155 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
                 identity=prepared["operation"],
                 revision=original["revision"],
             )
+
+    async def test_note_history_hides_only_the_reviewed_product_and_recovers_the_original(self):
+        from custom_components.vestahome.domain.message import NoteMessage
+        from custom_components.vestahome.domain.rotation_json import to_data
+        from custom_components.vestahome.note_history_store import NoteHistoryStore
+        from custom_components.vestahome.note_playground import NotePlayground
+        from tests.note_history_fixture import prepare_offline_candidate
+        from tests.test_note_playground import ACTOR
+        from tests.test_shared_settings import BOARD
+
+        definition = await fixture.RotationPublicationTests.physical_note(self)
+
+        def seed():
+            history = HistoryRepository(self.directory / "history-with-note.sqlite3")
+            state = history.create()
+            record = HistoryRecord(
+                HistorySummary(
+                    str(uuid4()),
+                    "synthetic",
+                    "Flagship",
+                    "physical",
+                    self.now.isoformat().replace("+00:00", "Z"),
+                ),
+                LogicalMessage.blank(),
+            )
+            history.append(record, PublishStatus.ACKNOWLEDGED, state.revision)
+            prepare_offline_candidate(history)
+            self.library.service._history = history
+            return history
+
+        history = await self.worker(seed)
+        note = NotePlayground(NoteHistoryStore(history, execute=self.worker))
+        self.library.note_playground = note
+
+        async def admitted():
+            pass
+
+        await note.publication(
+            dict(
+                op="publish_execute",
+                collection=str(uuid4()),
+                operation=str(uuid4()),
+                revision=0,
+                frame=NoteMessage.blank(),
+            ),
+            ACTOR,
+            admitted,
+        )
+        run = await self.api(
+            "admin",
+            "rotation_publish_prepare",
+            operation=str(uuid4()),
+            target=BOARD,
+            product="Note",
+            name="Note Rotation",
+            definition=to_data(definition),
+        )
+        self.assertTrue((await self.execute_rotation(run, "admin"))["first_acknowledged"])
+        all_rows = await self.api("controller", "rotation_history_mixed")
+        self.assertEqual(len(all_rows["entries"]), 3)
+        reviewed = await self.api("controller", "rotation_history_mixed", product="Note")
+        self.assertEqual({row["kind"] for row in reviewed["entries"]}, {"board", "rotation"})
+        admitted = await self.api("alice", "history_list", product="Note")
+        identities = [row["id"] for row in reviewed["entries"]]
+        wrong = next(row["id"] for row in all_rows["entries"] if row["id"] not in identities)
+        args = dict(
+            operation=str(uuid4()), snapshot=reviewed["snapshot"], confirmed=True, product="Note"
+        )
+        with self.assertRaises(LibraryError):
+            await self.api("controller", "rotation_history_hide", identities=[wrong], **args)
+        with self.assertRaises(LibraryError):
+            await self.api(
+                "controller",
+                "rotation_history_hide",
+                identities=identities,
+                original_only=True,
+                **args,
+            )
+        authorized = await self.api("admin", "rotation_history_mixed", product="Note")
+        args["snapshot"] = authorized["snapshot"]
+        for role in ("alice", "owner"):
+            with (
+                self.subTest(role=role),
+                self.assertRaisesRegex(LibraryError, "connected_unauthorized"),
+            ):
+                await self.api(role, "rotation_history_hide", identities=identities, **args)
+        removed = await self.api("admin", "rotation_history_hide", identities=identities, **args)
+        recovered = await self.api(
+            "admin", "rotation_history_hide", identities=identities, original_only=True, **args
+        )
+        self.assertEqual(recovered["deletion"], removed["deletion"])
+        self.assertEqual(removed["entries"], [])
+        point = await self.api(
+            "alice",
+            "history_get",
+            product="Note",
+            store_id=admitted["store_id"],
+            revision=admitted["revision"],
+            identity=next(
+                row["id"] for row in admitted["entries"] if row.get("kind") != "rotation"
+            ),
+        )
+        self.assertEqual(point["status"], "stale")
+        self.assertNotIn("record", point)
+        remaining = await self.api("controller", "rotation_history_mixed")
+        self.assertEqual([row["id"] for row in remaining["entries"]], [wrong])
+        self.assertEqual(len(self.sends), 1)
+
+    async def test_both_history_projections_roll_back_retention_when_admission_retires(self):
+        from datetime import UTC, datetime, timedelta
+        from functools import partial
+        from types import SimpleNamespace
+
+        from custom_components.vestahome.gateway_approvals import ApprovalError
+        from custom_components.vestahome.rotation_mixed_history import connected_rows
+        from tests.test_connected_library import live
+
+        owner = self.library.connected_rotations
+        start = datetime(2026, 10, 1, tzinfo=UTC)
+        normal = {
+            "entries": [
+                dict(
+                    id=str(uuid4()),
+                    target_id="synthetic",
+                    product="Note" if index % 2 else "Flagship",
+                    published_utc=(start + timedelta(minutes=index)).isoformat(),
+                )
+                for index in range(31)
+            ]
+        }
+
+        def revoked():
+            raise ApprovalError()
+
+        def count_hidden():
+            return owner.transaction(
+                lambda records: records.connection.execute(
+                    "SELECT count(*) FROM rotation_history_hidden"
+                ).fetchone()[0]
+            )
+
+        fence = SimpleNamespace(claim=revoked)
+        for product in ("Flagship", "Note"):
+            with (
+                self.subTest(product=product),
+                self.assertRaisesRegex(LibraryError, "connected_unauthorized"),
+            ):
+                await self.worker(partial(connected_rows, owner, normal, product, {}, fence, live))
+            self.assertEqual(await self.worker(count_hidden), 0)
 
     async def test_mixed_history_rejects_noncontroller_and_stale_delete_snapshot(self):
         with self.assertRaises(LibraryError):
@@ -161,11 +317,22 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
             snapshot=page["snapshot"],
             identities=[page["entries"][0]["id"]],
         )
+        with self.assertRaisesRegex(LibraryError, "stale_history"):
+            await self.api(
+                "admin", "rotation_history_hide", **request, confirmed=True, original_only=True
+            )
+        self.assertEqual(
+            (await self.api("admin", "rotation_history_mixed"))["entries"], page["entries"]
+        )
         with self.assertRaises(LibraryError):
             await self.api("admin", "rotation_history_hide", **request, confirmed=False)
         result = await self.api("admin", "rotation_history_hide", **request, confirmed=True)
         self.assertEqual(result["entries"], [])
         self.assertEqual(result["deletion"]["deleted_count"], 1)
+        original = await self.api(
+            "admin", "rotation_history_hide", **request, confirmed=True, original_only=True
+        )
+        self.assertEqual(original, result)
 
     async def test_board_and_rotation_with_same_original_id_have_independent_visibility(self):
         prepared = await self.prepare_rotation("controller")

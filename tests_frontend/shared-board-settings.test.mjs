@@ -22,6 +22,15 @@ test('Shared profile reads are strict, metadata-only and never initialize or app
   for(const value of [{...profile(),api_key:'synthetic canary'},{...profile(),native:'not-admitted'},{...profile(),board_id:''},{...profile(),endpoint:'http://[::1]'},{...profile(),name:'x'.repeat(101)}])assert.throws(()=>sharedBoardProfile(value));
   assert.throws(()=>sharedBoardSettingsPage({...page(),collection:board},collection));const bad=page();bad.snapshot.quiet_hours.days[0].end_minute=1440;assert.throws(()=>sharedBoardSettingsPage(bad,collection));
 });
+test('Mixed shared profiles admit exact Note and Flagship metadata in one snapshot',async()=>{
+  const note={...profile(),board:'33333333-3333-4333-8333-333333333333',board_id:'SYNTHETIC-NOTE',name:'Shared Note',device_type:'Note'};
+  const mixed=page();mixed.snapshot.boards.push(note);mixed.available.push(note.board);
+  const {client,calls}=fixture(async()=>mixed);await client.refresh();
+  assert.deepEqual(client.current.snapshot.boards.map(row=>row.device_type),['Flagship','Note']);
+  assert.deepEqual(calls.map(row=>row.op),['policy','board_settings']);
+  assert.throws(()=>sharedBoardProfile({...note,special_bit:'Degree'}));
+  assert.throws(()=>sharedBoardSettingsPage({...mixed,snapshot:{...mixed.snapshot,preferred:note.board}},collection));
+});
 test('Missing settings need explicit confirmed initialization on the captured scope',async()=>{
   const {client,calls}=fixture(async request=>request.op==='board_settings_initialize'?page():inactive());
   await client.refresh();assert.equal(calls.length,2);await client.initialize();assert.equal(client.current.state,'ready');
@@ -43,6 +52,9 @@ test('Missing and mismatched originals keep the write blocked and never resend',
   let original=null;const {client,calls}=fixture(async request=>{if(request.op==='board_settings_update')throw Error('lost');if(request.op==='board_settings_original')return original;return page();});
   await client.refresh();await assert.rejects(client.save({...profile(),name:'Expected'}));await assert.rejects(client.original(),{message:T.missing});
   original=page('2',{...profile(),name:'Wrong proposal'});await assert.rejects(client.original());assert.ok(client.pending);assert.equal(calls.filter(row=>row.op==='board_settings_update').length,1);
+  original=page('2',{...profile(),name:'Expected'});original.snapshot.preferred=board;
+  await assert.rejects(client.original());assert.ok(client.pending);
+  original=page('2',{...profile(),name:'Expected'});await client.original();assert.equal(client.pending,null);
 });
 test('Connection replacement and close cannot adopt stale metadata or submit an old draft',async()=>{
   const {client,hass,calls}=fixture(async()=>page());await client.refresh();hass.connection={connected:true};await assert.rejects(client.save({...profile(),name:'Stale'}));assert.equal(calls.length,2);
@@ -50,6 +62,21 @@ test('Connection replacement and close cannot adopt stale metadata or submit an 
 });
 test('Original lookup stays bound to the original browser connection',async()=>{
   const {client,hass,calls}=fixture(async request=>{if(request.op==='board_settings_update')throw Error('lost');return page();});await client.refresh();await assert.rejects(client.save({...profile(),name:'Pending'}));const count=calls.length;hass.connection={connected:true};await assert.rejects(client.original(),{message:T.session});assert.equal(calls.length,count);assert.ok(client.pending);
+});
+test('Board Settings rejects an original after administrator authority changes on the same socket',async()=>{
+  const proposed={...profile(),name:'Expected'};let release,started;
+  const ready=new Promise(resolve=>{started=resolve;});
+  const {client,hass,calls}=fixture(async request=>{
+    if(request.op==='board_settings_update')throw Error('lost');
+    if(request.op==='board_settings_original')return new Promise(resolve=>{release=resolve;started();});
+    return page();
+  });
+  hass.user={id:'admin',is_admin:true};
+  await client.refresh();await assert.rejects(client.save(proposed));
+  const lookup=client.original();await ready;
+  hass.user.is_admin=false;release(page('2',proposed));
+  await assert.rejects(lookup);assert.ok(client.pending);
+  assert.equal(calls.filter(row=>row.op==='board_settings_update').length,1);
 });
 test('Native application requires explicit availability and never transmits a key or publishes',async()=>{
   const {client,calls}=fixture(async request=>request.op==='board_settings_apply'?{collection,revision:'1',application:'applied'}:page());await client.refresh();assert.equal(await client.apply(board),'applied');

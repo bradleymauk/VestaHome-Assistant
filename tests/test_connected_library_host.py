@@ -21,9 +21,9 @@ from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.shared_settings import SharedSettings, SharedSettingsError
 from custom_components.vestahome.gateway_client_host import _dispatch
 from custom_components.vestahome.gateway_commit_fence import CommitFence
-from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.library_host import LibraryHost
 from custom_components.vestahome.library_installation import InstallationRepository
+from custom_components.vestahome.note_playground import TARGET_ID
 from custom_components.vestahome.shared_settings_host import SharedSettingsHost
 from custom_components.vestahome.shared_settings_store import SharedSettingsStore
 from tests.test_connected_library import ConnectedLibraryFixture, live
@@ -58,6 +58,224 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
             self.assertTrue(
                 any(f"Library read library_metadata: {phase}" in row for row in logs.output)
             )
+
+    async def test_note_reply_is_retired_when_its_exact_owner_changes(self):
+        policy = await self.send("alice", "policy")
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def held_reply(_request, _actor, check, **_options):
+            await check()
+            started.set()
+            await release.wait()
+            return {"retired": True}
+
+        self.library.note_playground = SimpleNamespace(publication=held_reply)
+        read = asyncio.create_task(
+            self.send(
+                "alice",
+                "target_current",
+                collection=policy["collection"],
+                product="Note",
+                target=TARGET_ID,
+            )
+        )
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            self.library.note_playground = object()
+        finally:
+            release.set()
+        with self.assertRaisesRegex(LibraryError, "publication_target_unavailable"):
+            await read
+
+    async def test_paired_note_schedule_uses_owned_route_and_recovers_original(self):
+        from datetime import UTC, datetime, timedelta
+
+        from custom_components.vestahome.domain.assistant_playground import (
+            VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
+            VIRTUAL_NOTE_SCHEDULE_STORE_ID,
+        )
+        from custom_components.vestahome.domain.message import NoteMessage
+        from custom_components.vestahome.history_repository import HistoryRepository
+        from custom_components.vestahome.note_history_store import NoteHistoryStore
+        from custom_components.vestahome.note_playground import NotePlayground
+        from custom_components.vestahome.note_schedule_request import note_schedule_request
+        from custom_components.vestahome.schedule_store import ScheduleStore
+        from tests.note_history_fixture import prepare_offline_candidate
+
+        history = HistoryRepository(self.directory / "paired-note-history.sqlite3")
+        schedules = ScheduleStore(self.directory / "paired-note-schedule.sqlite3")
+        await self.worker(history.create)
+        await self.worker(partial(prepare_offline_candidate, history))
+        await self.worker(schedules.initialize)
+        store = NoteHistoryStore(history, schedules, execute=self.worker)
+        await self.worker(store.migrate_shared_schedules)
+        self.library.note_playground = NotePlayground(store)
+        persist = store.async_save_with_history
+
+        async def lose_reply(*args, **kwargs):
+            await persist(*args, **kwargs)
+            raise OSError("synthetic lost schedule reply")
+
+        collection = (await self.send("admin", "policy"))["collection"]
+        frame = NoteMessage.blank().to_data()
+        date = (datetime.now(UTC) + timedelta(days=5)).strftime("%Y-%m-%dT%H:%M")
+
+        async def request(command, action, actor="admin", *, confirmed=False, **fields):
+            if command == "schedule_change":
+                change = dict(op=action, store_id=VIRTUAL_NOTE_SCHEDULE_STORE_ID, **fields)
+                fields = dict(change=change, private=False, confirmed=confirmed)
+            elif command == "schedule_original":
+                fields = dict(
+                    store_id=VIRTUAL_NOTE_SCHEDULE_STORE_ID, operation=fields["request_id"]
+                )
+            elif command == "schedule_get":
+                fields = dict(id=fields["id"], generation=str(fields["revision"]))
+            return await self.send(actor, command, collection=collection, product="Note", **fields)
+
+        with patch.object(
+            self.library, "scheduler", SimpleNamespace(closed=False, timezone=lambda: "UTC")
+        ):
+            with self.assertRaisesRegex(LibraryError, "quiet_hours_unavailable"):
+                await request("schedules", "list")
+            await self.seed_settings(time_zone="UTC")
+            initial = await request("schedules", "list")
+            self.assertEqual(initial["revision"], 0)
+            self.assertEqual(initial["time_zone"], "UTC")
+            for actor in ("alice", "owner", "controller"):
+                listing = await request("schedules", "list", actor)
+                self.assertEqual(listing["entries"], [])
+            operation = str(uuid4())
+            proposal = dict(
+                generation="0",
+                request_id=operation,
+                id=str(uuid4()),
+                definition=dict(
+                    target_id=VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
+                    local=date,
+                    repeat="once",
+                    message=frame,
+                    options={},
+                ),
+            )
+            with (
+                patch.object(store, "async_save_with_history", side_effect=lose_reply),
+                self.assertRaisesRegex(OSError, "lost schedule reply"),
+            ):
+                await request("schedule_change", "create", **proposal)
+            self.library.note_playground = NotePlayground(
+                NoteHistoryStore(history, schedules, execute=self.worker)
+            )
+
+            original = await request("schedule_original", "original", request_id=operation)
+            self.assertEqual(original["receipt"], dict(request_id=operation, revision=1))
+            row = original["entries"][0]
+            self.assertEqual(row["id"], proposal["id"])
+            for actor in ("alice", "owner", "controller"):
+                listing = await request("schedules", "list", actor)
+                self.assertEqual([entry["id"] for entry in listing["entries"]], [row["id"]])
+                foreign = await request(
+                    "schedule_original", "original", actor, request_id=operation
+                )
+                self.assertIsNone(foreign["receipt"])
+            preview = await request("schedule_get", "get", revision=1, id=row["id"])
+            self.assertEqual(preview["frame"], frame)
+
+            edit = dict(generation="1", id=row["id"], request_id=str(uuid4()))
+            fields = proposal["definition"]
+            with self.assertRaisesRegex(LibraryError, "invalid_schedule"):
+                await request(
+                    "schedule_change",
+                    "edit",
+                    **edit,
+                    definition=fields | {"target_id": str(uuid4())},
+                )
+            changed_frame = NoteMessage.blank().to_data()
+            changed_frame["bits"][0][0] = "Heart"
+            with self.assertRaisesRegex(LibraryError, "invalid_schedule_edit"):
+                await request(
+                    "schedule_change",
+                    "edit",
+                    **edit,
+                    definition=fields | {"message": changed_frame},
+                )
+            self.assertIsNone(
+                (await request("schedule_original", "original", request_id=edit["request_id"]))[
+                    "receipt"
+                ]
+            )
+            self.assertEqual((await request("schedules", "list"))["revision"], 1)
+            with self.assertRaisesRegex(LibraryError, "stale_schedules"):
+                await request("schedule_get", "get", revision=0, id=row["id"])
+            browser_original = await note_schedule_request(
+                self.library.note_playground,
+                dict(
+                    product="Note",
+                    op="original",
+                    store_id=VIRTUAL_NOTE_SCHEDULE_STORE_ID,
+                    operation=operation,
+                ),
+                "UTC",
+                live,
+                user_id="user_admin",
+            )
+            self.assertIsNone(json.loads(browser_original)["receipt"])
+            with self.assertRaisesRegex(LibraryError, "schedule_action_pending"):
+                await request("schedule_change", "create", **proposal)
+            second = await request(
+                "schedule_change",
+                "create",
+                **(
+                    proposal
+                    | {
+                        "generation": "1",
+                        "id": str(uuid4()),
+                        "request_id": str(uuid4()),
+                        "definition": proposal["definition"]
+                        | {
+                            "local": (datetime.now(UTC) + timedelta(days=6)).strftime(
+                                "%Y-%m-%dT%H:%M"
+                            ),
+                        },
+                    }
+                ),
+            )
+            ids = [entry["id"] for entry in second["entries"]]
+            delete_request = dict(
+                request_id=str(uuid4()),
+                generation="2",
+                entries=[dict(id=value, revision=2) for value in ids],
+                confirm=True,
+            )
+            with self.assertRaisesRegex(LibraryError, "connected_confirmation_required"):
+                await request("schedule_change", "delete_selected", **delete_request)
+            self.assertIsNone(
+                (
+                    await request(
+                        "schedule_original", "original", request_id=delete_request["request_id"]
+                    )
+                )["receipt"]
+            )
+            missing = str(uuid4())
+            with self.assertRaisesRegex(LibraryError, "invalid_note_schedule"):
+                await request(
+                    "schedule_change",
+                    "delete_selected",
+                    request_id=str(uuid4()),
+                    generation="2",
+                    entries=[dict(id=value, revision=2) for value in [ids[0], missing]],
+                    confirm=True,
+                    confirmed=True,
+                )
+            self.assertEqual((await request("schedules", "list"))["entries"], second["entries"])
+            removed = await request(
+                "schedule_change", "delete_selected", confirmed=True, **delete_request
+            )
+            self.assertEqual(removed["entries"], [])
+            recovered = await request(
+                "schedule_original", "original", request_id=delete_request["request_id"]
+            )
+            self.assertEqual(recovered["receipt"], removed["receipt"])
 
     async def test_category_prepare_timing_retains_authorized_write_and_recovery(self):
         policy = await self.send("alice", "policy")
@@ -481,10 +699,11 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         await host.async_start()
         saved = self.roles.path.with_name("saved-roles.json")
         await self.worker(lambda: self.roles.path.rename(saved))
-        with self.assertRaises(LibraryError):
+        with self.assertRaisesRegex(LibraryError, "connected_role_store_unavailable"):
             await host.async_attach_existing_connected(live)
         self.assertTrue(host.connected_required)
         self.assertIsNone(host.connected_library)
+        self.assertEqual(host.service.state, "ready")
         self.assertFalse(self.roles.path.exists())
         self.assertTrue(saved.is_file())
 
@@ -504,10 +723,11 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         await host.async_start()
         await self.worker(lambda: self.roles.path.write_text('{"version":1}', encoding="utf-8"))
         before = self.roles.path.read_bytes()
-        with self.assertRaises((LibraryError, LibraryStorageError)):
+        with self.assertRaisesRegex(LibraryError, "connected_role_store_unavailable"):
             await host.async_attach_existing_connected(live)
         self.assertTrue(host.connected_required)
         self.assertIsNone(host.connected_library)
+        self.assertEqual(host.service.state, "ready")
         self.assertEqual(before, self.roles.path.read_bytes())
 
     async def test_existing_client_carrier_uses_server_principal_not_request_role(self):
@@ -616,10 +836,12 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         value = await self.worker(partial(self.roles.read))
         self.assertFalse(value["restore_pending"])
 
-    async def seed_settings(self):
+    async def seed_settings(self, *, time_zone=None):
         policy = await self.send("alice", "policy")
         value = initial().document()
         value["collection"] = policy["collection"]
+        if time_zone is not None:
+            value["quiet_hours"]["time_zone"] = time_zone
         snapshot = SharedSettings(json.dumps(value).encode())
         store = SharedSettingsStore(self.directory / "shared-settings", snapshot.context)
         await self.worker(partial(store.initialize, snapshot, BOARDS, ZONES))

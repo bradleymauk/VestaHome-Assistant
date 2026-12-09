@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {LibraryRecordSelectionReads} from '../custom_components/vestahome/frontend/library-record-selection-reads.js';
-import {LibraryPanel,libraryDeletedSelection} from '../custom_components/vestahome/frontend/library-panel.js';
+import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
 import {recordNode} from './record-test-dom.mjs';
 import {LibraryClient} from '../custom_components/vestahome/frontend/library-client.js';
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};};
@@ -12,10 +12,10 @@ function fixture(){
   const rows=entries.map(entry=>{const row=recordNode('button');row.dataset.item=entry.id;list.append(row);return row;});
   let gets=0,proofs=0,refreshes=0;
   const panel={library,pageEntries:entries,view:'deleted',epoch:1,librarySession:1,pageScope:{category_id:'category',generation:'1',authority:{collection:'collection',policy_revision:'1'}},workspace:{isConnected:true},client:{owned:true,busy:false,unresolved:false},buttons(){reader.sync();},
-    async run(_dialog,action){reader.retire();this.working=true;try{await action(()=>{});}finally{this.working=false;}},async items(){refreshes++;}};
+    async run(_dialog,action){reader.retire();this.working=true;try{await action(()=>{});}finally{this.working=false;}},async items(){refreshes++;},async refreshOwnedLibrary(){refreshes++;}};
   panel.client.page=async()=>{proofs++;return {generation:'1'};};
   panel.client.ownedPolicy=async()=>{proofs++;return {collection:'collection',policy_revision:'1',generation:'1'};};
-  const reader=new LibraryRecordSelectionReads(panel,{range:libraryDeletedSelection,trashed:value=>value.trashed,
+  const reader=new LibraryRecordSelectionReads(panel,{trashed:value=>value.trashed,
     detail:async(_client,entry,check)=>{gets++;check();return {...entry,trashed:true,message:{}};}});
   return {panel,reader,entries,rows,counts:()=>({gets,proofs,refreshes})};
 }
@@ -24,6 +24,35 @@ test('100 Deleted keyboard intents coalesce to one point read and one closing pr
   for(let index=0;index<100;index++){work=f.reader.select(f.entries[index]);assert.notEqual(f.panel.working,true);}
   await work;assert.equal(f.panel.selected.id,'99');assert.equal(f.rows[99].focused,true);
   assert.deepEqual(f.counts(),{gets:1,proofs:1,refreshes:0});
+});
+
+test('Reselecting a Flagship row reuses its frame after policy proof and rereads a revised row',async()=>{
+  const {reader,panel,entries,counts}=fixture(),binding={};
+  panel.boardListRows=new Map([[entries[0].id,binding]]);
+  await reader.select(entries[0]);
+  const initial=panel.selected;
+  await reader.select(entries[1]);
+  await reader.select(entries[0]);
+  assert.equal(panel.selected,initial);
+  assert.deepEqual(counts(),{gets:2,proofs:3,refreshes:0});
+  entries[0]={...entries[0],revision:'2'};
+  await reader.select(entries[0]);
+  assert.equal(panel.selected.revision,'2');
+  assert.equal(binding.item,panel.selected);
+  assert.deepEqual(counts(),{gets:3,proofs:4,refreshes:0});
+});
+
+test('Rechecking the selected Flagship row leaves its verified frame visible during a held policy read',async()=>{
+  const {reader,panel,entries}=fixture(),row=entries[0];
+  panel.boardListRows=new Map([[row.id,{}]]);
+  await reader.select(row);
+  const initial=panel.selected,held=deferred();
+  panel.client.ownedPolicy=()=>held.promise;
+  const pending=reader.select(row);
+  assert.equal(panel.selected,initial);
+  held.resolve({collection:'collection',policy_revision:'1',generation:'1'});
+  await pending;
+  assert.equal(panel.selected,initial);
 });
 
 for(const view of ['saved','deleted'])test(`${view}: first click survives busy background admission without another click`,async()=>{
@@ -37,7 +66,7 @@ for(const view of ['saved','deleted'])test(`${view}: first click survives busy b
   assert.equal(f.panel.library.dataset.recordSelectionPending,undefined);
 });
 
-for(const replacement of ['category','view','session','epoch','foreground','unresolved'])test(`Busy first-click intent cannot cross ${replacement} retirement`,async()=>{
+for(const replacement of ['category','view','session','epoch','client','generation','foreground','unresolved'])test(`Busy first-click intent cannot cross ${replacement} retirement`,async()=>{
   const f=fixture(),carrier=deferred();f.panel.client.busy=true;
   f.reader.detail=async(_client,entry,check)=>{await carrier.promise;check();return {...entry,trashed:true,message:{}};};
   const work=f.reader.select(f.entries[3]);await Promise.resolve();
@@ -45,6 +74,8 @@ for(const replacement of ['category','view','session','epoch','foreground','unre
   if(replacement==='view')f.panel.view='saved';
   if(replacement==='session')f.panel.librarySession++;
   if(replacement==='epoch')f.panel.epoch++;
+  if(replacement==='client')f.panel.client={...f.panel.client};
+  if(replacement==='generation')f.panel.client.generation=2;
   if(replacement==='foreground'){f.panel.working=true;f.reader.retire();}
   if(replacement==='unresolved')f.panel.client.unresolved=true;
   f.panel.client.busy=false;carrier.resolve();await work;
@@ -80,7 +111,7 @@ test('A retained old row cannot enqueue selection into a newly admitted page wit
   const f=fixture(),old=f.entries[3];f.panel.client.busy=true;
   f.panel.pageEntries=f.entries.map(entry=>({...entry,revision:'2'}));
   await f.reader.select(old);
-  assert.equal(f.panel.deletedSelection,undefined);assert.equal(f.reader.latest,undefined);
+  assert.equal(f.panel.deletedSelection,undefined);assert.equal(f.reader.previews.pending,undefined);
   assert.deepEqual(f.counts(),{gets:0,proofs:0,refreshes:0});
 });
 test('Shift range remains painted while an obsolete point read fails; ranges need no point payloads',async()=>{
@@ -100,9 +131,32 @@ test('Foreground retirement and category replacement discard late preview withou
     assert.equal(f.panel.selected,null);assert.equal(f.counts().proofs,0);assert.equal(f.counts().refreshes,0);
   }
 });
-test('Changed generation retains the verified full-refresh fallback',async()=>{
+test('Changed generation makes one scoped refresh request',async()=>{
   const f=fixture();f.panel.client.ownedPolicy=async()=>({collection:'collection',policy_revision:'1',generation:'2'});
   await f.reader.select(f.entries[0]);assert.equal(f.counts().refreshes,1);assert.equal(f.panel.selected,null);
+});
+
+test('A Board-only interval rechecks cached selection with a point read and keeps the current view',async()=>{
+  const f=fixture(),row=f.entries[0];
+  f.panel.boardListRows=new Map([[row.id,{}]]);
+  await f.reader.select(row);
+  f.panel.client.ownedPolicy=async()=>({collection:'collection',policy_revision:'1',generation:'74',move_floors:{boards:'1'}});
+  await f.reader.select(row);
+  assert.equal(f.panel.selected.id,row.id);
+  assert.equal(f.counts().gets,2);
+  assert.equal(f.counts().refreshes,0);
+});
+
+test('A Rotation-only interval retains the exact selected Board frame without another payload',async()=>{
+  const f=fixture(),row=f.entries[0];
+  f.panel.boardListRows=new Map([[row.id,{}]]);
+  await f.reader.select(row);
+  const original=f.panel.selected;
+  f.panel.client.ownedPolicy=async()=>({collection:'collection',policy_revision:'1',generation:'74',move_floors:{note_rotations:'1'}});
+  await f.reader.select(row);
+  assert.equal(f.panel.selected,original);
+  assert.equal(f.counts().gets,1);
+  assert.equal(f.counts().refreshes,0);
 });
 
 test('Projected action permissions exclude ineligible range members without blocking a single preview',async()=>{
@@ -131,4 +185,56 @@ test('Production keyboard routing extends Saved and Deleted ranges without waiti
     await f.reader.task;
     assert.deepEqual(f.counts(),{gets:0,proofs:1,refreshes:0});
   }
+});
+
+test('Stale selected preview refreshes its current window and fills the revised row without refocusing',async()=>{
+  const f=fixture(),{panel,reader,entries}=f;
+  const previous=panel.pageScope;
+  let scoped=0;
+  panel.refreshOwnedLibrary=async({scope})=>{
+    assert.equal(scope,previous);
+    ++scoped;
+    panel.pageScope={...scope,generation:'2'};
+    panel.pageEntries=[{...entries[3],revision:'2'}];
+    panel.client.ownedPolicy=async()=>({...scope.authority,generation:'2'});
+  };
+  reader.detail=async(_client,row)=>({...row,revision:'2',trashed:true,message:{}});
+  await reader.select(entries[3]);
+  assert.equal(scoped,1);
+  assert.deepEqual([...panel.deletedSelection],['3']);
+  assert.equal(panel.selected.revision,'2');
+  assert.equal(f.counts().refreshes,0);
+});
+
+test('Navigation during stale preview recovery cannot start a replacement preview',async()=>{
+  const f=fixture(),recovery=deferred(),started=deferred();
+  f.panel.refreshOwnedLibrary=()=>{started.resolve();return recovery.promise;};
+  f.reader.detail=async(_client,row)=>({...row,revision:'2',trashed:true,message:{}});
+  const selecting=f.reader.select(f.entries[3]);
+  await started.promise;
+  f.panel.view='saved';
+  f.panel.pageScope={...f.panel.pageScope,generation:'2'};
+  recovery.resolve();
+  await selecting;
+  assert.equal(f.panel.selected,null);
+  assert.equal(f.panel.library.dataset.recordSelectionPending,undefined);
+});
+
+test('A selected unaffected Board can finish its preview during a local move',async()=>{
+  const f=fixture(),{panel,reader,entries}=f;
+  const held=deferred(),started=deferred();
+  Object.assign(panel,{working:true,canNavigateRecordsDuringSavedMove:true,savedMoveBrowsing:{},
+    visibleBoardMoveEntries:()=>panel.pageEntries.filter(row=>row.id!=='0')});
+  entries[3].can_restore=true;
+  reader.detail=async()=>{started.resolve();return held.promise;};
+  assert.equal(reader.selectDuringMove(entries[0]),false);
+  assert.equal(reader.selectDuringMove(entries[3]),true);
+  await started.promise;
+  panel.pageScope={...panel.pageScope,generation:'74'};
+  panel.client.ownedPolicy=async()=>({...panel.pageScope.authority,generation:'74',move_floors:{boards:'1'}});
+  held.resolve({...entries[3],trashed:true,message:{}});
+  await reader.sync();
+  assert.equal(panel.selected.id,'3');
+  assert.equal(panel.working,true);
+  assert.equal(f.counts().refreshes,0);
 });

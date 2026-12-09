@@ -2,9 +2,9 @@
 
 Actual connected-SQL calendar read coverage is in the offline
 tests/test_connected_calendar_reads.py: real role/settings/mutation/SQLite/read
-owners prove privacy/no-write, late-binding refusal and independent corrupt-ledger
-isolation. These three passes complement, but do not execute or replace, the
-registered native calendar service fixtures. Combined native registration/SQL,
+owners prove Note and Flagship privacy and attribution, late-binding refusal,
+and independent corrupt-ledger isolation. The registered native calendar
+service fixtures cover the separate Linux runtime. Combined native registration/SQL,
 user permissions/HTTP and disabled/recreated target acceptance remain open.
 
 Registered-calendar continuation: tests_ha/test_native_calendar_service.py has

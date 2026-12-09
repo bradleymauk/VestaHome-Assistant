@@ -68,14 +68,15 @@ def cursor(value):
     return _cursor(value, ("items", "items-recent", "categories"))
 
 
-def _cursor(value, scopes):
+def _cursor(value, scopes, *, product=None):
     if value is None:
         return None
     fields(value, {"collection_id", "generation", "scope", "position", "identity"})
     scope = value["scope"]
     if (
         type(scope) is not list
-        or len(scope) != 3
+        or len(scope) != (4 if product is not None else 3)
+        or (product is not None and scope[3] != product)
         or scope[0] not in scopes
         or type(scope[2]) is not bool
     ):
@@ -116,6 +117,50 @@ def parse(payload):
         if isinstance(error, LibraryError):
             raise
         raise LibraryError("invalid_library_request") from None
+
+
+def connected_mutation(value, read_arguments, *, note=False):
+    """Read the common v2 reservation/commit envelope before product command admission."""
+    op = value["op"]
+    required = {"version", "op", "command", "arguments", "generation", "collection"}
+    if note:
+        required.add("product")
+    optional = {"rejections"}
+    if op == "execute":
+        required |= {"token", "confirmed"}
+        if not note or str(value["command"]).startswith("rotation_"):
+            optional.add("delta")
+    else:
+        optional.add("policy_revision")
+    fields(value, required, optional)
+    command = value["command"]
+    level = value.get("rejections", 0)
+    if "rejections" in value and (type(level) is not int or level not in (1, 2)):
+        raise LibraryError("invalid_operation")
+    result = dict(
+        op=op,
+        command=command,
+        arguments=read_arguments(command, value["arguments"]),
+        generation=counter(value["generation"]),
+        collection=_identity(value["collection"]),
+    )
+    if note:
+        result["product"] = "Note"
+    if level:
+        result["rejections"] = level
+    if "policy_revision" in value:
+        if not note and command not in {"move", "rotation_move"}:
+            raise LibraryError("invalid_operation")
+        result["policy_revision"] = counter(value["policy_revision"])
+    if op == "execute":
+        if type(value["confirmed"]) is not bool:
+            raise LibraryError("invalid_operation")
+        result.update(token=token(value["token"]), confirmed=value["confirmed"])
+        if "delta" in value:
+            if type(value["delta"]) is not int or value["delta"] != 1:
+                raise LibraryError("invalid_operation")
+            result["delta"] = 1
+    return result
 
 
 def arguments(command, value):

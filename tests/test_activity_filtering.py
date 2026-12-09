@@ -4,11 +4,12 @@ import asyncio
 import sys
 import unittest
 from pathlib import Path
+from types import ModuleType
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, Mock, patch
 
 from custom_components.vestahome import activity
-from custom_components.vestahome.const import CONF_PLAYGROUND, DOMAIN
+from custom_components.vestahome.const import CONF_PLAYGROUND, CONF_PRODUCT, DOMAIN
 from tests.test_activity import fixture
 from tests.test_activity_rich import describe_factory
 from tests.test_animation_player import SocketFreeTestLoop
@@ -90,6 +91,7 @@ class ActivityFilteringTests(unittest.TestCase):
             ROOT / "sensor.py",
             "BoardActivitySource",
             dict(
+                __package__="custom_components.vestahome",
                 SensorEntity=object,
                 DeviceInfo=lambda **fields: fields,
                 EntityCategory=NS(DIAGNOSTIC="diagnostic"),
@@ -97,17 +99,34 @@ class ActivityFilteringTests(unittest.TestCase):
                 DOMAIN=DOMAIN,
             ),
         )
-        for virtual in (False, True):
-            entry = NS(entry_id="native-entry", title="Example", data={CONF_PLAYGROUND: virtual})
-            entity = source(entry)
-            self.assertEqual(entity._attr_unique_id, "native-entry_activity")
-            self.assertEqual(entity._attr_device_info["identifiers"], {(DOMAIN, "native-entry")})
-            self.assertEqual(
-                entity._attr_device_info["model"], "Playground" if virtual else "Flagship"
-            )
-            self.assertEqual(entity._attr_native_value, "ready")
-            self.assertFalse(entity._attr_should_poll)
-            self.assertFalse(hasattr(entity, "_attr_extra_state_attributes"))
+        native_status = ModuleType("custom_components.vestahome.native_status")
+        native_status.device_info = production_body(
+            ROOT / "native_status.py",
+            "device_info",
+            dict(
+                DeviceInfo=lambda **fields: fields,
+                CONF_PLAYGROUND=CONF_PLAYGROUND,
+                CONF_PRODUCT=CONF_PRODUCT,
+                DOMAIN=DOMAIN,
+            ),
+        )
+        cases = (
+            ({}, "Flagship"),
+            ({CONF_PLAYGROUND: True}, "Playground"),
+            ({CONF_PRODUCT: "Note"}, "Note"),
+        )
+        with patch.dict(sys.modules, {native_status.__name__: native_status}):
+            for data, model in cases:
+                entry = NS(entry_id="native-entry", title="Example", data=data)
+                entity = source(entry)
+                self.assertEqual(entity._attr_unique_id, "native-entry_activity")
+                self.assertEqual(
+                    entity._attr_device_info["identifiers"], {(DOMAIN, "native-entry")}
+                )
+                self.assertEqual(entity._attr_device_info["model"], model)
+                self.assertEqual(entity._attr_native_value, "ready")
+                self.assertFalse(entity._attr_should_poll)
+                self.assertFalse(hasattr(entity, "_attr_extra_state_attributes"))
 
 
 class ActivityPlatformLifecycleTests(unittest.IsolatedAsyncioTestCase):

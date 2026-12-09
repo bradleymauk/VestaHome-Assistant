@@ -7,6 +7,7 @@ from unittest.mock import patch
 from custom_components.vestahome import connected_board_detail_page as pages
 from custom_components.vestahome.connected_library_commands import ConnectedCommands
 from custom_components.vestahome.domain.library import LibraryError
+from custom_components.vestahome.library_records import LibraryRecords
 from tests import test_connected_board_batches as batches
 
 
@@ -82,3 +83,20 @@ class BoardBatchReadTests(unittest.TestCase):
         self.assertFalse(after[0]["ownership"]["private"])
         self.assertGreater(int(after[0]["revision"]), int(first["revision"]))
         self.assertEqual(before[1:], after[1:])
+
+    def test_point_presentation_reuses_the_decoded_frame_only_inside_its_transaction(self):
+        identity = self.fixture.seed_details()[0]
+        decode = LibraryRecords.item
+        reads = []
+
+        def count(records, item_id):
+            if item_id == identity:
+                reads.append(records)
+                self.assertIsNotNone(records._detail_read_cache)
+            return decode(records, item_id)
+
+        with patch.object(LibraryRecords, "item", count):
+            result = self.fixture.request("alice", "get", identity=identity, presentation=True)
+        self.assertEqual(result["id"], identity)
+        self.assertEqual(len(reads), 1)
+        self.assertIsNone(reads[0]._detail_read_cache)

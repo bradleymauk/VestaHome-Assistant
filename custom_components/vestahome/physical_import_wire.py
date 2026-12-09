@@ -22,6 +22,11 @@ PLACEHOLDER = str(UUID(int=1))
 
 
 def profile(value):
+    if type(value) is not dict:
+        raise LibraryError("invalid_library_request")
+    product = {"device_type"} if "device_type" in value else set()
+    if product and value["device_type"] != "Note":
+        raise LibraryError("invalid_library_request")
     wire.fields(
         value,
         {
@@ -33,7 +38,8 @@ def profile(value):
             "special_bit",
             "room",
             "room_selection",
-        },
+        }
+        | product,
     )
     copied = dict(value)
     try:
@@ -42,12 +48,12 @@ def profile(value):
             [
                 dict(
                     board=PLACEHOLDER,
-                    device_type="Flagship",
+                    device_type=copied.get("device_type", "Flagship"),
                     provider="Local",
                     **{
                         key: part
                         for key, part in copied.items()
-                        if key not in {"room", "room_selection"}
+                        if key not in {"room", "room_selection", "device_type"}
                     },
                 )
             ]

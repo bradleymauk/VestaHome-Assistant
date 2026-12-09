@@ -6,12 +6,10 @@ actor/context fields. Native admission and target arbitration still decide sends
 """
 
 import json
-from functools import partial
 
-from .attribution_store import PUBLICATION_ACTOR
-from .domain.message import LogicalMessage
+from .domain.message import LogicalMessage, NoteMessage
+from .native_publication import publish_native_frame
 from .publication_author import ASSISTANT_ACTOR
-from .publication_scope import PUBLICATION_SCOPE, PublicationScope
 from .publish_action_dispatch import ACTION_ORIGIN
 from .publish_action_settings import PublishActionError
 
@@ -32,55 +30,42 @@ async def publish_from_action(hass, owner, call):
     payload = call.data["message"]
     if type(payload) is dict:
         payload = json.dumps(payload, allow_nan=False)
-    message = LogicalMessage.from_json(payload)
+    product = getattr(coordinator, "product", "Flagship")
+    codec = NoteMessage if product == "Note" else LogicalMessage
+    message = codec.from_json(payload)
     from .publication_events import operation
 
     with operation(coordinator):
-        return await _publish_validated_action(hass, owner, call, entry, coordinator, message)
-
-
-async def _publish_validated_action(hass, owner, call, entry, coordinator, message):
-    from .library_host import DATA_KEY
-    from .websocket import _loaded_board
-
-    library = hass.data.get(DATA_KEY)
-    policy = None
-    if library is not None and library.scheduler is not None:
-        policy = await library.scheduler.publication_guard(entry.entry_id, override=False)
-    access = None
-    if library is not None and library.connected_rotations is not None:
-        from .connected_library_authority import ServerActor
-
-        access = await library.connected_library._call(
-            partial(
-                library.connected_library.authority.capture,
-                ServerActor(None, ASSISTANT_ACTOR, ASSISTANT_ACTOR, True),
-            )
+        return await _publish_validated_action(
+            hass, owner, call, entry, coordinator, product, message
         )
 
-    def admission():
-        if (
-            owner.dispatcher.closed
-            or not owner.dispatcher.originated(call.context)
-            or _loaded_board(hass, entry.entry_id) != (entry, coordinator)
-        ):
-            raise PublishActionError("unauthorized")
-        if policy is not None:
-            policy()
 
-    actor = PUBLICATION_ACTOR.set(ASSISTANT_ACTOR)
-    scope = PUBLICATION_SCOPE.set(PublicationScope(access) if access is not None else None)
-    origin = ACTION_ORIGIN.set(True)
+async def _publish_validated_action(hass, owner, call, entry, coordinator, product, message):
     from .activity import CONTEXT
+    from .websocket import _loaded_board
 
+    def authorize():
+        if owner.dispatcher.closed or not owner.dispatcher.originated(call.context):
+            raise PublishActionError("unauthorized")
+
+    origin = ACTION_ORIGIN.set(True)
     activity_context = CONTEXT.set(call.context)
     try:
-        await coordinator.async_publish(message, admission=admission)
+        return await publish_native_frame(
+            hass,
+            entry.entry_id,
+            entry,
+            coordinator,
+            message,
+            product=product,
+            lookup=lambda: _loaded_board(hass, entry.entry_id),
+            authorize=authorize,
+            actor=ASSISTANT_ACTOR,
+        )
     finally:
         CONTEXT.reset(activity_context)
         ACTION_ORIGIN.reset(origin)
-        PUBLICATION_SCOPE.reset(scope)
-        PUBLICATION_ACTOR.reset(actor)
 
 
 def setup_action_publication(hass, owner):

@@ -9,6 +9,7 @@ from time import perf_counter
 from unittest.mock import patch
 
 from custom_components.vestahome import rotation_records
+from custom_components.vestahome.domain import saved_rotation
 from custom_components.vestahome.domain.saved_rotation import SavedRotation
 from tools.bulk_execution_probe import BulkProfile
 from tools.delete_latency_probe import Fixture, check_probe_toolchain
@@ -41,17 +42,11 @@ class RotationProfile(BulkProfile):
                 (rotation_records, "read", "rotation.decode"),
                 (rotation_records, "write", "rotation.full_write"),
                 (SavedRotation, "to_json", "rotation.encode"),
+                (saved_rotation, "_decode_saved_rotation", "rotation.from_json"),
             ):
                 stack.enter_context(
                     patch.object(owner, name, self.wrap(label, getattr(owner, name)))
                 )
-            # Keep classmethod binding intact while measuring its strict codec.
-            decode = self.wrap("rotation.from_json", SavedRotation.from_json)
-            stack.enter_context(
-                patch.object(
-                    SavedRotation, "from_json", classmethod(lambda _cls, text: decode(text))
-                )
-            )
             yield
 
 

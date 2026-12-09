@@ -8,6 +8,15 @@ const values = new Set(['Blank', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ']);
 const animationVectors=JSON.parse(readFileSync(new URL('../contracts/spec/test-vectors/animation-v1.json',import.meta.url),'utf8'));
 const flapOrder=['A',...animationVectors.bits.find(item=>item.source==='Violet'&&item.target==='Blue').expected.slice(1),'Violet'];
 
+test('Note transition strategies visit all 45 cells once',()=>{
+  for(const strategy of ['column','reverse-column','edges-to-center','row','diagonal','random']){
+    const cells=transitionGroups(strategy,1,()=>.25,'Note').flat();
+    assert.deepEqual(cells.sort((left,right)=>left-right),Array.from({length:45},(_,index)=>index));
+  }
+  assert.deepEqual(transitionGroups('edges-to-center',1,()=>.25,'Note').at(-1),[7,22,37]);
+  assert.equal(transitionLimit('row','Note'),3);
+});
+
 test('Application flap speed changes cadence without mutating the logical source or target',()=>{
   const source=Array(132).fill('Blank'),target=Array(132).fill('A'),before=[...source];
   const slow=applicationPreviewTimeline(source,target,flapOrder,'Black',{},1),fast=applicationPreviewTimeline(source,target,flapOrder,'Black',{},5);
@@ -144,6 +153,32 @@ test('row alignment moves each selected row independently and preserves selectio
   const draft=new Draft(glyphs);
   draft.cells[27]='A';draft.cells[47]='B';draft.select(23);draft.alignRows('start');
   assert.equal(draft.cells[22],'A');assert.equal(draft.cells[47],'B');
+});
+
+for(const [product,rows,columns,glyph] of [['Flagship',6,22,'Degree'],['Note',3,15,'Heart']])
+test(`${product} aligns, copies, pastes and clears its whole typed draft`,()=>{
+  const accepted=new Set(['Blank','A','B','Red',glyph]);
+  const draft=new Draft({A:'A',B:'B'},product);
+  draft.cells[4]='A';draft.cells[6]='Red';draft.cells[columns+3]=glyph;draft.cells[2*columns+2]='B';
+  draft.select(0);draft.select(columns+3,true);
+  const before=draft.snapshot();
+  draft.alignRows('end');
+  assert.equal(draft.cells[columns-3],'A');
+  assert.equal(draft.cells[columns-1],'Red');
+  assert.equal(draft.cells[2*columns-1],glyph);
+  assert.equal(draft.cells[2*columns+2],'B');
+  assert.equal(draft.caret,before.caret);
+  draft.history();assert.deepEqual(draft.snapshot(),before);
+  draft.align('vertical','end');
+  assert.equal(draft.message().bits[rows-1][2],'B');
+  const frame=draft.message();
+  draft.select(0);draft.select(rows*columns-1,true);
+  const copied=draft.copy({A:'A',B:'B',Blank:' ',Degree:'°',Heart:'♥'});
+  const replacement=new Draft({},product);
+  replacement.paste(copied,accepted);
+  assert.deepEqual(replacement.message(),frame);
+  replacement.clear();assert.ok(replacement.cells.every(value=>value==='Blank'));
+  replacement.history();assert.deepEqual(replacement.message(),frame);
 });
 
 test('alignment handles blanks, full geometry, no-ops, invalid values and odd center bias', () => {

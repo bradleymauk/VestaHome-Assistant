@@ -1,10 +1,20 @@
 """VestaHome Assistant package; HA entry hooks are loaded only by the platform."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from .setup_diagnostics import diagnose_setup
+
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
+    from homeassistant.helpers.typing import ConfigType
+
+    from .native_entry import VestaHomeConfigEntry
 
 
 @diagnose_setup("integration")
-async def async_setup(hass, config):
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register commands once; no entry content or credentials are captured."""
     from homeassistant.components import websocket_api
 
@@ -115,14 +125,14 @@ async def async_setup(hass, config):
 
 
 @diagnose_setup("entry")
-async def async_setup_entry(hass, entry):
+async def async_setup_entry(hass: HomeAssistant, entry: VestaHomeConfigEntry) -> bool:
     """Admit a coordinator only after a successful first read."""
     from homeassistant.const import CONF_API_KEY
     from homeassistant.exceptions import (
         ConfigEntryError,
     )
 
-    from .const import CONF_ORIGIN, CONF_PLAYGROUND
+    from .const import CONF_ORIGIN, CONF_PLAYGROUND, DOMAIN
     from .coordinator import BoardCoordinator
     from .domain.configuration import ConnectionDraft, InvalidCredential, InvalidOrigin
     from .entity import PLATFORMS
@@ -131,7 +141,11 @@ async def async_setup_entry(hass, entry):
 
     setup_stage("configuration")
     if getattr(entry, "options", {}).get("shared_configuration_pending") is not None:
-        raise ConfigEntryError("Shared board configuration requires explicit recovery.")
+        raise ConfigEntryError(
+            "Shared board configuration requires explicit recovery.",
+            translation_domain=DOMAIN,
+            translation_key="shared_configuration_recovery",
+        )
 
     setup_stage("attribution")
     await project(hass, entry)
@@ -146,7 +160,11 @@ async def async_setup_entry(hass, entry):
         from .publish_actions_host import KEY as ACTIONS_KEY
 
         if set(entry.data) != {CONF_PLAYGROUND}:
-            raise ConfigEntryError("Playground configuration is invalid.")
+            raise ConfigEntryError(
+                "Playground configuration is invalid.",
+                translation_domain=DOMAIN,
+                translation_key="invalid_playground_configuration",
+            )
         setup_stage("device")
         register_playground_device(hass, entry)
         setup_stage("library")
@@ -187,7 +205,11 @@ async def async_setup_entry(hass, entry):
     try:
         draft = ConnectionDraft(entry.data[CONF_ORIGIN], entry.data[CONF_API_KEY])
     except InvalidOrigin, InvalidCredential, KeyError:
-        raise ConfigEntryError("Local API configuration or response is invalid.") from None
+        raise ConfigEntryError(
+            "Local API configuration or response is invalid.",
+            translation_domain=DOMAIN,
+            translation_key="invalid_local_api_configuration",
+        ) from None
     from .library_host import async_setup_library
 
     setup_stage("library")
@@ -221,7 +243,7 @@ async def async_setup_entry(hass, entry):
     return True
 
 
-async def async_unload_entry(hass, entry):
+async def async_unload_entry(hass: HomeAssistant, entry: VestaHomeConfigEntry) -> bool:
     """Drain the active read and timers before dropping current-state ownership."""
     from .const import CONF_PLAYGROUND
     from .entity import PLATFORMS
@@ -233,17 +255,19 @@ async def async_unload_entry(hass, entry):
             entry, (Platform.SENSOR, Platform.CALENDAR)
         ):
             return False
-        await entry.runtime_data.async_shutdown()
+        if entry.runtime_data is not None:
+            await entry.runtime_data.async_shutdown()
         entry.runtime_data = None
         return True
     if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         return False
-    await entry.runtime_data.async_shutdown()
+    if entry.runtime_data is not None:
+        await entry.runtime_data.async_shutdown()
     entry.runtime_data = None
     return True
 
 
-async def async_remove_entry(hass, entry):
+async def async_remove_entry(hass: HomeAssistant, entry: VestaHomeConfigEntry) -> None:
     """Remove every schedule for this entry through the retained private worker."""
     from functools import partial
 

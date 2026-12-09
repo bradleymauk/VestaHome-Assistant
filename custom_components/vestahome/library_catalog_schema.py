@@ -68,7 +68,7 @@ def asset_row(asset, rank):
     )
 
 
-def initialize_catalog_candidate(connection, text, collection_id):
+def initialize_catalog_candidate(connection, text, collection_id, *, products=False):
     """Initialize only an empty explicitly owned transaction, never an old store.
 
     No COMMIT, path creation, upgrade, reset or fallback is performed here. The
@@ -86,7 +86,7 @@ def initialize_catalog_candidate(connection, text, collection_id):
         or connection.execute("PRAGMA trusted_schema").fetchone() != (0,)
     ):
         raise LibraryStorageError("catalog_candidate_requires_fresh_transaction")
-    create_schema(connection, identity)
+    create_schema(connection, identity, products=products, connected_products=products)
     for statement in catalog_statements():
         connection.execute(statement)
     count = len(catalog.categories)

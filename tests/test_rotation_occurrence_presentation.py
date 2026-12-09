@@ -32,6 +32,7 @@ class RotationOccurrencePresentationTests(ConnectedLibraryFixture, unittest.Test
         self.assertTrue(
             all("last_saver" not in row and not row["private"] for row in hidden["occurrences"])
         )
+        self.assertTrue(all("source_name" not in row for row in hidden["occurrences"]))
         own = self.query("bob", "rotation_get", identity=saved["id"], presentation=True)
         self.assertTrue(all(row["private"] for row in own["occurrences"]))
 
@@ -79,6 +80,7 @@ class RotationOccurrencePresentationTests(ConnectedLibraryFixture, unittest.Test
             self.assertEqual((occurrence["id"], occurrence["board"]), (entry["id"], board["id"]))
             self.assertFalse(occurrence["private"])
             self.assertTrue(occurrence["synced"])
+            self.assertEqual(occurrence["source_name"], board["name"])
             self.assertEqual(occurrence["last_saver"]["name"], "Codex")
             self.assertEqual(occurrence["last_saver"]["accent"], "#3B82F6")
             self.assertNotIn("_last_saver", occurrence)

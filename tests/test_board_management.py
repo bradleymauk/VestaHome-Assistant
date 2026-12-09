@@ -26,7 +26,7 @@ class SecretFreeData:
         # must still never inspect the credential value.
         if key == "playground":
             return False
-        if key in {"board_id", "origin"}:
+        if key in {"board_id", "origin", "product"}:
             return default
         raise AssertionError("Board metadata reads must not inspect credentials")
 
@@ -146,6 +146,25 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.journal.value.completed)
         self.assertEqual(set(self.entries.writes[0]), {"title", "pref_disable_polling"})
         self.assertEqual(self.devices.writes, [{"area_id": "area-a"}])
+
+    async def test_visible_registered_note_uses_shared_workspace_favorite(self):
+        self.entries.entry.data = {"product": "Note"}
+        read = await self.request()
+        self.assertEqual(read["boards"][0]["product"], "Note")
+        rows = [row.document() for row in self.native.capture()]
+        saved = await self.request(
+            "save",
+            {
+                **draft(),
+                "baseline": read["baseline"],
+                "native_before": rows,
+                "native_after": rows,
+            },
+        )
+        self.assertEqual(saved["preferred_entry_id"], "board-a")
+        self.assertEqual((await self.request())["preferred_entry_id"], "board-a")
+        self.assertEqual(self.entries.writes, [])
+        self.assertTrue(self.journal.value.completed)
 
     async def test_poll_interval_is_per_entry_and_reloads_only_the_changed_board(self):
         second = copy.copy(self.entries.entry)
@@ -469,6 +488,34 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         hass = SimpleNamespace(data={DATA_KEY: self.owner})
         await body(hass, client, {"id": 1, "type": "vestahome/board_management", "action": "read"})
         self.assertEqual(replies[0][0], "ok")
+        self.assertEqual(client.subscriptions, {})
+        from custom_components.vestahome.note_playground import STORAGE_KEY
+
+        request = {"id": 2, "type": "vestahome/board_management", "action": "read_workspace"}
+        note = {"revision": 2}
+
+        async def note_snapshot():
+            return note
+
+        hass.data[STORAGE_KEY] = SimpleNamespace(snapshot=note_snapshot)
+        await body(hass, client, request)
+        self.assertEqual(replies[-1][1][1], {"boards": replies[0][1][1], "note": note})
+        self.assertEqual(client.subscriptions, {})
+
+        async def unavailable_note():
+            raise OSError()
+
+        hass.data[STORAGE_KEY] = SimpleNamespace(snapshot=unavailable_note)
+        await body(hass, client, request)
+        self.assertEqual(replies[-1][1][1], {"boards": replies[0][1][1], "note": None})
+
+        async def retired_note():
+            hass.data[STORAGE_KEY] = object()
+            return note
+
+        hass.data[STORAGE_KEY] = SimpleNamespace(snapshot=retired_note)
+        await body(hass, client, request)
+        self.assertEqual(replies[-1][1][1], "settings_closed")
         self.assertEqual(client.subscriptions, {})
         replies.clear()
         client.user.is_admin = False

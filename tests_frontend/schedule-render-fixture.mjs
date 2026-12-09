@@ -43,6 +43,9 @@ export function scheduleRenderFixture(document,size=32){
   panel.client.list=async()=>structuredClone(panel.page);
   panel.client.change=async request=>{writes.push(request);const removed=new Set(request.entries?.map(row=>row.id)||[request.id]);return {...structuredClone(panel.page),generation:String(BigInt(panel.page.generation)+1n),entries:panel.page.entries.filter(row=>!removed.has(row.id))};};
   panel.adopt(structuredClone(page));
+  panel.controls();
+  panel.q('[data-status]');
+  panel.q('[data-refresh]');
   const select=async(index=size-1)=>{const row=host.children[index],choice=row.querySelector('.schedule-select');await panel.selectEntry(panel.page.entries[index],row,choice);};
   const adopt=change=>{const next=structuredClone(panel.page);next.generation=String(BigInt(next.generation)+1n);change?.(next);panel.adopt(next);panel.controls();return next;};
   return {panel,host,root,page,reads,writes,select,adopt,stats:()=>({created,paints}),cleanup:()=>{document.createElement=original;}};

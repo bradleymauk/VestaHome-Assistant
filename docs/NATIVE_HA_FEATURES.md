@@ -10,6 +10,48 @@ requirement to implementation and required evidence. BACK-139 owns the current
 remaining native/deployment checklist. Historical BACK-142/143 completion applies
 to their earlier event/device scope, not to this additional adapter packet.
 
+## Set up a board
+
+In Settings → Devices & services, add VestaHome Assistant and select Flagship
+or Note. A physical board needs an enabled Vestaboard Local API, its address
+and its Local API key. Setup verifies a read before saving. Playground targets
+use local virtual boards and require no hardware. Setup does not use the
+Vestaboard Cloud API. Use the desktop VestaHome panel to author and edit Boards,
+Rotations and schedules.
+
+To change a physical board's address or key, use Reconfigure on its integration
+entry. If a board disappears, check its Local API and address before editing or
+removing the entry. A missed poll keeps the device entry and marks availability
+unverified. Remove an entry from Devices & services when retiring a board, and
+make a [Content Backup](CONTENT_BACKUP.md) first if you need to retain its
+schedules. For boards that change addresses, see Vestaboard's [networking
+guide](https://docs.vestaboard.com/docs/local-api/networking/).
+
+The documented mDNS names can reflect connection order. An automatic address
+change would require a stable manufacturer identifier from discovery that can
+be matched to the configured board. Native setup uses a verified Local API
+connection and explicit Reconfigure when the endpoint changes.
+
+## Diagnostics and storage recovery
+
+Download diagnostics from the VestaHome integration entry in Home Assistant.
+The report shows whether the board runtime loaded, whether its last update
+succeeded, and whether the shared Library and History passed admission. It omits
+board content, names, identifiers, credentials and storage paths.
+
+If Settings → System → Repairs reports that VestaHome could not open the
+Library, inspect the VestaHome log for the admission or upgrade reason. Preserve
+the current files and follow [Catalog Upgrade](CATALOG_UPGRADE.md) or
+[Content Backup](CONTENT_BACKUP.md). Restart Home Assistant after correcting
+the storage problem. Successful admission clears the Repair. A temporary busy
+response leaves a pending Repair in place.
+
+If Repairs instead reports unreadable connected Library permissions, preserve
+the Library and permission files. Use a verified backup from the same
+installation. Follow the coordinated restore and restart in
+[Content Backup](CONTENT_BACKUP.md) so the Library and its permissions are
+verified together.
+
 ## Actions
 
 In HA's automation editor, add an action and search for VestaHome:
@@ -24,9 +66,12 @@ In HA's automation editor, add an action and search for VestaHome:
 Native HA actions require an active HA administrator or an internal HA automation/
 script. They run as Assistant/controller, not as a linked computer. They reject
 extra actor/role/approval data. Saved choices contain public records only and
-refresh every five minutes, up to 512 labels of each kind. An exact ID can also be
+refresh every five minutes, up to 512 labels per product and item type. An exact ID can also be
 entered; execution always reads and authorizes the current record. Refresh the HA
-action form if newly saved content has not appeared yet.
+action form if newly saved content has not appeared yet. Saved Board and Rotation choices
+include public Flagship and Note records when the Library supports both products.
+The saved content must match the selected board’s product. When shared execution
+is required, both products must have a verified shared target and available owner.
 
 Quiet Hours and conflicting rotation review remain in VestaHome; the action
 cannot approve those silently. Stop does not stop another publisher's rotation,
@@ -34,7 +79,9 @@ cancel already dispatched hardware animation or acknowledge uncertain delivery.
 An already-terminal Assistant rotation reports idle and does not rewrite the
 original or emit another interruption. The same fresh permission and ownership
 checks still apply. An uncertain run stays uncertain until its original is
-reviewed through the existing recovery workflow.
+reviewed through the existing recovery workflow. When a Start reply is lost, an
+original with a recorded slot acknowledgement confirms that the run started.
+The action does not resend.
 If a Stop reply is lost or authority changes after its commit claim, its result
 stays uncertain; a late refusal cannot prove rollback. Inspect the retained
 original in VestaHome instead of automatically retrying. Cancellation drains the
@@ -90,6 +137,10 @@ latest verified read succeeded; it does not promise continuous reachability.
 Playground status refers to the local virtual coordinator. Last publication is
 unknown after load until a verified publication notification is received.
 
+Physical boards poll every 30 minutes by default. The supported interval is
+5–180 minutes. Use the Refresh button to request a read immediately. Virtual
+Playgrounds update when local Current is committed and do not poll a board.
+
 Status and calendar current-event metadata share one per-entry coordinator,
 refreshing retained schedule/rotation metadata at most once per minute on its
 normal timer. They do not add physical-board reads. Board push notifications do
@@ -103,6 +154,9 @@ VestaHome Settings → Home Assistant → Calendars explains the projection and
 links directly to Home Assistant's Calendar view.
 Enable it in HA's Calendar view alongside your other calendars. Existing Google,
 Outlook and other calendars receive no writes. Create/edit schedules in VestaHome.
+Hiding a board in VestaHome also hides its calendar in HA and suppresses its
+events. Showing the board restores the calendar unless it was manually hidden
+in HA. Paused publications still require an explicit Resume in VestaHome.
 
 Public and private queued schedules appear as one-minute publication markers.
 The minute marks the scheduled time. The description shows the target board and

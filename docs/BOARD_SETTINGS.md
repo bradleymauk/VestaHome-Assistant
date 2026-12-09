@@ -21,6 +21,17 @@ schema/vectors are required before BACK-054 can deliver these settings to WPF.
 
 ## Combined editor Save and recovery
 
+Shared metadata edits and registrations verify the complete reviewed successor
+snapshot, including untouched profiles, the preferred board, and Quiet Hours.
+An original lookup checks that same proposal under the current authority for
+the original client. A fresh read supplies the editor after recovery, since
+the original snapshot can be older than current settings.
+
+Board metadata and Quiet Hours use the same browser request admission and
+server commit fence. The carrier checks the current actor on both sides of
+the request. Original Quiet Hours review also checks the current policy before
+settling the receipt or refreshing the editor.
+
 The edit dialog's primary action is pinned as `save board` in WPF and HA. Native
 physical setup presents API selection (Local enabled, Cloud unavailable), board
 details and authentication as separate stages with `back` and `next`.
@@ -182,7 +193,8 @@ The card list presents Playground and physical boards with
 the same identity/appearance-preview/divider layout. Edit opens the existing
 name, native Area and appearance draft inline, plus physical automatic reads;
 cancelling it restores that board's admitted values.
-The startup-default star changes only the draft; explicit Save still commits
+Visible physical Notes and Flagships can be the startup default. The Settings
+star changes only the draft. Explicit Save still commits
 the complete generation through the combined journal. Removed default references
 stay explicit. The decorative blank thumbnail is not an observed board read.
 
@@ -229,8 +241,9 @@ and dependent Library/History previews. Other open views refresh settings metada
 on Reconnect/reload; no metadata push or cross-app sync is claimed. Application preference
 saves cannot overwrite a committed board appearance.
 
-Startup default applies only when no explicit card/URL or current target exists;
-an unavailable default never silently selects another board. It does not publish.
+Startup default applies when no explicit card/URL or current target exists.
+If the requested board is unavailable, the workspace reports that state. Setting
+the default does not publish.
 Unknown saves retain their draft, suppress success and block Save until explicit
 Refresh; Refresh replaces the draft with authoritative settings. Closing Settings
 or changing connection invalidates late replies. Saving remains visibly local to
@@ -292,9 +305,10 @@ recovers any pending original and reads the current policy/settings proof. If
 that proof says shared settings are uninitialized, no shared profile exists to
 update: the native Save remains confirmed and no activation, registration,
 shared-settings initialization or profile write is sent. Shared initialization
-remains an explicit action. Once initialized, later native edits use the normal
-profile update and original-receipt recovery path. Unavailable or invalid proofs
-still fail; they are never treated as uninitialized.
+remains an explicit action. Once initialized, physical Note and Flagship setup
+and edits use the same reviewed registration, profile update, and original
+lookup. Automatic registration targets only the hardware and product from the
+confirmed native operation. Unavailable or invalid proofs still fail.
 
 Removal captures its requesting admin, retains native-removals.json before actor
 projection and always attempts all-state schedule cleanup, even if metadata fails.

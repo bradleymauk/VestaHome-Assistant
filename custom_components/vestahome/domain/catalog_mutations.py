@@ -174,6 +174,8 @@ class CatalogMutations(LibraryMutations):
     def _edit(self, identity, revision, name, category_id, *, recapture):
         """Edit one saved copy, including rename-away/link effects, atomically."""
         item = self._expected(identity, revision, trashed=False)
+        if isinstance(item.message, NoteMessage):
+            return super()._edit(identity, revision, name, category_id, recapture=recapture)
         self._category(category_id)
         normalized = saved_board_name(name)
         original, state = self._original(normalized), self.catalog.linked(identity)

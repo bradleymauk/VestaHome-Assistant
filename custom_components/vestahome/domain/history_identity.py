@@ -4,7 +4,7 @@ import hashlib
 from uuid import UUID
 
 
-def history_key(kind, identity):
+def history_key(kind: str, identity: str) -> str:
     if (
         kind not in {"board", "rotation"}
         or str(UUID(identity)) != identity

@@ -2,10 +2,56 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withRecordDom} from './record-test-dom.mjs';
 import {thumbnailFixture} from './thumbnail-render-fixture.mjs';
+import {libraryError} from '../custom_components/vestahome/frontend/library-client.js';
 
 const fixture=action=>withRecordDom(async document=>{const f=thumbnailFixture(document);try{await f.draw();await action(f);}finally{f.cleanup();}});
 const tile=(f,index=0)=>f.list.children[index];
 const pixels=row=>row.querySelector('[data-thumbnail]');
+
+test('Cold Flagship Rotation sources paint metadata before held frames and retire across expander navigation',()=>withRecordDom(async document=>{
+  const f=thumbnailFixture(document);
+  try{
+    const {value,rows}=f;
+    const entered=Promise.withResolvers(),held=Promise.withResolvers();
+    const visibleFrames=Promise.withResolvers();
+    value.rotation={active:true,boardsNav:{open:true},sourceNavigationRevision:1,syncSourceActions(){
+      if(value.thumbnailPayloads.size===3)visibleFrames.resolve();
+    }};
+    let batches=0;
+    value.client.boardDetails=async (_entries,_generation,check,options)=>{
+      assert.equal(options.visible,true);
+      check();
+      batches++;
+      throw libraryError('stale_generation');
+    };
+    value.client.get=identity=>{
+      if(identity===rows[0].id){entered.resolve();return held.promise;}
+      return Promise.resolve(rows.find(row=>row.id===identity));
+    };
+    await value.drawItems(()=>{},null,null,true);
+    const tile=f.list.children[0],visual=pixels(tile);
+    const pending=value.fillBoardFrames();
+    await entered.promise;
+    assert.equal(f.list.children.length,4);
+    assert.equal(tile.getAttribute('aria-label'),rows[0].name);
+    assert.equal(visual.children.length,0);
+    await visibleFrames.promise;
+    assert.equal(value.thumbnailPayloads.size,3);
+    assert.ok(pixels(f.list.children[1]).children.length>0);
+    value.rotation.sourceNavigationRevision++;
+    held.resolve(rows[0]);
+    await pending;
+    assert.equal(visual.children.length,0);
+    assert.equal(value.thumbnailPayloads.size,3);
+
+    await value.fillBoardFrames();
+    assert.equal(f.list.children[0],tile);
+    assert.equal(pixels(tile),visual);
+    assert.ok(visual.children.length>0);
+    assert.equal(value.thumbnailPayloads.size,4);
+    assert.equal(batches,1);
+  }finally{f.cleanup();}
+}));
 
 test('Unchanged cloned payloads retain actual cells, author tooltip, labels and status with zero paints',()=>fixture(async f=>{
   const row=tile(f),visual=pixels(row),cell=visual.children[0],badge=row.querySelector('.author-badge'),label=row.querySelector('.item-label'),before=f.stats();

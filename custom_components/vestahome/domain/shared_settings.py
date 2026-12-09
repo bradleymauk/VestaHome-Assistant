@@ -31,7 +31,7 @@ def identity(value):
     return value
 
 
-def actor(value):
+def actor(value: object) -> str:
     if type(value) is not str or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value) is None:
         raise SharedSettingsError()
     return value
@@ -120,7 +120,9 @@ def _validate_preferences(value, rows):
     preferred = value["preferred"]
     if preferred is not None:
         identity(preferred)
-        if preferred not in {row["board"] for row in rows}:
+        if preferred not in {
+            row["board"] for row in rows if row.get("device_type", "Flagship") == "Flagship"
+        }:
             raise SharedSettingsError()
     quiet = value["quiet_hours"]
     _exact(quiet, "enabled time_zone days")
@@ -214,7 +216,10 @@ class SharedSettings:
             if (
                 before["version"] == after["version"] == 2
                 and board in previous
-                and identity_key(previous[board]["board_id"]) != identity_key(row["board_id"])
+                and (
+                    previous[board]["device_type"] != row["device_type"]
+                    or identity_key(previous[board]["board_id"]) != identity_key(row["board_id"])
+                )
             ):
                 raise SharedSettingsError("invalid_shared_settings")
             if board not in available and previous.get(board) != row:

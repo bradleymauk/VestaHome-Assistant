@@ -2,11 +2,119 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {RotationBrowser,ROTATION_BROWSER_PAGE_SIZE} from '../custom_components/vestahome/frontend/rotation-browser.js';
 import {RotationEditor} from '../custom_components/vestahome/frontend/rotation-editor.js';
+import {RotationTargetPreview} from '../custom_components/vestahome/frontend/rotation-target-preview.js';
 import {recordRow} from '../custom_components/vestahome/frontend/record-row.js';
 import {recordNode,withRecordDom} from './record-test-dom.mjs';
 import {CarouselMutations} from '../custom_components/vestahome/frontend/carousel-mutations.js';
 import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
 const id=n=>n.toString(16).padStart(8,'0')+'-1111-4111-8111-111111111111';
+
+for(const product of ['Note','Flagship'])test(`Direct ${product} Rotation recovers the exact lost start reply without resending`,()=>withRecordDom(async()=>{
+  const host=recordNode(),status=recordNode();status.dataset.rotationStatus='';host.append(status);
+  const target={entry_id:'direct-'+product,name:product,publication_mode:'direct',shared_board:id(408)};
+  const note={physicalTarget:target,isDirectPhysical:true,canPublish:true};
+  const calls=[];
+  const hass={user:{id:'rotation-owner',is_admin:true},connection:{connected:true},async callWS(wire){
+    const payload=JSON.parse(wire.payload);calls.push(payload);
+    if(payload.op==='rotation_start')throw Object.assign(new Error('lost reply'),{code:'disconnected'});
+    return {payload:JSON.stringify({target_id:target.entry_id,original:{operation:payload.operation,state:'active'}})};
+  }};
+  const editor=Object.assign(Object.create(RotationEditor.prototype),{
+    owner:{noteLibraryOpener:product==='Note',boardPresentation:{},workspace:{_hass:hass,notePlayground:note,
+      entryId:target.entry_id,capabilities:{boards:[target]},session:{entryId:target.entry_id,canSend:true}}},
+    host,target:{value:target.entry_id},entries:[{},{}],definition:()=>({entries:[{},{}]}),
+    run:work=>work(()=>{}),sync(){},
+  });
+  const picker=Object.assign(Object.create(RotationTargetPreview.prototype),{editor});
+  assert.equal(picker.key(target),target.entry_id);
+  await assert.rejects(editor.publish(),{code:'disconnected'});
+  const operation=editor.nativeOriginal();
+  assert.equal(operation,calls[0].operation);
+  await editor.publish();
+  assert.equal(calls.length,1);
+  await editor.reviewNativeOriginal();
+  assert.deepEqual(calls.map(call=>call.op),['rotation_start','rotation_start_original']);
+  assert.equal(calls[1].operation,operation);
+  assert.equal(editor.nativeOriginal(),null);
+}));
+
+for(const product of ['Note','Flagship'])test(`Direct ${product} missing original reviews fresh Current twice and never resends`,()=>withRecordDom(async()=>{
+  const status=recordNode(),host=recordNode();status.dataset.rotationStatus='';host.append(status);
+  const target={entry_id:'missing-'+product,name:product,publication_mode:'direct'},operation=id(401),calls=[];
+  const [rows,columns]=product==='Note'?[3,15]:[6,22];
+  const frame={version:1,rows,columns,bits:Array.from({length:rows},()=>Array(columns).fill('Blank'))};
+  let changed=true,reads=0;
+  const hass={user:{id:'owner',is_admin:true},connection:{connected:true},async callWS(wire){
+    if(wire.type==='vestahome/refresh'){
+      assert.equal(wire.entry_id,target.entry_id);assert.equal(wire.product,product==='Note'?'Note':undefined);
+      const current=structuredClone(frame);if(++reads%2===0&&changed)current.bits[0][0]='Heart';
+      return {read_success:true,stale:false,current};
+    }
+    const payload=JSON.parse(wire.payload);calls.push(payload.op);
+    assert.equal(payload.operation,operation);
+    return {payload:JSON.stringify({target_id:target.entry_id,original:null})};
+  }};
+  const editor=Object.assign(Object.create(RotationEditor.prototype),{
+    owner:{noteLibraryOpener:product==='Note',boardPresentation:{},workspace:{_hass:hass,entryId:target.entry_id,
+      notePlayground:{physicalTarget:target,isDirectPhysical:true},capabilities:{boards:[target]},values:new Set(['Blank','Heart'])}},
+    target:{value:target.entry_id},host,run:work=>work(()=>{}),sync(){},reviewPublication:async value=>{
+      assert.deepEqual(value.current,frame);return true;
+    },
+  });
+  editor.retainNativeOriginal(editor.nativeOriginalKey(),operation);
+  await editor.reviewNativeOriginal();assert.equal(editor.nativeOriginal(),operation);
+  changed=false;await editor.reviewNativeOriginal();assert.equal(editor.nativeOriginal(),null);
+  assert.equal(reads,4);
+  assert.deepEqual(calls,Array(3).fill('rotation_start_original'));
+}));
+
+test('Direct Note Stop uses the exact reviewed run and only reads after a lost reply',()=>withRecordDom(async()=>{
+  const host=recordNode(),status=recordNode();status.dataset.rotationStatus='';host.append(status);
+  const target={entry_id:'direct-note',name:'Note',publication_mode:'direct'};
+  const operation=id(400),calls=[];
+  const hass={user:{id:'stop-owner',is_admin:true},connection:{connected:true},async callWS(wire){
+    const payload=JSON.parse(wire.payload);calls.push(payload);
+    if(payload.op==='rotation_stop')throw Object.assign(new Error('lost reply'),{code:'disconnected'});
+    const original=payload.op==='rotation_active'?{operation,revision:7,state:'active'}:{operation,state:'interrupted'};
+    return {payload:JSON.stringify({target_id:target.entry_id,original})};
+  }};
+  const editor=Object.assign(Object.create(RotationEditor.prototype),{
+    owner:{noteLibraryOpener:true,workspace:{_hass:hass,notePlayground:{physicalTarget:target,isDirectPhysical:true}}},
+    host,run:work=>work(()=>{}),sync(){},
+  });
+  await assert.rejects(editor.stopNativeRotation(),{code:'disconnected'});
+  assert.deepEqual(calls[1],{target_id:target.entry_id,op:'rotation_stop',operation,revision:7});
+  assert.equal(editor.nativeOriginal(editor.nativeOriginalKey('stop')),operation);
+  await editor.stopNativeRotation();
+  await editor.reviewNativeOriginal();
+  assert.deepEqual(calls.map(call=>call.op),['rotation_active','rotation_stop','rotation_stop_original']);
+  assert.equal(editor.nativeOriginal(editor.nativeOriginalKey('stop')),null);
+}));
+
+test('Note Rotation admits the selected compatible target and retires a held reply after reselection',async()=>{
+  const first={entry_id:'note-one',name:'One',publication_mode:'direct'};
+  const second={entry_id:'note-two',name:'Two',publication_mode:'direct'};
+  const differentMode={entry_id:'note-connected',name:'Connected',publication_mode:'connected',shared_board:id(9)};
+  const physicalTarget=first,calls=[];
+  let release;
+  const hass={user:{id:'rotation-owner',is_admin:true},connection:{connected:true},callWS(wire){
+    calls.push(JSON.parse(wire.payload));return new Promise(resolve=>release=resolve);
+  }};
+  const editor=Object.assign(Object.create(RotationEditor.prototype),{
+    owner:{noteLibraryOpener:true,workspace:{_hass:hass,capabilities:{note_boards:[first,second,differentMode]},
+      notePlayground:{physicalTarget,isDirectPhysical:true,canPublish:true,available:true}}},
+    target:{value:second.entry_id},
+  });
+  editor.targetPreview=Object.assign(Object.create(RotationTargetPreview.prototype),{editor});
+  assert.deepEqual(editor.targetPreview.noteChoices(),[first,second]);
+  const captured=editor.nativeRotationRequest(()=>{});
+  const reading=captured.request({op:'rotation_active'});
+  assert.equal(calls[0].target_id,second.entry_id);
+  editor.target.value=first.entry_id;
+  editor.targetSelectionRevision=1;
+  release({payload:JSON.stringify({target_id:second.entry_id,original:null})});
+  await assert.rejects(reading,{code:'connected_schedules_unavailable'});
+});
 
 async function contextFixture(document){
   const value=fixture(2),{browser,editor,host}=value,root=recordNode(),library=recordNode('dialog');
@@ -73,6 +181,39 @@ test('A queued rotation move hides its retained row, advances selection and retu
   assert.equal(host.querySelector('[data-record="'+items[0].id+'"]'),retained);assert.equal(owner.invalidations,undefined);
 }));
 
+for(const retire of ['none','original','connection','product'])test(`Note Rotation gestures share the queue with the active client and fence ${retire}`,()=>withRecordDom(async()=>{
+  const {browser,editor,items}=fixture(3);
+  await browser.read(()=>{});
+  const owner=editor.owner;
+  Object.assign(owner,{library:{open:true},librarySession:'session',admitsCarouselGesture:LibraryPanel.prototype.admitsCarouselGesture});
+  owner.workspace.isConnected=true;
+  owner.client.owned=true;
+  owner.client.unresolved=true;
+  const note={owned:true,generation:3,unresolved:false};
+  editor.note={changing:false};
+  editor.actionScope={client:note,working:false};
+  const queue=owner.carouselMutations=new CarouselMutations(()=>browser.sync());
+  owner.getCarouselMutations=()=>queue;
+  let release;
+  const held=new Promise(resolve=>release=resolve),executions=[];
+  const [first,second]=items.map(item=>browser.records.get(item.id));
+  assert.equal(browser.enqueue(first,'move',()=>{executions.push(first.id);return held;}),true);
+  assert.equal(queue.active.client,note);
+  assert.equal(owner.admitsCarouselGesture(owner.client),false);
+  note.pending={phase:'executing',descriptor:{arguments:{identity:first.id}}};
+  note.unresolved=true;
+  assert.equal(browser.enqueue(second,'delete',()=>{executions.push(second.id);return true;}),true);
+  assert.deepEqual(executions,[first.id]);
+  note.unresolved=retire==='original';
+  note.pending=note.unresolved?{phase:'unknown',descriptor:{arguments:{identity:first.id}}}:null;
+  if(retire==='connection')note.generation++;
+  if(retire==='product')editor.actionScope={client:owner.client,working:false};
+  release(true);
+  await queue.task;
+  assert.deepEqual(executions,retire==='none'?[first.id,second.id]:[first.id]);
+  assert.equal(queue.pending.length,0);
+}));
+
 test('Opt-in move review follows asynchronous browser read and retired authority',()=>withRecordDom(async()=>{
   const {browser,editor}=fixture(1),states=[];
   editor.owner.moveBenchmark={sync(){states.push({authorized:browser.authorized(),records:browser.records.size});}};
@@ -118,14 +259,15 @@ test('Rotation publication review leaves the overlay warning until acknowledgmen
   editor.request=async(op,args)=>{
     requests.push([op,args]);
     if(op==='target_observed')return {format:1,collection:'library',target:'board',message:structuredClone(board)};
-    return {state:'uncertain',revision:'4',target:'board',operation:'original'};
+    if(op==='rotation_publish_acknowledge')return {state:'acknowledged',revision:'5',collection:'library',target:'board',operation:'original'};
+    return {state:'uncertain',revision:'4',collection:'library',target:'board',operation:'original'};
   };
   editor.sync=()=>{};
-  editor.review=async()=>false;
+  editor.reviewPublication=async()=>false;
   await RotationEditor.prototype.acknowledge.call(editor);
   assert.equal(editor.pending.operation,'original');
   assert.equal(status.textContent,'Publication is not confirmed.');
-  editor.review=async()=>{
+  editor.reviewPublication=async()=>{
     board=structuredClone(board);board.bits[0][0]='A';return true;
   };
   await RotationEditor.prototype.acknowledge.call(editor);
@@ -133,7 +275,7 @@ test('Rotation publication review leaves the overlay warning until acknowledgmen
   assert.match(status.textContent,/Review it again/);
   assert.ok(requests.every(([operation])=>operation!=='rotation_publish_acknowledge'));
   requests.length=0;
-  editor.review=async()=>true;
+  editor.reviewPublication=async()=>true;
   await RotationEditor.prototype.acknowledge.call(editor);
   assert.equal(editor.pending,null);
   assert.equal(status.textContent,'');
@@ -145,6 +287,24 @@ test('Rotation publication review leaves the overlay warning until acknowledgmen
     ['rotation_publish_acknowledge',{operation:'original',revision:'4',confirmed:true}],
   ]);
 }));
+
+for(const stale of [false,true])test(`A ${stale?'stale':'verified late'} Rotation outcome ${stale?'keeps the original':'settles without another write'}`,()=>withRecordDom(async()=>{
+  const {editor,items}=fixture(1),status=recordNode('p'),requests=[];
+  editor.host=recordNode();editor.notice=recordNode();status.dataset.rotationStatus='';editor.notice.append(status);
+  const pending=editor.pending={operation:'original',collection:'library',target:'board'};
+  let settled=false;
+  editor.request=async op=>{
+    requests.push(op);
+    if(op==='target_observed'&&!settled)return {format:1,collection:pending.collection,target:pending.target,message:items[0].definition.entries[0].message};
+    assert.equal(op,'rotation_publish_original');
+    return {...pending,state:settled?'completed':'uncertain',revision:settled&&!stale?'5':'4'};
+  };
+  editor.sync=()=>{};
+  editor.reviewPublication=async()=>{settled=true;return true;};
+  await RotationEditor.prototype.acknowledge.call(editor);
+  assert.equal(editor.pending,stale?pending:null);
+  assert.deepEqual(requests,['rotation_publish_original','target_observed','rotation_publish_original']);
+}));
 function fixture(count=2){
   const message={version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))},definition={version:1,frequency_minutes:5,duration_minutes:20,entries:[1,2].map(n=>({id:id(n),board:id(99),message,transition:null}))};
   const items=Array.from({length:count},(_,n)=>({id:id(n+10),revision:'3',name:'Rotation '+n,category_id:id(3),created_utc:'2026-11-03T14:00:00Z',author:'Alex',author_accent:'#f59e0b',can_edit:true,trashed:false,definition})),calls=[],host=recordNode(),editor={active:true,epoch:1,entries:[{draft:'preserved'}],savedSelect:{value:''},rotationsNav:{open:true},navigation:{selected:'',items,byCategory:new Map([[id(3),items]])},
@@ -153,12 +313,18 @@ function fixture(count=2){
   Object.assign(editor.navigation,{loaded:true,collection:id(100),generation:'1',policyRevision:'1'});editor.owner.client.ownedPolicy=async()=>({collection:editor.navigation.collection,generation:editor.navigation.generation,policy_revision:editor.navigation.policyRevision});const browser=new RotationBrowser(editor,host);editor.browser=browser;editor.browse=RotationEditor.prototype.browse;return {browser,editor,host,items,calls};
 }
 
-async function backfillFixture(){
+async function backfillFixture(note=false){
   const value=fixture(24),{browser,editor,items}=value,nav=editor.navigation,owner=editor.owner;
   for(const item of items){Object.assign(item,{kind:'rotation',deleted_utc:null,private:false,available:true,tags:[],ownership:{private:false}});item.occurrences=item.definition.entries.map(entry=>({id:entry.id,board:entry.board,private:false,synced:true,last_saver:null}));}
   nav.selected=id(3);nav.categories=[];
+  if(note){
+    editor.note={};
+    editor.render=()=>{};
+    editor.applyNoteRotationReceipt=RotationEditor.prototype.applyNoteRotationReceipt;
+    nav.categories=[{id:id(3)},{id:id(4)}];
+  }
   nav.update=(_categories,rows,scope)=>{Object.assign(nav,scope,{items:rows});nav.byCategory.set(id(3),rows.filter(row=>row.category_id===id(3)));};
-  owner.view='graphics';owner.library=recordNode('dialog');owner.library.open=true;owner.workspace.isConnected=true;
+  owner.view='boards';owner.library=recordNode('dialog');owner.library.open=true;owner.workspace.isConnected=true;
   owner.pageScope={category_id:null,trashed:false,generation:'1',authority:{collection:id(100),policy_revision:'1'}};owner.categoryPage={generation:'1'};
   let generation='1';owner.client.ownedPolicy=async()=>({collection:id(100),policy_revision:'1',generation});
   await browser.read(()=>{});value.calls.length=0;
@@ -170,8 +336,8 @@ async function backfillFixture(){
   return value;
 }
 
-test('Three queued exact move receipts keep rows stable and backfill three previews in one verified batch',()=>withRecordDom(async()=>{
-  const {browser,editor,host,items,calls,move}=await backfillFixture(),list=host.children[0],retained=list.children[5],focus=retained.querySelector('.record-row-select');
+for(const note of [false,true])test(`${note?'Note':'Flagship'} queued exact move receipts keep rows stable and backfill three previews in one verified batch`,()=>withRecordDom(async()=>{
+  const {browser,editor,host,items,calls,move}=await backfillFixture(note),list=host.children[0],retained=list.children[5],focus=retained.querySelector('.record-row-select');
   editor.savedSelect.value=items[5].id;editor.owner.workspace.shadowRoot={activeElement:focus};list.scrollTop=123;list.scrollLeft=17;
   const queue=new CarouselMutations(()=>browser.sync(),()=>browser.finishDeferredBackfill());editor.owner.carouselMutations=queue;
   for(let index=0;index<3;index++)assert.equal(queue.enqueue({id:items[index].id,type:'rotation',action:'move',current:()=>true,run:()=>move(index)}),true);
@@ -285,7 +451,7 @@ test('A verified rotation-only move advances board and rotation scopes and reuse
   const {browser,editor,items,calls}=fixture(1),nav=editor.navigation,owner=editor.owner,prior=items[0],destination=id(4);
   Object.assign(prior,{kind:'rotation',deleted_utc:null,private:false,available:true,tags:[],ownership:{private:false}});
   nav.categories=[];nav.update=(_categories,rows,scope)=>Object.assign(nav,scope,{items:rows});
-  owner.view='graphics';owner.client.catalog=true;
+  owner.view='boards';owner.client.catalog=true;
   owner.pageScope={category_id:null,trashed:false,generation:'1',authority:{collection:id(100),policy_revision:'1'}};
   owner.categoryPage={generation:'1'};
   await browser.read(()=>{});calls.length=0;
@@ -304,7 +470,7 @@ test('A closed rotation-only move proof preserves unrelated occurrence previews 
   const {browser,editor,items,calls,host}=fixture(2),nav=editor.navigation,owner=editor.owner,prior=items[0],destination=id(4);
   for(const item of items){Object.assign(item,{kind:'rotation',deleted_utc:null,private:false,available:true,tags:[],ownership:{private:false}});item.occurrences=item.definition.entries.map(entry=>({id:entry.id,board:entry.board,private:false,synced:true,last_saver:null}));}
   nav.categories=[];nav.update=(_categories,rows,scope)=>Object.assign(nav,scope,{items:rows});
-  owner.view='graphics';owner.client.catalog=true;
+  owner.view='boards';owner.client.catalog=true;
   owner.pageScope={category_id:null,trashed:false,generation:'1',authority:{collection:id(100),policy_revision:'1'}};owner.categoryPage={generation:'1'};
   await browser.read(()=>{});const retained=host.children[0].children[1],occurrences=browser.records.get(items[1].id).occurrences;
   calls.length=0;editor.request=()=>assert.fail('Verified unchanged occurrences must not be downloaded again');

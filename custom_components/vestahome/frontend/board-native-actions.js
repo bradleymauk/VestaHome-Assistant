@@ -30,10 +30,10 @@ export class BoardNativeActions {
     if(!this.flowId||(result.handler!==undefined&&result.handler!=='vestahome'))throw failed();
     if(!this.dialog){this.dialog=document.createElement('dialog');this.dialog.className='board-connection-dialog';this.panel.workspace.shadowRoot.append(this.dialog);this.dialog.addEventListener('cancel',event=>{if(event.target!==this.dialog)return;event.preventDefault();if(!this.busy)this.close();});}
     const dialog=this.dialog;dialog.dataset.setupTypes=String(result.type==='menu');dialog.replaceChildren();const title=document.createElement('h2');title.textContent=T.setup;dialog.append(title);
-    const content=document.createElement('div'),error=document.createElement('p'),footer=document.createElement('footer'),cancel=document.createElement('button');boardFeedback(error,'','error');error.textContent=[...new Set(Object.values(result.errors||{}).map(code=>Object.hasOwn(T.setupErrors,code)?T.setupErrors[code]:T.setupFailed))].join(' ');if(result.step_id==='import_configuration'&&error.textContent){const feedback=error.textContent;error.textContent='';queueMicrotask(()=>{if(this.dialog===dialog&&dialog.open)showConfigurationError(this,feedback);});}cancel.type='button';cancel.textContent=T.cancel;cancel.dataset.cancel='';cancel.onclick=()=>this.close();footer.append(error,cancel);dialog.append(content,footer);
+    const content=document.createElement('div'),error=document.createElement('p'),footer=document.createElement('footer'),cancel=document.createElement('button');boardFeedback(error,'','error');error.textContent=[...new Set(Object.values(result.errors||{}).map(code=>code==='board_type_mismatch'&&result.description_placeholders?.configuration_product==='Note'?T.noteTypeMismatch:Object.hasOwn(T.setupErrors,code)?T.setupErrors[code]:T.setupFailed))].join(' ');if(result.step_id==='import_configuration'&&error.textContent){const feedback=error.textContent;error.textContent='';queueMicrotask(()=>{if(this.dialog===dialog&&dialog.open)showConfigurationError(this,feedback);});}cancel.type='button';cancel.textContent=T.cancel;cancel.dataset.cancel='';cancel.onclick=()=>this.close();footer.append(error,cancel);dialog.append(content,footer);
     const submit=async input=>{if(this.busy)return;this.busy=true;for(const button of dialog.querySelectorAll('button'))button.disabled=true;const generation=this.generation,connection=this.hass.connection,flow=this.flowId;this.clearKey();try{const reply=await this.hass.callApi('POST',`config/config_entries/flow/${flow}`,input);if(this.active(generation,connection)){if(reply.type==='create_entry'||reply.type==='abort'&&['reconfigure_successful','reauth_successful'].includes(reply.reason))await savedFeedback(dialog.querySelector('.primary'));if(this.active(generation,connection))this.show(reply,entry);}}catch{if(this.active(generation,connection)){error.textContent=T.setupFailed;this.panel.client.uncertain=true;this.close();this.panel.report(T.unknown);}}finally{this.busy=false;for(const button of this.dialog?.querySelectorAll('button')||[])button.disabled=button.dataset.setupUnavailable==='true';this.panel.lock();}};
     if(result.type==='menu'){
-      if(result.step_id!=='user'||!Array.isArray(result.menu_options)||result.menu_options.length>3||result.menu_options.some(value=>!['board','playground','import_configuration'].includes(value)))throw failed();
+      if(result.step_id!=='user'||!Array.isArray(result.menu_options)||result.menu_options.length>4||result.menu_options.some(value=>!['board','note','playground','import_configuration'].includes(value)))throw failed();
       boardTypeChoices(this,content,submit,result.menu_options,footer);
       cancel.hidden=true;
     }else{
@@ -62,9 +62,9 @@ export class BoardNativeActions {
         await this.panel.open();
         const workspace=this.panel.workspace,current=this.panel.snapshot;
         if(current&&!current.recovery&&workspace.hass?.connection===connection&&workspace.entryId===entry.entry_id){
-          const remaining=current.boards.filter(board=>board.available),index=snapshot.boards.indexOf(entry),order=[...snapshot.boards.slice(index+1),...snapshot.boards.slice(0,index)];
+          const remaining=current.boards.filter(board=>board.available&&board.product!=='Note'),index=snapshot.boards.indexOf(entry),order=[...snapshot.boards.slice(index+1),...snapshot.boards.slice(0,index)];
           const next=order.find(board=>!board.virtual&&remaining.some(row=>row.entry_id===board.entry_id))||remaining.find(board=>!board.virtual)||remaining.find(board=>board.virtual);
-          if(next&&workspace.picker){workspace.picker.value=next.entry_id;await workspace.picker.onchange();}
+          if(next)await workspace.selectFlagshipTarget(next.entry_id);
         }
       }
     }

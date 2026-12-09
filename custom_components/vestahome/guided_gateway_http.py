@@ -4,7 +4,6 @@ import asyncio
 
 from aiohttp import (
     ClientError,
-    ClientSession,
     ClientTimeout,
     ClientWSTimeout,
     TraceConfig,
@@ -13,6 +12,7 @@ from aiohttp import (
 )
 from homeassistant.components.http import HomeAssistantView
 
+from .connection import _private_session
 from .guided_enrollment_http import _local, loopback_http_port
 from .guided_enrollment_identity import InstallationKey
 from .guided_gateway_relay import relay_guided_gateway
@@ -108,17 +108,19 @@ class GuidedGatewayView(HomeAssistantView):
                 await stream.authenticate()
             trace = TraceConfig()
             trace.on_request_redirect.append(_deny_redirect)
-            async with (
-                ClientSession(timeout=ClientTimeout(total=5), trace_configs=[trace]) as session,
-                session.ws_connect(
+            with _private_session(
+                self._hass, timeout=ClientTimeout(total=5), trace_configs=[trace]
+            ) as session:
+                async with session.ws_connect(
                     f"ws://127.0.0.1:{port}/api/websocket",
                     max_msg_size=MAX_MESSAGE_BYTES,
                     # Observation may be legitimately silent. The relay still
                     # bounds ordinary command replies and the outer idle carrier.
                     timeout=ClientWSTimeout(ws_receive=None, ws_close=2),
-                ) as upstream,
-            ):
-                await relay_guided_gateway(GuidedGatewayWebSocket(stream), _NativePeer(upstream))
+                ) as upstream:
+                    await relay_guided_gateway(
+                        GuidedGatewayWebSocket(stream), _NativePeer(upstream)
+                    )
         except (
             ClientError,
             EOFError,

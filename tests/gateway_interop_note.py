@@ -39,14 +39,91 @@ class WrappedNoteStore(FileStore):
         )
 
 
+async def paired_category_roundtrip(peer, *, move):
+    """Use the normal HA controller against the same disposable store as WPF."""
+    from custom_components.vestahome.connected_library_wire import dispatch
+    from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
+    from tests.gateway_interop_connected import Fence
+
+    host = peer.library.connected_library
+    actor = ServerActor(None, "synthetic-restore-admin", "synthetic-restore-token", True)
+
+    def verify():
+        def read(op, *, product=True, **fields):
+            request = (
+                dict(version=2, product="Note", op=op, **fields)
+                if product
+                else dict(version=2, op=op, **fields)
+            )
+            result = dispatch(host.repository, host.authority, actor, json.dumps(request), Fence())
+            return json.loads(result)["result"]
+
+        groups = read("categories", limit=64)["entries"]
+        destination = next(row["id"] for row in groups if row["name"] == "Note interop category")
+        row = read("items", category_id=destination)["entries"][0]
+        identity = row["id"]
+        frame = read("get", identity=identity)["message"]
+        flagship = read("items", product=False)["entries"]
+        assert all(entry["id"] != identity for entry in flagship)
+        if move:
+            policy = read("policy", product=False)
+            change = dict(
+                command="move",
+                generation=policy["generation"],
+                collection=policy["collection"],
+                arguments=dict(
+                    identity=identity, revision=row["revision"], category_id=SAVED_CATEGORY_ID
+                ),
+            )
+            approval = read("prepare", **change)
+            receipt = read(
+                "execute",
+                **change,
+                token=approval["token"],
+                confirmed=approval["confirmation_required"],
+            )
+            assert read("reconcile", token=approval["token"]) == receipt
+            assert read("items", product=False)["entries"] == flagship
+            assert not read("items", category_id=destination)["entries"]
+            groups = read("categories", limit=64)["entries"]
+        counts = {group["id"]: int(group["active_count"]) for group in groups}
+        return dict(
+            identity=identity,
+            frame=frame,
+            source_count=counts[SAVED_CATEGORY_ID],
+            destination_count=counts[destination],
+        )
+
+    return await peer.fixture.execute(verify)
+
+
+def reopen_settings(peer, settings):
+    if settings is None:
+        return
+    from custom_components.vestahome.gateway_shared_settings import SharedSettingsGateway
+    from custom_components.vestahome.shared_settings_host import SharedSettingsHost
+
+    # The peer's Settings fixture has its own disposable sidecar.
+    peer.library.shared_settings = SharedSettingsGateway(
+        SharedSettingsHost(settings.host.store, peer.fixture.execute),
+        lambda: peer.settings_binding,
+        settings.zones,
+    )
+
+
 async def step(peer, operation):
     note = peer.library.note_playground
+    if operation == "note-profile":
+        current = await note.snapshot()
+        return await note.set_preferences(
+            current["revision"], profile={"appearance": "White", "area_id": "office"}
+        )
     if operation == "note-history-enable":
-        from custom_components.vestahome.note_history_candidate import (
+        from custom_components.vestahome.note_history_store import (
             NoteHistoryStore,
             open_installed_note,
-            prepare_offline_candidate,
         )
+        from tests.note_history_fixture import prepare_offline_candidate
 
         payload = await note._store.async_load()
         roles = peer.library.connected_library.authority.store
@@ -73,11 +150,25 @@ async def step(peer, operation):
         peer.library.service._history = history
         peer.library.service._schedules = schedules
         note = peer.library.note_playground = await open_installed_note(peer.library.service)
+    elif operation == "note-preferences-admin":
+        roles = peer.library.connected_library.authority.store
+
+        def grant():
+            value = roles.read()
+            group = value["computers"]["client-a"]["group"]
+            roles.set_role(value["revision"], group, "Admin", before_commit=lambda: None)
+
+        await peer.fixture.execute(grant)
+    elif operation == "note-preferences-reopen":
+        from custom_components.vestahome.note_history_store import open_installed_note
+
+        note = peer.library.note_playground = await open_installed_note(peer.library.service)
     elif operation == "note-mixed-restore":
-        from custom_components.vestahome.note_history_candidate import open_installed_note
+        from custom_components.vestahome.note_history_store import open_installed_note
         from tests.gateway_interop_connected import current
 
         fixture = peer.fixture
+        settings = peer.library.shared_settings
         directory = peer.library.connected_library.authority.store.path.parent
         archive, restored = (
             fixture.root / "mixed-note-archive",
@@ -104,6 +195,7 @@ async def step(peer, operation):
         fixture.hass.data[DATA_KEY] = peer.library
         await peer.library.async_start()
         await peer.library.async_attach_existing_connected(current)
+        reopen_settings(peer, settings)
         note = peer.library.note_playground = await open_installed_note(peer.library.service)
         host = peer.library.connected_library
         roles = host.authority.store
@@ -136,6 +228,62 @@ async def step(peer, operation):
         "note-product-library-reopen",
     }:
         return await product_library(peer, operation)
+    elif operation in {"note-paired-inspect", "note-paired-move-back"}:
+        return await paired_category_roundtrip(peer, move=operation == "note-paired-move-back")
+    elif operation == "note-private-source":
+        from custom_components.vestahome.connected_library_wire import dispatch
+        from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
+        from custom_components.vestahome.domain.library import LibraryError
+        from custom_components.vestahome.domain.message import NoteMessage
+        from tests.gateway_interop_connected import Fence
+
+        host = peer.library.connected_library
+        actor = ServerActor("private-source-peer", "private-source-user", "private-source-token")
+
+        def seed():
+            roles = host.authority.store
+
+            def enroll(value):
+                group = str(uuid4())
+                value["groups"][group] = "User"
+                value["computers"][actor.client] = dict(
+                    user=actor.user, token=actor.token, group=group, approved=True
+                )
+
+            roles.change(roles.read()["revision"], enroll, Fence().claim)
+
+            def send(op, **fields):
+                scope = {} if op == "policy" else {"product": "Note"}
+                payload = json.dumps(dict(version=2, op=op, **scope, **fields))
+                return json.loads(
+                    dispatch(host.repository, host.authority, actor, payload, Fence())
+                )["result"]
+
+            policy = send("policy")
+            change = dict(
+                command="create",
+                collection=policy["collection"],
+                generation=policy["generation"],
+                arguments=dict(
+                    name="Other group private Rotation source",
+                    category_id=SAVED_CATEGORY_ID,
+                    message=NoteMessage.blank().to_data(),
+                    private=True,
+                ),
+            )
+            approval = send("prepare", **change)
+            receipt = send(
+                "execute",
+                **change,
+                token=approval["token"],
+                confirmed=approval["confirmation_required"],
+            )
+            return {"identity": receipt["references"][0][0]}
+
+        try:
+            return await peer.fixture.execute(seed)
+        except LibraryError as error:
+            return {"error": error.code}
     elif operation in {"note-page-seed", "note-page-peer-write"}:
         from custom_components.vestahome.connected_library_wire import dispatch
         from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
@@ -153,7 +301,7 @@ async def step(peer, operation):
 
         def populate():
             def send(op, **fields):
-                payload = json.dumps(dict(version=3, product="Note", op=op, **fields))
+                payload = json.dumps(dict(version=2, product="Note", op=op, **fields))
                 return json.loads(
                     dispatch(host.repository, host.authority, actor, payload, Fence())
                 )["result"]
@@ -183,6 +331,36 @@ async def step(peer, operation):
 
         await fixture.execute(populate)
         return {"changed": True, "name": write_name}
+    elif operation == "note-schedule-ready":
+        from custom_components.vestahome.schedule_runtime import ScheduleRuntime
+
+        host = peer.library.connected_library
+        roles = await peer.fixture.execute(host.authority.store.read)
+        group = roles["computers"]["client-a"]["group"]
+        if roles["groups"][group] != "User":
+            raise AssertionError("The paired Note schedule fixture requires an ordinary User.")
+        controller = ServerActor(None, "synthetic-schedule-admin", "synthetic-schedule-token", True)
+
+        async def settings_command(op, **values):
+            payload = json.dumps(dict(version=2, op=op, **values))
+            return json.loads(await host.request(controller, payload, lambda: None))["result"]
+
+        # UTC is available in the Windows Python fixture without a native tzdb.
+        policy = await settings_command("quiet_hours")
+        if policy["quiet_hours"]["time_zone"] != "UTC":
+            await settings_command(
+                "quiet_hours_update",
+                collection=policy["collection"],
+                revision=policy["revision"],
+                operation=str(uuid4()),
+                quiet_hours=policy["quiet_hours"] | {"time_zone": "UTC"},
+            )
+        current = await note.snapshot()
+        if not current["visible"]:
+            await note.set_preferences(current["revision"], visible=True)
+        peer.library.scheduler = ScheduleRuntime(
+            peer.library.service, lambda _identity: None, lambda: "UTC"
+        )
     elif operation == "note-schedule-seed":
         current = await note.schedules()
         for local, repeat, frame in (
@@ -204,7 +382,7 @@ async def step(peer, operation):
         )
         await note.dispatch_schedules(REOPEN, started=REOPEN)
     elif operation == "note-schedule-show":
-        current = await note.schedules()
+        current = await note.snapshot()
         await note.set_preferences(current["revision"], visible=True)
         await note.dispatch_schedules(REOPEN, started=REOPEN)
     elif operation == "note-schedule-resume":
@@ -259,7 +437,7 @@ async def step(peer, operation):
             raise AssertionError("A missed occurrence was replayed.")
     elif operation == "note-snapshot-restore":
         now = REOPEN.replace(minute=6)
-        current = await note.snapshot()
+        current = await note.schedules()
         await note.change_schedule(
             current["revision"],
             "create",
@@ -294,7 +472,7 @@ async def step(peer, operation):
         ]
         expected_snapshot = {
             field: value for field, value in favorite.items() if field != "committed"
-        } | {"revision": expected["revision"]}
+        } | {"revision": favorite["revision"] + 1}
         if await note.schedules() != expected or await note.snapshot() != expected_snapshot:
             raise AssertionError("Restoring the Note snapshot changed content or replayed work.")
     elif operation == "note-snapshot-resume":
@@ -388,7 +566,7 @@ def _product_cutover(source, directory, workspace, *, fail=False, rollback=False
 
 
 async def product_library(peer, operation):
-    from custom_components.vestahome.note_history_candidate import open_installed_note
+    from custom_components.vestahome.note_history_store import open_installed_note
     from tests.gateway_interop_connected import current
 
     fixture = peer.fixture
@@ -403,6 +581,7 @@ async def product_library(peer, operation):
         unsubscribe()
     await asyncio.sleep(0)
     fixture.connection.subscriptions.clear()
+    settings = peer.library.shared_settings
     await peer.library.async_stop(None)
     if operation != "note-product-library-reopen":
         await fixture.execute(
@@ -414,7 +593,9 @@ async def product_library(peer, operation):
                 rollback=operation == "note-product-library-rollback",
             )
         )
-    selector = InstallationRepository(directory / "library.sqlite3", connected_fresh=True)
+    selector = InstallationRepository(
+        directory / "library.sqlite3", connected_fresh=True, upgrade_on_start=not failed_case
+    )
     peer.library = LibraryHost(
         selector,
         fixture.execute,
@@ -424,10 +605,11 @@ async def product_library(peer, operation):
     fixture.hass.data[DATA_KEY] = peer.library
     await peer.library.async_start()
     await peer.library.async_attach_existing_connected(current)
+    reopen_settings(peer, settings)
     if peer.library.error is not None or not peer.library.connected_required:
         raise AssertionError("Normal Library startup did not admit the rehearsal store.")
     peer.library.note_playground = await open_installed_note(peer.library.service)
     version = peer.library.connected_library.repository.schema_version
-    if version != (7 if failed_case else 9):
+    if version != (7 if failed_case else 10):
         raise AssertionError("Normal startup selected the wrong cutover generation.")
     return {"schema_version": version}

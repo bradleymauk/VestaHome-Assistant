@@ -50,7 +50,7 @@ test('Failed, stale and detached metadata reads clear prior bundled availability
 
 test('Other tabs, mismatched generation, busy and uncertain states cannot enable bundled recovery',()=>{
   const {panel,button}=fixture();panel.pageScope={generation:'7'};panel.deletedOriginalSnapshot={generation:'7',entries:[{id:'original'}]};
-  for(const view of ['graphics','saved']){panel.view=view;panel.syncBundledRecoveryAction();assert.equal(button.hidden,true);}
+  for(const view of ['boards','saved']){panel.view=view;panel.syncBundledRecoveryAction();assert.equal(button.hidden,true);}
   panel.view='deleted';panel.deletedOriginalSnapshot.generation='8';panel.syncBundledRecoveryAction();assert.equal(button.hidden,true);
   panel.deletedOriginalSnapshot.generation='7';panel.working=true;panel.syncBundledRecoveryAction();assert.equal(button.hidden,false);assert.equal(button.disabled,true);
   panel.working=false;panel.client.unresolved=true;panel.syncBundledRecoveryAction();assert.equal(button.disabled,true);

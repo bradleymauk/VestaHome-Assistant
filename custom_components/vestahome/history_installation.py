@@ -30,7 +30,7 @@ class HistoryInstallation:
             raise HistoryError("history_not_admitted")
         return self._store
 
-    def initialize(self):
+    def initialize(self, *, before_create=None):
         """Reserve a marker and database exclusively, never replace either file."""
         _off_loop()
         try:
@@ -38,6 +38,8 @@ class HistoryInstallation:
                 raise HistoryError("invalid_history_path")
             if self._store._path.exists() or self._store._path.is_symlink():
                 raise HistoryError("history_already_exists")
+            if before_create is not None:
+                before_create()
             descriptor = os.open(self._marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             with os.fdopen(descriptor, "wb") as marker:
                 self._ready = False
@@ -119,11 +121,27 @@ class HistoryInstallation:
     def observe(self, record, revision):
         return self.repository.observe(record, revision)
 
-    def upgrade(self, store_id, revision):
-        return self.repository.upgrade(store_id, revision)
+    def upgrade(self, store_id, revision, *, before_commit=None):
+        return self.repository.upgrade(store_id, revision, before_commit=before_commit)
 
-    def delete(self, store_id, revision, operation_id, identities):
-        return self.repository.delete(store_id, revision, operation_id, identities)
+    def delete(
+        self,
+        store_id,
+        revision,
+        operation_id,
+        identities,
+        *,
+        original_only=False,
+        before_commit=None,
+    ):
+        return self.repository.delete(
+            store_id,
+            revision,
+            operation_id,
+            identities,
+            original_only=original_only,
+            before_commit=before_commit,
+        )
 
     def _before_initialize(self):
         """Private abrupt-exit seam after marker reservation."""

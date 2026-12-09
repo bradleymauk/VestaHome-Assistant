@@ -130,7 +130,7 @@ class ConnectedBoardRegistrationTests(ConnectedLibraryFixture, unittest.Isolated
         before = (await private.read(live)).private_bytes()
         operation = str(uuid4())
         with patch(
-            "custom_components.vestahome.connected_board_settings.SettingsFence.claim",
+            "custom_components.vestahome.connected_settings_policy.SettingsFence.claim",
             side_effect=LibraryError("synthetic_commit_failure"),
         ):
             with self.assertRaises((LibraryError, SharedSettingsError)):

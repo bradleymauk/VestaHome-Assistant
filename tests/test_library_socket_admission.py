@@ -4,7 +4,7 @@ import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from custom_components.vestahome import connected_library_browser
 from custom_components.vestahome.domain.library import LibraryError
@@ -25,7 +25,12 @@ class LibrarySocketAdmissionTests(IsolatedAsyncioTestCase):
             LibraryStorageError=LibraryStorageError,
             DATA_KEY="owner",
             _LEASE="leases",
-            _ERRORS={"library_busy", "library_closed", "library_unavailable"},
+            _ERRORS={
+                "connected_unauthorized",
+                "library_busy",
+                "library_closed",
+                "library_unavailable",
+            },
         )
         for name in ("_RequestLease", "_RequestGroup", "_code", "_error", "websocket_library"):
             production_body(path, name, namespace)
@@ -90,6 +95,44 @@ class LibrarySocketAdmissionTests(IsolatedAsyncioTestCase):
 
     async def test_disconnect_retires_every_private_delivery_without_cancelling_sql(self):
         await self.check_requests(disconnect=True)
+
+    async def test_unadmitted_connected_roles_cannot_retry_as_a_standalone_library(self):
+        run = self.adapter()
+        results, errors = [], []
+        connection = SimpleNamespace(
+            subscriptions={},
+            user=SimpleNamespace(is_admin=True),
+            send_result=lambda *row: results.append(row),
+            send_error=lambda *row: errors.append(row),
+        )
+        owner = SimpleNamespace(
+            service=SimpleNamespace(
+                state="ready", catalog_supported=True, async_request=AsyncMock()
+            ),
+            connected_required=True,
+            connected_library=None,
+            error="connected_unauthorized",
+            async_start=AsyncMock(),
+        )
+        hass = SimpleNamespace(data={"owner": owner})
+        await run(hass, connection, dict(id=1, type="vestahome/library", action="retry"))
+        await run(
+            hass, connection, dict(id=2, type="vestahome/library", action="request", payload="{}")
+        )
+        self.assertEqual(
+            results,
+            [
+                (
+                    1,
+                    dict(
+                        state="ready", error="connected_unauthorized", catalog=True, connected=True
+                    ),
+                )
+            ],
+        )
+        self.assertEqual(errors[0][:2], (2, "connected_unauthorized"))
+        owner.async_start.assert_not_awaited()
+        owner.service.async_request.assert_not_awaited()
 
     async def test_storage_diagnostics_drops_results_after_admin_revocation(self):
         run = self.adapter()

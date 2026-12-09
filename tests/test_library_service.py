@@ -15,6 +15,7 @@ from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.library_database import LibraryDatabase, LibraryStorageError
+from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.library_receipts import ORDER_IDS
 from custom_components.vestahome.library_repository import SqliteLibrary
 from custom_components.vestahome.library_service import LibraryService
@@ -23,6 +24,38 @@ from tests.test_animation_player import SocketFreeTestLoop
 
 class LibraryServiceTests(unittest.IsolatedAsyncioTestCase):
     loop_factory = SocketFreeTestLoop
+
+    async def test_startup_upgrade_keeps_worker_admission_closed_until_cutover(self):
+        from custom_components.vestahome import note_library_upgrade
+
+        path = self.path.parent / "vestahome" / self.path.name
+        previous = InstallationRepository(path, connected_fresh=True)
+        await self.run_worker(previous.validate_startup)
+        repository = InstallationRepository(path, connected_fresh=True, upgrade_on_start=True)
+        service = LibraryService(repository, self.run_worker)
+        self.addAsyncCleanup(service.async_close)
+        entered, release = threading.Event(), threading.Event()
+
+        def hold_cutover(phase):
+            if phase == "cutover_before_replace":
+                entered.set()
+                if not release.wait(5):
+                    raise RuntimeError("synthetic release timeout")
+
+        with patch.object(note_library_upgrade, "_phase", side_effect=hold_cutover):
+            startup = asyncio.create_task(service.async_start())
+            try:
+                async with asyncio.timeout(3):
+                    while not entered.is_set():
+                        await asyncio.sleep(0.001)
+                self.assertEqual(service.state, "starting")
+                with self.assertRaisesRegex(LibraryStorageError, "library_not_ready"):
+                    await service.async_page_items()
+            finally:
+                release.set()
+                await startup
+        self.assertEqual(service.state, "ready")
+        self.assertEqual(await self.run_worker(repository.database.header_version), 10)
 
     async def test_storage_diagnostics_use_the_retained_reader_and_respect_backup_admission(self):
         await self.service.async_start()

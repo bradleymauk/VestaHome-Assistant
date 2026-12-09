@@ -250,7 +250,7 @@ async def test_synthetic_library_save_overwrite_recovery_and_undoable_load(
 ):
     page, origin = browser_page
     prefix = "/synthetic-library-review/"
-    template = (ROOT / "tests_frontend/review.html").read_text(encoding="utf-8")
+    template = (ROOT / "tests_frontend/workspace-review.html").read_text(encoding="utf-8")
     html = (
         template.replace(
             "__TYPING_METADATA__", json.dumps(review_metadata()).replace("<", "\\u003c")

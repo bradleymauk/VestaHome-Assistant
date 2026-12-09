@@ -9,7 +9,7 @@ function fixture(kind) {
   const categoryFocus={dataset:{categoryId:'first'},disabled:false,focused:0,focus(){this.focused++;}};
   const library={open:true,dataset:{},querySelector:selector=>controls.get(selector)||{focus(){}},querySelectorAll:selector=>selector==='[data-category-id]'?[categoryFocus]:[]};
   const value=Object.create(LibraryPanel.prototype),calls=[];
-  Object.assign(value,{library,workspace:{isConnected:true},view:'graphics',epoch:1,working:false,savedId:'saved',selected:{id:'first',revision:'1'},
+  Object.assign(value,{library,workspace:{isConnected:true},view:'boards',epoch:1,working:false,savedId:'saved',selected:{id:'first',revision:'1'},
     client:{unresolved:false,page:async operation=>{
       assert.equal(operation,kind==='category'?'page_categories':'page_items');
       return {generation:'9',entries:[{id:'first',revision:'1'},{id:'second',revision:'1'}],next_cursor:null};

@@ -17,7 +17,7 @@ function node(tag){
 async function fixture(action,{items=[],saved=null}={}){
   const previousDocument=globalThis.document,previousOption=globalThis.Option;globalThis.document={createElement:node};globalThis.Option=class{constructor(text,value){this.text=text;this.value=value;this.dataset={};}};
   try{
-    const dialogs=[],calls=[],fields=new Map([['[data-name]',{value:'Draft title'}],['[data-rotation-category]',{value:id(1)}]]),editor={entries:[{},{}],saved,host:{querySelector:selector=>fields.get(selector)},
+    const dialogs=[],calls=[],fields=new Map([['[data-rotation-name]',{value:'Draft title'}],['[data-rotation-category]',{value:id(1)}]]),editor={entries:[{},{}],saved,host:{querySelector:selector=>fields.get(selector)},
       owner:{names:{normalize(value){const name=value.trim();if(!name||name.length>80)throw Error('invalid');return name;},key:value=>value.trim().toUpperCase()},client:{async mutate(command,args){calls.push({command,args});return {status:'committed',references:[{id:args.identity,revision:'9'}]};}}},
       definition:()=>({entries:[{id:'captured'}]}),draftSnapshot:()=> 'captured-draft',markDraftClean(){this.cleaned=true;},
       async request(op){return {format:1,generation:'3',entries:op==='rotation_categories'?[{id:id(1),name:'Rotations',parent:null},{id:id(2),name:'Other',parent:id(1)}]:items,next:null};}};
@@ -28,7 +28,7 @@ async function fixture(action,{items=[],saved=null}={}){
 }
 
 test('Every fresh save form starts blank, uses themed actions and discards cancelled input',()=>fixture(async({review,form,fields,calls})=>{
-  let pending=review.save(()=>{});await flush();let controls=form();assert.equal(controls.name.value,'');assert.equal(controls.name.focused,true);assert.equal(controls.save.dataset.buttonFamily,'Primary');assert.equal(controls.cancel.dataset.buttonFamily,'Secondary');controls.name.value='Uncommitted';controls.cancel.onclick();assert.equal(await pending,false);assert.equal(controls.name.value,'');assert.equal(fields.get('[data-name]').value,'Draft title');assert.deepEqual(calls,[]);
+  let pending=review.save(()=>{});await flush();let controls=form();assert.equal(controls.name.value,'');assert.equal(controls.name.focused,true);assert.equal(controls.save.dataset.buttonFamily,'Primary');assert.equal(controls.cancel.dataset.buttonFamily,'Secondary');controls.name.value='Uncommitted';controls.cancel.onclick();assert.equal(await pending,false);assert.equal(controls.name.value,'');assert.equal(fields.get('[data-rotation-name]').value,'Draft title');assert.deepEqual(calls,[]);
   pending=review.save(()=>{});await flush();controls=review.editor.reviewDialog;assert.equal(controls.children[1].children[0].value,'');controls.oncancel({preventDefault(){}});assert.equal(await pending,false);
 }));
 
@@ -39,7 +39,7 @@ test('Draft review uses secondary cancel/save, a default primary overwrite, and 
 
 test('Invalid names stay in the form; a committed save uses the captured definition and selected category',()=>fixture(async({review,form,calls,editor,fields})=>{
   const pending=review.save(()=>{});await flush();const controls=form();controls.name.value=' ';await controls.save.onclick();assert.ok(controls.error.textContent);assert.deepEqual(calls,[]);assert.equal(controls.dialog.open,true);
-  controls.name.value=' New rotation ';controls.category.value=id(2);await controls.save.onclick();assert.equal(await pending,true);assert.equal(calls[0].command,'rotation_save');assert.equal(calls[0].args.name,'New rotation');assert.equal(calls[0].args.category_id,id(2));assert.deepEqual(calls[0].args.definition,{entries:[{id:'captured'}]});assert.equal(editor.cleaned,true);assert.equal(fields.get('[data-name]').value,'New rotation');
+  controls.name.value=' New rotation ';controls.category.value=id(2);await controls.save.onclick();assert.equal(await pending,true);assert.equal(calls[0].command,'rotation_save');assert.equal(calls[0].args.name,'New rotation');assert.equal(calls[0].args.category_id,id(2));assert.deepEqual(calls[0].args.definition,{entries:[{id:'captured'}]});assert.equal(editor.cleaned,true);assert.equal(fields.get('[data-rotation-name]').value,'New rotation');
 }));
 
 test('Enter in the name field submits once while composition and key repeat do not submit',()=>fixture(async({review,form,calls})=>{
@@ -75,7 +75,7 @@ test('A noncommitted result cannot mark the draft clean or complete save-before-
 }));
 
 test('Uncertain writes reject the save, preserve the draft and never report it clean',()=>fixture(async({review,form,calls,editor,fields})=>{
-  editor.owner.client.mutate=async()=>{calls.push('write');throw Error('uncertain');};const pending=review.save(()=>{}),rejected=assert.rejects(pending,/uncertain/);await flush();const controls=form();controls.name.value='Attempt';await controls.save.onclick();await rejected;assert.deepEqual(calls,['write']);assert.equal(editor.cleaned,undefined);assert.equal(fields.get('[data-name]').value,'Draft title');assert.equal(editor.saved,null);
+  editor.owner.client.mutate=async()=>{calls.push('write');throw Error('uncertain');};const pending=review.save(()=>{}),rejected=assert.rejects(pending,/uncertain/);await flush();const controls=form();controls.name.value='Attempt';await controls.save.onclick();await rejected;assert.deepEqual(calls,['write']);assert.equal(editor.cleaned,undefined);assert.equal(fields.get('[data-rotation-name]').value,'Draft title');assert.equal(editor.saved,null);
 }));
 
 test('A verified rotation save still completes when the optional projection read fails',()=>fixture(async({review,form,calls,editor})=>{
@@ -161,7 +161,7 @@ test('An overwrite with a verified archive advances the retained board page with
   for(const mismatch of [false,true]){
     const anchor={collection_id:collection,generation:'5',scope:['catalog-items',null,false],identity:id(7)};
     const boardRows=[{id:id(8)}];
-    const owner={view:'graphics',pageScope:scope,categoryPage:{generation:'5'},pageEntries:boardRows,
+    const owner={view:'boards',pageScope:scope,categoryPage:{generation:'5'},pageEntries:boardRows,
       itemPageAnchor:anchor,rotationBlank:{generation:'5'},
       client:{catalog:true,async ownedPolicy(){return {collection,policy_revision,generation:mismatch?'7':'6'};}}};
     let rows;const editor={owner,saved:{revision:'2'},rotationsNav:{open:false},navigation:{update(_categories,value){rows=value;}},

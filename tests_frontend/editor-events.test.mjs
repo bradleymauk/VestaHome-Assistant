@@ -6,7 +6,10 @@ import {boardDisplayName} from '../custom_components/vestahome/frontend/board-id
 import {flagshipPreviewGeometry,previewBitFace} from '../custom_components/vestahome/frontend/preview-geometry.js';
 import {prepareDashboardCard,retireDashboardCard} from '../custom_components/vestahome/frontend/dashboard-handoff.js';
 import {recordNode,withRecordDom} from './record-test-dom.mjs';
+import {VIRTUAL_NOTE_DISPLAY_NAME,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from '../custom_components/vestahome/frontend/note-board-settings.js';
+import {NotePlayground} from '../custom_components/vestahome/frontend/note-playground.js';
 import {SchedulePanel} from '../custom_components/vestahome/frontend/schedule-panel.js';
+import {BoardSession} from '../custom_components/vestahome/frontend/session.js';
 
 // Exercise production event routing without a DOM package, browser, clipboard or
 // HA server. This supplements, not replaces, the authored actual-browser cases.
@@ -19,6 +22,93 @@ let Workspace,renderBoard,boardCard;
 try {({renderBoard}=await import('../custom_components/vestahome/frontend/index.js'));Workspace=registry.get('vestahome-workspace');boardCard=window.customCards.find(card=>card.type==='vestahome-board-card');}
 finally {for(const [name,descriptor] of saved){if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];}}
 
+test('Flagship quiet-hours approval only sends the reviewed target and draft once',async()=>{
+  const workspace=Object.create(Workspace.prototype),sent=[];
+  const draft=new Draft({A:'A'});
+  let approve;
+  Object.assign(workspace,{draft,capabilities:{boards:[{entry_id:'synthetic',name:'Synthetic board'}]},error:{},
+    session:{entryId:'synthetic',generation:1,canSend:true,quietBlocked:true,state:{},
+      async send(value,strategy,options){sent.push({value,strategy,options});}},
+    readTransition:()=>({strategy:''}),stopPreview(){},
+    showWorkspacePublicationReview(review){
+      assert.equal(review.details,'Synthetic board');
+      return new Promise(resolve=>{approve=resolve;});
+    },
+  });
+  const stale=workspace.publishFlagshipDraft();
+  draft.type('A');
+  approve(true);
+  await stale;
+  assert.equal(sent.length,0);
+  const fresh=workspace.publishFlagshipDraft();
+  approve(true);
+  await fresh;
+  assert.deepEqual(sent,[{value:draft,strategy:'',options:{strategy:'',quiet_override:true}}]);
+});
+
+for(const outcome of ['acknowledged','quiet_hours'])test(
+  'A previous Flagship '+outcome+' cannot change the next board’s Quiet Hours review',async()=>{
+    const workspace=Object.create(Workspace.prototype),commands=[],callbacks=[],reviews=[];
+    const draft=new Draft({A:'A'}),session=new BoardSession(()=>{});
+    const connection={connected:true,addEventListener(){},removeEventListener(){},
+      async subscribeMessage(callback){callbacks.push(callback);return ()=>{};}};
+    let resolvePrevious,rejectPrevious,blocked=false;
+    const previous=new Promise((resolve,reject)=>{resolvePrevious=resolve;rejectPrevious=reject;});
+    const hass={connection,async callWS(command){
+      commands.push(command);
+      if(command.entry_id==='previous')return previous;
+      if(!blocked){blocked=true;throw Object.assign(new Error('Quiet Hours'),{code:'quiet_hours'});}
+      return {publish_status:'acknowledged'};
+    }};
+    Object.assign(workspace,{draft,session,capabilities:{boards:[{entry_id:'next',name:'Next board'}]},error:{},
+      readTransition:()=>({strategy:''}),stopPreview(){},
+      async showWorkspacePublicationReview(review){reviews.push(review.details);return true;}});
+    const snapshot=()=>({sequence:1,state:{current:draft.message(),read_success:true,stale:false,
+      publish_status:'idle',readback_status:'idle'}});
+    try{
+      const values=new Set(['Blank','A']);
+      await session.connect(hass,'previous',values);
+      callbacks[0](snapshot());
+      const sending=workspace.publishFlagshipDraft();
+      await session.connect(hass,'next',values);
+      callbacks[1](snapshot());
+      if(outcome==='acknowledged')await workspace.publishFlagshipDraft();
+      if(outcome==='acknowledged')resolvePrevious({publish_status:outcome});
+      else rejectPrevious(Object.assign(new Error('Previous Quiet Hours'),{code:outcome}));
+      await sending;
+      assert.equal(session.quietBlocked,outcome==='acknowledged');
+      if(outcome==='quiet_hours')await workspace.publishFlagshipDraft();
+      assert.match(session.notice,/Quiet hours blocked/);
+      assert.deepEqual(reviews,[]);
+      assert.equal(commands.length,2);
+      await workspace.publishFlagshipDraft();
+      assert.deepEqual(reviews,['Next board']);
+      assert.deepEqual(commands.map(({entry_id,quiet_override})=>[entry_id,quiet_override]),
+        [['previous',undefined],['next',undefined],['next',true]]);
+      assert.equal(session.quietBlocked,false);
+      assert.match(session.notice,/Acknowledged/);
+    }finally{session.disconnect();}
+  });
+
+test('Losing administrator status on the same socket retires every workspace collection',()=>{
+  const workspace=Object.create(Workspace.prototype),connection={},dialog={open:true};
+  let roomReadsRetired=0;
+  const retired=[];
+  Object.assign(workspace,{_hass:{connection,user:{id:'owner',is_admin:true}},isConnected:false,
+    boardSettings:{boards:[{entry_id:'synthetic'}]},leaveNotePlayground(){},
+    stopCurrentMotion(){},session:{disconnect(){}},
+    libraryPanel:{disconnect(){retired.push('Library');}},historyPanel:{disconnect(){retired.push('History');}},
+    schedulePanel:{disconnect(){retired.push('Schedule');}},managePanel:{retire(){retired.push('Manage');}},
+    settingsPanel:{disconnect(){dialog.open=false;}},
+    nativeRoomRefresh:{disconnect(){roomReadsRetired++;},changed(){}}});
+  workspace.hass={connection,user:{id:'owner',is_admin:false}};
+  assert.equal(workspace.hass.connection,connection);
+  assert.equal(dialog.open,false);
+  assert.equal(roomReadsRetired,1);
+  assert.equal(workspace.boardSettings,null);
+  assert.deepEqual(retired,['Manage','Library','History','Schedule']);
+});
+
 test('Replacing the workspace connection retires an open Schedule and its pending preview',async()=>{
   const workspace=Object.create(Workspace.prototype),connection={},replacement={};
   const preview=Object.create(SchedulePanel.prototype),dialog={open:true,close(){this.open=false;}};
@@ -26,11 +116,12 @@ test('Replacing the workspace connection retires an open Schedule and its pendin
   let resolve,calls=0;
   Object.assign(workspace,{_hass:{connection},isConnected:true,schedulePanel:preview,session:{disconnect(){}},
     stopCurrentMotion(){},load(){assert.equal(preview.connection,null);assert.equal(dialog.open,false);}});
-  Object.assign(preview,{workspace,connection,dialog,epoch:0,selectedId:'schedule',cancelSelection:new Set(),
-    page:{store_id:'test',generation:1},edit:{close(){}},confirm:{close(){}},q:()=>({}),
+  Object.assign(preview,{workspace,connection,dialog,epoch:0,working:false,selectedId:'schedule',cancelSelection:new Set(),
+    page:{store_id:'test',generation:1,connected:true},edit:{close(){}},confirm:{close(){}},q:()=>({}),
     clearEntryPreviews(){},clearScheduleRows(){},client:{generation:0,
       disconnect(){this.generation++;},request(){calls++;return new Promise(done=>{resolve=done;});}}});
   const pending=preview.readEntryPreview({id:'schedule'},row,{});
+  await Promise.resolve();
   assert.equal(calls,1);
   workspace.hass={connection:replacement};
   resolve({message:{kind:'board'}});
@@ -38,6 +129,97 @@ test('Replacing the workspace connection retires an open Schedule and its pendin
   assert.equal(workspace.hass.connection,replacement);
   assert.equal(preview.working,false);
 });
+
+test('The workspace reports verified virtual and physical status from the selected product',()=>{
+  const workspace=Object.create(Workspace.prototype);
+  workspace.current={dataset:{}};
+  workspace.session={ready:true,state:{read_success:true,virtual:true}};
+  const verify=state=>{
+    workspace.syncLiveBoardConnectivity();
+    assert.equal(workspace.current.dataset.connectionState,state);
+  };
+  verify('virtual');
+  workspace.session.state.virtual=false;
+  verify('connected');
+  workspace.notePlayground={active:true,visibleSnapshot:{},physicalTarget:null};
+  verify('virtual');
+  workspace.notePlayground.physicalTarget={};
+  verify('connected');
+  workspace.notePlayground.currentReadFailed=true;
+  verify('stale');
+  workspace.notePlayground.visibleSnapshot=null;
+  verify('offline');
+});
+
+test('Shared board picker selects Note, preserves the Flagship draft and drops a held read on return',()=>withRecordDom(async()=>{
+  const workspace=Object.create(Workspace.prototype),flagship=new Draft({A:'A'});
+  flagship.type('A');
+  const root=recordNode(),picker=recordNode('select'),editor=recordNode('input');
+  root.append(picker,editor);
+  let release;
+  const reads=[],connections=[];
+  const hass={connection:{connected:true},user:{id:'admin',is_admin:true},callWS:request=>{
+    reads.push(request);return new Promise(resolve=>release=resolve);
+  }};
+  const capabilities={logical_values:['Blank','A'],glyphs:{A:'A'},boards:[
+    {entry_id:'flagship',name:'Flagship'},{entry_id:'second',name:'Second'},
+  ]};
+  const note=new NotePlayground(capabilities,()=>workspace.hass,()=>workspace.syncEditorTarget());
+  Object.assign(workspace,{_hass:hass,isConnected:true,draft:flagship,notePlayground:note,input:editor,picker,capabilities,entryId:'flagship',
+    session:{entryId:'flagship',ready:true,setNotice(){},disconnect(){},async connect(_hass,target){connections.push(target);this.entryId=target;}},
+    shadowRoot:root,preview:{getBoundingClientRect:()=>({left:0,top:0,width:100,height:100})},
+    libraryPanel:{library:{},save:{},closeNoteLibrary(){},disconnect(){}},managePanel:{dialog:{},closeNoteHistory(){},retire(){}},
+    stopPreview(){},stopCurrentMotion(){},startCurrentMotion(){},applyBoardAppearance(){},update(){this.syncEditorTarget();}});
+  workspace.updatePicker();
+  const dropdown=workspace.boardPicker;
+  const trigger=dropdown.querySelector('.area-trigger');
+  const option=dropdown.querySelectorAll('[data-area-value]').find(row=>row.dataset.areaValue===VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
+  assert.ok(option);
+  assert.equal(option.querySelector('strong').textContent,VIRTUAL_NOTE_DISPLAY_NAME);
+  assert.equal(option.querySelector('.board-identity-details').textContent,'Note\nBlack');
+  picker.dispatchEvent=event=>{
+    if(event.type==='change'){const result=workspace.selectEditorTarget(picker.value);picker.listeners?.get('change')?.();workspace.selection=result;}
+  };
+  trigger.onkeydown({key:'ArrowDown',preventDefault(){}});
+  const popup=dropdown.querySelector('.area-options');
+  const previous=dropdown.querySelectorAll('[data-area-value]').find(row=>row.dataset.areaValue==='second');
+  popup.onkeydown({key:'ArrowDown',target:previous,preventDefault(){}});
+  assert.equal(option.focused,true);
+  option.click();
+  const held=workspace.selection;
+  assert.equal(workspace.draft,note.draft);
+  assert.equal(workspace.cellAt({clientX:100,clientY:100}),44);
+  assert.equal(picker.value,VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
+  assert.equal(workspace.entryId,'flagship');
+  assert.equal(picker.disabled,false);
+  assert.equal(editor.focused,true);
+  assert.deepEqual(reads,[{type:'vestahome/current',product:'Note',entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID}]);
+  workspace.updatePicker();assert.equal(workspace.boardPicker,dropdown);
+  note.publishing=true;
+  await workspace.selectEditorTarget('second');
+  assert.equal(picker.value,VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
+  assert.deepEqual(connections,[]);
+  note.publishing=false;
+
+  // Background Flagship repair leaves the live selection and draft on Note.
+  await workspace.selectFlagshipTarget('second');
+  assert.equal(picker.value,VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
+  assert.equal(workspace.draft,note.draft);
+  const second=dropdown.querySelectorAll('[data-area-value]').find(row=>row.dataset.areaValue==='second');
+  second.onclick();
+  release({target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:2,visible:true,favorite:false,frame:note.draft.message()});
+  await held;
+  assert.deepEqual(connections,['second']);
+  assert.equal(note.snapshot,undefined);
+  assert.equal(picker.value,'second');
+  assert.equal(workspace.draft,flagship);
+  assert.equal(workspace.draft.cells[0],'A');
+  assert.equal(trigger.focused,true);
+  workspace.load=()=>{workspace.capabilities=capabilities;workspace.updatePicker();};
+  workspace.hass={...hass,user:{id:'viewer',is_admin:false}};
+  assert.equal(picker.options.some(row=>row.value===VIRTUAL_NOTE_WORKSPACE_TARGET_ID),false);
+  assert.equal(workspace.boardPicker.querySelectorAll('[data-area-value]').some(row=>row.dataset.areaValue===VIRTUAL_NOTE_WORKSPACE_TARGET_ID),false);
+}));
 
 test('Pending inline scheduling keeps focus in the date and time controls',()=>{
   const workspace=Object.create(Workspace.prototype),send={},picker={},other={};
@@ -69,9 +251,12 @@ test('Pending inline scheduling keeps focus in the date and time controls',()=>{
 
 test('dashboard suggests the exact physical board using its HA device identity',()=>{
   const entityId='binary_sensor.renamed_connection';
-  const hass={user:{is_admin:true},entities:{[entityId]:{platform:'vestahome',translation_key:'connection',device_id:'device'}},devices:{device:{identifiers:[['vestahome','board-entry']]}}};
+  const hass={user:{is_admin:true},entities:{[entityId]:{platform:'vestahome',translation_key:'connection',device_id:'device'}},devices:{device:{identifiers:[['vestahome','board-entry']]}},states:{[entityId]:{attributes:{vestahome_visible:true}}}};
   assert.deepEqual(boardCard.getEntitySuggestion(hass,entityId),{config:{type:'custom:vestahome-board-card',entry_id:'board-entry'}});
   assert.equal(boardCard.getEntitySuggestion({...hass,user:{is_admin:false}},entityId),null);
+  hass.states[entityId].attributes.vestahome_visible=false;
+  assert.equal(boardCard.getEntitySuggestion(hass,entityId),null);
+  hass.states[entityId].attributes.vestahome_visible=true;
   hass.devices.device.identifiers.push(['vestahome','second-entry']);
   assert.equal(boardCard.getEntitySuggestion(hass,entityId),null);
   assert.equal(boardCard.getEntitySuggestion(hass,'binary_sensor.unrelated'),null);
@@ -99,6 +284,7 @@ test('dashboard editor submits a named board choice through HA config-changed',(
   const initial={type:'custom:vestahome-board-card',finish:'White'};
   editor.render=()=>{};
   editor.setConfig(initial);
+  editor.boards=[{entry_id:'board-entry'}];
   editor.dispatchEvent=event=>{
     assert.equal(event.type,'config-changed');
     assert.equal(event.bubbles,true);
@@ -107,6 +293,57 @@ test('dashboard editor submits a named board choice through HA config-changed',(
   };
   editor.change('entry_id','board-entry');
   assert.equal(Object.hasOwn(initial,'entry_id'),false);
+});
+
+test('An open dashboard editor removes hidden targets and leaves the saved card config intact',async()=>{
+  const Editor=registry.get('vestahome-board-card-editor');
+  const editor=Object.create(Editor.prototype);
+  const visible={entry_id:'board-entry'};
+  const noteFrame={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))};
+  let subscription,physicalVisible=true,noteVisible=true,noteProfile,release,boardReads=0;
+  const connection={connected:true,async subscribeMessage(handler){subscription=handler;return ()=>{};},async sendMessagePromise(){}};
+  const hass={connection,user:{id:'owner',is_admin:true},async callWS(request){
+    if(request.type==='vestahome/current')return {target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:1,visible:noteVisible,
+      favorite:false,frame:noteFrame,...(noteProfile?{profile:noteProfile}:{})};
+    boardReads++;
+    return {boards:physicalVisible?[visible]:[],logical_values:['Blank'],observation_version:1};
+  }};
+  Object.assign(editor,{_hass:hass,isConnected:true,status:{},render(){},dispatchEvent(){assert.fail('A visibility change rewrote the card');}});
+  editor.setConfig({entry_id:visible.entry_id});
+  await editor.loadBoards(hass);
+  assert.deepEqual(editor.boards.map(board=>board.entry_id),[visible.entry_id,VIRTUAL_NOTE_WORKSPACE_TARGET_ID]);
+  const signal=async(sequence,scopes)=>{
+    subscription({version:1,subscription:3,sequence:String(sequence),scopes});
+    await editor.boardWatch.drain();
+    await editor.noteBoardWatch.drain();
+  };
+  const call=hass.callWS;
+  hass.callWS=request=>request.type==='vestahome/current'?call.call(hass,request):new Promise(resolve=>{release=resolve;});
+  const pending=editor.loadBoards(hass);
+  physicalVisible=false;
+  hass.callWS=call;
+  await signal(1,['boards']);
+  release({boards:[visible],logical_values:['Blank'],observation_version:1});
+  await pending;
+  assert.deepEqual(editor.boards.map(board=>board.entry_id),[VIRTUAL_NOTE_WORKSPACE_TARGET_ID]);
+  assert.equal(editor.config.entry_id,visible.entry_id);
+  editor.change('entry_id',visible.entry_id);
+  noteProfile={appearance:'White',area_id:'office'};
+  const previousBoardReads=boardReads;
+  await signal(2,['note_current']);
+  assert.equal(boardReads,previousBoardReads);
+  assert.equal(editor.boards[0].appearance,'White');
+  assert.equal(editor.boards[0].area_id,'office');
+  noteVisible=false;
+  const hidden=signal(3,['note_current','note_schedules']);
+  editor.change('entry_id',VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
+  await hidden;
+  assert.deepEqual(editor.boards,[]);
+  physicalVisible=true;
+  noteVisible=true;
+  await signal(4,['boards','note_current','note_schedules']);
+  assert.deepEqual(editor.boards.map(board=>board.entry_id),[visible.entry_id,VIRTUAL_NOTE_WORKSPACE_TARGET_ID]);
+  editor.disconnectedCallback();
 });
 
 function cardEditorFixture(document){
@@ -138,7 +375,8 @@ test('Dashboard board choice reuses workspace identity and popover while emittin
   choices[1].onclick();assert.equal(editor.boardPicker,picker);assert.equal(editor.config.entry_id,'two');
   assert.deepEqual(events,[{type:'custom:vestahome-board-card',entry_id:'two'}]);
   assert.equal(trigger.querySelector('strong').textContent,'Playground Assistant');
-  assert.equal(trigger.querySelector('.board-identity-details').textContent,'Virtual\nBlack');
+  assert.equal(trigger.querySelector('.board-identity-details').textContent,'Flagship\nBlack');
+  assert.equal(trigger.querySelector('.board-identity-bit').dataset.virtual,'true');
   editor.disconnectedCallback();choices[0].onclick();assert.equal(events.length,1);assert.equal(editor.boardPicker,null);
 }));
 
@@ -249,7 +487,7 @@ test('Playground context menu removes Blank and offers a working Heart only for 
   globalThis.document={createElement:node};globalThis.innerWidth=1200;globalThis.innerHeight=800;
   try{
     for(const variant of ['Heart','Degree']){
-      const w=workspace();w.entryId='synthetic';w.capabilities.boards=[{entry_id:'synthetic',special_bit:variant}];w.shadowRoot.append=()=>{};w.preview={children:[{getBoundingClientRect:rect}]};
+      const w=workspace();w.isConnected=true;w.entryId='synthetic';w.capabilities.boards=[{entry_id:'synthetic',special_bit:variant}];w.shadowRoot.append=()=>{};w.preview={children:[{getBoundingClientRect:rect}]};
       w.buildColorPicker();w.openColors();
       assert.equal(w.colorDialog.children.some(child=>child.tag==='h2'||child.tag==='button'),false);
       const choices=w.colorDialog.querySelectorAll(),heart=choices.find(choice=>choice.dataset.bitChoice==='Heart');

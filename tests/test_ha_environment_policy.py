@@ -29,7 +29,10 @@ class HaEnvironmentPolicyTests(unittest.TestCase):
         commands = {step.get("run"): step for step in runtime["steps"] if "run" in step}
         self.assertNotIn("if", commands["python -B -W error tools/bootstrap_ha.py"])
         self.assertEqual(
-            commands["artifacts/ha-env/bin/python -B -W error tools/run_ha_tests.py"]["if"], normal
+            commands["artifacts/ha-env/bin/python -B -W error tools/run_ha_tests.py --coverage"][
+                "if"
+            ],
+            normal,
         )
         self.assertEqual(
             commands[
@@ -45,6 +48,7 @@ class HaEnvironmentPolicyTests(unittest.TestCase):
     def test_native_attribution_selection_keeps_fixed_path_and_isolation_guards(self):
         for arguments, selected in (
             ([], "tests_ha"),
+            (["--coverage"], "tests_ha"),
             (["--native-attribution"], "tests_ha/test_native_attribution.py"),
         ):
             with self.subTest(arguments=arguments), tempfile.TemporaryDirectory() as temporary:
@@ -62,6 +66,9 @@ class HaEnvironmentPolicyTests(unittest.TestCase):
                     warnings_check.assert_called_once_with()
                     audit.assert_called_once_with(run_ha_tests.deny_network)
                     configuration, tests, directory = required.call_args.args
+                    self.assertEqual(
+                        required.call_args.kwargs, {"coverage": "--coverage" in arguments}
+                    )
                     self.assertEqual((configuration, tests), ("pytest-ha.ini", selected))
                     self.assertTrue(
                         directory.is_relative_to(Path(temporary) / "artifacts/ha-tests")

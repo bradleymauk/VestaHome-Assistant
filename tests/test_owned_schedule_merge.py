@@ -374,6 +374,36 @@ class AutomaticScheduleMergeTests(ConnectedLibraryFixture, unittest.TestCase):
     def snapshot(self):
         return self.pool.submit(self.ledger.snapshot).result(timeout=5)
 
+    def test_note_schedule_handoff_preserves_transition_and_refuses_flagship_strategy(self):
+        from custom_components.vestahome.domain.message import NoteMessage
+        from custom_components.vestahome.domain.publication_content import encode
+
+        self.scheduler.targets = lambda _: [
+            dict(id=self.target, name="Note", special_bit="Heart", product="Note")
+        ]
+        value = self.payload()
+        frame = encode(NoteMessage.blank())
+        options = {"strategy": "reverse-column", "step_size": 2, "step_interval_ms": 25}
+        value["entry"].update(message=frame, options=options)
+        self.call(value)
+        self.assertEqual(self.snapshot()["entries"][0]["options"], options)
+
+        unsupported = self.payload()
+        unsupported["entry"].update(message=frame, options={"strategy": "edges-to-center"})
+        with self.assertRaises(ScheduleError):
+            self.call(unsupported)
+        self.assertEqual(len(self.snapshot()["entries"]), 1)
+
+    def test_flagship_schedule_handoff_preserves_reviewed_transition(self):
+        value = self.payload()
+        options = {"strategy": "edges-to-center", "step_size": 2, "step_interval_ms": 25}
+        value["entry"]["options"] = options
+        self.call(value)
+        self.call(value)
+        entries = self.snapshot()["entries"]
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["options"], options)
+
     def test_private_default_shared_zone_and_reconnect_have_one_executor(self):
         value = self.payload()
         result = self.call(value)

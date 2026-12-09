@@ -343,8 +343,8 @@ class NativeAttributionTests(unittest.IsolatedAsyncioTestCase):
             Any=object,
             CONF_PLAYGROUND="playground",
             CONF_ORIGIN="origin",
+            CONF_PRODUCT="product",
             CONF_API_KEY="api_key",
-            DEFAULT_ORIGIN="http://synthetic.invalid:7000",
             DOMAIN="vestahome",
             ConnectionDraft=ConnectionDraft,
             InvalidCredential=InvalidCredential,
@@ -360,10 +360,14 @@ class NativeAttributionTests(unittest.IsolatedAsyncioTestCase):
             node for node in owner.body if getattr(node, "name", None) == "_async_connection_step"
         )
         exec(compile(ast.Module(body=[method], type_ignores=[]), str(path), "exec"), namespace)
-        for change in (False, True):
+        for change, product in ((False, "Flagship"), (False, "Note"), (True, "Note")):
             entry = SimpleNamespace(
                 entry_id="board-a",
-                data={"origin": "http://synthetic.invalid:7000", "api_key": "synthetic-key"},
+                data={
+                    "origin": "http://synthetic.invalid:7000",
+                    "api_key": "synthetic-key",
+                    **({"product": product} if product == "Note" else {}),
+                },
                 options={"setup_appearance": "White"},
             )
             flow = SimpleNamespace(
@@ -379,6 +383,7 @@ class NativeAttributionTests(unittest.IsolatedAsyncioTestCase):
                     )
                 ),
                 _async_abort_entries_match=MagicMock(),
+                _setup_alive=MagicMock(),
                 async_update_reload_and_abort=MagicMock(
                     return_value={"type": "abort", "reason": "reconfigure_successful"}
                 ),
@@ -398,6 +403,10 @@ class NativeAttributionTests(unittest.IsolatedAsyncioTestCase):
                 )
             self.assertEqual(
                 result["reason"], "configuration_changed" if change else "reconfigure_successful"
+            )
+            self.assertEqual(
+                namespace["async_verify_connection"].await_args.kwargs,
+                {"product": "Note"} if product == "Note" else {},
             )
             if change:
                 flow.async_update_reload_and_abort.assert_not_called()

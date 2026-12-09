@@ -11,7 +11,7 @@ from unittest.mock import patch
 from custom_components.vestahome.domain.scheduling import ScheduleError
 from custom_components.vestahome.note_playground import NotePlayground
 from tests.test_animation_player import SocketFreeTestLoop
-from tests.test_note_playground import FileStore, frame_with
+from tests.test_note_playground import FileStore, frame_with, publish_frame
 from tests.test_scheduling import synthetic_clock
 
 BEFORE = datetime(2026, 12, 1, 12, tzinfo=UTC)
@@ -49,9 +49,9 @@ class NoteScheduleFailureTests(unittest.IsolatedAsyncioTestCase):
 
     async def create(self, store, *, repeat="daily"):
         note = NotePlayground(store)
-        await note.publish(0, frame_with("A"))
+        await publish_frame(note, 0, frame_with("A"))
         await note.change_schedule(
-            1,
+            (await note.schedules())["revision"],
             "create",
             BEFORE,
             local="2026-12-01T12:01",
@@ -108,7 +108,7 @@ class NoteScheduleFailureTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(hide_first=hide_first):
                 storage = ControlledStore(self.root / f"race-{hide_first}.json")
                 note = await self.create(storage)
-                revision = (await note.schedules())["revision"]
+                revision = (await note.snapshot())["revision"]
                 storage.entered.clear()
                 storage.release.clear()
                 hide = partial(note.set_preferences, revision, visible=False)
@@ -167,7 +167,7 @@ class NoteScheduleFailureTests(unittest.IsolatedAsyncioTestCase):
                 proposed=frame_with("Heart"),
             )
             await owner.dispatch_schedules(first, started=first)
-            await owner.publish((await owner.read())[1], frame_with("B"))
+            await publish_frame(owner, (await owner.read())[1], frame_with("B"))
             reopened = NotePlayground(FileStore(path))
             await reopened.dispatch_schedules(datetime(2026, 3, 29, 1, tzinfo=UTC))
             self.assertEqual((await reopened.read())[0], frame_with("B"))
@@ -208,7 +208,7 @@ class NoteScheduleFailureTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual((await owner.read())[1], 1)
                         await owner.dispatch_schedules(first_fold)
                         self.assertEqual((await owner.read())[0], frame_with("Heart"))
-                    await owner.publish((await owner.read())[1], frame_with("B"))
+                    await publish_frame(owner, (await owner.read())[1], frame_with("B"))
                     reopened = NotePlayground(FileStore(path))
                     await reopened.dispatch_schedules(first_fold + timedelta(minutes=45))
                     during = await reopened.schedules()
@@ -301,7 +301,7 @@ class NoteScheduleFailureTests(unittest.IsolatedAsyncioTestCase):
                     sum(row["state"] == "active" for row in settled["entries"]),
                     1 if one_time else 2,
                 )
-                await reopened.publish(revision, frame_with("A"))
+                await publish_frame(reopened, revision, frame_with("A"))
                 repeated = NotePlayground(FileStore(path))
                 await repeated.dispatch_schedules(due + timedelta(seconds=1), started=due)
                 self.assertEqual((await repeated.read())[0], frame_with("A"))
@@ -347,7 +347,7 @@ class NoteScheduleFailureTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ScheduleError, "invalid_note_schedule"):
             await store.schedule_preview(reviewed["revision"], "no-such-row")
         await store.dispatch_schedules(DUE, started=BEFORE)
-        await store.publish((await store.read())[1], frame_with("B"))
+        await publish_frame(store, (await store.read())[1], frame_with("B"))
         reopened = NotePlayground(FileStore(path))
         with self.assertRaisesRegex(ScheduleError, "stale_schedules"):
             await reopened.schedule_preview(reviewed["revision"], row["id"])
@@ -362,7 +362,7 @@ class NoteScheduleFailureTests(unittest.IsolatedAsyncioTestCase):
     async def assert_no_replay(self, note, path):
         frame, revision = await note.read()
         self.assertNotEqual(frame, frame_with("B"))
-        await note.publish(revision, frame_with("B"))
+        await publish_frame(note, revision, frame_with("B"))
         before = path.read_bytes()
         reopened = NotePlayground(FileStore(path))
         await reopened.dispatch_schedules(DUE + timedelta(seconds=2), started=BEFORE)

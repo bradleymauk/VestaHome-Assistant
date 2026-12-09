@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from test_history_repository import capture
@@ -17,15 +18,18 @@ from custom_components.vestahome import history_backup
 from custom_components.vestahome.domain.history import HistoryError
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.publication import PublishStatus
+from custom_components.vestahome.gateway_approvals import ApprovalError
+from custom_components.vestahome.gateway_commit_fence import CommitFence
 from custom_components.vestahome.history_installation import HistoryInstallation
 from custom_components.vestahome.history_repository import HistoryRepository
 from custom_components.vestahome.library_database import LibraryStorageError
-from custom_components.vestahome.library_host import LibraryHost
+from custom_components.vestahome.library_host import DATA_KEY, LibraryHost
 from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.library_repository import SqliteLibrary
 from custom_components.vestahome.library_service import LibraryService
 from tests.queued_work import assert_queued
 from tests.test_animation_player import SocketFreeTestLoop
+from tests.test_schedule_authority import production_body
 
 
 class HistoryServiceTests(unittest.IsolatedAsyncioTestCase):
@@ -131,6 +135,64 @@ class HistoryServiceTests(unittest.IsolatedAsyncioTestCase):
             ("2", [], 1),
         )
         self.assertEqual((await self.service.async_get_playground()).revision, 0)
+
+    async def test_native_websocket_delete_rolls_back_when_admin_is_revoked_before_commit(self):
+        await self.host.async_start()
+        record = capture()
+        state = await self.service.async_record_history(record, PublishStatus.ACKNOWLEDGED, 0)
+        root = Path(__file__).parents[1] / "custom_components/vestahome"
+        adapter = production_body(
+            root / "history_websocket.py",
+            "websocket_history",
+            dict(
+                asyncio=asyncio,
+                DATA_KEY=DATA_KEY,
+                LEASE="history-test",
+                ERRORS={"history_original_missing", "unauthorized"},
+                CommitFence=CommitFence,
+                ApprovalError=ApprovalError,
+                HistoryError=HistoryError,
+                LibraryStorageError=LibraryStorageError,
+                _RequestLease=production_body(root / "library_websocket.py", "_RequestLease", {}),
+            ),
+        )
+        errors = []
+        client = SimpleNamespace(
+            user=SimpleNamespace(is_admin=True),
+            subscriptions={},
+            send_error=lambda _, code, _message: errors.append(code),
+            send_result=lambda *_: self.fail("The retired request must not return data."),
+        )
+        hass = SimpleNamespace(data={DATA_KEY: self.host})
+        command = dict(
+            op="delete",
+            store_id=state.store_id,
+            revision=str(state.revision),
+            operation_id="00000000-0000-0000-0000-000000000997",
+            identities=[record.summary.identity],
+            confirm=True,
+        )
+        entered, release, block = self.held()
+        with block:
+            task = asyncio.create_task(
+                adapter(
+                    hass,
+                    client,
+                    {"id": 1, "type": "vestahome/history", "payload": json.dumps(command)},
+                )
+            )
+            try:
+                await self.wait_thread(entered)
+                client.user.is_admin = False
+            finally:
+                release.set()
+                await task
+        self.assertEqual(errors, ["unauthorized"])
+        self.assertEqual(
+            await self.service.async_history_get(record.summary.identity, state.revision), record
+        )
+        with self.assertRaisesRegex(HistoryError, "history_original_missing"):
+            await self.service.async_history_request(json.dumps(command | {"original_only": True}))
 
     async def test_missing_history_is_not_created_and_library_stays_usable(self):
         self.history._path.unlink()

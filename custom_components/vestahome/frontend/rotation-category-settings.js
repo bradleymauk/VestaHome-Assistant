@@ -1,7 +1,7 @@
 import {CategorySettingsPanel} from './category-settings-panel.js';
 import {rotationMetadataPages,rotationCategoryOptions,rotationDisplayCategories} from './rotation-metadata.js';
 import {libraryError} from './library-client.js';
-import {scheduleId} from './schedule-panel.js';
+import {createUuid} from './original-checkpoint.js';
 import {savedFeedback} from './dialog-chrome.js';
 import {categoryDeleteReview} from './category-delete-review.js';
 import {UI_LABELS,ROTATION_LABELS,rotationCategoryDeleteHelp} from './board-labels.js';
@@ -46,7 +46,7 @@ export class RotationCategorySettings extends CategorySettingsPanel{
   add(){if(this.locked()||!this.create.open)return;return this.run(async valid=>{
     const name=this.library.names.normalize(this.create.querySelector('input').value),root=this.page?.entries.find(row=>row.parent===null);
     if(!root)throw libraryError('stale_page');
-    await this.commit('rotation_add_category',{identity:scheduleId(),name,parent:root.id},valid);await this.read(null,valid);this.create.close();
+    await this.commit('rotation_add_category',{identity:createUuid(),name,parent:root.id},valid);await this.read(null,valid);this.create.close();
   });}
   rename(entry,value){if(this.locked()||!entry.parent)return;return this.run(async valid=>{
     const name=this.library.names.normalize(value),button=[...this.q('[data-category-rows]').querySelectorAll('button')].find(button=>button.textContent===UI_LABELS.Save);

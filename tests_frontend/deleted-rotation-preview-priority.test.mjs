@@ -14,6 +14,18 @@ for(const saved of [false,true])test(`${saved?'Saved':'Deleted'} rotation viewpo
   assert.equal(view.payloads.size,24);
 },{saved}));
 
+for(const saved of [false,true])test(`${saved?'Saved':'Deleted'} exact Rotation previews reconcile the full list only at window boundaries`,()=>fixture(async({view,state})=>{
+  const scan=view.paint.bind(view);
+  let scans=0;
+  view.paint=()=>{scans++;return scan();};
+  view.observedBehind=true;
+  state.requests.length=0;
+  await view.loadWindow(24);
+  assert.equal(state.requests.filter(request=>request.op==='rotation_get'&&request.preview_revision).length,24);
+  assert.equal(view.payloads.size,24);
+  assert.equal(scans,2);
+},{saved}));
+
 for(const saved of [false,true])for(const visible of [false,true])test(`${saved?'Saved':'Deleted'} deferred preview growth ${visible?'keeps the visible caret on screen':'does not reclaim a manually scrolled-away caret'}`,()=>fixture(async({view,owner})=>{
   const record=view.rows.get(view.filtered()[32].id);let grown=false;
   Object.assign(view.list,{scrollTop:420,clientHeight:400,clientTop:0,getBoundingClientRect:()=>({top:0,bottom:400,height:400})});
@@ -25,17 +37,22 @@ for(const saved of [false,true])for(const visible of [false,true])test(`${saved?
   assert.equal(owner.workspace.shadowRoot.activeElement,record.choice);assert.equal(view.list.scrollTop,visible?820:420);
 },{saved}));
 
-for(const count of [64,128,200])for(const saved of [false,true])test(`${count} ${saved?'Saved deletes':'Deleted restores'} fence a coalesced preview burst and retain the survivor`,()=>fixture(async({view,owner,state})=>{
-  const entered=deferred(),release=deferred();let held=false;
-  state.hook=async request=>{if(request.op==='rotation_get_batch'&&!held){held=true;entered.resolve();await release.promise;}};
+for(const product of [null,'Note'])for(const count of [64,128,200])for(const saved of [false,true])test(`${product??'Flagship'} ${count} ${saved?'Saved deletes':'Deleted restores'} fence a coalesced preview burst and retain the survivor`,()=>fixture(async({view,owner,state})=>{
+  const entered=deferred(),release=deferred(),releaseWrite=deferred();let held=false;
+  state.hook=async request=>{
+    if(request.op==='rotation_get_batch'&&!held){held=true;entered.resolve();await release.promise;}
+    if(request.op==='execute')await releaseWrite.promise;
+  };
   const entries=view.filtered(),survivor=entries.at(-1),row=view.rows.get(survivor.id).row;
   view.list.scrollTop=420;view.list.scrollLeft=13;
   const preview=view.loadWindow(24);await entered.promise;
   view.selection=new Set(entries.slice(0,count).map(entry=>entry.id));
   const action=view.lifecycle(saved?'delete':'restore');
   view.queueWindow(40);view.queueWindow(56);view.queueWindow(72);
-  await deletedFlush();assert.equal(owner.working,true);assert.equal(state.executions,0);
-  release.resolve();
+  await deletedFlush();
+  const pending=owner.working&&state.executions===0;
+  release.resolve();releaseWrite.resolve();
+  assert.equal(pending,true);
   if(saved){for(let i=0;i<300&&!view.review?.open;i++)await Promise.resolve();assert.equal(view.review?.open,true);view.review.querySelector('footer').children.at(-1).click();}
   await action;await preview;await view.windowTask;
   assert.equal(state.executions,Math.ceil(count/64));assert.equal(owner.refreshes,0);
@@ -43,7 +60,7 @@ for(const count of [64,128,200])for(const saved of [false,true])test(`${count} $
   const firstExecute=state.requests.findIndex(request=>request.op==='execute');
   assert.equal(state.requests.slice(1,firstExecute).some(request=>request.op==='rotation_get_batch'||request.op==='rotation_get'),false);
   assert.equal(owner.invalidations,0);assert.equal(owner.working,false);assert.equal(owner.client.unresolved,false);
-},{saved,count:count+1}));
+},{saved,count:count+1,product}));
 
 for(const saved of [false,true])test(`Large ${saved?'delete':'restore'} lost reply settles only its original after a pending preview`,()=>fixture(async({view,owner,state,client})=>{
   owner.purge=recordNode('dialog');
@@ -67,8 +84,8 @@ for(const saved of [false,true])test(`Large ${saved?'delete':'restore'} lost rep
   assert.equal(state.executions,2);assert.equal(owner.refreshes,1);assert.match(owner.library.querySelector('[data-error]').textContent,/128 of 200/);
   assert.equal(owner.bulkSequence,null);assert.equal(client.unresolved,false);assert.equal(owner.working,false);
 },{saved,count:201}));
-async function fixture(action,{saved=false,count=100}={}){return withRecordDom(async document=>{
-  const f=await deletedFixture(document,count);
+async function fixture(action,{saved=false,count=100,product=null}={}){return withRecordDom(async document=>{
+  const f=await deletedFixture(document,count,product);
   if(saved){f.owner.view='saved';for(const row of f.state.entries)Object.assign(row,{trashed:false,deleted_utc:null});}
   await f.initialize();await f.view.selectSection('rotations');f.state.requests.length=0;await action(f);
 });}

@@ -69,6 +69,62 @@ class RotationPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncio
         values["collection"] = (await self.send(actor, "policy"))["collection"]
         return await self.send(actor, op, **values)
 
+    async def test_flagship_schedule_does_not_replay_after_ack_and_before_settlement(self):
+        from tests.test_scheduling import board
+
+        await self.check_interrupted_physical_schedule(board())
+
+    async def test_note_schedule_does_not_replay_after_ack_and_before_settlement(self):
+        from custom_components.vestahome.domain.message import NoteMessage
+        from custom_components.vestahome.domain.publication_content import encode
+
+        await self.physical_note()
+        await self.check_interrupted_physical_schedule(encode(NoteMessage.blank()))
+
+    async def check_interrupted_physical_schedule(self, frame):
+        from datetime import timedelta
+        from unittest.mock import patch
+
+        from custom_components.vestahome.schedule_runtime import ScheduleRuntime
+        from custom_components.vestahome.schedule_store import ScheduleStore
+        from tests.test_scheduling import definition, request
+
+        store = self.library.service._schedules
+        snapshot = await self.worker(store.snapshot)
+        change = request(
+            snapshot, id=str(uuid4()), definition=definition(target=BOARD) | {"message": frame}
+        )
+        await self.api("alice", "schedule_change", change=change, private=False, confirmed=False)
+        runtime = self.library.scheduler
+        await runtime.tick()
+        self.now += timedelta(minutes=1)
+        call = runtime.call
+
+        async def interrupt_finish(method, *args, **kwargs):
+            if method == store.finish:
+                raise OSError("Synthetic settlement interruption")
+            return await call(method, *args, **kwargs)
+
+        with (
+            patch.object(runtime, "call", interrupt_finish),
+            self.assertRaisesRegex(OSError, "settlement interruption"),
+        ):
+            await runtime.tick()
+        self.assertEqual(len(self.sends), 1)
+        claimed = await self.worker(store.snapshot)
+        self.assertEqual(claimed["entries"][0]["state"], "claimed")
+        await runtime.close()
+
+        reopened = self.library.service._schedules = ScheduleStore(store.path)
+        new_runtime = self.library.scheduler = ScheduleRuntime(
+            self.library.service, runtime.resolve, runtime.timezone, clock=lambda: self.now
+        )
+        await new_runtime.tick()
+        await new_runtime.tick()
+        settled = await self.worker(reopened.snapshot)
+        self.assertEqual(settled["entries"][0]["state"], "uncertain")
+        self.assertEqual(len(self.sends), 1)
+
     async def prepare_rotation(self, actor="alice", *, identity=None):
         self.library.connected_rotations.clock = lambda: self.now
         definition, _, _ = await self.rotation(actor)
@@ -148,6 +204,536 @@ class RotationPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncio
         )
         self.assertEqual(original["acknowledged_slots"], 1)
         self.assertEqual(original["state"], "active")
+
+    async def test_archived_connected_original_crosses_worker_with_authority(self):
+        await self.check_archived_replaced_original(self.prepare_rotation)
+
+    async def test_physical_note_replacement_acknowledges_each_run_and_recovers_the_original(self):
+        definition = await self.physical_note()
+
+        async def prepare():
+            return await self.api(
+                "alice",
+                "rotation_publish_prepare",
+                operation=str(uuid4()),
+                target=BOARD,
+                product="Note",
+                name="Note Rotation",
+                definition=to_data(definition),
+            )
+
+        await self.check_archived_replaced_original(prepare)
+
+    async def check_archived_replaced_original(self, prepare):
+        from unittest.mock import patch
+
+        with patch(
+            "custom_components.vestahome.rotation_run_records.RETAINED_TERMINAL_PAYLOADS", 1
+        ):
+            prepared = await prepare()
+            self.assertTrue((await self.execute_rotation(prepared))["first_acknowledged"])
+            for _ in range(2):
+                self.assertTrue(
+                    (await self.execute_rotation(await prepare()))["first_acknowledged"]
+                )
+        original = await self.api(
+            "alice", "rotation_publish_original", operation=prepared["operation"]
+        )
+        self.assertEqual(original["state"], "replaced")
+        self.assertTrue(original["archived"])
+        self.assertIsNone(original["acknowledged_slots"])
+        self.assertEqual(original["operation"], prepared["operation"])
+        self.assertEqual(len(self.sends), 3)
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            await self.api("bob", "rotation_publish_original", operation=prepared["operation"])
+        self.assertEqual(len(self.sends), 3)
+
+    async def physical_note(self):
+        import json
+        from functools import partial
+        from types import SimpleNamespace
+
+        from custom_components.vestahome.domain.shared_settings import SharedSettings
+        from custom_components.vestahome.shared_settings_host import SharedSettingsHost
+        from custom_components.vestahome.shared_settings_store import SharedSettingsStore
+        from tests.test_shared_settings import BOARDS, ZONES
+
+        previous = self.library.shared_settings.host
+        value = (await previous.read(live)).document()
+        value["boards"][0]["device_type"] = "Note"
+        value["preferred"] = None
+        await previous.stop()
+        settings = SharedSettings(json.dumps(value).encode())
+        store = SharedSettingsStore(self.directory / "note-shared-settings", settings.context)
+        await self.worker(partial(store.initialize, settings, BOARDS, ZONES))
+        self.library.shared_settings = SimpleNamespace(
+            host=SharedSettingsHost(store, self.worker), zones=ZONES
+        )
+        self.library.connected_schedules.settings = self.library.shared_settings
+        self.target.product = "Note"
+        host = self.library.connected_rotations
+        host.clock = lambda: self.now
+        return fixture.ConnectedRotationTests.note_rotation(self)[1]
+
+    async def test_native_saved_note_actions_recover_lost_replies_from_real_connected_owner(self):
+        await self.run_native_saved_note_actions()
+
+    async def test_native_saved_note_rotation_deleted_after_lookup_never_dispatches(self):
+        await self.run_native_saved_note_actions(delete_after="rotation_get")
+
+    async def test_native_saved_note_rotation_deleted_after_prepare_never_dispatches(self):
+        await self.run_native_saved_note_actions(delete_after="rotation_publish_prepare")
+
+    async def test_native_saved_flagship_rotation_deleted_after_lookup_never_dispatches(self):
+        import json
+        import sys
+        from types import SimpleNamespace as NS
+        from unittest.mock import patch
+
+        from custom_components.vestahome import native_actions
+        from custom_components.vestahome.connected_publication import ConnectedPublication
+        from custom_components.vestahome.domain.saved_rotation import ROOT_ID
+
+        definition, _, _ = await self.rotation()
+        policy = await self.send("alice", "policy")
+        identity = str(uuid4())
+        recipe = dict(
+            collection=policy["collection"],
+            generation=policy["generation"],
+            command="rotation_save",
+            arguments=dict(
+                identity=identity,
+                revision="0",
+                name="Automation fixture",
+                category_id=ROOT_ID,
+                definition=to_data(definition),
+            ),
+        )
+        prepared = await self.send("alice", "prepare", **recipe)
+        saved = await self.send(
+            "alice", "execute", **recipe, token=prepared["token"], confirmed=True
+        )
+        connected = self.library.connected_library
+        resolve = self.library.connected_rotations.publications.context.resolve
+        connected.publications = ConnectedPublication(connected, resolve, clock=lambda: self.now)
+        send = connected.request
+
+        async def delete_after_lookup(actor, payload, admission):
+            reply = await send(actor, payload, admission)
+            if json.loads(payload)["op"] == "rotation_get":
+                current = await self.send("alice", "policy")
+                deletion = recipe | dict(
+                    generation=current["generation"],
+                    command="rotation_delete",
+                    arguments=dict(identity=identity, revision=saved["references"][0][1]),
+                )
+                permit = await self.send("alice", "prepare", **deletion)
+                await self.send(
+                    "alice", "execute", **deletion, token=permit["token"], confirmed=True
+                )
+            return reply
+
+        async def administrator(_):
+            return NS(is_active=True, is_admin=True)
+
+        entry = NS(entry_id="synthetic")
+        hass = NS(data={"vestahome_library": self.library}, auth=NS(async_get_user=administrator))
+        call = NS(
+            service="start_rotation",
+            context=NS(user_id="offline-admin"),
+            data=dict(config_entry_id=entry.entry_id, rotation_id=identity),
+        )
+        with (
+            patch.object(connected, "request", delete_after_lookup),
+            patch.dict(
+                sys.modules,
+                {
+                    "custom_components.vestahome.websocket": NS(
+                        _loaded_board=lambda *_: (entry, self.target)
+                    )
+                },
+            ),
+            self.assertRaisesRegex(LibraryError, "connected_unauthorized"),
+        ):
+            await native_actions.execute(hass, call)
+        self.assertEqual(self.sends, [])
+
+    async def run_native_saved_note_actions(self, *, delete_after=None):
+        import json
+        import sys
+        from functools import partial
+        from types import SimpleNamespace as NS
+        from unittest.mock import patch
+
+        from custom_components.vestahome import native_actions
+        from custom_components.vestahome.connected_library_product_upgrade import (
+            ProductConnectedLibraryCandidate,
+            copy_product_candidate,
+        )
+        from custom_components.vestahome.connected_publication import ConnectedPublication
+        from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
+        from custom_components.vestahome.domain.message import NoteMessage
+        from custom_components.vestahome.domain.saved_rotation import ROOT_ID
+        from custom_components.vestahome.native_catalogue import choices
+
+        await self.physical_note()
+        connected = self.library.connected_library
+        destination = self.directory / "automation-products.sqlite3"
+        await self.worker(
+            partial(
+                copy_product_candidate, connected.repository.database._path, destination, self.text
+            )
+        )
+        connected.repository = ProductConnectedLibraryCandidate(destination, self.text)
+        await self.worker(connected.repository.validate_startup)
+        self.library.target_presentation = lambda: None
+        resolve = self.library.connected_rotations.publications.context.resolve
+        connected.publications = ConnectedPublication(connected, resolve, clock=lambda: self.now)
+        policy = await self.send("alice", "policy")
+        frame = NoteMessage.blank()
+        recipe = dict(
+            product="Note",
+            collection=policy["collection"],
+            generation=policy["generation"],
+            command="create",
+            arguments=dict(
+                category_id=SAVED_CATEGORY_ID, name="Automation fixture", message=frame.to_data()
+            ),
+        )
+        prepared = await self.send("alice", "prepare", **recipe)
+        saved = await self.send(
+            "alice", "execute", **recipe, token=prepared["token"], confirmed=True
+        )
+        source = saved["references"][0][0]
+        policy = await self.send("alice", "policy")
+        rotation = str(uuid4())
+        recipe.update(
+            generation=policy["generation"],
+            command="rotation_save",
+            arguments=dict(
+                identity=rotation,
+                revision="0",
+                name="Automation rotation",
+                category_id=ROOT_ID,
+                definition=dict(
+                    version=2,
+                    product="Note",
+                    frequency_minutes=5,
+                    duration_minutes=20,
+                    entries=[
+                        dict(
+                            id=str(uuid4()), board=source, message=frame.to_data(), transition=None
+                        )
+                        for _ in range(2)
+                    ],
+                ),
+            ),
+        )
+        prepared = await self.send("alice", "prepare", **recipe)
+        saved_rotation = await self.send(
+            "alice", "execute", **recipe, token=prepared["token"], confirmed=True
+        )
+        operations = []
+        send = connected.request
+
+        async def lose_reply(actor, payload, admission):
+            op = json.loads(payload)["op"]
+            operations.append(op)
+            reply = await send(actor, payload, admission)
+            if op == delete_after:
+                current = await self.send("alice", "policy")
+                deletion = dict(
+                    product="Note",
+                    collection=current["collection"],
+                    generation=current["generation"],
+                    command="rotation_delete",
+                    arguments=dict(identity=rotation, revision=saved_rotation["references"][0][1]),
+                )
+                prepared_delete = await self.send("alice", "prepare", **deletion)
+                await self.send(
+                    "alice", "execute", **deletion, token=prepared_delete["token"], confirmed=True
+                )
+                return reply
+            if op in {"publish_execute", "rotation_publish_execute"}:
+                raise OSError("Synthetic lost automation reply")
+            return reply
+
+        async def administrator(_):
+            return NS(is_active=True, is_admin=True)
+
+        entry = NS(entry_id="synthetic")
+        hass = NS(data={"vestahome_library": self.library}, auth=NS(async_get_user=administrator))
+        boards, rotations = await choices(hass)
+        self.assertIn({"value": source, "label": "Automation fixture (Note)"}, boards)
+        self.assertIn({"value": rotation, "label": "Automation rotation (Note)"}, rotations)
+        call = NS(
+            service="publish_saved_board",
+            context=NS(user_id="offline-admin"),
+            data=dict(config_entry_id=entry.entry_id, saved_board_id=saved["references"][0][0]),
+        )
+        with (
+            patch.object(connected, "request", lose_reply),
+            patch.dict(
+                sys.modules,
+                {
+                    "custom_components.vestahome.websocket": NS(
+                        _loaded_board=lambda *_: (entry, self.target)
+                    )
+                },
+            ),
+        ):
+            result = await native_actions.execute(hass, call)
+            self.assertEqual(result["outcome"], "published")
+            self.assertEqual(operations[-2:], ["publish_execute", "publish_original"])
+            call.service = "start_rotation"
+            call.data = dict(config_entry_id=entry.entry_id, rotation_id=rotation)
+            if delete_after == "rotation_get":
+                with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                    await native_actions.execute(hass, call)
+                self.assertNotIn("rotation_publish_execute", operations)
+                self.assertEqual(self.sends, [frame])
+                return
+            result = await native_actions.execute(hass, call)
+            if delete_after:
+                self.assertNotEqual(result["outcome"], "started")
+                self.assertEqual(operations.count("rotation_publish_execute"), 1)
+                self.assertEqual(self.sends, [frame])
+                return
+            self.assertEqual(result["outcome"], "started")
+        self.assertEqual(operations[-2:], ["rotation_publish_execute", "rotation_publish_original"])
+        self.assertEqual(self.sends, [frame, frame])
+
+    async def test_physical_note_publication_original_survives_replacement_without_a_resend(self):
+        from custom_components.vestahome.connected_publication import ConnectedPublication
+        from custom_components.vestahome.domain.message import NoteMessage
+        from custom_components.vestahome.domain.publication_content import encode
+
+        await self.physical_note()
+        connected = self.library.connected_library
+        resolve = self.library.connected_rotations.publications.context.resolve
+        connected.publications = ConnectedPublication(connected, resolve, clock=lambda: self.now)
+        operation = str(uuid4())
+        fields = dict(
+            operation=operation,
+            target=BOARD,
+            message=encode(NoteMessage.blank()),
+            options={"strategy": "column", "step_size": 2, "step_interval_ms": 25},
+        )
+        prepared = await self.api("alice", "publish_prepare", **fields)
+        confirmation = dict(operation=operation, permit=prepared["permit"], confirmed=False)
+        self.assertEqual(self.sends, [])
+        self.uncertain = True
+        attempted = await self.api("alice", "publish_execute", **confirmation)
+        self.assertEqual(attempted["state"], "uncertain")
+        await connected.publications.close()
+        connected.publications = ConnectedPublication(connected, resolve, clock=lambda: self.now)
+        self.assertEqual(
+            await self.api(
+                "alice", "publish_original", operation=operation, permit=prepared["permit"]
+            ),
+            attempted,
+        )
+        self.assertEqual(await self.api("alice", "publish_prepare", **fields), attempted)
+        self.assertEqual(await self.api("alice", "publish_execute", **confirmation), attempted)
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            await self.api(
+                "bob", "publish_original", operation=operation, permit=prepared["permit"]
+            )
+        self.assertEqual(self.sends, [NoteMessage.blank()])
+        self.assertEqual(self.send_options, [fields["options"]])
+
+    async def test_physical_note_rotation_uses_native_target_and_retains_original_and_history(self):
+        from dataclasses import replace
+
+        from custom_components.vestahome.domain.message import NoteMessage
+        from custom_components.vestahome.domain.rotations import RotationTransition
+        from tests.test_connected_rotation_host import TICKS_PER_MINUTE
+
+        definition = await self.physical_note()
+        strategies = ("column", "reverse-column")
+        definition = replace(
+            definition,
+            entries=tuple(
+                replace(entry, transition=RotationTransition(strategy, 25, 2))
+                for entry, strategy in zip(definition.entries, strategies, strict=True)
+            ),
+        )
+        host = self.library.connected_rotations
+        ticks = [0]
+        host.runtime.clock = lambda: ticks[0]
+        prepared = await self.api(
+            "alice",
+            "rotation_publish_prepare",
+            operation=str(uuid4()),
+            target=BOARD,
+            product="Note",
+            name="Physical Note rotation",
+            definition=to_data(definition),
+        )
+        self.assertEqual(self.sends, [])
+        self.assertTrue((await self.execute_rotation(prepared))["first_acknowledged"])
+        self.assertEqual(self.sends, [NoteMessage.blank()])
+        ticks[0] = 5 * TICKS_PER_MINUTE
+        self.uncertain = True
+        from custom_components.vestahome.domain.rotation_execution import RunError
+
+        with self.assertRaises(RunError):
+            await host.tick()
+        self.assertEqual(self.sends, [NoteMessage.blank()] * 2)
+        self.assertEqual(
+            self.send_options,
+            [dict(strategy=strategy, step_interval_ms=25, step_size=2) for strategy in strategies],
+        )
+        # Drop the in-memory permit to exercise the durable original lookup.
+        host.publications.plans.clear()
+        host.publications.context.permits.clear()
+        original = await self.api(
+            "alice", "rotation_publish_original", operation=prepared["operation"]
+        )
+        self.assertEqual(
+            (original["target"], original["state"], original["acknowledged_slots"]),
+            (BOARD, "uncertain", 1),
+        )
+        await host.tick()
+        self.assertEqual(len(self.sends), 2)
+        history = await self.api("controller", "rotation_history_mixed", product="Note")
+        (row,) = history["entries"]
+        self.assertEqual(row["target_id"], BOARD)
+        verified = await self.api(
+            "controller",
+            "rotation_history_get",
+            product="Note",
+            identity=row["identity"],
+            revision=row["revision"],
+            cursor=0,
+        )
+        self.assertEqual(verified["definition"]["product"], "Note")
+        self.assertEqual([slot["slot"] for slot in verified["slots"]], [0])
+
+    async def test_scheduled_physical_note_board_recovers_original_without_replay(self):
+        from datetime import timedelta
+
+        from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
+        from custom_components.vestahome.domain.publication_content import encode
+        from custom_components.vestahome.domain.scheduling import ScheduleError
+        from tests.test_scheduling import definition, request
+
+        await self.physical_note()
+        snapshot = await self.worker(self.store.snapshot)
+        wrong = request(
+            snapshot,
+            id=str(uuid4()),
+            definition=definition(target=BOARD) | {"message": encode(LogicalMessage.blank())},
+        )
+        with self.assertRaisesRegex(ScheduleError, "target_unavailable"):
+            await self.send(
+                "alice", "schedule_change", change=wrong, private=False, confirmed=False
+            )
+
+        frame = NoteMessage.blank()
+        options = {"strategy": "reverse-column", "step_size": 2, "step_interval_ms": 25}
+        fields = definition(target=BOARD) | {"message": encode(frame), "options": options}
+        change = request(snapshot, id=str(uuid4()), definition=fields)
+        result = await self.send(
+            "alice", "schedule_change", change=change, private=False, confirmed=False
+        )
+        self.assertEqual(result["entries"][0]["id"], change["id"])
+        original = await self.send(
+            "alice",
+            "schedule_original",
+            store_id=change["store_id"],
+            operation=change["request_id"],
+        )
+        self.assertEqual(original["outcome"], "committed")
+        current = await self.send("alice", "schedules")
+        point = await self.send(
+            "alice", "schedule_get", id=change["id"], generation=current["generation"]
+        )
+        self.assertEqual(point["entry"]["message"], encode(frame))
+        self.assertEqual(point["entry"]["options"], options)
+        self.assertEqual(self.sends, [])
+
+        self.uncertain = True
+        await self.library.scheduler.tick()
+        self.now += timedelta(minutes=1)
+        await self.library.scheduler.tick()
+        await self.library.scheduler.tick()
+        self.assertEqual(self.sends, [frame])
+        self.assertEqual(self.send_options, [options])
+        latest = await self.worker(self.store.snapshot)
+        self.assertEqual(latest["entries"][0]["reason"], "delivery_uncertain")
+
+    async def test_scheduled_physical_note_rotation_keeps_uncertain_delivery(self):
+        from datetime import timedelta
+
+        from custom_components.vestahome.domain.message import NoteMessage
+        from custom_components.vestahome.domain.publication_content import encode
+        from tests.test_scheduling import definition as schedule_definition
+        from tests.test_scheduling import request
+
+        definition = await self.physical_note()
+        snapshot = await self.worker(self.store.snapshot)
+        fields = schedule_definition(target=BOARD) | {"message": encode(definition)}
+        change = request(snapshot, id=str(uuid4()), definition=fields)
+        result = await self.send(
+            "alice", "schedule_rotation_change", change=change, private=True, confirmed=False
+        )
+        self.assertEqual(result["entries"][0]["id"], change["id"])
+        self.assertEqual(self.sends, [])
+        self.uncertain = True
+        await self.library.scheduler.tick()
+        self.now += timedelta(minutes=1)
+        await self.library.scheduler.tick()
+        await self.library.scheduler.tick()
+        stored = await self.worker(self.store.snapshot)
+        self.assertEqual(
+            self.sends,
+            [NoteMessage.blank()],
+            [(row["state"], row["reason"]) for row in stored["entries"]],
+        )
+        run = await self.api("alice", "rotation_publish_pending", target=BOARD)
+        self.assertEqual(
+            (run["target"], run["state"], run["acknowledged_slots"]), (BOARD, "uncertain", 0)
+        )
+        snapshot = await self.worker(self.store.snapshot)
+        row = next(entry for entry in snapshot["entries"] if entry["id"] == change["id"])
+        self.assertEqual(row["reason"], "delivery_uncertain")
+
+    async def test_pending_rotation_absence_cannot_cross_retired_admission(self):
+        from unittest.mock import patch
+
+        _, access, _ = await self.rotation()
+        owner = self.library.connected_rotations
+        collection = (await self.send("alice", "policy"))["collection"]
+        entered, release = asyncio.Event(), asyncio.Event()
+        call = owner.call
+
+        async def hold_active(operation, *args, **kwargs):
+            result = await call(operation, *args, **kwargs)
+            if operation == owner.store.active:
+                entered.set()
+                await release.wait()
+            return result
+
+        allowed = True
+
+        def admission():
+            if not allowed:
+                raise LibraryError("retired_discovery")
+
+        request = {"op": "rotation_publish_pending", "collection": collection, "target": BOARD}
+        with patch.object(owner, "call", side_effect=hold_active):
+            pending = asyncio.create_task(
+                owner.publications.request(access, request, admission, None)
+            )
+            try:
+                await asyncio.wait_for(entered.wait(), 2)
+                allowed = False
+            finally:
+                release.set()
+            with self.assertRaisesRegex(LibraryError, "retired_discovery"):
+                await pending
+        self.assertEqual(self.sends, [])
 
     async def test_expired_permit_reports_known_no_dispatch_and_never_starts(self):
         ticks = [0]

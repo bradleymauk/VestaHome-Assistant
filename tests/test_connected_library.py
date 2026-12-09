@@ -15,13 +15,14 @@ from custom_components.vestahome.connected_library_product_upgrade import (
     copy_product_candidate,
 )
 from custom_components.vestahome.connected_library_repository import ConnectedLibraryRepository
-from custom_components.vestahome.connected_library_wire import dispatch
+from custom_components.vestahome.connected_library_wire import HistoryRequest, dispatch
 from custom_components.vestahome.connected_role_store import ConnectedRoleStore
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.connected_access import COLOR_FIELD
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.library_mutations import LibraryMutations
 from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
+from custom_components.vestahome.domain.saved_rotation import ROOT_ID as ROTATION_ROOT
 from custom_components.vestahome.library_catalog_repository import CatalogRepository
 from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.library_installation import InstallationRepository
@@ -130,6 +131,125 @@ class ConnectedLibraryFixture:
 
 
 class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
+    def test_private_board_permissions_and_original_recovery_match_across_products(self):
+        mixed = self.directory / "permission-parity.sqlite3"
+        copy_product_candidate(self.directory / "library.sqlite3", mixed, self.text)
+        self.repository = ProductConnectedLibraryCandidate(mixed, self.text)
+        self.repository.validate_startup()
+
+        def wire(product):
+            return {"product": "Note"} if product == "Note" else {}
+
+        def prepare(product, command, arguments):
+            policy = self.request("alice", "policy")
+            fields = dict(
+                generation=policy["generation"],
+                collection=policy["collection"],
+                command=command,
+                arguments=arguments,
+                **wire(product),
+            )
+            approval = self.request("alice", "prepare", **fields)
+            return fields | dict(
+                token=approval["token"], confirmed=approval["confirmation_required"]
+            )
+
+        def read_result(actor, product, identity):
+            try:
+                options = wire(product) if product == "Note" else {"presentation": True}
+                return "message" in self.request(actor, "get", identity=identity, **options)
+            except LibraryError as error:
+                return error.code
+
+        held = {}
+        access = {}
+        for product, frame in (("Flagship", self.message), ("Note", NoteMessage.blank().to_data())):
+            with self.subTest(product=product):
+                request = prepare(
+                    product,
+                    "create",
+                    dict(
+                        name=f"Private {product}",
+                        category_id=SAVED_CATEGORY_ID,
+                        message=frame,
+                        private=True,
+                    ),
+                )
+                generation_before = int(self.generation())
+                self.request("alice", "execute", **request)  # Discard the accepted reply.
+                original = self.request(
+                    "alice", "reconcile", token=request["token"], **wire(product)
+                )
+                identity, revision = original["references"][0]
+                self.assertEqual(int(self.generation()), generation_before + 1)
+                self.assertEqual(
+                    self.request("alice", "reconcile", token=request["token"], **wire(product)),
+                    original,
+                )
+                self.assertEqual(int(self.generation()), generation_before + 1)
+                for actor in ("bob", "owner", "admin"):
+                    with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                        self.request(actor, "reconcile", token=request["token"], **wire(product))
+                access[product] = [
+                    read_result(actor, product, identity)
+                    for actor in ("alice", "bob", "owner", "admin", "controller")
+                ]
+                self.assertTrue(access[product][0] is True and access[product][-1] is True)
+                self.assertNotIn(True, access[product][1:-1])
+                with self.assertRaisesRegex(LibraryError, "stale_revision"):
+                    prepare(product, "rename", dict(identity=identity, revision="2", name="Stale"))
+                held[product] = (
+                    identity,
+                    prepare(
+                        product,
+                        "rename",
+                        dict(identity=identity, revision=revision, name="Retired"),
+                    ),
+                )
+
+        self.assertEqual(access["Flagship"], access["Note"])
+        roles = self.roles.read()
+        group = roles["computers"]["alice"]["group"]
+        self.roles.set_role(roles["revision"], group, "Owner", before_commit=live)
+        unchanged = self.generation()
+        for product, (identity, request) in held.items():
+            with self.subTest(product=product):
+                with self.assertRaisesRegex(LibraryError, "connected_policy_changed"):
+                    self.request("alice", "execute", **request)
+                item = self.request("alice", "get", identity=identity, **wire(product))
+                self.assertEqual(item["name"], f"Private {product}")
+                self.assertEqual(self.generation(), unchanged)
+
+    def test_visible_board_window_is_generation_bound_and_keeps_view_authority(self):
+        board = self.create(private=True)
+        arguments = {"identities": [board["id"]], "generation": self.generation()}
+        window = self.request("alice", "get_boards", presentation=True, **arguments)
+        self.assertEqual([entry["id"] for entry in window["entries"]], [board["id"]])
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            self.request("bob", "get_boards", presentation=True, **arguments)
+        self.create(name="Advances generation")
+        self.assertEqual(
+            self.request("alice", "get_boards", presentation=True, **arguments), {"status": "stale"}
+        )
+        with self.assertRaisesRegex(LibraryError, "stale_generation"):
+            self.request("alice", "get_boards", **arguments)
+
+    def test_history_admission_is_the_same_for_both_products(self):
+        collection = self.request("alice", "policy")["collection"]
+
+        def history(actor, product):
+            payload = json.dumps(
+                dict(version=2, op="history_list", collection=collection, product=product)
+            )
+            return dispatch(self.repository, self.authority, self.actors[actor], payload, Fence())
+
+        for actor in ("alice", "owner", "admin", "controller"):
+            for product in ("Note", "Flagship"):
+                with self.subTest(actor=actor, product=product):
+                    request = history(actor, product)
+                    self.assertIsInstance(request, HistoryRequest)
+                    self.assertEqual(request.request["product"], product)
+
     def test_browser_active_counts_are_atomic_visibility_filtered_and_policy_bound(self):
         first = self.create(name="First")
         self.create(name="Second", private=True)
@@ -171,6 +291,45 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
             self.request("controller", "board_category_counts", **binding)
 
+    def test_flagship_compact_peer_moves_supply_authorized_counts_for_both_board_scopes(self):
+        category = self.execute("alice", "add_category", {"name": "Peer Board destination"})[
+            "references"
+        ][0][0]
+        rows = [self.create(name=f"Peer Board {index}", private=index == 72) for index in range(73)]
+        base = self.generation()
+        for row in rows:
+            self.execute("alice", "move", self.item_arguments(row) | {"category_id": category})
+        policy = self.request("bob", "policy")
+        fields = dict(
+            collection=policy["collection"],
+            generation=policy["generation"],
+            base_generation=base,
+            policy_revision=policy["policy_revision"],
+            compact_moves=True,
+        )
+        expected = [dict(id=row["id"], category_id=category, revision="2") for row in rows[:-1]]
+        for users_only in (True, False):
+            with self.subTest(users_only=users_only):
+                delta = self.request("bob", "library_peer_delta", **fields, users_only=users_only)[
+                    "delta"
+                ]
+                self.assertEqual(delta["moves"], dict(kind="boards", rows=expected))
+                self.assertEqual(delta["entries"], [])
+                self.assertNotIn(rows[-1]["id"], str(delta))
+                categories = self.request(
+                    "bob", "categories", limit=64, presentation=True, users_only=users_only
+                )
+                self.assertEqual(delta["active_counts"]["active"], categories["counts"]["active"])
+                self.assertEqual(
+                    delta["active_counts"]["entries"],
+                    {row["id"]: row["active_count"] for row in categories["entries"]},
+                )
+        self.assertIsNone(
+            self.request(
+                "bob", "library_peer_delta", **(fields | {"policy_revision": "0"}), users_only=True
+            )["delta"]
+        )
+
     def test_saved_move_policy_fence_rejects_changed_role_before_and_after_prepare(self):
         item = self.create()
         folder = self.execute("alice", "add_category", {"name": "Move destination"})
@@ -207,6 +366,221 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
             self.request("alice", "get", identity=item["id"])["revision"], item["revision"]
         )
 
+    def test_note_peer_moves_are_receipt_backed_and_product_and_visibility_scoped(self):
+        origin = self.directory / "library.sqlite3"
+        destination = self.directory / "note-peer.sqlite3"
+        category = self.execute("alice", "add_category", {"name": "Peer Note destination"})[
+            "references"
+        ][0][0]
+        copy_product_candidate(origin, destination, self.text)
+        self.repository = ProductConnectedLibraryCandidate(destination, self.text)
+        self.repository.validate_startup()
+
+        def note(actor, op, **fields):
+            raw = json.dumps(dict(version=2, product="Note", op=op, **fields))
+            return json.loads(
+                dispatch(self.repository, self.authority, self.actors[actor], raw, Fence())
+            )["result"]
+
+        def change(command, arguments):
+            policy = self.request("alice", "policy")
+            fields = dict(
+                command=command,
+                arguments=arguments,
+                generation=policy["generation"],
+                collection=policy["collection"],
+            )
+            prepared = note("alice", "prepare", **fields)
+            result = note("alice", "execute", **fields, token=prepared["token"], confirmed=True)
+            return result, prepared["token"]
+
+        identities = []
+        for index in range(73):
+            created, _ = change(
+                "create",
+                dict(
+                    name=f"Peer Note {index:02}",
+                    category_id=SAVED_CATEGORY_ID,
+                    message=NoteMessage.blank().to_data(),
+                    private=index == 72,
+                ),
+            )
+            identities.append(created["references"][0][0])
+        base = self.generation()
+        for identity in identities:
+            result, token = change(
+                "move", dict(identity=identity, revision="1", category_id=category)
+            )
+            self.assertEqual(note("alice", "reconcile", token=token), result)
+        policy = self.request("bob", "policy")
+        fields = dict(
+            collection=policy["collection"],
+            generation=policy["generation"],
+            base_generation=base,
+            policy_revision=policy["policy_revision"],
+            compact_moves=True,
+        )
+        self.assertIsNone(self.request("bob", "library_peer_delta", **fields)["delta"])
+        delta = note("bob", "library_peer_delta", **fields)["delta"]
+        self.assertEqual(delta["product"], "Note")
+        self.assertEqual(
+            delta["moves"]["rows"],
+            [dict(id=identity, revision="2", category_id=category) for identity in identities[:-1]],
+        )
+        self.assertNotIn(identities[-1], str(delta))
+        self.assertEqual(delta["active_counts"]["entries"][category], "72")
+        self.assertEqual(delta["active_counts"]["active"], "72")
+        self.assertIsNone(
+            note("bob", "library_peer_delta", **(fields | {"policy_revision": "0"}))["delta"]
+        )
+        rename_base = policy["generation"]
+        for identity, name in (
+            (identities[0], "Renamed peer Note"),
+            (identities[-1], "Private rename"),
+        ):
+            result, token = change("rename", dict(identity=identity, revision="2", name=name))
+            self.assertEqual(note("alice", "reconcile", token=token), result)
+        policy = self.request("bob", "policy")
+        controller = self.request("controller", "policy")
+        self.assertEqual(controller["move_floors"]["note_renames"], rename_base)
+        updates = fields | {"base_generation": rename_base, "generation": policy["generation"]}
+        delta = note("bob", "library_peer_delta", **updates)["delta"]
+        self.assertEqual(
+            delta["board_renames"],
+            [
+                dict(
+                    id=identities[0],
+                    revision="3",
+                    category_id=category,
+                    trashed=False,
+                    name="Renamed peer Note",
+                )
+            ],
+        )
+        self.assertNotIn("Private rename", str(delta))
+        self.assertNotIn("moves", delta)
+        self.assertIsNone(
+            note("bob", "library_peer_delta", **(updates | {"base_generation": base}))["delta"]
+        )
+        with self.repository.peer_changes_lock:
+            self.repository.peer_changes.clear()
+        self.assertIsNone(note("bob", "library_peer_delta", **updates)["delta"])
+
+    def test_note_rotation_save_and_original_use_the_shared_product_scope(self):
+        destination = self.directory / "rotation-library.sqlite3"
+        copy_product_candidate(self.directory / "library.sqlite3", destination, self.text)
+        self.repository = ProductConnectedLibraryCandidate(destination, self.text)
+        self.repository.validate_startup()
+
+        def prepare(command, arguments):
+            request = dict(
+                product="Note", command=command, arguments=arguments, generation=self.generation()
+            )
+            token = self.request("alice", "prepare", **request)["token"]
+            return request | {"token": token, "confirmed": True}
+
+        frame = NoteMessage.blank().to_data()
+        source = self.request(
+            "alice",
+            "execute",
+            **prepare(
+                "create", dict(name="Note source", category_id=SAVED_CATEGORY_ID, message=frame)
+            ),
+        )["references"][0][0]
+        identity = str(uuid4())
+        definition = dict(
+            version=2,
+            product="Note",
+            frequency_minutes=5,
+            duration_minutes=20,
+            entries=[
+                dict(id=str(uuid4()), board=source, message=frame, transition=None)
+                for _ in range(2)
+            ],
+        )
+        save = prepare(
+            "rotation_save",
+            dict(
+                identity=identity,
+                revision="0",
+                name="Note Rotation",
+                category_id=ROTATION_ROOT,
+                definition=definition,
+            ),
+        )
+        receipt = self.request("alice", "execute", **save)
+        self.assertEqual(receipt["references"], [[identity, "1"]])
+        self.repository = ProductConnectedLibraryCandidate(destination, self.text)
+        self.repository.validate_startup()
+        self.assertEqual(
+            self.request("alice", "reconcile", product="Note", token=save["token"]), receipt
+        )
+        with self.assertRaises(LibraryError):
+            self.request("alice", "reconcile", token=save["token"])
+        collection = self.request("alice", "policy")["collection"]
+        item = self.request(
+            "alice", "rotation_get", product="Note", collection=collection, identity=identity
+        )
+        self.assertEqual(item["definition"], definition)
+        with self.assertRaises(LibraryError):
+            self.request("alice", "rotation_get", collection=collection, identity=identity)
+        options = dict(collection=collection, tags=[], match_all=False, limit=32, cursor=None)
+        self.assertEqual(self.request("alice", "rotation_items", **options)["entries"], [])
+        note_items = self.request("alice", "rotation_items", product="Note", **options)
+        self.assertEqual([entry["id"] for entry in note_items["entries"]], [identity])
+        folder = str(uuid4())
+        self.execute(
+            "alice",
+            "rotation_add_category",
+            dict(identity=folder, name="Shared rotation folder", parent=ROTATION_ROOT),
+        )
+        policy = self.request("alice", "policy")
+        receipt = self.request(
+            "alice",
+            "execute",
+            **prepare("rotation_move", dict(identity=identity, revision="1", category_id=folder)),
+            delta=1,
+        )
+        self.assertTrue(receipt["delta"]["definition_unchanged"])
+        self.assertEqual(receipt["delta"]["rotations"][0]["category_id"], folder)
+        updated = self.request("controller", "policy")
+        self.assertEqual(updated["move_floors"]["note_rotations"], policy["generation"])
+        projection = dict(
+            collection=collection,
+            policy_revision=policy["policy_revision"],
+            generation=receipt["generation"],
+            base_generation=policy["generation"],
+            compact_moves=True,
+        )
+        delta = self.request("alice", "library_peer_delta", product="Note", **projection)["delta"]
+        self.assertEqual(
+            delta["moves"],
+            dict(
+                kind="rotations",
+                rows=[
+                    dict(id=identity, revision="2", category_id=folder),
+                ],
+            ),
+        )
+        self.assertNotIn("active_counts", delta)
+        self.assertIsNone(self.request("alice", "library_peer_delta", **projection)["delta"])
+        moved = self.request(
+            "alice", "rotation_get", product="Note", collection=collection, identity=identity
+        )
+        self.assertEqual((moved["category_id"], moved["revision"]), (folder, "2"))
+        self.request(
+            "alice", "execute", **prepare("rotation_delete", dict(identity=identity, revision="2"))
+        )
+        deleted = self.request("alice", "rotation_items", product="Note", trashed=True, **options)
+        self.assertEqual([entry["id"] for entry in deleted["entries"]], [identity])
+        self.request(
+            "alice", "execute", **prepare("rotation_restore", dict(identity=identity, revision="3"))
+        )
+        restored = self.request(
+            "alice", "rotation_get", product="Note", collection=collection, identity=identity
+        )
+        self.assertEqual((restored["revision"], restored["definition"]), ("4", definition))
+
     def test_mixed_note_paging_counts_and_stale_cursor_baseline(self):
         from time import perf_counter
 
@@ -223,7 +597,7 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         self.repository.validate_startup()
 
         def note(op, **fields):
-            payload = json.dumps(dict(version=3, product="Note", op=op, **fields))
+            payload = json.dumps(dict(version=2, product="Note", op=op, **fields))
             return json.loads(
                 dispatch(self.repository, self.authority, self.actors["alice"], payload, Fence())
             )["result"]
@@ -264,14 +638,40 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertEqual((category["active_count"], category["deleted_count"]), ("35", "35"))
         elapsed_pages = []
         for deleted in (False, True):
-            options = dict(trashed=deleted, category_id=SAVED_CATEGORY_ID, limit=32)
+            options = dict(
+                trashed=deleted, category_id=SAVED_CATEGORY_ID, limit=32, include_details=True
+            )
             started = perf_counter()
-            first = note("items", **options)
+            first = note("items", **options, include_categories=True)
             second = note("items", **options, cursor=first["next_cursor"])
+            self.assertEqual(first["category_page"], categories)
+            self.assertEqual(first["category_page"]["generation"], first["generation"])
+            self.assertEqual(first["category_page"]["policy_revision"], first["policy_revision"])
+            self.assertNotIn("category_page", second)
+            with self.assertRaisesRegex(LibraryError, "invalid_page"):
+                note("items", **options, cursor=first["next_cursor"], include_categories=True)
+            permitted = note("items", **options, include_permissions=True)
+            self.assertEqual(permitted["policy_revision"], first["policy_revision"])
+            for row in permitted["entries"]:
+                self.assertFalse(row["is_original"])
+                self.assertIs(row["can_delete"], not deleted)
+                self.assertIs(row["can_restore"], deleted)
+                self.assertIs(row["can_purge"], deleted)
+            with self.assertRaisesRegex(LibraryError, "invalid_page_cursor"):
+                self.request("alice", "items", **options, cursor=first["next_cursor"])
+            with self.assertRaisesRegex(LibraryError, "invalid_page_cursor"):
+                stripped = first["next_cursor"] | {"scope": first["next_cursor"]["scope"][:-1]}
+                note("items", **options, cursor=stripped)
             elapsed_pages.append(1000 * (perf_counter() - started))
             self.assertEqual((len(first["entries"]), len(second["entries"])), (32, 3))
             self.assertIsNone(second["next_cursor"])
             found = [row["id"] for page in (first, second) for row in page["entries"]]
+            for page in (first, second):
+                for row in page["entries"]:
+                    self.assertEqual(row["category_name"], category["name"])
+                    self.assertTrue(row["captured_utc"].endswith("Z"))
+                    self.assertEqual("deleted_utc" in row, deleted)
+                    self.assertNotIn("message", row)
             self.assertEqual(len(set(found)), 35)
             self.assertEqual(set(found), expected[deleted])
             flagship = self.request(
@@ -300,9 +700,11 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         copy_product_candidate(source, destination, self.text)
         self.repository = ProductConnectedLibraryCandidate(destination, self.text)
         self.repository.validate_startup()
+        signals = []
+        self.repository._refresh_notify = signals.append
 
         def note(op, *, actor="alice", **fields):
-            payload = json.dumps(dict(version=3, op=op, product="Note", **fields))
+            payload = json.dumps(dict(version=2, op=op, product="Note", **fields))
             return json.loads(
                 dispatch(self.repository, self.authority, self.actors[actor], payload, Fence())
             )["result"]
@@ -334,7 +736,35 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
             with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
                 note("reconcile", actor="bob", token=token)
         self.assertEqual(note("categories")["counts"]["active"], "3")
-        item = note("items")["entries"][0]
+        self.assertEqual(signals, [("note_library",)] * len(samples))
+        own = note("items", include_permissions=True)["entries"][0]
+        peer = next(
+            row
+            for row in note("items", actor="bob", include_permissions=True)["entries"]
+            if row["id"] == own["id"]
+        )
+        for action in ("can_rename", "can_recategorize", "can_delete", "can_privacy"):
+            self.assertTrue(own[action])
+            self.assertFalse(peer[action])
+        policy = self.request("alice", "policy")
+        change = dict(
+            command="set_privacy",
+            generation=policy["generation"],
+            collection=policy["collection"],
+            arguments=self.item_arguments(own) | {"private": True},
+        )
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            note("prepare", actor="bob", **change)
+        prepared = note("prepare", **change)
+        receipt = note("execute", **change, token=prepared["token"], confirmed=False)
+        self.assertEqual(note("reconcile", token=prepared["token"]), receipt)
+        self.assertNotIn(own["id"], {row["id"] for row in note("items", actor="bob")["entries"]})
+        item = next(
+            row
+            for row in note("items", include_permissions=True)["entries"]
+            if row["id"] == own["id"]
+        )
+        self.assertTrue(item["private"])
         for command, deleted in (("delete", True), ("restore", False)):
             policy = self.request("alice", "policy")
             args = dict(
@@ -392,7 +822,118 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         counts = note("categories")["counts"]
         self.assertEqual((counts["active"], counts["deleted"]), ("1", "0"))
         self.assertEqual(self.request("alice", "get", identity=flagship_row)["id"], flagship_row)
+        remaining = note("items")["entries"][0]
+        original = note("get", identity=remaining["id"])
+        same_name_flagship = self.create("alice", original["name"])["id"]
+        self.assertEqual(note("find_name", name=original["name"])["ids"], [original["id"]])
+        self.assertEqual(
+            self.request("alice", "find_name", name=original["name"])["ids"], [same_name_flagship]
+        )
+        policy = self.request("alice", "policy")
+        overwrite = dict(
+            command="overwrite",
+            generation=policy["generation"],
+            collection=policy["collection"],
+            arguments=self.item_arguments(original) | {"message": samples[0]["frame"]},
+        )
+        prepared = note("prepare", **overwrite)
+        self.assertFalse(prepared["confirmation_required"])
+        receipt = note(
+            "execute",
+            **overwrite,
+            token=prepared["token"],
+            confirmed=prepared["confirmation_required"],
+        )
+        self.assertEqual(note("reconcile", token=prepared["token"]), receipt)
+        updated, archived = receipt["references"]
+        self.assertEqual(updated, [original["id"], str(int(original["revision"]) + 1)])
+        self.assertNotEqual(updated[0], archived[0])
+        self.assertEqual(archived[1], "1")
+        recovery = note("get", identity=archived[0])
+        self.assertTrue(recovery["trashed"])
+        self.assertEqual(recovery["message"], original["message"])
+        transfer = dict(
+            command="overwrite",
+            generation=self.generation(),
+            collection=policy["collection"],
+            arguments=dict(
+                identity=updated[0],
+                revision=updated[1],
+                message=samples[0]["frame"],
+                transfer_ownership=True,
+            ),
+        )
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            note("prepare", actor="bob", **transfer)
+        prepared = note("prepare", actor="owner", **transfer)
+        self.assertTrue(prepared["confirmation_required"])
+        with self.assertRaisesRegex(LibraryError, "connected_confirmation_required"):
+            note("execute", actor="owner", **transfer, token=prepared["token"], confirmed=False)
+        result = note("execute", actor="owner", **transfer, token=prepared["token"], confirmed=True)
+        self.assertEqual(note("reconcile", actor="owner", token=prepared["token"]), result)
+        self.assertEqual(result["references"][0], [updated[0], str(int(updated[1]) + 1)])
+        role_state = self.roles.read()
+        with closing(self.repository.database._connect(readonly=True)) as connection:
+            owners = [
+                connection.execute(
+                    "SELECT owner_group FROM item_ownership WHERE id=?", (identity,)
+                ).fetchone()[0]
+                for identity, _ in result["references"]
+            ]
+        self.assertEqual(
+            owners, [role_state["computers"][actor]["group"] for actor in ("owner", "alice")]
+        )
+        identity, revision = result["references"][0]
+        self.verify_note_copy_and_tags(note, identity, revision, policy["collection"])
         self.repository.validate_startup()
+
+    def verify_note_copy_and_tags(self, note, identity, revision, collection):
+        with closing(self.repository.database._connect(readonly=True)) as connection:
+            lineage = connection.execute(
+                "SELECT lineage FROM item_ownership WHERE id=?", (identity,)
+            ).fetchone()[0]
+        for command, fields in (
+            ("set_tags", {"tags": ["CopiedTag"]}),
+            ("copy", {"name": "Independent Note copy", "category_id": SAVED_CATEGORY_ID}),
+        ):
+            request = dict(
+                command=command,
+                generation=self.generation(),
+                collection=collection,
+                arguments=dict(identity=identity, revision=revision, **fields),
+            )
+            if command == "set_tags":
+                with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                    note("prepare", actor="bob", **request)
+            prepared = note("prepare", actor="owner", **request)
+            with patch.object(
+                self.repository, "_after_commit", side_effect=OSError("synthetic lost reply")
+            ):
+                with self.assertRaises(LibraryStorageError):
+                    note(
+                        "execute",
+                        actor="owner",
+                        **request,
+                        token=prepared["token"],
+                        confirmed=prepared["confirmation_required"],
+                    )
+            source = self.repository.database._path
+            self.repository = ProductConnectedLibraryCandidate(source, self.text)
+            self.repository.validate_startup()
+            receipt = note("reconcile", actor="owner", token=prepared["token"])
+            updated, revision = receipt["references"][0]
+            self.assertEqual(updated == identity, command == "set_tags")
+            if command == "copy":
+                self.assertEqual(revision, "1")
+            with closing(self.repository.database._connect(readonly=True)) as connection:
+                tags = connection.execute(
+                    "SELECT display FROM item_tag_keys WHERE id=?", (updated,)
+                ).fetchall()
+                actual_lineage = connection.execute(
+                    "SELECT lineage FROM item_ownership WHERE id=?", (updated,)
+                ).fetchone()[0]
+            self.assertEqual(tags, [("CopiedTag",)])
+            self.assertEqual(actual_lineage == lineage, command == "set_tags")
 
     def test_legacy_wire_reads_and_writes_are_flagship_scoped_in_a_mixed_library(self):
         source = self.directory / "library.sqlite3"
@@ -407,7 +948,7 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         flagship_id = outcome["references"][0][0]
 
         def note_request(op, *, actor="alice", **fields):
-            payload = json.dumps(dict(version=3, op=op, product="Note", **fields))
+            payload = json.dumps(dict(version=2, op=op, product="Note", **fields))
             return json.loads(
                 dispatch(self.repository, self.authority, self.actors[actor], payload, Fence())
             )["result"]
@@ -458,10 +999,28 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertEqual(note_request("items", trashed=True)["entries"][0]["id"], archived.id)
         self.assertEqual(self.request("alice", "items", trashed=True)["entries"], [])
         self.assertEqual(note_request("get", identity=note.id)["device_type"], "Note")
+        generation = self.generation()
+        details = note_request(
+            "get_boards", identities=[next_note.id, note.id], generation=generation
+        )
+        self.assertEqual([row["id"] for row in details["entries"]], [next_note.id, note.id])
+        self.assertEqual(details["remaining_ids"], [])
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            note_request(
+                "get_boards", actor="bob", identities=[note.id, next_note.id], generation=generation
+            )
+        with self.assertRaisesRegex(LibraryError, "item_missing"):
+            note_request("get_boards", identities=[note.id, flagship_id], generation=generation)
+        with self.assertRaisesRegex(LibraryError, "stale_generation"):
+            note_request("get_boards", identities=[note.id], generation="0")
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
             note_request("get", actor="bob", identity=next_note.id)
         with self.assertRaisesRegex(LibraryError, "item_missing"):
             note_request("get", identity=flagship_id)
+        with self.assertRaisesRegex(LibraryError, "item_missing"):
+            note_request("get", identity=CANDLE)
+        with self.assertRaisesRegex(LibraryError, "item_missing"):
+            note_request("get_boards", identities=[note.id, CANDLE], generation=generation)
         with self.assertRaisesRegex(LibraryError, "invalid_page_cursor"):
             self.request("alice", "items", category_id=category_id, cursor=cursor)
         metadata = self.request(
@@ -491,25 +1050,24 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         self.execute("alice", "restore", self.item_arguments(deleted))
         self.assertFalse(self.request("alice", "get", identity=flagship_id)["trashed"])
         category = self.request("alice", "get_category", identity=category_id)
-        with self.assertRaisesRegex(LibraryError, "invalid_operation"):
-            self.execute(
-                "controller",
-                "delete_category",
-                dict(
-                    identity=category_id,
-                    revision=category["revision"],
-                    generation=self.generation(),
-                    disposition="delete",
-                ),
-                confirmed=True,
-            )
-        self.assertFalse(self.request("alice", "get", identity=flagship_id)["trashed"])
+        self.execute(
+            "controller",
+            "delete_category",
+            dict(
+                identity=category_id,
+                revision=category["revision"],
+                generation=self.generation(),
+                disposition="delete",
+            ),
+            confirmed=True,
+        )
+        self.assertTrue(self.request("alice", "get", identity=flagship_id)["trashed"])
         with closing(self.repository.database._connect(readonly=True)) as connection:
             self.assertEqual(
                 connection.execute(
                     "SELECT revision,trashed FROM items WHERE id=?", (note.id,)
                 ).fetchone(),
-                (note.revision, 0),
+                (note.revision + 1, 1),
             )
 
     def test_product_copy_preserves_flagship_ownership_and_receipts_across_failed_attempt(self):

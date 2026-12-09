@@ -515,8 +515,9 @@ async def test_native_calendar_rejects_late_result_after_entry_unload(
         assert await hass.config_entries.async_unload(playground.entry_id)
     finally:
         release.set()
-        with pytest.raises(HomeAssistantError, match="VestaHome schedule calendar is unavailable"):
+        with pytest.raises(HomeAssistantError) as failure:
             await task
+        assert failure.value.translation_key == "schedule_calendar_unavailable"
     assert not calendar.available
 
 
@@ -532,6 +533,7 @@ async def test_native_calendar_projection_error_is_private_and_does_not_refresh_
     start = datetime(2030, 1, 1, tzinfo=UTC)
     with pytest.raises(HomeAssistantError) as failure:
         await calendar.async_get_events(hass, start, start + timedelta(days=1))
-    assert str(failure.value) == "VestaHome schedule calendar is unavailable."
+    assert failure.value.translation_key == "schedule_calendar_unavailable"
+    assert "synthetic-private-schedule-content" not in str(failure.value)
     projection.assert_awaited_once_with(hass, playground.entry_id, start, start + timedelta(days=1))
     refresh.assert_not_awaited()

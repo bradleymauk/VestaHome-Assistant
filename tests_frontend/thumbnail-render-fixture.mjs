@@ -27,7 +27,7 @@ export function thumbnailFixture(document,{size=32,category=null}={}){
     author:'Codex',author_accent:'#3B82F6',captured_utc:'2026-11-19T12:00:00Z',ownership:{private:i%2===0},message:thumbnailMessage(i%2?'Blue':'White')}));
   if(category)for(const row of rows)row.category_id=category;
   const value=Object.assign(Object.create(LibraryPanel.prototype),{library,workspace:{isConnected:true,shadowRoot:root,specialBit:'Heart'},epoch:1,librarySession:1,
-    view:'graphics',pageScope:{generation:'1',category_id:category,trashed:false,authority:{collection:'collection',policy_revision:'3'}},pageEntries:rows,
+    view:'boards',pageScope:{generation:'1',category_id:category,trashed:false,authority:{collection:'collection',policy_revision:'3'}},pageEntries:rows,
     categoryPage:{generation:'1',counts:{active:String(size),deleted:'0',saved_active:'0',saved_deleted:'0'},entries:['from','to'].map(id=>({id,active_count:String(category?(category===id?size:0):Math.floor(size/2)),deleted_count:'0'}))},
     galleryOffset:0,galleryReady:true,savedSelection:new Set(),deletedSelection:new Set(),savedId:'saved',metadata:{display:{White:'',Blue:'',Blank:''}},
     renderer:(element,bits,...rest)=>{if(element.dataset.thumbnail!==undefined)paints++;else detailPaints++;renderBoard(element,bits,...rest, value.workspace.specialBit);},

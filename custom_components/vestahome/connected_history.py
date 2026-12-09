@@ -8,14 +8,11 @@ from .domain.library import LibraryError
 from .library_service import _history_request
 
 
-def read_note(host, captured):
-    """Read one exact Note-only History scope through the existing captured-publication owner."""
-    request = captured.request
+def _read_captured_history(host, captured, point):
+    request, service = captured.request, host.library.service
     captured.access.check()
-    service = host.library.service
     if request["collection"] != service._startup_collection:
         raise LibraryError("connected_policy_changed")
-    point = request["op"] == "note_history_get"
     query = (
         dict(
             op="get",
@@ -26,50 +23,64 @@ def read_note(host, captured):
         if point
         else {"op": "list"}
     )
-    try:
-        result = json.loads(
-            _history_request(
-                service._history_owner(),
-                json.dumps(query),
-                service.attribution_store,
-                host.history_author,
-            )
+    return json.loads(
+        _history_request(
+            service._history_owner(),
+            json.dumps(query),
+            service.attribution_store,
+            host.history_author,
+            include_saver=request.get("include_saver", False),
         )
-    except HistoryError as error:
-        if point and error.code == "stale_history":
-            captured.access.check()
-            return dict(collection=request["collection"], product="Note", status="stale")
-        raise LibraryError("history_unavailable") from None
-    if result["schema_version"] != 5:
-        raise LibraryError("history_unavailable")
-    rotations = host.library.connected_rotations
-
-    def visible(rows, connection=None):
-        return [
-            row
-            for row in rows
-            if row["target_id"] == NOTE_HISTORY_TARGET
-            and (
-                connection is None
-                or connection.execute(
-                    "SELECT 1 FROM rotation_history_hidden WHERE id=?",
-                    (history_key("board", row["id"]),),
-                ).fetchone()
-                is None
-            )
-        ]
-
-    rows = [result["record"]] if point else result["entries"]
-    rows = (
-        visible(rows)
-        if rotations is None
-        else rotations.transaction(lambda records: visible(rows, records.connection))
     )
-    if point and not rows:
-        raise LibraryError("history_unavailable")
+
+
+def _history_hidden(connection, identity):
+    return (
+        connection.execute(
+            "SELECT 1 FROM rotation_history_hidden WHERE id=?",
+            (history_key("board", identity),),
+        ).fetchone()
+        is not None
+    )
+
+
+def _stale_point(captured, product):
     captured.access.check()
+    request = captured.request
     return dict(
         collection=request["collection"],
+        store_id=request["store_id"],
+        revision=str(request["revision"]),
+        product=product,
+        status="stale",
+    )
+
+
+def _is_note(row):
+    return row.get("target_id") == NOTE_HISTORY_TARGET or row.get("product") == "Note"
+
+
+def _native_targets(host):
+    participant = host.library.board_provisioning
+    bindings = participant.host.current_bindings() if participant is not None else None
+    return {native: board for board, native in bindings.native.items()} if bindings else {}
+
+
+def _project_note(result, rows, portable, collection, *, point, allow_virtual):
+    if result["schema_version"] != 5:
+        raise LibraryError("history_unavailable")
+    if not allow_virtual:
+        rows = [row for row in rows if row.get("target_id") != NOTE_HISTORY_TARGET]
+    if point and not rows:
+        raise LibraryError("history_unavailable")
+    rows = [
+        dict(row, target_id=portable.get(row["target_id"]))
+        if row.get("product") == "Note" and "target_id" in row
+        else row
+        for row in rows
+    ]
+    return dict(
+        collection=collection,
         store_id=result["store_id"],
         revision=result["revision"],
         product="Note",
@@ -77,46 +88,46 @@ def read_note(host, captured):
     )
 
 
-def read(host, captured, fence, virtual=None):
+def read(host, captured, fence, virtual=None, *, allow_virtual_note=True):
     """Reuse capture owners and typed visibility; never publish or expose native IDs."""
     access, request = captured.access, captured.request
-    access.check()
-    if request["collection"] != host.library.service._startup_collection:
-        raise LibraryError("connected_policy_changed")
-    payload = {"op": "list"}
-    if request["op"] == "history_get":
-        payload = dict(
-            op="get",
-            store_id=request["store_id"],
-            revision=str(request["revision"]),
-            identity=request["identity"],
-        )
+    note = request.get("product") == "Note"
+    product = "Note" if note else "Flagship"
+    point = request["op"] == "history_get"
+    collection = request["collection"]
     service = host.library.service
+
+    def admission():
+        access.check()
+        if service._startup_collection != collection:
+            raise LibraryError("connected_library_changed")
+
+    def check_collection():
+        admission()
+        if host.repository.query(access, {"op": "policy"})["collection"] != collection:
+            raise LibraryError("connected_library_changed")
+
+    check_collection()
     try:
-        result = json.loads(
-            _history_request(
-                service._history_owner(),
-                json.dumps(payload),
-                service.attribution_store,
-                host.history_author,
-                include_saver=request.get("include_saver", False),
-            )
-        )
-    except HistoryError:
+        result = _read_captured_history(host, captured, point)
+    except HistoryError as error:
+        if point and error.code == "stale_history":
+            check_collection()
+            return _encode(_stale_point(captured, product))
         raise LibraryError("history_unavailable") from None
-    # The version-two computer carrier has only a Flagship frame codec.
-    if result.get("schema_version") == 5:
-        if result.get("record", {}).get("target_id") == NOTE_HISTORY_TARGET:
+    if note and result["schema_version"] != 5:
+        raise LibraryError("history_unavailable")
+    rotations = host.library.connected_rotations
+    if point:
+        if _is_note(result["record"]) != note:
             raise LibraryError("history_unavailable")
-        if "entries" in result:
-            result["entries"] = [
-                row for row in result["entries"] if row["target_id"] != NOTE_HISTORY_TARGET
-            ]
-        result["schema_version"] = 4
-    participant = host.library.board_provisioning
-    bindings = participant.host.current_bindings() if participant is not None else None
-    portable = {native: board for board, native in bindings.native.items()} if bindings else {}
-    settings = host.library.shared_settings
+        if rotations is not None and rotations.transaction(
+            lambda records: _history_hidden(records.connection, request["identity"])
+        ):
+            check_collection()
+            return _encode(_stale_point(captured, product))
+    portable = _native_targets(host)
+    settings = None if note else host.library.shared_settings
     if settings is not None:
         from .domain.assistant_playground import assistant_playground_identity
 
@@ -132,32 +143,36 @@ def read(host, captured, fence, virtual=None):
             ):
                 raise LibraryError("publication_target_unavailable")
             portable[virtual.native] = identity
-    rotations = host.library.connected_rotations
-    if request["op"] == "history_list" and rotations is not None:
-        from .rotation_mixed_history import connected_page
+    mixed = not point and rotations is not None
+    if mixed:
+        from .rotation_mixed_history import connected_rows
 
-        result = connected_page(rotations, result, portable, fence)
-        rows = []
+        rows = connected_rows(rotations, result, product, portable, fence, admission)
+    elif point:
+        rows = [result["record"]]
     else:
-        rows = result.get("entries", [result.get("record")])
-        if (
-            rotations is not None
-            and request["op"] == "history_get"
-            and rotations.transaction(
-                lambda records: (
-                    records.connection.execute(
-                        "SELECT 1 FROM rotation_history_hidden WHERE id=?",
-                        (history_key("board", request["identity"]),),
-                    ).fetchone()
-                    is not None
-                )
+        rows = [row for row in result["entries"] if _is_note(row) == note]
+    check_collection()
+    if note:
+        return _encode(
+            _project_note(
+                result, rows, portable, collection, point=point, allow_virtual=allow_virtual_note
             )
-        ):
-            raise LibraryError("stale_history")
-    for row in rows:
-        row["target"] = portable.get(row.pop("target_id"))
-        row.setdefault("author", None)
-        row.setdefault("author_accent", None)
-    result["collection"] = request["collection"]
-    access.check()
+        )
+    capture_schema = 4 if result["schema_version"] == 5 else result["schema_version"]
+    if mixed:
+        result["capture_schema_version"] = capture_schema
+    else:
+        for row in rows:
+            row["target"] = portable.get(row.pop("target_id"))
+            row.setdefault("author", None)
+            row.setdefault("author_accent", None)
+    if not point:
+        result["entries"] = rows
+    result["schema_version"] = 5 if mixed else capture_schema
+    result["collection"] = collection
+    return _encode(result)
+
+
+def _encode(result):
     return json.dumps(dict(version=2, result=result), ensure_ascii=False, separators=(",", ":"))

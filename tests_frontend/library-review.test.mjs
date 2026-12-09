@@ -8,7 +8,7 @@ const origin='http://127.0.0.1:8765',token='a'.repeat(43);
 const reply=value=>({ok:true,json:async()=>value});
 test('Review bridge exports transport only, with no alternate Library model or interface',()=>{
   assert.deepEqual(Object.keys(bridge),['reviewLibraryTransport']);
-  const html=readFileSync(new URL('./review.html',import.meta.url),'utf8'),workspace=readFileSync(new URL('../custom_components/vestahome/frontend/index.js',import.meta.url),'utf8');
+  const html=readFileSync(new URL('./workspace-review.html',import.meta.url),'utf8'),workspace=readFileSync(new URL('../custom_components/vestahome/frontend/index.js',import.meta.url),'utf8');
   assert.doesNotMatch(html,/mountReviewLibrary|ReviewSchedulePanel|libraryMode/);
   assert.doesNotMatch(workspace,/libraryMode/);assert.match(workspace,/this.libraryPanel=new LibraryPanel\(/);
   assert.match(html,/PRODUCT UI · SYNTHETIC DATA ONLY/);

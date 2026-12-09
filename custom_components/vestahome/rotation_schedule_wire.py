@@ -19,7 +19,9 @@ def parse(value):
             id=_identity(value["id"]),
             generation=str(counter(value["generation"])),
         )
-    fields(value, {"version", "op", "collection", "change", "private", "confirmed"})
+    fields(
+        value, {"version", "op", "collection", "change", "private", "confirmed"}, {"saved_rotation"}
+    )
     if (
         op != "schedule_rotation_change"
         or value["private"] is not True
@@ -34,10 +36,20 @@ def parse(value):
         and type(decode(change["definition"]["message"])) is not BoardRotation
     ):
         raise LibraryError("invalid_schedule_request")
-    return dict(
+    result = dict(
         op=op,
         collection=_identity(value["collection"]),
         change=change,
         private=True,
         confirmed=value["confirmed"],
     )
+    if "saved_rotation" in value:
+        source = value["saved_rotation"]
+        fields(source, {"identity", "revision"})
+        if change["op"] != "create":
+            raise LibraryError("invalid_schedule_request")
+        result["saved_rotation"] = (
+            _identity(source["identity"]),
+            counter(source["revision"], positive=True),
+        )
+    return result

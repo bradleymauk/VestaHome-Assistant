@@ -1,6 +1,49 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DashboardHandoff,dashboardResourceStatus,prepareDashboardCard,dashboardCardStub,observeDashboardContext,retireDashboardCard,openDashboardRoute,DASHBOARD_RESOURCE,DASHBOARD_ROUTE,DASHBOARD_RESOURCES_ROUTE} from '../custom_components/vestahome/frontend/dashboard-handoff.js';
+import {VIRTUAL_NOTE_WORKSPACE_TARGET_ID,readCurrentNote} from '../custom_components/vestahome/frontend/note-board-settings.js';
+
+test('Note cards and the workspace join the same read without borrowing the original lookup',async()=>{
+  const f=hass(),held=Promise.withResolvers();
+  f.value.callWS=request=>{f.calls.push(request);return request.operation?Promise.resolve(null):held.promise;};
+  const cardRead=readCurrentNote(f.value),workspaceRead=readCurrentNote(f.value);
+  assert.equal(cardRead,workspaceRead);
+  assert.equal(f.calls.length,1);
+  await readCurrentNote(f.value,'synthetic-original');
+  assert.equal(f.calls.length,2);
+  held.resolve({revision:2});
+  assert.deepEqual(await workspaceRead,{revision:2});
+});
+
+test('A Note card suggestion verifies the exact visible Note and discards a retired Current reply',async()=>{
+  const f=hass(),calls=[];
+  const frame={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))};
+  const reply={target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:1,visible:true,favorite:false,frame};
+  f.value.callWS=async request=>{
+    calls.push(request);
+    if(request.type==='vestahome/capabilities')return {boards:[],logical_values:['Blank']};
+    assert.deepEqual(request,{type:'vestahome/current',product:'Note',entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID});
+    return reply;
+  };
+  try{
+    assert.equal(prepareDashboardCard(f.value,VIRTUAL_NOTE_WORKSPACE_TARGET_ID),true);
+    assert.deepEqual(await dashboardCardStub(f.value),{entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID});
+    reply.visible=false;
+    assert.deepEqual(await dashboardCardStub(f.value),{});
+    assert.equal(calls.length,4);
+    let start,release;
+    const started=new Promise(resolve=>{start=resolve;});
+    f.value.callWS=request=>request.type==='vestahome/capabilities'
+      ? Promise.resolve({boards:[],logical_values:['Blank']})
+      : new Promise(resolve=>{release=resolve;start();});
+    prepareDashboardCard(f.value,VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
+    const pending=dashboardCardStub(f.value);
+    await started;
+    retireDashboardCard();
+    assert.deepEqual(await pending,{});
+    release({...reply,visible:true});
+  }finally{retireDashboardCard();}
+});
 
 function hass(boards=[{entry_id:'one',name:'One'}]){
   const calls=[],value={connection:{connected:true},user:{id:'admin-a',is_admin:true}};
@@ -110,6 +153,22 @@ function workspace(){
   return {...f,w,button,resourceCalls,owner:new DashboardHandoff(w)};
 }
 
+test('Dashboard handoff admits a configured physical Note only while it stays selectable',async()=>{
+  const f=workspace();
+  const note={entry_id:'physical-note',name:'Desk Note',product:'Note'};
+  f.w.capabilities.note_boards=[note];
+  f.w.notePlayground={active:true,physicalTarget:note,canBrowse:true,snapshot:{visible:true}};
+  assert.equal(f.owner.board,note);
+  assert.equal(f.owner.available,true);
+  prepareDashboardCard(f.value,note.entry_id);
+  f.value.callWS=async()=>f.w.capabilities;
+  assert.deepEqual(await dashboardCardStub(f.value),{entry_id:note.entry_id});
+  f.w.capabilities.note_boards=[];
+  assert.equal(f.owner.available,false);
+  assert.deepEqual(await dashboardCardStub(f.value),{});
+  retireDashboardCard();
+});
+
 test('Guide silently admits registered setup, replaces instructions on errors and discards retired replies',async()=>{
   const saved=Object.getOwnPropertyDescriptor(globalThis,'document');globalThis.document={createElement:tag=>tag==='dialog'?new Dialog():new Node()};
   try{
@@ -138,6 +197,20 @@ test('An in-memory card suggestion never hides or disables the dashboard action 
     assert.equal(f.button.title,'Add to HA dashboard');assert.equal(f.calls.length,0);
     retireDashboardCard();f.owner.sync();assert.equal(f.button.disabled,false);
   }finally{retireDashboardCard();}
+});
+test('A visible Note uses the same dashboard handoff and ignores the inactive Flagship session',()=>{
+  const f=workspace();
+  f.w.session.busy=true;
+  f.w.notePlayground={active:true,canBrowse:true,snapshot:{visible:true,
+    profile:{appearance:'White',area_id:'office'}}};
+  f.owner.sync();
+  assert.equal(f.owner.board.entry_id,VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
+  assert.equal(f.owner.board.appearance,'White');
+  assert.equal(f.owner.board.area_id,'office');
+  assert.equal(f.button.disabled,false);
+  f.w.notePlayground.snapshot={visible:false};
+  f.owner.sync();
+  assert.equal(f.button.disabled,true);
 });
 test('Workspace action is unavailable to a missing board, offline/non-admin user or in-flight publication',()=>{
   for(const mode of ['board','offline','user','busy','loading','detached']){

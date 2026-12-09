@@ -139,7 +139,7 @@ jobs:
         run: python -B -W error tools/bootstrap_ha.py
       - name: Run required isolated HA health checks
         if: github.event_name != 'workflow_dispatch' || inputs.native_attribution != true
-        run: artifacts/ha-env/bin/python -B -W error tools/run_ha_tests.py
+        run: artifacts/ha-env/bin/python -B -W error tools/run_ha_tests.py --coverage
       - name: Run focused native attribution lifecycle harness
         if: github.event_name == 'workflow_dispatch' && inputs.native_attribution == true
         run: artifacts/ha-env/bin/python -B -W error tools/run_ha_tests.py --native-attribution

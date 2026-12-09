@@ -1,4 +1,4 @@
-const SCOPES=Object.freeze(['library','schedules','history','boards','computers']);
+const SCOPES=Object.freeze(['library','schedules','history','boards','computers','note_library','note_history','note_schedules','note_current']);
 const connections=new WeakMap();
 const exact=(value,keys)=>value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).sort().join()===keys.slice().sort().join();
 const counter=value=>typeof value==='string'&&/^[1-9][0-9]{0,18}$/.test(value)&&BigInt(value)<2n**63n;
@@ -36,7 +36,7 @@ class RefreshConnection{
     if(!counter(event.sequence)||BigInt(event.sequence)!==this.sequence+1n||!Array.isArray(event.scopes)||!event.scopes.length||new Set(event.scopes).size!==event.scopes.length||event.scopes.some(scope=>!SCOPES.includes(scope))){this.close('unavailable');return;}
     this.sequence=BigInt(event.sequence);
     for(const listener of [...this.listeners]){
-      if(this.listeners.has(listener)&&event.scopes.includes(listener.scope))listener.invalidate();
+      if(this.listeners.has(listener)&&event.scopes.some(scope=>listener.scopes.includes(scope)))listener.invalidate();
     }
     Promise.resolve().then(()=>{if(epoch===this.epoch)return this.connection.sendMessagePromise({type:'vestahome/observe_ack',subscription:event.subscription,sequence:event.sequence});}).catch(()=>{if(epoch===this.epoch)this.close('unavailable');});
   }
@@ -53,22 +53,25 @@ class RefreshConnection{
 
 // The view owns authorized reads, drafts, failures and foreground drainage.
 // A blocked/invisible view retains its dirty bit; poke after its action settles.
-export function watchRefresh(workspace,{scope,read,blocked=()=>false,closed=()=>{},invalidated=()=>{}}){
-  if(!SCOPES.includes(scope))throw new Error('Invalid refresh scope.');
+export function watchRefresh(workspace,{scope,read,blocked=()=>false,closed=()=>{},invalidated=()=>{},retryDelay=0}){
+  const scopes=Array.isArray(scope)?[...scope]:[scope];
+  if(!scopes.length||scopes.some(value=>!SCOPES.includes(value)))throw new Error('Invalid refresh scope.');
   const connection=(workspace.hass||workspace._hass)?.connection;
   const hidden=()=>workspace.ownerDocument?.visibilityState==='hidden';
   let stopped=false,suspended=false,dirty=false,task=null,hub;
-  const watcher={scope,closed:reason=>{
+  let retries=0,retryTimer;
+  const resetRetry=()=>{if(retryTimer!==undefined)clearTimeout(retryTimer);retryTimer=undefined;retries=0;};
+  const watcher={scopes,closed:reason=>{
     if(stopped)return;
-    suspended=true;dirty=true;
+    resetRetry();suspended=true;dirty=true;
     try{closed(reason);}catch{/* A panel failure cannot interrupt shared cleanup. */}
   },invalidate(){
     if(stopped)return;
-    try{invalidated();suspended=false;dirty=true;return watcher.poke();}
+    try{invalidated();resetRetry();suspended=false;dirty=true;return watcher.poke();}
     catch{watcher.closed('unavailable');}
   },
     poke(){
-      if(stopped||suspended||!dirty||task||blocked()||hidden()||workspace.isConnected===false||connection?.connected===false)return task;
+      if(stopped||suspended||!dirty||task||retryTimer!==undefined||blocked()||hidden()||workspace.isConnected===false||connection?.connected===false)return task;
       dirty=false;
       let deferred=false;
       task=Promise.resolve().then(async()=>{
@@ -80,13 +83,18 @@ export function watchRefresh(workspace,{scope,read,blocked=()=>false,closed=()=>
         dirty=!stopped&&(signaled||deferred);
         // A declined read retains its work until a new signal or an explicit wake.
         if(signaled)watcher.poke();
+        else if(dirty&&!suspended&&retryDelay>0&&retries<2&&!blocked()&&!hidden()){
+          retries++;
+          retryTimer=setTimeout(()=>{retryTimer=undefined;watcher.poke();},retryDelay);
+        }
+        else if(!dirty)resetRetry();
       });
       return task;
     },
     drain:()=>task,
-    retry(){if(!stopped){dirty=true;return watcher.poke();}},
+    retry(){if(!stopped){resetRetry();dirty=true;return watcher.poke();}},
     resume(){if(!stopped&&hub?.failed)hub.subscribe();},
-    stop(){stopped=true;dirty=false;workspace.ownerDocument?.removeEventListener?.('visibilitychange',visible);hub?.remove(watcher);}
+    stop(){resetRetry();stopped=true;dirty=false;workspace.ownerDocument?.removeEventListener?.('visibilitychange',visible);hub?.remove(watcher);}
   };
   const visible=()=>watcher.poke();workspace.ownerDocument?.addEventListener?.('visibilitychange',visible);
   if(connection&&workspace.capabilities?.observation_version===1){

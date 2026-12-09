@@ -1,5 +1,50 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {VIRTUAL_NOTE_WORKSPACE_TARGET_ID,NoteBoardSettings} from '../custom_components/vestahome/frontend/note-board-settings.js';
+
+test('Note settings require the current authorized revision and never replay an uncertain preference',async()=>{
+  const frame={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))};
+  const calls=[];
+  let active=true,held,mode='read';
+  const state=(revision,visible,favorite)=>({target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,frame,revision,visible,favorite});
+  let hass={connection:{},user:{id:'admin',is_admin:true},callWS:async request=>{
+    calls.push(request);
+    if(mode==='hold')return new Promise(resolve=>{held=resolve;});
+    assert.equal(request.type,'vestahome/board_settings');
+    assert.equal(request.product,'Note');
+    if(request.action==='read')return state(1,true,true);
+    if(mode==='stale')return {...state(2,true,true),committed:false};
+    if(mode==='lost')throw new Error('lost reply');
+    return {...state(3,false,false),committed:true};
+  }};
+  const settings=new NoteBoardSettings(()=>hass,()=>active,()=>{});
+  await settings.refresh(new Set(['Blank']));
+  mode='stale';
+  assert.equal(await settings.change('visible'),false);
+  assert.equal(settings.snapshot.revision,2);
+  mode='commit';
+  assert.equal(await settings.change('visible'),true);
+  assert.equal(settings.snapshot.favorite,false);
+  assert.equal(await settings.change('favorite'),undefined);
+  mode='lost';
+  assert.equal(await settings.change('visible'),false);
+  assert.equal(settings.snapshot,null);
+  assert.equal(await settings.change('visible'),undefined);
+  assert.deepEqual(calls.slice(1),[
+    ...[false,false,true].map((visible,index)=>({
+      type:'vestahome/board_settings',product:'Note',action:'save',settings:{revision:index+1,visible},
+    })),
+  ]);
+  mode='hold';
+  const read=settings.refresh(new Set(['Blank']));
+  hass={...hass,connection:{}};
+  held(state(4,true,false));
+  await read;
+  assert.equal(settings.snapshot,null);
+  active=false;
+  await settings.refresh(new Set(['Blank']));
+  assert.equal(calls.length,5);
+});
 import {BoardSettingsClient,boardSettingsSnapshot} from '../custom_components/vestahome/frontend/board-settings-client.js';
 import {BoardSettingsPanel} from '../custom_components/vestahome/frontend/board-settings-panel.js';
 import {UI_LABELS} from '../custom_components/vestahome/frontend/board-labels.js';
@@ -7,8 +52,26 @@ import {readFileSync} from 'node:fs';
 
 const row=(id='board-a',appearance='Black')=>({entry_id:id,name:'Synthetic '+id,virtual:false,available:true,appearance});
 const snapshot=(extra={})=>({version:1,revision:'0',preferred_entry_id:null,boards:[row()],...extra});
+test('Physical Note settings retain their product and reject Degree',()=>{
+  const note={...row(),product:'Note'};
+  assert.equal(boardSettingsSnapshot(snapshot({boards:[note]})).boards[0].product,'Note');
+  assert.throws(()=>boardSettingsSnapshot(snapshot({boards:[{...note,special_bit:'Degree'}]})));
+  assert.throws(()=>boardSettingsSnapshot(snapshot({boards:[{...note,virtual:true}]})));
+});
 const draft=()=>({revision:'0',preferred_entry_id:'board-a',appearances:[{entry_id:'board-a',appearance:'White'}]});
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
+
+test('Management replies retire on the same socket after administrator demotion or actor replacement',async()=>{
+  for(const user of [{id:'first',is_admin:false},{id:'second',is_admin:true}]){
+    const wait=deferred(),connection={};
+    let hass={connection,user:{id:'first',is_admin:true},callWS:()=>wait.promise};
+    const client=new BoardSettingsClient(()=>hass,{management:true});
+    const pending=client.read();
+    hass={...hass,user};
+    wait.resolve({version:2,revision:'0',preferred_entry_id:null,boards:[],areas:[],baseline:'0'.repeat(64),recovery:null});
+    await assert.rejects(pending,{code:'board_settings_changed'});
+  }
+});
 
 test('Every referenced shared Boards label is present in the authenticated label set',()=>{
   const source=readFileSync(new URL('../custom_components/vestahome/frontend/board-settings-panel.js',import.meta.url),'utf8');
@@ -51,11 +114,14 @@ test('Known before-write refusals are redacted and read-only refresh never write
 });
 
 function fixture(){
-  const nodes=new Map();for(const selector of ['[data-board-rows]','[data-preferred]','[data-board-error]','[data-board-status]','[data-board-save]','[data-board-refresh]','[data-board-missing-default]'])nodes.set(selector,{textContent:'',value:'',replaceChildren(...children){this.children=children;},querySelector(){return null;}});
+  const nodes=new Map();for(const selector of ['[data-board-rows]','[data-preferred]','[data-board-error]','[data-board-status]','[data-board-save]','[data-board-refresh]','[data-board-missing-default]'])nodes.set(selector,{textContent:'',value:'',children:[],dataset:{},
+    replaceChildren(...children){this.children=children;for(const child of children)child.remove=()=>this.children.splice(this.children.indexOf(child),1);},
+    insertBefore(child,before){this.children.splice(this.children.indexOf(before),0,child);},
+    querySelector(){return null;}});
   const value=Object.create(BoardSettingsPanel.prototype);value.generation=0;value.busy=false;value.snapshot=null;value.inputs=new Map();value.q=selector=>nodes.get(selector);
-  value.host={querySelectorAll:()=>[]};
+  value.host={append(){},querySelectorAll:()=>[]};
   value.workspace={isConnected:true,hass:{connection:{}},entryId:'board-a',draft:{cells:['A']},capabilities:{display:{}},libraryPanel:{renderer(){}},update(){},renderPreview(){},applyBoardAppearance(){},stopPreview(){},stopCurrentMotion(){},startCurrentMotion(){}};
-  value.settings={dialog:{open:true},current:{finish:'White'}};return {value,nodes};
+  value.settings={dialog:{open:true},pageName:'boards',current:{finish:'White'}};return {value,nodes};
 }
 
 test('Settings uses the actual native area icon instead of inferring Kitchen artwork from its name',()=>dom(()=>{
@@ -68,7 +134,7 @@ test('Settings uses the actual native area icon instead of inferring Kitchen art
 }));
 function dom(callback){
   const saved=new Map(['document','Option'].map(name=>[name,Object.getOwnPropertyDescriptor(globalThis,name)]));
-  const node=()=>({children:[],dataset:{},classList:{add(){}},append(...children){this.children.push(...children);},insertBefore(child,before){this.children.splice(this.children.indexOf(before),0,child);},setAttribute(name,value){this[name]=value;},addEventListener(){},querySelector(){return null;},querySelectorAll(){return [];},showModal(){this.open=true;},close(){this.open=false;},remove(){},focus(){}});
+  const node=()=>({children:[],dataset:{},classList:{add(){}},append(...children){this.children.push(...children);},insertBefore(child,before){this.children.splice(this.children.indexOf(before),0,child);},setAttribute(name,value){this[name]=value;},getAttribute(name){return this[name]??null;},removeAttribute(name){delete this[name];},addEventListener(){},querySelector(){return null;},querySelectorAll(){return [];},showModal(){this.open=true;},close(){this.open=false;},remove(){},focus(){}});
   globalThis.document={createElement:()=>({...node(),replaceChildren(...children){this.children=[...children];}})};globalThis.Option=class{constructor(text,value){this.textContent=text;this.value=value;}};
   const restore=()=>{for(const [name,descriptor] of saved){if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];}};
   try{const result=callback();if(result?.then)return result.finally(restore);restore();return result;}catch(error){restore();throw error;}
@@ -80,6 +146,38 @@ test('Boards render names as text, keep each appearance, and retain unavailable 
   assert.equal(value.inputs.get('board-a').value,'White');assert.equal(value.inputs.get('board-b').value,'Black');
   assert.equal(nodes.get('[data-preferred]').value,'removed-board');assert.equal(nodes.get('[data-board-rows]').children[0].children[0].children[0].textContent,'<img src=synthetic>');
   assert.equal(value.workspace.entryId,'board-a');assert.deepEqual(value.workspace.draft,before);
+}));
+
+test('Note uses the board settings card and directs its preferences to its own writer',()=>dom(async()=>{
+  const {value,nodes}=fixture(),commands=[];
+  value.client={uncertain:false,save(){assert.fail('Note must use its own reviewed write.');}};
+  value.note={snapshot:{visible:true,favorite:false,bits:Array(45).fill('Blank')},
+    async change(field){commands.push(field);return true;}};
+  value.adopt(boardSettingsSnapshot(snapshot()));
+  const [flagship,note]=nodes.get('[data-board-rows]').children;
+  assert.equal(note.dataset.boardId,VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
+  assert.equal(note.className,flagship.className);
+  assert.deepEqual(note.children.map(child=>child.className),flagship.children.map(child=>child.className));
+  assert.equal(note.children[1].getAttribute('data-note-preview-frame'),'');
+  assert.equal(note.children[1].children.length,45);
+  value.selectBoard(VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
+  value.draw();
+  const [redrawnFlagship,retainedNote]=nodes.get('[data-board-rows]').children;
+  assert.notEqual(redrawnFlagship,flagship);
+  assert.equal(retainedNote,note);
+  assert.equal(retainedNote.dataset.selected,'true');
+  const [edit,hide,favorite]=note.children[2].children;
+  edit.onclick();
+  assert.equal(value.editorDialog.dataset.boardId,VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
+  const [name,color,room]=value.editorDialog.children.find(child=>child.className?.includes('board-details-fields')).children;
+  assert.equal(name.dataset.boardField,'name');
+  assert.equal(color.dataset.colorOnly,'');
+  assert.equal(room.dataset.boardField,'location');
+  value.cancelEditor();
+  await hide.onclick();
+  await favorite.onclick();
+  assert.deepEqual(commands,['visible','favorite']);
+  assert.equal(nodes.get('[data-preferred]').value,'');
 }));
 
 test('Playground uses the same card and star draft as a physical board, with cancellable modal appearance edits',()=>dom(()=>{
@@ -102,8 +200,16 @@ test('Cancel/close invalidates pending adoption and never calls Save or changes 
 
 test('Refresh refuses to discard an unsubmitted board draft',async()=>{
   const {value,nodes}=fixture();value.snapshot=boardSettingsSnapshot(snapshot());value.inputs.set('board-a',{value:'White'});nodes.get('[data-preferred]').value='board-a';
-  const before=value.snapshot;value.client={uncertain:false,read(){assert.fail('Dirty refresh must not issue a read');}};
+  const before=value.snapshot;value.client={uncertain:false,readWorkspace(){assert.fail('Dirty refresh must not issue a read');}};
   await value.open();assert.equal(value.snapshot,before);assert.equal(value.inputs.get('board-a').value,'White');assert.equal(nodes.get('[data-board-refresh]').disabled,true);
+  let reads=0;
+  value.note={needsRefresh:true,async refresh(){reads++;this.needsRefresh=false;}};
+  const input=value.inputs.get('board-a');
+  await value.open();
+  assert.equal(reads,1);
+  assert.equal(value.snapshot,before);
+  assert.equal(value.inputs.get('board-a'),input);
+  assert.equal(input.value,'White');
 });
 
 test('Unknown Save preserves drafts, blocks another Save, and explicit Refresh admits authoritative metadata',async()=>{
@@ -111,7 +217,7 @@ test('Unknown Save preserves drafts, blocks another Save, and explicit Refresh a
   let saves=0;value.client={uncertain:false,async save(){saves++;this.uncertain=true;throw new Error('synthetic');}};
   await value.save();assert.equal(saves,1);assert.equal(nodes.get('[data-board-save]').disabled,true);assert.equal(value.inputs.get('board-a').value,'White');
   await value.save();assert.equal(saves,1);assert.match(nodes.get('[data-board-error]').textContent,/not confirmed/);
-  value.client.read=async()=>{value.client.uncertain=false;return boardSettingsSnapshot(snapshot({revision:'1'}));};
+  value.client.readWorkspace=async()=>{value.client.uncertain=false;return {boards:boardSettingsSnapshot(snapshot({revision:'1'})),note:null};};
   value.adopt=result=>{value.snapshot=result;};await value.open();assert.equal(value.snapshot.revision,'1');assert.equal(nodes.get('[data-board-save]').disabled,false);assert.equal(saves,1);
 });
 
@@ -124,7 +230,62 @@ test('Successful Save captures every appearance and the default while preserving
 }));
 
 test('Late read/save replies cannot overwrite a closed Settings draft or display success',async()=>{
-  const {value,nodes}=fixture(),wait=deferred();value.client={read:()=>wait.promise,invalidate(){}};
-  const read=value.open();value.close();value.settings.dialog.open=false;wait.resolve(snapshot({revision:'3'}));await read;
+  const {value,nodes}=fixture(),wait=deferred();value.client={readWorkspace:()=>wait.promise,invalidate(){}};
+  const read=value.open();value.close();value.settings.dialog.open=false;wait.resolve({boards:snapshot({revision:'3'}),note:null});await read;
   assert.equal(value.snapshot,null);assert.equal(nodes.get('[data-board-status]').textContent,'');
+});
+
+test('Board Settings opens and refreshes with one combined read per request',async()=>{
+  const {value}=fixture(),hold=deferred(),calls=[];
+  const note={visible:true};
+  value.client={async readWorkspace(){calls.push('boards');if(calls.length===1)await hold.promise;return {boards:snapshot(),note};}};
+  value.note={async refresh(_values,reply){calls.push(reply===note?'adopt note':'read note');}};
+  value.adopt=result=>{value.snapshot=result;value.inputs.set('board-a',{value:'Black'});};
+  const opening=value.open();
+  assert.deepEqual(calls,['boards']);
+  const refresh=value.open();
+  assert.deepEqual(calls,['boards']);
+  hold.resolve();
+  await Promise.all([opening,refresh]);
+  assert.deepEqual(calls,['boards','boards','adopt note']);
+  await value.open();
+  assert.deepEqual(calls,['boards','boards','adopt note','boards','adopt note']);
+  assert.equal(value.busy,false);
+  value.client.readWorkspace=async()=>{calls.push('boards failed');throw {code:'settings_busy',message:'synthetic private detail'};};
+  await value.open();
+  assert.deepEqual(calls.slice(-2),['boards failed','read note']);
+  assert.equal(value.q('[data-board-error]').dataset.readFailure,'settings_busy');
+  assert.match(value.q('[data-board-error]').textContent,/still running/);
+  assert.equal(value.busy,false);
+});
+
+test('Note settings select the authorized card after reads and retire delayed focus',async()=>{
+  const frame={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))};
+  for(const action of ['stay','leave','move focus','replace connection','demote']){
+    const hold=deferred();
+    let active=true,focused=0;
+    let hass={connection:{},user:{id:'admin',is_admin:true},callWS:request=>{
+      assert.deepEqual(request,{type:'vestahome/board_settings',product:'Note',action:'read'});
+      return hold.promise;
+    }};
+    const view={activeElement:{}};
+    const card={dataset:{boardId:VIRTUAL_NOTE_WORKSPACE_TARGET_ID},focus(){focused++;}};
+    const selected=[];
+    const note=new NoteBoardSettings(()=>hass,()=>active,()=>{});
+    const panel={
+      note,readWork:note.refresh(new Set(['Blank'])),
+      q:()=>({children:[card],getRootNode:()=>view}),
+      selectBoard:id=>selected.push(id),
+    };
+    const navigation=BoardSettingsPanel.prototype.focusNoteCard.call(panel);
+    assert.equal(focused,0);
+    if(action==='leave')active=false;
+    if(action==='move focus')view.activeElement={};
+    if(action==='replace connection')hass={...hass,connection:{}};
+    if(action==='demote')hass={...hass,user:{...hass.user,is_admin:false}};
+    hold.resolve({target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:1,visible:true,favorite:false,frame});
+    assert.equal(await navigation,action==='stay',action);
+    assert.deepEqual(selected,action==='stay'?[VIRTUAL_NOTE_WORKSPACE_TARGET_ID]:[],action);
+    assert.equal(focused,action==='stay'?1:0,action);
+  }
 });

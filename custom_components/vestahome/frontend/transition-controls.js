@@ -1,22 +1,32 @@
-import {TRANSITIONS,transitionLimit} from './editor.js';
+import {boardTransitionChoices,transitionLimit} from './editor.js';
 import {integerStepper} from './integer-stepper.js';
 import {UI_LABELS} from './board-labels.js';
 
 export function transitionPicker(host,content,onChange,navigate){
   const strategy=document.createElement('input'),picker=document.createElement('details'),summary=document.createElement('summary'),list=document.createElement('div');
-  strategy.type='hidden';strategy.dataset.strategy='';strategy.value=TRANSITIONS[0].value;
+  strategy.type='hidden';strategy.dataset.strategy='';
+  let choices=boardTransitionChoices();
   picker.className='transition-picker';list.className='transition-options';list.setAttribute('role','group');list.setAttribute('aria-label','Transition choices');
   const close=transitionPopup(picker,summary,list);
   const set=value=>{
-    const choice=TRANSITIONS.find(row=>row.value===value)||TRANSITIONS[0];strategy.value=choice.value;
+    const choice=choices.find(row=>row.value===value)||choices[0];strategy.value=choice.value;
     summary.replaceChildren(content(choice));summary.setAttribute('aria-label','Transition: '+choice.name);
     summary.title=choice.description;
     for(const option of list.children)option.setAttribute('aria-pressed',String(option.dataset.value===choice.value));
   };
-  for(const choice of TRANSITIONS){
-    const button=document.createElement('button');button.type='button';button.dataset.value=choice.value;button.append(content(choice));
-    button.onclick=()=>{set(choice.value);close();onChange();summary.focus();};list.append(button);
-  }
+  let product;
+  const setProduct=value=>{
+    if(product===value)return;
+    product=value;
+    choices=boardTransitionChoices(product);
+    close();
+    list.replaceChildren(...choices.map(choice=>{
+      const button=document.createElement('button');button.type='button';button.dataset.value=choice.value;button.append(content(choice));
+      button.onclick=()=>{set(choice.value);close();onChange();summary.focus();};
+      return button;
+    }));
+    set(strategy.value);
+  };
   list.onkeydown=event=>{
     if(navigate)return navigate(event,list);
     const buttons=[...list.children],index=buttons.indexOf(event.target);let next=index;
@@ -28,8 +38,8 @@ export function transitionPicker(host,content,onChange,navigate){
   picker.onkeydown=event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation?.();close();summary.focus();}};
   picker.onfocusout=event=>{if(!picker.contains(event.relatedTarget))close();};
   const column=document.createElement('div'),label=document.createElement('span');column.className='transition-type';label.className='field-label';label.textContent=UI_LABELS.TransitionTypeLabel;
-  picker.append(summary,list);column.append(label,picker);host.replaceWith(column,strategy);set(strategy.value);
-  return {strategy,picker,set,setDisabled(value){picker.inert=value;picker.setAttribute('aria-disabled',String(value));if(value)close();}};
+  picker.append(summary,list);column.append(label,picker);host.replaceWith(column,strategy);setProduct("Flagship");
+  return {strategy,picker,set,setProduct,setDisabled(value){picker.inert=value;picker.setAttribute('aria-disabled',String(value));if(value)close();}};
 }
 
 // The existing details owns selection/focus. Its list borrows the browser's top
@@ -60,8 +70,8 @@ export function wireTransitionTuning(inputs,onInput){
   }
 }
 
-export function syncTransitionTuning(strategy,size,delay,disabled=false){
-  size.max=String(transitionLimit(strategy.value));size.value=String(Math.min(Number(size.value)||1,Number(size.max)));
+export function syncTransitionTuning(strategy,size,delay,disabled=false,product='Flagship'){
+  size.max=String(transitionLimit(strategy.value,product));size.value=String(Math.min(Number(size.value)||1,Number(size.max)));
   size.disabled=delay.disabled=disabled||!strategy.value;
   for(const input of [size,delay])for(const button of input.parentElement.querySelectorAll('button'))button.disabled=input.disabled;
 }

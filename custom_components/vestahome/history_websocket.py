@@ -6,6 +6,8 @@ import probatio
 from homeassistant.components import websocket_api
 
 from .domain.history import HistoryError
+from .gateway_approvals import ApprovalError
+from .gateway_commit_fence import CommitFence
 from .library_database import LibraryStorageError
 from .library_host import DATA_KEY
 from .library_websocket import _RequestLease
@@ -28,10 +30,12 @@ ERRORS = frozenset(
         "invalid_history_store",
         "history_upgrade_required",
         "history_operation_reused",
+        "history_original_missing",
         "history_exhausted",
         "library_busy",
         "library_not_ready",
         "library_closed",
+        "unauthorized",
     }
 )
 
@@ -52,9 +56,25 @@ async def websocket_history(hass, connection, msg):
     lease = _RequestLease()
     connection.subscriptions[LEASE] = lease
     result, failure = None, None
+
+    def check():
+        if not lease.active or connection.user is not user or user is None or not user.is_admin:
+            raise HistoryError("unauthorized")
+        if hass.data.get(DATA_KEY) is not owner or owner.service.state in ("closing", "closed"):
+            raise HistoryError("library_closed")
+
+    fence = CommitFence(check)
+
+    def claim():
+        try:
+            fence.claim()
+        except ApprovalError:
+            raise HistoryError("unauthorized") from None
+
     try:
         try:
-            result = await owner.service.async_history_request(msg["payload"])
+            check()
+            result = await owner.service.async_history_request(msg["payload"], before_commit=claim)
         except (HistoryError, LibraryStorageError) as error:
             failure = error.code if error.code in ERRORS else "history_unavailable"
         except asyncio.CancelledError:
@@ -77,6 +97,7 @@ async def websocket_history(hass, connection, msg):
         else:
             connection.send_result(msg["id"], {"payload": result})
     finally:
+        fence.retire()
         if connection.subscriptions.get(LEASE) is lease:
             connection.subscriptions.pop(LEASE)
         lease()

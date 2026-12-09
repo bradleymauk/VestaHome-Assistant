@@ -7,7 +7,7 @@ function fixture() {
   const events=[],gallery={contains:target=>target.inGallery===true};
   const library={open:true,querySelector:()=>gallery};
   const value=Object.assign(Object.create(LibraryPanel.prototype),{
-    library,workspace:{isConnected:true},view:'graphics',working:false,
+    library,workspace:{isConnected:true},view:'boards',working:false,
     client:{unresolved:false},selected:{id:'selected'},undo:[{id:'deleted'}],
     changeItem:command=>events.push(command),undoDelete:()=>events.push('undo')
   });
@@ -88,6 +88,6 @@ test('Opening Library starts on Graphics like the WPF Library command and resets
     value.savedId='saved';value.librarySession=4;
     value.library.querySelector=selector=>{if(!controls.has(selector))controls.set(selector,{replaceChildren(){},focus(){this.focused=true;}});return controls.get(selector);};
     value.show=()=>{};value.run=()=>{};
-    value.openLibrary();assert.equal(value.view,'graphics');assert.equal(value.librarySession,5);assert.deepEqual(value.undo,[]);assert.equal(value.selected,null);assert.equal(controls.get('[data-view="graphics"]').focused,true);
+    value.openLibrary();assert.equal(value.view,'boards');assert.equal(value.librarySession,5);assert.deepEqual(value.undo,[]);assert.equal(value.selected,null);assert.equal(controls.get('[data-view="boards"]').focused,true);
   }finally{if(previous===undefined)delete globalThis.Option;else globalThis.Option=previous;}
 });

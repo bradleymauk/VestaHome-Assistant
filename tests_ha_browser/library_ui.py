@@ -21,13 +21,13 @@ async def carousel_window(library, direction, position):
         if await status.inner_text() == position:
             return
         await arrow.click()
-        await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
+        await expect(library.locator('[data-view="boards"]')).to_be_enabled()
     await expect(status).to_have_text(position)
 
 
 async def settle_carousel(library):
     """Native follow-up drags target painted rows, not their earlier FLIP positions."""
-    await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
+    await expect(library.locator('[data-view="boards"]')).to_be_enabled()
     await asyncio.wait_for(
         library.locator("[data-items]").evaluate("""async list=>{
           const animations=list.getAnimations({subtree:true}).filter(animation=>
@@ -41,7 +41,7 @@ async def settle_carousel(library):
 async def select_category(library, name):
     """Select a category through the actual Boards rail, never hidden form state."""
     await expect(library.locator("[data-refresh-library]")).to_be_enabled()
-    await library.locator('[data-view="graphics"]').click()
+    await library.locator('[data-view="boards"]').click()
     await expect(library.locator("[data-refresh-library]")).to_be_enabled()
     option = library.get_by_role("option", name=name, exact=True, include_hidden=True)
     identity = await option.get_attribute("value")
@@ -52,6 +52,6 @@ async def select_category(library, name):
     await expect(row).to_be_enabled()
     # The initiating row stays enabled so native double-click can finish while
     # its read is pending. It is not the completion signal for the next action.
-    await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
+    await expect(library.locator('[data-view="boards"]')).to_be_enabled()
     await expect(library).not_to_have_attribute("aria-busy", "true")
     await expect(library.locator("[data-refresh-library]")).to_be_enabled()

@@ -98,7 +98,11 @@ class NativeBoardEdit:
         old = next(
             (row for row in shared.document()["boards"] if row["board"] == profile["board"]), None
         )
-        if old is None or old["board_id"] != profile["board_id"]:
+        if (
+            old is None
+            or old["board_id"] != profile["board_id"]
+            or old["device_type"] != profile["device_type"]
+        ):
             raise LibraryError("shared_board_changed")
         target = self.library.board_provisioning.host.current_bindings().native.get(
             profile["board"]
@@ -111,6 +115,7 @@ class NativeBoardEdit:
                 if row.entry_id == target
                 and not row.virtual
                 and row.board_id == profile["board_id"]
+                and row.product == profile["device_type"]
             ),
             None,
         )
@@ -381,7 +386,7 @@ class NativeBoardEdit:
         self.save(entry, receipt, hold=True)
         try:
             if receipt["native_only"]:
-                from .connected_board_settings import SettingsFence
+                from .connected_settings_policy import SettingsFence
 
                 await host._call(SettingsFence(access, fence).claim)
                 admission()

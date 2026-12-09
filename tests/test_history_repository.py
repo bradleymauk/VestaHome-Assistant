@@ -78,6 +78,21 @@ class HistoryTests(unittest.TestCase):
         self.assertNotIn(record.summary.target_name, repr(record))
         self.assertNotIn(record.summary.target_name, repr(summaries[0]))
 
+    def test_physical_note_capture_preserves_product_and_target_after_reopen(self):
+        from custom_components.vestahome.domain.message import NoteMessage
+        from tests.note_history_fixture import prepare_offline_candidate
+
+        admitted = prepare_offline_candidate(self.store)
+        flagship = capture()
+        note = HistoryRecord(replace(capture().summary, product="Note"), NoteMessage.blank())
+        self.append(flagship, admitted.revision)
+        saved = self.append(note, admitted.revision + 1)
+        reopened = HistoryRepository(self.path)
+        self.assertEqual(reopened.validate_startup(), saved)
+        state, rows = reopened.list_metadata()
+        self.assertCountEqual(rows, (note.summary, flagship.summary))
+        self.assertEqual(reopened.get(note.summary.identity, state.revision), note)
+
     def test_failed_uncertain_cancelled_observed_or_untyped_outcomes_never_append(self):
         record = capture()
         for status in [

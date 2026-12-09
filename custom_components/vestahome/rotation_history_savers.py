@@ -3,6 +3,7 @@
 from . import connected_board_savers
 from .attribution_store import valid_actor
 from .domain.library import _identity
+from .domain.message import decode_board_frame
 from .domain.rotation_sources import is_blank_source
 from .domain.saved_rotation import _timestamp
 from .library_database import LibraryStorageError
@@ -54,8 +55,18 @@ def capture(records, run, available, captured=None):
             saver = captured.get(str(entry.id))
         else:
             saver = connected_board_savers.read(connection, identity)
-            if saver is not None and records.item(identity).message != entry.message:
-                saver = None
+            if saver is not None:
+                # Execution reads both products in this transaction. The Library
+                # item view may be scoped to the other product.
+                payload = connection.execute(
+                    "SELECT payload FROM main.items WHERE id=? AND device_type=? AND trashed=0",
+                    (identity, run.definition.product),
+                ).fetchone()
+                if (
+                    payload is None
+                    or decode_board_frame(run.definition.product, payload[0]) != entry.message
+                ):
+                    saver = None
         if saver is not None:
             rows.append((str(run.id), str(entry.id), *saver))
     if rows:

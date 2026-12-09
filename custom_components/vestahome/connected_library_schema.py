@@ -1,4 +1,4 @@
-"""Fresh schema-seven extension; no automatic upgrade/reset of existing Library."""
+"""Schema definitions for the role-bound Library and its product extension."""
 
 from .domain.connected_access import COLOR_FIELD, group_identity
 from .domain.connected_ownership import Ownership
@@ -8,6 +8,10 @@ from .library_records import _timestamp
 
 SCHEMA_VERSION = 7
 PRODUCT_SCHEMA_VERSION = 9
+OPERATION_PRODUCT_VERSION = 10
+OPERATION_PRODUCT_COLUMN = (
+    "product TEXT NOT NULL DEFAULT 'Flagship' CHECK(product IN ('Flagship','Note'))"
+)
 NOTE_OPERATION_TABLE = (
     "CREATE TABLE note_library_operations (sequence INTEGER PRIMARY KEY "
     "REFERENCES connected_operations(sequence) ON DELETE CASCADE) STRICT"
@@ -31,7 +35,7 @@ def scoped_name_index():
     return "CREATE INDEX active_item_names ON items(device_type,name_key) WHERE trashed=0"
 
 
-def connected_statements():
+def connected_statements(*, operation_product=False):
     return (
         "CREATE TABLE item_ownership (id TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE, "
         "owner_group TEXT,creator_computer TEXT,private INTEGER NOT NULL CHECK(private IN (0,1)),"
@@ -41,18 +45,27 @@ def connected_statements():
         "CREATE INDEX ownership_lineage ON item_ownership(lineage,id)",
         "CREATE TABLE connected_operations (sequence INTEGER PRIMARY KEY REFERENCES receipts(sequence) ON DELETE CASCADE,"
         "actor BLOB NOT NULL CHECK(length(actor)=32),policy_revision INTEGER NOT NULL CHECK(policy_revision>=0),"
-        "generation INTEGER NOT NULL CHECK(generation>=0),warning INTEGER NOT NULL CHECK(warning IN (0,1))) STRICT",
+        "generation INTEGER NOT NULL CHECK(generation>=0),warning INTEGER NOT NULL CHECK(warning IN (0,1))"
+        + (", " + OPERATION_PRODUCT_COLUMN if operation_product else "")
+        + ") STRICT",
     )
 
 
-def initialize(connection, text, collection_id):
+def initialize(connection, text, collection_id, *, products=False, operation_product=False):
     """Only an empty, explicitly owned transaction; caller owns rollback/commit."""
-    initialize_catalog_candidate(connection, text, collection_id)
+    initialize_catalog_candidate(connection, text, collection_id, products=products)
     connection.execute("DROP INDEX active_item_names")
     connection.execute(scoped_name_index())
-    for statement in connected_statements():
+    for statement in connected_statements(operation_product=operation_product):
         connection.execute(statement)
-    connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+    if products and not operation_product:
+        connection.execute(NOTE_OPERATION_TABLE)
+    version = (
+        OPERATION_PRODUCT_VERSION
+        if operation_product
+        else (PRODUCT_SCHEMA_VERSION if products else SCHEMA_VERSION)
+    )
+    connection.execute(f"PRAGMA user_version={version}")
 
 
 def validate_connected(records, check_deadline):
@@ -91,7 +104,7 @@ def validate_connected(records, check_deadline):
         is None
     )
     for _sequence, actor, revision, generation, warning in connection.execute(
-        "SELECT * FROM connected_operations"
+        "SELECT sequence,actor,policy_revision,generation,warning FROM connected_operations"
     ):
         check_deadline()
         require(

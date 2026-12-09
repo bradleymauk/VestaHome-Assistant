@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {renderBoard} from '../custom_components/vestahome/frontend/board-renderer.js';
+import {renderBoard,renderStoredBoardPreview} from '../custom_components/vestahome/frontend/board-renderer.js';
 import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
 import {recordNode,withRecordDom} from './record-test-dom.mjs';
 
@@ -42,4 +42,29 @@ test('Library retention drops obsolete decorations and external clears release t
 }));
 test('Default renderer ownership remains fresh for main/other editors without the Library marker',()=>withRecordDom(()=>{
   const host=recordNode();renderBoard(host,bits().flat(),{});const first=host.children[0];renderBoard(host,bits().flat(),{});assert.notEqual(host.children[0],first);
+}));
+
+test('The same stored preview slot changes geometry without retaining the other product marker',()=>withRecordDom(()=>{
+  const host=recordNode(),display={A:'A'};
+  host.dataset.retainBoardCells='true';
+  const flagship={rows:6,columns:22,bits:bits()};
+  const note={rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))};
+  note.bits[0][0]='A';
+  let flagshipPaints=0;
+  const paintFlagship=(...args)=>{flagshipPaints++;return renderBoard(...args);};
+
+  renderStoredBoardPreview(host,flagship,display,'Saved preview',paintFlagship);
+  assert.equal(host.children.length,132);
+  renderStoredBoardPreview(host,note,display,'History preview',paintFlagship);
+  assert.equal(host.children.length,45);
+  assert.equal(host.getAttribute('data-note-preview-frame'),'');
+  assert.equal(host.hasAttribute('data-flagship-preview'),false);
+  assert.match(host.getAttribute('aria-label'),/^History preview[.] A/);
+
+  renderStoredBoardPreview(host,flagship,display,'Schedule preview',paintFlagship);
+  assert.equal(host.children.length,132);
+  assert.equal(host.hasAttribute('data-note-preview-frame'),false);
+  assert.equal(host.getAttribute('data-flagship-preview'),'');
+  assert.match(host.getAttribute('aria-label'),/^Schedule preview/);
+  assert.equal(flagshipPaints,2);
 }));

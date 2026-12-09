@@ -25,6 +25,7 @@ class NativeBoardSettings:
     origin: str = ""
     subscribe_to_updates: bool = True
     poll_interval_minutes: int = DEFAULT_POLL_INTERVAL_MINUTES
+    product: str = "Flagship"
 
     @classmethod
     def from_document(cls, value):
@@ -34,6 +35,7 @@ class NativeBoardSettings:
             "origin",
             "subscribe_to_updates",
             POLL_INTERVAL_OPTION,
+            "product",
         } != {
             "entry_id",
             "name",
@@ -71,6 +73,11 @@ class NativeBoardSettings:
             )
             or (value["virtual"] and POLL_INTERVAL_OPTION in value)
             or value.get("special_bit", "Heart") not in ("Heart", "Degree")
+            or value.get("product", "Flagship") not in ("Flagship", "Note")
+            or (
+                value.get("product") == "Note"
+                and (value["virtual"] or value.get("special_bit", "Heart") != "Heart")
+            )
             or (value["device_id"] is None and value["area_id"] is not None)
         ):
             raise BoardSettingsError("invalid_board_settings")
@@ -88,6 +95,7 @@ class NativeBoardSettings:
             "area_id": self.area_id,
             "polling": self.polling,
             **({"special_bit": self.special_bit} if self.special_bit != "Heart" else {}),
+            **({"product": self.product} if self.product != "Flagship" else {}),
             **({"board_id": self.board_id} if self.board_id else {}),
             **({"origin": self.origin} if self.origin else {}),
             **({"subscribe_to_updates": False} if not self.subscribe_to_updates else {}),
@@ -103,6 +111,7 @@ class NativeBoardSettings:
         return (
             current.entry_id == self.entry_id == proposed.entry_id
             and current.virtual == self.virtual == proposed.virtual
+            and current.product == self.product == proposed.product
             and current.device_id == self.device_id == proposed.device_id
             and current.board_id == self.board_id == proposed.board_id
             and current.origin in (self.origin, proposed.origin)

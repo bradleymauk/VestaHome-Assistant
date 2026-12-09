@@ -80,8 +80,9 @@ test('Catalog replacement during the fresh proof cancels rather than borrowing a
   await run(f,'restore');assert.equal(f.state.executions,0);
 }));
 
-for(const mode of ['missing','scope','permissions','omitted-delta'])test(`${mode} retains the full metadata-read fallback`,()=>withRecordDom(async document=>{
+for(const mode of ['missing','scope','permissions','omitted-delta'])test(`${mode} uses a scoped Rotation metadata fallback`,()=>withRecordDom(async document=>{
   const f=await fixture(document,129);
+  const survivor=f.view.filtered().at(-1).id;
   if(mode==='missing')f.view.catalog={...f.view.catalog,entries:f.view.catalog.entries.slice(1)};
   if(mode==='scope')f.view.catalog={...f.view.catalog,scope:{...f.view.scope,generation:'99'}};
   if(mode==='permissions'){
@@ -90,5 +91,9 @@ for(const mode of ['missing','scope','permissions','omitted-delta'])test(`${mode
   if(mode==='omitted-delta')f.state.mode='omit-delta';
   await run(f,'restore');assert.equal(f.state.executions,3);
   assert.ok(f.state.requests.some(request=>request.op==='rotation_items'));
-  if(mode==='omitted-delta')assert.equal(f.owner.refreshes,3);
+  if(mode==='omitted-delta'){
+    assert.equal(f.owner.refreshes,0);
+    assert.equal(f.view.scope.generation,String(f.state.generation));
+    assert.deepEqual([...f.view.rows.keys()],[survivor]);
+  }
 }));

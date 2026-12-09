@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {RotationCarousel,rotationOccurrenceCaption,validateRotation} from '../custom_components/vestahome/frontend/rotation-components.js';
+import {RotationCarousel,rotationOccurrenceCaption} from '../custom_components/vestahome/frontend/rotation-components.js';
+import {validateRotation} from '../custom_components/vestahome/frontend/rotation-definition.js';
 import {RotationEditor} from '../custom_components/vestahome/frontend/rotation-editor.js';
 import {connectedScheduleRow} from '../custom_components/vestahome/frontend/connected-schedule-reader.js';
 import {recordNode} from './record-test-dom.mjs';
@@ -43,6 +44,19 @@ test('Rotation timing accepts the approved endpoints and refuses invalid interva
   for(const frequency of [2,5,60])for(const duration of [10,20,240])assert.equal(validateRotation({...definition(),frequency_minutes:frequency,duration_minutes:duration},values).frequency_minutes,frequency);
   for(const frequency of [0,1,3,61])assert.throws(()=>validateRotation({...definition(),frequency_minutes:frequency},values));
   for(const duration of [5,11,241])assert.throws(()=>validateRotation({...definition(),duration_minutes:duration},values));
+});
+
+test('Rotation definitions admit Note only under a matching product scope',()=>{
+  const note={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))};
+  const rotation={...definition(),version:2,product:'Note',entries:definition().entries.map(entry=>({...entry,message:note}))};
+  assert.equal(validateRotation(rotation,values,'Note'),rotation);
+  assert.throws(()=>validateRotation(rotation,values));
+  const mixed={...rotation,entries:[rotation.entries[0],entry(second)]};
+  assert.throws(()=>validateRotation(mixed,values,'Note'));
+  const transition={strategy:'column',step_size:1,step_interval_ms:50};
+  const wave={...rotation,entries:[{...rotation.entries[0],transition}]};
+  assert.equal(validateRotation(wave,values,'Note'),wave);
+  assert.throws(()=>validateRotation({...wave,entries:[{...wave.entries[0],transition:{...transition,strategy:'edges-to-center'}}]},values,'Note'));
 });
 
 test('Shared occurrence captions match the WPF ordinal/transition/step/delay presentation',()=>{

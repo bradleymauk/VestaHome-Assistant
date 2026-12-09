@@ -19,7 +19,8 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from custom_components.vestahome.domain.library import LibraryError
-from custom_components.vestahome.domain.message import LogicalMessage
+from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
+from custom_components.vestahome.domain.publication_content import encode as encode_content
 from custom_components.vestahome.domain.scheduling import (
     ScheduleError,
     default_quiet,
@@ -324,6 +325,28 @@ class ScheduleStoreTests(unittest.TestCase):
             )
         )
 
+    def test_completed_series_retains_only_the_later_elapsed_clocks(self):
+        payload = self.create(repeat="daily")
+        entry = self.store.snapshot()["entries"][0]
+        captured, _ = self.store.claim(entry["id"], entry["revision"])
+        intended = datetime.fromisoformat(entry["local"]).replace(tzinfo=UTC)
+        self.store.finish(captured, "published", intended + timedelta(days=2, minutes=1))
+        rows = self.store.snapshot()["entries"]
+        missed = [row for row in rows if row["state"] == "missed"]
+        self.assertEqual(
+            [row["local"] for row in missed],
+            [
+                (intended + timedelta(days=offset))
+                .replace(tzinfo=None)
+                .isoformat(timespec="minutes")
+                for offset in (1, 2)
+            ],
+        )
+        self.assertTrue(
+            all(row["series_id"] == payload["id"] and row["reason"] == "late" for row in missed)
+        )
+        self.assertEqual(next(row for row in rows if row["state"] == "active")["id"], payload["id"])
+
     def test_schedule_edit_cannot_change_captured_board_or_transition(self):
         payload = self.create()
         state = self.store.snapshot()
@@ -338,6 +361,43 @@ class ScheduleStoreTests(unittest.TestCase):
 
 class ScheduleRuntimeTests(unittest.IsolatedAsyncioTestCase):
     loop_factory = SocketFreeTestLoop
+
+    async def test_direct_physical_note_uses_native_schedule_and_read_only_original_lookup(self):
+        self.target.product = "Note"
+        frame = NoteMessage.blank()
+        body = definition() | {"message": encode_content(frame), "options": {"strategy": "column"}}
+        state = await self.worker(self.store.snapshot)
+        payload = request(state, id=str(uuid4()), definition=body)
+        await self.worker(lambda: dispatch(self.store, json.dumps(payload), "UTC", now=NOW))
+        original = {"op": "original", "request": payload}
+        receipt = await self.worker(lambda: dispatch(self.store, json.dumps(original), "UTC"))
+        self.assertEqual(json.loads(receipt)["original_outcome"], "committed")
+        self.assertEqual(self.sends, [])
+        self.runtime.startup = False
+        self.now += timedelta(minutes=1)
+        await self.runtime.tick()
+        await self.runtime.tick()
+        self.assertEqual(self.sends, [(frame, {"strategy": "column"})])
+        mismatch = original | {"request": payload | {"id": str(uuid4())}}
+        with self.assertRaisesRegex(ScheduleError, "schedule_operation_reused"):
+            await self.worker(lambda: dispatch(self.store, json.dumps(mismatch), "UTC"))
+        missing = original | {"request": payload | {"request_id": str(uuid4())}}
+        receipt = await self.worker(lambda: dispatch(self.store, json.dumps(missing), "UTC"))
+        self.assertIsNone(json.loads(receipt)["original_outcome"])
+        self.assertEqual(len(self.sends), 1)
+
+    async def test_direct_physical_note_schedule_fences_shared_policy_and_wrong_product(self):
+        self.runtime.startup = False
+        self.runtime.direct_note_allowed = lambda: False
+        frame = encode_content(NoteMessage.blank())
+        for product in ("Note", "Flagship"):
+            self.target.product = product
+            state = await self.worker(self.store.snapshot)
+            payload = request(state, id=str(uuid4()), definition=definition() | {"message": frame})
+            await self.worker(lambda payload=payload: self.store.mutate(payload, NOW, "UTC"))
+            self.now = NOW + timedelta(minutes=1)
+            await self.runtime.tick()
+            self.assertEqual(self.sends, [])
 
     async def test_restart_publication_carries_saved_creator_and_resets_context(self):
         from custom_components.vestahome.attribution_requests import request as attributed_request
@@ -425,6 +485,46 @@ class ScheduleRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.sends), 1)
         self.assertEqual((await self.worker(self.store.snapshot))["entries"], [])
 
+    async def test_physical_products_keep_the_same_due_outcome_after_a_lost_device_reply(self):
+        targets = {}
+        expected = {}
+        for frame in (LogicalMessage.blank(), NoteMessage.blank()):
+            product = "Note" if type(frame) is NoteMessage else "Flagship"
+            for lost_reply in (False, True):
+                identity = f"{product}-{lost_reply}"
+
+                async def publish(message, *, admission, sent=identity, lost=lost_reply):
+                    admission()
+                    self.sends.append((sent, message))
+                    if lost:
+                        raise DeliveryUncertain()
+
+                targets[identity] = SimpleNamespace(
+                    closed=False, virtual=False, product=product, async_publish=publish
+                )
+                expected[identity] = frame
+                state = await self.worker(self.store.snapshot)
+                payload = request(
+                    state,
+                    id=str(uuid4()),
+                    definition=definition(target=identity) | {"message": encode_content(frame)},
+                )
+                await self.worker(lambda payload=payload: self.store.mutate(payload, NOW, "UTC"))
+
+        self.runtime.resolve = targets.get
+        await self.runtime.tick()
+        self.now += timedelta(minutes=1)
+        await self.runtime.tick()
+        await self.runtime.tick()
+        self.assertEqual(len(self.sends), len(expected))
+        self.assertEqual(dict(self.sends), expected)
+        stored = ScheduleStore(self.store.path)
+        remaining = (await self.worker(stored.snapshot))["entries"]
+        self.assertEqual(
+            {row["target_id"]: row["state"] for row in remaining},
+            {"Flagship-True": "uncertain", "Note-True": "uncertain"},
+        )
+
     async def test_visibility_pause_does_not_replay_after_show(self):
         hidden = await self.create(repeat="daily")
         await self.create(target="other")
@@ -511,6 +611,8 @@ class ScheduleRuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_uncertain_delivery_is_not_automatically_retried_and_manual_original_never_replays(
         self,
     ):
+        from custom_components.vestahome.attribution_store import PUBLICATION_ACTOR
+
         await self.create()
         await self.runtime.tick()
         self.failure = DeliveryUncertain()
@@ -529,8 +631,22 @@ class ScheduleRuntimeTests(unittest.IsolatedAsyncioTestCase):
             override_quiet=False,
             confirm=True,
         )
-        await self.runtime.manual(json.dumps(payload))
-        await self.runtime.manual(json.dumps(payload))
+        publish = self.target.async_publish
+        publishers = []
+
+        async def record_publisher(*args, **kwargs):
+            publishers.append(PUBLICATION_ACTOR.get())
+            await publish(*args, **kwargs)
+
+        self.target.async_publish = record_publisher
+        previous = PUBLICATION_ACTOR.set("unrelated-publisher")
+        try:
+            await self.runtime.manual(json.dumps(payload), publisher="manual-publisher")
+            await self.runtime.manual(json.dumps(payload), publisher="manual-publisher")
+            self.assertEqual(PUBLICATION_ACTOR.get(), "unrelated-publisher")
+        finally:
+            PUBLICATION_ACTOR.reset(previous)
+        self.assertEqual(publishers, ["manual-publisher"])
         self.assertEqual(len(self.sends), 1)
 
     async def test_quiet_hours_block_physical_but_not_playground(self):

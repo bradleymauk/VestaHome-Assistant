@@ -98,7 +98,6 @@ class ConnectionCodecTests(unittest.TestCase):
                 "rotation-get-batch-v1",
                 "library-rejections-v1",
                 "library-rejections-v2",
-                "note-library-policy-v1",
             ],
         )
         self.assertEqual(set(descriptor()), {"product", "version", "capabilities"})

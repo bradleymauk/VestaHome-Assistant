@@ -68,6 +68,30 @@ test('Hover paints only its separate tooltip after point and generation validati
   for(const view of ['saved','deleted']){const {value,rows,host,events,entries}=fixture(view),selected={id:'selected'};value.selected=selected;await value.requestLibraryHover(rows[0]);assert.equal(host.hidden,false);assert.equal(value.selected,selected);assert.equal(value.savedSelection.size,0);assert.equal(value.deletedSelection.size,0);assert.equal(events.filter(event=>typeof event==='string'&&event.startsWith('get:')).length,1);assert.ok(events.includes(entries[0].message));assert.ok(Number.parseInt(host.style.left)>=12);assert.equal(value.hoverTask,null);value.cancelLibraryHover();assert.equal(host.hidden,true);}
 }));
 
+test('Authorized Board hover checks closing authority without rereading the row page',()=>authorDocument(async()=>{
+  const {value,rows,entries,host,events}=fixture();
+  const entered=Promise.withResolvers(),release=Promise.withResolvers();
+  let revision='1',policyReads=0;
+  value.pageScope.authority={collection:'catalog',policy_revision:'1'};
+  value.client.ownedPolicy=async()=>{
+    policyReads++;
+    return {collection:'catalog',generation:'9',policy_revision:revision};
+  };
+  value.client.get=async()=>{entered.resolve();await release.promise;return entries[0];};
+  const stale=value.requestLibraryHover(rows[0]);
+  await entered.promise;
+  revision='2';
+  release.resolve();
+  await stale;
+  assert.equal(host.hidden,true);
+  assert.equal(policyReads,1);
+  revision='1';
+  await value.requestLibraryHover(rows[0]);
+  assert.equal(host.hidden,false);
+  assert.equal(policyReads,2);
+  assert.equal(events.some(event=>event?.op==='page_items'),false);
+}));
+
 test('Library hover wakes deferred observation only after its complete point and page read releases ownership',()=>authorDocument(async()=>{
   const {value,rows,events}=fixture();let wakeups=0;
   value.policyWatch={poke(){assert.equal(value.hoverTask,null);assert.ok(events.some(event=>typeof event==='string'&&event.startsWith('get:')));wakeups++;}};
@@ -121,15 +145,15 @@ test('A synchronous speculative reader failure clears its retained task and allo
 }));
 
 test('Carousel window navigation retains bounded windows and focuses a verified cross-window identity only',async()=>{
-  const {value,rows,events}=fixture('graphics');value.drawItems=async()=>events.push('window');value.selectLibraryItem=async(entry,row)=>events.push({id:entry.id,row});
+  const {value,rows,events}=fixture('boards');value.drawItems=async()=>events.push('window');value.selectLibraryItem=async(entry,row)=>events.push({id:entry.id,row});
   await value.focusCarouselIdentity('5');assert.equal(value.galleryOffset,4);assert.equal(events[0],'window');assert.deepEqual(events[1],{id:'5',row:rows[5]});
   events.length=0;await value.navigateLibraryCarousel(1);assert.deepEqual(events,[]);await value.navigateLibraryCarousel(-1);assert.equal(value.galleryOffset,0);assert.deepEqual(events,['window']);
 });
 
 test('Failed or obsolete carousel windows cannot select a row or load a board',async()=>{
-  for(const mode of ['failed','session','scope']){const {value}=fixture('graphics');value.drawItems=async()=>{if(mode==='failed')value.galleryReady=false;if(mode==='session')value.librarySession++;if(mode==='scope')value.pageScope={...value.pageScope};};value.selectLibraryItem=()=>assert.fail('No obsolete selection');await value.focusCarouselIdentity('5');}
+  for(const mode of ['failed','session','scope']){const {value}=fixture('boards');value.drawItems=async()=>{if(mode==='failed')value.galleryReady=false;if(mode==='session')value.librarySession++;if(mode==='scope')value.pageScope={...value.pageScope};};value.selectLibraryItem=()=>assert.fail('No obsolete selection');await value.focusCarouselIdentity('5');}
 });
 
 test('Keyboard and carousel navigation cannot interrupt an admitted Library drag',async()=>{
-  for(const view of ['saved','deleted','graphics']){const {value,event,events}=fixture(view),drag={id:'captured'};value.drag=drag;await value.handleLibraryKey(event(view==='graphics'?'End':'PageDown'));await value.navigateLibraryCarousel(1);await value.focusCarouselIdentity('5');assert.deepEqual(events,[]);assert.equal(value.drag,drag);}
+  for(const view of ['saved','deleted','boards']){const {value,event,events}=fixture(view),drag={id:'captured'};value.drag=drag;await value.handleLibraryKey(event(view==='boards'?'End':'PageDown'));await value.navigateLibraryCarousel(1);await value.focusCarouselIdentity('5');assert.deepEqual(events,[]);assert.equal(value.drag,drag);}
 });

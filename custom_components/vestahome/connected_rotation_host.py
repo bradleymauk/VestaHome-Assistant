@@ -8,17 +8,20 @@ import asyncio
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from .attribution_store import PUBLICATION_ACTOR
 from .connected_library_authority import ServerActor
 from .connected_library_commands import ConnectedCommands
+from .domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
 from .domain.connected_access import Resource, evaluate
 from .domain.connected_scheduling import approved, quiet_from_shared
 from .domain.library import LibraryError
 from .domain.rotation_execution import RunRecord, RunStatus, membership_status
 from .domain.rotations import BoardRotation
 from .domain.scheduling import ScheduleError, is_quiet
+from .errors import DeliveryUncertain
+from .execution_targets import NoteRotationTarget, capture_note_rotation
 from .publication_author import ASSISTANT_ACTOR, assistant_group, computer_actor
 from .rotation_commands import RotationCommands
 from .rotation_run_records import RotationConflict, RotationRuns
@@ -63,7 +66,14 @@ class RotationBinding:
             or self.settings.host.paused
             or self.settings.host.execution_epoch != self.policy_epoch
             or host.connected.authority.store.execution_epoch != self.role_epoch
-            or library.board_provisioning is not self.participant
+            or not self.quiet_approved
+            and is_quiet(self.quiet, host.clock(), self.zone)
+        ):
+            raise LibraryError("rotation_execution_changed")
+        if isinstance(self.target_binding, NoteRotationTarget):
+            self.target_binding.check(library, host.resolve)
+        elif (
+            library.board_provisioning is not self.participant
             or self.participant.host.current_bindings() is not self.binding
             or library.board_configuration.pending is not None
             or library.board_configuration.backup_held
@@ -71,8 +81,6 @@ class RotationBinding:
             or self.coordinator.closed
             or not publication_visible(library, self.native)
             or publication_visibility_stamp(library, self.native) != self.visibility_stamp
-            or not self.quiet_approved
-            and is_quiet(self.quiet, host.clock(), self.zone)
         ):
             raise LibraryError("rotation_execution_changed")
 
@@ -116,23 +124,34 @@ class ConnectedRotationHost:
 
         binding = self.bindings.get(run.id)
         if binding is not None:
-            emit_target(binding.coordinator, "rotation_" + status, source="rotation")
+            kind = "rotation_" + status
+            if isinstance(binding.target_binding, NoteRotationTarget):
+                binding.target_binding.owner.activity(kind, source="rotation")
+            else:
+                emit_target(binding.coordinator, kind, source="rotation")
 
     async def call(self, method, *args, **kwargs):
         return await self.connected._call(partial(method, *args, **kwargs))
 
-    def transaction(self, operation, *, write=False):
+    def transaction(self, operation, *, write=False, before_commit=None):
         # This identity owns evidence maintenance only, never source/publish rights.
         # It permits retained settlement during stop; the service still fences the
         # exact admitted async tasks before any worker call can be queued.
         access = self.connected.authority.capture(
             ServerActor(None, "ha_rotation_runtime", "ha_rotation_runtime", True)
         )
+
+        def commit():
+            access.check()
+            if before_commit is not None:
+                before_commit()
+            access.check()
+
         return self.connected.repository._transaction(
             lambda catalog: operation(catalog.records),
             access=access,
             write=write,
-            before_commit=access.check if write else None,
+            before_commit=commit if write else None,
         )
 
     def available(self, records, run):
@@ -183,6 +202,8 @@ class ConnectedRotationHost:
         try:
             binding.check_target(self)
             await self.call(binding.fresh, self)
+            if isinstance(binding.target_binding, NoteRotationTarget):
+                await binding.target_binding.check_visible(self.connected.library)
             binding.check_target(self)
             return True
         except LibraryError:
@@ -198,36 +219,59 @@ class ConnectedRotationHost:
             or membership_status(run.definition, available) != RunStatus.ACTIVE
         ):
             raise RotationSourceUnavailable()
-        options = {}
-        if entry.transition is not None:
-            options = dict(
-                strategy=entry.transition.strategy,
-                step_interval_ms=entry.transition.step_interval_ms,
-                step_size=entry.transition.step_size,
-            )
-        token = PUBLICATION_ACTOR.set(run.publisher)
-        from .publication_scope import PUBLICATION_SCOPE, ROTATION_SLOT, PublicationScope
-        from .publish_action_dispatch import ROTATION_ACTION_METADATA
-
-        action_context = ROTATION_ACTION_METADATA.set((str(run.id), str(slot.entry), slot.slot))
-        slot_context = ROTATION_SLOT.set(True)
-        scope_context = PUBLICATION_SCOPE.set(
-            PublicationScope(
-                binding.access,
-                scheduled=binding.scheduled,
-                preflight=lambda: binding.check_target(self),
-            )
+        from .publication_scope import (
+            PublicationScope,
+            publish_captured_rotation_slot,
+            rotation_slot_options,
         )
-        try:
-            publish = getattr(
-                binding.coordinator, "_async_publish_captured", binding.coordinator.async_publish
-            )
-            await publish(entry.message, admission=lambda: binding.check_target(self), **options)
-        finally:
-            PUBLICATION_SCOPE.reset(scope_context)
-            ROTATION_SLOT.reset(slot_context)
-            ROTATION_ACTION_METADATA.reset(action_context)
-            PUBLICATION_ACTOR.reset(token)
+
+        if isinstance(binding.target_binding, NoteRotationTarget):
+            await self._publish_note(binding, run, slot, entry, rotation_slot_options(entry))
+            return
+
+        scope = PublicationScope(
+            binding.access,
+            scheduled=binding.scheduled,
+            preflight=lambda: binding.check_target(self),
+        )
+        await publish_captured_rotation_slot(
+            binding.coordinator, run, slot, entry, lambda: binding.check_target(self), scope=scope
+        )
+
+    async def _publish_note(self, binding, run, slot, entry, options):
+        target = binding.target_binding
+        library = self.connected.library
+        snapshot = await target.check_visible(library)
+
+        def admission():
+            binding.check_target(self)
+
+        async def check():
+            admission()
+            await self.call(binding.fresh, self)
+            admission()
+
+        def commit():
+            binding.fresh(self)
+
+        receipt = await target.owner.publication(
+            dict(
+                op="publish_execute",
+                operation=str(uuid5(run.id, str(slot.slot))),
+                collection=library.service._startup_collection,
+                revision=snapshot["revision"],
+                frame=entry.message,
+            ),
+            binding.access.actor.digest.hex(),
+            check,
+            publisher=run.publisher,
+            admission=admission,
+            before_commit=commit,
+            activity_source="rotation",
+            rotation_options=options,
+        )
+        if not receipt["receipt"]["committed"]:
+            raise LibraryError("rotation_execution_changed")
 
     def available_for(self, run):
         return self.transaction(lambda records: self.available(records, run))
@@ -333,22 +377,42 @@ class ConnectedRotationHost:
             preflight=preflight,
         )
 
-    async def capture(self, access, target, admission, *, scheduled=False, quiet_approved=False):
+    async def capture(
+        self,
+        access,
+        target,
+        admission,
+        *,
+        scheduled=False,
+        quiet_approved=False,
+        product="Flagship",
+    ):
         library = self.connected.library
         admission()
         settings, participant = library.shared_settings, library.board_provisioning
-        if self.closed or settings is None or participant is None:
+        virtual_note = product == "Note" and target == VIRTUAL_NOTE_PLAYBACK_TARGET_ID
+        if self.closed or settings is None or (participant is None and not virtual_note):
             raise LibraryError("rotation_execution_unavailable")
         policy_epoch, role_epoch = (
             settings.host.execution_epoch,
             self.connected.authority.store.execution_epoch,
         )
         value = await settings.host.read(admission)
-        binding = participant.host.current_bindings()
+        binding = None if virtual_note else participant.host.current_bindings()
         from .execution_targets import capture, publication_visibility_stamp
 
-        target_binding = capture(
-            library, value.document(), binding, target, self.resolve, require_profile=False
+        target_binding = (
+            await capture_note_rotation(library, target)
+            if virtual_note
+            else capture(
+                library,
+                value.document(),
+                binding,
+                target,
+                self.resolve,
+                require_profile=False,
+                product=product,
+            )
         )
         native, coordinator = target_binding.native, target_binding.coordinator
         policy = value.document()["quiet_hours"]
@@ -366,7 +430,9 @@ class ConnectedRotationHost:
             scheduled,
             quiet_approved,
             target_binding=target_binding,
-            visibility_stamp=publication_visibility_stamp(library, native),
+            visibility_stamp=None
+            if virtual_note
+            else publication_visibility_stamp(library, native),
         )
         result.check_target(self)
         fresh = await self.call(result.fresh, self)
@@ -394,6 +460,33 @@ class ConnectedRotationHost:
 
     async def validate_sources(self, access, definition):
         await self.call(self.validate_sources_on_worker, access, definition)
+
+    def check_saved_source(self, access, definition, name, source):
+        from . import rotation_records
+
+        fresh = self.connected.authority.capture(access.actor)
+        if fresh.principal != access.principal or fresh.aliases != access.aliases:
+            raise LibraryError("connected_policy_changed")
+        identity, revision = source
+
+        def check(catalog):
+            saved = rotation_records.read(catalog.records, identity, product=definition.product)
+            automation = fresh.actor.client is None and fresh.actor.user == ASSISTANT_ACTOR
+            resource = Resource("LibraryItem", fresh.owner(saved.owner_group), saved.private)
+            if (
+                saved.deleted
+                or (automation and saved.private)
+                or evaluate(fresh.principal, "View", resource) != "Allowed"
+            ):
+                raise LibraryError("connected_unauthorized")
+            if (
+                saved.revision != revision
+                or saved.definition != definition
+                or (name is not None and saved.name != name)
+            ):
+                raise LibraryError("stale_revision")
+
+        self.connected.repository._transaction(check, access=fresh)
 
     def validate_sources_on_worker(self, access, definition):
         """Recheck on the retained worker immediately before another store commits."""
@@ -424,13 +517,19 @@ class ConnectedRotationHost:
         confirmed=False,
         scheduled=False,
         quiet_approved=False,
+        saved_source=None,
         _publisher=None,
         _group=None,
         _source_generation=None,
         _savers=None,
     ):
         binding, group = await self.capture(
-            access, target, admission, scheduled=scheduled, quiet_approved=quiet_approved
+            access,
+            target,
+            admission,
+            scheduled=scheduled,
+            quiet_approved=quiet_approved,
+            product=definition.product,
         )
         binding.source_generation = _source_generation
         publisher = (
@@ -484,6 +583,11 @@ class ConnectedRotationHost:
                 confirmed=confirmed,
                 scheduled=scheduled,
                 admission=admission,
+                before_admit=(
+                    partial(self.check_saved_source, binding.access, definition, name, saved_source)
+                    if saved_source is not None
+                    else None
+                ),
                 savers=_savers,
             )
         finally:
@@ -511,6 +615,8 @@ class ConnectedRotationHost:
             if captured.get("ownership", {}).get("group") is not None
             else None,
         )
+        if result.status == RunStatus.UNCERTAIN:
+            raise DeliveryUncertain()
         if result.status == RunStatus.BLOCKED:
             raise RotationConflict(result.id)
         if result.status == RunStatus.EMPTY:

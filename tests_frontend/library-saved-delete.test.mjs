@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {LibraryPanel,libraryDeletedSelection} from '../custom_components/vestahome/frontend/library-panel.js';
+import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
+import {recordSelection} from '../custom_components/vestahome/frontend/record-navigation.js';
 import {verifiedBulkBoardProjection} from '../custom_components/vestahome/frontend/library-bulk-actions.js';
 
 // Ownership/routing doubles only; native multi-click and focus remain pending.
@@ -23,10 +24,10 @@ async function documentRows(action) {
 
 test('Saved Ctrl/Shift selection stays page bounded and clears before page replacement',()=>{
   const entries=['a','b','c','d'].map(id=>({id}));
-  let selection=libraryDeletedSelection(entries,[],'b');
-  selection=libraryDeletedSelection(entries,selection.identities,'d',{range:true,anchor:selection.anchor});assert.deepEqual(selection.identities,['b','c','d']);
-  selection=libraryDeletedSelection(entries,selection.identities,'c',{toggle:true});assert.deepEqual(selection.identities,['b','d']);
-  selection=libraryDeletedSelection(entries,['off-page',...selection.identities],'a',{toggle:true});assert.deepEqual(selection.identities,['a','b','d']);
+  let selection=recordSelection(entries,[],'b');
+  selection=recordSelection(entries,selection.identities,'d',{range:true,anchor:selection.anchor});assert.deepEqual(selection.identities,['b','c','d']);
+  selection=recordSelection(entries,selection.identities,'c',{toggle:true});assert.deepEqual(selection.identities,['b','d']);
+  selection=recordSelection(entries,['off-page',...selection.identities],'a',{toggle:true});assert.deepEqual(selection.identities,['a','b','d']);
   const {value}=fixture();value.clearSelection();assert.equal(value.savedSelection.size,0);assert.equal(value.savedAnchor,null);assert.equal(value.selected,null);
 });
 
@@ -56,7 +57,7 @@ test('Named Cancel-first review captures immutable exact IDs without mutation or
 
 test('Off-page, original, stale-generation and unresolved captures cannot acquire deletion consent',()=>documentRows(async()=>{
   for(const mode of ['offpage','original','generation','unresolved','wrong-view']){
-    const {value,events}=fixture();if(mode==='offpage')value.savedSelection.add('offpage');if(mode==='original')value.pageEntries[0].is_original=true;if(mode==='generation')value.client.page=async()=>({generation:'9'});if(mode==='unresolved')value.client.unresolved=true;if(mode==='wrong-view')value.view='graphics';
+    const {value,events}=fixture();if(mode==='offpage')value.savedSelection.add('offpage');if(mode==='original')value.pageEntries[0].is_original=true;if(mode==='generation')value.client.page=async()=>({generation:'9'});if(mode==='unresolved')value.client.unresolved=true;if(mode==='wrong-view')value.view='boards';
     if(['unresolved','wrong-view'].includes(mode))await value.openSavedDeletion();else await assert.rejects(value.openSavedDeletion(),{code:mode==='generation'?'stale_generation':'invalid_saved_selection'});
     assert.equal(value.bulkCapture,undefined);assert.equal(events.includes('show'),false);assert.equal(events.some(event=>event.command),false);
   }
@@ -167,7 +168,7 @@ function queuedDeleteFixture(){
   rows.push({dataset:{item:survivor.id}});
   for(const row of rows)row.remove=()=>{rows.splice(rows.indexOf(row),1);};
   Object.assign(list,{scrollLeft:46,scrollTop:12,querySelectorAll:()=>rows});
-  Object.assign(value,{view:'graphics',savedId:'saved',galleryOffset:0,itemPageAnchor:anchor,itemPrevious:anchor,
+  Object.assign(value,{view:'boards',savedId:'saved',galleryOffset:0,itemPageAnchor:anchor,itemPrevious:anchor,
     pageScope:{generation:'8',category_id:'saved',trashed:false,authority},
     categoryPage:{generation:'8',counts:{active:'5',deleted:'0',saved_active:'5',saved_deleted:'0'},entries:[]},
     thumbnailPayloads:new Map([[survivor.id,survivor]])});

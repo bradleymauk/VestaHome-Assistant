@@ -1,12 +1,13 @@
 import {HA_SETTINGS_TEXT as T,TRIGGER_COPY_TEXT as C,ACTIVITY_TOOLTIP_TEXT as A,CALENDAR_SETTINGS_TEXT,ACTIVITY_ROWS,AUTOMATION_EVENTS} from './home-assistant-settings-text.js';
 import {discoverAutomations,settingsReply} from './automation-discovery.js';
-import {boardDisplayName} from './board-identity.js';
+import {boardDisplayName,visibleConfiguredTargets} from './board-identity.js';
 import {themedTooltip} from './themed-tooltip.js';
 import {savedFeedback} from './dialog-chrome.js';
 import {LIBRARY_EXPANDER_ICON,LIBRARY_COPY_ICON} from './library-icons.js';
 import {writeCopy} from './editor.js';
 import {installTabNavigation} from './tab-theme.js';
 import {externalLink} from './external-link.js';
+import {VIRTUAL_NOTE_DISPLAY_NAME,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from './note-board-settings.js';
 
 const node=(tag,text)=>{const value=document.createElement(tag);if(text!==undefined)value.textContent=text;return value;};
 const expanderSummary=label=>{const summary=node('summary');summary.className='settings-expander-summary';summary.innerHTML=LIBRARY_EXPANDER_ICON;summary.append(node('span',label));return summary;};
@@ -101,7 +102,8 @@ export class HomeAssistantSettings{
     try{
       const value=activitySnapshot(await settingsReply(this.workspace.hass.callWS({type:'vestahome/activity_settings',action:'read'})));if(!current())return;
       this.value=value;this.dirty.clear();const selected=this.scope.value;this.scope.replaceChildren();const all=node('option',T.all);all.value='';this.scope.append(all);
-      for(const row of value.boards){const board=this.workspace.capabilities?.boards?.find(board=>board.entry_id===row.entry_id);const option=node('option',board?boardDisplayName(board,this.workspace.hass):'Configured board');option.value=row.entry_id;this.scope.append(option);}this.scope.value=value.boards.some(row=>row.entry_id===selected)?selected:'';this.drawPreferences();
+      const targets=new Map(visibleConfiguredTargets(this.workspace.capabilities).map(board=>[board.entry_id,board]));
+      for(const row of value.boards){const board=targets.get(row.entry_id);const option=node('option',row.entry_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID?VIRTUAL_NOTE_DISPLAY_NAME:board?boardDisplayName(board,this.workspace.hass):'Configured board');option.value=row.entry_id;this.scope.append(option);}this.scope.value=value.boards.some(row=>row.entry_id===selected)?selected:'';this.drawPreferences();
     }catch{if(current())this.error.textContent=T.error;}finally{if(current()){this.busy=false;this.syncSave();}}
   }
   selectedBoards(){return (this.value?.boards||[]).filter(row=>!this.scope.value||row.entry_id===this.scope.value);}

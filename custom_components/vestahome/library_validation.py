@@ -49,12 +49,15 @@ def validate(records, *, catalog_text=None, catalog_version=None):
         version = PRODUCT_SCHEMA_VERSION if products else SCHEMA_VERSION
         if catalog_text is not None:
             from .connected_library_schema import (
+                OPERATION_PRODUCT_VERSION,
+            )
+            from .connected_library_schema import (
                 PRODUCT_SCHEMA_VERSION as CONNECTED_PRODUCT_VERSION,
             )
             from .library_catalog_schema import CATALOG_SCHEMA_VERSION, catalog_statements
 
             version = CATALOG_SCHEMA_VERSION if catalog_version is None else catalog_version
-            product_connected = version == CONNECTED_PRODUCT_VERSION
+            product_connected = version in (CONNECTED_PRODUCT_VERSION, OPERATION_PRODUCT_VERSION)
             expected += catalog_statements(
                 version=CATALOG_SCHEMA_VERSION if product_connected else version
             )
@@ -66,19 +69,18 @@ def validate(records, *, catalog_text=None, catalog_version=None):
                     if statement.startswith("CREATE TABLE items ")
                     else statement
                     for statement in expected
-                ) + (NOTE_OPERATION_TABLE,)
+                )
+                if version == CONNECTED_PRODUCT_VERSION:
+                    expected += (NOTE_OPERATION_TABLE,)
             if version == 7 or product_connected:
                 from .connected_library_schema import connected_statements, scoped_name_index
 
-                expected = (
-                    tuple(
-                        scoped_name_index()
-                        if statement.startswith("CREATE UNIQUE INDEX active_item_names ")
-                        else statement
-                        for statement in expected
-                    )
-                    + connected_statements()
-                )
+                expected = tuple(
+                    scoped_name_index()
+                    if statement.startswith("CREATE UNIQUE INDEX active_item_names ")
+                    else statement
+                    for statement in expected
+                ) + connected_statements(operation_product=version == OPERATION_PRODUCT_VERSION)
         elif catalog_version is not None:
             raise LibraryStorageError("unsupported_library_schema")
         else:

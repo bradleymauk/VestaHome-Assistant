@@ -68,6 +68,21 @@ class DomainTests(unittest.TestCase):
         self.assertNotIn("Updated", repr(value))
         self.assertNotIn("Original", repr(value.native_before[0]))
 
+    def test_native_note_edits_retain_product_and_require_heart(self):
+        value = intent()
+        original = replace(value.native_before[0], product="Note")
+        changed = replace(value.native_after[0], product="Note")
+        edit = replace(value, native_before=(original,), native_after=(changed,))
+        self.assertEqual(BoardSaveIntent.from_document(edit.document()), edit)
+        for invalid in (
+            replace(changed, special_bit="Degree").document(),
+            replace(changed, product="Flagship").document(),
+        ):
+            document = edit.document()
+            document["native_after"] = [invalid]
+            with self.assertRaises(BoardSettingsError):
+                BoardSaveIntent.from_document(document)
+
     def test_recovery_accepts_only_recorded_endpoints_per_field(self):
         value = intent()
         mixed = replace(value.native_before[0], area_id="area-a")

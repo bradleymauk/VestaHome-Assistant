@@ -24,6 +24,8 @@ class _PreviewLease:
         probatio.Required("source"): str,
         probatio.Required("action"): str,
         probatio.Optional("text_options"): dict,
+        probatio.Optional("template_data"): str,
+        probatio.Optional("product"): str,
     }
 )
 @websocket_api.require_admin
@@ -32,12 +34,6 @@ async def websocket_source_preview(hass, connection, msg):
     """Compile in memory only; no board, storage, scheduler or publisher owner."""
     if not getattr(getattr(connection, "user", None), "is_admin", False):
         connection.send_error(msg["id"], "unauthorized", "Administrator access is required.")
-        return
-    if set(msg) not in (
-        {"id", "type", "mode", "source", "action"},
-        {"id", "type", "mode", "source", "action", "text_options"},
-    ):
-        connection.send_error(msg["id"], "invalid_source_request", "Source request is invalid.")
         return
     if _LEASE in connection.subscriptions:
         connection.send_error(msg["id"], "source_busy", "Source validation is already running.")
@@ -63,11 +59,7 @@ async def websocket_source_preview(hass, connection, msg):
         worker = asyncio.ensure_future(
             hass.async_add_executor_job(
                 preview_source,
-                {
-                    key: msg[key]
-                    for key in ("mode", "source", "action", "text_options")
-                    if key in msg
-                },
+                {key: value for key, value in msg.items() if key not in ("id", "type")},
             )
         )
         worker.add_done_callback(drained)

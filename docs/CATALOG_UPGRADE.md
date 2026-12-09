@@ -95,13 +95,34 @@ product is selected. Stopped-host declarations, private file permissions, disk
 durability and real Linux/HA install/restart acceptance remain operator/platform
 responsibilities. Disposable crash probes do not certify physical power loss.
 
-## Connected Note Library schema seven to nine (BACK-121)
+## Connected Note Library startup upgrades (BACK-121)
 
-On the Note branch, normal startup admits a prepared schema-nine connected
-Library. Prepare and switch it explicitly with the commands below. Stop HA
-Core and close connected clients before staging, and keep them stopped through
-cutover and any immediate rollback. The flags are operator declarations.
-Run the commands from the reviewed HA source root using its pinned Python.
+Installing the Note runtime and restarting HA upgrades an existing connected
+schema-seven Library through schemas nine and ten before admitting clients.
+Schema nine adds product-scoped Library records. Schema ten moves the Note
+marker into `connected_operations.product` and drops `note_library_operations`.
+It preserves reservation sequences, actor and policy bindings, and receipt
+payloads. Fresh installations start at schema ten. The startup worker keeps a
+verified full content bundle for each step and the
+exact original database and roles in `.vestahome-library-upgrades` beside the
+live `vestahome` directory. A retry with the same source files reuses a sealed
+plan. Failed preparation keeps the source Library intact. Check the HA log for
+the schema transition and content-free failure reason. History and Schedule
+retain their own schemas.
+
+Future automatic Library upgrades register one explicit source and target in
+`library_upgrades.py`. Each step declares the affected files, seals and
+validates its prepared candidate, and provides exact cutover and rollback.
+The shared runner hashes the source, verifies a full backup, publishes the
+prepared directory durably, and checks the resulting schema before advancing.
+Keep the standard read-only selection path free of automatic migration so
+backup validation and offline comparison can still open both sides of a step.
+Validate fresh creation, interrupted preparation, interrupted cutover, and
+admission on the real startup path for each new step.
+
+The commands below are for offline preparation, diagnosis and exact rollback.
+Stop HA Core and close connected clients before using them. The flags are
+operator declarations. Run from the reviewed source root using its pinned Python.
 
 Use the absolute path to the existing VestaHome data directory and a new,
 private workspace elsewhere. Obtain a full sealed content backup separately
@@ -114,8 +135,9 @@ python -B -W error -m custom_components.vestahome.content_admin stage-note-libra
 Staging writes original and candidate copies of `library.sqlite3`,
 `roles.json`, and `roles.registered`. It validates both database and role
 bindings, compares the existing logical rows and receipts, and checks that the
-only data changes are the one-step generation advance and the new empty Note
-operation table. Keep the returned `plan_id` and both private copies. A
+only changes are the one-step generation advance and the schema-specific
+operation storage. Seven to nine adds the empty Note operation table. Nine
+to ten moves each existing Note marker onto its original operation row. Keep the returned `plan_id` and both private copies. A
 workspace without the completed manifest cannot be used for cutover.
 
 ```text
@@ -134,8 +156,12 @@ python -B -W error -m custom_components.vestahome.content_admin rollback-note-li
 ```
 
 Rollback restores the exact original SQLite bytes only while the installed
-database and roles still match the staged schema-nine pair. A later write,
+database and roles still match the staged candidate pair. A later write,
 pending reservation, or role change blocks rollback. Keep the newer data for
-a separately reviewed recovery. An interrupted attempt may leave a private
+a separately reviewed recovery. For an automatically prepared step, pass its
+`plan` subdirectory as `--workspace`. The SHA-256 of `note-library-upgrade.json`
+in that directory is the plan ID. Pair an exact rollback with the previous
+runtime before restarting HA, since the Note runtime will upgrade earlier schemas
+on startup. An interrupted attempt may leave a private
 `.note-cutover-*` scratch directory. Retry with the same sealed plan and keep
 the scratch directory separate from the selected database and roles.

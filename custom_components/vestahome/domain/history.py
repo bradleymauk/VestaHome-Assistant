@@ -13,22 +13,19 @@ NOTE_HISTORY_TARGET = "urn:vestahome:assistant-playground:note:v1"
 class HistoryError(ValueError):
     """Allowlisted, content-free History admission or storage failure."""
 
-    def __init__(self, code):
+    def __init__(self, code: str) -> None:
         self.code = code
         super().__init__(code)
 
 
-def identity(value):
+def identity(value: object) -> str:
+    if type(value) is not str or len(value) != 36:
+        raise HistoryError("invalid_history_record")
     try:
-        valid = (
-            type(value) is str
-            and len(value) == 36
-            and str(UUID(value)) == value
-            and UUID(value).int != 0
-        )
+        parsed = UUID(value)
     except ValueError:
-        valid = False
-    if not valid:
+        raise HistoryError("invalid_history_record") from None
+    if str(parsed) != value or parsed.int == 0:
         raise HistoryError("invalid_history_record")
     return value
 
@@ -38,13 +35,18 @@ class HistorySummary:
     """Bounded list metadata. No board payload, key, origin or current state."""
 
     identity: str
-    target_id: str
+    target_id: str | None
     target_name: str
     source: str
     published_utc: str
+    product: str = "Flagship"
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         identity(self.identity)
+        if self.product not in ("Flagship", "Note") or (
+            self.product == "Note" and self.source not in {"physical", "observed"}
+        ):
+            raise HistoryError("invalid_history_record")
         if (
             not (
                 self.source == "unknown"
@@ -98,7 +100,7 @@ class HistoryRecord:
     actor_id: str | None = field(default=None, compare=False)
     saver: tuple[str, str] | None = field(default=None, compare=False)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.actor_id is not None and (
             type(self.actor_id) is not str
             or not 1 <= len(self.actor_id) <= 128
@@ -106,6 +108,8 @@ class HistoryRecord:
         ):
             raise HistoryError("invalid_history_record")
         if type(self.summary) is not HistorySummary or type(self.message) is not (
-            NoteMessage if self.summary.target_id == NOTE_HISTORY_TARGET else LogicalMessage
+            NoteMessage
+            if self.summary.target_id == NOTE_HISTORY_TARGET or self.summary.product == "Note"
+            else LogicalMessage
         ):
             raise HistoryError("invalid_history_record")

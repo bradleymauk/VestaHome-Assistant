@@ -10,9 +10,11 @@ from types import SimpleNamespace as NS
 from unittest.mock import patch
 
 from custom_components.vestahome import activity
+from custom_components.vestahome.const import CONF_PLAYGROUND, PLAYGROUND_UNIQUE_ID
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.errors import DeliveryUncertain
 from custom_components.vestahome.library_repository import SqliteLibrary
+from custom_components.vestahome.note_playground import TARGET_ID
 from custom_components.vestahome.publication_events import PublicationEvents, operation
 from custom_components.vestahome.publish_action_dispatch import ROTATION_ACTION_METADATA
 from tests.test_animation_player import SocketFreeTestLoop
@@ -138,9 +140,13 @@ class ActivitySettingsTests(unittest.IsolatedAsyncioTestCase):
         namespace = dict(
             DEFAULTS=activity.DEFAULTS,
             OPTION=activity.OPTION,
+            NOTE_OPTION=activity.NOTE_OPTION,
+            TARGET_ID=TARGET_ID,
             baseline=activity.baseline,
+            note_activity_entry=activity.note_activity_entry,
             preferences=activity.preferences,
         )
+        namespace["activity_board"] = production_body(path, "activity_board", namespace)
         self.snapshot = production_body(path, "snapshot", namespace)
         namespace["snapshot"] = self.snapshot
         self.command = production_body(path, "websocket_activity_settings", namespace)
@@ -192,6 +198,19 @@ class ActivitySettingsTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(self.errors)
             self.assertNotIn(activity.OPTION, self.entries["one"].options)
 
+    async def test_note_has_independent_activity_preferences_on_the_playground_entry(self):
+        entry = self.entries["one"]
+        entry.unique_id = PLAYGROUND_UNIQUE_ID
+        entry.data = {CONF_PLAYGROUND: True}
+        note = next(
+            row for row in self.snapshot(self.hass)["boards"] if row["entry_id"] == TARGET_ID
+        )
+        note["preferences"]["publication"] = False
+        await self.command(self.hass, self.connection, self.request([note]))
+        self.assertFalse(self.errors)
+        self.assertFalse(activity.preferences(entry, activity.NOTE_OPTION)["publication"])
+        self.assertTrue(activity.preferences(entry)["publication"])
+
     async def test_lost_reply_fresh_read_verifies_actual_state_without_replay(self):
         def lost(*_args):
             raise RuntimeError("Synthetic lost reply")
@@ -216,6 +235,45 @@ class PublicationMessageBoundaryTests(unittest.TestCase):
 
 
 class ActivityRegistryTests(unittest.TestCase):
+    def test_note_event_uses_distinct_device_and_filter_and_obeys_note_preferences(self):
+        hass, entries, events = fixture()
+        entry = entries["one"]
+        entry.unique_id = PLAYGROUND_UNIQUE_ID
+        entry.data = {CONF_PLAYGROUND: True}
+        entry.options[activity.OPTION] = {**activity.DEFAULTS, "publication": False}
+        calls = []
+
+        def lookup(identifier, entry_id):
+            calls.append((identifier, entry_id))
+            return NS(id="note-device")
+
+        filter_id = "sensor.note_activity"
+        entities = NS(
+            async_get_entity_id=lambda *_: filter_id,
+            async_get=lambda _: NS(config_entry_id=entry.entry_id, disabled_by=None),
+        )
+        helpers = NS(
+            device_registry=NS(async_get=lambda _: NS(async_get_device_by_identifier=lookup)),
+            entity_registry=NS(async_get=lambda _: entities),
+        )
+        with patch.dict(sys.modules, {"homeassistant.helpers": helpers}):
+            activity.emit(hass, TARGET_ID, "published", note=True, source="manual")
+            entry.options[activity.NOTE_OPTION] = {**activity.DEFAULTS, "publication": False}
+            activity.emit(hass, TARGET_ID, "published", note=True)
+        self.assertEqual(calls, [(("vestahome", TARGET_ID), entry.entry_id)] * 2)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(
+            events[0][1],
+            dict(
+                version=1,
+                entry_id=TARGET_ID,
+                device_id="note-device",
+                entity_id=filter_id,
+                kind="published",
+                source="manual",
+            ),
+        )
+
     def test_device_lookup_is_scoped_to_the_native_config_entry(self):
         calls, device = [], NS(id="virtual-device")
 

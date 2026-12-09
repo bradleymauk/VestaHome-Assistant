@@ -4,7 +4,7 @@ import {ROTATION_BLANK_ID,ROTATION_COLOR_FIELD_ID,validateRotationBlank,rotation
 import {blankLibraryMessage} from '../custom_components/vestahome/frontend/library-layout.js';
 import {LibraryClient} from '../custom_components/vestahome/frontend/library-client.js';
 import {RotationEditor} from '../custom_components/vestahome/frontend/rotation-editor.js';
-import {validateRotation} from '../custom_components/vestahome/frontend/rotation-components.js';
+import {validateRotation} from '../custom_components/vestahome/frontend/rotation-definition.js';
 import {libraryItemCommand} from '../custom_components/vestahome/frontend/library-panel.js';
 
 const category='a0000000-0000-4000-8000-000000000001';

@@ -49,11 +49,19 @@ def schema_statements(*, products=False):
     )
 
 
-def create_schema(connection, identity, *, products=False):
+def create_schema(connection, identity, *, products=False, connected_products=False):
     """Create record-oriented tables inside the caller's explicit transaction."""
     from .library_tag_records import schema_statements as tag_schema
 
-    for statement in schema_statements(products=products) + tag_schema():
+    statements = schema_statements(products=products) + tag_schema()
+    if connected_products:
+        from .connected_library_schema import product_items_statement
+
+        statements = tuple(
+            product_items_statement() if statement.startswith("CREATE TABLE items ") else statement
+            for statement in statements
+        )
+    for statement in statements:
         connection.execute(statement)
     connection.execute("INSERT INTO collection VALUES (1, ?, 0, 0, 1, 0)", (identity,))
     connection.execute("INSERT INTO library_metadata_schema VALUES(1,1)")

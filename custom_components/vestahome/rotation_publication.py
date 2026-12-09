@@ -16,7 +16,6 @@ from .domain.library import LibraryError, _identity
 from .domain.library_names import normalize_name
 from .domain.rotation_execution import RunStatus, SlotOutcome
 from .publication_author import assistant_group
-from .rotation_run_records import RotationOriginalArchived
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -42,6 +41,12 @@ def parse(value):
         fields.add("target")
     elif op == "rotation_publish_prepare":
         fields |= {"operation", "target", "name", "definition"}
+        if "source_id" in value:
+            fields |= {"source_id", "revision"}
+        if "product" in value:
+            fields.add("product")
+            if value["product"] != "Note":
+                raise LibraryError("invalid_publication")
     elif op == "rotation_publish_execute":
         fields |= {"operation", "permit", "confirmed"}
     elif op in {"rotation_publish_original", "rotation_publish_acknowledge"}:
@@ -50,13 +55,27 @@ def parse(value):
             fields |= {"revision", "confirmed"}
     else:
         raise LibraryError("invalid_publication")
+    if (
+        op in {"rotation_history_mixed", "rotation_history_hide", "rotation_history_get"}
+        and "product" in value
+    ):
+        fields.add("product")
+        if value["product"] != "Note":
+            raise LibraryError("invalid_publication")
+    if op == "rotation_history_hide" and "original_only" in value:
+        if value["original_only"] is not True:
+            raise LibraryError("invalid_publication")
+        fields.add("original_only")
     if set(value) != fields:
         raise LibraryError("invalid_publication")
     result = {
         key: _identity(value[key])
-        for key in fields & {"collection", "operation", "target", "permit", "identity"}
+        for key in fields & {"collection", "operation", "target", "permit", "identity", "source_id"}
     }
     result["op"] = op
+    for flag in ("product", "original_only"):
+        if flag in fields and flag in value:
+            result[flag] = value[flag]
     if op == "rotation_deliveries":
         after, epoch, token = value["after"], value["epoch"], value["token"]
         if after is None:
@@ -107,7 +126,9 @@ def parse(value):
             raw = json.dumps(value["definition"], separators=(",", ":")).encode()
             if len(raw) > 240 * 1024:
                 raise ValueError()
-            result["definition"] = rotation_json.from_json(raw.decode())
+            result["definition"] = rotation_json.from_json(
+                raw.decode(), product=value.get("product", "Flagship")
+            )
             if not result["definition"].can_admit:
                 raise ValueError()
             result["name"] = normalize_name(value["name"])
@@ -194,6 +215,7 @@ class RotationPublication:
             return await self.original(access, request, admission)
         if op == "rotation_publish_pending":
             run = await self.owner.call(self.owner.store.active, UUID(request["target"]))
+            await self.finish_original_read(access, request, admission)
             if run is None or run.status != RunStatus.UNCERTAIN:
                 return None
             expected = (
@@ -241,6 +263,7 @@ class RotationPublication:
 
     async def prepare(self, access, request, admission):
         definition = request["definition"]
+        source = (request["source_id"], request["revision"]) if "source_id" in request else None
         fingerprint = hashlib.sha256(
             json.dumps(
                 [
@@ -248,6 +271,7 @@ class RotationPublication:
                     request["target"],
                     request["name"],
                     rotation_json.to_data(definition),
+                    *([source] if source is not None else []),
                 ],
                 sort_keys=True,
                 separators=(",", ":"),
@@ -262,12 +286,15 @@ class RotationPublication:
                     receipt["state"] = row["receipt"]["state"] = "expired"
                 return dict(receipt)
         # A durable original, including an archived payload, is never a new start.
-        try:
-            original = await self.owner.call(self.owner.store.original, UUID(request["operation"]))
-        except RotationOriginalArchived:
-            raise LibraryError("publication_original_required") from None
-        if original is not None:
+        original, archived = await self.owner.call(
+            self.owner.store.original_evidence, UUID(request["operation"])
+        )
+        if original is not None or archived is not None:
             raise LibraryError("publication_original_required")
+        if source is not None:
+            await self.owner.call(
+                self.owner.check_saved_source, access, definition, request["name"], source
+            )
         await self.owner.validate_sources(access, definition)
         first = definition.entries[0]
         options = (
@@ -288,6 +315,7 @@ class RotationPublication:
                 target=request["target"],
                 message=first.message,
                 options=options,
+                rotation_product=definition.product,
             ),
             admission,
         )
@@ -324,6 +352,7 @@ class RotationPublication:
             receipt=receipt,
             definition=definition,
             access=access,
+            source=source,
             expected=active.id if active is not None else UUID(int=0),
         )
         return dict(receipt)
@@ -342,6 +371,7 @@ class RotationPublication:
                 expected=str(plan["expected"]),
                 confirmed=receipt["active_run"] is not None,
                 quiet_approved=receipt["quiet_blocked"],
+                saved_source=plan["source"],
             )
             receipt["first_acknowledged"] = any(
                 slot.outcome == SlotOutcome.PUBLISHED for slot in run.slots
@@ -386,10 +416,11 @@ class RotationPublication:
             row.pop("options", None)
 
     async def original(self, access, request, admission):
-        try:
-            run = await self.owner.call(self.owner.store.original, UUID(request["operation"]))
-        except RotationOriginalArchived as error:
-            identity, target, group, publisher, revision, status, _digest = error.original
+        run, archived = await self.owner.call(
+            self.owner.store.original_evidence, UUID(request["operation"])
+        )
+        if archived is not None:
+            identity, target, group, publisher, revision, status, _digest = archived
             self.owned(access, group, request["collection"])
             result = dict(
                 operation=identity,
@@ -415,8 +446,7 @@ class RotationPublication:
                     task = plan["context"].get("task")
                     if task is not None and not task.done():
                         raise LibraryError("publication_in_progress")
-                await self.owner.call(access.check)
-                self.current(access, request, admission)
+                await self.finish_original_read(access, request, admission)
                 return None
             self.owned(access, run.group, request["collection"])
             result = dict(
@@ -428,9 +458,12 @@ class RotationPublication:
                 archived=False,
                 acknowledged_slots=sum(slot.outcome == SlotOutcome.PUBLISHED for slot in run.slots),
             )
+        await self.finish_original_read(access, request, admission)
+        return dict(collection=request["collection"], **result)
+
+    async def finish_original_read(self, access, request, admission):
         await self.owner.call(access.check)
         self.current(access, request, admission)
-        return dict(collection=request["collection"], **result)
 
     async def acknowledge(self, access, request, admission, fence):
         if not request["confirmed"]:

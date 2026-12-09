@@ -1,5 +1,31 @@
 # HA-003 saved Library design proposal
 
+The Library dialog hosts Note and Flagship in the same gallery, Saved and
+Deleted lists, and category rail. Both use the existing thumbnail and row
+templates, inline name editor, Save form, and recovery controls. The Note
+adapter binds the product-specific read and write contracts. It displays
+verified metadata before requesting the visible frame window. Preview
+replies must still match the active view, item, and revision. Note uses the
+same connected Library request envelope as Flagship. Its discriminator scopes
+the name lookup, frame, and cursor. Combined edits verify one reviewed record
+revision. A confirmed overwrite verifies the replacement and the separate
+revision-one Deleted archive before clearing the original checkpoint.
+
+Note and Flagship Saved drops advance through the same verified receipt
+sequence. Each move uses the captured record revision and the last confirmed
+generation. Membership and category counts publish as receipts settle.
+Navigation and previews have independent read lifetimes. Stale or incomplete
+pages reconcile within the visible scope. An uncertain original stops the
+remaining writes and recovery only looks up the dispatched operation.
+
+Note peer moves use the same bounded receipt journal and compact
+`library_peer_delta` operation as Flagship. The Note response carries the
+active counts visible to the requesting actor at the same generation. It
+carries no frames, titles, or Flagship memberships. Scope reads cover
+mixed or untracked generations, overtaken responses, and incoming records
+whose identity alone cannot establish their metadata or page position.
+
+
 This is the owner-approved design, not a completed Library, an approved live
 storage migration or a frozen synchronization protocol. TODO.md owns approval,
 priority and delivery status. INTERFACE_DESIGN.md owns the surrounding desktop

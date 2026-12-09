@@ -3,13 +3,31 @@
 import json
 import unittest
 from pathlib import Path
+from uuid import uuid4
 
 from custom_components.vestahome.domain.library import LibraryError
-from custom_components.vestahome.domain.saved_rotation import SavedRotation, SavedRotationError
+from custom_components.vestahome.domain.message import NoteMessage
+from custom_components.vestahome.domain.rotations import BoardRotation, RotationEntry
+from custom_components.vestahome.domain.saved_rotation import (
+    SavedRotation,
+    SavedRotationDecoder,
+    SavedRotationError,
+)
 from custom_components.vestahome.rotation_queries import parse
 
 
 class SavedRotationContractTests(unittest.TestCase):
+    def test_note_saved_definition_uses_the_same_product_scoped_envelope(self):
+        entries = tuple(RotationEntry(uuid4(), uuid4(), NoteMessage.blank()) for _ in range(2))
+        saved = SavedRotation(str(uuid4()), "Note rotation", BoardRotation(entries))
+        encoded = saved.to_json()
+        decoder = SavedRotationDecoder(product="Note")
+        first = decoder.from_json(encoded)
+        self.assertEqual(first, saved)
+        self.assertIs(first.definition, decoder.from_json(encoded).definition)
+        with self.assertRaises(SavedRotationError):
+            SavedRotation.from_json(encoded)
+
     def test_shared_lifecycle_and_wire_rejections(self):
         path = (
             Path(__file__).resolve().parents[1]

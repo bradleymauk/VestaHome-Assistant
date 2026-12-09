@@ -12,7 +12,7 @@ test('Rotation Publish occupies the same stable date/recurrence area as inline S
   assert.match(styles,/\.rotation-publication\[data-schedule-mode="false"\]>\.publish-actions\{grid-row:2\/4;grid-template-columns:minmax\(0,1fr\);/);
   assert.match(source('rotation-composer-layout.js'),/inlineScheduleControls\(footer.querySelector/);
   assert.match(styles,/\.rotation-draft-footer \.rotation-publication>div\{grid-column:1;align-self:stretch;/);
-  assert.match(styles,/\.rotation-draft-footer \.rotation-publication>\.publish-actions>\[data-now\]\{height:100%;min-height:44px;max-height:none;width:100%;/);
+  assert.match(styles,/\.rotation-draft-footer \.rotation-publication>\.publish-actions>\[data-submit-rotation\]\{height:100%;min-height:44px;max-height:none;width:100%;/);
   assert.match(styles,/\.desktop-library \.rotation-draft-footer\{--rotation-target-width:265px;[^}]*align-items:start/);
   assert.match(styles,/\.rotation-live-container\{[^}]*max-width:var\(--rotation-target-width\)/);
 });

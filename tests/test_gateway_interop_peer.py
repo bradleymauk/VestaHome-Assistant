@@ -28,7 +28,9 @@ class InteropPeerTests(unittest.IsolatedAsyncioTestCase):
         denied = await self.peer.command(
             {"op": "exchange", "payload": base64.b64encode(json.dumps(request).encode()).decode()}
         )
-        self.assertEqual(denied, {"error": "unconfirmed"})
+        self.assertEqual(denied["error"], "unconfirmed")
+        self.assertEqual(set(denied), {"error", "failure"})
+        self.assertTrue(denied["failure"].startswith("GatewayAuthorizationError:"))
 
     async def test_unresumed_client_cannot_read_seeded_private_library(self):
         request = {
@@ -42,7 +44,9 @@ class InteropPeerTests(unittest.IsolatedAsyncioTestCase):
         result = await self.peer.command(
             {"op": "exchange", "payload": base64.b64encode(json.dumps(request).encode()).decode()}
         )
-        self.assertEqual(result, {"error": "unconfirmed"})
+        self.assertEqual(result["error"], "unconfirmed")
+        self.assertEqual(set(result), {"error", "failure"})
+        self.assertTrue(result["failure"].startswith("ApprovalError:"))
         saved = await self.peer.command({"op": "inspect"})
         self.assertEqual(saved["revision"], 1)
         self.assertEqual(saved["counts"], {"library-read": 1})

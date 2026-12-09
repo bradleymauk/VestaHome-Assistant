@@ -20,9 +20,19 @@ test('Schedules reject malformed metadata and never accept board payloads in row
   for(const change of [value=>value.entries.push(value.entries[0]),value=>value.generation='01',value=>value.entries[0].state='published',value=>value.entries[0].message=message,value=>value.quiet.periods[0].start='26:00']){const value=structuredClone(page());change(value);assert.throws(()=>schedulePage(value));}
 });
 test('Schedule lost reply retains the exact original operation and blocks unrelated writes until explicitly checked',async()=>{
-  let lose=true;const calls=[],hass={connection:{},callWS:async command=>{calls.push(JSON.parse(command.payload));if(lose)throw new Error('synthetic lost reply');return {payload:JSON.stringify({...page(),operation_id:operation})};}};
+  let lose=true;const calls=[],hass={connection:{},callWS:async command=>{
+    calls.push(JSON.parse(command.payload));
+    if(lose)throw new Error('synthetic lost reply');
+    return {payload:JSON.stringify({...page(),operation_id:operation,original_outcome:'committed'})};
+  }};
   const client=new ScheduleClient(()=>hass,new Set(['Blank'])),payload=Object.freeze({op:'delete',request_id:operation,id,store_id:id,generation:'1',confirm:true});
-  await assert.rejects(client.change(payload));assert.ok(client.pending);await assert.rejects(client.change({...payload,request_id:id}));lose=false;await client.change(client.pending);assert.deepEqual(calls,[payload,payload]);assert.equal(client.pending,null);
+  await assert.rejects(client.change(payload));
+  assert.ok(client.pending);
+  await assert.rejects(client.change({...payload,request_id:id}));
+  lose=false;
+  await client.reconcile();
+  assert.deepEqual(calls,[payload,{op:'original',request:payload}]);
+  assert.equal(client.pending,null);
 });
 test('Schedule detail reads and replies are fenced to their displayed store and connection',async()=>{
   let hass={connection:{},callWS:async()=>({payload:JSON.stringify({state:'ready',store_id:id,generation:'2',entry:{id,message}})})};

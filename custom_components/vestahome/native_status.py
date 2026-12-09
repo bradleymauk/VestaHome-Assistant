@@ -1,31 +1,56 @@
 """Shared metadata-only native status; no extra physical-board refresh loop."""
 
-from datetime import timedelta
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING, Literal, TypedDict
 
 from .platform_setup import measure
+
+if TYPE_CHECKING:
+    from homeassistant.core import Event, HomeAssistant
+
+    from .native_entry import VestaHomeConfigEntry
 
 with measure("native_status_import"):
     from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
     from homeassistant.core import callback
     from homeassistant.helpers.device_registry import DeviceInfo
+    from homeassistant.helpers.entity import EntityCategory
     from homeassistant.helpers.update_coordinator import (
         CoordinatorEntity,
         DataUpdateCoordinator,
         UpdateFailed,
     )
 
-    from .const import CONF_PLAYGROUND, DOMAIN
+    from .board_settings_host import board_visibility_stamp
+    from .const import CONF_PLAYGROUND, CONF_PRODUCT, DOMAIN
     from .native_read import NativeRead, NativeScopeChanged
 
 KEY = "vestahome_native_status"
 
+type StatusKey = Literal[
+    "connection_status", "last_observation", "last_publication", "rotation", "next_publication"
+]
 
-class NativeStatus(DataUpdateCoordinator):
-    def __init__(self, hass, entry):
+
+class StatusProjection(TypedDict, total=False):
+    """Metadata from one admitted native read."""
+
+    next_publication: datetime | None
+    rotation: str | None
+    visibility_stamp: tuple[object, int] | None
+
+
+class NativeStatus(DataUpdateCoordinator[StatusProjection]):
+    def __init__(self, hass: HomeAssistant, entry: VestaHomeConfigEntry) -> None:
         import logging
 
         from homeassistant.helpers.start import async_at_started
 
+        board = getattr(entry, "runtime_data", None)
+        if board is None:
+            raise RuntimeError("VestaHome board runtime is unavailable.")
         super().__init__(
             hass,
             logging.getLogger(__name__),
@@ -34,61 +59,71 @@ class NativeStatus(DataUpdateCoordinator):
             update_interval=timedelta(seconds=60),
         )
         self.entry = entry
-        self.board = entry.runtime_data
-        self.published = None
+        self.board = board
+        self.published: datetime | None = None
         self.data = {}
         self.last_update_success = False
         # Optional projections must not delay entity registration or race the
         # remaining entries' binding setup. HA owns and retires this callback.
         entry.async_on_unload(async_at_started(hass, self._async_first_refresh))
 
-    async def _async_first_refresh(self, _hass):
+    async def _async_first_refresh(self, _hass: HomeAssistant) -> None:
         if self.current():
             await self.async_refresh()
 
-    def current(self):
+    def current(self) -> bool:
         return getattr(self.entry, "runtime_data", None) is self.board and not self.board.closed
 
     @callback
-    def push(self):
+    def push(self) -> None:
         if self.current():
             # An observation does not prove schedule-read recovery and must
             # not postpone the independent metadata refresh timer.
             self.async_update_listeners()
 
     @callback
-    def publication(self, event):
+    def publication(self, event: Event[dict[str, object]]) -> None:
         if self.current() and event.data.get("entry_id") == self.entry.entry_id:
             self.published = event.time_fired
             self.push()
 
-    async def _async_update_data(self):
+    async def _async_update_data(self) -> StatusProjection:
         try:
             return await self.read()
         except Exception:
-            raise UpdateFailed("VestaHome status is unavailable.") from None
+            raise UpdateFailed(
+                "VestaHome status is unavailable.",
+                translation_domain=DOMAIN,
+                translation_key="native_status_unavailable",
+            ) from None
 
-    async def read(self):
+    async def read(self) -> StatusProjection:
         if not self.current():
             return {}
         for attempt in range(2):
             try:
                 read = NativeRead(self.hass)
+                stamp = board_visibility_stamp(self.hass, self.entry.entry_id)
                 next_due = await read.next_publication(self.entry.entry_id)
                 rotation = await read.rotation_status(self.entry.entry_id)
                 if not self.current():
                     return {}
-                return {"next_publication": next_due, "rotation": rotation}
+                return {
+                    "next_publication": next_due,
+                    "rotation": rotation,
+                    "visibility_stamp": stamp,
+                }
             except NativeScopeChanged:
                 # Concurrent entry setup can replace bindings during this read.
                 # Discard both values and capture fresh owners once, after the
                 # retained work drained; never retry authority/storage failures.
                 if attempt or not self.current():
                     raise
+        return {}
 
 
-def owner(hass, entry):
-    owners = hass.data.setdefault(KEY, {})
+def owner(hass: HomeAssistant, entry: VestaHomeConfigEntry) -> NativeStatus:
+    owners: dict[str, NativeStatus] = hass.data.setdefault(KEY, {})
     if (status := owners.get(entry.entry_id)) is not None and status.current():
         return status
     status = owners[entry.entry_id] = NativeStatus(hass, entry)
@@ -96,7 +131,7 @@ def owner(hass, entry):
     entry.async_on_unload(status.board.async_add_metadata_listener(status.push, status.push))
 
     @callback
-    def retire():
+    def retire() -> None:
         # HA interprets a non-None unload result as an awaitable. Removing this
         # exact owner is synchronous and must not return the removed instance.
         if owners.get(entry.entry_id) is status:
@@ -106,23 +141,25 @@ def owner(hass, entry):
     return status
 
 
-def device_info(entry):
+def device_info(entry: VestaHomeConfigEntry) -> DeviceInfo:
     virtual = entry.data.get(CONF_PLAYGROUND) is True
     return DeviceInfo(
         identifiers={(DOMAIN, entry.entry_id)},
         name=entry.title,
         manufacturer="VestaHome" if virtual else "Vestaboard",
-        model="Playground" if virtual else "Flagship",
+        model="Playground" if virtual else entry.data.get(CONF_PRODUCT, "Flagship"),
     )
 
 
-class BoardStatusSensor(CoordinatorEntity, SensorEntity):
+class BoardStatusSensor(CoordinatorEntity[NativeStatus], SensorEntity):
     _attr_has_entity_name = True
     _attr_should_poll = False
 
-    def __init__(self, status, key):
+    def __init__(self, status: NativeStatus, key: StatusKey) -> None:
         super().__init__(status, context=key)
         self.key = key
+        if key in {"connection_status", "last_observation", "last_publication"}:
+            self._attr_entity_category = EntityCategory.DIAGNOSTIC
         self._attr_unique_id = f"{status.entry.entry_id}_{key}"
         self._attr_translation_key = key
         self._attr_device_info = device_info(status.entry)
@@ -131,21 +168,19 @@ class BoardStatusSensor(CoordinatorEntity, SensorEntity):
         elif key == "rotation":
             self._attr_device_class = SensorDeviceClass.ENUM
             self._attr_options = ["idle", "running", "uncertain"]
-            self._attr_icon = "mdi:autorenew"
         else:
             self._attr_device_class = SensorDeviceClass.ENUM
             self._attr_options = ["ready", "unavailable"]
-            self._attr_icon = "mdi:lan-connect"
 
     @property
-    def available(self):
+    def available(self) -> bool:
         return self.coordinator.current() and (
             self.key in {"connection_status", "last_observation", "last_publication"}
             or self.coordinator.last_update_success
         )
 
     @property
-    def native_value(self):
+    def native_value(self) -> str | datetime | None:
         status = self.coordinator
         if self.key == "connection_status":
             return "ready" if status.board.last_update_success else "unavailable"
@@ -153,18 +188,18 @@ class BoardStatusSensor(CoordinatorEntity, SensorEntity):
             return status.board.last_observed_at
         if self.key == "last_publication":
             return status.published
-        return (status.data or {}).get(self.key)
+        if self.key == "rotation":
+            return (status.data or {}).get("rotation")
+        return (status.data or {}).get("next_publication")
 
 
-def sensors(hass, entry):
+def sensors(hass: HomeAssistant, entry: VestaHomeConfigEntry) -> list[BoardStatusSensor]:
     status = owner(hass, entry)
-    return [
-        BoardStatusSensor(status, key)
-        for key in (
-            "connection_status",
-            "last_observation",
-            "last_publication",
-            "rotation",
-            "next_publication",
-        )
-    ]
+    keys: tuple[StatusKey, ...] = (
+        "connection_status",
+        "last_observation",
+        "last_publication",
+        "rotation",
+        "next_publication",
+    )
+    return [BoardStatusSensor(status, key) for key in keys]

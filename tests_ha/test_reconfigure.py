@@ -8,7 +8,7 @@ from homeassistant.config_entries import SOURCE_REAUTH, SOURCE_RECONFIGURE
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.vestahome.domain.message import LogicalMessage
+from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
 from custom_components.vestahome.errors import CannotConnect, InvalidAuth
 
 DOMAIN = "vestahome"
@@ -119,17 +119,31 @@ async def test_duplicate_endpoint_rejected_before_io_and_preserves_both_entries(
     verify.assert_not_called()
 
 
-async def test_duplicate_created_during_validation_is_rechecked(hass, entry):
-    result = await begin(hass, entry, SOURCE_RECONFIGURE)
+@pytest.mark.parametrize("product", ["Flagship", "Note"])
+@pytest.mark.parametrize("source", [SOURCE_RECONFIGURE, SOURCE_REAUTH])
+async def test_duplicate_created_during_validation_is_rechecked(hass, entry, product, source):
+    original = DATA | {"product": product, "board_id": "synthetic-hardware"}
+    hass.config_entries.async_update_entry(entry, data=original)
+    result = await begin(hass, entry, source)
+    endpoint = UPDATED["origin"] if source == SOURCE_RECONFIGURE else DATA["origin"]
+    submitted = UPDATED if source == SOURCE_RECONFIGURE else {"api_key": UPDATED["api_key"]}
 
-    async def verify(*args):
-        MockConfigEntry(domain=DOMAIN, data=UPDATED).add_to_hass(hass)
-        return LogicalMessage.blank()
+    async def verify(*_args, **kwargs):
+        assert kwargs == ({"product": "Note"} if product == "Note" else {})
+        competing = original | {"origin": endpoint, "api_key": "synthetic-competitor"}
+        MockConfigEntry(domain=DOMAIN, data=competing).add_to_hass(hass)
+        return NoteMessage.blank() if product == "Note" else LogicalMessage.blank()
 
-    with patch(VERIFY, side_effect=verify):
-        result = await hass.config_entries.flow.async_configure(result["flow_id"], UPDATED)
+    with (
+        patch(VERIFY, side_effect=verify) as read,
+        patch.object(hass.config_entries, "async_schedule_reload") as reload,
+    ):
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], submitted)
     assert result["reason"] == "already_configured"
-    assert dict(entry.data) == DATA
+    assert dict(entry.data) == original
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 2
+    read.assert_awaited_once()
+    reload.assert_not_called()
 
 
 async def test_concurrent_edit_cannot_overwrite_newer_saved_values(hass, entry):
@@ -184,13 +198,16 @@ async def test_caller_cancellation_preserves_saved_connection(hass, entry):
     reload.assert_not_called()
 
 
-async def test_aborted_form_cannot_save_a_late_success(hass, entry):
+@pytest.mark.parametrize("failure", [None, InvalidAuth])
+async def test_aborted_form_cannot_settle_a_late_verification(hass, entry, failure):
     result = await begin(hass, entry, SOURCE_RECONFIGURE)
     started, finish = asyncio.Event(), asyncio.Event()
 
     async def verify(*args):
         started.set()
         await finish.wait()
+        if failure is not None:
+            raise failure()
         return LogicalMessage.blank()
 
     with (

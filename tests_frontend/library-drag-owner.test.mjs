@@ -13,8 +13,8 @@ test('One installed drag surface rejects late drops after close, disconnect, epo
   for(const mode of ['close','disconnect','epoch','session']){
     const handlers=new Map(),library={open:true,addEventListener:(name,fn)=>{assert.equal(handlers.has(name),false);handlers.set(name,fn);},querySelectorAll:()=>[]};
     const target={closest(){return this;},getBoundingClientRect:()=>({x:0,y:0,width:10,height:10}),hasAttribute:()=>true};
-    const api={library,workspace:{isConnected:true},client:{unresolved:false},view:'graphics',epoch:1,librarySession:1,openNewCategory:()=>assert.fail('Stale drop'),applyDrop:()=>assert.fail('Stale drop')};
-    const owner=new LibraryDrag(api);owner.install();owner.install();owner.source={kind:'item',epoch:1,session:1,view:'graphics'};
+    const api={library,workspace:{isConnected:true},client:{unresolved:false},view:'boards',epoch:1,librarySession:1,openNewCategory:()=>assert.fail('Stale drop'),applyDrop:()=>assert.fail('Stale drop')};
+    const owner=new LibraryDrag(api);owner.install();owner.install();owner.source={kind:'item',epoch:1,session:1,view:'boards'};
     if(mode==='close')library.open=false;if(mode==='disconnect')api.workspace.isConnected=false;if(mode==='epoch')api.epoch++;if(mode==='session')api.librarySession++;
     handlers.get('drop')({target,dataTransfer:{types:['application/x-vestahome-library']},preventDefault:()=>assert.fail('Stale drop')});
     assert.equal(owner.source,null);
@@ -32,7 +32,7 @@ test('Escape retires the drag owner as well as its visual so a later drop cannot
 test('A horizontal category rail chooses insertion by X rather than the desktop Y axis',()=>{
   const handlers=new Map(),library={open:true,addEventListener:(name,handler)=>handlers.set(name,handler),querySelectorAll:()=>[]};
   const rail={ownerDocument:{defaultView:{getComputedStyle:()=>({display:'flex'})}}},target={dataset:{categoryId:'b'},closest:selector=>selector==='[data-category-rail]'?rail:target,getBoundingClientRect:()=>({x:0,y:0,width:100,height:40}),hasAttribute:name=>name==='data-category-id'};
-  const owner=new LibraryDrag({library,workspace:{isConnected:true},client:{unresolved:false},view:'graphics',epoch:1,librarySession:1,savedId:'saved'});owner.install();owner.source={kind:'category',id:'a',epoch:1,session:1,view:'graphics'};
+  const owner=new LibraryDrag({library,workspace:{isConnected:true},client:{unresolved:false},view:'boards',epoch:1,librarySession:1,savedId:'saved'});owner.install();owner.source={kind:'category',id:'a',epoch:1,session:1,view:'boards'};
   const event={target,dataTransfer:{types:['application/x-vestahome-library']},clientY:1,clientX:90,preventDefault(){}};handlers.get('dragover')(event);assert.equal(target.dataset.dropPosition,'after');
   event.clientX=10;event.clientY=39;handlers.get('dragover')(event);assert.equal(target.dataset.dropPosition,'before');
 });

@@ -1,6 +1,6 @@
 import {ROTATION_LABELS} from './board-labels.js';
 import {libraryError} from './library-client.js';
-import {onlyLibraryMovesSince} from './library-move-projection.js';
+import {libraryMoveFloor,onlyLibraryMovesSince} from './library-move-projection.js';
 export const rotationCategoryDisplayName=row=>row.parent===null?ROTATION_LABELS.DefaultCategory:row.name;
 export const rotationDisplayCategories=rows=>rows.map(row=>row.parent===null?{...row,name:rotationCategoryDisplayName(row)}:row);
 // Metadata only: definitions remain point reads. Every page belongs to one
@@ -45,9 +45,9 @@ async function advanceObservedCatalog(previous,client,check,policy,trashed){
   const base=items.generation;
   const advance=entries=>[{...categories,generation:policy.generation},
     {...items,entries,generation:policy.generation,moveFloors:policy.move_floors}];
-  if(onlyLibraryMovesSince(policy,'boards',base))return advance(items.entries);
-  if(trashed||!onlyLibraryMovesSince(policy,'rotations',base)||!client.peerMoveRows)return null;
-  const changes=await client.peerMoveRows(policy,'rotations',base,check);
+  if(onlyLibraryMovesSince(policy,libraryMoveFloor(client.product,'boards'),base))return advance(items.entries);
+  if(trashed||!onlyLibraryMovesSince(policy,libraryMoveFloor(client.product,'rotations'),base)||!client.readPeerChanges)return null;
+  const changes=(await client.readPeerChanges(policy,'rotations',base,check))?.rows;
   if(!changes?.length)return null;
   const entries=new Map(items.entries.map(row=>[row.id,row]));
   const categoryIds=new Set(categories.entries.map(row=>row.id));

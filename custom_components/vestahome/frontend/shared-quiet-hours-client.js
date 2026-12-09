@@ -1,4 +1,6 @@
 import {UI_LABELS} from './shared-labels.js';
+import {createUuid} from './original-checkpoint.js';
+import {SharedSettingsTransport} from './shared-settings-transport.js';
 export const QUIET_TEXT=Object.freeze({
   title:UI_LABELS.QuietHoursHeading,enabled:UI_LABELS.QuietHoursEnabled,
   start:UI_LABELS.QuietHoursStart,end:UI_LABELS.QuietHoursEnd,invalid:UI_LABELS.QuietHoursInvalid,
@@ -26,32 +28,35 @@ export function quietSnapshot(value,collection,operation){
   return Object.freeze({...value,quiet_hours:quietPolicy(value.quiet_hours)});
 }
 export class SharedQuietHoursClient{
-  constructor(getHass){this.getHass=getHass;this.current=null;this.scope=null;this.pending=null;this.epoch=0;}
-  close(){this.epoch++;this.current=null;this.scope=null;}
-  same(scope){const hass=this.getHass();return scope&&scope.hass===hass&&scope.connection===hass?.connection&&hass.connection.connected!==false;}
-  capture(){const hass=this.getHass();return {hass,connection:hass?.connection,epoch:this.epoch};}
-  async call(request,scope){
-    require(this.same(scope)&&scope.epoch===this.epoch&&scope.hass.callWS);
-    const response=await scope.hass.callWS({type:'vestahome/library',action:'request',payload:JSON.stringify({version:2,...request})});
-    require(this.same(scope)&&scope.epoch===this.epoch&&exact(response,['payload'])&&typeof response.payload==='string'&&new TextEncoder().encode(response.payload).length<=262144);
-    const value=JSON.parse(response.payload);require(exact(value,['version','result'])&&value.version===2);return value.result;
-  }
+  constructor(getHass){this.transport=new SharedSettingsTransport(getHass,T.unavailable);this.current=null;this.scope=null;this.pending=null;}
+  close(){this.transport.retire();this.current=null;this.scope=null;}
+  same(scope){return this.transport.current(scope?.authority);}
+  capture(){return {authority:this.transport.capture(),epoch:this.transport.epoch};}
+  call(request,scope){require(scope.epoch===this.transport.epoch);return this.transport.request(request,scope.authority);}
   async policy(scope){const value=await this.call({op:'policy'},scope);require(uuid(value?.collection)&&(value.policy_revision==='0'||counter(value.policy_revision))&&['User','Owner','Admin',null].includes(value.role)&&(value.role===null?value.group===null:uuid(value.group)));return value;}
-  async check(scope){const policy=await this.policy(scope);if(policy.collection!==scope.policy.collection||policy.policy_revision!==scope.policy.policy_revision||policy.role!==scope.policy.role||policy.group!==scope.policy.group){this.current=null;this.scope=null;throw Error(T.unavailable);}}
-  get canEdit(){return Boolean(this.same(this.scope)&&(this.scope.policy.role==='Admin'||this.scope.policy.role===null&&this.scope.policy.group===null));}
-  async refresh(){this.current=null;this.scope=null;const scope=this.capture();scope.policy=await this.policy(scope);const result=quietSnapshot(await this.call({op:'quiet_hours'},scope),scope.policy.collection);await this.check(scope);this.scope=scope;return this.current=result;}
+  async check(scope){const policy=await this.policy(scope);if(policy.collection!==scope.policy.collection||policy.policy_revision!==scope.policy.policy_revision||policy.role!==scope.policy.role||policy.group!==scope.policy.group){if(this.scope===scope){this.current=null;this.scope=null;}throw Error(T.unavailable);}}
+  get canEdit(){return Boolean(this.current&&this.same(this.scope)&&canManage(this.scope.policy));}
+  async refresh(){
+    this.current=null;const scope=this.scope=this.capture();scope.policy=await this.policy(scope);
+    require(this.scope===scope);
+    const result=quietSnapshot(await this.call({op:'quiet_hours'},scope),scope.policy.collection);
+    await this.check(scope);require(this.scope===scope);return this.current=result;
+  }
   async save(proposed){
     const scope=this.scope,current=this.current;require(!this.pending&&this.canEdit&&current);proposed=quietPolicy(proposed);require(quietSignature(proposed)!==quietSignature(current.quiet_hours));
-    await this.check(scope);require(scope===this.scope&&current===this.current);
-    const pending=this.pending={...scope,collection:current.collection,revision:current.revision,operation:crypto.randomUUID(),proposed};
+    await this.check(scope);require(!this.pending&&scope===this.scope&&current===this.current);
+    const pending=this.pending=Object.freeze({...scope,collection:current.collection,revision:current.revision,operation:createUuid(),proposed});
     const result=quietSnapshot(await this.call({op:'quiet_hours_update',collection:pending.collection,revision:pending.revision,operation:pending.operation,quiet_hours:proposed},scope),pending.collection,pending.operation);
-    this.verify(result,pending);await this.check(scope);this.pending=null;return await this.refresh();
+    await this.check(scope);this.settle(result,pending);return await this.refresh();
   }
   verify(value,pending){require(BigInt(value.revision)===BigInt(pending.revision)+1n&&quietSignature(value.quiet_hours)===quietSignature(pending.proposed));}
+  settle(value,pending){require(this.pending===pending&&this.same(pending));this.verify(value,pending);this.pending=null;}
   async original(){
     const pending=this.pending;require(pending);if(!this.same(pending))throw Error(T.session);
-    const scope=this.capture(),policy=await this.policy(scope);require(policy.collection===pending.collection);
+    const scope=this.capture();scope.policy=await this.policy(scope);
+    require(scope.policy.collection===pending.collection);
     const raw=await this.call({op:'quiet_hours_original',operation:pending.operation},scope);if(raw===null)throw Error(T.missing);
-    this.verify(quietSnapshot(raw,pending.collection,pending.operation),pending);this.pending=null;return await this.refresh();
+    await this.check(scope);this.settle(quietSnapshot(raw,pending.collection,pending.operation),pending);return await this.refresh();
   }
 }
+const canManage=policy=>policy.role==='Admin'||policy.role===null&&policy.group===null;

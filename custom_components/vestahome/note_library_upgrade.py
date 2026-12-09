@@ -1,4 +1,4 @@
-"""Offline preparation and exact cutover of a connected Library and its role binding."""
+"""Sealed preparation and exact cutover of a connected Library and its role binding."""
 
 import hashlib
 import os
@@ -10,7 +10,11 @@ from tempfile import TemporaryDirectory
 
 from . import connected_role_backup, content_backup
 from .connected_library_product_upgrade import copy_product_candidate
-from .connected_library_schema import PRODUCT_SCHEMA_VERSION, SCHEMA_VERSION
+from .connected_library_schema import (
+    OPERATION_PRODUCT_VERSION,
+    PRODUCT_SCHEMA_VERSION,
+    SCHEMA_VERSION,
+)
 from .library_database import LibraryDatabase, _off_loop
 from .library_installation import InstallationRepository, packaged_catalog
 
@@ -80,7 +84,7 @@ def _capture(directory, check):
     before = _stamps(directory)
     repository = InstallationRepository(directory / DATABASE)
     version = LibraryDatabase(directory / DATABASE).header_version()
-    if version not in (SCHEMA_VERSION, PRODUCT_SCHEMA_VERSION):
+    if version not in (SCHEMA_VERSION, PRODUCT_SCHEMA_VERSION, OPERATION_PRODUCT_VERSION):
         raise _error("unsupported_library_schema")
     state = repository.validate_startup()
     connected_role_backup.snapshot(directory)
@@ -113,7 +117,7 @@ def _copy(source, destination, check, *, retain_permissions=None):
         os.fsync(descriptor)
 
 
-def _check_copy(original, candidate, check):
+def _check_copy(original, candidate, check, *, operation_product):
     # Both schemas have already passed their exact semantic validators. Compare
     # existing logical rows in key order, independent of SQLite page layout.
     def tables(connection):
@@ -141,10 +145,25 @@ def _check_copy(original, candidate, check):
         after.execute("BEGIN")
         names = tables(before)
         note_table = "note_library_operations"
-        if tables(after) != names | {note_table} or next(rows(after, note_table), None) is not None:
+        if operation_product:
+            names.remove(note_table)
+            valid_tables = tables(after) == names
+        else:
+            valid_tables = (
+                tables(after) == names | {note_table}
+                and next(rows(after, note_table), None) is None
+            )
+        if not valid_tables:
             raise _error("invalid_note_library_upgrade_plan")
         for name in sorted(names):
-            for left, right in zip_longest(rows(before, name), rows(after, name)):
+            original_rows = rows(before, name)
+            if operation_product and name == "connected_operations":
+                original_rows = before.execute(
+                    "SELECT o.*, CASE WHEN n.sequence IS NULL THEN 'Flagship' ELSE 'Note' END "
+                    "FROM connected_operations o LEFT JOIN note_library_operations n "
+                    "ON n.sequence=o.sequence ORDER BY o.sequence"
+                )
+            for left, right in zip_longest(original_rows, rows(after, name)):
                 check()
                 if name == "collection" and right is not None:
                     right = (*right[:2], right[2] - 1, *right[3:])
@@ -154,8 +173,11 @@ def _check_copy(original, candidate, check):
 
 def _plan(original, candidate):
     if (
-        original["schema_version"] != SCHEMA_VERSION
-        or candidate["schema_version"] != PRODUCT_SCHEMA_VERSION
+        (original["schema_version"], candidate["schema_version"])
+        not in (
+            (SCHEMA_VERSION, PRODUCT_SCHEMA_VERSION),
+            (PRODUCT_SCHEMA_VERSION, OPERATION_PRODUCT_VERSION),
+        )
         or original["collection_id"] != candidate["collection_id"]
         or original["generation"] + 1 != candidate["generation"]
         or any(original["files"][name] != candidate["files"][name] for name in ROLES)
@@ -166,6 +188,12 @@ def _plan(original, candidate):
 
 def _seal(plan):
     return content_backup._encode(plan)
+
+
+def sealed_plan_id(workspace):
+    """Identify a prepared plan; cutover still verifies both sealed copies."""
+    manifest = content_backup._path(workspace / MANIFEST)
+    return hashlib.sha256(content_backup._small(manifest, 8192)).hexdigest()
 
 
 def _result(message, snapshot, seal):
@@ -199,7 +227,7 @@ def stage(source, workspace, *, timeout=30):
             raise _error("invalid_note_library_upgrade_path")
         with _maintenance(directory):
             original, _ = _capture(directory, check)
-            if original["schema_version"] != SCHEMA_VERSION:
+            if original["schema_version"] not in (SCHEMA_VERSION, PRODUCT_SCHEMA_VERSION):
                 raise _error("unsupported_library_schema")
             if original["generation"] >= 2**63 - 1:
                 raise _error("note_library_generation_exhausted")
@@ -214,10 +242,16 @@ def stage(source, workspace, *, timeout=30):
             copied, _ = _capture(before, check)
             if copied != original:
                 raise _error()
-            copy_product_candidate(before / DATABASE, after / DATABASE, packaged_catalog())
+            operation_product = original["schema_version"] == PRODUCT_SCHEMA_VERSION
+            copy_product_candidate(
+                before / DATABASE,
+                after / DATABASE,
+                packaged_catalog(),
+                operation_product=operation_product,
+            )
             candidate, _ = _capture(after, check)
             plan = _plan(original, candidate)
-            _check_copy(before, after, check)
+            _check_copy(before, after, check, operation_product=operation_product)
             if _capture(directory, check)[0] != original:
                 raise _error()
             _phase("stage_before_seal")

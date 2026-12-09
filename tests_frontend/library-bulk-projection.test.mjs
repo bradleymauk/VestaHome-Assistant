@@ -21,10 +21,11 @@ test('One missing delete delta rebuilds the verified Saved projection for the re
       drawItems:noop,drawCategoryRail:noop,clearSelection:noop,cancelLibraryHover:noop,clearInlineLibraryPreview:noop,
       closeInlineCategory:noop,syncBundledRecoveryAction:noop,retainBoardListSelection:noop,
       invalidateOwnedLibrary:message=>assert.fail(message),
-      async categories(){const active=String(f.state.entries.filter(row=>row.deleted_utc==null).length);
-        this.categoryPage={generation:String(f.state.generation),counts:{active,saved_active:active},entries:[]};},
+      async readCatalogCategories(){const active=String(f.state.entries.filter(row=>row.deleted_utc==null).length);
+        return {generation:String(f.state.generation),counts:{active,saved_active:active},entries:[]};},
+      installCategoryPage(_dialog,page,usersOnly){this.categoryPage=page;this.categoryUsersOnly=usersOnly;},
     });
-    await panel.categories();
+    panel.categoryPage=await panel.readCatalogCategories();
     Object.defineProperties(f.api,{pageEntries:{get:()=>panel.pageEntries},pageScope:{get:()=>panel.pageScope}});
     Object.assign(f.api,{clearSelection:noop,applySavedBoardDeleteDelta:panel.applySavedBoardDeleteDelta.bind(panel),
       finishBulkDeletion:(...args)=>LibraryRecovery.prototype.finishBulkDeletion.call(f.recovery,...args),

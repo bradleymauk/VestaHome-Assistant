@@ -16,7 +16,7 @@ def request(call, store, actor, payload, *, schedule=False, computer=None, libra
     if schedule:
         from .schedule_wire import parse as parse_schedule
 
-        value = parse_schedule(payload)
+        value = parse_schedule(payload, native_original=True)
     else:
         value = parse(payload)
     op = value.get("op") if type(value) is dict else None

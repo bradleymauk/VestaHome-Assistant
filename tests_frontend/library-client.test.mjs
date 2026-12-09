@@ -1,10 +1,376 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {LibraryClient,libraryError} from '../custom_components/vestahome/frontend/library-client.js';
+import {admitLibraryBoardPage,LibraryClient,libraryError,openLibraryPresentation,readLibraryBoardProjection,verifyLibraryPresentation} from '../custom_components/vestahome/frontend/library-client.js';
 
 const id='00000000-0000-4000-8000-000000000001';
 const receipt={collection_id:id,sequence:'9007199254740993',nonce:'00000000-0000-4000-8000-000000000002'};
 const committed={status:'committed',generation:'9007199254740994',references:[{id,revision:'1'}],affected:null};
+
+test('Opening a Board window rejects a policy generation older than its displayed proof',async()=>{
+  const authority={collection:id,policy_revision:'2',generation:'9007199254740994'};
+  const ownedPolicy=async()=>({...authority,generation:'9007199254740993'});
+  await assert.rejects(openLibraryPresentation({ownedPolicy},()=>{},authority),{code:'stale_page'});
+});
+
+test('Flagship refuses a typed Note page even when it is empty and has no cursor',async()=>{
+  const client=new LibraryClient(new Set(['Blank']));
+  client.readRequest=async()=>({product:'Note',generation:'9',entries:[],next_cursor:null});
+  await assert.rejects(client.page('page_items'),{code:'invalid_library_response'});
+});
+
+for(const product of [null,'Note'])test(`${product??'Flagship'} checks observed Board membership and authority before recovery adoption`,async()=>{
+  const client=new LibraryClient(new Set(['Blank']),product);
+  const authority={collection:id,policy_revision:'2'},category=receipt.nonce;
+  const page={product,generation:'9',policy_revision:'2',observation:authority,
+    entries:[{id,category_id:category,trashed:false}]};
+  let reply=page,restorations=0;
+  client.page=async()=>reply;
+  client.ownedWriter.restoreOriginal=()=>restorations++;
+  const read=(check=()=>{})=>client.boardObservationPage(category,authority,{},check);
+  reply={...page,next_cursor:{collection_id:category}};
+  await assert.rejects(read(),{code:'connected_unauthorized'});
+  reply={...page,entries:[{id,category_id:id,trashed:false}]};
+  await assert.rejects(read(),{code:'stale_page'});
+  reply={...page,entries:[{id,category_id:category,trashed:true}]};
+  await assert.rejects(read(),{code:'stale_page'});
+  reply=page;
+  let checks=0;
+  await assert.rejects(read(()=>{if(++checks===2)throw libraryError('owned_cancelled');}),{code:'owned_cancelled'});
+  assert.equal(restorations,0);
+  assert.equal(await read(),page);
+  assert.equal(restorations,1);
+});
+
+for(const product of [null,'Note'])test(`${product??'Flagship'} retains an uncertain original only under its reviewed actor and collection`,async()=>{
+  const client=new LibraryClient(new Set(['Blank']),product);
+  const connection={},calls=[];
+  let collection=id;
+  const browser={connection,user:{id:'first'},async callWS(envelope){
+    const {op}=JSON.parse(envelope.payload);calls.push(op);
+    if(op==='execute')throw Error('Synthetic reply loss');
+    const result=op==='policy'?{collection,generation:'1',policy_revision:'1',group:null,role:null,aliases:{}}
+      :{confirmation_required:false,token:{collection_id:collection,sequence:'1',nonce:receipt.nonce}};
+    return {payload:JSON.stringify({version:2,result})};
+  }};
+  const connect=user=>{client.connect({...browser,user:{id:user}});client.owned=true;};
+  connect('first');
+  await assert.rejects(client.mutate('delete',{identity:id,revision:'1'}));
+  const original=client.pending;
+  assert.equal(original.phase,'unknown');
+  collection=receipt.nonce;
+  await client.ownedPolicy();
+  assert.equal(client.pending,null);
+  collection=id;
+  connect('replacement');await client.ownedPolicy();
+  assert.equal(client.pending,null);
+  connect('first');await client.ownedPolicy();
+  assert.equal(client.pending,original);
+  assert.equal(calls.filter(op=>op==='execute').length,1);
+});
+
+test('A collection change during Board review removes only the unsent reservation',async()=>{
+  const client=new LibraryClient(new Set(['Blank']));
+  const started=deferred(),approved=deferred();
+  let collection=id;
+  client.connect({connection:{},user:{id:'reviewer'},async callWS(envelope){
+    const {op}=JSON.parse(envelope.payload);
+    assert.notEqual(op,'execute');
+    const result=op==='policy'?{collection,generation:'1',policy_revision:'1',group:null,role:null,aliases:{}}
+      :{confirmation_required:true,token:{collection_id:collection,sequence:'1',nonce:receipt.nonce}};
+    return {payload:JSON.stringify({version:2,result})};
+  }});
+  client.owned=true;
+  client.confirmOwnedChange=()=>{started.resolve();return approved.promise;};
+  const write=client.mutate('delete',{identity:id,revision:'1'});
+  await started.promise;
+  assert.equal(client.pending.phase,'prepared');
+  collection=receipt.nonce;await client.ownedPolicy();
+  assert.equal(client.pending,null);
+  approved.resolve(true);
+  await assert.rejects(write,{code:'stale_generation'});
+  collection=id;await client.ownedPolicy();
+  assert.equal(client.pending,null);
+});
+
+for(const product of [null,'Note'])test(`${product??'Flagship'} cannot adopt a superseded policy reply into recovery scope`,async()=>{
+  const client=new LibraryClient(new Set(['Blank']),product),entered=deferred(),release=deferred();
+  client.connect({connection:{},user:{id:'reviewer'},async callWS(envelope){
+    const {category_permissions:held}=JSON.parse(envelope.payload);
+    if(held){entered.resolve();await release.promise;}
+    const result={collection:held?id:receipt.nonce,generation:'1',policy_revision:'1',group:null,role:null,aliases:{}};
+    if(held)result.manage_categories=true;
+    return {payload:JSON.stringify({version:2,result})};
+  }});
+  client.owned=true;
+  const opening=client.ownedPolicy(true,()=>{});
+  await entered.promise;
+  try{
+    await client.ownedPolicy(false,null,'saved-move-policy',true);
+    assert.equal(client.originalCollection,receipt.nonce);
+  }finally{release.resolve();}
+  await assert.rejects(opening,{code:'stale_generation'});
+  assert.equal(client.originalCollection,receipt.nonce);
+});
+
+for(const product of [null,'Note'])test(`${product??'Flagship'} Board metadata can arrive while an exact preview is held`,async()=>{
+  const client=new LibraryClient(new Set(['Blank']),product);
+  const started=deferred(),release=deferred();
+  const requests=[];
+  client.connect({connection:{},async callWS(envelope){
+    const {op}=JSON.parse(envelope.payload);requests.push(op);
+    if(op==='get_boards'){started.resolve();await release.promise;}
+    return {payload:JSON.stringify({version:2,result:{op}})};
+  }});
+  client.owned=true;
+  let retired=false;
+  const preview=client.readRequest(product?{version:2,product,op:'get_boards'}:{op:'get_boards'},()=>{
+    if(retired)throw libraryError('owned_cancelled');
+  });
+  await started.promise;
+  try{
+    const request=product?{version:2,product,op:'items'}:{op:'page_items'};
+    const metadata=client.readRequest(request,()=>{});
+    assert.deepEqual(requests,['get_boards','items']);
+    assert.deepEqual(await metadata,{op:'items'});
+  }finally{
+    retired=true;
+    release.resolve();
+    await assert.rejects(preview,{code:'owned_cancelled'});
+  }
+});
+
+test('Product switch drains shared metadata without waiting for the other product preview',async()=>{
+  const heldMetadata=deferred(),heldPreview=deferred(),requests=[];
+  const clients=[new LibraryClient(new Set(['Blank'])),new LibraryClient(new Set(['Blank']),'Note')];
+  const hass={connection:{},async callWS(envelope){
+    const {op,product}=JSON.parse(envelope.payload);
+    requests.push([op,product]);
+    if(op==='get_boards')await heldPreview.promise;
+    if(op==='items'&&!product)await heldMetadata.promise;
+    return {payload:JSON.stringify({version:2,result:{op,product}})};
+  }};
+  for(const client of clients){client.connect(hass);client.owned=true;}
+  const [flagship,note]=clients,check=()=>{};
+  const preview=flagship.readRequest({op:'get_boards'},check);
+  const previewRetired=assert.rejects(preview,{code:'owned_cancelled'});
+  const outgoing=flagship.readRequest({op:'page_items'},check);
+  const replacement=note.readRequest({version:2,product:'Note',op:'items'},check);
+  try{
+    assert.deepEqual(requests,[['get_boards',undefined],['items',undefined]]);
+    flagship.cancelReads();
+    await assert.rejects(outgoing,{code:'owned_cancelled'});
+    assert.equal(requests.length,2);
+    heldMetadata.resolve();
+    assert.deepEqual(await replacement,{op:'items',product:'Note'});
+    assert.deepEqual(requests.at(-1),['items','Note']);
+  }finally{
+    heldMetadata.resolve();heldPreview.resolve();
+    await Promise.allSettled([replacement,previewRetired,outgoing]);
+  }
+});
+
+test('Note admits a bundled rail only at the Board page authority and generation',async()=>{
+  const client=new LibraryClient(new Set(['Blank']),'Note');
+  const requests=[];
+  const row={id,category_id:null};
+  const cursor={collection_id:id,generation:'9',identity:id,position:'1',scope:['items',null,false,'Note']};
+  const rail={product:'Note',generation:'9',policy_revision:'1',entries:[],next_cursor:null};
+  let categoryPage=rail;
+  client.owned=true;
+  client.readRequest=async request=>{
+    requests.push(request);
+    return {product:'Note',generation:'9',policy_revision:'1',entries:[row],next_cursor:null,
+      ...(request.include_categories?{category_page:categoryPage}:{})};
+  };
+  const first=()=>client.page('page_items',{include_categories:true});
+  assert.equal((await first()).category_page,rail);
+  categoryPage={...rail,generation:'8'};
+  await assert.rejects(first(),{code:'stale_page'});
+  categoryPage={...rail,policy_revision:'2'};
+  await assert.rejects(first(),{code:'connected_unauthorized'});
+  const next=await client.page('page_items',{cursor,include_categories:true});
+  assert.equal(next.category_page,undefined);
+  assert.equal(requests.at(-1).include_categories,undefined);
+});
+
+test('Rotation source validation uses the typed Note point read and retires a late reply',async()=>{
+  const client=new LibraryClient(new Set(['Blank']),'Note');
+  const requests=[],started=deferred(),held=deferred();
+  const message={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))};
+  let result={id,device_type:'Note',message,trashed:false},wait=false,retired=false;
+  client.connect({connection:{},async callWS(envelope){
+    requests.push(JSON.parse(envelope.payload));
+    if(wait){started.resolve();await held.promise;}
+    return {payload:JSON.stringify({version:2,result})};
+  }});
+  client.owned=true;
+  await client.validateRotationSource('0fd4e1d3-afa4-5788-9408-0e1ca5c24eb2');
+  assert.deepEqual(requests,[]);
+  await client.validateRotationSource(id);
+  assert.deepEqual(requests,[{version:2,product:'Note',op:'get',identity:id}]);
+  result={...result,trashed:true};
+  await assert.rejects(client.validateRotationSource(id),{code:'stale_page'});
+  result={...result,trashed:false};
+  wait=true;
+  const read=client.validateRotationSource(id,()=>{if(retired)throw libraryError('owned_cancelled');});
+  await started.promise;retired=true;held.resolve();
+  await assert.rejects(read,{code:'owned_cancelled'});
+});
+
+test('Note Rotation moves use the authenticated peer delta reader and their own move floor',async()=>{
+  const category='00000000-0000-4000-8000-000000000002';
+  const rows=[{id,revision:'2',category_id:category}];
+  const client=new LibraryClient(new Set(['Blank']),'Note'),requests=[];
+  client.connect({connection:{},async callWS(message){
+    const request=JSON.parse(message.payload);requests.push(request);
+    return {payload:JSON.stringify({version:2,result:{delta:{
+      format:1,collection:id,base_generation:'9',generation:'10',policy_revision:'1',
+      product:'Note',entries:[],category_order:null,moves:{kind:'rotations',rows},
+    }}})};
+  }});
+  client.owned=true;
+  const policy={collection:id,policy_revision:'1',generation:'10',move_floors:{rotations:'9',note_rotations:'10'}};
+  assert.equal(await client.readPeerChanges(policy,'rotations','9',()=>{}),null);
+  assert.equal(requests.length,0);
+  policy.move_floors.note_rotations='9';
+  assert.deepEqual(await client.readPeerChanges(policy,'rotations','9',()=>{}),{rows});
+  assert.deepEqual(requests,[{version:2,op:'library_peer_delta',collection:id,policy_revision:'1',
+    generation:'10',base_generation:'9',product:'Note',compact_moves:true}]);
+});
+
+for(const product of ['Flagship','Note'])test(`${product} verifies the same compact Board rename shape`,async()=>{
+  const board={id,category_id:receipt.nonce,revision:'2',name:'New name',trashed:false};
+  const policy={collection:id,policy_revision:'1',generation:'10',move_floors:{board_renames:'9',note_renames:'9'}};
+  const delta={format:1,collection:id,policy_revision:'1',base_generation:'9',generation:'10',category_order:null,
+    entries:[],board_renames:[board],...(product==='Note'?{product}:{})};
+  const client=new LibraryClient(new Set(['Blank']),product);
+  client.owned=true;
+  client.readRequest=async request=>{
+    assert.equal(request.op,'library_peer_delta');
+    assert.equal(request.compact_moves,true);
+    assert.equal(request.product,product==='Note'?product:undefined);
+    return {delta};
+  };
+  assert.deepEqual(await client.readPeerChanges(policy,'boards','9',()=>{}),{renames:[board]});
+  delta.board_renames=[{...board,message:{}}];
+  assert.equal(await client.readPeerChanges(policy,'boards','9',()=>{}),null);
+});
+
+test('Shared Library admission distinguishes stale data, authority loss, and retired navigation for both products',async()=>{
+  const policy={collection:id,policy_revision:'1',generation:'9'};
+  for(const product of [null,'Note']){
+    const pages=[{generation:'9',...(product?{product,policy_revision:'1'}:{})}];
+    const reader=closing=>({product,ownedPolicy:async()=>closing});
+    assert.equal(await openLibraryPresentation(reader(policy),()=>{},policy),policy);
+    await assert.rejects(openLibraryPresentation(reader(policy),()=>{},{...policy,policy_revision:'2'}),{code:'connected_unauthorized'});
+    await verifyLibraryPresentation(reader(policy),policy,pages,()=>{});
+    await assert.rejects(verifyLibraryPresentation(reader(policy),policy,[{...pages[0],generation:'10'}],()=>{}),{code:'stale_page'});
+    const changed=product?[{...pages[0],policy_revision:'2'}]:pages;
+    await assert.rejects(verifyLibraryPresentation(reader({...policy,policy_revision:'2'}),policy,changed,()=>{}),{code:'connected_unauthorized'});
+  }
+  const held=deferred();let closed=false;
+  const pending=verifyLibraryPresentation({ownedPolicy:()=>held.promise},policy,[{generation:'9'}],()=>{
+    if(closed)throw libraryError('owned_cancelled');
+  });
+  closed=true;held.resolve(policy);
+  await assert.rejects(pending,{code:'owned_cancelled'});
+  let reads=0;
+  const reader={ownedPolicy:async()=>{reads++;return policy;}};
+  await assert.rejects(openLibraryPresentation(reader,()=>{throw libraryError('owned_cancelled');}),{code:'owned_cancelled'});
+  assert.equal(reads,0);
+});
+
+test('Board projection stops after retired category reads and rejects a stale catalog supplement',async()=>{
+  const policy={collection:id,generation:'9',policy_revision:'1'};
+  const held=deferred(),started=deferred();
+  let retired=false,catalogReads=0;
+  const check=()=>{if(retired)throw libraryError('owned_cancelled');};
+  const client={ownedPolicy:async()=>policy};
+  const layers={
+    readPage:async()=>({generation:'9'}),
+    readCategories:()=>{started.resolve();return held.promise;},
+    readCatalog:async()=>{catalogReads++;return {originals:{generation:'8'}};},
+  };
+  const pending=readLibraryBoardProjection(client,policy,check,layers);
+  await started.promise;
+  retired=true;held.resolve({generation:'9'});
+  await assert.rejects(pending,{code:'owned_cancelled'});
+  assert.equal(catalogReads,0);
+  retired=false;
+  await assert.rejects(readLibraryBoardProjection(client,policy,check,layers),{code:'stale_page'});
+  assert.equal(catalogReads,1);
+  await assert.rejects(readLibraryBoardProjection(client,policy,check,{
+    ...layers,readCategories:async()=>({generation:'10'}),
+  }),{code:'stale_page'});
+  client.ownedPolicy=async()=>({...policy,policy_revision:'2'});
+  await assert.rejects(readLibraryBoardProjection(client,policy,check,{
+    ...layers,readCategories:async()=>({generation:'10'}),
+  }),{code:'connected_unauthorized'});
+  assert.equal(catalogReads,1,'A stale category window does not request catalog payloads.');
+});
+
+for(const product of [undefined,'Note'])test(`${product??'Flagship'} projection adopts only the fallback Board window`,async()=>{
+  const policy={collection:id,generation:'9',policy_revision:'1'};
+  const page={product,generation:'9',policy_revision:'1',entries:[]};
+  const cursor={identity:id};
+  const reads=[];
+  const result=await readLibraryBoardProjection({product,ownedPolicy:async()=>policy},policy,()=>{},{
+    position:{cursor,backwards:true},
+    async readPage(position){
+      reads.push(position);
+      if(position.cursor)throw libraryError('invalid_page_cursor');
+      return page;
+    },
+    readCategories:async()=>page,
+    readCatalog:async(admitted,window)=>{
+      assert.equal(admitted,page);
+      assert.equal(window.cursor,null);
+      assert.equal(window.backwards,false);
+      assert.equal(window.restarted,true);
+    },
+  });
+  assert.deepEqual(reads,[{cursor,backwards:true},{cursor:null,backwards:false}]);
+  assert.equal(result.page,page);
+  assert.equal(result.categories,page);
+  assert.equal(result.restarted,true);
+});
+
+test('Note board cursors require the active category, lifecycle, product and generation',async()=>{
+  const other='00000000-0000-4000-8000-000000000002';
+  const client=new LibraryClient(new Set(['Blank']),'Note');
+  const cursor={collection_id:id,generation:'9',identity:other,position:'2',scope:['items',other,false,'Note']};
+  const page={product:'Note',policy_revision:'1',generation:'9',entries:[{id:other}],next_cursor:cursor};
+  let reply=page;
+  client.readRequest=async()=>reply;
+  assert.equal(await client.page('page_items',{category_id:other}),page);
+  for(const changed of [{generation:'8'},{scope:['items',null,false,'Note']},
+    {scope:['items',other,true,'Note']},{scope:['items',other,false,'Flagship']}]){
+    reply={...page,next_cursor:{...cursor,...changed}};
+    await assert.rejects(client.page('page_items',{category_id:other}),{code:'invalid_library_response'});
+  }
+  const policy={collection:id,policy_revision:'1',generation:'9'};
+  await assert.rejects(verifyLibraryPresentation(client,policy,[{...page,next_cursor:{...cursor,collection_id:other}}],()=>{}),
+    {code:'connected_unauthorized'});
+  const reversed=Object.fromEntries(Object.entries(cursor).reverse());
+  assert.throws(()=>admitLibraryBoardPage(page,new Set(),reversed,32),{code:'stale_page'});
+});
+
+test('Note Saved and Deleted forward recent order through first reads and continuations',async()=>{
+  const client=new LibraryClient(new Set(['Blank']),'Note');
+  for(const trashed of [false,true]){
+    const cursor={collection_id:id,generation:'9',identity:id,position:'63869212800000001',scope:['items-recent',null,trashed,'Note']};
+    const page={product:'Note',policy_revision:'1',generation:'9',entries:[{id}],next_cursor:cursor};
+    let sent;
+    client.readRequest=async request=>{sent=request;return page;};
+    await client.page('page_items',{trashed,recent:true});
+    assert.equal(sent.recent,true);
+    assert.equal(sent.include_details,true);
+    assert.equal(sent.cursor,null);
+    await client.page('page_items',{trashed,recent:true,cursor});
+    assert.deepEqual(sent.cursor,cursor);
+    await assert.rejects(client.page('page_items',{trashed}),{code:'invalid_library_response'});
+  }
+});
 
 test('Owned board details use a bounded, correlated generation batch and freeze the input',async()=>{
   const held=deferred(),{client,calls}=harness(()=>held.promise);client.owned=true;

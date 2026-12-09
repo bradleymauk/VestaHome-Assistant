@@ -20,7 +20,7 @@ def main():
         raise ValueError("Node version does not match .node-version.")
     for source in sorted((ROOT / "custom_components/vestahome/frontend").glob("*.js")):
         subprocess.run([node, "--check", str(source)], cwd=ROOT, check=True, timeout=15)
-    review = (ROOT / "tests_frontend/review.html").read_text(encoding="utf-8")
+    review = (ROOT / "tests_frontend/workspace-review.html").read_text(encoding="utf-8")
     module = re.search(r'<script type="module">(.*?)</script>', review, re.DOTALL)
     if module is None:
         raise ValueError("Private review must contain its explicit module script.")

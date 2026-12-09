@@ -8,7 +8,7 @@ function fixture() {
   const rows=[first,second].map(item=>({dataset:{item:item.id},setAttribute(name,value){this[name]=value;}}));
   const events=[],detail={};
   const value=Object.assign(Object.create(LibraryPanel.prototype),{
-    view:'graphics',galleryReady:true,librarySession:1,selected:null,
+    view:'boards',galleryReady:true,librarySession:1,selected:null,
     pageEntries:[first,second],pageScope:{generation:'7',category_id:null,trashed:false},
     library:{querySelector:()=>detail,querySelectorAll:()=>rows},
     client:{get:async id=>{events.push(id);return {...first,id};},page:async()=>({generation:'7'})},
@@ -23,6 +23,36 @@ test('Opening selection previews the first verified board and marks its whole ca
   assert.equal(value.selected.id,first.id);
   assert.deepEqual(rows.map(row=>row['aria-pressed']),['true','false']);
   assert.deepEqual(events,['first',{host:detail,message:first.message},'colors']);
+});
+
+test('Initial selection reuses only a thumbnail with the exact Board metadata',async()=>{
+  for(const mismatch of [{},{category_id:'other'},{trashed:true},{revision:'old'}]){
+    const {value,first,events}=fixture();
+    first.category_id='current';
+    const cached={...first,...mismatch,message:{cached:true}};
+    value.thumbnailScope=value.pageScope;
+    value.thumbnailPayloads=new Map([[first.id,cached]]);
+    await value.selectInitialLibraryItem(()=>{});
+    if(Object.keys(mismatch).length){
+      assert.equal(events[0],first.id);
+      assert.equal(value.selected.message,first.message);
+    }else{
+      assert.equal(value.selected,cached);
+      assert.equal(events.length,2);
+    }
+  }
+});
+
+test('Initial selection discards an original thumbnail after purge or when visibility is missing',async()=>{
+  for(const lifecycle of [{hidden:false,purged:true},{hidden:undefined}]){
+    const {value,first,events}=fixture();
+    Object.assign(first,{is_original:true,hidden:false,purged:false});
+    value.thumbnailScope=value.pageScope;
+    value.thumbnailPayloads=new Map([[first.id,{...first,...lifecycle,message:{cached:true}}]]);
+    await value.selectInitialLibraryItem(()=>{});
+    assert.equal(events[0],first.id);
+    assert.equal(value.selected.message,first.message);
+  }
 });
 
 test('Category activation leaves a fresh page unselected and clicking it again does not reread it',async()=>{

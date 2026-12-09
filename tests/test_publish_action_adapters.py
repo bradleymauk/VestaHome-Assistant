@@ -5,27 +5,40 @@ import json
 import logging
 import sys
 import unittest
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace as NS
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
-from custom_components.vestahome._protocol import encode_message
+from custom_components.vestahome._protocol import publication_payload
 from custom_components.vestahome.connected_rotation_host import ConnectedRotationHost
-from custom_components.vestahome.domain.message import LogicalMessage
+from custom_components.vestahome.const import CONF_PRODUCT, DOMAIN, board_poll_interval
+from custom_components.vestahome.domain.history import NOTE_HISTORY_TARGET
+from custom_components.vestahome.domain.library import LibraryError
+from custom_components.vestahome.domain.message import (
+    LogicalMessage,
+    MessageFormatError,
+    NoteMessage,
+)
 from custom_components.vestahome.domain.publication import PublishStatus, ReadbackStatus
 from custom_components.vestahome.errors import (
+    BoardTypeMismatch,
     CannotConnect,
     DeliveryUncertain,
+    InvalidTransition,
     LocalApiError,
     OperationBusy,
 )
+from custom_components.vestahome.frontend_targets import shared_execution_required
 from custom_components.vestahome.history_capture import PublishHistory
+from custom_components.vestahome.library_host import DATA_KEY as LIBRARY_KEY
 from custom_components.vestahome.publication_scope import ROTATION_SLOT
 from custom_components.vestahome.publish_action_service import publish_from_action
 from custom_components.vestahome.publish_action_settings import PublishActionError, baseline
 from custom_components.vestahome.publish_actions_host import KEY
 from tests.test_animation_player import SocketFreeTestLoop
+from tests.test_connected_playground_publication import presentation_type
 from tests.test_publish_actions import context, fixture
 from tests.test_schedule_authority import production_body
 
@@ -36,28 +49,39 @@ class Base:
     def __class_getitem__(cls, item):
         return cls
 
+    def __init__(self, hass, *_args, **_kwargs):
+        self.hass = hass
 
-def coordinator_type(send):
+
+def coordinator_type(send, read=None):
     return production_body(
         ROOT / "coordinator.py",
         "BoardCoordinator",
         dict(
             __package__="custom_components.vestahome",
-            PresentationSource=type("PresentationBase", (), {}),
+            PresentationSource=presentation_type(),
             DataUpdateCoordinator=type("CoordinatorBase", (Base,), {}),
             HomeAssistant=object,
             ConfigEntry=object,
+            ConfigEntryError=ValueError,
+            CONF_PRODUCT=CONF_PRODUCT,
             LogicalMessage=LogicalMessage,
+            NoteMessage=NoteMessage,
             callback=lambda method: method,
             PublishStatus=PublishStatus,
             ReadbackStatus=ReadbackStatus,
             OperationBusy=OperationBusy,
             LocalApiError=LocalApiError,
             DeliveryUncertain=DeliveryUncertain,
-            encode_message=encode_message,
+            publication_payload=publication_payload,
             asyncio=asyncio,
             _LOGGER=logging.getLogger("vestahome.synthetic-null"),
             async_publish_message=send,
+            async_verify_connection=read,
+            BoardTypeMismatch=BoardTypeMismatch,
+            board_poll_interval=board_poll_interval,
+            timedelta=timedelta,
+            utcnow=lambda: datetime.now(UTC),
         ),
     )
 
@@ -73,17 +97,18 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.host.save("physical", baseline(None), selected, lambda: None)
         self.sends = 0
 
-    def coordinator(self, send=None):
+    def coordinator(self, send=None, read=None):
         async def successful(*_args, **_options):
             self.sends += 1
 
-        kind = coordinator_type(send or successful)
+        kind = coordinator_type(send or successful, read)
         owner = object.__new__(kind)
         owner.hass = self.hass
         from custom_components.vestahome.activity import BoardActivity
 
         owner.activity = BoardActivity(self.hass, "physical")
         owner._action_target = "physical"
+        owner.product = "Flagship"
         owner._history = None
         owner._closing = False
         owner._publishing = False
@@ -106,6 +131,202 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
         tasks = tuple(self.host.dispatcher.tasks | owner._verification_tasks)
         if tasks:
             await asyncio.wait_for(asyncio.gather(*tasks), 1)
+
+    async def test_physical_note_observation_is_typed_and_does_not_enable_a_flagship_send(self):
+        read = AsyncMock(return_value=NoteMessage.blank())
+        send = AsyncMock()
+        kind = coordinator_type(send, read)
+        entry = NS(entry_id="physical-note", data={"product": "Note"}, options={})
+        owner = kind(self.hass, entry, object())
+        with patch("custom_components.vestahome.activity.emit") as emit:
+            self.assertEqual(await owner._async_update_data(), NoteMessage.blank())
+            read.assert_awaited_once_with(self.hass, owner._draft, product="Note")
+            emit.assert_not_called()
+            changed = NoteMessage([["Heart"] * 15 for _ in range(3)])
+            read.return_value = changed
+            self.assertEqual(await owner._async_update_data(), changed)
+            await owner._async_update_data()
+            emit.assert_called_once_with(self.hass, entry.entry_id, "observed")
+        with self.assertRaises(BoardTypeMismatch):
+            await owner.async_publish(LogicalMessage.blank())
+        send.assert_not_awaited()
+
+    async def test_physical_note_dispatch_accepts_only_exact_product_and_never_retries(self):
+        send = AsyncMock()
+        owner = self.coordinator(send)
+        owner._library_owner = None
+        owner.product = "Note"
+        frame = NoteMessage.blank()
+        with self.assertRaises(BoardTypeMismatch):
+            await owner.async_publish(LogicalMessage.blank())
+        with self.assertRaises(InvalidTransition):
+            await owner.async_publish(frame, strategy="Classic")
+        send.assert_not_awaited()
+        await owner.async_publish(frame)
+        await self.drain(owner)
+        self.assertEqual(owner.publish_status, PublishStatus.ACKNOWLEDGED)
+        send.assert_awaited_once_with(self.hass, owner._draft, frame)
+        send.reset_mock(side_effect=True)
+        send.side_effect = DeliveryUncertain()
+        with self.assertRaises(DeliveryUncertain):
+            await owner.async_publish(frame)
+        self.assertEqual(owner.publish_status, PublishStatus.UNCERTAIN)
+        send.assert_awaited_once_with(self.hass, owner._draft, frame)
+
+    async def test_browser_can_send_direct_physical_note_and_rechecks_mode_before_dispatch(self):
+        state = NS(LOADED=object())
+        routed = NS(product="Note", closed=False)
+        entry = NS(entry_id="physical", domain=DOMAIN, state=state.LOADED, runtime_data=routed)
+        user = NS(id="admin", is_admin=True)
+        connection = NS(user=user, send_result=Mock(), send_error=Mock())
+        sends = []
+        owner = NS(connected_rotations=None, connected_required=False)
+
+        async def policy(identity, *, override):
+            self.assertEqual(identity, entry.entry_id)
+            if not override:
+                raise LibraryError("quiet_hours")
+            return lambda: None
+
+        owner.scheduler = NS(publication_guard=policy)
+
+        async def publish(frame, *, admission, **options):
+            admission()
+            sends.append((frame, options))
+
+        routed.async_publish = publish
+        hass = NS(
+            data={LIBRARY_KEY: owner},
+            auth=NS(async_get_refresh_token=lambda _: NS(token_type="normal")),
+            config_entries=NS(async_get_entry=lambda key: entry if key == entry.entry_id else None),
+        )
+        path = ROOT / "websocket.py"
+        options = ("strategy", "step_interval_ms", "step_size")
+        namespace = dict(
+            __package__="custom_components.vestahome",
+            asyncio=asyncio,
+            DOMAIN=DOMAIN,
+            ConfigEntryState=state,
+            LogicalMessage=LogicalMessage,
+            NoteMessage=NoteMessage,
+            NOTE_HISTORY_TARGET=NOTE_HISTORY_TARGET,
+            MessageFormatError=MessageFormatError,
+            LibraryError=LibraryError,
+            LocalApiError=LocalApiError,
+            shared_execution_required=shared_execution_required,
+            _OPTIONS=options,
+            _FIELDS={"type", "id", "entry_id", "message", "quiet_override", *options},
+        )
+        production_body(path, "_loaded_board", namespace)
+        production_body(path, "_request_board", namespace)
+        send = production_body(path, "websocket_send", namespace)
+        frame = NoteMessage.blank()
+        request = {
+            "id": 1,
+            "type": "vestahome/send",
+            "entry_id": entry.entry_id,
+            "product": "Note",
+            "message": frame.to_json(),
+            "strategy": "reverse-column",
+        }
+        await send(hass, connection, request)
+        self.assertEqual(connection.send_error.call_args.args[1], "quiet_hours")
+        self.assertEqual(sends, [])
+        await send(hass, connection, request | {"quiet_override": True})
+        connection.send_result.assert_called_once_with(1, {"publish_status": "acknowledged"})
+        self.assertEqual(sends, [(frame, {"strategy": "reverse-column"})])
+
+        async def retire(identity, *, override):
+            guard = await policy(identity, override=override)
+            owner.connected_required = True
+            return guard
+
+        owner.scheduler.publication_guard = retire
+        await send(hass, connection, request | {"quiet_override": True})
+        self.assertEqual(connection.send_error.call_args.args[1], "connected_policy_required")
+        await send(hass, connection, request | {"quiet_override": True})
+        self.assertEqual(connection.send_error.call_args.args[1], "connected_policy_required")
+        self.assertEqual(len(sends), 1)
+
+    async def test_physical_note_read_route_requires_product_and_retires_held_refresh(self):
+        frame = NoteMessage.blank()
+        entry = NS(entry_id="physical-note")
+        owner = NS(
+            product="Note",
+            data=frame,
+            last_update_success=True,
+            last_observed_at=None,
+            publish_status=PublishStatus.IDLE,
+            readback_status=ReadbackStatus.IDLE,
+        )
+        connection = NS(user=NS(is_admin=True), send_result=Mock(), send_error=Mock())
+        namespace = dict(
+            __package__="custom_components.vestahome",
+            asyncio=asyncio,
+            json=json,
+            NOTE_HISTORY_TARGET=NOTE_HISTORY_TARGET,
+            _loaded_board=lambda _hass, key: (entry, owner) if key == entry.entry_id else None,
+        )
+        for name in (
+            "_snapshot",
+            "_request_board",
+            "_can_observe_board",
+            "_board_read_stamp",
+            "websocket_get",
+            "websocket_refresh",
+        ):
+            production_body(ROOT / "websocket.py", name, namespace)
+        request = {"id": 1, "entry_id": entry.entry_id}
+        await namespace["websocket_get"](self.hass, connection, request)
+        connection.send_error.assert_called_once()
+        connection.send_result.assert_not_called()
+        request["product"] = "Note"
+        await namespace["websocket_get"](self.hass, connection, request)
+        self.assertEqual(connection.send_result.call_args.args[1]["current"], frame.to_data())
+        connection.send_result.reset_mock()
+        self.hass.data["vestahome_board_settings"] = NS(
+            state=NS(is_visible=lambda _key: True),
+            management=NS(transaction=NS(hiding=set(), visibility_generation={})),
+        )
+
+        async def refresh_failure():
+            raise RuntimeError("Synthetic read failure")
+
+        owner.async_request_refresh = refresh_failure
+        await namespace["websocket_refresh"](self.hass, connection, request)
+        self.assertEqual(connection.send_error.call_args.args[1], "refresh_failed")
+
+        for fails in (False, True):
+
+            async def hide_then_show(should_fail=fails):
+                generations = self.hass.data[
+                    "vestahome_board_settings"
+                ].management.transaction.visibility_generation
+                generations[entry.entry_id] = generations.get(entry.entry_id, 0) + 2
+                if should_fail:
+                    await refresh_failure()
+
+            owner.async_request_refresh = hide_then_show
+            await namespace["websocket_refresh"](self.hass, connection, request)
+            connection.send_result.assert_not_called()
+            self.assertEqual(connection.send_error.call_args.args[1], "board_unavailable")
+
+        for product in ("Flagship", "Note"):
+            owner.product = product
+            owner.data = LogicalMessage.blank() if product == "Flagship" else frame
+            selected = {key: value for key, value in request.items() if key != "product"}
+            if product == "Note":
+                selected["product"] = product
+            self.hass.data["vestahome_board_settings"].state.is_visible = lambda _key: False
+            owner.async_request_refresh = AsyncMock()
+            for route in ("websocket_get", "websocket_refresh"):
+                with self.subTest(product=product, route=route):
+                    connection.send_error.reset_mock()
+                    await namespace[route](self.hass, connection, selected)
+                    connection.send_error.assert_called_once()
+                    self.assertEqual(connection.send_error.call_args.args[1], "board_unavailable")
+                    connection.send_result.assert_not_called()
+            owner.async_request_refresh.assert_not_awaited()
 
     async def test_real_ack_hook_releases_send_lock_and_failure_keeps_acknowledgement(self):
         owner = self.coordinator()
@@ -230,6 +451,67 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(sys.modules, modules), self.assertRaises(PublishActionError):
             await publish_from_action(self.hass, self.host, call)
 
+    async def test_trusted_script_accepts_note_frame_for_exact_note_target(self):
+        from custom_components.vestahome.domain.message import MessageFormatError, NoteMessage
+
+        frames = []
+
+        async def publish(frame, *, admission):
+            admission()
+            frames.append(frame)
+
+        board = NS(product="Note", virtual=False, async_publish=publish)
+        entry = NS(entry_id="physical")
+        root = context()
+        self.host.dispatcher.remember(root)
+        call = NS(
+            context=context(root.id),
+            data=dict(entry_id="physical", message=NoteMessage.blank().to_json()),
+        )
+        module = NS(_loaded_board=lambda *_: (entry, board))
+        with patch.dict(sys.modules, {"custom_components.vestahome.websocket": module}):
+            await publish_from_action(self.hass, self.host, call)
+            call.data["message"] = LogicalMessage.blank().to_json()
+            with self.assertRaises(MessageFormatError):
+                await publish_from_action(self.hass, self.host, call)
+        self.assertEqual(frames, [NoteMessage.blank()])
+
+    async def test_trusted_script_retires_when_target_visibility_changes_during_policy_read(self):
+        from custom_components.vestahome.domain.library import LibraryError
+        from custom_components.vestahome.domain.message import NoteMessage
+        from custom_components.vestahome.library_host import DATA_KEY
+
+        visible = True
+        sends = []
+
+        async def publication_guard(*_args, **_options):
+            nonlocal visible
+            visible = False
+            return lambda: None
+
+        async def publish(frame, **_options):
+            sends.append(frame)
+
+        board = NS(product="Note", virtual=False, async_publish=publish)
+        entry = NS(entry_id="physical")
+        self.hass.data[DATA_KEY] = NS(scheduler=NS(publication_guard=publication_guard))
+        root = context()
+        self.host.dispatcher.remember(root)
+        call = NS(
+            context=context(root.id),
+            data=dict(entry_id="physical", message=NoteMessage.blank().to_json()),
+        )
+        module = NS(_loaded_board=lambda *_: (entry, board))
+        with (
+            patch.dict(sys.modules, {"custom_components.vestahome.websocket": module}),
+            patch(
+                "custom_components.vestahome.board_settings_host.board_visible", lambda *_: visible
+            ),
+            self.assertRaisesRegex(LibraryError, "target_unavailable"),
+        ):
+            await publish_from_action(self.hass, self.host, call)
+        self.assertEqual(sends, [])
+
     async def test_rotation_member_metadata_reaches_the_normal_ack_hook(self):
         owner = self.coordinator()
         owner.async_publish = owner._async_publish_captured
@@ -251,6 +533,7 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
         binding = NS(
             coordinator=owner,
             check_target=lambda host: checks.append(host),
+            target_binding=None,
             access=object(),
             scheduled=False,
         )

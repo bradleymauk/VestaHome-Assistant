@@ -131,8 +131,9 @@ integrity digest are included by native backup, with no new backup path.
 
 The component retains a frozen unresolved deletion across modal close and
 connection changes, but not page reload. It blocks new deletion/upgrade while
-uncertain. Only the explicit Check original deletion action resubmits the exact
-original request; there is no automatic retry or new token. Authorization can be
+uncertain. The explicit Check original deletion action sends the reviewed
+operation with `original_only: true`. A missing receipt leaves History and
+the pending review intact. Authorization can be
 revoked by the server AFTER a commit, so an unauthorized reply retains the same
 unresolved request until an authorized check; it is not proof of rollback.
 Upgrade confirmation also captures the connection generation and refuses to

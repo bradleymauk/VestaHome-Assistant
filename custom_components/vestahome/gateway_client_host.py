@@ -6,8 +6,8 @@ import logging
 from dataclasses import replace
 
 from .connected_library_authority import ServerActor
+from .connected_library_wire import is_gateway_preview_request
 from .connected_library_wire import is_request as is_connected_library_request
-from .connected_library_wire import is_rotation_preview_request
 from .gateway_adoption_negotiation import read_request as read_adoption_negotiation
 from .gateway_approvals import ApprovalError
 from .gateway_board_provisioning import request as read_credential_request
@@ -401,7 +401,7 @@ async def async_client(hass, connection, message, *, bind):
     if len(payload) > MAX_BYTES:
         error("invalid_format")
         return
-    if rotation_preview and not is_rotation_preview_request(payload):
+    if rotation_preview and not is_gateway_preview_request(payload):
         error("invalid_format")
         return
     manager = hass.data.get(STATE_KEY)

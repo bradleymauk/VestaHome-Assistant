@@ -15,11 +15,22 @@ from .domain.message import (
 )
 from .domain.values import COLUMNS, ROWS
 from .errors import BoardTypeMismatch, InvalidPublishMessage, LocalApiError
-from .transition_options import validate_transition
+from .transition_options import validate_note_transition, validate_transition
 
 _LOCAL_CODES = MappingProxyType(
     {name: code for code, name in NATIVE_VALUES.items()} | {"Heart": 62}
 )
+
+
+def publication_payload(message, *, strategy=None, step_interval_ms=None, step_size=None):
+    """Encode a complete captured frame using the physical device contract."""
+    if type(message) is NoteMessage:
+        return encode_note_message(
+            message, strategy=strategy, step_interval_ms=step_interval_ms, step_size=step_size
+        )
+    return encode_message(
+        message, strategy=strategy, step_interval_ms=step_interval_ms, step_size=step_size
+    )
 
 
 def encode_message(
@@ -31,6 +42,10 @@ def encode_message(
     ):
         raise InvalidPublishMessage()
     validate_transition(strategy=strategy, step_interval_ms=step_interval_ms, step_size=step_size)
+    return _encode_payload(message, strategy, step_interval_ms, step_size)
+
+
+def _encode_payload(message, strategy, step_interval_ms, step_size):
     matrix = [[_LOCAL_CODES[value] for value in row] for row in message.bits]
     payload = matrix
     if strategy is not None:
@@ -47,15 +62,18 @@ def decode_message(payload: bytes) -> LogicalMessage:
     return LogicalMessage(_decode_bits(payload, note=False))
 
 
-def encode_note_message(message: NoteMessage) -> bytes:
-    """Encode exactly one Note using the standard Local API matrix."""
+def encode_note_message(
+    message: NoteMessage, *, strategy=None, step_interval_ms=None, step_size=None
+) -> bytes:
+    """Encode exactly one Note with optional single-Note transition settings."""
     if not isinstance(message, NoteMessage) or any(
         value not in _LOCAL_CODES for row in message.bits for value in row
     ):
         raise InvalidPublishMessage()
-    return json.dumps(
-        [[_LOCAL_CODES[value] for value in row] for row in message.bits], separators=(",", ":")
-    ).encode("ascii")
+    validate_note_transition(
+        strategy=strategy, step_interval_ms=step_interval_ms, step_size=step_size
+    )
+    return _encode_payload(message, strategy, step_interval_ms, step_size)
 
 
 def decode_note_message(payload: bytes) -> NoteMessage:

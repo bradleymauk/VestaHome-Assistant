@@ -1,6 +1,6 @@
 import {readRotationCategoryOrder} from './rotation-category-order.js';
 import {libraryError} from './library-client.js';
-import {scheduleId} from './schedule-panel.js';
+import {createUuid} from './original-checkpoint.js';
 import {UI_LABELS,ROTATION_LABELS} from './board-labels.js';
 import {SAVE_CATEGORY_ADD} from './library-layout.js';
 import {categoryNameConflict} from './library-names.js';
@@ -33,17 +33,17 @@ export class RotationCategoryCreation{
     return new Promise(resolve=>{let done=false;const finish=value=>{if(done)return;done=true;editor.reviewDialogs?.delete(dialog);if(editor.reviewDialog===dialog)editor.reviewDialog=parent?.open?parent:null;dialog.close();dialog.remove();input.value='';resolve(value);};cancel.onclick=()=>finish(null);save.onclick=()=>{try{const name=names.normalize(input.value);if(duplicate(name)){showCategoryNameConflict(input,error,true);input.focus();return;}finish(name);}catch{showError(ROTATION_LABELS.RotationNameRequired);input.focus();}};input.onkeydown=event=>addCategoryOnEnter(event,save);dialog.oncancel=event=>{event.preventDefault();finish(null);};dialog.onclose=()=>finish(null);editor.reviewDialog=dialog;review.show(dialog,input);});
   }
   async create(check,{parent=null,prompt=null,snapshot=null,expectedGeneration=null}={}){
-    const editor=this.editor,before=snapshot??await readRotationCategoryOrder(editor.owner.client,check);check();
+    const editor=this.editor,before=snapshot??await readRotationCategoryOrder((editor.client??editor.owner.client),check);check();
     if(expectedGeneration!==null&&before.generation!==expectedGeneration)throw libraryError('stale_generation');
     const roots=before.entries.filter(row=>row.parent===null);
     if(roots.length!==1)throw new Error('Rotation category changed.');
     const root=roots[0],existing=[ROTATION_LABELS.DefaultCategory,...before.entries.filter(row=>row.parent===root.id||row===root).map(row=>row.name)];
     const name=await (prompt?prompt({existing}):this.name(parent,{existing}));check();if(name===null)return null;
-    const fresh=await readRotationCategoryOrder(editor.owner.client,check);check();
+    const fresh=await readRotationCategoryOrder((editor.client??editor.owner.client),check);check();
     if(expectedGeneration!==null&&fresh.generation!==expectedGeneration)throw libraryError('stale_generation');
     const current=fresh.entries.find(row=>row.parent===null);
     if(before.collection!==fresh.collection||before.policyRevision!==fresh.policyRevision||current?.id!==root.id||current.revision!==root.revision)throw new Error('Rotation category changed.');
-    const client=editor.owner.client,identity=scheduleId(),normalized=editor.owner.names.normalize(name);
+    const client=(editor.client??editor.owner.client),identity=createUuid(),normalized=editor.owner.names.normalize(name);
     const result=await client.mutate('rotation_add_category',{identity,name:normalized,parent:root.id},
       {expectedGeneration:fresh.generation,expectedCollection:fresh.collection,expectedPolicyRevision:fresh.policyRevision,requestDelta:true});check();
     if(result.status!=='committed')return null;

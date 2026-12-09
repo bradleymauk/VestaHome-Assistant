@@ -42,7 +42,7 @@ test('Invalid room choices are refused before transport and stale reviews are ne
 
 test('Room/floor metadata refresh coalesces events and does not replace dirty Settings fields',async()=>{
  const held=deferred(),status={textContent:''};let reads=0,adopted=0,updated=0;
- const connection={},workspace={isConnected:true,capabilities:{boards:[{entry_id:'virtual'}]},hass:{connection,devices:{},areas:{},floors:{},callWS:async()=>{reads++;return reads===1?held.promise:settings('office');}},
+ const connection={},workspace={isConnected:true,capabilities:{boards:[{entry_id:'virtual'}]},hass:{connection,user:{id:'admin',is_admin:true},devices:{},areas:{},floors:{},callWS:async()=>{reads++;return reads===1?held.promise:settings('office');}},
   settingsPanel:{dialog:{open:true},boards:{snapshot:settings(),busy:false,dirty:()=>true,adopt:()=>adopted++,updateMetadata:()=>updated++,q:()=>status}},updatePicker(){}};
  const refresh=new NativeRoomRefresh(workspace),first=refresh.refresh();refresh.refresh();held.resolve(settings('office'));await first;
  assert.equal(reads,2);assert.equal(adopted,0);assert.equal(updated,2);assert.match(status.textContent,/Cancel edits and refresh/);
@@ -50,15 +50,15 @@ test('Room/floor metadata refresh coalesces events and does not replace dirty Se
 });
 
 test('Retired metadata reads cannot apply to a new workspace connection',async()=>{
- const held=deferred();let applied=0;const workspace={isConnected:true,capabilities:{boards:[]},hass:{connection:{},callWS:()=>held.promise},settingsPanel:{boards:{updateMetadata:()=>applied++}}};
+ const held=deferred();let applied=0;const workspace={isConnected:true,capabilities:{boards:[]},hass:{connection:{},user:{id:'admin',is_admin:true},callWS:()=>held.promise},settingsPanel:{boards:{updateMetadata:()=>applied++}}};
  const refresh=new NativeRoomRefresh(workspace),read=refresh.refresh();refresh.disconnect();workspace.hass={connection:{}};held.resolve(settings());await read;assert.equal(applied,0);
 });
 
 test('A held retired metadata connection never blocks or clears its replacement read owner',async()=>{
  const old=deferred(),next=deferred();let reads=0,applied=0;
- const workspace={isConnected:true,capabilities:{boards:[]},hass:{connection:{},callWS:()=>old.promise},settingsPanel:{boards:{updateMetadata:()=>applied++}}};
+ const workspace={isConnected:true,capabilities:{boards:[]},hass:{connection:{},user:{id:'admin',is_admin:true},callWS:()=>old.promise},settingsPanel:{boards:{updateMetadata:()=>applied++}}};
  const refresh=new NativeRoomRefresh(workspace),retired=refresh.refresh();refresh.disconnect();
- workspace.hass={connection:{},callWS:()=>{reads++;return next.promise;}};
+ workspace.hass={...workspace.hass,connection:{},callWS:()=>{reads++;return next.promise;}};
  const replacement=refresh.refresh();
  try{
   assert.equal(reads,1);old.resolve(settings());await retired;assert.equal(refresh.task,replacement);assert.equal(applied,0);

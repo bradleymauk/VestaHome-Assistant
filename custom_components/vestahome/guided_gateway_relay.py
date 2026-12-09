@@ -5,16 +5,16 @@ import contextvars
 import json
 import re
 
-from .connected_library_wire import is_rotation_preview_request
+from .connected_library_wire import is_gateway_preview_request
 from .gateway_client_frame import read_resume
 from .gateway_reconciliation import read_document
 from .guided_gateway_websocket import MAX_MESSAGE_BYTES
+from .refresh_changes import PAIRED_SCOPES
 
 _COMPATIBILITY = "vestahome/connection/check"
 _CLIENT = "vestahome/gateway/client"
 _OBSERVE = "vestahome/observe"
 _ACK = "vestahome/observe_ack"
-_SCOPES = frozenset({"library", "schedules", "history", "boards", "display"})
 _COMMAND_SECONDS = 15
 
 
@@ -39,8 +39,8 @@ def _document(raw):
 def _scopes(value):
     if (
         type(value) is not list
-        or not 1 <= len(value) <= len(_SCOPES)
-        or any(type(scope) is not str or scope not in _SCOPES for scope in value)
+        or not 1 <= len(value) <= len(PAIRED_SCOPES)
+        or any(type(scope) is not str or scope not in PAIRED_SCOPES for scope in value)
         or len(set(value)) != len(value)
     ):
         raise ValueError("Invalid gateway observation scopes")
@@ -86,7 +86,7 @@ class _Relay:
             if "rotation_preview" in fields and (
                 not self.observing
                 or self.preview_id is not None
-                or not is_rotation_preview_request(request["payload"].encode("utf-8"))
+                or not is_gateway_preview_request(request["payload"].encode("utf-8"))
             ):
                 raise ValueError("Gateway preview is out of scope")
         elif kind == _OBSERVE:

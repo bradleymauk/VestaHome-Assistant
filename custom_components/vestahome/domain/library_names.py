@@ -10,7 +10,7 @@ class LibraryNameError(ValueError):
         super().__init__("invalid_library_name")
 
 
-def trim_name(value):
+def trim_name(value: object) -> str:
     """Apply only the frozen Windows-compatible outer whitespace rule."""
     if type(value) is not str:
         raise LibraryNameError()
@@ -22,7 +22,7 @@ def trim_name(value):
     return value[start:end]
 
 
-def normalize_name(value):
+def normalize_name(value: object) -> str:
     """Retain display spelling within the shared well-formed UTF-16 limit."""
     name = trim_name(value)
     try:

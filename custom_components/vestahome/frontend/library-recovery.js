@@ -246,7 +246,7 @@ export class LibraryRecovery {
   }
   async confirmRecovered(dialog,result,valid) {
     const sequence=this.api.bulkSequence;
-    if(sequence&&await sequence.recover(result,valid)){
+    if(sequence&&sequence.client===this.api.client&&await sequence.recover(result,valid)){
       const progress=sequence.progress();if(this.api.bulkSequence===sequence)this.api.bulkSequence=null;this.bulkCapture=null;
       if(this.api.purge.open)this.api.purge.close();
       if(progress.completed<progress.total)q(this.api.library,'[data-error]').textContent=bulkFailureText(progress);

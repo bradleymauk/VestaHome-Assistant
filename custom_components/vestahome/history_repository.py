@@ -21,6 +21,7 @@ from .domain.history import (
 )
 from .domain.message import decode_board_frame
 from .domain.publication import PublishStatus
+from .domain.publication_content import decode, encode
 
 APPLICATION_ID = 0x56484853
 SCHEMA_VERSION = 3
@@ -56,6 +57,12 @@ NOTE_SCHEMA = (
     "payload_hash TEXT NOT NULL CHECK(length(payload_hash)=64)) STRICT",
     "CREATE TABLE note_publishers (id TEXT PRIMARY KEY, actor TEXT NOT NULL) STRICT",
 )
+NOTE_HISTORY_VERSIONS = (5, 6)
+HISTORY_VERSIONS = (1, 2, 3, 4, *NOTE_HISTORY_VERSIONS)
+ACTOR_COLUMN = (
+    ", actor TEXT CHECK(actor IS NULL OR ("
+    f"target_id IS '{NOTE_HISTORY_TARGET}' AND length(CAST(actor AS BLOB)) BETWEEN 1 AND 128))"
+)
 METADATA = "sequence," + ",".join(
     f"CASE WHEN length(CAST({column} AS BLOB))<={limit} THEN {column} END"
     for column, limit in (
@@ -67,6 +74,40 @@ METADATA = "sequence," + ",".join(
     )
 )
 PAYLOAD = "CASE WHEN length(CAST(payload AS BLOB))<=8192 THEN payload END"
+# Only the explicit canonical physical Note envelope marks a typed History row.
+PHYSICAL_NOTE_PREFIX = '{"version":1,"kind":"board","product":"Note","frame":'
+
+
+def _physical_note_ids(connection):
+    return tuple(
+        row[0]
+        for row in connection.execute(
+            "SELECT id FROM entries WHERE substr(payload,1,?)=? ORDER BY id",
+            (len(PHYSICAL_NOTE_PREFIX), PHYSICAL_NOTE_PREFIX),
+        )
+    )
+
+
+def typed_history_entries(legacy):
+    return legacy.removesuffix(") STRICT") + ACTOR_COLUMN + ") STRICT"
+
+
+def note_history_authors(connection, version):
+    if version == 6:
+        return list(
+            connection.execute("SELECT id,actor FROM entries WHERE actor IS NOT NULL ORDER BY id")
+        )
+    if version == 5:
+        return list(connection.execute("SELECT id,actor FROM note_publishers ORDER BY id"))
+    return []
+
+
+def insert_history_entry(connection, state, values, actor=None):
+    """Insert a captured History record or an unattributed imported record."""
+    if state.schema_version == 6:
+        connection.execute("INSERT INTO entries VALUES(?,?,?,?,?,?,?,?)", (*values, actor))
+    else:
+        connection.execute("INSERT INTO entries VALUES(?,?,?,?,?,?,?)", values)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -157,19 +198,21 @@ class HistoryRepository:
         if connection.execute("PRAGMA application_id").fetchone() != (APPLICATION_ID,):
             raise HistoryError("invalid_history_store")
         version = connection.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (1, 2, 3, 4, 5):
+        if version not in HISTORY_VERSIONS:
             raise HistoryError("unsupported_history_schema")
         actual = dict(
             connection.execute("SELECT name,sql FROM sqlite_master WHERE sql IS NOT NULL")
         )
         from .owned_merge_history import schema as import_schema
 
+        imported = import_schema(SCHEMA)
         schema = {
             1: SCHEMA_V1,
             2: SCHEMA_V2,
             3: SCHEMA,
-            4: import_schema(SCHEMA),
-            5: (*import_schema(SCHEMA), *NOTE_SCHEMA),
+            4: imported,
+            5: (*imported, *NOTE_SCHEMA),
+            6: (imported[0], typed_history_entries(imported[1]), *imported[2:], NOTE_SCHEMA[0]),
         }[version]
         names = (
             "state",
@@ -226,7 +269,11 @@ class HistoryRepository:
                     raise HistoryError("invalid_history_store")
             if state.schema_version < 3 and any(row[4] == "observed" for row in rows):
                 raise HistoryError("invalid_history_store")
-            summaries = tuple(HistorySummary(*row[1:]) for row in rows)
+            notes = set(_physical_note_ids(connection)) if state.schema_version >= 5 else set()
+            summaries = tuple(
+                HistorySummary(*row[1:], product="Note" if row[1] in notes else "Flagship")
+                for row in rows
+            )
             if state.schema_version >= 4:
                 from .owned_merge_history import capture_key
 
@@ -276,9 +323,11 @@ class HistoryRepository:
             data.extend(
                 (
                     list(connection.execute("SELECT payload_hash FROM note_state")),
-                    list(connection.execute("SELECT * FROM note_publishers ORDER BY id")),
+                    note_history_authors(connection, state.schema_version),
                 )
             )
+        if state.schema_version >= 5 and (physical_notes := _physical_note_ids(connection)):
+            data.append(physical_notes)
         return data
 
     @staticmethod
@@ -286,7 +335,7 @@ class HistoryRepository:
         if state.schema_version == 1:
             connection.execute("UPDATE state SET revision=? WHERE singleton=1", (revision,))
             return HistoryState(state.store_id, revision, 1)
-        if state.schema_version >= 5:
+        if state.schema_version == 5:
             connection.execute(
                 "DELETE FROM note_publishers WHERE id NOT IN (SELECT id FROM entries)"
             )
@@ -304,24 +353,33 @@ class HistoryRepository:
         return HistoryState(state.store_id, revision, state.schema_version, content_hash)
 
     @staticmethod
-    def _record(connection, record_id):
+    def _record(connection, state, record_id):
+        has_actor = state.schema_version == 6
         row = connection.execute(
-            f"SELECT {METADATA},{PAYLOAD} FROM entries WHERE id=? LIMIT 1",
+            f"SELECT {METADATA},{PAYLOAD},"
+            + ("actor" if has_actor else "NULL")
+            + " FROM entries WHERE id=? LIMIT 1",
             (record_id,),
         ).fetchone()
         if row is None:
             raise HistoryError("history_missing")
         try:
-            summary = HistorySummary(*row[1:-1])
+            payload = row[-2]
+            physical_note = type(payload) is str and payload.startswith(PHYSICAL_NOTE_PREFIX)
+            summary = HistorySummary(*row[1:-2], product="Note" if physical_note else "Flagship")
             note = summary.target_id == NOTE_HISTORY_TARGET
-            actor = None
-            if note:
+            actor = row[-1]
+            if note and not has_actor:
                 publisher = connection.execute(
                     "SELECT actor FROM note_publishers WHERE id=?", (record_id,)
                 ).fetchone()
                 actor = publisher[0] if publisher else None
             return HistoryRecord(
-                summary, decode_board_frame("Note" if note else "Flagship", row[-1]), actor
+                summary,
+                decode(json.loads(payload))
+                if physical_note
+                else decode_board_frame("Note" if note else "Flagship", payload),
+                actor,
             )
         except ValueError, TypeError, RecursionError:
             raise HistoryError("invalid_history_store") from None
@@ -337,9 +395,9 @@ class HistoryRepository:
             if connection.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
                 raise HistoryError("invalid_history_store")
             for summary in self._summaries(connection, state):
-                self._record(connection, summary.identity)
+                self._record(connection, state, summary.identity)
             if state.schema_version >= 5:
-                from .note_history_candidate import read_note_state
+                from .note_history_store import read_note_state
 
                 read_note_state(connection, state)
             connection.execute("COMMIT")
@@ -358,7 +416,7 @@ class HistoryRepository:
             or int.from_bytes(header[68:72], "big") != APPLICATION_ID
         ):
             raise HistoryError("invalid_history_store")
-        if int.from_bytes(header[60:64], "big") not in (1, 2, 3, 4, 5):
+        if int.from_bytes(header[60:64], "big") not in HISTORY_VERSIONS:
             raise HistoryError("unsupported_history_schema")
 
     def validate_startup(self):
@@ -379,7 +437,9 @@ class HistoryRepository:
         except sqlite3.Error, OSError:
             raise HistoryError("history_unavailable") from None
 
-    def _run(self, operation, *, write=False, prepare=None, before_commit=None):
+    def _run(
+        self, operation, *, write=False, prepare=None, before_commit=None, refresh_scope="history"
+    ):
         _off_loop()
         if not self._admitted:
             raise HistoryError("history_not_admitted")
@@ -409,7 +469,9 @@ class HistoryRepository:
                 if write:
                     from .refresh_changes import changed
 
-                    changed(self, "history")
+                    scope = refresh_scope() if callable(refresh_scope) else refresh_scope
+                    if scope:
+                        changed(self, *(scope if isinstance(scope, tuple) else (scope,)))
                     self._after_commit()
                 return result
         except sqlite3.Error, OSError:
@@ -426,7 +488,7 @@ class HistoryRepository:
         def read(connection, state):
             if type(expected_revision) is not int or expected_revision != state.revision:
                 raise HistoryError("stale_history")
-            return self._record(connection, record_id)
+            return self._record(connection, state, record_id)
 
         return self._run(read)
 
@@ -472,7 +534,7 @@ class HistoryRepository:
         from .attribution_store import retire_history_records
 
         note = record.summary.target_id == NOTE_HISTORY_TARGET
-        if note and state.schema_version < 5:
+        if (note or record.summary.product == "Note") and state.schema_version < 5:
             raise HistoryError("history_upgrade_required")
         if record.summary.source == "observed" and state.schema_version < 3:
             raise HistoryError("history_upgrade_required")
@@ -483,7 +545,7 @@ class HistoryRepository:
         if existing is not None:
             if (
                 existing[0] != expected_revision + 1
-                or self._record(connection, record_id) != record
+                or self._record(connection, state, record_id) != record
             ):
                 raise HistoryError("history_identity_reused")
             return state
@@ -497,7 +559,7 @@ class HistoryRepository:
             if (
                 previous is not None
                 and previous[1] == "physical"
-                and self._record(connection, previous[0]).message == record.message
+                and self._record(connection, state, previous[0]).message == record.message
             ):
                 return state
         if state.revision == 2**63 - 1:
@@ -506,8 +568,9 @@ class HistoryRepository:
         summary = record.summary
         # An old store may have an orphaned display stamp for this newly admitted ID.
         retire_history_records(connection, state.store_id, (record_id,))
-        connection.execute(
-            "INSERT INTO entries VALUES(?,?,?,?,?,?,?)",
+        insert_history_entry(
+            connection,
+            state,
             (
                 revision,
                 record_id,
@@ -515,10 +578,13 @@ class HistoryRepository:
                 summary.target_name,
                 summary.source,
                 summary.published_utc,
-                record.message.to_json(),
+                json.dumps(encode(record.message), separators=(",", ":"))
+                if summary.product == "Note"
+                else record.message.to_json(),
             ),
+            record.actor_id if note else None,
         )
-        if note and record.actor_id is not None:
+        if state.schema_version == 5 and note and record.actor_id is not None:
             connection.execute(
                 "INSERT INTO note_publishers VALUES(?,?)", (record_id, record.actor_id)
             )
@@ -550,7 +616,7 @@ class HistoryRepository:
         connection.executemany("DELETE FROM entries WHERE id=?", ((value,) for value in identities))
         retire_history_records(connection, store_id, identities)
 
-    def upgrade(self, store_id, expected_revision):
+    def upgrade(self, store_id, expected_revision, *, before_commit=None):
         """Explicit atomic upgrade; preserve identities, content and deletion receipts."""
         identity(store_id)
 
@@ -564,7 +630,7 @@ class HistoryRepository:
             if state.revision == 2**63 - 1:
                 raise HistoryError("history_exhausted")
             for summary in self._summaries(connection, state):
-                self._record(connection, summary.identity)
+                self._record(connection, state, summary.identity)
             connection.execute("ALTER TABLE entries RENAME TO old_entries")
             connection.execute(SCHEMA[1])
             connection.execute("INSERT INTO entries SELECT * FROM old_entries")
@@ -581,9 +647,18 @@ class HistoryRepository:
                 connection, HistoryState(state.store_id, state.revision), state.revision + 1
             )
 
-        return self._run(change, write=True)
+        return self._run(change, write=True, before_commit=before_commit)
 
-    def delete(self, store_id, expected_revision, operation_id, identities):
+    def delete(
+        self,
+        store_id,
+        expected_revision,
+        operation_id,
+        identities,
+        *,
+        original_only=False,
+        before_commit=None,
+    ):
         """Delete an exact reviewed set, retaining thirty content-free retry receipts.
 
         A lost reply may reconcile only the same frozen request. A receipt never
@@ -619,6 +694,8 @@ class HistoryRepository:
                 if previous[0] != fingerprint:
                     raise HistoryError("history_operation_reused")
                 return state, previous[1], previous[2]
+            if original_only:
+                raise HistoryError("history_original_missing")
             if expected_revision != state.revision:
                 raise HistoryError("stale_history")
             if state.revision == 2**63 - 1:
@@ -637,7 +714,7 @@ class HistoryRepository:
             updated = self._advance(connection, state, state.revision + 1)
             return updated, updated.revision, len(identities)
 
-        return self._run(change, write=True)
+        return self._run(change, write=not original_only, before_commit=before_commit)
 
     def _before_commit(self, _connection):
         """Private test seam; no runtime callback or side effect."""

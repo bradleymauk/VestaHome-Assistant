@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from uuid import UUID
 
 from custom_components.vestahome.board_settings_host import board_visible
-from custom_components.vestahome.const import CONF_PLAYGROUND
+from custom_components.vestahome.const import CONF_PLAYGROUND, CONF_PRODUCT
 from custom_components.vestahome.domain.assistant_playground import (
     assistant_playground_identity,
 )
@@ -176,6 +176,7 @@ class AssistantPlaygroundTests(unittest.TestCase):
             identity=lambda value: value,
             ConfigEntryState=SimpleNamespace(LOADED=loaded),
             CONF_PLAYGROUND=CONF_PLAYGROUND,
+            CONF_PRODUCT=CONF_PRODUCT,
             board_display_name=board_display_name,
             setup_appearance=lambda entry: "Black",
         )
@@ -206,10 +207,12 @@ class AssistantPlaygroundTests(unittest.TestCase):
             SETTINGS_KEY="absent-settings",
             LIBRARY_KEY=LIBRARY_KEY,
             native_target_identities=lambda owner: {},
+            shared_execution_required=lambda _owner: False,
             board_visible=board_visible,
             board_display_name=board_display_name,
             _loaded_board=lambda owner, native: (virtual, object()),
             CONF_PLAYGROUND=CONF_PLAYGROUND,
+            CONF_PRODUCT=CONF_PRODUCT,
             workspace_metadata=lambda: {},
             workspace_status=workspace_status,
             room_setup_required=room_setup_required,
@@ -226,3 +229,22 @@ class AssistantPlaygroundTests(unittest.TestCase):
         self.assertTrue(replies[0]["boards"][0]["virtual"])
         self.assertNotIn("shared_board", replies[0]["boards"][0])
         self.assertNotIn("virtual", replies[0]["boards"][1])
+        self.assertEqual(replies[0]["boards"][1]["publication_mode"], "direct")
+        self.assertNotIn("publication_mode", replies[0]["boards"][0])
+
+        physical.data = {CONF_PRODUCT: "Note"}
+        physical.state = SimpleNamespace(value="setup_retry")
+        hass.config_entries.async_entries = lambda domain: [physical]
+        namespace["_loaded_board"] = lambda _hass, _native: None
+        namespace["websocket_capabilities"](hass, connection, {"id": 2})
+        self.assertEqual(replies[-1]["setup_status"], "setup_retry")
+        self.assertEqual(replies[-1]["note_boards"], [])
+
+        namespace["_loaded_board"] = lambda _hass, _native: (
+            physical,
+            SimpleNamespace(product="Note"),
+        )
+        namespace["websocket_capabilities"](hass, connection, {"id": 3})
+        self.assertEqual(replies[-1]["setup_status"], "ready")
+        self.assertEqual(replies[-1]["boards"], [])
+        self.assertEqual(replies[-1]["note_boards"][0]["entry_id"], physical.entry_id)

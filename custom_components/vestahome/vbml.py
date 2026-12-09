@@ -5,7 +5,8 @@ import re
 
 from ._native_values import VBML_VALUES
 from .domain.formatting import TextFormattingError, parse_text_character
-from .domain.message import LogicalMessage
+from .domain.message import NOTE_COLUMNS, NOTE_ROWS, LogicalMessage, NoteMessage
+from .domain.values import COLUMNS, ROWS
 
 MAX_VBML_CHARACTERS = 128 * 1024
 _PROP = re.compile(r"\{\{([A-Za-z][A-Za-z0-9_.-]*)\}\}")
@@ -35,10 +36,11 @@ def _integer(style, name, fallback, path):
     return value
 
 
-def _native(value, path):
+def _native(value, path, note):
     if type(value) is not int or value not in VBML_VALUES:
         raise VbmlError("vbml_character_code", path)
-    return VBML_VALUES[value]
+    logical = VBML_VALUES[value]
+    return "Heart" if note and logical == "Degree" else logical
 
 
 def _unique(pairs):
@@ -54,7 +56,7 @@ def _reject_constant(value):
     raise ValueError()
 
 
-def _raw(raw, width, height, path):
+def _raw(raw, width, height, path, note):
     if type(raw) is not list:
         raise VbmlError("vbml_raw", path)
     if len(raw) > height:
@@ -66,7 +68,9 @@ def _raw(raw, width, height, path):
             raise VbmlError("vbml_raw", row_path)
         if len(row) > width:
             raise VbmlError("vbml_overflow", row_path)
-        rows.append([_native(value, f"{row_path}[{column}]") for column, value in enumerate(row)])
+        rows.append(
+            [_native(value, f"{row_path}[{column}]", note) for column, value in enumerate(row)]
+        )
     return rows
 
 
@@ -108,7 +112,7 @@ def _wrap(tokens, width, height, path):
     return lines
 
 
-def _template(component, props, style, width, height, path):
+def _template(component, props, style, width, height, path, note):
     text = component.get("template")
     if type(text) is not str:
         raise VbmlError("vbml_template", path)
@@ -127,12 +131,16 @@ def _template(component, props, style, width, height, path):
     text = _PROP.sub(prop, text)
     if len(text) > MAX_VBML_CHARACTERS:
         raise VbmlError("vbml_limit", text_path)
+    if note:
+        text = text.replace("❤️", "♥")
     tokens, cursor = [], 0
 
     def plain(text):
         for character in text:
             if character == "\n":
                 tokens.append(None)
+            elif note and character in "♥°":
+                tokens.append("Heart")
             else:
                 try:
                     tokens.append(
@@ -143,7 +151,7 @@ def _template(component, props, style, width, height, path):
 
     for match in _CODE.finditer(text):
         plain(text[cursor : match.start()])
-        tokens.append(_native(int(match[1]), text_path))
+        tokens.append(_native(int(match[1]), text_path, note))
         cursor = match.end()
     plain(text[cursor:])
     justify, align = style.get("justify", "left"), style.get("align", "top")
@@ -170,8 +178,9 @@ def _template(component, props, style, width, height, path):
     return result
 
 
-def compile_vbml(text: str) -> LogicalMessage:
-    """Compile the reviewed Flagship subset locally; never evaluate or send it."""
+def compile_vbml(text: str, *, note: bool = False) -> LogicalMessage | NoteMessage:
+    """Compile the reviewed subset locally for the requested board geometry."""
+    rows, columns = (NOTE_ROWS, NOTE_COLUMNS) if note else (ROWS, COLUMNS)
     try:
         if type(text) is not str or len(text) > MAX_VBML_CHARACTERS:
             raise ValueError()
@@ -185,8 +194,8 @@ def compile_vbml(text: str) -> LogicalMessage:
     _object(root, "$")
     style = _object(root.get("style", {}), "$.style")
     if (
-        _integer(style, "height", 6, "$.style") != 6
-        or _integer(style, "width", 22, "$.style") != 22
+        _integer(style, "height", ROWS, "$.style") != rows
+        or _integer(style, "width", COLUMNS, "$.style") != columns
     ):
         raise VbmlError("vbml_dimensions", "$.style")
     props = _object(root.get("props", {}), "$.props")
@@ -206,26 +215,26 @@ def compile_vbml(text: str) -> LogicalMessage:
         if type(style) is not dict:
             raise VbmlError("vbml_style", path + ".style")
         (absolute if "absolutePosition" in style else relative).append((component, style, path))
-    bits = [["Blank"] * 22 for _ in range(6)]
+    bits = [["Blank"] * columns for _ in range(rows)]
     flow_x = flow_y = flow_height = 0
     for component, style, path in relative + absolute:
-        width = _integer(style, "width", 22, path + ".style")
+        width = _integer(style, "width", columns, path + ".style")
         is_absolute = "absolutePosition" in style
         if is_absolute:
             position = _object(style["absolutePosition"], path + ".style.absolutePosition")
             x = _integer(position, "x", 0, path + ".style.absolutePosition")
             y = _integer(position, "y", 0, path + ".style.absolutePosition")
         else:
-            if flow_x + width > 22:
+            if flow_x + width > columns:
                 flow_y, flow_x, flow_height = flow_y + flow_height, 0, 0
             x, y = flow_x, flow_y
-        height = _integer(style, "height", 6 - y, path + ".style")
-        if width <= 0 or height <= 0 or x < 0 or y < 0 or x + width > 22 or y + height > 6:
+        height = _integer(style, "height", rows - y, path + ".style")
+        if width <= 0 or height <= 0 or x < 0 or y < 0 or x + width > columns or y + height > rows:
             raise VbmlError("vbml_bounds", path + ".style")
         content = (
-            _raw(component["rawCharacters"], width, height, path + ".rawCharacters")
+            _raw(component["rawCharacters"], width, height, path + ".rawCharacters", note)
             if "rawCharacters" in component
-            else _template(component, props, style, width, height, path)
+            else _template(component, props, style, width, height, path, note)
         )
         for row in range(height):
             for column in range(width):
@@ -237,4 +246,4 @@ def compile_vbml(text: str) -> LogicalMessage:
         if not is_absolute:
             flow_x += width
             flow_height = max(flow_height, height)
-    return LogicalMessage(bits)
+    return (NoteMessage if note else LogicalMessage)(bits)

@@ -3,7 +3,8 @@
 import json
 
 from .domain.formatting import TextFormattingError, format_text
-from .domain.message import LogicalMessage, MessageFormatError
+from .domain.message import LogicalMessage, MessageFormatError, NoteMessage
+from .domain.templates import TemplateError, render_template
 from .vbml import VbmlError, compile_vbml
 
 MAX_SOURCE_CHARACTERS = 128 * 1024
@@ -113,22 +114,32 @@ def _repair(source):
 
 def preview_source(request):
     """Return logical preview or conservative JSON formatting; never publish/store."""
-    if type(request) is not dict or set(request) not in (
-        {"mode", "source", "action"},
-        {"mode", "source", "action", "text_options"},
-    ):
+    required = {"mode", "source", "action"}
+    optional = {"product", "text_options", "template_data"}
+    if type(request) is not dict or not required <= request.keys() <= required | optional:
         raise SourcePreviewError("invalid_source_request")
     mode, source, action = (request[key] for key in ("mode", "source", "action"))
+    product = request.get("product", "Flagship")
     if (
         type(mode) is not str
-        or mode not in ("text", "vbml", "logical_json")
+        or mode not in ("text", "vbml", "template", "logical_json")
         or type(action) is not str
         or action not in ("preview", "format", "compact", "repair")
         or type(source) is not str
+        or product not in ("Flagship", "Note")
     ):
         raise SourcePreviewError("invalid_source_request")
     if not _within_source_limit(source):
         raise SourcePreviewError("source_too_large")
+    has_template_data = "template_data" in request
+    if has_template_data != (mode == "template"):
+        raise SourcePreviewError("invalid_source_request")
+    if has_template_data:
+        template_data = request["template_data"]
+        if type(template_data) is not str:
+            raise SourcePreviewError("invalid_source_request")
+        if not _within_source_limit(template_data):
+            raise SourcePreviewError("source_too_large")
     options = request.get(
         "text_options",
         dict(
@@ -150,12 +161,12 @@ def preview_source(request):
             for key, choices in allowed.items()
         )
         or "text_options" in request
-        and mode != "text"
+        and mode not in ("text", "template")
     ):
         raise SourcePreviewError("invalid_source_request")
     try:
         if action != "preview":
-            if mode == "text":
+            if mode in ("text", "template"):
                 raise SourcePreviewError("source_action_unavailable")
             parsing_source = _repair(source) if action == "repair" else source
             _json_depth(parsing_source)
@@ -174,15 +185,28 @@ def preview_source(request):
             if not _within_source_limit(formatted):
                 raise SourcePreviewError("source_too_large")
             return {"source": formatted}
-        if mode == "text":
-            result = format_text(source, **options)
+        if mode in ("text", "template"):
+            if mode == "template":
+                _json_depth(template_data)
+                values = json.loads(
+                    template_data, object_pairs_hook=_unique, parse_constant=_constant
+                )
+                source = render_template(source, values)
+                if not _within_source_limit(source):
+                    raise SourcePreviewError("source_too_large")
+            result = format_text(source, product=product, **options)
             message, warnings = result.message, len(result.warnings)
         else:
             _json_depth(source)
-            message = compile_vbml(source) if mode == "vbml" else LogicalMessage.from_json(source)
+            frame_type = NoteMessage if product == "Note" else LogicalMessage
+            message = (
+                compile_vbml(source, note=product == "Note")
+                if mode == "vbml"
+                else frame_type.from_json(source)
+            )
             warnings = 0
         return {"message": json.loads(message.to_json()), "warning_count": warnings}
-    except TextFormattingError as error:
+    except (TemplateError, TextFormattingError) as error:
         raise SourcePreviewError(error.code) from None
     except VbmlError as error:
         raise SourcePreviewError(error.code) from None

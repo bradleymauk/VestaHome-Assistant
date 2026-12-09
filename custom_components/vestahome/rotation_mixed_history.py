@@ -8,7 +8,7 @@ refresh performs idempotent retention maintenance, without provider operations.
 import hashlib
 import json
 
-from .domain.history import HistoryError
+from .domain.history import NOTE_HISTORY_TARGET, HistoryError
 from .domain.history_identity import history_key
 from .domain.library import LibraryError
 from .library_service import _history_request
@@ -69,6 +69,7 @@ def _visible_runs(records):
 _RUN_METADATA = """
     SELECT r.id,r.target,json_extract(r.record,'$.revision'),
         json_extract(r.record,'$.name'),json_extract(r.record,'$.publisher'),
+        coalesce(json_extract(r.record,'$.definition.product'),'Flagship'),
         (SELECT json_extract(s.value,'$.atUtc')
          FROM json_each(r.record,'$.slots') s
          WHERE json_extract(s.value,'$.outcome')='published'
@@ -77,7 +78,7 @@ _RUN_METADATA = """
 """
 
 
-def _rows(owner, records, normal):
+def _rows(owner, records, normal, *, maintain_retention=True):
     rows = (
         [
             dict(row, id=history_key("board", row["id"]), identity=row["id"], kind="board")
@@ -94,7 +95,9 @@ def _rows(owner, records, normal):
     # SQLite projects only metadata into Python. Never deserialize hundreds of
     # retained logical definitions to render a bounded History list.
     authors = {}
-    for key, identity, target, revision, name, publisher, published in _visible_runs(records):
+    for key, identity, target, revision, name, publisher, product, published in _visible_runs(
+        records
+    ):
         if published is None:
             continue
         if publisher not in authors:
@@ -105,6 +108,7 @@ def _rows(owner, records, normal):
                 id=key,
                 identity=identity,
                 kind="rotation",
+                _product=product,
                 revision=str(revision),
                 target_id=target,
                 target_name=name,
@@ -119,14 +123,32 @@ def _rows(owner, records, normal):
 
     rows.sort(key=lambda row: row["id"])
     rows.sort(key=lambda row: datetime.fromisoformat(row["published_utc"]), reverse=True)
-    for row in rows[30:]:
-        records.connection.execute(
-            "INSERT OR IGNORE INTO rotation_history_hidden VALUES(?)", (row["id"],)
-        )
+    if maintain_retention:
+        for row in rows[30:]:
+            records.connection.execute(
+                "INSERT OR IGNORE INTO rotation_history_hidden VALUES(?)", (row["id"],)
+            )
     return rows[:30]
 
 
-def _snapshot(collection, normal, rows):
+def _product_rows(rows, value, *, expose_product=False):
+    product = value.get("product")
+    return [
+        {key: part for key, part in row.items() if key != "_product"}
+        | ({"product": "Note"} if expose_product and row.get("_product") == "Note" else {})
+        for row in rows
+        if product is None or _row_product(row) == product
+    ]
+
+
+def _row_product(row):
+    return row.get(
+        "_product",
+        row.get("product", "Note" if row["target_id"] == NOTE_HISTORY_TARGET else "Flagship"),
+    )
+
+
+def _snapshot(collection, normal, rows, product=None):
     return hashlib.sha256(
         json.dumps(
             [
@@ -134,6 +156,7 @@ def _snapshot(collection, normal, rows):
                 normal["store_id"] if normal else None,
                 normal["revision"] if normal else None,
                 [(row["id"], row.get("revision")) for row in rows],
+                *([product] if product is not None else []),
             ],
             separators=(",", ":"),
         ).encode()
@@ -148,12 +171,21 @@ async def request(owner, access, value, admission, fence):
     def apply():
         access.check()
         normal = _normal(owner)
+        recovering = value.get("original_only") is True
 
         def project(records):
-            rows = _rows(owner, records, normal)
-            snapshot = _snapshot(value["collection"], normal, rows)
+            product = value.get("product")
+            rows = _product_rows(
+                _rows(owner, records, normal, maintain_retention=not recovering),
+                value,
+                expose_product=True,
+            )
+            snapshot = _snapshot(value["collection"], normal, rows, product)
             if value["op"] == "rotation_history_hide":
-                fingerprint = hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+                operation = {key: part for key, part in value.items() if key != "original_only"}
+                fingerprint = hashlib.sha256(
+                    json.dumps(operation, sort_keys=True).encode()
+                ).hexdigest()
                 original = records.connection.execute(
                     "SELECT fingerprint FROM rotation_history_deletions WHERE operation=?",
                     (value["operation"],),
@@ -162,6 +194,8 @@ async def request(owner, access, value, admission, fence):
                     if original[0] != fingerprint:
                         raise LibraryError("history_operation_reused")
                 else:
+                    if value.get("original_only"):
+                        raise LibraryError("stale_history")
                     if (
                         not value["confirmed"]
                         or value["snapshot"] != snapshot
@@ -176,12 +210,14 @@ async def request(owner, access, value, admission, fence):
                         "INSERT INTO rotation_history_deletions VALUES(?,?)",
                         (value["operation"], fingerprint),
                     )
-                rows = _rows(owner, records, normal)
-                snapshot = _snapshot(value["collection"], normal, rows)
-                access.check()
-                fence.claim()
+                if not recovering:
+                    rows = _product_rows(_rows(owner, records, normal), value, expose_product=True)
+                    snapshot = _snapshot(value["collection"], normal, rows, product)
+                    access.check()
+                    fence.claim()
             return dict(
                 collection=value["collection"],
+                policy_revision=str(access.revision),
                 schema_version=5,
                 store_id=normal["store_id"] if normal else value["collection"],
                 revision=normal["revision"] if normal else "0",
@@ -203,11 +239,11 @@ async def request(owner, access, value, admission, fence):
                 ),
             )
 
-        result = owner.transaction(project, write=True)
-        if value["op"] == "rotation_history_hide":
+        result = owner.transaction(project, write=not recovering)
+        if value["op"] == "rotation_history_hide" and not recovering:
             changes = getattr(owner.connected.library, "refresh_changes", None)
             if changes is not None:
-                changes.notify(("history",))
+                changes.notify(("history", "note_history"))
         access.check()
         return result
 
@@ -216,28 +252,33 @@ async def request(owner, access, value, admission, fence):
     return result
 
 
-def connected_page(owner, normal, portable, fence):
-    """Typed read projection for linked clients; no client deletion capability."""
+def connected_rows(owner, normal, product, portable, fence, admission):
+    """Project both products from the same mixed retention and commit boundary."""
+    boards = {row["id"]: row for row in normal["entries"]} if product == "Note" else {}
 
     def project(records):
-        entries = []
-        for row in _rows(owner, records, normal):
-            row = dict(row)
-            row["id"] = row.pop("identity")
-            target = row.pop("target_id")
-            rotation = row["kind"] == "rotation"
-            row["target"] = target if rotation else portable.get(target)
-            row["rotation_revision"] = row.pop("revision", None)
-            row.setdefault("author", None)
-            row.setdefault("author_accent", None)
-            entries.append(row)
-        fence.claim()
-        return dict(
-            store_id=normal["store_id"],
-            revision=normal["revision"],
-            schema_version=5,
-            capture_schema_version=normal["schema_version"],
-            entries=entries,
-        )
+        return [
+            boards[row["identity"]]
+            if product == "Note" and row["kind"] == "board"
+            else _connected_row(row, portable)
+            for row in _rows(owner, records, normal)
+            if _row_product(row) == product
+        ]
 
-    return owner.transaction(project, write=True)
+    def commit():
+        admission()
+        fence.claim()
+        admission()
+
+    return owner.transaction(project, write=True, before_commit=commit)
+
+
+def _connected_row(row, portable=None):
+    row = {key: value for key, value in row.items() if key != "_product"}
+    row["id"] = row.pop("identity")
+    target = row.pop("target_id")
+    row["target"] = target if row["kind"] == "rotation" else portable.get(target)
+    row["rotation_revision"] = row.pop("revision", None)
+    row.setdefault("author", None)
+    row.setdefault("author_accent", None)
+    return row

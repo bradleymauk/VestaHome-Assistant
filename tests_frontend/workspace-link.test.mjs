@@ -39,3 +39,16 @@ test('A handled link preserves router state and allows a later notification to o
   assert.equal(openSettingsLink(workspace,location,history),true);
   assert.deepEqual(calls,['vestahome','vestahome']);
 });
+
+test('Paired Note Edit opens only the exact Boards settings link for the browser administrator',()=>{
+  const location={pathname:'/vestahome',hash:'#settings/boards/note'};
+  const calls=[];
+  const workspace={isConnected:true,hass:{user:{is_admin:false}},
+    settingsPanel:{openNoteBoard:()=>calls.push('Note')}};
+  assert.equal(openSettingsLink(workspace,location),false);
+  workspace.hass.user.is_admin=true;
+  assert.equal(openSettingsLink(workspace,{...location,hash:location.hash+'/other'}),false);
+  assert.equal(openSettingsLink(workspace,location),true);
+  assert.equal(openSettingsLink(workspace,location),false);
+  assert.deepEqual(calls,['Note']);
+});

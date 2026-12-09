@@ -1,10 +1,12 @@
 """One loop-owned board-settings authority; retained off-loop atomic writes."""
 
 import asyncio
+import logging
 
 from .domain.board_settings import BoardSettings, BoardSettingsError
 
 DATA_KEY = "vestahome_board_settings"
+_LOGGER = logging.getLogger(__name__)
 ERRORS = frozenset(
     {
         "settings_unavailable",
@@ -40,6 +42,20 @@ def board_visibility_stamp(hass, entry_id):
     return transaction, transaction.visibility_generation.get(entry_id, 0)
 
 
+def listen_board_visibility(hass, entry_id, listener):
+    """Subscribe a native presentation to settled visibility for one board."""
+    owner = hass.data.get(DATA_KEY)
+    if owner is None:
+        return lambda: None
+    token = object()
+    owner.visibility_listeners[token] = (entry_id, listener)
+
+    def remove():
+        owner.visibility_listeners.pop(token, None)
+
+    return remove
+
+
 def settings_snapshot(state, boards):
     """Private UI metadata only, never a synchronization or credential record."""
     profiles = dict(state.profiles)
@@ -66,6 +82,21 @@ class BoardSettingsHost:
         self._loop = None
         self._stop_deadline = None
         self.management = None
+        self.visibility_listeners = {}
+
+    def _hidden_boards(self):
+        hiding = self.management.transaction.hiding if self.management is not None else ()
+        return frozenset(self.state.hidden).union(hiding)
+
+    def _notify_visibility(self, before):
+        changed = before ^ self._hidden_boards()
+        if not self.closed and changed:
+            for entry_id, listener in tuple(self.visibility_listeners.values()):
+                if entry_id in changed:
+                    try:
+                        listener()
+                    except Exception:
+                        _LOGGER.error("Board visibility notification failed.")
 
     @property
     def busy(self):
@@ -134,6 +165,7 @@ class BoardSettingsHost:
         self.ready = False
 
         async def retained():
+            before = self._hidden_boards()
             try:
                 admission()
                 return await operation(), None
@@ -141,6 +173,8 @@ class BoardSettingsHost:
                 return None, error.code if error.code in ERRORS else "settings_unavailable"
             except Exception, asyncio.CancelledError:
                 return None, "settings_unavailable"
+            finally:
+                self._notify_visibility(before)
 
         self._pending = asyncio.create_task(retained(), name="vestahome-board-management")
         result, code = await asyncio.shield(self._pending)

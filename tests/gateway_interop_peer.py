@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from custom_components.vestahome import content_backup
 from custom_components.vestahome.board_provisioning_store import BoardProvisioningStore
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
+from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.domain.shared_settings import SharedSettings
 from custom_components.vestahome.gateway_client_host import _dispatch
@@ -92,6 +93,41 @@ class Peer:
 
     async def command(self, value):
         operation = value["op"]
+        if operation == "library-acceptance-start" and type(value.get("note")) is bool:
+            from tests.gateway_interop_library_acceptance import LibraryAcceptanceFixture
+
+            self.library_acceptance = LibraryAcceptanceFixture()
+            return await self.library_acceptance.start(self.fixture.execute, value["note"])
+        if operation == "library-acceptance-actor" and value.get("actor") in {
+            "alice",
+            "bob",
+            "owner",
+            "admin",
+            "controller",
+        }:
+            self.library_acceptance.actor = value["actor"]
+            return {"selected": True}
+        if operation == "library-acceptance-close":
+            await self.library_acceptance.close()
+            del self.library_acceptance
+            return {"closed": True}
+        if operation == "library-acceptance-trash-rotation":
+            return await self.fixture.execute(self.library_acceptance.seed_deleted_rotation)
+        if operation == "library-acceptance-restore":
+            return await self.fixture.execute(
+                lambda: self.library_acceptance.restore_as_controller(
+                    value["identity"], value["revision"], value["rotation"]
+                )
+            )
+        if value == {"op": "physical-note-setup"}:
+            from tests.gateway_interop_physical_note import PhysicalNoteFixture
+
+            self.physical_note = PhysicalNoteFixture()
+            return await self.physical_note.start(self.fixture.execute)
+        if value == {"op": "physical-note-reopen"}:
+            return await self.physical_note.reopen_publications()
+        if value == {"op": "physical-note-tick"}:
+            return await self.physical_note.tick()
         if value == {"op": "flagship-setup"}:
             from tests.gateway_interop_flagship import FlagshipFixture
 
@@ -100,11 +136,82 @@ class Peer:
         if operation == "flagship-reopen":
             await self.flagship.reopen()
             return {"reopened": True}
+        if value == {"op": "flagship-content-restore"}:
+            await self.flagship.restore_content()
+            return {"restored": True}
+        if value == {"op": "flagship-content-resume"}:
+            await self.flagship.resume_restored_content()
+            return {"resumed": True}
         if operation == "flagship-show":
             await self.flagship.show(value["target"])
             return {"shown": True}
         if operation == "flagship-state":
             return await self.flagship.state(value["minutes"])
+        if operation == "flagship-publication-attribution":
+            return self.flagship.publication_attribution(value["target"])
+        if operation == "history-interop-start" and type(value.get("note")) is bool:
+            from tests.gateway_interop_history import HistoryFixture
+
+            self.mixed_history = HistoryFixture()
+            return await self.mixed_history.start(self.fixture.execute, value["note"])
+        if operation == "history-interop-seed":
+            return await self.mixed_history.seed()
+        if operation == "history-interop-browser-delete":
+            return await self.mixed_history.browser_delete()
+        if operation == "history-interop-browser-list":
+            return await self.mixed_history.as_browser("rotation_history_mixed")
+        if operation == "history-interop-counts":
+            return {"writes": self.mixed_history.writes, "lookups": self.mixed_history.lookups}
+        if operation == "import-interop-start":
+            from tests.gateway_interop_import import ImportFixture
+
+            self.native_import = ImportFixture()
+            return await self.native_import.start(self.fixture.execute)
+        if operation == "import-interop-browser-read":
+            return await self.native_import.read_browser_settings()
+        if operation == "import-interop-prepare-retirement":
+            return await self.native_import.prepare_retirement(value["target"], value["note"])
+        if operation == "import-interop-retire-actor":
+            return await self.native_import.retire_actor()
+        if operation == "virtual-rotation-start" and type(value.get("note")) is bool:
+            from tests.gateway_interop_virtual_rotation import VirtualRotationFixture
+
+            self.virtual_rotation = VirtualRotationFixture()
+            return await self.virtual_rotation.start(self.fixture.execute, value["note"])
+        if operation == "virtual-rotation-interrupt":
+            self.virtual_rotation.interrupt = True
+            return {"armed": True}
+        if operation == "virtual-rotation-state":
+            return await self.virtual_rotation.read_run(value["operation"])
+        if operation == "schedule-role-start" and type(value.get("note")) is bool:
+            from tests.gateway_interop_schedule_roles import ScheduleRoleFixture
+
+            self.schedule_roles = ScheduleRoleFixture()
+            return await self.schedule_roles.start(self.fixture.execute, value["note"])
+        if operation == "schedule-role-select-admin":
+            self.schedule_roles.actor = "admin"
+            return {"selected": True}
+        if operation == "schedule-role-replace":
+            return await self.schedule_roles.replace(value["identity"])
+        if operation == "schedule-role-cancelled":
+            return await self.schedule_roles.verify_cancelled(value["identity"])
+        if operation == "virtual-schedule-start" and type(value.get("note")) is bool:
+            from tests.gateway_interop_virtual_schedule import VirtualScheduleFixture
+
+            self.virtual_schedule = VirtualScheduleFixture()
+            return await self.virtual_schedule.start(self.fixture.execute, value["note"])
+        if operation == "virtual-schedule-interrupt":
+            return await self.virtual_schedule.interrupt_and_reopen(value["identity"])
+        if operation == "recurring-rotation-start" and type(value.get("note")) is bool:
+            from tests.gateway_interop_recurring_rotation import RecurringRotationFixture
+
+            await self.virtual_schedule.close()
+            self.virtual_schedule = RecurringRotationFixture()
+            return await self.virtual_schedule.start(self.fixture.execute, value["note"])
+        if operation == "recurring-rotation-restart":
+            return await self.virtual_schedule.interrupt_first_run(value["identity"])
+        if operation == "recurring-rotation-next":
+            return await self.virtual_schedule.run_after_resume(value["identity"])
         if (
             value == {"op": "connected-setup"}
             or (
@@ -130,6 +237,7 @@ class Peer:
             favorite = await note.set_preferences(current["revision"], favorite=True)
             return await note.set_preferences(favorite["revision"], visible=False)
         if set(value) == {"op"} and operation in {
+            "note-schedule-ready",
             "note-schedule-seed",
             "note-schedule-restart",
             "note-schedule-show",
@@ -138,6 +246,9 @@ class Peer:
             "note-snapshot-restore",
             "note-snapshot-resume",
             "note-history-enable",
+            "note-profile",
+            "note-preferences-admin",
+            "note-preferences-reopen",
             "note-mixed-restore",
             "note-product-library-failed-cutover",
             "note-product-library-rollback",
@@ -145,6 +256,9 @@ class Peer:
             "note-product-library-reopen",
             "note-page-seed",
             "note-page-peer-write",
+            "note-paired-inspect",
+            "note-paired-move-back",
+            "note-private-source",
         }:
             from tests.gateway_interop_note import step
 
@@ -201,6 +315,14 @@ class Peer:
             ):
                 raise ValueError("fixture_peer_fault")
             return await fixture.execute(lambda: self.peer_library_fault(value["kind"]))
+        if operation in {"bulk-move-seed", "bulk-move-peer"}:
+            from tests.gateway_interop_bulk_moves import command
+
+            return await command(self, value)
+        if operation == "note-bulk-move-peer":
+            from tests.gateway_interop_bulk_moves import move_note_as_browser
+
+            return await move_note_as_browser(self, value)
         if operation == "peer-library-create" and self.peer_library_write is not None:
             if (
                 set(value) != {"op", "index"}
@@ -227,10 +349,76 @@ class Peer:
             if len(raw) > 384 * 1024:
                 raise ValueError("fixture_frame_limit")
             request = json.loads(raw)
+            if hasattr(self, "library_acceptance") and request.get("op") in {
+                "rotation_get",
+                "rotation_items",
+                "rotation_categories",
+                "policy",
+                "categories",
+                "items",
+                "get",
+                "get_boards",
+                "prepare",
+                "execute",
+                "reconcile",
+            }:
+                return await interop_reply(self.library_acceptance, request)
+            if hasattr(self, "virtual_schedule") and (
+                request.get("op") in {"policy", "target_current"}
+                or request.get("op", "").startswith("schedule")
+            ):
+                return await interop_reply(self.virtual_schedule, request)
+            if hasattr(self, "schedule_roles") and (
+                request.get("op") == "policy" or request.get("op", "").startswith("schedule")
+            ):
+                return await interop_reply(self.schedule_roles, request)
+            if hasattr(self, "virtual_rotation") and (
+                request.get("op")
+                in {"policy", "rotation_execution", "target_current", "target_observed"}
+                or request.get("op", "").startswith("rotation_publish_")
+            ):
+                return await interop_reply(self.virtual_rotation, request)
+            if hasattr(self, "native_import") and (
+                request.get("op") in {"policy", "target_current", "publish_original"}
+                or request.get("op", "").startswith("physical_board_import_")
+            ):
+                result = await self.native_import.exchange(request)
+                payload = json.dumps({"version": 2, "result": result}, separators=(",", ":"))
+                return {"payload": base64.b64encode(payload.encode()).decode("ascii")}
+            if hasattr(self, "mixed_history") and request.get("op") in {
+                "policy",
+                "history_list",
+                "history_get",
+                "rotation_history_mixed",
+                "rotation_history_hide",
+            }:
+                result = await self.mixed_history.exchange(request)
+                payload = json.dumps({"version": 2, "result": result}, separators=(",", ":"))
+                return {"payload": base64.b64encode(payload.encode()).decode("ascii")}
+            if hasattr(self, "physical_note") and (
+                request.get("op", "").startswith(("publish_", "schedule"))
+                or request.get("op")
+                in {
+                    "policy",
+                    "rotation_publish_pending",
+                    "target_current",
+                    "history_list",
+                    "history_get",
+                }
+            ):
+                payload = await self.physical_note.request(request)
+                return {"payload": base64.b64encode(payload).decode("ascii")}
             if hasattr(self, "flagship") and (
                 request.get("op", "").startswith("native_board_edit_visibility_")
                 or request.get("op", "").startswith("publish_")
-                or request.get("op") in {"schedule_change", "schedule_original", "schedules"}
+                or request.get("op")
+                in {
+                    "policy",
+                    "rotation_publish_pending",
+                    "schedule_change",
+                    "schedule_original",
+                    "schedules",
+                }
             ):
                 result = await self.flagship.request(raw)
                 payload = json.dumps({"version": 2, "result": result}, separators=(",", ":"))
@@ -243,21 +431,54 @@ class Peer:
             self.counts[key] = self.counts.get(key, 0) + 1
             fixture.responses.clear()
             failure = None
+            failure_code = None
 
             async def observed(*args, **kwargs):
-                nonlocal failure
+                nonlocal failure, failure_code
                 try:
                     return await _dispatch(*args, **kwargs)
                 except Exception as error:
                     final = traceback.extract_tb(error.__traceback__)[-1]
                     failure = f"{type(error).__name__}:{final.name}:{final.lineno}"
+                    failure_code = getattr(error, "code", None)
                     raise
 
-            if request.get("kind") == "shared-settings-request":
-                with patch("custom_components.vestahome.gateway_client_host._dispatch", observed):
+            with patch("custom_components.vestahome.gateway_client_host._dispatch", observed):
+                if (
+                    value.get("expect_invalid_cursor") is True
+                    and request.get("op") == "metadata_items"
+                ):
+                    # The desktop fixture deliberately submits the previous query's cursor.
+                    # Assert its diagnostic without treating that expected refusal as peer stderr.
+                    with fixture.assertLogs(
+                        "custom_components.vestahome.gateway_request_diagnostics", level="WARNING"
+                    ) as diagnostic:
+                        result = await fixture.send(raw=raw.decode("utf-8"))
+                    if failure_code != "stale_tag_cursor" or len(diagnostic.records) != 1:
+                        raise ValueError("fixture_expected_stale_tag_cursor")
+                elif (
+                    value.get("expect_private_source_refusal") is True
+                    and request.get("op") == "prepare"
+                    and request.get("command") == "rotation_save"
+                ):
+                    with fixture.assertLogs(
+                        "custom_components.vestahome.gateway_request_diagnostics", level="WARNING"
+                    ) as diagnostic:
+                        result = await fixture.send(raw=raw.decode("utf-8"))
+                    if failure_code != "connected_unauthorized" or len(diagnostic.records) != 1:
+                        raise ValueError("fixture_expected_private_source_refusal")
+                elif (
+                    value.get("expect_resolved_merge_refusal") is True
+                    and request.get("op") == "merge_apply"
+                ):
+                    with fixture.assertLogs(
+                        "custom_components.vestahome.gateway_request_diagnostics", level="WARNING"
+                    ) as diagnostic:
+                        result = await fixture.send(raw=raw.decode("utf-8"))
+                    if failure_code != "operation_mismatch" or len(diagnostic.records) != 1:
+                        raise ValueError("fixture_expected_resolved_merge_refusal")
+                else:
                     result = await fixture.send(raw=raw.decode("utf-8"))
-            else:
-                result = await fixture.send(raw=raw.decode("utf-8"))
             if result is None or len(result) != 2 or not isinstance(result[1], str):
                 return (
                     {"error": "unconfirmed", "failure": failure}
@@ -439,9 +660,32 @@ class Peer:
             if hasattr(self, "library"):
                 await self.library.async_stop(None)
         finally:
+            if hasattr(self, "library_acceptance"):
+                await self.library_acceptance.close()
+            if hasattr(self, "virtual_schedule"):
+                await self.virtual_schedule.close()
+            if hasattr(self, "schedule_roles"):
+                await self.schedule_roles.close()
+            if hasattr(self, "virtual_rotation"):
+                await self.virtual_rotation.close()
+            if hasattr(self, "native_import"):
+                await self.native_import.close()
+            if hasattr(self, "mixed_history"):
+                await self.mixed_history.close()
             if hasattr(self, "flagship"):
                 await self.flagship.close()
+            if hasattr(self, "physical_note"):
+                await self.physical_note.close()
             await self.fixture.asyncTearDown()
+
+
+async def interop_reply(fixture, request):
+    try:
+        result = await fixture.exchange(request)
+    except LibraryError as error:
+        return {"error": "unconfirmed", "failure": error.code}
+    payload = json.dumps({"version": 2, "result": result}, separators=(",", ":"))
+    return {"payload": base64.b64encode(payload.encode()).decode("ascii")}
 
 
 def emit(value):

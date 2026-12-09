@@ -1,22 +1,30 @@
-import {validateRotation} from './rotation-components.js';
+import {validateRotation} from './rotation-definition.js';
 import {ROTATION_LABELS} from './board-labels.js';
 
 // History and Saved borrow the existing Library editor/review. A failed read
 // keeps the old draft. Saved links an editable record only with fresh authority.
 export class RotationHistoryTransfer{
   constructor(editor){this.editor=editor;}
-  async load(read,current,{preserveSavedIdentity=false}={}){
+  async load(read,current,{preserveSavedIdentity=false,product=null,openLibrary=null}={}){
     const editor=this.editor,owner=editor.owner;
-    current();if(owner.working||owner.client.unresolved||editor.pending)return false;
-    const opened=!owner.library.open,wasActive=editor.active;let adopted=false,session=null;
+    current();
+    const opened=!owner.library.open,wasActive=editor.active;
+    const available=()=>(!product||editor.product===product)&&!(editor.client??owner.client).unresolved&&!editor.pending;
+    if(owner.working||((!opened||!openLibrary)&&!available()))return false;
+    let adopted=false,session=null;
     try{
-      if(opened)await owner.openLibrary();current();session=owner.librarySession;
-      if(!owner.library.open||!owner.client.owned||owner.client.unresolved||owner.working)return false;
+      if(opened){
+        const opening=openLibrary?openLibrary():owner.openLibrary();
+        session=owner.librarySession;
+        await opening;
+      }else session=owner.librarySession;
+      current();
+      if(!owner.library.open||!(editor.client??owner.client).owned||!available()||owner.working)return false;
       if(!editor.active)await editor.open();current();
-      if(!editor.active||owner.working||owner.client.unresolved)return false;
+      if(!editor.active||owner.working||(editor.client??owner.client).unresolved)return false;
       let failure;
       await editor.run(async valid=>{
-        const check=()=>{valid();current();if(editor.pending||owner.client.unresolved)throw new Error('Rotation draft is unavailable.');};
+        const check=()=>{valid();current();if(session!==owner.librarySession||!available())throw new Error('Rotation draft is unavailable.');};
         try{
           let snapshot=editor.draftSnapshot();check();
           if(snapshot!==editor.cleanDraft){
@@ -25,23 +33,26 @@ export class RotationHistoryTransfer{
             if(decision==='save'&&!await editor.draftReview.save(check))return;
             check();snapshot=editor.draftSnapshot();
           }
-          const policy=await owner.client.ownedPolicy();check();
-          const captured=await read(check,policy);check();validateRotation(captured.definition,owner.workspace.values);
-          for(const identity of new Set(captured.definition.entries.map(entry=>entry.board))){await owner.client.validateRotationSource(identity);check();}
-          const after=await owner.client.ownedPolicy();check();
+          const policy=await (editor.client??owner.client).ownedPolicy();check();
+          const captured=await read(check,policy);check();validateRotation(captured.definition,owner.workspace.values,editor.product);
+          for(const identity of new Set(captured.definition.entries.map(entry=>entry.board))){await (editor.client??owner.client).validateRotationSource(identity,check);check();}
+          const after=await (editor.client??owner.client).ownedPolicy();check();
           if(policy.collection!==after.collection||policy.policy_revision!==after.policy_revision||policy.generation!==after.generation||snapshot!==editor.draftSnapshot())throw new Error('Rotation Library changed.');
-          const field=selector=>editor.host.querySelector(selector)||editor.layout?.footer.querySelector(selector),name=field('[data-name]'),frequency=field('[data-frequency]'),duration=field('[data-duration]');
+          const field=selector=>editor.host.querySelector(selector)||editor.layout?.footer.querySelector(selector),name=field('[data-rotation-name]'),frequency=field('[data-frequency]'),duration=field('[data-duration]');
           if(!name||!frequency||!duration)throw new Error('Rotation editor is unavailable.');
-          const entries=structuredClone(captured.definition.entries).map((entry,index)=>({...entry,name:owner.pageEntries?.find(source=>source.id===entry.board)?.name||('Board '+(index+1))}));
+          await editor.showNavigation('boards',check);check();
+          if(snapshot!==editor.draftSnapshot())throw new Error('Rotation draft changed.');
+          const entries=editor.draftEntries(captured);
           const linked=preserveSavedIdentity&&captured.can_edit===true;
           editor.saved=linked?{id:captured.id,revision:captured.revision,category_id:captured.category_id}:null;
-          editor.savedSelect.value=linked?captured.id:'';editor.entries=entries;editor.selected=entries[0]?.id;editor.adoptOccurrencePresentation?.(captured);
+          editor.entries=entries;editor.selected=entries[0]?.id;
           editor.layout?.restoreDraftTiming?.();name.value=captured.name;frequency.value=captured.definition.frequency_minutes;duration.value=captured.definition.duration_minutes;
           if(linked){const category=field('[data-rotation-category]');if(category)category.value=captured.category_id;editor.markDraftClean();}
           else editor.cleanDraft=null;
           const notice=(editor.notice??editor.host).querySelector('[data-rotation-status]');
           if(notice?.textContent===ROTATION_LABELS.RotationDraftRecordChanged)notice.textContent='';
-          editor.boardsNav.open=true;editor.rotationsNav.open=false;editor.render();adopted=true;
+          editor.savedSelect.value=linked?captured.id:'';
+          editor.render();adopted=true;
         }catch(error){failure=error;throw error;}
       });
       if(failure)throw failure;

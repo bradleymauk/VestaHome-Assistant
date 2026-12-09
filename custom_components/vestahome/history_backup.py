@@ -141,7 +141,7 @@ def backup(history, library, destination, *, timeout=30):
                 raise HistoryError("unsafe_history_backup_journal")
             store = history.repository
             for summary in store._summaries(source, state):
-                store._record(source, summary.identity)
+                store._record(source, state, summary.identity)
             expected = BackupSnapshot(metadata, state, current)
             budget()
             try:

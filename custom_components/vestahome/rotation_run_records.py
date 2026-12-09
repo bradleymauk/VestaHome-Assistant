@@ -236,8 +236,9 @@ def archive_payloads(records):
 class RotationRuns:
     """Borrowed synchronous port; async callers use the existing retained worker."""
 
-    def __init__(self, transaction, available):
+    def __init__(self, transaction, available, *, interrupt_group=None):
         self.transaction, self.available = transaction, available
+        self.interrupt_group = interrupt_group
 
     def _write(self, operation):
         def apply(records):
@@ -249,6 +250,13 @@ class RotationRuns:
 
     def original(self, identity):
         return self.transaction(lambda records: read(records, identity), write=False)
+
+    def original_evidence(self, identity):
+        """Carry archived receipts through the service worker as data."""
+        try:
+            return self.original(identity), None
+        except RotationOriginalArchived as error:
+            return None, error.original
 
     def active(self, target):
         return self.transaction(lambda records: read(records, target, target=True), write=False)
@@ -530,8 +538,13 @@ class RotationRuns:
             identities = records.connection.execute(
                 "SELECT id FROM rotation_runs WHERE json_extract(record,'$.status')='active'"
             ).fetchall()
+            group = self.interrupt_group() if self.interrupt_group is not None else None
+            interrupted = 0
             for (identity,) in identities:
                 run = read(records, identity)
+                if group is not None and run.group != group:
+                    continue
+                interrupted += 1
                 write(
                     records,
                     replace(
@@ -542,7 +555,7 @@ class RotationRuns:
                         else RunStatus.INTERRUPTED,
                     ),
                 )
-            return len(identities)
+            return interrupted
 
         return self._write(apply)
 

@@ -3,15 +3,16 @@
 import json
 
 from .domain.library import LibraryError
-from .domain.message import LogicalMessage
-from .execution_targets import capture
+from .domain.message import LogicalMessage, NoteMessage
+from .execution_targets import capture, publication_visibility_stamp, publication_visible
 
 
 async def read(host, access, request, admission):
     from .connected_targets import read as catalog
 
-    before = await catalog(host, access, request, admission)
-    if request["target"] not in {row["id"] for row in before["targets"]}:
+    before = await catalog(host, access, request, admission, include_note=True)
+    row = next((row for row in before["targets"] if row["id"] == request["target"]), None)
+    if row is None or not row.get("visible", True):
         raise LibraryError("publication_target_unavailable")
     library = host.library
     settings, participant = library.shared_settings, library.board_provisioning
@@ -19,10 +20,16 @@ async def read(host, access, request, admission):
     value = await settings.host.read(admission)
     binding = participant.host.current_bindings()
     resolve = host.publications.resolve
-    target = capture(library, value.document(), binding, request["target"], resolve)
+    product = row.get("product", "Flagship")
+    target = capture(
+        library, value.document(), binding, request["target"], resolve, product=product
+    )
+    stamp = publication_visibility_stamp(library, target.native)
+    if not publication_visible(library, target.native):
+        raise LibraryError("publication_target_unavailable")
     if request["op"] == "target_current":
         await target.coordinator.async_request_refresh()
-    after = await catalog(host, access, request, admission)
+    after = await catalog(host, access, request, admission, include_note=True)
     target.check(library, resolve)
     if (
         before != after
@@ -32,7 +39,10 @@ async def read(host, access, request, admission):
         or participant.host.current_bindings() is not binding
         or host.publications.resolve is not resolve
         or not target.coordinator.last_update_success
-        or type(target.coordinator.data) is not LogicalMessage
+        or not publication_visible(library, target.native)
+        or stamp != publication_visibility_stamp(library, target.native)
+        or type(target.coordinator.data)
+        is not (NoteMessage if product == "Note" else LogicalMessage)
     ):
         raise LibraryError("publication_target_unavailable")
     return dict(

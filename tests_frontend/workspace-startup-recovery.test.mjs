@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {WorkspaceStartupRecovery} from '../custom_components/vestahome/frontend/workspace-startup-recovery.js';
+import {VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from '../custom_components/vestahome/frontend/note-board-settings.js';
 
 function fixture(){
   const timers=new Map(),adopted=[];let sequence=0,reads=0;
   const clock={set:(fn,ms)=>{const id=++sequence;timers.set(id,{fn,ms});return id;},clear:id=>timers.delete(id)};
   const w={isConnected:true,entryId:undefined,loadGeneration:1,session:{ready:false},capabilities:{boards:[],setup_status:'setup_retry'},_hass:{connection:{connected:true},callWS:async request=>{assert.equal(request.type,'vestahome/capabilities');reads++;return {boards:[{entry_id:'native'}],setup_status:'ready',preferred_entry_id:'native'};}},async adoptStartupBoard(fresh,entry,valid){assert.ok(valid());adopted.push(entry.entry_id);this.entryId=entry.entry_id;assert.ok(valid());}};
   const recovery=new WorkspaceStartupRecovery(w,clock);
+  w.resolveStartupTarget=(fresh,requested)=>requested?fresh.boards.find(row=>row.entry_id===requested):fresh.boards[0];
   return {w,recovery,timers,adopted,get reads(){return reads;},step(){const [id,timer]=timers.entries().next().value;timers.delete(id);return timer.fn();}};
 }
 test('Startup discovery repairs only exact fresh target without rebuilding the editor',async()=>{
@@ -14,10 +16,34 @@ test('Startup discovery repairs only exact fresh target without rebuilding the e
   for(const status of ['ready','setup_error','not_configured']){const g=fixture();g.w.capabilities.setup_status=status;g.recovery.start();assert.equal(g.timers.size,0);}
   const g=fixture();g.w.config={entry_id:'missing'};g.recovery.start();await g.step();assert.deepEqual(g.adopted,[]);assert.equal(g.timers.size,0);
 });
+test('Recovery follows the explicit workspace link before the cached target',async()=>{
+  const original=Object.getOwnPropertyDescriptor(globalThis,'location');
+  try{
+    for(const query of ['linked',VIRTUAL_NOTE_WORKSPACE_TARGET_ID]){
+      globalThis.location={search:new URLSearchParams({entry_id:query}).toString()};
+      const f=fixture();f.w.entryId='cached';f.w.hasAttribute=()=>true;
+      f.w._hass.user={is_admin:true};
+      const fresh={boards:[{entry_id:'cached'},{entry_id:'linked'}],setup_status:'ready'};
+      f.w._hass.callWS=async()=>fresh;
+      const restarted=[];
+      f.w.load=async capabilities=>{restarted.push(capabilities);f.recovery.stop();};
+      f.recovery.start();await f.step();
+      assert.deepEqual(f.adopted,query==='linked'?['linked']:[]);
+      assert.deepEqual(restarted,query==='linked'?[]:[fresh]);
+      assert.equal(f.timers.size,0);
+    }
+  }finally{
+    if(original)Object.defineProperty(globalThis,'location',original);
+    else delete globalThis.location;
+  }
+});
 test('Startup discovery retires late connection, generation, target and original changes',async()=>{
-  for(const mode of ['connection','generation','target','closed','original','working']){
+  for(const mode of ['connection','generation','target','closed','original','working','note-original','note-writing','publishing']){
     const f=fixture();let release;f.w._hass.callWS=()=>new Promise(resolve=>release=resolve);f.recovery.start();const task=f.step();
     if(mode==='connection')f.w._hass.connection={connected:true};if(mode==='generation')f.w.loadGeneration++;if(mode==='target')f.w.entryId='new';if(mode==='closed'){f.w.isConnected=false;f.recovery.stop();}if(mode==='original')f.w.libraryPanel={client:{unresolved:true}};if(mode==='working')f.w.libraryPanel={working:true};
+    if(mode==='note-original')f.w.libraryPanel={boardPresentation:{client:{unresolved:true}}};
+    if(mode==='note-writing')f.w.libraryPanel={boardPresentation:{changing:true}};
+    if(mode==='publishing')f.w.editorSelectionPaused=true;
     release({boards:[{entry_id:'native'}],setup_status:'ready'});await task;assert.deepEqual(f.adopted,[]);f.recovery.stop();assert.equal(f.timers.size,0);
   }
 });

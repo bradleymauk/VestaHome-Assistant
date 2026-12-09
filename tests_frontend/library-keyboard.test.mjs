@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {LibraryPanel,libraryKeyboardTarget,libraryDeletedSelection} from '../custom_components/vestahome/frontend/library-panel.js';
+import {LibraryPanel,libraryKeyboardTarget} from '../custom_components/vestahome/frontend/library-panel.js';
+import {recordSelection} from '../custom_components/vestahome/frontend/record-navigation.js';
 
 // Ownership/focus-request doubles, not native key defaults or screen-reader proof.
 function fixture(view='saved') {
@@ -57,7 +58,7 @@ test('Control Shift range unions with prior selection, and plain Space replaces 
   const {value,event}=fixture();value.savedSelection=new Set(['three']);value.savedAnchor='one';
   await value.handleLibraryKey(event('ArrowDown',0,{ctrlKey:true,shiftKey:true}));assert.deepEqual([...value.savedSelection],['one','two','three']);
   const space=event(' ',1);await value.handleLibraryKey(space);assert.deepEqual([...value.savedSelection],['two']);assert.equal(space.defaultPrevented,true);
-  const range=libraryDeletedSelection(value.pageEntries,['off-page'],'three',{range:true,anchor:'one'});assert.deepEqual(range.identities,['one','two','three']);
+  const range=recordSelection(value.pageEntries,['off-page'],'three',{range:true,anchor:'one'});assert.deepEqual(range.identities,['one','two','three']);
 });
 
 test('Focus on the list surface can resume navigation after deletion without inventing an off-page caret',async()=>{

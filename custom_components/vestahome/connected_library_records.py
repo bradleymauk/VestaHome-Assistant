@@ -20,6 +20,19 @@ class ConnectedRecords(LibraryRecords):
         self.owner_scope = lambda group: (group,)
         self._detail_read_cache = None
         self._mutation_read_cache = None
+        self.shared_category = None
+
+    @contextmanager
+    def shared_category_scope(self, identity):
+        """Admit members of one shared category while processing its retirement."""
+        if not self.products:
+            yield
+            return
+        self.shared_category = identity
+        try:
+            yield
+        finally:
+            self.shared_category = None
 
     @contextmanager
     def board_mutation_read_scope(self):

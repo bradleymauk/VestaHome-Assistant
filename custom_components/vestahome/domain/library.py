@@ -19,7 +19,7 @@ from .message import LogicalMessage, NoteMessage
 class LibraryError(ValueError):
     """Payload-free operation result; names/messages never enter exception text."""
 
-    def __init__(self, code):
+    def __init__(self, code: str) -> None:
         self.code = code
         super().__init__(code)
 

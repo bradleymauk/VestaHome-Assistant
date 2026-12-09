@@ -71,7 +71,7 @@ async def attach(hass, library):
                 board_id=row.board_id,
                 name=row.name,
                 location=areas.get(row.area_id, "Not set"),
-                device_type="Flagship",
+                device_type=row.product,
                 provider="Local",
                 endpoint=row.origin,
                 appearance=dict(owner.state.profiles).get(
@@ -80,7 +80,7 @@ async def attach(hass, library):
                 special_bit=row.special_bit,
             )
             for row in sorted(native.capture(), key=lambda row: row.entry_id)
-            if not row.virtual
+            if not row.virtual and row.product in ("Flagship", "Note")
         ]
 
     def rooms():

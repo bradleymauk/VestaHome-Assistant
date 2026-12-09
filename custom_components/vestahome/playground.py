@@ -46,8 +46,7 @@ class PlaygroundCoordinator(PresentationSource):
         self._target_id = target_id
         self._action_provider = action_provider
         self._closing = False
-        self._presentation_listeners = {}
-        self._metadata_listeners = {}
+        self._initialize_presentation()
         self._write_task = None
         self._snapshot = None
         self._visual_transition = None
@@ -65,7 +64,7 @@ class PlaygroundCoordinator(PresentationSource):
         return self._history.status if self._history else "idle"
 
     @property
-    def closed(self):
+    def closed(self) -> bool:
         return self._closing
 
     @property
@@ -88,7 +87,7 @@ class PlaygroundCoordinator(PresentationSource):
             datetime.fromisoformat(snapshot.published_utc) if snapshot.published_utc else None
         )
         self.last_update_success = True
-        self._notify_current(self._owner)
+        self._notify_current(self._owner, (self.last_update_success, self.data))
 
     async def async_start(self):
         await self._owner.async_start()
@@ -111,7 +110,7 @@ class PlaygroundCoordinator(PresentationSource):
             self.publish_status = PublishStatus.IDLE
         except Exception:
             self.last_update_success = False
-            self._notify_current(self._owner)
+            self._notify_current(self._owner, (self.last_update_success, self.data))
             raise PlaygroundUnavailable() from None
         finally:
             self._notify_presentation()

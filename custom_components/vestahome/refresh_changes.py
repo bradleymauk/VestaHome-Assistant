@@ -4,7 +4,21 @@ import asyncio
 import logging
 import threading
 
-SCOPES = frozenset({"library", "schedules", "history", "boards", "computers", "display"})
+SCOPES = frozenset(
+    {
+        "library",
+        "schedules",
+        "history",
+        "boards",
+        "computers",
+        "display",
+        "note_library",
+        "note_history",
+        "note_schedules",
+        "note_current",
+    }
+)
+PAIRED_SCOPES = SCOPES - {"computers"}
 _LOGGER = logging.getLogger(__name__)
 
 

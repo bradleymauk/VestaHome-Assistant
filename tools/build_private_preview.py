@@ -30,12 +30,14 @@ MODULES = (
     "reconnect-draft.js",
     "workspace-startup-recovery.js",
     "note-playground.js",
-    "note-library.js",
+    "note-board-settings.js",
     "editor.js",
     "transition-catalog.js",
     "session.js",
     "styles.js",
     "shared-labels.js",
+    "board-editor-colors.js",
+    "board-editor-input.js",
     "board-labels.js",
     "catalog-display-text.js",
     "board-renderer.js",
@@ -47,12 +49,14 @@ MODULES = (
     "library-timing.js",
     "live-board-favorite.js",
     "library-move-benchmark.js",
+    "library-move-batch.js",
     "library-move-projection.js",
     "library-names.js",
     "category-name-feedback.js",
     "library-panel.js",
+    "library-board-presentation.js",
     "library-board-rows.js",
-    "refresh-menu.js",
+    "recovery-refresh.js",
     "advanced-panel.js",
     "advanced-source.js",
     "official-vbml-sources.js",
@@ -79,6 +83,7 @@ MODULES = (
     "integer-stepper.js",
     "rotation-metadata.js",
     "rotation-components.js",
+    "rotation-definition.js",
     "rotation-history.js",
     "rotation-history-transfer.js",
     "library-policy-watch.js",
@@ -94,6 +99,7 @@ MODULES = (
     "library-recovery-panel.js",
     "library-category-rail.js",
     "library-selection-continuation.js",
+    "library-surface-actions.js",
     "library-record-selection-reads.js",
     "library-bulk-actions.js",
     "library-bulk-diagnostic.js",
@@ -120,6 +126,7 @@ MODULES = (
     "board-settings-client.js",
     "board-settings-panel.js",
     "shared-board-settings-client.js",
+    "shared-settings-transport.js",
     "native-board-metadata-sync.js",
     "native-room-refresh.js",
     "playground-room-client.js",
@@ -144,6 +151,8 @@ MODULES = (
     "board-feedback.js",
     "button-families.js",
     "tab-theme.js",
+    "original-checkpoint.js",
+    "sha256.js",
     "owned-library-writer.js",
     "owned-library-ui.js",
     "connected-schedule-reader.js",
@@ -207,7 +216,7 @@ def snapshot_identity(sources):
     digest = hashlib.sha256()
     for name, data in sorted(sources.items()):
         if not name.startswith("custom_components/vestahome/") and name not in (
-            "tests_frontend/review.html",
+            "tests_frontend/workspace-review.html",
             "tests_frontend/library-review.js",
             "docs/PRIVATE_PREVIEW.md",
         ):
@@ -227,7 +236,7 @@ def working_tree_sources(root):
         path for path in directory.rglob("*") if "__pycache__" not in path.parts and path.is_file()
     ]
     paths += [
-        root / "tests_frontend/review.html",
+        root / "tests_frontend/workspace-review.html",
         root / "tests_frontend/library-review.js",
         root / "docs/PRIVATE_PREVIEW.md",
     ]
@@ -280,7 +289,7 @@ def package_bytes(
     icon = "custom_components/vestahome/frontend/icon.png"
     if icon in files:
         files["www/vestahome-preview/icon.png"] = files[icon]
-    review = sources["tests_frontend/review.html"].decode("utf-8")
+    review = sources["tests_frontend/workspace-review.html"].decode("utf-8")
     if review.count("__TYPING_METADATA__") != 1 or review.count("__PREVIEW_VERSION__") != 1:
         raise ValueError("Review template must declare metadata and version placeholders once.")
     review = version_review_imports(review, revision)
@@ -383,7 +392,7 @@ def main(argv=None):
         "--format=zip",
         revision,
         "custom_components/vestahome",
-        "tests_frontend/review.html",
+        "tests_frontend/workspace-review.html",
         "tests_frontend/library-review.js",
         "docs/PRIVATE_PREVIEW.md",
     )

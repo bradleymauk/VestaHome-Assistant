@@ -7,6 +7,31 @@ import {RotationComposerLayout} from '../custom_components/vestahome/frontend/ro
 
 const run=action=>withRecordDom(()=>withRefreshClock(action));
 
+test('The unpaired Flagship Rotation tab opens the direct composer with native target selection',()=>run(async()=>{
+  const {panel,editor,state,client}=await refreshFixture({active:false});
+  const board={entry_id:'native-flagship',name:'Flagship',publication_mode:'direct',shared_board:refreshId(400)};
+  const virtual={entry_id:'native-playground',name:'Playground',virtual:true};
+  client.owned=false;state.requests.length=0;
+  Object.assign(panel.workspace,{entryId:board.entry_id,capabilities:{boards:[virtual,board]},
+    session:{entryId:board.entry_id,canSend:true},draft:{message:()=>state.board}});
+  for(const key of ['addRotationBoard','modeNow','new']){
+    const control=recordNode('button');control.dataset[key]='';editor.host.append(control);
+  }
+  for(const selector of ['[data-rotation-name]','[data-rotation-category]']){
+    const control=editor.host.querySelector(selector),label=recordNode('label');
+    control.remove();label.append(control);editor.host.append(label);
+  }
+  editor.addCurrent=recordNode('button');
+  await editor.open();
+  assert.equal(editor.active,true);assert.equal(editor.host.hidden,false);
+  assert.equal(editor.tab.hidden,false);assert.equal(editor.target.value,board.entry_id);
+  assert.deepEqual(editor.target.children.map(option=>option.value),['',board.entry_id]);
+  assert.equal(editor.rotationsNav.hidden,true);
+  assert.equal(editor.host.querySelector('[data-save]').hidden,true);
+  assert.equal(state.requests.length,0);
+  panel.policyWatch?.cancel();
+}));
+
 test('An active carousel queue defers observation policy reads and drains the retained invalidation afterward',()=>run(async()=>{
   const {panel,state}=await refreshFixture({active:false});state.requests.length=0;
   panel.pageScope={...panel.pageScope,generation:state.generation};
@@ -94,7 +119,10 @@ test('Opening the previously unopened Rotation Board picker during peer writes p
   const draw=panel.drawItems.bind(panel);
   panel.drawItems=(check,graphics,prepared)=>{previews=prepared;return draw(check,graphics,prepared);};
   state.hook=request=>{
-    if(request.op==='items'&&request.rotation_sources)state.generation=String(Number(state.generation)+1);
+    if(request.op==='items'&&request.rotation_sources){
+      assert.equal(request.preview_count,undefined);
+      state.generation=String(Number(state.generation)+1);
+    }
     if(['rotation_categories','rotation_items','rotation_blank_source','get_boards'].includes(request.op))
       assert.fail('The first visible picker page must not wait for '+request.op);
   };
@@ -104,7 +132,7 @@ test('Opening the previously unopened Rotation Board picker during peer writes p
     assert.equal(panel.railReady,true);
     assert.equal(panel.galleryReady,true);
     assert.deepEqual(panel.pageEntries.map(row=>row.name),['blank','Source board']);
-    assert.deepEqual(previews.map(row=>row.name),['blank','Source board']);
+    assert.equal(previews.size,0);
     assert.equal(panel.categoryPage.counts.active,'1');
     assert.equal(panel.library.querySelector('[data-empty]').textContent,'');
     assert.equal(panel.working,false);
@@ -113,7 +141,8 @@ test('Opening the previously unopened Rotation Board picker during peer writes p
     await panel.run(panel.library,check=>panel.navigateLibraryItems(check),{readOnly:true});
     assert.equal(panel.pageScope.generation,'4');
     assert.equal(panel.pageScope.category_id,root);
-    assert.deepEqual(previews.map(row=>row.name),['Source board']);
+    assert.deepEqual(panel.pageEntries.map(row=>row.name),['Source board']);
+    assert.equal(previews.size,0);
     assert.equal(panel.railReady,true);
     assert.equal(panel.library.querySelector('[data-error]').textContent,'');
     state.revision='8';
@@ -174,7 +203,9 @@ test('A cold Boards tab retains its count and thumbnail during incoming Rotation
   editor.entries=[];editor.saved=null;editor.markDraftClean();
   panel.view='saved';state.includeBoard=true;
   const paints=[],draw=panel.drawItems.bind(panel);
-  panel.drawItems=(check,scope,previews)=>{paints.push(previews);return draw(check,scope,previews);};
+  panel.drawItems=(check,scope,previews,metadataOnly)=>{paints.push(previews);return draw(check,scope,previews,metadataOnly);};
+  let pointPreview;
+  panel.fillBoardFrames=()=>pointPreview=panel.client.get(source);
   let remoteMoves=0;
   const advance=count=>{remoteMoves+=count;state.generation=String(Number(state.generation)+count);};
   state.hook=request=>{
@@ -182,18 +213,20 @@ test('A cold Boards tab retains its count and thumbnail during incoming Rotation
     if(request.op==='items'&&request.observation&&remoteMoves<73)advance(1);
   };
   try{
-    await panel.switchLibraryView('graphics');
+    await panel.switchLibraryView('boards');
     assert.equal(remoteMoves,1);
     assert.equal(panel.pageEntries[0].id,source);
     assert.equal(panel.categoryPage.counts.active,'1');
-    assert.equal(paints[0][0].id,source);
+    assert.equal(paints[0],undefined);
     assert.equal(panel.galleryReady,true);
+    const preview=await pointPreview;
+    assert.equal(preview.id,source);
     for(let index=0;index<3;index++){
       advance(23);
       await panel.refreshOwnedLibrary({epoch:panel.epoch,session:panel.librarySession,scope:panel.pageScope});
       assert.equal(panel.pageEntries[0].id,source);
       assert.equal(panel.categoryPage.counts.active,'1');
-      assert.deepEqual(paints.at(-1)[0].message,paints[0][0].message);
+      assert.deepEqual(paints.at(-1)[0].message,preview.message);
       assert.equal(panel.library.querySelector('[data-error]').textContent,'');
     }
     assert.equal(remoteMoves,73);
@@ -207,7 +240,7 @@ test('A peer Rotation move keeps the composer timing and target stable while pub
   await editor.targetPreview.refreshTargets(()=>{});
   editor.targetPreview.populate(refreshId(200));
   const footer=recordNode('footer');
-  for(const key of ['frequency','duration','now','schedule','save'])
+  for(const key of ['frequency','duration','submit-rotation','mode-schedule','save'])
     footer.append(editor.host.querySelector('[data-'+key+']'));
   footer.append(editor.target.parentElement);
   panel.library.append(footer);
@@ -216,7 +249,7 @@ test('A peer Rotation move keeps the composer timing and target stable while pub
   });
   await panel.items(null,()=>{});
   const frequency=footer.querySelector('[data-frequency]'),duration=footer.querySelector('[data-duration]');
-  const now=footer.querySelector('[data-now]'),target=editor.target,option=target.children[1];
+  const now=footer.querySelector('[data-submit-rotation]'),target=editor.target,option=target.children[1];
   panel.workspace.shadowRoot.activeElement=frequency;
   assert.equal(now.disabled,false);
   panel.watchOwnedLibrary();
@@ -382,7 +415,7 @@ test('Authority retirement during staged metadata prevents late private draft ad
 }));
 
 test('Policy and collection changes retire cached draft content even when the content generation is unchanged',()=>run(async clock=>{
-  for(const mode of ['policy','collection']){const {panel,editor,state}=await refreshFixture();state.generation='1';if(mode==='policy')state.revision='8';else state.collection=refreshId(101);panel.watchOwnedLibrary();await observe(panel);assert.equal(editor.entries.length,0);assert.equal(editor.saved,null);assert.equal(editor.active,false);assert.equal(editor.host.querySelector('[data-name]').value,'');assert.equal(panel.pageScope,null);assert.equal(state.requests.filter(request=>request.op==='get').length,0);assert.equal(clock.queue.size,0);}
+  for(const mode of ['policy','collection']){const {panel,editor,state}=await refreshFixture();state.generation='1';if(mode==='policy')state.revision='8';else state.collection=refreshId(101);panel.watchOwnedLibrary();await observe(panel);assert.equal(editor.entries.length,0);assert.equal(editor.saved,null);assert.equal(editor.active,false);assert.equal(editor.host.querySelector('[data-rotation-name]').value,'');assert.equal(panel.pageScope,null);assert.equal(state.requests.filter(request=>request.op==='get').length,0);assert.equal(clock.queue.size,0);}
 }));
 
 test('Explicit refresh cannot silently rebind a cached draft to a different authority before the observer polls',()=>run(async()=>{
@@ -390,11 +423,11 @@ test('Explicit refresh cannot silently rebind a cached draft to a different auth
 }));
 
 test('Denied, deleted, missing and malformed private source responses cannot retain captured private pixels',()=>run(async clock=>{
-  for(const sourceMode of ['denied','deleted','missing','private-response']){const {panel,editor,state}=await refreshFixture();state.sourceMode=sourceMode;panel.watchOwnedLibrary();await observe(panel);assert.equal(editor.entries.length,0);assert.equal(editor.carousel.host.children.length,0);assert.equal(editor.browser.records.size,0);assert.equal(editor.host.querySelector('[data-name]').value,'');assert.equal(panel.pageScope,null);assert.equal(clock.queue.size,0);}
+  for(const sourceMode of ['denied','deleted','missing','private-response']){const {panel,editor,state}=await refreshFixture();state.sourceMode=sourceMode;panel.watchOwnedLibrary();await observe(panel);assert.equal(editor.entries.length,0);assert.equal(editor.carousel.host.children.length,0);assert.equal(editor.browser.records.size,0);assert.equal(editor.host.querySelector('[data-rotation-name]').value,'');assert.equal(panel.pageScope,null);assert.equal(clock.queue.size,0);}
 }));
 
 test('A formerly public saved rotation becoming private retires its cached title and definition',()=>run(async clock=>{
-  const {panel,editor,state}=await refreshFixture();state.savedPrivate=true;panel.watchOwnedLibrary();await observe(panel);assert.equal(editor.entries.length,0);assert.equal(editor.saved,null);assert.equal(editor.host.querySelector('[data-name]').value,'');assert.equal(panel.pageScope,null);
+  const {panel,editor,state}=await refreshFixture();state.savedPrivate=true;panel.watchOwnedLibrary();await observe(panel);assert.equal(editor.entries.length,0);assert.equal(editor.saved,null);assert.equal(editor.host.querySelector('[data-rotation-name]').value,'');assert.equal(panel.pageScope,null);
 }));
 
 test('Deleting the saved draft source follows WPF retirement rather than reattaching an unavailable original',()=>run(async clock=>{
@@ -402,7 +435,7 @@ test('Deleting the saved draft source follows WPF retirement rather than reattac
 }));
 
 test('Sources retained only in the dirty baseline are revalidated before that baseline can remain cached',()=>run(async clock=>{
-  const {panel,editor,state,source}=await refreshFixture();editor.entries=editor.entries.filter(entry=>entry.board!==source);editor.saved=null;state.sourceMode='denied';panel.watchOwnedLibrary();await observe(panel);assert.equal(editor.entries.length,0);assert.equal(JSON.parse(editor.cleanDraft).entries.length,0);assert.equal(editor.host.querySelector('[data-name]').value,'');assert.equal(panel.pageScope,null);
+  const {panel,editor,state,source}=await refreshFixture();editor.entries=editor.entries.filter(entry=>entry.board!==source);editor.saved=null;state.sourceMode='denied';panel.watchOwnedLibrary();await observe(panel);assert.equal(editor.entries.length,0);assert.equal(JSON.parse(editor.cleanDraft).entries.length,0);assert.equal(editor.host.querySelector('[data-rotation-name]').value,'');assert.equal(panel.pageScope,null);
 }));
 
 test('Bundled sources use the same authenticated presentation read rather than a broader technical snapshot',()=>run(async clock=>{
@@ -460,6 +493,24 @@ test('A peer Board move burst keeps the verified Rotation row and actions and re
     await editor.chooseNavigation('boards');
     assert.equal(panel.pageScope.generation,state.generation);
     assert.equal(editor.boardPickerRefreshPending,false);
+  }finally{panel.policyWatch?.cancel();panel.stopBoardCountWatch();}
+}));
+
+test('A Note Board move interval retains the open Rotation preview without fetching the catalog',()=>run(async()=>{
+  const {panel,editor,state,client}=await refreshFixture({browsing:true});
+  await editor.refreshRotationBrowse();
+  const previous=editor.browser.verified;
+  const row=editor.browser.host.querySelector('[data-record]');
+  client.product='Note';
+  state.requests.length=0;
+  try{
+    assert.equal(await editor.retainBrowseAfterBoardMoves({
+      collection:state.collection,policy_revision:state.revision,generation:'75',
+      move_floors:{notes:previous.generation,boards:'75'},
+    },()=>{}),true);
+    assert.equal(editor.browser.verified.generation,'75');
+    assert.equal(editor.browser.host.querySelector('[data-record]'),row);
+    assert.deepEqual(state.requests,[]);
   }finally{panel.policyWatch?.cancel();panel.stopBoardCountWatch();}
 }));
 
@@ -530,7 +581,7 @@ test(`HA Rotation Browse converges during ${kind} moves from ${origin}`,()=>run(
     if(origin==='WPF')panel.watchOwnedLibrary();
     state.requests.length=0;
     let moved=0;
-    for(const count of [1,24,24,23]){
+    for(const count of kind==='rotations'&&origin==='WPF'?[72]:[1,24,24,23]){
       advance(sampleRows.slice(moved,moved+count));
       moved+=count;
       if(move)await move.galleryRefresh;
@@ -553,6 +604,8 @@ test(`HA Rotation Browse converges during ${kind} moves from ${origin}`,()=>run(
     assert.equal(Number(state.generation)-Number(before),73);
     assert.ok(state.requests.every(({op})=>['policy','rotation_items','board_category_counts','library_peer_delta'].includes(op)));
     if(kind==='rotations')assert.ok(state.requests.some(({op})=>op==='library_peer_delta'));
+    if(kind==='rotations'&&origin==='WPF')assert.ok(state.requests.some(request=>request.op==='library_peer_delta'
+      &&request.compact_moves&&Number(request.generation)-Number(request.base_generation)===72));
     if(move){panel.working=false;panel.retireSavedMoveBrowsing();}
     await editor.chooseNavigation('boards');
     assert.equal(panel.pageScope.generation,state.generation);
@@ -573,12 +626,37 @@ test('A complete Saved Board page applies a verified peer delta and falls back w
   state.generation='3';
   const policy={...authority,generation:'3',move_floors:{boards:base,rotations:'3'}};
   state.boardPeerChanges=[{...panel.pageEntries[0],category_id:destination,revision:'3',trashed:false}];
-  const projection=await panel.prepareSavedPeerMoves(scope,policy,()=>{},null);
+  state.boardPeerCounts={active:'1',saved_active:'0',entries:{[root]:'0',[destination]:'1'}};
+  const projection=await panel.preparePeerBoardUpdate(scope,policy,()=>{},null);
   assert.equal(projection.page.entries[0].category_id,destination);
   assert.deepEqual(projection.categories.entries.map(row=>row.active_count),['0','1']);
   assert.equal(projection.categories.counts.saved_active,'0');
+  const sourceCategory=await panel.preparePeerBoardUpdate({...scope,category_id:root},policy,()=>{},null);
+  assert.deepEqual(sourceCategory.page.entries,[]);
+  assert.equal(sourceCategory.categories.counts.active,'1');
+  panel.pageEntries=[];
+  assert.equal(await panel.preparePeerBoardUpdate({...scope,category_id:destination},policy,()=>{},null),null,
+    'An incoming row whose metadata is not retained needs the scoped Board read.');
   state.declinePeerDelta=true;
-  assert.equal(await panel.prepareSavedPeerMoves(scope,policy,()=>{},null),null);
+  assert.equal(await panel.preparePeerBoardUpdate(scope,policy,()=>{},null),null);
+  state.declinePeerDelta=false;
+
+  panel.view='boards';panel.categoryUsersOnly=false;panel.galleryOffset=0;
+  panel.pageEntries=[{...state.boardPeerChanges[0],revision:'2',category_id:root}];
+  const gallery=await panel.preparePeerBoardUpdate({...scope,users_only:false},policy,()=>{},null);
+  assert.equal(gallery.page.entries[0].category_id,destination);
+  assert.deepEqual(gallery.deferredFrames.cache,new Map());
+  assert.equal(state.requests.at(-1).users_only,false);
+
+  panel.view='deleted';
+  const deleted={...panel.pageEntries[0],trashed:true};
+  panel.pageEntries=[deleted];
+  panel.deletedOriginalSnapshot={generation:base,entries:[]};
+  panel.itemNext={collection_id:state.collection,generation:base};
+  const archived=await panel.preparePeerBoardUpdate({...scope,users_only:false,trashed:true},policy,()=>{},null);
+  assert.deepEqual(archived.page.entries,[deleted]);
+  assert.equal(archived.page.next_cursor.generation,policy.generation);
+  assert.equal(archived.originals.generation,policy.generation);
 }));
 
 test('A non-authority Rotation catalog failure retains the verified rows and category',()=>run(async()=>{
@@ -638,7 +716,7 @@ test('An uncommitted but still-valid draft category is retained instead of rever
 
 test('Closing/reopening during a source read prevents late retirement or adoption into the new draft',()=>run(async()=>{
   const {panel,editor,state}=await refreshFixture();let release;state.sourceGate=new Promise(resolve=>{release=resolve;});const oldEpoch=panel.epoch;
-  const pending=panel.items(null,()=>{if(panel.epoch!==oldEpoch)throw libraryError('owned_cancelled');});for(let i=0;i<30;i++)await Promise.resolve();panel.epoch++;panel.librarySession++;editor.epoch++;editor.host.querySelector('[data-name]').value='New session draft';editor.refreshPending=false;const newScope={generation:'9',newSession:true};panel.pageScope=newScope;release();await assert.rejects(pending,{code:'owned_cancelled'});assert.equal(panel.pageScope,newScope);assert.equal(editor.host.querySelector('[data-name]').value,'New session draft');assert.equal(editor.entries.length,2);panel.policyWatch?.cancel();
+  const pending=panel.items(null,()=>{if(panel.epoch!==oldEpoch)throw libraryError('owned_cancelled');});for(let i=0;i<30;i++)await Promise.resolve();panel.epoch++;panel.librarySession++;editor.epoch++;editor.host.querySelector('[data-rotation-name]').value='New session draft';editor.refreshPending=false;const newScope={generation:'9',newSession:true};panel.pageScope=newScope;release();await assert.rejects(pending,{code:'owned_cancelled'});assert.equal(panel.pageScope,newScope);assert.equal(editor.host.querySelector('[data-rotation-name]').value,'New session draft');assert.equal(editor.entries.length,2);panel.policyWatch?.cancel();
 }));
 
 test('Reset retires the old work owner; its completion cannot unlock or consume focus from a new connection',()=>run(async()=>{

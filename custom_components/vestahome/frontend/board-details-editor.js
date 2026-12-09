@@ -31,7 +31,7 @@ export function applyBoardDetailsErrors(fields,values={}){
     if(control&&values[key])setBoardFieldError(control,T.setupErrors[values[key]]||T.setupFailed);
 }
 
-export function boardDetailsEditor({fields,adding=false,physical=true,thumbnail,checkAddress,areas=[],hass=null,preferences=true,locationLabel=T.area}){
+export function boardDetailsEditor({fields,adding=false,physical=true,thumbnail,checkAddress,areas=[],hass=null,preferences=true,locationLabel=T.area,showSpecialBit=true}){
   const root=document.createElement('div');root.className='board-details-fields';root.dataset.mode=adding?'add':'edit';
   const field=(label,control)=>boardDetailField(label,control);
   fields.name.required=true;fields.name.maxLength=256;
@@ -50,12 +50,15 @@ export function boardDetailsEditor({fields,adding=false,physical=true,thumbnail,
     }else{columns.append(address,name);root.append(columns);}
   }else root.append(name);
   const colors=document.createElement('div');colors.className='settings-board-colors';colors.setAttribute('role','group');colors.setAttribute('aria-label',T.color);
-  const bits=specialBitChoices(fields.bit.value,value=>{if(!fields.appearance.disabled)fields.bit.value=value;},fields.appearance.value);
+  const bits=showSpecialBit?specialBitChoices(fields.bit.value,value=>{if(!fields.appearance.disabled)fields.bit.value=value;},fields.appearance.value):null;
   for(const finish of ['Black','White']){
     const button=document.createElement('button');button.type='button';button.dataset.boardRowAction='';button.dataset.appearance=finish;button.setAttribute('aria-label',finish);button.setAttribute('aria-pressed',String(fields.appearance.value===finish));button.append(thumbnail(finish));
-    button.onclick=()=>{if(fields.appearance.disabled)return;fields.appearance.value=finish;bits.dataset.finish=finish;for(const choice of colors.children)choice.setAttribute('aria-pressed',String(choice===button));};colors.append(button);
+    button.onclick=()=>{if(fields.appearance.disabled)return;fields.appearance.value=finish;if(bits)bits.dataset.finish=finish;for(const choice of colors.children)choice.setAttribute('aria-pressed',String(choice===button));};colors.append(button);
   }
-  fields.appearance.hidden=true;const color=choiceField(T.color,colors),bit=choiceField(UI_LABELS.SpecialBitLabel,bits),pair=document.createElement('div');pair.className='board-color-bit';color.append(fields.appearance);pair.append(color,bit);root.append(pair);
+  fields.appearance.hidden=true;const color=choiceField(T.color,colors),pair=document.createElement('div');pair.className='board-color-bit';color.append(fields.appearance);pair.append(color);
+  if(bits)pair.append(choiceField(UI_LABELS.SpecialBitLabel,bits));
+  else pair.dataset.colorOnly='';
+  root.append(pair);
   const area=field(locationLabel,fields.area);area.dataset.boardField='location';area.append(areaPicker(fields.area,{hass,areas,label:locationLabel}));
   if(physical&&fields.pollInterval){
     const row=document.createElement('div');row.className='board-location-polling';
@@ -80,6 +83,7 @@ export const boardDetailsStyles=`
   .board-details-fields[data-mode="edit"] [data-board-field="name"]{grid-column:1;grid-row:1;}
   .board-details-fields[data-mode="edit"] [data-board-field="address"]{grid-column:2;grid-row:1;}
   .board-details-fields .board-choice-field{margin:0;}
+  .board-details-fields .board-color-bit[data-color-only]{grid-template-columns:minmax(0,1fr);}
   .board-details-fields .board-choice-field>.settings-board-colors{width:calc(100% - var(--board-field-inset));margin:0 0 0 var(--board-field-inset);}
   .board-details-fields .settings-board-colors{gap:12px;}
   .board-details-fields .settings-board-colors button,.board-details-fields .special-bit-choices button{padding:6px;}

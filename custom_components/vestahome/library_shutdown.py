@@ -12,6 +12,7 @@ class LibraryShutdown:
         self.scheduler = ()
         self.publications = ()
         self.rotations = ()
+        self.native_rotations = None
         self.configuration = None
         self.adoption = None
         self.native_metadata = None
@@ -52,6 +53,10 @@ class LibraryShutdown:
         rotations = getattr(owner, "connected_rotations", None)
         if rotations is not None:
             self.rotations = self.call(rotations.begin_close) or ()
+        native = getattr(owner.scheduler, "native_rotations", None)
+        if native is not None:
+            self.native_rotations = native.runtime
+            self.rotations = (*self.rotations, *(self.call(native.runtime.begin_close) or ()))
         self.call(lambda: owner.service.begin_shutdown((*self.scheduler, *self.rotations)))
 
     def call(self, action):
@@ -93,6 +98,8 @@ class LibraryShutdown:
         rotations = getattr(owner, "connected_rotations", None)
         if rotations is not None:
             await self.attempt(rotations.close)
+        if self.native_rotations is not None:
+            await self.attempt(self.native_rotations.close)
         await self.settle(self.rotations, allow_cancelled=True)
         await self.attempt(owner.adoption.drain)
         await self.settle((self.adoption,))

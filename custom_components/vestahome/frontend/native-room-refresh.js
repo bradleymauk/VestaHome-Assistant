@@ -18,7 +18,7 @@ export class NativeRoomRefresh{
   apply(snapshot){
     const workspace=this.workspace,panel=workspace.settingsPanel?.boards;
     if(!workspace.capabilities||snapshot.recovery)return;
-    workspace.boardSettings=snapshot;panel?.updateMetadata(snapshot);workspace.applyBoardAppearance?.();
+    workspace.boardSettings=snapshot;panel?.updateMetadata(snapshot);workspace.applyPhysicalNoteMetadata?.(snapshot);workspace.applyBoardAppearance?.();
     if(workspace.settingsPanel?.dialog?.open&&panel?.snapshot&&!panel.busy){
       if(!panel.dirty())panel.adopt(snapshot);
       else panel.q('[data-board-status]').textContent=T.changed;

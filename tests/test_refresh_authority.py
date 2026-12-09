@@ -392,7 +392,82 @@ class RefreshAdapterTests(unittest.IsolatedAsyncioTestCase):
             remove()
         self.assertEqual(set(removed), {"area", "device", "entity", "floor", "entries"})
 
+    def test_board_observation_closes_when_the_exact_target_is_hidden(self):
+        for product in ("Flagship", "Note"):
+            with self.subTest(product=product):
+                self._verify_hidden_board_observation(product)
+
+    def _verify_hidden_board_observation(self, product):
+        path = Path(__file__).parents[1] / "custom_components/vestahome/websocket.py"
+        removed, events, errors = [], [], []
+        entry = SimpleNamespace(entry_id="physical-board")
+        visible = True
+
+        def add_listener(update, _close):
+            coordinator.update = update
+            return lambda: removed.append(True)
+
+        coordinator = SimpleNamespace(product=product, async_add_presentation_listener=add_listener)
+        connection = SimpleNamespace(
+            subscriptions={},
+            user=SimpleNamespace(is_admin=True),
+            send_result=lambda *_args: None,
+            send_event=lambda *args: events.append(args),
+            send_error=lambda *args: errors.append(args),
+        )
+        namespace = dict(
+            __package__="custom_components.vestahome",
+            callback=lambda value: value,
+            _loaded_board=lambda _hass, key: (
+                (entry, coordinator) if key == entry.entry_id else None
+            ),
+            _snapshot=lambda _board: {"current": {"rows": 3, "columns": 15}},
+            MAX_CONNECTION_SUBSCRIPTIONS=8,
+            SUBSCRIBE_COMMAND="vestahome/subscribe",
+            websocket_api=SimpleNamespace(
+                websocket_command=lambda _schema: lambda value: value,
+                require_admin=lambda value: value,
+            ),
+            probatio=SimpleNamespace(Required=lambda value: value, Optional=lambda value: value),
+        )
+        for name in (
+            "_request_board",
+            "_can_observe_board",
+            "_board_read_stamp",
+            "BoardSubscription",
+            "websocket_subscribe",
+        ):
+            namespace[name] = production_body(path, name, namespace)
+        subscribe = namespace["websocket_subscribe"]
+        request = {"id": 7, "entry_id": entry.entry_id, "product": product}
+        with patch(
+            "custom_components.vestahome.board_settings_host.board_visible",
+            side_effect=lambda *_: visible,
+        ):
+            subscribe(self.hass, connection, request)
+            self.assertEqual(
+                events[0], (7, {"sequence": 1, "state": {"current": {"rows": 3, "columns": 15}}})
+            )
+            visible = False
+            coordinator.update()
+            coordinator.update()
+            self.assertEqual(events[-1], (7, {"closed": True, "code": "board_visibility_changed"}))
+            self.assertEqual(len(events), 2)
+            self.assertEqual(removed, [True])
+            self.assertFalse(connection.subscriptions)
+            subscribe(self.hass, connection, request | {"id": 8})
+            subscribe(self.hass, connection, {"id": 9, "entry_id": entry.entry_id})
+            self.assertEqual(
+                [(row[0], row[1]) for row in errors],
+                [
+                    (8, "board_visibility_changed"),
+                    (9, "board_unavailable" if product == "Note" else "board_visibility_changed"),
+                ],
+            )
+
     def test_native_capabilities_advertise_only_composed_observation_without_library_open(self):
+        from custom_components.vestahome.frontend_targets import shared_execution_required
+
         namespace = dict(
             __package__="custom_components.vestahome",
             callback=lambda value: value,
@@ -404,7 +479,9 @@ class RefreshAdapterTests(unittest.IsolatedAsyncioTestCase):
             CAPABILITIES_COMMAND="vestahome/capabilities",
             DOMAIN="vestahome",
             native_target_identities=lambda _hass: {},
+            shared_execution_required=shared_execution_required,
             workspace_metadata=lambda: {},
+            board_display_name=lambda _hass, entry: entry.entry_id,
             _loaded_board=lambda _hass, _entry: None,
         )
         path = Path(__file__).parents[1] / "custom_components/vestahome/websocket.py"
@@ -416,3 +493,19 @@ class RefreshAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.library.refresh_changes.enabled = True
         capabilities(self.hass, self.connection, {"id": 2})
         self.assertEqual(self.results[-1][1]["observation_version"], 1)
+
+        from custom_components.vestahome.const import CONF_PRODUCT
+
+        note = SimpleNamespace(entry_id="note", data={CONF_PRODUCT: "Note"})
+        self.hass.config_entries = SimpleNamespace(async_entries=lambda _domain: [note])
+        namespace["_loaded_board"] = lambda _hass, _entry: (note, SimpleNamespace(product="Note"))
+        capabilities(self.hass, self.connection, {"id": 3})
+        self.assertEqual(self.results[-1][1]["setup_status"], "ready")
+        self.assertEqual(self.results[-1][1]["boards"], [])
+        self.assertEqual(self.results[-1][1]["note_boards"][0]["entry_id"], note.entry_id)
+        self.assertEqual(self.results[-1][1]["note_boards"][0]["publication_mode"], "direct")
+        self.assertNotIn("shared_board", self.results[-1][1]["note_boards"][0])
+        self.library.connected_required = True
+        capabilities(self.hass, self.connection, {"id": 4})
+        self.assertEqual(self.results[-1][1]["note_boards"][0]["publication_mode"], "connected")
+        self.assertNotIn("shared_board", self.results[-1][1]["note_boards"][0])

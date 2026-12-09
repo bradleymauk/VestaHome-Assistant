@@ -93,21 +93,30 @@ def project(access, row):
     )
 
 
-def read(catalog, access, identity):
+def read(catalog, access, identity, *, product="Flagship"):
+    from .rotation_records import PRODUCT_SQL
+
     row = catalog.connection.execute(
-        "SELECT " + COLUMNS + " FROM rotations r WHERE r.id=?", (identity,)
+        "SELECT " + COLUMNS + " FROM rotations r WHERE r.id=? AND " + PRODUCT_SQL + "=?",
+        (identity, product),
     ).fetchone()
     if row is None:
         raise LibraryError("unknown_rotation")
     return project(access, row)
 
 
-def move_checks(catalog, access, identities):
+def move_checks(catalog, access, identities, *, product="Flagship"):
     """Read only the fields needed to compare captured targets before a write."""
+    from .rotation_records import PRODUCT_SQL
+
     placeholders = ",".join("?" for _ in identities)
     rows = catalog.connection.execute(
-        "SELECT " + COLUMNS + f" FROM rotations r WHERE r.id IN ({placeholders})",
-        identities,
+        "SELECT "
+        + COLUMNS
+        + f" FROM rotations r WHERE r.id IN ({placeholders}) AND "
+        + PRODUCT_SQL
+        + "=?",
+        (*identities, product),
     )
     by_id = {row[0]: row for row in rows}
     if len(by_id) != len(identities):

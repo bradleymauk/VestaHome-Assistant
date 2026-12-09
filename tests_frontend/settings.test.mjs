@@ -45,8 +45,8 @@ test('Editing Settings clears obsolete feedback; application failures are redact
 });
 
 test('Deferred Templates cannot be activated through Library navigation',()=>{
-  const panel=Object.create(LibraryPanel.prototype);panel.view='graphics';panel.client={unresolved:false};panel.run=()=>assert.fail('Deferred navigation must not start reads');
-  assert.equal(panel.switchLibraryView('templates'),undefined);assert.equal(panel.view,'graphics');
+  const panel=Object.create(LibraryPanel.prototype);panel.view='boards';panel.client={unresolved:false};panel.run=()=>assert.fail('Deferred navigation must not start reads');
+  assert.equal(panel.switchLibraryView('templates'),undefined);assert.equal(panel.view,'boards');
 });
 
 test('Applying presentation settings cancels motion without editing or publishing a board',()=>{

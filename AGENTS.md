@@ -1,6 +1,9 @@
 # VestaHome Assistant contributor instructions
 
-Read README.md, docs/ARCHITECTURE.md and TODO.md before changes. Resolve the
+Read README.md, docs/ARCHITECTURE.md and TODO.md before changes.
+Repository GitHub Issues own live work/backlog status; TODO.md is an index and
+historical evidence archive. Use the one private VestaHome Development Project
+as a cross-product view; preserve existing BACK/ENG/HA IDs. Resolve the
 repository root with git rev-parse --show-toplevel. Do not commit or push unless
 explicitly authorized. Preserve user changes.
 

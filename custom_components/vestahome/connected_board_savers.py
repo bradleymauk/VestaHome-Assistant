@@ -60,7 +60,7 @@ def read_many(connection, identities):
     }
 
 
-def capture(catalog, access, identity, message):
+def capture(catalog, access, identity, message, *, require_public=False):
     from .domain.connected_access import evaluate
 
     if is_blank_source(identity) or identity in catalog._ranks:
@@ -69,13 +69,21 @@ def capture(catalog, access, identity, message):
     try:
         resource = catalog.records.resource(catalog, identity)
     except LibraryError as error:
-        if error.code in {"item_gone", "item_missing"}:
+        if error.code in {"item_gone", "item_missing"} and not require_public:
             return None
         raise
-    if evaluate(access.principal, "View", resource) != "Allowed":
+    if (
+        evaluate(access.principal, "View", resource) != "Allowed"
+        or require_public
+        and resource.private
+    ):
+        if require_public:
+            raise LibraryError("connected_unauthorized")
         return None
     item = catalog.records.item(identity)
     if item.trashed or item.message != message:
+        if require_public:
+            raise LibraryError("publication_changed")
         return None
     return read(catalog.connection, identity)
 

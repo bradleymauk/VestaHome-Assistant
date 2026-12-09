@@ -45,12 +45,15 @@ async def setup(peer, delta_boards=None, metadata_rotations=0):
         repository.validate_startup()
         roles = ConnectedRoleStore(directory / "roles.json")
         actors = {
+            "browser": ServerActor(None, "synthetic-browser", "synthetic-browser-session", True),
             "client-a": ServerActor("client-a", fixture.user.id, fixture.token.id),
             "other": ServerActor("other", "synthetic-other-user", "synthetic-other-token"),
         }
 
         def enroll(value):
             for client, actor in actors.items():
+                if client == "browser":
+                    continue
                 group = str(uuid4())
                 value["groups"][group] = (
                     "Admin"
@@ -201,6 +204,7 @@ async def setup(peer, delta_boards=None, metadata_rotations=0):
     if delta_boards is not None:
         live_repository = peer.library.connected_library.repository
         peer.peer_library_write = execute
+        peer.peer_library_read = request
 
         def fault(kind):
             if kind == "history":

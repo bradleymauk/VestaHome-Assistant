@@ -1,4 +1,4 @@
-"""Paired Flagship settings use the same HA-owned visibility and pause journal."""
+"""Paired Board settings use the HA-owned visibility and pause journal."""
 
 from contextlib import nullcontext
 
@@ -17,7 +17,11 @@ async def request_visibility(editor, access, request, admission, fence, register
     if participant is None or resolve is None:
         raise LibraryError("publication_target_unavailable")
     binding = participant.host.current_bindings()
-    target = capture(library, shared.document(), binding, request["target"], resolve)
+    document = shared.document()
+    identity = request["target"]
+    profile = next((row for row in document.get("boards", ()) if row["board"] == identity), None)
+    product = profile.get("device_type", "Flagship") if profile is not None else "Flagship"
+    target = capture(library, document, binding, identity, resolve, product=product)
     owner, owner_current = native_owner(editor.native, admission)
     manager = owner.management
     actor, operation = access.actor.digest.hex(), request["operation"]

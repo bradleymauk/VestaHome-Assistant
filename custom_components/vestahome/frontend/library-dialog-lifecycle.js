@@ -26,6 +26,10 @@ export class LibraryDialogLifecycle {
     record.retired=false;dialog.suppressClose=false;
     try{dialog.showModal();}catch(error){record.retired=previous;dialog.suppressClose=suppressed;throw error;}
   }
+  dismiss(dialog) {
+    if(dialog.open)dialog.close();
+    this.closed(dialog);
+  }
   closed(dialog,record=this.records.get(dialog)) {
     // Native close events can arrive after the same surface is reopened. They
     // cannot consume the new opening, clear its input or return focus twice.

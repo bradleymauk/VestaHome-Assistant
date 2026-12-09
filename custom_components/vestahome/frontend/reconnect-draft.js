@@ -10,7 +10,7 @@ function scope(workspace){
 }
 
 export function retainReconnectDraft(workspace){
-  const owner=scope(workspace),draft=workspace.draft,document=workspace.ownerDocument;
+  const owner=scope(workspace),draft=workspace.flagshipDraft??workspace.draft,document=workspace.ownerDocument;
   const reconnecting=workspace.session.reconnecting||workspace.workspaceFailure==='reconnecting'||workspace.hass?.connection?.connected===false;
   if(!owner||!draft?.revision||!reconnecting)return;
   const previous=drafts.get(document);

@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from .message import LogicalMessage
+from .message import NOTE_COLUMNS, NOTE_ROWS, LogicalMessage, NoteMessage
 from .values import COLUMNS, ROWS
 
 MAX_TEXT_CHARACTERS = 128 * 1024
@@ -69,11 +69,17 @@ class ReplacementWarning:
 class FormattingResult:
     """Complete immutable message and ordered source-replacement warnings."""
 
-    message: LogicalMessage
+    message: LogicalMessage | NoteMessage
     warnings: tuple[ReplacementWarning, ...]
 
 
-def _normalize(text, policy):
+_NOTE_TEXT_VALUES = MappingProxyType(
+    {key: value for key, value in _TEXT_VALUES.items() if value != "Degree"}
+    | {"*": "Heart", "♥": "Heart"}
+)
+
+
+def _normalize(text, policy, values):
     normalized, warnings = [], []
     position = source_index = 0
     while position < len(text):
@@ -97,7 +103,7 @@ def _normalize(text, policy):
         candidate = _uppercase_character(character)
         if candidate == "\t":
             candidate = " "
-        if candidate == "\n" or candidate in _TEXT_VALUES:
+        if candidate == "\n" or candidate in values:
             normalized.append(candidate)
         elif policy == "Reject":
             raise TextFormattingError("unsupported_character", source_index)
@@ -126,20 +132,20 @@ def parse_text_character(character: str) -> str:
     return value
 
 
-def _wrap(text):
+def _wrap(text, rows, columns):
     lines = []
     for explicit_line in text.split("\n"):
         remaining = explicit_line.strip(" ")
-        while len(remaining) > COLUMNS:
-            break_at = remaining.rfind(" ", 1, COLUMNS + 1)
+        while len(remaining) > columns:
+            break_at = remaining.rfind(" ", 1, columns + 1)
             if break_at <= 0:
-                break_at = COLUMNS
+                break_at = columns
             lines.append(remaining[:break_at].rstrip(" "))
-            if len(lines) > ROWS:
+            if len(lines) > rows:
                 raise TextFormattingError("text_overflow")
             remaining = remaining[break_at:].lstrip(" ")
         lines.append(remaining)
-        if len(lines) > ROWS:
+        if len(lines) > rows:
             raise TextFormattingError("text_overflow")
     return lines
 
@@ -150,8 +156,9 @@ def format_text(
     horizontal_alignment: str = "Left",
     vertical_alignment: str = "Top",
     unsupported_character_policy: str = "AutoReplace",
+    product: str = "Flagship",
 ) -> FormattingResult:
-    """Compile text into all 132 cells or raise a source-aware failure, never partial.
+    """Compile a complete logical frame or raise a source-aware failure.
 
     Replacements contain original text and zero-based UTF-16 offsets. Alignment
     and policy names are exact shared-contract names, not translated UI strings.
@@ -165,20 +172,29 @@ def format_text(
     ):
         if type(value) is not str or value not in choices:
             raise TextFormattingError("invalid_formatting_options")
-    normalized, warnings = _normalize(text, unsupported_character_policy)
-    lines = _wrap(normalized)
-    if len(lines) > ROWS:
-        raise TextFormattingError("text_overflow")
-    first_row = {"Top": 0, "Center": (ROWS - len(lines)) // 2, "Bottom": ROWS - len(lines)}[
+    if product == "Note":
+        rows, columns, values, message_type = (
+            NOTE_ROWS,
+            NOTE_COLUMNS,
+            _NOTE_TEXT_VALUES,
+            NoteMessage,
+        )
+    elif product == "Flagship":
+        rows, columns, values, message_type = ROWS, COLUMNS, _TEXT_VALUES, LogicalMessage
+    else:
+        raise TextFormattingError("invalid_formatting_options")
+    normalized, warnings = _normalize(text, unsupported_character_policy, values)
+    lines = _wrap(normalized, rows, columns)
+    first_row = {"Top": 0, "Center": (rows - len(lines)) // 2, "Bottom": rows - len(lines)}[
         vertical_alignment
     ]
-    bits = [["Blank"] * COLUMNS for _ in range(ROWS)]
+    bits = [["Blank"] * columns for _ in range(rows)]
     for index, line in enumerate(lines):
         first_column = {
             "Left": 0,
-            "Center": (COLUMNS - len(line)) // 2,
-            "Right": COLUMNS - len(line),
+            "Center": (columns - len(line)) // 2,
+            "Right": columns - len(line),
         }[horizontal_alignment]
         for column, character in enumerate(line, first_column):
-            bits[first_row + index][column] = _TEXT_VALUES[character]
-    return FormattingResult(LogicalMessage(bits), warnings)
+            bits[first_row + index][column] = values[character]
+    return FormattingResult(message_type(bits), warnings)

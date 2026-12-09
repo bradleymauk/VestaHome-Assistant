@@ -19,7 +19,7 @@ test('Held carousel arrows wait 250ms then repeat every 25ms and suppress only t
 });
 test('Held Library navigation survives its own async busy disabling without overlapping requests',async()=>{
   let release,active=0,maximum=0;const category={value:''},list={scrollLeft:0,scrollWidth:400,clientWidth:400,querySelectorAll:()=>[]},previous={disabled:false};
-  const api={working:false,unresolved:false,dragging:false,view:'graphics',galleryReady:true,galleryOffset:0,entries:Array.from({length:16},()=>({})),pageScope:{category_id:null},epoch:1,session:1,cancelHover(){},
+  const api={working:false,unresolved:false,dragging:false,view:'boards',galleryReady:true,galleryOffset:0,entries:Array.from({length:16},()=>({})),pageScope:{category_id:null},epoch:1,session:1,cancelHover(){},
     surface:{querySelector:key=>key==='[data-items]'?list:key==='[data-category]'?category:key==='[data-carousel-prev]'?previous:key==='[data-carousel-next]'?f.button:{},querySelectorAll:()=>[]},
     drawItems:()=>new Promise(resolve=>{release=resolve;}),
     run:async action=>{api.working=true;active++;maximum=Math.max(maximum,active);nav.syncCarouselButtons();try{await action(()=>{});}finally{active--;api.working=false;nav.syncCarouselButtons();}}};

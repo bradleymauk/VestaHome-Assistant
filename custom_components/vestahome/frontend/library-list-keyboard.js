@@ -1,13 +1,7 @@
-import {libraryError} from './library-client.js';
 import {revealLibraryRecord} from './library-layout.js';
-import {recordSelectAllKey,recordSelection} from './record-navigation.js';
+import {recordSelectAllKey} from './record-navigation.js';
 const q=(root,selector)=>root.querySelector(selector);
 
-export function libraryDeletedSelection(entries,current,identity,{toggle=false,range=false,anchor=null}={}) {
-  const selection=recordSelection(entries,current,identity,{toggle,range,anchor});
-  if(!selection)throw libraryError('stale_revision');
-  return selection;
-}
 export function libraryKeyboardTarget(entries,identity,key,step=1) {
   if(!entries.length)return null;
   if(identity===null)return ['Home','ArrowDown','PageDown'].includes(key)?entries[0].id:['End','ArrowUp','PageUp'].includes(key)?entries.at(-1).id:null;
@@ -34,7 +28,7 @@ export class LibraryListKeyboard {
     if(event.defaultPrevented||event.isComposing||event.keyCode===229||this.api.inlineSaved||this.api.inlineCategory||event.altKey||(event.ctrlKey&&event.metaKey))return;
     if(event.target.matches?.('input,textarea,select')||event.target.closest('[contenteditable]:not([contenteditable="false"])'))return;
     const frame=event.target.closest('[data-saved-row],[data-deleted-row]');
-    const source=event.target.closest('[data-item]')||frame?.querySelector('[data-item]'),list=q(this.api.library,'[data-items]');
+    const source=event.target.closest('[data-item]')||frame?.querySelector('[data-item]'),list=this.api.list??q(this.api.library,'[data-items]');
     if(source?(source.disabled||source.hidden||!source.isConnected||!list.contains(source)):event.target!==list)return;
     if(event.key==='Delete'){
       if(event.repeat||event.ctrlKey||event.metaKey||event.shiftKey||!source)return;

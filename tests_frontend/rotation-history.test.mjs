@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {RotationHistory} from '../custom_components/vestahome/frontend/rotation-history.js';
-import {historySelection,historyDeletion} from '../custom_components/vestahome/frontend/history-panel.js';
+import {HistoryClient,historySelection,historyDeletion} from '../custom_components/vestahome/frontend/history-panel.js';
 const collection='11111111-1111-4111-8111-111111111111',single='22222222-2222-4222-8222-222222222222',run='33333333-3333-4333-8333-333333333333';
-const page=()=>({collection,schema_version:5,store_id:collection,revision:'1',snapshot:'a'.repeat(64),initialized:true,entries:[{id:single,identity:single,kind:'board',target_name:'Single',published_utc:'2026-11-01T12:00:00Z'},{id:run,identity:run,kind:'rotation',revision:'3',target_name:'Rotation',published_utc:'2026-11-01T11:00:00Z'}]});
+const page=()=>({collection,schema_version:5,store_id:collection,revision:'1',policy_revision:'1',snapshot:'a'.repeat(64),initialized:true,entries:[{id:single,identity:single,kind:'board',target_name:'Single',published_utc:'2026-11-01T12:00:00Z'},{id:run,identity:run,kind:'rotation',revision:'3',target_name:'Rotation',published_utc:'2026-11-01T11:00:00Z'}]});
 
 test('Mixed History admits retained .NET tick precision without rewriting timestamps',()=>{
   const reader=new RotationHistory({}),value=page();value.entries[0].published_utc='2026-11-05T12:00:00.1234567Z';assert.equal(reader.validate(value,collection).entries[0].published_utc,'2026-11-05T12:00:00.1234567Z');
@@ -12,11 +12,17 @@ test('Mixed History admits retained .NET tick precision without rewriting timest
 test('Mixed History negotiates store capability before v2 policy and never downgrades a failed connected read',async()=>{
   for(const connected of [false,true]){
     const requests=[],hass={connection:{},callWS:async request=>{requests.push(request);return {state:'ready',...(connected?{connected:true}:{})};}},panel={epoch:1,dialog:{open:true},workspace:{_hass:hass}},reader=new RotationHistory(panel);
-    reader.request=async request=>{assert.equal(connected,true);requests.push(request);return request.op==='policy'?{rotation_execution:1,collection}:page();};
+    reader.request=async request=>{assert.equal(connected,true);requests.push(request);return request.op==='policy'?{rotation_execution:1,collection,policy_revision:'1'}:page();};
     assert.equal((await reader.page())?.schema_version??null,connected?5:null);
     assert.deepEqual(requests[0],{type:'vestahome/library',action:'status'});assert.equal(requests.length,connected?3:1);
     if(connected){reader.request=async()=>{throw new Error('revoked');};await assert.rejects(reader.page(),/revoked/);}
   }
+});
+test('Mixed History rejects metadata read under a different policy than its opening check',async()=>{
+  const hass={connection:{},callWS:async()=>({state:'ready',connected:true})};
+  const reader=new RotationHistory({epoch:1,dialog:{open:true},workspace:{_hass:hass}});
+  reader.request=async ({op})=>op==='policy'?{rotation_execution:1,collection,policy_revision:'2'}:page();
+  await assert.rejects(reader.page(),/History changed/);
 });
 
 test('Mixed History retires capability replies after closing or replacing the connection',async()=>{
@@ -43,9 +49,34 @@ test('Mixed board and rotation selection uses the same range and exact-snapshot 
   const selection=historySelection(scope.entries,[single],run,{shiftKey:true,anchor:single});assert.deepEqual(selection.identities,[single,run]);
   const command=reader.deletion(scope,historyDeletion(scope,selection.identities,collection));assert.equal(command.op,'rotation_history_hide');assert.equal(command.snapshot,scope.snapshot);assert.deepEqual(command.identities,[single,run]);assert.equal(command.confirmed,true);
 });
-test('Lost mixed deletion retries only the original visibility operation and validates its receipt',async()=>{
-  const reader=new RotationHistory({}),scope=page(),payload=reader.deletion(scope,historyDeletion(scope,[run],collection)),requests=[];
-  reader.request=async request=>{requests.push(request);return {...scope,entries:[scope.entries[0]],deletion:{operation_id:collection,deleted_count:1}};};
-  await reader.remove(payload);await reader.remove(payload);assert.deepEqual(requests[0],requests[1]);assert.equal(requests[0].operation,collection);assert.equal(requests[0].op,'rotation_history_hide');
-  reader.request=async()=>({...scope,deletion:{operation_id:collection,deleted_count:1}});await assert.rejects(reader.remove(payload));
+test('A lost mixed Board and Rotation deletion checks only the exact original for each product',async()=>{
+  for(const note of [false,true]){
+    const scope=page(),requests=[];let lost=true;
+    const callWS=async message=>{
+      const request=JSON.parse(message.payload);requests.push(request);
+      if(lost){lost=false;throw new Error('Synthetic reply lost after commit');}
+      const result={...scope,revision:'2',entries:[],deletion:{operation_id:collection,deleted_count:2}};
+      if(requests.length===2)result.store_id=run;
+      return {payload:JSON.stringify({version:2,result})};
+    };
+    const hass={connection:{connected:true},user:{id:'synthetic-admin',is_admin:true},callWS};
+    const panel={epoch:1,dialog:{open:true},workspace:{_hass:hass},isNoteHistoryScope:note};
+    const reader=new RotationHistory(panel),client=new HistoryClient(new Set(['Blank']));
+    const payload=reader.deletion(scope,historyDeletion(scope,[single,run],collection));
+    const remove=()=>client.delete(payload,(request,recovering)=>reader.remove(request,recovering));
+    client.connect(hass);
+    await assert.rejects(remove(),/reply lost/);
+    assert.equal(client.pending,payload);
+    panel.workspace._hass={...hass,connection:{connected:true}};
+    client.disconnect();client.connect(panel.workspace._hass);
+    await assert.rejects(remove(),/not confirmed/);
+    assert.equal(client.pending,payload);
+    assert.equal((await remove()).deletion.deleted_count,2);
+    assert.equal(client.pending,null);
+    const original={...requests[0],original_only:true};
+    assert.equal(requests[0].op,'rotation_history_hide');
+    assert.equal(requests[0].product,note?'Note':undefined);
+    assert.deepEqual(requests[0].identities,[single,run]);
+    assert.deepEqual(requests.slice(1),[original,original]);
+  }
 });

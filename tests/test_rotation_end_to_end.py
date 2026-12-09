@@ -28,6 +28,38 @@ class RotationEndToEndTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
     definition = metadata.ConnectedRotationTests.definition
     save = metadata.ConnectedRotationTests.save
     query = metadata.ConnectedRotationTests.query
+    retag = metadata.ConnectedRotationTests.retag
+
+    async def test_saved_rotation_revision_is_rechecked_after_review_and_for_schedule(self):
+        board = await self.worker(partial(self.create, "alice"))
+        saved = await self.worker(partial(self.save, "alice", board))
+        operation = str(uuid4())
+        prepared = await self.api(
+            "alice",
+            "rotation_publish_prepare",
+            operation=operation,
+            target=BOARD,
+            name=saved["name"],
+            definition=saved["definition"],
+            source_id=saved["id"],
+            revision=saved["revision"],
+        )
+        await self.worker(partial(self.retag, "alice", saved, ["ReviewChanged"]))
+        result = await self.api(
+            "alice",
+            "rotation_publish_execute",
+            operation=operation,
+            permit=prepared["permit"],
+            confirmed=False,
+        )
+        self.assertEqual(result["state"], "blocked")
+        self.assertEqual(self.sends, [])
+        with self.assertRaisesRegex(LibraryError, "stale_revision"):
+            await self.schedule(
+                "alice",
+                saved["definition"],
+                saved_rotation=dict(identity=saved["id"], revision=saved["revision"]),
+            )
 
     async def test_saved_private_rotation_publish_retirement_schedule_and_history_keep_their_owners(
         self,
@@ -48,8 +80,10 @@ class RotationEndToEndTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
             "rotation_publish_prepare",
             operation=operation,
             target=BOARD,
-            name="Saved run",
+            name=saved["name"],
             definition=saved["definition"],
+            source_id=saved["id"],
+            revision=saved["revision"],
         )
         self.assertEqual(self.sends, [])
         await self.api(
@@ -91,7 +125,7 @@ class RotationEndToEndTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
             evidence = await host.call(host.store.original, UUID(row["id"]))
             self.assertEqual(evidence.publisher, run.publisher)
 
-    async def schedule(self, actor, definition, repeat="once"):
+    async def schedule(self, actor, definition, repeat="once", saved_rotation=None):
         page = await self.send(actor, "schedules")
         identity = str(uuid4())
         change = dict(
@@ -108,8 +142,14 @@ class RotationEndToEndTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
                 options={},
             ),
         )
+        source = {} if saved_rotation is None else {"saved_rotation": saved_rotation}
         await self.send(
-            actor, "schedule_rotation_change", change=change, private=True, confirmed=False
+            actor,
+            "schedule_rotation_change",
+            change=change,
+            private=True,
+            confirmed=False,
+            **source,
         )
         await self.library.scheduler.tick()
         return identity

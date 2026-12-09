@@ -1,6 +1,5 @@
 """Rotation admission through the existing connected role, transaction and receipt owner."""
 
-import json
 from dataclasses import replace
 from uuid import uuid4
 
@@ -17,7 +16,7 @@ from .domain.rotations import can_include_source, is_eligible_source
 from .domain.saved_rotation import SavedRotation
 
 
-def arguments(command, value):
+def arguments(command, value, *, product="Flagship"):
     try:
         if command == "rotation_save":
             wire.fields(
@@ -32,7 +31,7 @@ def arguments(command, value):
                 revision=wire.counter(value["revision"]),
                 name=normalize_name(value["name"]),
                 category_id=_identity(value["category_id"]),
-                definition=rotation_json.from_json(json.dumps(value["definition"])),
+                definition=rotation_json.from_data(value["definition"], product=product),
                 tags=HashtagSet(value["tags"]) if "tags" in value else None,
                 private=value.get("private", False),
             )
@@ -45,7 +44,10 @@ def arguments(command, value):
             targets = value["targets"]
             if type(targets) is not list or not 1 <= len(targets) <= 64:
                 raise LibraryError("invalid_rotation")
-            rows = tuple(arguments(command.removesuffix("_selected"), target) for target in targets)
+            rows = tuple(
+                arguments(command.removesuffix("_selected"), target, product=product)
+                for target in targets
+            )
             if len({row["identity"] for row in rows}) != len(rows):
                 raise LibraryError("invalid_rotation")
             return {"targets": rows}
@@ -108,9 +110,15 @@ class RotationCommands:
         exists = self.records.connection.execute(
             "SELECT 1 FROM rotations WHERE id=?", (identity,)
         ).fetchone()
-        return records.read(self.records, identity) if exists else None
+        return (
+            records.read(self.records, identity, product=self.records.product_scope)
+            if exists
+            else None
+        )
 
     def admit(self, command, args):
+        if command == "rotation_save" and args["definition"].product != self.records.product_scope:
+            raise LibraryError("invalid_rotation")
         if command in {
             "rotation_purge_selected",
             "rotation_restore_selected",
@@ -227,6 +235,8 @@ class RotationCommands:
                 continue
             identity = str(board)
             if identity in self.catalog._ranks:
+                if definition.product != "Flagship":
+                    raise LibraryError("unavailable_rotation_source")
                 state = self.catalog.get(identity)
                 if state.purged or (state.hidden and state.replacement_id is None):
                     raise LibraryError("unavailable_rotation_source")
@@ -234,13 +244,7 @@ class RotationCommands:
                 # that association is not deletion of an existing source.
                 self.owner.require("View", Resource("CatalogOriginal", catalog_asset=identity))
                 continue
-            source = self.owner.item(identity, "View")
-            if source.deleted:
-                raise LibraryError("unavailable_rotation_source")
-            if source.kind == "CatalogOriginal":
-                continue
-            owner, creator, restricted, lineage = self.records.ownership(identity)
-            ownership = Ownership(self.access.owner(owner), creator, bool(restricted), lineage)
+            ownership = self._source_ownership(identity, definition.product)
             if (
                 not self.access.principal.controller
                 and not can_include_source(self.access.principal.group, ownership)
@@ -248,6 +252,31 @@ class RotationCommands:
                 raise LibraryError("connected_unauthorized")
             private |= ownership.private
         return private
+
+    def _source_ownership(self, identity, product):
+        if product == "Note":
+            if not self.records.products:
+                raise LibraryError("unavailable_rotation_source")
+            # An execution-ledger write can examine rotations for either product.
+            # Fence the membership read by identity, product, lifecycle and role.
+            row = self.records.connection.execute(
+                "SELECT i.trashed,o.owner_group,o.creator_computer,o.private,o.lineage "
+                "FROM main.items i JOIN main.item_ownership o ON o.id=i.id "
+                "WHERE i.id=? AND i.device_type='Note'",
+                (identity,),
+            ).fetchone()
+            if row is None or row[0]:
+                raise LibraryError("unavailable_rotation_source")
+            ownership = Ownership(self.access.owner(row[1]), row[2], bool(row[3]), row[4])
+            self.owner.require(
+                "View", Resource("LibraryItem", ownership.owner_group, ownership.private)
+            )
+            return ownership
+        source = self.owner.item(identity, "View")
+        if source.deleted:
+            raise LibraryError("unavailable_rotation_source")
+        owner, creator, restricted, lineage = self.records.ownership(identity)
+        return Ownership(self.access.owner(owner), creator, bool(restricted), lineage)
 
     def execute(self, command, args):
         if command in {

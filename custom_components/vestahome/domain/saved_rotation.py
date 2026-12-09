@@ -1,9 +1,13 @@
 """Immutable saved rotation metadata; playback and publication contain no hashtags."""
 
+from __future__ import annotations
+
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from typing import Self, cast
 
 from . import rotation_json
 from .hashtags import HashtagSet
@@ -17,11 +21,11 @@ MAX_CHARACTERS = 3 * 1024 * 1024
 class SavedRotationError(ValueError):
     """Stable metadata rejection without echoing names, tags or captured messages."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__("invalid_saved_rotation")
 
 
-def _timestamp(value):
+def _timestamp(value: object) -> datetime:
     if (
         type(value) is not str
         or re.fullmatch(
@@ -32,19 +36,20 @@ def _timestamp(value):
     ):
         raise SavedRotationError()
     result = datetime.fromisoformat(value)
-    if result.utcoffset() is None or abs(result.utcoffset()) > timedelta(hours=14):
+    offset = result.utcoffset()
+    if offset is None or abs(offset) > timedelta(hours=14):
         raise SavedRotationError()
     return result
 
 
-def _timestamp_key(value):
+def _timestamp_key(value: str) -> tuple[datetime, int]:
     # datetime retains six digits; preserve the seventh for native tick ordering.
     instant = _timestamp(value)
     fraction = re.search(r"\.([0-9]{7})", value)
     return instant, int(fraction[1][-1]) if fraction else 0
 
 
-def _now():
+def _now() -> str:
     return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
@@ -62,7 +67,7 @@ class SavedRotation:
     deleted: bool = False
     deleted_utc: str | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         try:
             rotation_json.identity(self.id)
             rotation_json.identity(self.category_id)
@@ -96,10 +101,10 @@ class SavedRotation:
             raise SavedRotationError() from None
 
     @property
-    def has_content(self):
+    def has_content(self) -> bool:
         return not self.deleted and self.definition.has_content
 
-    def to_json(self):
+    def to_json(self) -> str:
         text = json.dumps(
             dict(
                 version=1,
@@ -123,49 +128,55 @@ class SavedRotation:
         return text
 
     @classmethod
-    def from_json(cls, text):
-        return cls._from_json(text, None)
+    def from_json(cls, text: object, *, product: str | None = "Flagship") -> Self:
+        return _decode_saved_rotation(
+            cls, text, lambda value: rotation_json.from_data(value, product=product)
+        )
 
     @classmethod
-    def _from_json(cls, text, decoder):
-        try:
-            value = rotation_json.object_from_json(text, MAX_CHARACTERS)
-            rotation_json.fields(
-                value,
-                (
-                    "version",
-                    "id",
-                    "name",
-                    "categoryId",
-                    "definition",
-                    "tags",
-                    "isPrivate",
-                    "ownerGroupId",
-                    "revision",
-                    "createdUtc",
-                    "isDeleted",
-                    "deletedUtc",
-                ),
-            )
-            if type(value["version"]) is not int or value["version"] != 1:
-                raise SavedRotationError()
-            return cls(
-                value["id"],
-                value["name"],
-                rotation_json.from_data(value["definition"])
-                if decoder is None
-                else decoder._definition(value["definition"]),
-                value["categoryId"],
-                HashtagSet(value["tags"]),
-                value["isPrivate"],
-                value["ownerGroupId"],
-                value["revision"],
-                value["createdUtc"],
-                value["isDeleted"],
-                value["deletedUtc"],
-            )
-        except ValueError, TypeError, KeyError, RecursionError, OverflowError:
-            raise SavedRotationError() from None
+    def from_stored_json(cls, text: object) -> Self:
+        """Decode the persisted product discriminator without granting read authority."""
+        return cls.from_json(text, product=None)
+
+
+def _decode_saved_rotation[T: SavedRotation](
+    record_type: type[T], text: object, decode_definition: Callable[[object], BoardRotation]
+) -> T:
+    try:
+        value = rotation_json.fields(
+            rotation_json.object_from_json(text, MAX_CHARACTERS),
+            (
+                "version",
+                "id",
+                "name",
+                "categoryId",
+                "definition",
+                "tags",
+                "isPrivate",
+                "ownerGroupId",
+                "revision",
+                "createdUtc",
+                "isDeleted",
+                "deletedUtc",
+            ),
+        )
+        if type(value["version"]) is not int or value["version"] != 1:
+            raise SavedRotationError()
+        return record_type(
+            cast(str, value["id"]),
+            cast(str, value["name"]),
+            decode_definition(value["definition"]),
+            cast(str, value["categoryId"]),
+            HashtagSet(value["tags"]),
+            cast(bool, value["isPrivate"]),
+            cast(str | None, value["ownerGroupId"]),
+            cast(int, value["revision"]),
+            cast(str, value["createdUtc"]),
+            cast(bool, value["isDeleted"]),
+            cast(str | None, value["deletedUtc"]),
+        )
+    except ValueError, TypeError, KeyError, RecursionError, OverflowError:
+        raise SavedRotationError() from None
 
 
 class SavedRotationDecoder:
@@ -175,29 +186,31 @@ class SavedRotationDecoder:
     MAX_KEY_CHARACTERS = 256 * 1024
     PROBE_MISSES = 8
 
-    def __init__(self):
-        self._definitions = {}
+    def __init__(self, *, product: str | None = "Flagship") -> None:
+        self._product = product
+        self._definitions: dict[str, BoardRotation] = {}
         self._characters = 0
         self._misses = 0
         self._reused = False
         self._disabled = False
 
-    def from_json(self, text):
+    def from_json(self, text: object) -> SavedRotation:
         if self._disabled:
-            return SavedRotation.from_json(text)
-        return SavedRotation._from_json(text, self)
+            if self._product is None:
+                return SavedRotation.from_stored_json(text)
+            return SavedRotation.from_json(text, product=self._product)
+        return _decode_saved_rotation(SavedRotation, text, self._definition)
 
-    def _definition(self, value):
+    def _definition(self, value: object) -> BoardRotation:
         # This private seam only receives the built-in JSON graph from the strict
         # outer parser, never arbitrary caller objects or previously admitted SQL.
         # Retain the former default-JSON nested length boundary before any reuse.
-        encoded = json.dumps(value)
-        if len(encoded) > rotation_json.MAX_CHARACTERS:
-            raise SavedRotationError()
+        document = rotation_json.RotationDocument(value)
+        encoded = document.cache_key
         if (definition := self._definitions.get(encoded)) is not None:
             self._reused = True
             return definition
-        definition = rotation_json._from_data(value)
+        definition = document.decode(self._product)
         self._misses += 1
         if self._misses >= self.PROBE_MISSES and not self._reused:
             # Unique-heavy batches keep the original decoder rather than paying

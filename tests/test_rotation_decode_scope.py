@@ -111,6 +111,6 @@ class RotationDecodeScopeTests(unittest.TestCase):
         self.assertEqual(decoder._characters, 0)
         with patch.object(SavedRotation, "from_json", wraps=SavedRotation.from_json) as original:
             self.assertEqual(decoder.from_json(self.text).to_json(), self.text)
-            original.assert_called_once_with(self.text)
+        original.assert_called_once_with(self.text, product="Flagship")
         with self.assertRaises(SavedRotationError):
             decoder.from_json(self.text.replace('"rows":6', '"rows":true'))

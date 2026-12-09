@@ -33,6 +33,7 @@ _STORAGE_FAILURE_CODES = frozenset(
         "catalog_startup_required",
         "catalog_transaction_required",
         "content_restore_pending",
+        "library_upgrade_failed",
         "invalid_owned_merge_extension",
         "library_busy",
         "library_not_ready",
@@ -172,13 +173,19 @@ def _backup_content(
 
 
 def _history_request(
-    history, payload, attribution=None, resolve_actor=None, *, include_saver=False
+    history,
+    payload,
+    attribution=None,
+    resolve_actor=None,
+    *,
+    include_saver=False,
+    before_commit=None,
 ):
     from .author_presentation import present
     from .history_wire import dispatch
     from .owned_merge_history import authors
 
-    encoded = dispatch(history, payload)
+    encoded = dispatch(history, payload, before_commit=before_commit)
     # Dispatch already performs fresh store admission. An empty projection has
     # no author/saver subjects, so a second admitted read cannot decorate it.
     document = json.loads(encoded)
@@ -739,7 +746,7 @@ class LibraryService:
 
         await self._call(prepare)
 
-    async def async_history_request(self, payload):
+    async def async_history_request(self, payload, *, before_commit=None):
         """Bounded parse/read/explicit initialization on the retained SQL worker."""
         self._admit()
         if type(payload) is not str or not 1 <= len(payload) <= 8192:
@@ -752,6 +759,7 @@ class LibraryService:
                     payload,
                     self.attribution_store,
                     getattr(self, "history_author", None),
+                    before_commit=before_commit,
                 )
             )
         )

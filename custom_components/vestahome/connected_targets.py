@@ -9,7 +9,7 @@ from .domain.library import LibraryError
 from .execution_targets import publication_visible
 
 
-async def read(host, access, request, admission):
+async def read(host, access, request, admission, *, include_note=False):
     """Read portable display metadata without creating profiles, bindings or jobs.
 
     Catalog presence identifies a target; it is neither a write grant nor proof
@@ -48,15 +48,24 @@ async def read(host, access, request, admission):
         profile = physical.get(identity)
         if profile is None:
             continue
+        product = profile["device_type"]
+        if product != "Flagship" and format_number != 2 and not include_note:
+            continue
         native = binding.native[identity]
         coordinator = resolve(native)
-        if coordinator is None or coordinator.closed or getattr(coordinator, "virtual", False):
+        if (
+            coordinator is None
+            or coordinator.closed
+            or getattr(coordinator, "virtual", False)
+            or getattr(coordinator, "product", "Flagship") != product
+        ):
             continue
         targets.append(
             dict(
                 id=identity,
                 name=profile["name"],
                 special_bit=profile["special_bit"],
+                **({"product": "Note"} if product == "Note" else {}),
                 **(presentation_row(snapshot, native, "physical") if snapshot is not None else {}),
                 **(
                     {"visible": False}

@@ -27,15 +27,17 @@ export class RotationDraftRefresh{
     return Boolean(capture.saved||editor.entries.length||editor.cleanDraft&&JSON.parse(editor.cleanDraft).entries.length);
   }
   async validate(capture,policy,check){
-    const editor=this.editor;this.current(capture,check);
+    const editor=this.editor,client=editor.client??editor.owner.client;
+    const current=()=>this.current(capture,check);
+    current();
     // The dirty baseline can still contain an occurrence removed from the
     // current draft. Validate it too before retaining any captured pixels.
     const baseline=editor.cleanDraft==null?[]:JSON.parse(editor.cleanDraft).entries,original=capture.saved?.definition?.entries||[];
     if(!Array.isArray(baseline)||!Array.isArray(original)||[editor.entries,baseline,original].some(entries=>entries.length>120))throw libraryError('invalid_library_response');
     const identities=new Set([...editor.entries,...baseline,...original].map(entry=>entry.board));
-    for(const identity of identities){await editor.owner.client.validateRotationSource(identity);this.current(capture,check);}
+    for(const identity of identities){await client.validateRotationSource(identity,current);current();}
     if(capture.saved){
-      const value=await editor.owner.client.transport('request',{version:2,op:'rotation_metadata',collection:policy.collection,identity:capture.saved.id});this.current(capture,check);
+      const value=await client.readRequest({version:2,op:'rotation_metadata',collection:policy.collection,identity:capture.saved.id},current);current();
       if(value?.id!==capture.saved.id||typeof value.revision!=='string'||!/^[1-9][0-9]{0,18}$/.test(value.revision)||BigInt(value.revision)>=2n**63n||typeof value.private!=='boolean'||value.ownership?.private!==value.private||typeof value.trashed!=='boolean'||typeof value.can_edit!=='boolean')throw libraryError('invalid_library_response');
       if(value.trashed)throw libraryError('connected_unauthorized');
       capture.detach=value.revision!==capture.saved.revision||!value.can_edit;

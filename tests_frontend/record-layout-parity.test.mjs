@@ -13,8 +13,8 @@ import {LibraryInlineEditors} from '../custom_components/vestahome/frontend/libr
 test('Library and History share the row frame, with a category column only in Library',()=>withRecordDom(()=>{
   const item={id:'row',name:'Example',author:'Codex',category_name:'Music',captured_utc:'2026-11-04T12:00:00Z',created_utc:'2026-11-04T12:00:00Z'},owner=Object.create(LibraryPanel.prototype);
   const nodes=new Map(),q=selector=>{if(!nodes.has(selector))nodes.set(selector,recordNode());return nodes.get(selector);};
-  const history={q,epoch:1,client:{pending:null},metadata:{display:{}},workspace:{values:new Set(['Blank'])},renderer(){},clear(){}};
-  HistoryPanel.prototype.adopt.call(history,{schema_version:5,initialized:true,entries:[{id:'history',target_name:'Target',published_utc:item.created_utc,source:'playground',kind:'board'}]});
+  const history=Object.assign(Object.create(HistoryPanel.prototype),{q,epoch:1,client:{pending:null},metadata:{display:{}},workspace:{values:new Set(['Blank'])},renderer(){},clear(){}});
+  history.adopt({revision:'1',schema_version:5,initialized:true,entries:[{id:'history',target_name:'Target',published_utc:item.created_utc,source:'playground',kind:'board'}]});
   const rows=[owner.savedBoardRow(item,recordNode('button')),owner.deletedBoardRow(item,recordNode('button')),recordRow(item).row,q('[data-entries]').children[0]];
   for(const [index,row] of rows.entries()){assert.equal(row.dataset.recordListRow,'');const [body,actions]=row.children;assert.equal(body.dataset.recordListSelection,'');assert.equal(body.children[0].dataset.recordListChoice,'');assert.equal(actions.dataset.recordListActions,'');assert.equal(actions.getAttribute('role'),'group');
     if(index<3)assert.equal(body.children[1].dataset.recordListMetadata,'');
@@ -57,9 +57,9 @@ test('The rotation editor uses one carousel height for empty, populated and scro
 
 test('History row whitespace preserves selection modifiers while preview clicks only restore focus',()=>withRecordDom(()=>{
   const nodes=new Map(),q=selector=>{if(!nodes.has(selector))nodes.set(selector,recordNode());return nodes.get(selector);},calls=[];
-  const history={q,epoch:1,dialog:{open:true},client:{pending:null},metadata:{display:{}},workspace:{isConnected:true,values:new Set(['Blank'])},renderer(){},clear(){},select:(entry,event)=>calls.push({entry,event})};
+  const history=Object.assign(Object.create(HistoryPanel.prototype),{q,epoch:1,dialog:{open:true},client:{pending:null},metadata:{display:{}},workspace:{isConnected:true,values:new Set(['Blank'])},renderer(){},clear(){},select:(entry,event)=>calls.push({entry,event})});
   const entry={id:'history',target_name:'Target',published_utc:'2026-11-04T12:00:00Z',source:'playground',kind:'board'};
-  HistoryPanel.prototype.adopt.call(history,{schema_version:5,initialized:true,entries:[entry]});
+  history.adopt({revision:'1',schema_version:5,initialized:true,entries:[entry]});
   const row=q('[data-entries]').children[0],choice=row.querySelector('[data-history-select]');
   const event={target:row.children[0],ctrlKey:true,shiftKey:true};row.onclick(event);assert.deepEqual(calls,[{entry,event}]);assert.equal(choice.focused,true);
   const preview=recordNode();preview.dataset.detail='';row.append(preview);row.onclick({target:preview});assert.equal(choice.focused,true);assert.equal(calls.length,1);
@@ -103,8 +103,8 @@ test('Scheduled frequency/state/zone/ownership badges are outside the common nam
 }));
 
 test('History uses the same identity stack without putting the publication-kind label in the date',()=>withRecordDom(()=>{
-  const nodes=new Map(),q=selector=>{if(!nodes.has(selector))nodes.set(selector,recordNode());return nodes.get(selector);};const panel={q,epoch:1,client:{pending:null},metadata:{display:{}},workspace:{values:new Set(['B','Blank'])},renderer(){},clear(){}};
-  const entry={id:'history',identity:'run',kind:'rotation',source:'playground',target_name:'Board room',published_utc:'2026-11-04T12:00:00Z',author:'Publisher'};HistoryPanel.prototype.adopt.call(panel,{schema_version:5,initialized:true,entries:[entry]});
+  const nodes=new Map(),q=selector=>{if(!nodes.has(selector))nodes.set(selector,recordNode());return nodes.get(selector);};const panel=Object.assign(Object.create(HistoryPanel.prototype),{q,epoch:1,client:{pending:null},metadata:{display:{}},workspace:{values:new Set(['B','Blank'])},renderer(){},clear(){}});
+  const entry={id:'history',identity:'run',kind:'rotation',source:'playground',target_name:'Board room',published_utc:'2026-11-04T12:00:00Z',author:'Publisher'};panel.adopt({revision:'1',schema_version:5,initialized:true,entries:[entry]});
   const choice=q('[data-entries]').children[0].querySelector('.history-select'),identity=choice.querySelector('.record-identity');assert.equal(identity.children[0].textContent,'Board room');assert.equal(identity.children[1].dateTime,entry.published_utc);assert.doesNotMatch(identity.children[1].textContent,/Published|Playground/);assert.match(choice.getAttribute('aria-description'),/rotation/);assert.equal(choice.querySelector('.author-badge').getAttribute('aria-label'),'Publisher');assert.ok(choice.querySelector('[role="tooltip"]'));
 }));
 

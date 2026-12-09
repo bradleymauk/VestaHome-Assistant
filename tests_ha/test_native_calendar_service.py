@@ -197,8 +197,9 @@ async def test_registered_calendar_rejects_large_range_and_write_service(hass, n
     state = native_calendar
     state.rows[:] = [row(state.target)]
     start = datetime(2030, 1, 1, tzinfo=UTC)
-    with pytest.raises(HomeAssistantError, match="VestaHome schedule calendar is unavailable"):
+    with pytest.raises(HomeAssistantError) as failure:
         await events(hass, state.entity_id, start, start + timedelta(days=367))
+    assert failure.value.translation_key == "schedule_calendar_unavailable"
     count = len(state.workers)
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
@@ -301,8 +302,9 @@ async def test_registered_calendar_corrupt_sql_is_refused_without_repair(hass, s
 
     damaged = await fixture.library.service._read(damage)
     start = datetime(2030, 1, 1, tzinfo=UTC)
-    with pytest.raises(HomeAssistantError, match="VestaHome schedule calendar is unavailable"):
+    with pytest.raises(HomeAssistantError) as failure:
         await events(hass, fixture.state.entity_id, start, start + timedelta(days=1))
+    assert failure.value.translation_key == "schedule_calendar_unavailable"
 
     def raw():
         with closing(fixture.store._connect(readonly=True)) as connection:

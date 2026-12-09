@@ -59,7 +59,7 @@ class HashtagSet:
 
     tags: tuple[Hashtag, ...]
 
-    def __init__(self, values=()):
+    def __init__(self, values: object = ()) -> None:
         if not isinstance(values, (tuple, list)):
             raise HashtagError()
         unique = {}
@@ -75,7 +75,7 @@ class HashtagSet:
         )
 
     @property
-    def display(self):
+    def display(self) -> tuple[str, ...]:
         return tuple(tag.display for tag in self.tags)
 
     def to_json(self):

@@ -21,7 +21,7 @@ class ConnectedBoardSettingsTests(ConnectedLibraryFixture, unittest.IsolatedAsyn
     worker = host_tests.ConnectedLibraryHostTests.worker
     send = host_tests.ConnectedLibraryHostTests.send
 
-    def setup_settings(self):
+    def setup_settings(self, product="Flagship"):
         self.native = [
             dict(
                 native="native-board",
@@ -29,7 +29,7 @@ class ConnectedBoardSettingsTests(ConnectedLibraryFixture, unittest.IsolatedAsyn
                 name="Shared board",
                 location="Living room",
                 endpoint="http://192.0.2.1",
-                device_type="Flagship",
+                device_type=product,
                 provider="Local",
                 appearance="Black",
                 special_bit="Heart",
@@ -271,11 +271,28 @@ class ConnectedBoardSettingsTests(ConnectedLibraryFixture, unittest.IsolatedAsyn
                 await adapter.load_existing()
 
     async def test_controller_edit_preserves_quiet_hours_and_original_lookup_never_replays(self):
-        self.setup_settings()
+        await self.verify_controller_edit_original("Flagship")
+
+    async def test_note_controller_edit_uses_same_policy_and_original(self):
+        await self.verify_controller_edit_original("Note")
+
+    async def verify_controller_edit_original(self, product):
+        self.setup_settings(product)
         ready = await self.initialize()
         current = ready["snapshot"]
-        profile = current["boards"][0] | dict(name="New name", special_bit="Degree")
+        profile = current["boards"][0] | dict(
+            name="New name", special_bit="Heart" if product == "Note" else "Degree"
+        )
         operation = str(uuid4())
+        with self.assertRaises(LibraryError):
+            await self.call(
+                "alice",
+                "board_settings_update",
+                operation=operation,
+                revision="1",
+                profile=profile,
+                confirmed=True,
+            )
         result = await self.call(
             op="board_settings_update",
             operation=operation,
@@ -283,6 +300,7 @@ class ConnectedBoardSettingsTests(ConnectedLibraryFixture, unittest.IsolatedAsyn
             profile=profile,
             confirmed=True,
         )
+        self.assertEqual(result["snapshot"]["boards"][0], profile)
         self.assertEqual(result["snapshot"]["quiet_hours"], current["quiet_hours"])
         self.assertEqual(result["snapshot"]["preferred"], current["preferred"])
         self.assertEqual(result, await self.call(op="board_settings_original", operation=operation))

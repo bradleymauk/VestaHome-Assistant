@@ -42,7 +42,7 @@ test('Saved and Deleted Previous retain scope/projection and clear all selection
 });
 
 test('Wheel navigation crosses only a list edge and preserves the scroll direction',async()=>{
-  const {value,events,next,q}=fixture();value.client.page=async(op,args)=>{events.push({op,args});return {generation:'9',entries:[{id:'new'}],previous_cursor:{anchor:'before-new'},next_cursor:{anchor:'after-new'}};};
+  const {value,events,next,q}=fixture();value.client.page=async(op,args)=>{events.push({op,args});return {generation:'9',entries:[{id:'new',category_id:args.category_id}],previous_cursor:{anchor:'before-new'},next_cursor:{anchor:'after-new'}};};
   const list=q('[data-items]'),navigation=value.getLibraryNavigation();
   let prevented=0;const wheel=deltaY=>({deltaY,preventDefault(){prevented++;}});
   Object.assign(list,{scrollTop:40,scrollHeight:200,clientHeight:100});
@@ -138,7 +138,7 @@ test('Modified Home/End stays page-bounded for focus-only and range selection',a
 
 test('Endpoint selection rejects generation category view and failed page reads before admitting targets',async()=>{
   for(const view of ['saved','deleted'])for(const mode of ['generation','category','view','failed']){
-    const {value,key,q,events}=keyboardFixture(view);value.client.page=async()=>{if(mode==='failed')throw {code:'library_unavailable'};if(mode==='category')q('[data-category]').value='other';if(mode==='view')value.view='graphics';return {generation:mode==='generation'?'10':'9',entries:[{id:'new'}],next_cursor:null,previous_cursor:null};};
+    const {value,key,q,events}=keyboardFixture(view);value.client.page=async()=>{if(mode==='failed')throw {code:'library_unavailable'};if(mode==='category')q('[data-category]').value='other';if(mode==='view')value.view='boards';return {generation:mode==='generation'?'10':'9',entries:[{id:'new'}],next_cursor:null,previous_cursor:null};};
     await assert.rejects(value.handleLibraryKey(key('End',1)),{code:mode==='generation'?'stale_page':mode==='failed'?'library_unavailable':'library_session_changed'});assert.equal(value.selected,null);assert.deepEqual(value.pageEntries,[]);assert.equal(events.some(item=>item.point),false);
   }
 });

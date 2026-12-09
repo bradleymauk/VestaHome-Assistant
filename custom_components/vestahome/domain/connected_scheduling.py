@@ -5,7 +5,7 @@ import json
 import re
 
 from .connected_access import Resource, evaluate, group_identity
-from .scheduling import ScheduleError, is_quiet, local_time, zone
+from .scheduling import ScheduleError, instant, is_quiet, local_time, zone
 
 
 def signature(entry):
@@ -101,6 +101,47 @@ def approved(entry):
     return value is not None and value["definition"] == signature(entry)
 
 
+def can_retime(access, schedule):
+    view = evaluate(access.principal, "View", schedule)
+    if view == "Redacted":
+        return access.actor.controller or access.principal.role == "Admin"
+    return (
+        access.actor.controller
+        and view == "Allowed"
+        and not schedule.private
+        and schedule.owner is not None
+    )
+
+
+def schedule_permissions(principal, schedule, *, stored_private=None):
+    """Project Schedule permissions for an authenticated principal and exact resource."""
+    redacted = evaluate(principal, "View", schedule) != "Allowed"
+    return dict(
+        private=schedule.private if stored_private is None else stored_private,
+        redacted=redacted,
+        own_group=not redacted and schedule.owner == principal.group,
+        can_edit=evaluate(principal, "EditSchedule", schedule) == "Allowed",
+        can_cancel=evaluate(principal, "CancelSchedule", schedule) == "Allowed",
+    )
+
+
+def quiet_approval(access, entry, quiet, confirmed, *, resume=False):
+    if approved(entry):
+        return entry["ownership"]["approval"]
+    due = instant(entry["local"], entry["zone"])
+    if due is None or not is_quiet(quiet, due, entry["zone"]):
+        return None
+    if (
+        resume
+        or evaluate(access.principal, "ApproveQuietHoursOverride", Resource("SharedSettings"))
+        != "ConfirmationRequired"
+    ):
+        raise ScheduleError("quiet_hours")
+    if not confirmed:
+        raise ScheduleError("connected_confirmation_required")
+    return dict(definition=signature(entry), by=access.actor.digest.hex())
+
+
 def quiet_from_shared(value):
     """Shared day zero is Sunday; Python weekday zero is Monday."""
     return dict(
@@ -134,22 +175,20 @@ def project(access, entry, quiet, *, payload=False, profiles=None):
             "reason",
         )
     }
-    decision = evaluate(access.principal, "View", resource(access, entry))
-    redacted = decision != "Allowed"
+    schedule = resource(access, entry)
+    permissions = schedule_permissions(
+        access.principal, schedule, stored_private=entry["ownership"]["private"]
+    )
+    redacted = permissions["redacted"]
     due = instant(entry["local"], entry["zone"])
     row.update(
-        private=entry["ownership"]["private"],
-        redacted=redacted,
+        **permissions,
         label="Private scheduled message" if redacted else "Scheduled message",
         creator_computer=None if redacted else entry["ownership"]["creator"],
-        own_group=resource(access, entry).owner == access.principal.group,
-        can_edit=evaluate(access.principal, "EditSchedule", resource(access, entry)) == "Allowed",
-        can_cancel=evaluate(access.principal, "CancelSchedule", resource(access, entry))
-        == "Allowed",
         quiet_conflict=due is not None and is_quiet(quiet, due, entry["zone"]),
         quiet_approved=approved(entry),
     )
-    profile = (profiles or {}).get(resource(access, entry).owner, {}) if not redacted else {}
+    profile = (profiles or {}).get(schedule.owner, {}) if not redacted else {}
     row.update(
         author=(
             profile.get("name")

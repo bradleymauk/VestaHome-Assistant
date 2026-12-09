@@ -2,17 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withRecordDom} from './record-test-dom.mjs';
 import {deletedFixture,deletedId,deletedFlush} from './deleted-rotation-fixture.mjs';
-import {LIBRARY_RECORD_ROTATION_BATCH,LIBRARY_RECORD_ROTATION_WINDOW,libraryRecordRotationMetadata} from '../custom_components/vestahome/frontend/library-record-rotation-reader.js';
+import {LIBRARY_RECORD_INITIAL_PREVIEW_COUNT,LIBRARY_RECORD_ROTATION_WINDOW,libraryRecordRotationMetadata} from '../custom_components/vestahome/frontend/library-record-rotation-reader.js';
 import {RotationDraftRefresh,detachDeletedRotationDraft} from '../custom_components/vestahome/frontend/rotation-draft-refresh.js';
 import {LibraryRecovery} from '../custom_components/vestahome/frontend/library-recovery.js';
 
 const event=(target,extra={})=>({target,preventDefault(){this.prevented=true;},stopPropagation(){},...extra});
 
-for(const saved of [true,false])test(`${saved?'Saved':'Deleted'} Rotation expansion retries a peer Board generation without refreshing Boards`,()=>withRecordDom(async document=>{
+for(const saved of [true,false])for(const knownBoardScope of [true,false])test(`${saved?'Saved':'Deleted'} Rotation expansion reads through Board churn (prior Board authority ${knownBoardScope})`,()=>withRecordDom(async document=>{
   const {owner,view,state}=await deletedFixture(document,2);
   owner.view=saved?'saved':'deleted';
   for(const row of state.entries)Object.assign(row,{trashed:!saved,deleted_utc:saved?null:row.deleted_utc});
-  owner.pageScope={generation:'99',authority:{collection:state.collection,policy_revision:state.revision}};
+  owner.pageScope=knownBoardScope?{generation:'99',authority:{collection:state.collection,policy_revision:state.revision}}:null;
   owner.items=()=>assert.fail('Rotation expansion should not reread the hidden Board list');
   let moved=false;
   state.hook=request=>{
@@ -21,7 +21,7 @@ for(const saved of [true,false])test(`${saved?'Saved':'Deleted'} Rotation expans
   await view.selectSection('rotations');
   assert.equal(moved,true);
   assert.equal(view.scope.generation,'101');
-  assert.equal(owner.pageScope.generation,'99');
+  assert.equal(owner.pageScope?.generation,knownBoardScope?'99':undefined);
   assert.equal(view.host.hidden,false);
   assert.equal(view.rows.size,2);
   assert.ok(view.categories.children.length>1);
@@ -139,8 +139,8 @@ test('Deleted Rotations returns to All when Saved loses its last item',()=>fixtu
 
 test('Deleted defers previews until expansion and requests one batch and shares the existing category rail with exactly one open section',()=>fixture(async({view,state,boardRail,home,anchor,owner})=>{
   assert.equal(view.scope.generation,'100');assert.equal(view.payloads.size,0);assert.equal(state.requests.filter(row=>row.op.startsWith('rotation_get')).length,0);assert.equal(view.rows.size,40);assert.equal(view.host.hidden,true);assert.equal(boardRail.parentElement,view.boardPanel);
-  await view.selectSection('rotations');assert.equal(state.requests.filter(row=>row.op==='rotation_get_batch').length,1);assert.equal(state.requests.filter(row=>row.op==='rotation_get').length,0);assert.equal(view.payloads.size,LIBRARY_RECORD_ROTATION_BATCH);assert.equal(view.section,'rotations');assert.equal(view.host.hidden,false);assert.equal(view.boardHeader.getAttribute('aria-expanded'),'false');assert.equal(view.rotationHeader.getAttribute('aria-expanded'),'true');assert.equal(view.list.querySelectorAll('[data-rendered]').length,LIBRARY_RECORD_ROTATION_BATCH*2);
-  view.rotationHeader.click();assert.equal(view.section,'boards');owner.view='graphics';view.clear();assert.equal(boardRail.parentElement,home);assert.equal(boardRail.nextSibling,anchor);
+  await view.selectSection('rotations');assert.equal(state.requests.filter(row=>row.op==='rotation_get_batch').length,1);assert.equal(state.requests.filter(row=>row.op==='rotation_get').length,0);assert.equal(view.payloads.size,LIBRARY_RECORD_INITIAL_PREVIEW_COUNT);assert.equal(view.section,'rotations');assert.equal(view.host.hidden,false);assert.equal(view.boardHeader.getAttribute('aria-expanded'),'false');assert.equal(view.rotationHeader.getAttribute('aria-expanded'),'true');assert.equal(view.list.querySelectorAll('[data-rendered]').length,LIBRARY_RECORD_INITIAL_PREVIEW_COUNT*2);
+  view.rotationHeader.click();assert.equal(view.section,'boards');owner.view='boards';view.clear();assert.equal(boardRail.parentElement,home);assert.equal(boardRail.nextSibling,anchor);
 }));
 
 test('Native recovery flags enable restore independently of active editing and keep purge denied',()=>fixture(async({view,state})=>{
@@ -170,9 +170,9 @@ test('Preview batches continue a byte-limited suffix without rereading the prefi
   state.previewLimit=2;
   await view.selectSection('rotations');
   const batch=state.requests.find(request=>request.op==='rotation_get_batch');
-  assert.equal(batch.identities.length,LIBRARY_RECORD_ROTATION_BATCH);
+  assert.equal(batch.identities.length,LIBRARY_RECORD_INITIAL_PREVIEW_COUNT);
   assert.deepEqual(state.requests.filter(request=>request.op==='rotation_get_batch').slice(1).map(request=>request.identities[0]),batch.identities.filter((_,index)=>index>0&&index%2===0));assert.equal(state.requests.filter(request=>request.op==='rotation_get').length,0);
-  assert.equal(view.payloads.size,LIBRARY_RECORD_ROTATION_BATCH);
+  assert.equal(view.payloads.size,LIBRARY_RECORD_INITIAL_PREVIEW_COUNT);
 }));
 
 test('A reordered preview batch leaves only verified metadata without a point-read retry',()=>fixture(async({view,state,owner})=>{
@@ -205,7 +205,7 @@ test('Keyboard range selection, Ctrl+A and End address metadata outside the firs
 }));
 
 test('Category switches paint replacement metadata before previews and still show the empty category',()=>fixture(async({view,state,folder,empty})=>{
-  await view.selectSection('rotations');let release;state.hook=request=>request.op==='rotation_get_batch'?new Promise(resolve=>release=resolve):null;const pending=view.selectCategory(folder);await deletedFlush();assert.equal(view.category,folder);assert.equal(view.rows.size,20);assert.ok(view.payloads.size<20);state.hook=null;release();await pending;assert.equal(view.payloads.size,LIBRARY_RECORD_ROTATION_BATCH);await view.selectCategory(empty);assert.equal(view.rows.size,0);assert.equal(view.payloads.size,0);assert.equal(view.list.children[0].textContent,'no deleted rotations');
+  await view.selectSection('rotations');let release;state.hook=request=>request.op==='rotation_get_batch'?new Promise(resolve=>release=resolve):null;const pending=view.selectCategory(folder);await deletedFlush();assert.equal(view.category,folder);assert.equal(view.rows.size,20);assert.ok(view.payloads.size<20);state.hook=null;release();await pending;assert.equal(view.payloads.size,LIBRARY_RECORD_INITIAL_PREVIEW_COUNT);await view.selectCategory(empty);assert.equal(view.rows.size,0);assert.equal(view.payloads.size,0);assert.equal(view.list.children[0].textContent,'no deleted rotations');
 }));
 
 test('Metadata pagination includes all records without loading their definitions eagerly',()=>fixture(async({view,state})=>{
@@ -213,7 +213,7 @@ test('Metadata pagination includes all records without loading their definitions
 },125));
 
 test('Restore captures selected metadata and preserves an unrelated editor draft without hydrating more definitions',()=>fixture(async({owner,view,state})=>{
-  await view.selectSection('rotations');const draft=owner.editorDraft,entries=view.filtered();view.select(entries[30]);view.select(entries[31],{ctrlKey:true});const gets=state.requests.filter(row=>row.op==='rotation_get_batch').length;await view.lifecycle('restore');const writes=state.requests.filter(row=>row.op==='execute');assert.equal(writes.length,1);assert.equal(writes[0].command,'rotation_restore_selected');assert.deepEqual(writes[0].arguments.targets.map(row=>row.identity),[entries[30].id,entries[31].id]);assert.equal(state.requests.filter(row=>row.op==='rotation_get_batch').length,gets);assert.equal(owner.editorDraft,draft);assert.equal(owner.refreshes,0);assert.equal(view.payloads.size,LIBRARY_RECORD_ROTATION_BATCH);assert.equal(view.scope.generation,'101');assert.equal(view.rows.size,38);assert.equal(owner.library.querySelector('[data-status]').textContent,'');
+  await view.selectSection('rotations');const draft=owner.editorDraft,entries=view.filtered();view.select(entries[30]);view.select(entries[31],{ctrlKey:true});const gets=state.requests.filter(row=>row.op==='rotation_get_batch').length;await view.lifecycle('restore');const writes=state.requests.filter(row=>row.op==='execute');assert.equal(writes.length,1);assert.equal(writes[0].command,'rotation_restore_selected');assert.deepEqual(writes[0].arguments.targets.map(row=>row.identity),[entries[30].id,entries[31].id]);assert.equal(state.requests.filter(row=>row.op==='rotation_get_batch').length,gets);assert.equal(owner.editorDraft,draft);assert.equal(owner.refreshes,0);assert.equal(view.payloads.size,LIBRARY_RECORD_INITIAL_PREVIEW_COUNT);assert.equal(view.scope.generation,'101');assert.equal(view.rows.size,38);assert.equal(owner.library.querySelector('[data-status]').textContent,'');
 }));
 
 test('Purge is cancel-first and verifies one removal delta for the captured selection',()=>fixture(async({view,state,owner})=>{
@@ -279,7 +279,7 @@ test('Authority or malformed payload failures retire cached previews before adop
 }));
 
 test('Hidden/retired windows and modifier composition cannot drive Board paging or stale selection',()=>fixture(async({view,owner})=>{
-  const entries=view.filtered(),first=view.rows.get(entries[0].id);view.select(entries[0]);assert.equal(view.selection.size,0);await view.selectSection('rotations');for(const flags of [{isComposing:true},{altKey:true}])view.key(event(first.choice,{key:'End',...flags}));assert.equal(view.selection.size,0);owner.view='graphics';view.clear();view.key(event(first.choice,{key:'a',ctrlKey:true}));assert.equal(view.selection.size,0);
+  const entries=view.filtered(),first=view.rows.get(entries[0].id);view.select(entries[0]);assert.equal(view.selection.size,0);await view.selectSection('rotations');for(const flags of [{isComposing:true},{altKey:true}])view.key(event(first.choice,{key:'End',...flags}));assert.equal(view.selection.size,0);owner.view='boards';view.clear();view.key(event(first.choice,{key:'a',ctrlKey:true}));assert.equal(view.selection.size,0);
 }));
 
 test('Malformed newly reached payloads cannot enter a window or leave cached deleted pixels visible',()=>fixture(async({view,state,owner})=>{
@@ -287,5 +287,54 @@ test('Malformed newly reached payloads cannot enter a window or leave cached del
 }));
 
 test('A retired held window cannot clear, invalidate or unlock a newly admitted view',()=>fixture(async({view,state,owner})=>{
-  await view.selectSection('rotations');const catalog=view.catalog,payloads=new Map(view.payloads);let release;state.hook=request=>request.op==='rotation_get_batch'?new Promise(resolve=>release=resolve):null;const pending=view.loadWindow(16);await deletedFlush();owner.epoch++;view.clear();const freshScope={...catalog.scope},freshCatalog={...catalog,scope:freshScope};view.commit({epoch:view.epoch,catalog:freshCatalog,category:'',payloads},()=>{});const operation={};owner.workOwner=operation;owner.working=true;state.hook=null;release();await pending;assert.equal(owner.invalidations,0);assert.equal(view.scope,freshScope);assert.equal(view.payloads.size,LIBRARY_RECORD_ROTATION_BATCH);assert.equal(owner.workOwner,operation);assert.equal(owner.working,true);
+  await view.selectSection('rotations');const catalog=view.catalog,payloads=new Map(view.payloads);let release;state.hook=request=>request.op==='rotation_get_batch'?new Promise(resolve=>release=resolve):null;const pending=view.loadWindow(16);await deletedFlush();owner.epoch++;view.clear();const freshScope={...catalog.scope},freshCatalog={...catalog,scope:freshScope};view.commit({epoch:view.epoch,catalog:freshCatalog,category:'',payloads},()=>{});const operation={};owner.workOwner=operation;owner.working=true;state.hook=null;release();await pending;assert.equal(owner.invalidations,0);assert.equal(view.scope,freshScope);assert.equal(view.payloads.size,LIBRARY_RECORD_INITIAL_PREVIEW_COUNT);assert.equal(owner.workOwner,operation);assert.equal(owner.working,true);
+}));
+
+test('Note Saved and Deleted use shared Rotation rows and typed previews on cold expansion',()=>withRecordDom(async document=>{
+  const {owner,view,state,client,collection}=await deletedFixture(document,2);
+  client.product='Note';
+  owner.client={owned:true,generation:1,
+    ownedPolicy:async()=>assert.fail('A Note Rotation must not use the Flagship connection'),
+    transport:async()=>assert.fail('A Note Rotation must not use the Flagship connection')};
+  Object.assign(owner,{noteLibraryOpener:{},view:'saved'});
+  Object.assign(owner.getBoardPresentation(),{client,
+    reviewPage:null,clearSelection(){}});
+  owner.boardNavigation=owner.boardPresentation;
+  for(const [index,row] of state.entries.entries()){
+    row.trashed=index===1;
+    if(!row.trashed)row.deleted_utc=null;
+    row.definition={...row.definition,version:2,product:'Note',entries:row.definition.entries.map(entry=>({...entry,
+      message:{version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))}}))};
+  }
+  for(const tab of ['saved','deleted']){
+    owner.view=tab;
+    view.resetNavigation();
+    await view.selectSection('rotations');
+    await view.windowTask;
+    assert.equal(view.rows.size,1);
+    assert.equal(view.host.hidden,false);
+    assert.equal(view.payloads.values().next().value.definition.entries[0].message.rows,3);
+    assert.equal(view.categories.children[0].children[1].textContent,'1');
+  }
+  const held=Promise.withResolvers(),release=Promise.withResolvers();
+  state.hook=async request=>{
+    if(!['rotation_get','rotation_get_batch'].includes(request.op))return;
+    state.hook=null;
+    held.resolve();
+    await release.promise;
+  };
+  owner.view='saved';
+  view.resetNavigation();
+  await view.selectSection('rotations',{waitForPreview:false});
+  await held.promise;
+  owner.view='deleted';
+  view.resetNavigation();
+  await view.selectSection('rotations',{waitForPreview:false});
+  release.resolve();
+  await view.windowTask;
+  assert.equal(view.rows.size,1);
+  assert.equal(view.payloads.size,1);
+  assert.ok([...view.payloads.values()].every(row=>row.trashed));
+  assert.ok(state.requests.filter(request=>request.op.startsWith('rotation_')).every(request=>request.product==='Note'));
+  assert.equal(owner.refreshes,0);
 }));

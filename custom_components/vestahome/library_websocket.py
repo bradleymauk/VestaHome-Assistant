@@ -58,6 +58,7 @@ _ERRORS = frozenset(
         "library_not_ready",
         "library_closed",
         "library_store_missing",
+        "library_upgrade_failed",
         "invalid_library_store",
         "unsupported_library_schema",
         "library_unavailable",
@@ -144,18 +145,15 @@ async def websocket_library(hass, connection, msg):
         _error(connection, msg["id"], "library_not_ready")
         return
     if action == "status":
+        from .frontend_targets import shared_execution_required
+
         connection.send_result(
             msg["id"],
             {
                 "state": owner.service.state,
                 "error": _code(owner.error) if owner.error else None,
                 "catalog": owner.service.catalog_supported,
-                **(
-                    {"connected": True}
-                    if getattr(owner, "connected_required", False)
-                    or getattr(owner, "connected_library", None) is not None
-                    else {}
-                ),
+                **({"connected": True} if shared_execution_required(owner) else {}),
             },
         )
         return
@@ -172,7 +170,11 @@ async def websocket_library(hass, connection, msg):
     try:
         try:
             if action == "retry":
-                await owner.async_start()
+                if (
+                    not getattr(owner, "connected_required", False)
+                    or getattr(owner, "connected_library", None) is not None
+                ):
+                    await owner.async_start()
                 result = {
                     "state": owner.service.state,
                     "error": _code(owner.error) if owner.error else None,
@@ -193,6 +195,8 @@ async def websocket_library(hass, connection, msg):
                     payload = await connected_request(
                         hass, connection, owner, msg.get("payload"), lease
                     )
+                elif getattr(owner, "connected_required", False):
+                    raise LibraryError("connected_unauthorized")
                 else:
                     from .publication_author import ASSISTANT_ACTOR
 

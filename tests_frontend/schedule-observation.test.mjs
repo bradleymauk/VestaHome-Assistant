@@ -33,10 +33,11 @@ test('A Schedule action drains an existing observation and suppresses its stale 
 });
 
 test('Late Schedule observations cannot replace retired sessions, selections, drafts or confirmations',async()=>{
-  for(const mode of ['epoch','connection','generation','selection','page','editor','confirmation','pending','disconnected']){
+  for(const mode of ['epoch','connection','actor','generation','selection','page','editor','confirmation','pending','disconnected']){
     const {panel}=fixture(),held=deferred(),scope=panel.page;let adoptions=0;
     panel.client.list=()=>held.promise;panel.adopt=()=>adoptions++;const observation=panel.observe();
     if(mode==='epoch')panel.epoch++;if(mode==='connection')panel.workspace._hass.connection={};if(mode==='generation')panel.client.generation++;
+    if(mode==='actor')panel.workspace._hass.user={id:'replacement',is_admin:true};
     if(mode==='selection')panel.selectedId='another';if(mode==='page')panel.page={...scope};if(mode==='editor')panel.edit.open=true;
     if(mode==='confirmation')panel.confirm.open=true;if(mode==='pending')panel.client.pending={};if(mode==='disconnected')panel.workspace.isConnected=false;
     held.resolve({...scope,generation:'2'});await observation;assert.equal(adoptions,0,mode);assert.equal(panel.workDrain,null,mode);
@@ -58,6 +59,47 @@ test('A genuine Schedule read failure invalidates the view while preserving the 
   assert.ok(events.includes('clear reader'));assert.match(panel.q('[data-status]').textContent,/Shared schedules are unavailable/);assert.equal(panel.workDrain,null);
 });
 
+test('A superseded Schedule list leaves the admitted rows, selection and recovery state intact',async()=>{
+  const {panel,action,events}=fixture(),page=panel.page;
+  panel.client.list=async()=>{throw {code:'connected_schedule_read_superseded'};};
+  await panel.observe();
+  await panel.open(true);
+  assert.equal(panel.page,page);
+  assert.equal(panel.selectedId,'selected');
+  assert.equal(action.disabled,false);
+  assert.ok(!events.some(event=>event.startsWith('clear')));
+  assert.equal(panel.q('[data-status]').textContent,'');
+});
+
+test('A held Schedule display proof cannot settle a failed read after navigation',async()=>{
+  const {panel,events}=fixture(),held=deferred(),entered=deferred();
+  panel.client.list=async()=>{throw new Error('synthetic read failure');};
+  panel.client.verifyScheduleDisplay=async()=>{entered.resolve();return held.promise;};
+  const read=panel.observe();
+  await entered.promise;
+  const replacement={...panel.page,generation:'2'};
+  panel.epoch++;
+  panel.adopt(replacement);
+  events.length=0;
+  held.resolve(true);
+  assert.equal(await read,false);
+  assert.equal(panel.page,replacement);assert.equal(panel.readFailed,false);assert.deepEqual(events,[]);
+});
+
+test('A native Schedule action error keeps the editor while a list error retires it',async()=>{
+  const {panel}=fixture(),scope=panel.page;
+  panel.client.connected=false;panel.edit.open=true;
+  panel.edit.close=()=>{panel.edit.open=false;};
+  panel.confirm.close=()=>{panel.confirm.open=false;};
+  const draft=panel.capture={scope};
+  const error=Object.assign(new Error('synthetic unavailable'),{code:'schedules_unavailable'});
+  await panel.run(async()=>{throw error;});
+  assert.equal(panel.page,scope);assert.equal(panel.capture,draft);assert.equal(panel.edit.open,true);
+  panel.client.list=async()=>{throw error;};
+  await panel.open(true);
+  assert.equal(panel.page,null);assert.equal(panel.capture,null);assert.equal(panel.edit.open,false);
+});
+
 test('Queued Schedule actions cannot dispatch after connection retirement',async()=>{
   for(const mode of ['connection','generation','epoch','closed']){
     const {panel}=fixture(),held=deferred();let calls=0;panel.client.list=()=>held.promise;
@@ -65,4 +107,45 @@ test('Queued Schedule actions cannot dispatch after connection retirement',async
     if(mode==='connection')panel.workspace._hass.connection={};if(mode==='generation')panel.client.generation++;if(mode==='epoch')panel.epoch++;if(mode==='closed')panel.dialog.open=false;
     held.resolve(scope);await Promise.all([observation,operation]);assert.equal(calls,0,mode);assert.equal(panel.working,false,mode);assert.equal(panel.workDrain,null,mode);
   }
+});
+
+
+test('Note Schedule observation uses the shared read lifetime and never calls the Flagship reader',async()=>{
+  const {panel,action}=fixture(),held=deferred();
+  panel.connectedWatch.stop=()=>{};
+  panel.noteMode=true;
+  panel.noteScheduleScope='virtual-boards';
+  panel.client.pendingNoteSchedule=null;
+  panel.client.list=({note})=>{assert.equal(note,true);return held.promise;};
+  const page={note:true,state:'ready',store_id:'note',generation:3,entries:[],targets:[]};
+  panel.adopt(page);
+  const observation=panel.observe();
+  assert.equal(panel.working,false);
+  assert.equal(action.disabled,false);
+  held.resolve({...page,generation:4});
+  await observation;
+  assert.equal(panel.page.generation,4);
+  panel.client.pendingNoteSchedule={request_id:'held-original'};
+  panel.client.list=()=>assert.fail('An original lookup requires its own action');
+  assert.equal(await panel.observe(),undefined);
+});
+
+
+test('Note Schedule cancellation submits the reviewed selection through one Note mutation',async()=>{
+  const {panel}=fixture(),calls=[];
+  panel.noteMode=true;
+  panel.noteScheduleScope='virtual-boards';
+  const entries=[{id:'first',state:'active'},{id:'second',state:'paused'}];
+  panel.page={note:true,state:'ready',store_id:'note',generation:1,entries};
+  panel.client.pendingNoteSchedule=null;
+  panel.client.change=(intent,{page})=>{assert.equal(page.note,true);calls.push([page,intent.op,{ids:intent.entries.map(row=>row.id)}]);};
+  panel.run=operation=>operation();
+  const target={matches:()=>false,closest:()=>null};
+  panel.finishCancellationSelection=()=>{};
+  panel.key({key:'a',ctrlKey:true,target,currentTarget:target,preventDefault(){}},entries[0],0);
+  assert.deepEqual([...panel.cancelSelection],['first','second']);
+  panel.cancelEntries(entries);
+  assert.deepEqual(calls,[[panel.page,'delete_selected',{ids:['first','second']}]]);
+  panel.cancelEntries([entries[0],{...entries[1]}]);
+  assert.equal(calls.length,1);
 });

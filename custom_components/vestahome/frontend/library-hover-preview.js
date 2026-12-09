@@ -24,6 +24,11 @@ export class LibraryHoverPreview {
   async read(owner) {
     const valid=()=>this.owner===owner&&this.api.current(owner);
       try {
+        if(owner.readVerified){
+          const item=await owner.readVerified(valid);
+          if(valid()&&!owner.group?.querySelector('.library-inline-board-preview'))this.show(owner,item);
+          return;
+        }
         const entry=owner.entry,item=await this.api.read(entry);if(!valid())return;
         if(item.id!==entry.id||item.revision!==entry.revision||Boolean(item.is_original)!==Boolean(entry.is_original)||Boolean(this.api.trashed(item))!==Boolean(owner.scope.trashed)||item.category_id!==entry.category_id||(item.is_original&&item.purged))return;
         const page=await this.api.page(owner.scope);if(!valid()||page.generation!==owner.scope.generation)return;

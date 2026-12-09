@@ -1,6 +1,8 @@
 """Stopped-host Note migration exercises the real maintenance and Library owners."""
 
 import json
+import shutil
+import sqlite3
 import subprocess
 import sys
 import unittest
@@ -10,8 +12,11 @@ from unittest.mock import patch
 
 from custom_components.vestahome import content_backup
 from custom_components.vestahome import note_library_upgrade as upgrade
+from custom_components.vestahome.connected_library_repository import is_connected_repository
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.library import LibraryError
+from custom_components.vestahome.domain.message import NoteMessage
+from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.library_installation import InstallationRepository
 from tests.test_connected_library import ConnectedLibraryFixture, live
 
@@ -22,6 +27,8 @@ class NoteLibraryUpgradeTests(ConnectedLibraryFixture, unittest.TestCase):
     def setUp(self):
         super().setUp()
         self.workspace = Path(self.enterContext(TemporaryDirectory())) / "stage"
+        self.startup_backups = self.directory.parent / f".{self.directory.name}-library-upgrades"
+        self.addCleanup(shutil.rmtree, self.startup_backups, ignore_errors=True)
         self.board = self.create("alice", "Retained Flagship", private=True)
         args = dict(name="Pending Flagship", category_id=SAVED_CATEGORY_ID, message=self.message)
         self.pending, _ = self.prepare("alice", "create", args)
@@ -63,11 +70,130 @@ class NoteLibraryUpgradeTests(ConnectedLibraryFixture, unittest.TestCase):
             self.directory, self.workspace, plan, rollback=rollback, confirm=True
         )
 
-    def reopen(self):
-        repository = InstallationRepository(self.directory / upgrade.DATABASE, connected_fresh=True)
+    def reopen(self, *, automatic=False):
+        repository = InstallationRepository(
+            self.directory / upgrade.DATABASE, connected_fresh=True, upgrade_on_start=automatic
+        )
         repository.validate_startup()
         self.repository = repository.repository
         return self.repository.schema_version
+
+    def test_startup_backs_up_and_upgrades_once(self):
+        original = self.capture_files()
+        generation = int(self.generation())
+        self.assertEqual(self.reopen(automatic=True), 10)
+        self.assertTrue(is_connected_repository(self.repository))
+        self.assert_flagship()
+        self.assertEqual(int(self.generation()), generation + 2)
+        (prepared,) = self.startup_backups.glob("7-to-9-*")
+        self.assertEqual(
+            content_backup.validate_backup(prepared / "backup").library.generation, generation
+        )
+        for name, data in original.items():
+            self.assertEqual((prepared / "plan" / "original" / name).read_bytes(), data)
+        with patch.object(upgrade, "stage", side_effect=AssertionError("already upgraded")):
+            self.assertEqual(self.reopen(automatic=True), 10)
+        self.assertEqual(int(self.generation()), generation + 2)
+
+    def test_startup_backup_failure_keeps_original_and_retries(self):
+        original = self.capture_files()
+        error = content_backup.BackupError("content_backup_unavailable")
+        with (
+            patch.object(content_backup, "backup", side_effect=error),
+            self.assertRaisesRegex(LibraryStorageError, "library_upgrade_failed"),
+        ):
+            self.reopen(automatic=True)
+        self.assertEqual(self.capture_files(), original)
+        self.assertEqual(tuple(self.startup_backups.iterdir()), ())
+        self.assertEqual(self.reopen(automatic=True), 10)
+
+    def test_startup_resumes_sealed_attempt_after_failed_swap(self):
+        original = self.capture_files()
+
+        def fail_before_replace(phase):
+            if phase == "cutover_before_replace":
+                raise OSError
+
+        with (
+            patch.object(upgrade, "_phase", side_effect=fail_before_replace),
+            self.assertRaisesRegex(LibraryStorageError, "library_upgrade_failed"),
+        ):
+            self.reopen(automatic=True)
+        self.assertEqual(self.capture_files(), original)
+        with patch.object(content_backup, "backup", wraps=content_backup.backup) as backup:
+            self.assertEqual(self.reopen(automatic=True), 10)
+        self.assertEqual(backup.call_count, 1)
+        self.assert_flagship()
+
+    def test_startup_reopens_completed_swap_after_interruption(self):
+        generation = int(self.generation())
+
+        def fail_after_replace(phase):
+            if phase == "cutover_after_replace":
+                raise OSError
+
+        with (
+            patch.object(upgrade, "_phase", side_effect=fail_after_replace),
+            self.assertRaisesRegex(LibraryStorageError, "library_upgrade_failed"),
+        ):
+            self.reopen(automatic=True)
+        with patch.object(upgrade, "stage", wraps=upgrade.stage) as stage:
+            self.assertEqual(self.reopen(automatic=True), 10)
+        self.assertEqual(stage.call_count, 1)
+        self.assertEqual(int(self.generation()), generation + 2)
+        self.assert_flagship()
+
+    def test_v9_receipt_product_is_migrated_without_changing_outcomes(self):
+        plan = upgrade.stage(self.directory, self.workspace)["plan_id"]
+        self.apply(plan)
+        self.reopen()
+        db = self.directory / upgrade.DATABASE
+        change = dict(
+            product="Note",
+            command="create",
+            generation=self.generation(),
+            arguments=dict(
+                name="Retained Note",
+                category_id=SAVED_CATEGORY_ID,
+                message=NoteMessage.blank().to_data(),
+            ),
+        )
+        token = self.request("alice", "prepare", **change)["token"]
+        receipt = self.request("alice", "execute", **change, token=token, confirmed=False)
+        with sqlite3.connect(db) as connection:
+            sequence = connection.execute(
+                "SELECT sequence FROM note_library_operations"
+            ).fetchone()[0]
+            receipts = connection.execute("SELECT * FROM receipts ORDER BY sequence").fetchall()
+        connection.close()
+        self.assertEqual(self.reopen(automatic=True), 10)
+        with sqlite3.connect(db) as connection:
+            self.assertEqual(
+                connection.execute("SELECT * FROM receipts ORDER BY sequence").fetchall(), receipts
+            )
+            self.assertEqual(
+                connection.execute(
+                    "SELECT product FROM connected_operations WHERE sequence=?", (sequence,)
+                ).fetchone(),
+                ("Note",),
+            )
+            self.assertIsNone(
+                connection.execute(
+                    "SELECT 1 FROM sqlite_schema WHERE name='note_library_operations'"
+                ).fetchone()
+            )
+        connection.close()
+        self.assertEqual(self.request("alice", "reconcile", product="Note", token=token), receipt)
+        with self.assertRaisesRegex(LibraryError, "operation_mismatch"):
+            self.request("alice", "reconcile", token=token)
+        self.assert_flagship()
+
+    def test_fresh_startup_creates_current_schema_without_backup(self):
+        source = self.workspace / upgrade.DATABASE
+        repository = InstallationRepository(source, connected_fresh=True, upgrade_on_start=True)
+        with patch.object(content_backup, "backup", side_effect=AssertionError("fresh store")):
+            self.assertEqual(repository.validate_startup().generation, 0)
+        self.assertEqual(repository.repository.schema_version, 10)
 
     def assert_flagship(self):
         self.assertEqual(self.request("alice", "get", identity=self.board["id"]), self.board)

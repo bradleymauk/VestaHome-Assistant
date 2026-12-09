@@ -46,7 +46,7 @@ export function reorderedRotationCategories(entries,source,{direction=null,targe
 
 export async function readRotationCategoryOrder(client,check){
   const before=await client.ownedPolicy();check();
-  const page=await rotationMetadataPages((op,args)=>client.transport('request',{version:2,op,collection:before.collection,...args}),check,'rotation_categories');
+  const page=await rotationMetadataPages((op,args)=>client.transport('request',{version:2,op,collection:before.collection,...(client.product==='Note'?{product:'Note'}:{}),...args}),check,'rotation_categories');
   const after=await client.ownedPolicy();check();
   if(before.collection!==after.collection||before.policy_revision!==after.policy_revision||before.generation!==page.generation||after.generation!==page.generation)throw changed();
   rotationCategoryOptions(page.entries);

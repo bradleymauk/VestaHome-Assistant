@@ -1,13 +1,16 @@
 import { validateMessage, TRANSITIONS } from './editor.js';
+import {captureBrowserAuthority} from './record-read-scope.js';
+
+const accessLost=code=>['unauthorized','not_admin','auth_invalid','board_visibility_changed'].includes(code);
 
 function dispose(unsubscribe) {
   if (!unsubscribe) return;
   try { Promise.resolve(unsubscribe()).catch(() => {}); } catch { /* Already closed. */ }
 }
 
-function validateState(state, values) {
+function validateState(state, values, product) {
   if(state?.history_status!==undefined&&!['idle','pending','saved','failed'].includes(state.history_status))throw new Error('Invalid History status.');
-  validateMessage(state?.current, values);
+  validateMessage(state?.current, values, product);
   if (typeof state.read_success !== 'boolean' || typeof state.stale !== 'boolean' ||
       !['idle','sending','acknowledged','delivery_uncertain','failed','cancelled_before_dispatch'].includes(state.publish_status) ||
       !['idle','pending','matched','different','failed','superseded'].includes(state.readback_status)) {
@@ -38,14 +41,16 @@ export class BoardSession {
     this.reconnecting = false;
   }
   setNotice(text,error=false){this.notice=text;this.noticeIsError=error;}
-  async connect(hass, entryId, values, {retry=false}={}) {
-    const previous = entryId === this.entryId ? this.state : null;
+  async connect(hass, entryId, values, {retry=false,product='Flagship'}={}) {
+    const previous = entryId === this.entryId && product === this.product && this.authority?.(hass) ? this.state : null;
     this.disconnect();
     this.state = previous;
     this.hass = hass;
     this.entryId = entryId;
+    this.product = product;
     this.values = values;
     this.connection = hass.connection;
+    this.authority = captureBrowserAuthority(hass);
     const generation = this.generation;
     this.onLost = () => { if (this.generation === generation) { clearTimeout(this.resumeTimer);this.resumeTimer=null;this.stream++; dispose(this.unsubscribe); this.unsubscribe=null; this.ready=false;this.reconnecting=true; this.setNotice('Connection lost. Draft retained.',true); this.changed(); } };
     this.onReady = () => { if (this.generation === generation&&!this.ready&&!(this.subscribing?.generation===generation&&this.subscribing.stream===this.stream)) {this.resumeAttempt=0;this.subscribe(generation);} };
@@ -67,16 +72,19 @@ export class BoardSession {
       const unsubscribe = await this.connection.subscribeMessage(event => {
         if (generation !== this.generation || stream !== this.stream) return;
         if (!event || typeof event !== 'object') return;
-        if (event.closed) {
+        const authorized=this.authority(this.hass);
+        if (event.closed||!authorized) {
+          const code=authorized?event.code:'unauthorized';
+          if(accessLost(code)){this.state=null;this.quietBlocked=false;}
           // Closure is terminal for this callback, including a late first
           // payload or unsubscribe promise. Only a fresh read stream may resume.
           this.stream++;clearTimeout(this.resumeTimer);this.resumeTimer=null;
           dispose(this.unsubscribe);this.unsubscribe=null;this.ready=false;
           this.setNotice('Board unavailable. Draft retained. Reconnect to resume.',true);this.changed();
-          if(event.code==='board_unavailable')this.resume(generation,this.stream);return;
+          if(code==='board_unavailable'||code==='board_visibility_changed')this.resume(generation,this.stream);return;
         }
         if (!Number.isInteger(event.sequence) || event.sequence <= sequence) return;
-        try { validateState(event.state, this.values); } catch { this.ready = false; this.setNotice('Invalid board update.',true); this.changed(); return; }
+        try { validateState(event.state, this.values, this.product); } catch { this.ready = false; this.setNotice('Invalid board update.',true); this.changed(); return; }
         if (sequence === 0 && /Connection lost|Unable to subscribe|Board unavailable|Invalid board update|No selected board is loaded|Unable to load boards|Waiting for Home Assistant/.test(this.notice)) this.setNotice('');
         sequence = event.sequence;
         this.state = event.state;
@@ -84,12 +92,13 @@ export class BoardSession {
         this.ready = true;
         this.reconnecting = false;
         this.changed();
-      }, { type: 'vestahome/subscribe', entry_id: this.entryId }, { resubscribe: false });
+      }, this.observationRequest('vestahome/subscribe'), { resubscribe: false });
       if (generation !== this.generation || stream !== this.stream) dispose(unsubscribe);
       else this.unsubscribe = unsubscribe;
     } catch(error) {
       if (generation === this.generation && stream === this.stream) {
-        const denied=['unauthorized','not_admin','auth_invalid'].includes(error?.code);
+        const denied=accessLost(error?.code)||!this.authority(this.hass);
+        if(denied){this.state=null;this.quietBlocked=false;}
         this.reconnecting=!denied&&(retry||this.reconnecting);
         this.ready=false;this.setNotice('Unable to subscribe. Use Reconnect.',true);this.changed();
         if(!denied&&(this.resumeAttempt||this.reconnecting))this.resume(generation,stream);
@@ -118,18 +127,21 @@ export class BoardSession {
     this.busy = false;
     if (!preserveState) this.state = null;
   }
+  observationRequest(type) {
+    return {type,entry_id:this.entryId,...(this.product==='Note'?{product:'Note'}:{})};
+  }
   get canSend() {
-    return this.ready && this.connection?.connected !== false && !this.busy && this.state?.read_success &&
+    return this.product!=='Note' && this.ready && this.authority?.(this.hass) && this.connection?.connected !== false && !this.busy && this.state?.read_success &&
       this.state.publish_status !== 'sending' && this.state.readback_status !== 'pending';
   }
   async refresh() {
-    if (this.busy || !this.hass || this.connection?.connected === false) return false;
+    if (this.busy || !this.authority?.(this.hass) || this.connection?.connected === false) return false;
     const generation = this.generation;
     this.busy = true; this.changed();
     try {
-      const state = await this.hass.callWS({ type: 'vestahome/refresh', entry_id: this.entryId });
-      if (generation !== this.generation) return false;
-      validateState(state, this.values);
+      const state = await this.hass.callWS(this.observationRequest('vestahome/refresh'));
+      if (generation !== this.generation || !this.authority(this.hass)) return false;
+      validateState(state, this.values, this.product);
       // The stream is the observation owner. A queued promise continuation must
       // not replace a newer event from the same WebSocket message batch.
       this.setNotice('');
@@ -143,21 +155,25 @@ export class BoardSession {
   }
   async send(draft, strategy, tuning={}) {
     if (!this.canSend) return;
-    const generation = this.generation;
+    const {generation,stream,hass,entryId}=this;
+    const current=()=>generation===this.generation&&stream===this.stream&&this.authority(hass);
     const revision = draft.revision;
     const message = draft.message();
     const options=strategy?{strategy,...(tuning.step_size!==undefined?{step_size:tuning.step_size}:{}),...(tuning.step_interval_ms!==undefined?{step_interval_ms:tuning.step_interval_ms}:{})}:{};
     validateMessage(message, this.values);
+    const request={type:'vestahome/send',entry_id:entryId,message:JSON.stringify(message),
+      ...options,...(tuning.quiet_override===true?{quiet_override:true}:{})};
     this.busy = true; this.setNotice(this.state?.virtual ? 'Publishing to Playground…' : 'Sending…'); this.changed();
     try {
-      await this.hass.callWS({ type: 'vestahome/send', entry_id: this.entryId,
-        message: JSON.stringify(message), ...options,...(tuning.quiet_override===true?{quiet_override:true}:{}) });
+      if(!current())return;
+      await hass.callWS(request);
+      if(!current())return;
       this.quietBlocked=false;
-      if (generation !== this.generation) return;
       this.setNotice(this.state?.virtual ? (draft.revision === revision ? 'Published locally to Playground. No hardware contacted.' : 'Previous draft published locally to Playground. Newer edits remain unsent.') : draft.revision === revision ? 'Acknowledged. Waiting for observed readback.' : 'Previous draft acknowledged. Newer edits remain unsent.');
     } catch(error) {
-      if (generation === this.generation){this.quietBlocked=error?.code==='quiet_hours';this.setNotice(this.quietBlocked?'Quiet hours blocked publication. Choose Publish again to review a one-publication override.':this.state?.virtual ? 'Playground publication not confirmed. Refresh local Current before retrying.' : 'Delivery not confirmed. Do not retry automatically; refresh before deciding.',true);}
+      if(current()){this.quietBlocked=error?.code==='quiet_hours';this.setNotice(this.quietBlocked?'Quiet hours blocked publication. Choose Publish again to review a one-publication override.':this.state?.virtual ? 'Playground publication not confirmed. Refresh local Current before retrying.' : 'Delivery not confirmed. Do not retry automatically; refresh before deciding.',true);}
     } finally {
+      // A retired stream still releases its action slot on the same target.
       if (generation === this.generation) { this.busy = false; this.changed(); }
     }
   }

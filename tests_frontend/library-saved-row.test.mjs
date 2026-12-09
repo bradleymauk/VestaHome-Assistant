@@ -30,7 +30,7 @@ test('Saved and Deleted expand exactly one verified board in its row, lazily reu
     (view==='saved'?value.savedSelection:value.deletedSelection).add('another');value.syncInlineLibraryPreview();assert.equal(value.inlineBoardPreview,null);assert.equal(host.children.includes(preview),false);
     (view==='saved'?value.savedSelection:value.deletedSelection).delete('another');value.syncInlineLibraryPreview();assert.equal(renders,2);
     value.inlineSaved={};value.syncInlineLibraryPreview();assert.equal(value.inlineBoardPreview,null);
-    value.inlineSaved=null;value.view='graphics';value.syncInlineLibraryPreview();assert.equal(value.inlineBoardPreview,null);
+    value.inlineSaved=null;value.view='boards';value.syncInlineLibraryPreview();assert.equal(value.inlineBoardPreview,null);
   }
 }));
 
@@ -77,7 +77,7 @@ test('Saved Edit routes directly to the clicked row without changing selection o
 
 test('Busy uncertain multiple editing original wrong-view or detached rows cannot invoke row actions',async()=>{
   for(const mode of ['busy','uncertain','multiple','editing','original','view','detached','unknown']){
-    const {value,row,item,events}=fixture();if(mode==='busy')value.working=true;if(mode==='uncertain')value.client.unresolved=true;if(mode==='multiple')value.savedSelection.add('target');if(mode==='editing')value.inlineSaved={};if(mode==='original')item.is_original=true;if(mode==='view')value.view='graphics';if(mode==='detached')row.isConnected=false;if(mode==='unknown')value.pageEntries=[];
+    const {value,row,item,events}=fixture();if(mode==='busy')value.working=true;if(mode==='uncertain')value.client.unresolved=true;if(mode==='multiple')value.savedSelection.add('target');if(mode==='editing')value.inlineSaved={};if(mode==='original')item.is_original=true;if(mode==='view')value.view='boards';if(mode==='detached')row.isConnected=false;if(mode==='unknown')value.pageEntries=[];
     value.beginSavedEdit=()=>assert.fail('Blocked Edit');for(const action of ['edit','delete','load'])await value.activateSavedRow(row,action);assert.deepEqual(events,[]);
   }
 });

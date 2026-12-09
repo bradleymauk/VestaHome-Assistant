@@ -5,7 +5,7 @@ import {navigationRoot} from './library-test-dom.mjs';
 
 // Metadata/control routing only; not a browser or installed HA verification.
 function fixture(catalog=true) {
-  const calls=[],nodes=new Map(),tabs=['saved','graphics','deleted'].map(view=>({dataset:{view},setAttribute(){}}));
+  const calls=[],nodes=new Map(),tabs=['saved','boards','deleted'].map(view=>({dataset:{view},setAttribute(){}}));
   const select={value:'',options:[],replaceChildren(...values){this.options=values;},get selectedOptions(){return this.options.filter(option=>option.value===this.value);}};
   const library={open:true,querySelector:key=>{if(key==='[data-category]')return select;if(!nodes.has(key))nodes.set(key,{style:{},replaceChildren(){}});return nodes.get(key);},querySelectorAll:()=>tabs};
   const category=()=>({id:'category',name:'Birthday',revision:'1',category_id:null});
@@ -26,29 +26,73 @@ test('Tab switching reloads counts for the requested projection even when genera
   await value.items(null,()=>{});assert.deepEqual(value.pageEntries.map(entry=>entry.id),['user']);assert.equal(value.pageScope.users_only,true);assert.equal(value.categoryPage.counts.active,'1');
   assert.equal(calls[0].options.users_only,true);assert.equal(calls[1].options.users_only,true);
   assert.equal(calls[0].options.include_details,true);assert.equal(calls[1].options.include_details,undefined);
-  calls.length=0;value.view='graphics';await value.items(null,()=>{});assert.deepEqual(value.pageEntries.map(entry=>entry.id),['original','user']);assert.equal(value.categoryPage.counts.active,'31');assert.equal(value.categoryUsersOnly,false);assert.equal(calls.length,2);assert.equal(calls.every(call=>call.options.users_only===undefined),true);
+  calls.length=0;value.view='boards';await value.items(null,()=>{});assert.deepEqual(value.pageEntries.map(entry=>entry.id),['original','user']);assert.equal(value.categoryPage.counts.active,'31');assert.equal(value.categoryUsersOnly,false);assert.equal(calls.length,2);assert.equal(calls.every(call=>call.options.users_only===undefined),true);
   assert.equal(calls.every(call=>call.options.include_details===undefined),true);
   value.view='saved';await value.items(null,()=>{});calls.length=0;value.view='deleted';await value.items(null,()=>{});assert.equal(value.pageScope.trashed,true);assert.equal(calls.every(call=>call.options.users_only===undefined),true);assert.equal(calls.length,3);assert.equal(calls.at(-1).op,'deleted_originals');
 }));
 
 test('Changing Library tabs removes an invisible category filter before the Deleted read',async()=>{
-  const {value,library}=fixture();value.view='graphics';library.querySelector('[data-category]').value='color-only';let read=0;
+  const {value,library}=fixture();value.view='boards';library.querySelector('[data-category]').value='color-only';let read=0;
   value.run=async(_root,operation)=>operation(()=>{});value.items=async()=>{read++;assert.equal(value.view,'deleted');assert.equal(library.querySelector('[data-category]').value,'');};
   await value.switchLibraryView('deleted');assert.equal(read,1);await value.switchLibraryView('deleted');assert.equal(read,1);
 });
 
-test('Returning from Rotations rebuilds a Color Field-only carousel even though the underlying view is graphics',async()=>{
-  const {value,library}=fixture();value.view='graphics';value.galleryRotationActive=true;value.rotation={active:false};
+test('Returning from Rotations rebuilds a Color Field-only Boards carousel',async()=>{
+  const {value,library}=fixture();value.view='boards';value.galleryRotationActive=true;value.rotation={active:false};
   library.querySelector('[data-category]').value='color-only';let reads=0,selections=0;
   value.run=async(_root,operation)=>operation(()=>{});
   value.items=async()=>{reads++;assert.equal(library.querySelector('[data-category]').value,'color-only');value.galleryRotationActive=false;};
   value.selectInitialLibraryItem=async()=>{selections++;};
-  await value.switchLibraryView('graphics');assert.equal(reads,1);assert.equal(selections,0);
-  await value.switchLibraryView('graphics');assert.equal(reads,1);
+  await value.switchLibraryView('boards');assert.equal(reads,1);assert.equal(selections,0);
+  await value.switchLibraryView('boards');assert.equal(reads,1);
+});
+
+test('A held tab read cannot own layout after a newer view starts',async()=>{
+  const {value,library}=fixture();
+  const reads=new Map(),resets=[],layouts=[];
+  value.view='boards';
+  value.boardNavigation={refresh:view=>new Promise(resolve=>reads.set(view,resolve))};
+  value.recordRotations={resetNavigation:()=>resets.push(value.view),active:()=>false};
+  value.libraryLayout={view:view=>layouts.push(view)};
+  const saved=value.switchLibraryView('saved'),deleted=value.switchLibraryView('deleted');
+  assert.deepEqual(resets,['saved','deleted']);
+  assert.deepEqual(layouts,['saved','deleted']);
+  reads.get('saved')();
+  await saved;
+  assert.equal(value.view,'deleted');
+  assert.equal(library.dataset.librarySwitching,'true');
+  reads.get('deleted')();
+  await deleted;
+  assert.equal(library.dataset.librarySwitching,undefined);
+});
+
+test('Note Save continues only for the original tab intent',async()=>{
+  const {value,library}=fixture();
+  const reads=[],opened=[];
+  const source={connect(){},refresh:view=>new Promise(resolve=>reads.push({view,resolve}))};
+  Object.assign(value,{boardPresentation:source,beginLibrarySession(){this.librarySession=(this.librarySession??0)+1;},
+    rotation:{},show(){library.open=true;},openNoteSave:()=>opened.push(value.view)});
+  const query=library.querySelector;
+  library.querySelector=selector=>selector.startsWith('[data-view=')?{focus(){}}:query(selector);
+  const trigger={};
+  library.open=false;
+  const pending=value.openLibraryForNote(trigger,null,null,'saved');
+  const deleted=value.switchLibraryView('deleted'),revisited=value.switchLibraryView('saved');
+  assert.deepEqual(reads.map(read=>read.view),['saved','deleted','saved']);
+  reads[1].resolve();reads[2].resolve();
+  await Promise.all([deleted,revisited]);
+  reads[0].resolve();
+  await pending;
+  assert.deepEqual(opened,[]);
+  library.open=false;
+  const current=value.openLibraryForNote(trigger,null,null,'saved');
+  reads[3].resolve();
+  await current;
+  assert.deepEqual(opened,['saved']);
 });
 
 test('Changing Library tabs clears previous operation status before reading the next view',async()=>{
-  for(const source of ['graphics','deleted'])for(const destination of ['graphics','deleted']){
+  for(const source of ['boards','deleted'])for(const destination of ['boards','deleted']){
     if(source===destination)continue;
     const {value,library}=fixture();value.view=source;const status=library.querySelector('[data-status]');status.textContent='Move/order saved. Nothing was published.';
     value.run=async(_root,operation)=>operation(()=>{});let release;const gate=new Promise(resolve=>release=resolve);
@@ -60,11 +104,11 @@ test('Changing Library tabs clears previous operation status before reading the 
 
 test('Blocked, invalid or same-tab navigation preserves pending operation feedback',async()=>{
   for(const mode of ['working','unresolved','same','invalid']){
-    const {value,library}=fixture();value.view='graphics';value.working=mode==='working';value.client.unresolved=mode==='unresolved';
+    const {value,library}=fixture();value.view='boards';value.working=mode==='working';value.client.unresolved=mode==='unresolved';
     const status=library.querySelector('[data-status]');status.textContent='Check original outcome before continuing.';
     value.run=()=>assert.fail('Blocked navigation must not dispatch or clear feedback');
-    await value.switchLibraryView(mode==='same'?'graphics':mode==='invalid'?'unknown':'saved');
-    assert.equal(status.textContent,'Check original outcome before continuing.');assert.equal(value.view,'graphics');
+    await value.switchLibraryView(mode==='same'?'boards':mode==='invalid'?'unknown':'saved');
+    assert.equal(status.textContent,'Check original outcome before continuing.');assert.equal(value.view,'boards');
   }
 });
 
@@ -82,7 +126,7 @@ test('Navigation retains previous pixels but invalidates targets while loading; 
 
 test('Legacy Saved does not send catalog-only flags, while a stale count projection cannot be adopted',()=>options(async()=>{
   const legacy=fixture(false);await legacy.value.items(null,()=>{});assert.equal(legacy.calls.every(call=>call.options.users_only===undefined),true);
-  const {value}=fixture();value.categories=async()=>{};
+  const {value}=fixture();value.readCatalogCategories=async()=>({generation:'8',entries:[]});
   await assert.rejects(value.items(null,()=>{}),{code:'stale_page'});assert.deepEqual(value.pageEntries,[]);assert.equal(value.pageScope,null);
 }));
 

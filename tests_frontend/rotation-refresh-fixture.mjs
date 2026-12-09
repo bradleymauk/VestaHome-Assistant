@@ -51,10 +51,16 @@ export async function refreshFixture({browsing=false,active=true}={}){
         const changes=state.rotationPeerChanges??(state.savedCategory?[{...saved,category_id:state.savedCategory,revision:state.savedRevision}]:[]);
         const boardChanges=state.boardPeerChanges??[];
         const delta=!state.declinePeerDelta&&(changes.length||boardChanges.length)
-          &&changes.length+boardChanges.length<=32&&request.generation===state.generation
+          &&changes.length+boardChanges.length<=(request.compact_moves?128:32)&&request.generation===state.generation
           ?{format:1,collection:state.collection,base_generation:request.base_generation,generation:state.generation,
-            policy_revision:state.revision,entries:boardChanges,category_order:null,
-            ...(changes.length?{rotations:changes.map(({definition,...row})=>row)}:{})}:null;
+            policy_revision:state.revision,entries:request.compact_moves?[]:boardChanges,category_order:null,
+            ...(request.compact_moves&&boardChanges.length?{
+              moves:{kind:'boards',rows:boardChanges.map(({id,category_id,revision})=>({id,category_id,revision}))},
+              active_counts:state.boardPeerCounts,
+            }:{}),
+            ...(changes.length?(request.compact_moves
+              ?{moves:{kind:'rotations',rows:changes.map(({id,category_id,revision})=>({id,category_id,revision}))}}
+              :{rotations:changes.map(({definition,...row})=>row)}):{})}:null;
         result={delta};break;
       }
       case 'board_category_counts':{
@@ -113,24 +119,28 @@ export async function refreshFixture({browsing=false,active=true}={}){
     return {payload:JSON.stringify({version:2,result})};
   }});
   await client.status();
+  // The fixture starts with a verified Library page. Learn its collection
+  // before a test stages an original belonging to that page.
+  await client.ownedPolicy();
+  state.requests.length=0;
   const library=recordNode('dialog');library.open=true;
-  for(const [tag,key,value] of [['select','category',''],['div','items',''],['nav','categoryRail',''],['p','error',''],['p','empty',''],['p','status',''],['button','restoreBundled',''],['button','view','graphics']])library.append(tagged(tag,key,value));
-  library.querySelector('[data-view]').dataset.view='graphics';
+  for(const [tag,key,value] of [['select','category',''],['div','items',''],['nav','categoryRail',''],['p','error',''],['p','empty',''],['p','status',''],['button','restoreBundled',''],['button','view','boards']])library.append(tagged(tag,key,value));
+  library.querySelector('[data-view]').dataset.view='boards';
   const detail=recordNode();detail.className='library-detail';detail.append(tagged('div','detail'));library.append(detail);
-  const panel=Object.assign(Object.create(LibraryPanel.prototype),{library,client,workspace:{isConnected:true,shadowRoot:recordNode(),values:client.values},epoch:1,librarySession:1,view:'graphics',working:false,savedId:root,undo:[],pageEntries:[],pageScope:{generation:'1',category_id:null,trashed:false,authority:{collection,policy_revision:'7'}},categoryPage:null,galleryOffset:0,
+  const panel=Object.assign(Object.create(LibraryPanel.prototype),{library,client,workspace:{isConnected:true,shadowRoot:recordNode(),values:client.values},epoch:1,librarySession:1,view:'boards',working:false,savedId:root,undo:[],pageEntries:[],pageScope:{generation:'1',category_id:null,trashed:false,authority:{collection,policy_revision:'7'}},categoryPage:null,galleryOffset:0,
     save:{open:false},edit:{},purge:{},categoryEdit:{},categoryDelete:{},categoryCreate:{},overwrite:{},
     cancelLibraryHover(){},closeLibraryContext(){},clearDrag(){},clearInlineLibraryPreview(){},drawGraphicColors(){},syncLibraryPaging(){},syncBundledRecoveryAction(){},drawCategoryRail(ready){this.railReady=ready;},async drawItems(check){check();this.galleryReady=true;},markNameError(){},board(host,value){host.dataset.rendered='';host.logical=value;},
     buttons(){this.rotation?.sync();this.watchOwnedLibrary();}});
   const host=recordNode('section');
-  for(const [tag,key,value] of [['input','name','Unsaved draft'],['input','frequency','10'],['input','duration','25'],['select','rotationCategory',root],['p','rotationStatus','']])host.append(tagged(tag,key,value));
-  for(const key of ['now','schedule','original','acknowledge','save','rotationDelete','left','right','remove'])host.append(tagged('button',key));
+  for(const [tag,key,value] of [['input','rotationName','Unsaved draft'],['input','frequency','10'],['input','duration','25'],['select','rotationCategory',root],['p','rotationStatus','']])host.append(tagged(tag,key,value));
+  for(const key of ['submitRotation','modeSchedule','checkOriginalPublication','acknowledge','save','rotationDelete','moveOccurrenceLeft','moveOccurrenceRight','removeRotationOccurrence'])host.append(tagged('button',key));
   const target=recordNode('select'),label=recordNode('label'),publication=recordNode();target.value='board';label.append(target);publication.append(label);host.append(publication);library.append(host);
   const savedSelect=recordNode('select'),nav=recordNode('nav'),browserHost=recordNode('section'),carouselHost=recordNode();host.append(carouselHost);library.append(nav,browserHost,savedSelect);
   const editor=Object.assign(Object.create(RotationEditor.prototype),{owner:panel,host,target,savedSelect,tab:recordNode('button'),active,epoch:1,scope:'refresh-scope',entries:structuredClone(definition.entries).reverse(),selected:definition.entries[1].id,saved:structuredClone(saved),pending:null,cleanDraft:'original clean baseline',boardsNav:{open:!browsing},rotationsNav:{open:browsing},transition:{show(){},setDisabled(){}},management:{update(){},sync(){},clear(){}},categories:{cancel(){},sync(){}}});
   editor.entries[0].message.bits[0][0]='White';editor.entries[1].transition={strategy:'column',step_size:2,step_interval_ms:75};
   editor.cleanDraft=JSON.stringify({name:saved.name,category:root,frequency:'5',duration:'20',entries:definition.entries});
   editor.navigation=new RotationNavigation(nav,savedSelect,()=>{});editor.navigation.update([{id:root,name:'Rotations',parent:null,revision:'1'}],[saved]);editor.savedSelect.value=savedId;
-  editor.browser=new RotationBrowser(editor,browserHost);editor.carousel=new RotationCarousel(carouselHost,(node,value)=>panel.board(node,value));editor.draftRefresh=new RotationDraftRefresh(editor);panel.rotation=editor;panel.workspace.shadowRoot.activeElement=host.querySelector('[data-name]');panel.workspace._hass=client.hass;panel.workspace.capabilities={boards:[],observation_version:1};editor.targetPreview=new RotationTargetPreview(editor);editor.render();
+  editor.browser=new RotationBrowser(editor,browserHost);editor.carousel=new RotationCarousel(carouselHost,(node,value)=>panel.board(node,value));editor.draftRefresh=new RotationDraftRefresh(editor);panel.rotation=editor;panel.workspace.shadowRoot.activeElement=host.querySelector('[data-rotation-name]');panel.workspace._hass=client.hass;panel.workspace.capabilities={boards:[],observation_version:1};editor.targetPreview=new RotationTargetPreview(editor);editor.render();
   return {panel,editor,state,client,source,root,collection,savedId};
 }
 

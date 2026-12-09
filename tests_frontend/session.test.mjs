@@ -83,6 +83,37 @@ test('Native reload silently reattaches only the cached stream; no notifications
   }finally{session.disconnect();globalThis.setTimeout=original;globalThis.clearTimeout=clear;}
 });
 
+test('Note and Flagship clear Current on visibility or authority loss and retain it during a native reload',async()=>{
+  for(const product of ['Note','Flagship']){
+    for(const code of ['board_visibility_changed','unauthorized','board_unavailable']){
+      const f=fake(),session=new BoardSession(()=>{});
+      f.hass.user={id:'admin',is_admin:true};
+      try{
+        await session.connect(f.hass,'board',values,{product});
+        const current={...state(),current:new Draft({'A':'A'},product).message()};
+        f.callbacks[0]({sequence:1,state:current});
+        assert.equal(session.state,current);
+        f.callbacks[0]({closed:true,code});
+        f.callbacks[0]({sequence:2,state:current});
+        assert.equal(session.state,code==='board_unavailable'?current:null);
+        assert.equal(session.ready,false);
+      }finally{session.disconnect();}
+    }
+  }
+});
+
+test('A stream cannot repaint after an administrator change on the same HA facade',async()=>{
+  const f=fake(),session=new BoardSession(()=>{});
+  f.hass.user={id:'admin',is_admin:true};
+  await session.connect(f.hass,'board',values);
+  f.callbacks[0]({sequence:1,state:state()});
+  f.hass.user.id='another-admin';
+  f.callbacks[0]({sequence:2,state:state()});
+  assert.equal(session.state,null);
+  assert.equal(session.canSend,false);
+  session.disconnect();
+});
+
 test('Reload reattachment has a finite retry budget and old targets cannot resume',async()=>{
   const original=globalThis.setTimeout,clear=globalThis.clearTimeout,timers=[];
   globalThis.setTimeout=(callback,delay)=>{timers.push({callback,delay});return timers.length;};globalThis.clearTimeout=()=>{};
@@ -143,6 +174,29 @@ test('target replacement fences old acknowledgement and refresh responses',async
     await session.connect(f.hass,'new',values);pending.resolve(state());await work;
     assert.equal(session.state,null);assert.equal(session.entryId,'new');session.disconnect();
   }
+});
+
+test('A send retired by stream loss leaves the reconnect notice and releases its action slot',async()=>{
+  const f=fake(),held=deferred(),session=new BoardSession(()=>{});
+  try{
+    await session.connect(f.hass,'board',values);
+    f.callbacks[0]({sequence:1,state:state()});
+    f.hass.callWS=command=>{f.commands.push(command);return held.promise;};
+    const sending=session.send(draft(),'row');
+    f.hass.connection.connected=false;
+    f.handlers.get('disconnected')();
+    held.resolve({publish_status:'acknowledged'});
+    await sending;
+    assert.match(session.notice,/Connection lost/);
+    assert.equal(session.busy,false);
+    assert.equal(session.canSend,false);
+    assert.equal(f.commands.length,1);
+    f.hass.connection.connected=true;
+    f.handlers.get('ready')();
+    f.callbacks[1]({sequence:1,state:state()});
+    assert.equal(session.canSend,true);
+    assert.equal(f.commands.length,1);
+  }finally{session.disconnect();}
 });
 
 test('disconnect prevents send, reconnect resubscribes only, errors never retry',async()=>{

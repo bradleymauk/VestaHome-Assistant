@@ -1,7 +1,7 @@
 """HA administrator/internal automation adapter to retained connected operations.
 
 Service data never selects an actor, approval, receipt or Quiet Hours override.
-The selected-origin publish_from_action bridge is separate and unchanged.
+The selected-origin publish_from_action bridge keeps its own context fence.
 """
 
 import asyncio
@@ -12,6 +12,7 @@ from .activity import CONTEXT, SOURCE
 from .connected_library_authority import ServerActor
 from .const import DOMAIN
 from .domain.library import LibraryError
+from .domain.publication import PublicationOutcome
 from .native_action_result import CAPTURE
 from .publication_author import ASSISTANT_ACTOR, assistant_group
 from .publish_action_dispatch import ACTION_ORIGIN
@@ -27,19 +28,9 @@ async def request(connected, actor, check, op, **fields):
 
 
 def outcome(receipt, operation, *, rotation=False, verified=None):
-    state = receipt.get("state") if type(receipt) is dict else None
-    status = {
-        "published": "published",
-        "running": "started",
-        "blocked": "blocked",
-        "expired": "blocked",
-        "uncertain": "uncertain",
-        "publishing": "uncertain",
-    }.get(state, "uncertain")
-    if status == "uncertain" and verified == "publish_failed":
-        status = "failed"
+    status = PublicationOutcome.from_receipt(receipt, rotation=rotation, verified=verified)
     return dict(
-        outcome=status,
+        outcome=status.value,
         operation_id=operation,
         physical_animation_complete=False,
         rotation=rotation,
@@ -47,8 +38,11 @@ def outcome(receipt, operation, *, rotation=False, verified=None):
     )
 
 
-async def target(connected, actor, check, collection, entry_id):
-    targets = await request(connected, actor, check, "targets", collection=collection)
+async def resolve_publication_target(
+    connected, actor, check, collection, entry_id, *, product="Flagship"
+):
+    fields = {"format": 2} if product == "Note" else {}
+    targets = await request(connected, actor, check, "targets", collection=collection, **fields)
     identity = None
     # Public target carriers intentionally omit native entry IDs. Resolve the
     # exact native binding instead of choosing a target by display name.
@@ -64,13 +58,19 @@ async def target(connected, actor, check, collection, entry_id):
         virtual = provider() if provider else None
         if virtual and virtual.native == entry_id:
             identity = virtual.identity
-    if identity is None or identity not in {row["id"] for row in targets["targets"]}:
+    if identity is None or not any(
+        row["id"] == identity
+        and row.get("product", "Flagship") == product
+        and row.get("visible", True)
+        for row in targets["targets"]
+    ):
         raise LibraryError("publication_target_unavailable")
     return identity
 
 
 async def execute(hass, call, *, operation_id=None):
     from .library_host import DATA_KEY
+    from .native_publication import is_current_target
     from .websocket import _loaded_board
 
     if call.service not in SERVICES:
@@ -93,13 +93,16 @@ async def execute(hass, call, *, operation_id=None):
     if board is None or library is None:
         raise LibraryError("publication_target_unavailable")
     entry, coordinator = board
+    product = getattr(coordinator, "product", "Flagship")
     connected = library.connected_library
 
     def check():
         if (
             user_id
             and (not user.is_admin or not user.is_active)
-            or _loaded_board(hass, entry.entry_id) != (entry, coordinator)
+            or not is_current_target(
+                lambda: _loaded_board(hass, entry.entry_id), entry, coordinator, product
+            )
             or hass.data.get(DATA_KEY) is not library
             or library._stop_task is not None
             or library.service.backup_paused
@@ -118,11 +121,33 @@ async def execute(hass, call, *, operation_id=None):
             retry_safe=True,
         )
     if connected is None:
-        raise LibraryError("connected_policy_required")
+        from .frontend_targets import shared_execution_required
+
+        native = getattr(getattr(library, "scheduler", None), "native_rotations", None)
+        if (
+            call.service != "stop_rotation"
+            or native is None
+            or getattr(coordinator, "product", None) not in ("Flagship", "Note")
+            or getattr(coordinator, "virtual", False)
+            or shared_execution_required(library)
+        ):
+            raise LibraryError("connected_policy_required")
+        result = await native.stop(entry.entry_id, check)
+        return dict(
+            outcome="idle"
+            if result is None
+            else "uncertain"
+            if result["state"] == "uncertain"
+            else "stopped",
+            operation_id=operation,
+            retry_safe=False,
+        )
     actor = ServerActor(None, ASSISTANT_ACTOR, ASSISTANT_ACTOR, True)
     policy = await request(connected, actor, check, "policy")
     collection = policy["collection"]
-    identity = await target(connected, actor, check, collection, entry.entry_id)
+    identity = await resolve_publication_target(
+        connected, actor, check, collection, entry.entry_id, product=product
+    )
     from .publish_actions_host import KEY as ACTIONS_KEY
 
     actions = hass.data.get(ACTIONS_KEY)
@@ -147,14 +172,16 @@ async def execute(hass, call, *, operation_id=None):
         saved_id = str(UUID(call.data[key]))
         if saved_id != call.data[key] or not UUID(saved_id).int:
             raise LibraryError("invalid_operation")
+        product_fields = {"product": "Note"} if product == "Note" else {}
         saved = await request(
             connected,
             actor,
             check,
             "rotation_get" if rotation else "get",
             identity=saved_id,
-            presentation=True,
+            **({"presentation": True} if rotation or not product_fields else {}),
             **({"collection": collection} if rotation else {}),
+            **product_fields,
         )
         ownership = saved.get("ownership") or {}
         if saved.get("trashed") or saved.get("private") or ownership.get("private"):
@@ -164,9 +191,24 @@ async def execute(hass, call, *, operation_id=None):
         prefix = "rotation_" if rotation else ""
         fields = dict(collection=collection, operation=operation, target=identity)
         if rotation:
-            fields.update(name=saved["name"], definition=saved["definition"])
+            revision = saved.get("revision")
+            if not isinstance(revision, str):
+                raise LibraryError("invalid_publication")
+            fields.update(
+                name=saved["name"],
+                definition=saved["definition"],
+                source_id=saved_id,
+                revision=revision,
+                **product_fields,
+            )
         else:
-            fields.update(message=saved["message"], options={}, source_id=saved_id)
+            message = saved["message"]
+            if product_fields:
+                from .domain.message import NoteMessage
+                from .domain.publication_content import encode
+
+                message = encode(NoteMessage.from_data(message))
+            fields.update(message=message, options={}, source_id=saved_id)
         prepared = await request(connected, actor, check, prefix + "publish_prepare", **fields)
         # Automations never manufacture an interactive approval. Quiet Hours
         # and conflicting rotation review remain in the VestaHome workspace.
@@ -219,6 +261,7 @@ async def stop_rotation(
     from .domain.rotation_execution import RunStatus
     from .gateway_commit_fence import CommitFence
     from .rotation_run_records import RotationRuns
+    from .rotation_runtime import finish_rotation_work
 
     host = library.connected_rotations
     if host is None or host.closed:
@@ -290,24 +333,10 @@ async def stop_rotation(
                     return run
                 return store.end(run.id, RunStatus.INTERRUPTED)
 
-            # This task belongs to this operation, not HA's independently
-            # cancelled background bucket. Keep the target/fence owned until
-            # the retained worker has actually settled, even on repeated cancel.
-            work = asyncio.create_task(host.call(stop), name="VestaHome native Stop work")
-            cancellation = None
             try:
-                while True:
-                    try:
-                        run = await asyncio.shield(work)
-                        break
-                    except asyncio.CancelledError as error:
-                        fence.retire()
-                        if work.cancelled():
-                            raise
-                        if cancellation is None:
-                            cancellation = error
-                if cancellation is not None:
-                    raise cancellation
+                run = await finish_rotation_work(
+                    host.call(stop), name="VestaHome native Stop work", retire=fence.retire
+                )
                 current()
                 if run is not None and run.status != RunStatus.UNCERTAIN:
                     host.runtime.clocks.pop(target_id, None)
@@ -322,8 +351,6 @@ async def stop_rotation(
                     retry_safe=False,
                 )
             except Exception:
-                if cancellation is not None:
-                    raise cancellation from None
                 if not claimed.is_set():
                     raise
                 # Claim permits COMMIT; a lost result or late scope refusal

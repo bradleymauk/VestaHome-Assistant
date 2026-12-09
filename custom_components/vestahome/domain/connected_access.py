@@ -38,7 +38,7 @@ ACTIONS = frozenset(
 COLOR_FIELD = "b34fa6e0-4d76-4fcb-9f82-51dad74b0001"
 
 
-def group_identity(value):
+def group_identity(value: object) -> bool:
     """Group identifiers are canonical nonempty UUIDs, never friendly names."""
     if type(value) is not str:
         return False

@@ -4,7 +4,7 @@ import asyncio
 
 import aiohttp
 
-from ._protocol import decode_message, decode_note_message, encode_message, encode_note_message
+from ._protocol import decode_message, decode_note_message, publication_payload
 from .const import MAX_RESPONSE_BYTES, REQUEST_TIMEOUT_SECONDS
 from .domain.configuration import ConnectionDraft
 from .domain.message import LogicalMessage, NoteMessage
@@ -21,7 +21,7 @@ async def async_send_message(
     step_size=None,
 ) -> None:
     """One POST acknowledgement, never proof of physical display or a retry loop."""
-    payload = encode_message(
+    payload = publication_payload(
         message, strategy=strategy, step_interval_ms=step_interval_ms, step_size=step_size
     )
     await _async_send_payload(session, draft, payload)
@@ -31,7 +31,7 @@ async def async_send_note_message(
     session: aiohttp.ClientSession, draft: ConnectionDraft, message: NoteMessage
 ) -> None:
     """Send one Note frame through its own enabled Local API connection."""
-    await _async_send_payload(session, draft, encode_note_message(message))
+    await _async_send_payload(session, draft, publication_payload(message))
 
 
 async def _async_send_payload(session, draft, payload):

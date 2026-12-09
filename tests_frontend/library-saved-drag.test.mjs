@@ -32,8 +32,8 @@ function applySharedMoveCorpus(f,kind){
   }
 }
 
-async function fixture(document,kind='rotations',count=3,sourceCategory=null){
-  const f=await recordTabLoadFixture(document,{saved:true,count});
+async function fixture(document,kind='rotations',count=3,sourceCategory=null,product=null){
+  const f=await recordTabLoadFixture(document,{saved:true,count,product});
   if(count===sharedMoveCorpus.rows.length)applySharedMoveCorpus(f,kind);
   if(sourceCategory)for(const entry of f.state.entries)entry.category_id=f[sourceCategory];
   await f.admit();
@@ -168,7 +168,7 @@ for(const kind of ['boards','rotations'])for(const count of [1,3])test(`Saved ${
 
 function addLibraryTabs(f){
   const tabs=recordNode(),boards=recordNode('button'),saved=recordNode('button'),deleted=recordNode('button'),category=recordNode('select');
-  tabs.className='library-tabs';boards.dataset.view='graphics';saved.dataset.view='saved';deleted.dataset.view='deleted';category.dataset.category='';
+  tabs.className='library-tabs';boards.dataset.view='boards';saved.dataset.view='saved';deleted.dataset.view='deleted';category.dataset.category='';
   tabs.append(boards,saved,deleted);f.owner.library.append(tabs,category);
   f.owner.rotation.close=()=>{};
 }
@@ -318,9 +318,11 @@ test('A stale navigation read defers presentation and leaves all captured moves 
   assert.equal(f.client.unresolved,false);
 }));
 
-for(const kind of ['boards','rotations'])for(const [source,destination] of [['folder','empty'],['empty','folder']])
-test(`A held HA preview exchange does not delay 73 Saved ${kind} writes from ${source}`,()=>withRecordDom(async document=>{
-  const f=await fixture(document,kind,73,source);addLibraryTabs(f);f.select(f.entries);
+for(const [kind,product] of [['boards',null],['rotations',null],['rotations','Note']])
+for(const [source,destination] of [['folder','empty'],['empty','folder']])
+test(`A held HA preview exchange does not delay 73 Saved ${product??'Flagship'} ${kind} writes from ${source}`,()=>withRecordDom(async document=>{
+  const f=await fixture(document,kind,73,source,product);addLibraryTabs(f);f.select(f.entries);
+  if(product==='Note')f.owner.boardPresentation={recoveryControls(){}};
   const entered=Promise.withResolvers(),release=Promise.withResolvers(),completed=Promise.withResolvers();
   const timing=[];
   const counts=[];
@@ -359,7 +361,7 @@ test(`A held HA preview exchange does not delay 73 Saved ${kind} writes from ${s
     await Promise.race([completed.promise,new Promise((_,reject)=>{
       const timer=setTimeout(()=>reject(Error('A preview exchange held up the final verified count')),10000);completed.promise.then(()=>clearTimeout(timer));
     })]);
-    assert.equal(f.client.busy,true);
+    if(!product)assert.equal(f.client.busy,true);
     const settlementDeadline=AbortSignal.timeout(1000);
     const whileHeld=await Promise.race([drop,new Promise(resolve=>settlementDeadline.addEventListener('abort',()=>resolve(false),{once:true}))]);
     assert.equal(whileHeld,true,'Write settlement must finish while the obsolete browse exchange is held');
@@ -381,6 +383,37 @@ test(`A held HA preview exchange does not delay 73 Saved ${kind} writes from ${s
   assert.ok(summary.firstReceiptMs<=summary.lastReceiptMs&&summary.lastReceiptMs<=summary.settledMs);
   const countProjectionMs=Math.round(counts.at(-1).projectedMs*10)/10;
   console.info('Offline 73-item Saved move',source,JSON.stringify({...summary,countProjectionMs}));
+}));
+
+test('HA opens a cold Note Rotation view during a WPF burst and settles it from one compact delta',()=>withRecordDom(async document=>{
+  const f=await recordTabLoadFixture(document,{saved:true,count:73,product:'Note'});
+  const {state,view}=f;
+  const [first,...rest]=state.entries;
+  Object.assign(first,{category_id:f.empty,revision:'3'});state.generation++;
+  await f.admit();
+  assert.equal(view.catalog,null);
+  const held=Promise.withResolvers(),entered=Promise.withResolvers();
+  state.hook=request=>{
+    if(!request.op.startsWith('rotation_get'))return;
+    entered.resolve();return held.promise;
+  };
+  try{
+    await view.selectSection('rotations',{waitForPreview:false});
+    await entered.promise;
+    assert.equal(view.catalog.entries.filter(row=>row.category_id===f.empty).length,1);
+    const base=String(state.generation);
+    state.requests.length=0;
+    state.moveFloors={notes:String(state.generation+rest.length),note_rotations:base};
+    state.peerMoves=rest.map(row=>{
+      Object.assign(row,{category_id:f.empty,revision:'3'});state.generation++;
+      return {id:row.id,category_id:row.category_id,revision:row.revision};
+    });
+    assert.equal(await view.refreshVisibleCatalog({moveOnly:true}),true);
+    assert.equal(view.catalog.entries.filter(row=>row.category_id===f.empty).length,73);
+    assert.equal(view.categories.querySelector(`[data-deleted-rotation-category="${f.empty}"]`).children[1].textContent,'73');
+    assert.equal(state.requests.filter(row=>row.op==='library_peer_delta'&&row.product==='Note').length,1);
+    assert.ok(state.requests.every(row=>!['rotation_items','rotation_categories','items'].includes(row.op)));
+  }finally{held.resolve();await view.windowTask;}
 }));
 
 for(const kind of ['boards','rotations'])test(`Saved ${kind}: a held row paint cannot delay 73 verified moves or settlement`,{timeout:10000},()=>withRecordDom(async document=>{
@@ -425,7 +458,7 @@ for(const kind of ['boards','rotations'])test(`Saved ${kind}: the latest destina
       assert.equal(recoveryVisible(),false);
       return;
     }
-    f.owner.switchLibraryView('graphics');
+    f.owner.switchLibraryView('boards');
     f.owner.switchLibraryView('deleted');
     assert.equal(f.owner.view,'saved');
   };
@@ -597,10 +630,10 @@ test('Switching from Saved to Boards keeps the carousel and reads usable during 
   let browse;
   state.hook=async request=>{
     if(request.op!=='execute')return;
-    if(state.executions===0)owner.switchLibraryView('graphics');
+    if(state.executions===0)owner.switchLibraryView('boards');
     if(state.executions===1){
       await owner.savedMoveBrowsing.navigationTask;
-      assert.equal(owner.view,'graphics');
+      assert.equal(owner.view,'boards');
       assert.equal(owner.boardCategoryNavigationBusy,false);
       owner.syncCarouselButtons();
       assert.equal(f.q('[data-carousel-next]').disabled,false);
@@ -669,7 +702,7 @@ test('The Boards rail and Saved consume the same receipt-driven count updates',(
   const f=await fixture(document,'boards');
   const {owner,state,folder,empty}=f;
   const initial=String(state.generation);
-  owner.view='graphics';owner.categoryUsersOnly=false;
+  owner.view='boards';owner.categoryUsersOnly=false;
   owner.rotation.active=true;
   owner.rotation.boardsNav={open:true};
   owner.categoryPage={generation:initial,counts:{active:'73',saved_active:'0'},
@@ -687,7 +720,7 @@ test('The Boards rail and Saved consume the same receipt-driven count updates',(
   owner.retireSavedMoveBrowsing();
 }));
 
-for(const view of ['graphics','saved','deleted'])
+for(const view of ['boards','saved','deleted'])
 test(`A cold ${view} Board view observes the catalog while all 73 Rotation moves verify`,{timeout:10000},()=>withRecordDom(async document=>{
   const f=await fixture(document,'rotations',73,'folder');addLibraryTabs(f);f.select(f.entries);
   const {owner,state}=f;
@@ -705,7 +738,7 @@ test(`A cold ${view} Board view observes the catalog while all 73 Rotation moves
     seen.push(state.executions);
     assert.equal(prepared.categories.counts[view==='deleted'?'deleted':'active'],'1');
     assert.equal(prepared.page.entries[0].id,board.id);
-    if(view==='graphics')assert.deepEqual(prepared.thumbnails[0].message,board.message);
+    if(view==='boards')assert.equal(prepared.thumbnails,undefined,'The navigation snapshot is metadata-only.');
     owner.pageEntries=prepared.page.entries;
     owner.pageScope={generation:prepared.page.generation,authority:{collection:state.collection,policy_revision:state.revision}};
   };
@@ -748,6 +781,9 @@ test('Returning to Saved during a move selects unaffected Boards and skips the c
       await f.owner.savedMoveBrowsing.navigationTask;
       assert.equal(f.owner.view,'saved');
       await f.owner.selectLibraryItem(others[0],rows[0],{});
+      assert.equal(rows[0].focused,true);
+      assert.equal(rows[0].getAttribute('aria-pressed'),'true');
+      assert.equal(f.owner.selected,null);
       const key=arrow(rows[0],'ArrowDown');f.owner.handleLibraryKey(key);
       assert.equal(key.defaultPrevented,true);assert.equal(rows[2].focused,true);
       assert.deepEqual([...f.owner.savedSelection],[others[1].id]);
@@ -827,15 +863,22 @@ for(const phase of ['write-policy','prepare','execute-policy'])test(`Saved rotat
   assert.equal(f.state.requests.filter(row=>row.op==='prepare').length,phase==='write-policy'?0:1);
 }));
 
-test('Saved rotation uncertain second move holds its original and never replays the suffix',()=>withRecordDom(async document=>{
-  const f=await fixture(document);f.select(f.entries);const source=f.drag.capture('rotations',f.entries[0]);
+for(const product of [null,'Note'])test(`Saved ${product??'Flagship'} Rotation recovers an uncertain second move without resending or replaying the suffix`,()=>withRecordDom(async document=>{
+  const f=await fixture(document,'rotations',3,null,product);f.select(f.entries);const source=f.drag.capture('rotations',f.entries[0]);
   addLibraryTabs(f);
+  if(product==='Note')f.owner.boardPresentation={recoveryControls(){}};
   const recoveryVisible=addRecoveryControls(f);
   f.state.hook=request=>{if(request.op==='prepare'&&f.state.executions===0)f.owner.switchLibraryView('deleted');};
   f.state.mode='unknown';f.state.failAt=2;await f.drag.drop(source,{id:f.empty});
   assert.equal(f.owner.view,'deleted');assert.equal(f.state.executions,2);assert.equal(f.client.unresolved,true);assert.notEqual(f.state.entries[2].category_id,f.empty);
   assert.equal(f.client.pending.phase,'unknown');assert.equal(recoveryVisible(),true);
   await f.drag.drop(source,{id:f.empty});assert.equal(f.state.executions,2);
+  const original=await f.client.reconcile();
+  assert.equal(original.status,'committed');
+  assert.deepEqual(original.references,[{id:source.entries[1].id,revision:'3'}]);
+  assert.equal(f.state.executions,2);
+  assert.equal(f.client.unresolved,false);
+  assert.notEqual(f.state.entries[2].category_id,f.empty);
 }));
 
 test('Saved rotation rejected confirmation starts no mutation',()=>withRecordDom(async document=>{

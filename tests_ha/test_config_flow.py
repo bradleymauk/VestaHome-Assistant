@@ -27,27 +27,30 @@ DATA = {
 VERIFY = "custom_components.vestahome.config_flow.async_verify_connection"
 
 
-async def begin_board(hass, data=None):
+async def begin_board(hass, data=None, *, product="Flagship"):
     menu = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
     assert menu["type"] is FlowResultType.MENU
-    assert menu["menu_options"] == ["playground", "board", "import_configuration"]
+    assert menu["menu_options"] == ["playground", "board", "note", "import_configuration"]
     result = await hass.config_entries.flow.async_configure(
-        menu["flow_id"], {"next_step_id": "board"}
+        menu["flow_id"], {"next_step_id": "note" if product == "Note" else "board"}
     )
     if data is not None:
         return await hass.config_entries.flow.async_configure(result["flow_id"], data)
     return result
 
 
-async def test_initial_form_has_password_selector_and_no_verification(hass):
+@pytest.mark.parametrize("product", ["Flagship", "Note"])
+async def test_initial_form_has_password_selector_and_no_verification(hass, product):
     with patch(VERIFY) as verify:
-        result = await begin_board(hass)
+        result = await begin_board(hass, product=product)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "board"
     assert result["errors"] == {}
     assert "synthetic-private-key" not in repr(result)
     schema = result["data_schema"].schema
     assert schema["api_key"].config["type"] == "password"
+    assert result["description_placeholders"]["configuration_product"] == product
+    assert ("special_bit" in schema) is (product == "Flagship")
     verify.assert_not_called()
 
 
@@ -64,9 +67,12 @@ async def test_verified_entry_saves_normalized_address_only_after_success(hass):
     assert verify.await_args.args[1].origin == DATA["origin"]
 
 
-async def test_flow_through_real_validator_transport_and_decoder_with_fake_http(hass):
+@pytest.mark.parametrize("product, height, width", [("Flagship", 6, 22), ("Note", 3, 15)])
+async def test_flow_through_real_validator_transport_and_decoder_with_fake_http(
+    hass, product, height, width
+):
     async def stream(size):
-        yield json.dumps([[0] * 22 for _ in range(6)]).encode()
+        yield json.dumps([[0] * width for _ in range(height)]).encode()
 
     response = MagicMock(status=200, headers={})
     response.content.iter_chunked.side_effect = stream
@@ -82,14 +88,50 @@ async def test_flow_through_real_validator_transport_and_decoder_with_fake_http(
         ),
         patch("custom_components.vestahome.async_setup_entry", return_value=True),
     ):
-        result = await begin_board(hass, DATA)
+        result = await begin_board(hass, DATA, product=product)
         await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"] == DATA
+    expected = DATA | ({"product": "Note"} if product == "Note" else {})
+    assert result["data"] == expected
+    assert result["result"].title == f"Vestaboard {product}"
+    assert result["result"].unique_id == DATA["board_id"]
+    assert result["result"].options["special_bit"] == "Heart"
     session.get.assert_called_once()
     session.post.assert_not_called()
     session.detach.assert_called_once()
     context.__aexit__.assert_awaited_once()
+
+
+async def test_native_note_wrong_frame_keeps_note_selected_until_verified(hass):
+    frame = [[0] * 22 for _ in range(6)]
+
+    async def stream(size):
+        yield json.dumps(frame).encode()
+
+    response = MagicMock(status=200, headers={})
+    response.content.iter_chunked.side_effect = stream
+    context = MagicMock(__aenter__=AsyncMock(return_value=response))
+    session = MagicMock()
+    session.get.return_value = context
+    with (
+        patch(
+            "custom_components.vestahome.connection.async_create_clientsession",
+            return_value=session,
+        ),
+        patch("custom_components.vestahome.async_setup_entry", return_value=True),
+    ):
+        refused = await begin_board(hass, DATA, product="Note")
+        assert refused["errors"] == {"base": "board_type_mismatch"}
+        assert refused["description_placeholders"]["configuration_product"] == "Note"
+        assert DATA["api_key"] not in repr(refused)
+        assert hass.config_entries.async_entries(DOMAIN) == []
+        frame = [[0] * 15 for _ in range(3)]
+        created = await hass.config_entries.flow.async_configure(refused["flow_id"], DATA)
+        await hass.async_block_till_done()
+    assert created["type"] is FlowResultType.CREATE_ENTRY
+    assert created["data"]["product"] == "Note"
+    assert session.get.call_count == 2
+    session.post.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -124,23 +166,25 @@ async def test_invalid_input_never_verifies_or_saves(hass, updates, errors):
     assert hass.config_entries.async_entries(DOMAIN) == []
 
 
-async def test_existing_endpoint_aborts_before_verification(hass):
+@pytest.mark.parametrize("product", ["Flagship", "Note"])
+async def test_existing_endpoint_aborts_before_verification(hass, product):
     entry = MockConfigEntry(domain=DOMAIN, data=DATA)
     entry.add_to_hass(hass)
     with patch(VERIFY) as verify:
-        result = await begin_board(hass, DATA)
+        result = await begin_board(hass, DATA, product=product)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
     verify.assert_not_called()
 
 
-async def test_concurrent_saved_endpoint_is_rechecked_after_verification(hass):
-    async def verify(*args):
+@pytest.mark.parametrize("product", ["Flagship", "Note"])
+async def test_concurrent_saved_endpoint_is_rechecked_after_verification(hass, product):
+    async def verify(*args, **kwargs):
         MockConfigEntry(domain=DOMAIN, data=DATA).add_to_hass(hass)
         return LogicalMessage.blank()
 
     with patch(VERIFY, side_effect=verify):
-        result = await begin_board(hass, DATA)
+        result = await begin_board(hass, DATA, product=product)
     assert result["type"] is FlowResultType.ABORT
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
 

@@ -69,7 +69,7 @@ def configure_upstream_warning_filter():
     )
 
 
-def run_required_tests(configuration, tests, temporary):
+def run_required_tests(configuration, tests, temporary, *, coverage=False):
     """Share fatal-warning/no-skip/file-log admission, not a network exception."""
     original_handler = logging.FileHandler.__init__
 
@@ -78,7 +78,20 @@ def run_required_tests(configuration, tests, temporary):
             raise PermissionError("File logging is forbidden in HA tests.")
         return original_handler(instance, filename, *arguments, **keywords)
 
-    with patch.object(logging.FileHandler, "__init__", guarded_handler):
+    coverage_env = {"COVERAGE_FILE": str(temporary / ".coverage")} if coverage else {}
+    coverage_options = (
+        [
+            f"--cov={ROOT / 'custom_components' / 'vestahome'}",
+            "--cov-branch",
+            "--cov-report=term-missing",
+        ]
+        if coverage
+        else []
+    )
+    with (
+        patch.object(logging.FileHandler, "__init__", guarded_handler),
+        patch.dict(os.environ, coverage_env),
+    ):
         import pytest
 
         class RequiredResults:
@@ -97,6 +110,7 @@ def run_required_tests(configuration, tests, temporary):
                 str(ROOT / configuration),
                 "--basetemp",
                 str(temporary),
+                *coverage_options,
                 str(ROOT / tests),
             ],
             plugins=[RequiredResults()],
@@ -105,10 +119,16 @@ def run_required_tests(configuration, tests, temporary):
 
 def parse_arguments(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument(
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument(
         "--native-attribution",
         action="store_true",
         help="Run only the BACK-078 native lifecycle fixture; all isolation and no-skip checks still apply.",
+    )
+    scope.add_argument(
+        "--coverage",
+        action="store_true",
+        help="Report native integration statement and branch coverage with the same isolation checks.",
     )
     return parser.parse_args(arguments)
 
@@ -124,7 +144,7 @@ def main(arguments=None):
     # No network socket, DNS, bind/connect or external Unix service is admitted.
     sys.addaudithook(deny_network)
     tests = "tests_ha/test_native_attribution.py" if options.native_attribution else "tests_ha"
-    return run_required_tests("pytest-ha.ini", tests, temporary)
+    return run_required_tests("pytest-ha.ini", tests, temporary, coverage=options.coverage)
 
 
 if __name__ == "__main__":

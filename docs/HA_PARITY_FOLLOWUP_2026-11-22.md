@@ -1,5 +1,7 @@
 # HA native-acceptance follow-up
 
+Documentation privacy note (2026-12-06): <HA_HOST> in backup/share paths is an illustrative placeholder. Recorded backup names and validation outcomes are unchanged.
+
 The November 22 live acceptance of frontend `d6f9929e9befc26f216ff101`
 identified two reproducible frontend issues. These fixes preserve authorization,
 exact original receipt recovery and refresh fallback.
@@ -62,7 +64,7 @@ in their separate `artifacts/ha-parity-deploy-20261121/` evidence directory.
 
 Directory-switch promotion completed with all 465 installed hashes matching.
 The previous `d6f9929e9befc26f216ff101` integration is retained at
-`\\192.168.5.40\config\vestahome-code-backups\20261122-145111\vestahome`.
+`\\<HA_HOST>\config\vestahome-code-backups\20261122-145111\vestahome`.
 The root agent was notified only after installed verification completed and
 owns the subsequent authenticated restart and native acceptance.
 

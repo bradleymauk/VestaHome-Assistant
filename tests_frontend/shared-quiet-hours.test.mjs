@@ -90,6 +90,38 @@ test('Live role changes retire the old editor before dispatch and close rejects 
   const {client,identity,calls}=fixture(undefined,'Admin');await client.refresh();identity.role='User';identity.policy_revision='1';await assert.rejects(client.save({...policy(),enabled:false}));assert.equal(client.canEdit,false);assert.equal(client.current,null);assert.equal(calls.some(row=>row.op==='quiet_hours_update'),false);
   let release,entered;const started=new Promise(resolve=>entered=resolve),late=fixture(()=>new Promise(resolve=>{release=resolve;entered();}));const read=late.client.refresh();await started;late.client.close();release(page());await assert.rejects(read);assert.equal(late.client.current,null);
 });
+test('A held original cannot settle after policy changes on the same connection',async()=>{
+  const held=Promise.withResolvers(),started=Promise.withResolvers();let original;
+  const {client,identity,calls}=fixture(request=>{
+    if(request.op==='quiet_hours_update'){original=page('2',request.quiet_hours,request.operation);throw Error('lost');}
+    if(request.op==='quiet_hours_original'){started.resolve();return held.promise;}
+    return original?page('2',original.quiet_hours):page();
+  },'Admin');
+  await client.refresh();await assert.rejects(client.save({...policy(),enabled:false}));
+  const lookup=client.original();await started.promise;identity.policy_revision='1';held.resolve(original);
+  await assert.rejects(lookup,{message:T.unavailable});assert.ok(client.pending);
+  await client.original();assert.equal(client.pending,null);
+  assert.equal(calls.filter(request=>request.op==='quiet_hours_update').length,1);
+});
+test('An overtaken Quiet Hours refresh cannot adopt older data',async()=>{
+  const held=Promise.withResolvers(),started=Promise.withResolvers();let reads=0;
+  const {client}=fixture(()=>{if(++reads===1){started.resolve();return held.promise;}return page('2');});
+  const older=client.refresh();await started.promise;
+  await client.refresh();held.resolve(page());
+  await assert.rejects(older,{message:T.unavailable});assert.equal(client.current.revision,'2');
+});
+test('Concurrent confirmations of one Quiet Hours review send exactly one mutation',async()=>{
+  const started=Promise.withResolvers(),reply=Promise.withResolvers();let request;
+  const {client,calls}=fixture(value=>{
+    if(value.op==='quiet_hours_update'){request=value;started.resolve();return reply.promise;}
+    return request?page('2',request.quiet_hours):page();
+  });
+  await client.refresh();
+  const draft={...policy(),enabled:false},first=client.save(draft),second=client.save(draft);
+  const refused=assert.rejects(second,{message:T.unavailable});await started.promise;
+  await refused;reply.resolve(page('2',request.quiet_hours,request.operation));await first;
+  assert.equal(calls.filter(value=>value.op==='quiet_hours_update').length,1);
+});
 test('Blocked schedules require explicit review; User/Owner cannot approve themselves',async()=>{
   const definition={target_id:group,local:'2027-01-03T22:00',repeat:'daily',message:{bits:[[1]]},options:{}};
   for(const role of ['User','Owner']){const {client}=fixture(undefined,role);await assert.rejects(reviewScheduleQuietHours(client,definition,{valid(){},review(){assert.fail('No approval for this role');}}),{message:T.conflict});}

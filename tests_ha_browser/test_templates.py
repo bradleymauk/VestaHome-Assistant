@@ -42,7 +42,7 @@ async def test_deferred_starters_do_not_initialize_or_change_draft_and_current(
     before = await template_request(workspace, {"op": "status"})
     assert before["state"] == "uninitialized"
     with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
-        library = await library_dialog(workspace, "graphics")
+        library = await library_dialog(workspace, "boards")
         await assert_starters_deferred(library)
         await library.locator('[data-view="deleted"]').click()
         await assert_starters_deferred(library)
@@ -73,7 +73,7 @@ async def test_retained_starter_metadata_and_preview_survive_navigation_and_relo
     assert retained["entries"][0]["hidden"] is True
     await seed(hass, "Retained board during deferral")
     with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
-        library = await library_dialog(workspace, "graphics")
+        library = await library_dialog(workspace, "boards")
         await assert_starters_deferred(library)
         await select_category(library, "Saved")
         await expect(
@@ -81,7 +81,7 @@ async def test_retained_starter_metadata_and_preview_survive_navigation_and_relo
         ).to_be_visible()
         await page.reload()
         workspace = page.locator("vestahome-workspace")
-        library = await library_dialog(workspace, "graphics")
+        library = await library_dialog(workspace, "boards")
         await assert_starters_deferred(library)
         await select_category(library, "Saved")
         await expect(

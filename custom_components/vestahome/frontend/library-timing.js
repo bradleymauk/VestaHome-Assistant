@@ -7,6 +7,13 @@ for(const stage of ['rotation-controls','rotation-browser-controls','rotation-fo
 for(const stage of ['rotation-row-state','rotation-row-build','rotation-row-reconcile','rotation-row-focus'])stages.add(stage);
 stages.add('peer-board-counts');
 const enabled=()=>new URLSearchParams(globalThis.location?.search||'').get('vestahome_timing')==='1';
+export function reportWorkspaceReadFailure(stage,error){
+  if(!enabled()||!['startup','library','board-window'].includes(stage))return;
+  const kind=['TypeError','ReferenceError','RangeError','SyntaxError'].includes(error?.name)?error.name:'read-failed';
+  const frames=[...(typeof error?.stack==='string'?error.stack:'').matchAll(/\/vestahome-static\/[0-9a-f]{24}(?:-retry-\d+)?\/([a-z0-9-]+\.js:\d+:\d+)/g)]
+    .slice(0,4).map(match=>match[1]).join(' ');
+  console.warn('VestaHome read failure',stage,kind,frames);
+}
 export function beginLibraryTiming(stage){
   if(!stages.has(stage)||!enabled())return ()=>{};
   const started=performance.now();let ended=false;
@@ -17,7 +24,7 @@ export function beginLibraryTiming(stage){
 }
 export function beginLibraryReadTiming(operation){return beginLibraryTiming(readStages[operation]);}
 export function beginLibraryPageRetry(view,reason){
-  if(!enabled()||!['graphics','saved','deleted'].includes(view)||!['initial','navigation','page','manual','background'].includes(reason))return ()=>{};
+  if(!enabled()||!['boards','saved','deleted'].includes(view)||!['initial','navigation','page','manual','background'].includes(reason))return ()=>{};
   const started=performance.now();
   return code=>{
     const outcome=code===null?'verified':['stale_page','stale_generation'].includes(code)?'still-stale':code==='connected_unauthorized'?'authority-changed'

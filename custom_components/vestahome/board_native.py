@@ -2,7 +2,7 @@
 
 from contextlib import contextmanager
 
-from .const import CONF_PLAYGROUND, DOMAIN, POLL_INTERVAL_OPTION, board_poll_interval
+from .const import CONF_PLAYGROUND, CONF_PRODUCT, DOMAIN, POLL_INTERVAL_OPTION, board_poll_interval
 from .domain.board_save import NativeBoardSettings, native_boards
 from .domain.board_settings import MAX_BOARDS, BoardSettingsError, identity
 from .domain.hardware_identity import identity_key
@@ -33,7 +33,7 @@ def apply_initial_settings(hass, entry):
         identifiers={(DOMAIN, entry.entry_id)},
         name=entry.title,
         manufacturer="Vestaboard",
-        model="Flagship",
+        model=entry.data.get(CONF_PRODUCT, "Flagship"),
     )
     devices.async_update_device(device.id, area_id=area)
     polling = options.pop("initial_polling")
@@ -124,6 +124,7 @@ class NativeBoards:
                     entry.data.get("origin", ""),
                     getattr(entry, "options", {}).get("subscribe_to_updates", True),
                     board_poll_interval(getattr(entry, "options", {})),
+                    entry.data.get(CONF_PRODUCT, "Flagship"),
                 ).document()
             )
         return native_boards(rows)
@@ -153,6 +154,9 @@ class NativeBoards:
 
     def validate(self, rows):
         proposed = {row.entry_id: row for row in self.capture()}
+        for row in rows:
+            if row.entry_id in proposed and row.product != proposed[row.entry_id].product:
+                raise BoardSettingsError("board_settings_changed")
         proposed.update({row.entry_id: row for row in rows})
         physical = [row for row in proposed.values() if not row.virtual]
         names = [row.name.strip().casefold() for row in physical]
@@ -240,7 +244,11 @@ class NativeBoards:
             entry = self.hass.config_entries.async_get_entry(new.entry_id)
             image = dict(entry.data)
             await async_check_origin(new.origin)
-            await async_verify_connection(self.hass, ConnectionDraft(new.origin, image["api_key"]))
+            await async_verify_connection(
+                self.hass,
+                ConnectionDraft(new.origin, image["api_key"]),
+                **({"product": "Note"} if old.product == "Note" else {}),
+            )
             admission()
             self.check_fence()
             if (

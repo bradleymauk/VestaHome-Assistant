@@ -101,10 +101,63 @@ class ConnectedHistoryTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         self.assertEqual(point["record"]["message"], json.loads(self.record.message.to_json()))
         after = await self.send()
         self.assertEqual(after, page)
-        with self.assertRaises(LibraryError):
-            await self.send(
-                "history_get", store_id=page["store_id"], revision="0", identity=self.identity
+        stale = await self.send(
+            "history_get", store_id=page["store_id"], revision="0", identity=self.identity
+        )
+        self.assertEqual(stale["status"], "stale")
+        self.assertEqual(stale["product"], "Flagship")
+        self.assertEqual(stale["store_id"], page["store_id"])
+        self.assertEqual(stale["revision"], "0")
+        self.assertNotIn("record", stale)
+
+    async def test_physical_note_ack_history_is_typed_portable_and_attributed(self):
+        from custom_components.vestahome.attribution_store import PUBLICATION_ACTOR
+        from custom_components.vestahome.domain.message import NoteMessage
+        from custom_components.vestahome.history_capture import PublishHistory
+        from tests.note_history_fixture import prepare_offline_candidate
+
+        def customize():
+            current = self.roles.read()
+            group = current["computers"]["alice"]["group"]
+            self.roles.change(
+                current["revision"],
+                lambda value: value.setdefault("customizations", {}).update(
+                    {group: dict(name="Alice", accent="#3B82F6", preview="Simple")}
+                ),
+                live,
             )
+
+        await self.worker(customize)
+        await self.worker(lambda: prepare_offline_candidate(self.history))
+        publisher = PublishHistory(
+            self.library.service, "native_secret", lambda: "Desk Note", "physical"
+        )
+        self.addAsyncCleanup(publisher.async_close)
+        actor = PUBLICATION_ACTOR.set(computer_actor("alice"))
+        try:
+            record = publisher.prepare(NoteMessage.blank())
+            self.assertTrue(await publisher.acknowledged(record))
+        finally:
+            PUBLICATION_ACTOR.reset(actor)
+
+        page = await self.send(product="Note")
+        self.assertEqual(len(page["entries"]), 1)
+        row = page["entries"][0]
+        self.assertEqual(
+            (row["id"], row["target_id"], row["product"], row["source"]),
+            (record.summary.identity, self.portable, "Note", "physical"),
+        )
+        self.assertEqual((row["author"], row["author_accent"]), ("Alice", "#3B82F6"))
+        self.assertNotIn("native_secret", json.dumps(page))
+        point = await self.send(
+            "history_get",
+            product="Note",
+            store_id=page["store_id"],
+            revision=page["revision"],
+            identity=row["id"],
+        )
+        self.assertEqual(point["record"]["message"], NoteMessage.blank().to_data())
+        self.assertEqual([row["id"] for row in (await self.send())["entries"]], [self.identity])
 
     async def test_originating_user_uses_current_name_and_accent_without_rewriting_history(self):
         def customize(name, accent):

@@ -8,19 +8,28 @@ from .domain.library import LibraryError
 from .domain.shared_settings import SharedSettingsError
 
 
-class RoleFence:
+class SettingsFence:
     def __init__(self, access, fence):
         self.access, self.fence = access, fence
 
     def claim(self):
-        try:
-            self.access.check()
-        except LibraryError:
-            raise SharedSettingsError("shared_settings_context_changed") from None
+        self.check_access()
         self.fence.claim()
+        self.check_access()
+
+    def check_access(self):
+        self.access.check()
 
     def retire(self):
         self.fence.retire()
+
+
+class RoleFence(SettingsFence):
+    def check_access(self):
+        try:
+            super().check_access()
+        except LibraryError:
+            raise SharedSettingsError("shared_settings_context_changed") from None
 
 
 class ConnectedSettingsGateway:

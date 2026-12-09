@@ -20,6 +20,14 @@ def computer_actor(client):
     return PREFIX + hashlib.sha256(client.encode("utf-8")).hexdigest()
 
 
+def schedule_creator_actor(record):
+    """Attribute a scheduled publication to its creator, independent of execution approval."""
+    creator = record.get("ownership", {}).get("creator")
+    if creator is None or creator == ASSISTANT_ACTOR:
+        return creator
+    return computer_actor(creator)
+
+
 def resolve(actor, value):
     for client, computer in value["computers"].items():
         if actor in (client, computer_actor(client)):

@@ -143,15 +143,31 @@ identity separately; never silently rebind restored schedules to another board.
 
 ### Playground Assistant Note
 
-Use the separate Note backup for the frame, preferences, schedules and paired
-publication receipts in the HA-managed `.storage/vestahome.note_playground`
-store. With Core stopped and paired clients closed, run these commands from
+For the registered Note installation, use the coherent content backup.
+History contains Current, preferences and publication originals. Schedule
+schema 4 stores both products' occurrences and receipts together and
+preserves the store-bound Note Schedule originals. Restore the matching History and
+Schedule stores together. Startup upgrades a bound Schedule schema 2 or 3
+with its matching History in one transaction. A schema 3 upgrade preserves
+the logical generation and receipt records. A legacy
+Note file is migrated when both storage participants are registered and
+available. The retained file is recovery evidence once those stores own the
+Note state.
+History schema 6 keeps Note attribution on the History entry. Upgrading
+schema 5 preserves the History revision and publisher association, and a
+stopped backup of either schema retains that attribution.
+
+For an installation still using the legacy Note file, use the separate Note
+backup for `.storage/vestahome.note_playground`. With Core stopped and paired clients closed, run these commands from
 the HA configuration directory. Use new, private destination paths in an
 existing directory. Keep the original pairing for any pending WPF checkpoint.
 Use a local destination filesystem that supports hard links. The tool
 verifies the output before publishing it. If the process stops during the
 write, a sibling `.note-incomplete-*` directory can remain. Treat it as
 incomplete and retry using an unused destination.
+
+The Note backup retains the saved color and Home Assistant room assignment
+with the frame and original publication receipts.
 
 ```sh
 cd -P /config
@@ -175,13 +191,16 @@ The paired offline rehearsal uses both recovery tools on disposable stores
 and verifies original-outcome recovery through the existing gateway before
 resuming a staged schedule.
 
-The Note branch can reopen an explicitly prepared schema-nine connected
-Library through the standard startup owner. See the [offline upgrade and rollback workflow](CATALOG_UPGRADE.md#connected-note-library-schema-seven-to-nine-back-121). Keep the prepared SQLite file
-with the matching roles file and registration marker. Startup validates the
-existing database and role policy. Fresh setup and existing schema-seven
-stores retain their current format. Use the sealed content bundle to archive
-a prepared installation. Restoring a bundle holds computer authorization
-until controller review and fresh per-computer approval.
+The startup owner backs up and validates the connected Library and its roles
+before each registered upgrade. Schema seven advances through nine to ten.
+Schema ten stores the product with each operation and preserves its original
+receipt. Fresh setup starts at schema ten. Note schedule rows and originals
+live in the Schedule store. Startup removes the old empty schedule field from
+the bound History state without changing the Schedule ledger.
+Keep the automatic recovery directory and its sealed content bundle. See the
+[startup upgrade and offline rollback workflow](CATALOG_UPGRADE.md#connected-note-library-startup-upgrades-back-121).
+Restoring a bundle holds computer authorization until controller review and
+fresh per-computer approval.
 
 For the typed Note candidate, use the sealed content bundle. History SQLite
 owns the Note frame and publication receipts. ScheduleStore owns its
@@ -382,3 +401,17 @@ Portable bundles do not recreate HA config entries, credentials, users, Areas or
 device-registry state. The separate full-editor settings and recovery journal
 still belong in a whole-HA backup. Native deletion receipts are metadata/cleanup
 instructions only; replay cannot send a board or enable an API.
+
+### Physical publication originals
+
+After the first connected single-board physical publication is reserved, the connected content
+directory holds both the publication originals database and its registration
+marker. Backups include and verify both files together. A missing database with
+a surviving registration blocks physical publication and original lookup.
+Unrelated Library reads remain available. At startup an intact, unregistered database is validated
+before the marker is created. A sealed version 6 backup can still be restored
+and is sealed as version 7 once its publication database is registered.
+
+The ledger keeps original outcomes so an old operation cannot be sent again.
+At 100,000 originals it refuses new reservations while existing outcomes
+remain available for lookup.

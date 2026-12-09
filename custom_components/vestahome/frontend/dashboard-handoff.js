@@ -1,5 +1,16 @@
 import {dialogChrome} from './dialog-chrome.js';
-import {boardIdentity} from './board-identity.js';
+import {boardIdentity,visibleConfiguredTargets} from './board-identity.js';
+import {VIRTUAL_NOTE_WORKSPACE_TARGET_ID,noteBoardIdentity,readCurrentNote,readNoteSnapshot} from './note-board-settings.js';
+
+export function dashboardTargets(capabilities,hass){
+  return visibleConfiguredTargets(capabilities,{includeNotes:hass?.user?.is_admin===true});
+}
+
+export async function readDashboardNote(hass,values) {
+  if(hass?.user?.is_admin!==true||!hass.connection||hass.connection.connected===false)return null;
+  const note=readNoteSnapshot(await readCurrentNote(hass),values);
+  return note?.visible===true?note:null;
+}
 
 export const DASHBOARD_RESOURCE='/vestahome-static/index.js';
 export const DASHBOARD_ACTION_LABEL='Add to HA dashboard';
@@ -56,7 +67,11 @@ export async function dashboardCardStub(hass){
   try{
     const capabilities=await Promise.race([hass.callWS({type:'vestahome/capabilities'}),current.retired]);
     if(current!==intent||!sameContext(current,hass))return {};
-    if(!capabilities?.boards?.some(board=>board.entry_id===current.entryId)){clearIntent();return {};}
+    const available=current.entryId===VIRTUAL_NOTE_WORKSPACE_TARGET_ID
+      ? await Promise.race([readDashboardNote(hass,new Set(capabilities.logical_values)),current.retired])
+      : dashboardTargets(capabilities,hass).some(board=>board.entry_id===current.entryId);
+    if(current!==intent||!sameContext(current,hass))return {};
+    if(!available){clearIntent();return {};}
     return {entry_id:current.entryId};
   }catch{if(intent===current)clearIntent();return {};}
 }
@@ -79,21 +94,31 @@ export function openDashboardRoute(context,host=globalThis.window){
 
 export class DashboardHandoff{
   constructor(workspace){this.workspace=workspace;this.button=workspace.shadowRoot.querySelector('[data-add-dashboard]');if(this.button)this.button.onclick=()=>this.open();this.sync();}
-  get board(){return this.workspace.capabilities?.boards?.find(board=>board.entry_id===this.workspace.entryId);}
-  get available(){const w=this.workspace;return Boolean(w.isConnected&&!w.loading&&!w.session?.busy&&w.hass?.connection&&w.hass.connection.connected!==false&&w.hass.user?.is_admin===true&&w.hass.user.id&&this.board);}
+  get board(){
+    const w=this.workspace,note=w.notePlayground;
+    if(note?.active){
+      if(!note.canBrowse||note.snapshot?.visible!==true)return null;
+      return note.physicalTarget
+        ?dashboardTargets(w.capabilities,w.hass).find(board=>board.entry_id===note.physicalTarget.entry_id&&board.product==='Note')
+        :noteBoardIdentity(note.snapshot);
+    }
+    return w.capabilities?.boards?.find(board=>board.entry_id===w.entryId);
+  }
+  get busy(){const w=this.workspace;return w.loading||(w.notePlayground?.active?w.notePlayground.publishing:w.session?.busy);}
+  get available(){const w=this.workspace;return Boolean(w.isConnected&&!this.busy&&w.hass?.connection&&w.hass.connection.connected!==false&&w.hass.user?.is_admin===true&&w.hass.user.id&&this.board);}
   sync(){
     observeDashboardContext(this.workspace.hass);
     if(this.button){
       this.button.disabled=!this.available;
       const w=this.workspace;
-      const reason=w.hass?.user?.is_admin!==true?'A Home Assistant administrator is required to configure dashboard resources and add this card.':!w.isConnected||!w.hass?.connection||w.hass.connection.connected===false?'Connect to Home Assistant before adding a dashboard card.':w.loading||w.session?.busy?'Wait for the current board operation to finish.':!this.board?'Select an available configured board first.':'Choose a dashboard and view, then add and save this board card in Home Assistant.';
+      const reason=w.hass?.user?.is_admin!==true?'A Home Assistant administrator is required to configure dashboard resources and add this card.':!w.isConnected||!w.hass?.connection||w.hass.connection.connected===false?'Connect to Home Assistant before adding a dashboard card.':this.busy?'Wait for the current board operation to finish.':!this.board?'Select an available configured board first.':'Choose a dashboard and view, then add and save this board card in Home Assistant.';
       this.button.title=this.available?DASHBOARD_ACTION_LABEL:`${DASHBOARD_ACTION_LABEL} · ${reason}`;this.button.setAttribute('aria-description',reason);
     }
     if(!this.dialog)return;
     const w=this.workspace;
     // A temporary operation only pauses this guide. Losing the captured target
     // or authority retires it permanently, even if a later update switches back.
-    if(!w.isConnected||!sameContext(this.context,w.hass)||this.context.entryId!==w.entryId||!this.board)this.invalidated=true;
+    if(!w.isConnected||!sameContext(this.context,w.hass)||this.context.entryId!==this.board?.entry_id)this.invalidated=true;
     this.continueButton.disabled=Boolean(this.invalidated||!this.available);
     this.error.textContent=this.invalidated?'The selected board or connection changed. Close this dialog and try again.':this.navigationError;
   }
@@ -101,7 +126,7 @@ export class DashboardHandoff{
     if(!this.available||this.dialog)return;
     const w=this.workspace;
     this.invalidated=false;this.navigationError='';
-    this.context={connection:w.hass.connection,user:w.hass.user.id,entryId:w.entryId};
+    this.context={connection:w.hass.connection,user:w.hass.user.id,entryId:this.board.entry_id};
     const dialog=document.createElement('dialog');dialog.className='dashboard-handoff';dialog.setAttribute('aria-labelledby','dashboard-handoff-title');
     dialog.innerHTML='<h2 id="dashboard-handoff-title">Add to HA dashboard</h2><div data-board></div><p>Use an editable custom dashboard, such as Home. The built-in Overview does not support this card.</p><p class="error" data-setup role="alert" hidden></p><div data-resource-details hidden><p>In <a data-resources target="_blank" rel="noopener noreferrer">Dashboard resources</a>, use this URL as a <strong>JavaScript module</strong>. Replace an older VestaHome URL or add the resource if missing, then reopen this guide.</p><label>Card resource URL<input data-resource readonly></label></div><ol data-instructions hidden><li>Open your custom dashboard and edit the desired view.</li><li>Choose <strong>Add card → VestaHome board</strong>, review the selected board, and <strong>Save</strong>.</li></ol><p class="error" role="alert" data-error></p><footer><button type="button" data-close>cancel</button><button type="button" class="primary" data-continue>Open dashboards</button></footer>';
     const identity=boardIdentity(this.board,w.hass);identity.querySelector('.board-identity-details')?.remove();dialog.querySelector('[data-board]').append(identity);

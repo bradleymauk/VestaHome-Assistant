@@ -75,6 +75,28 @@ test('User item load keeps its typed point read and does not request an original
   await value.loadSelected();assert.deepEqual(value.events,[item.message]);assert.equal(value.loaded,true);
 }));
 
+test('A held Flagship draft load rechecks display authority before editing',()=>withDocument(async()=>{
+  const {value,item}=fixture();
+  value.selected={...item,is_original:false,trashed:false};
+  value.pageScope.authority={collection:'catalog',policy_revision:'1'};
+  const entered=Promise.withResolvers(),release=Promise.withResolvers();
+  let revision='1';
+  value.client.get=async()=>{entered.resolve();await release.promise;return value.selected;};
+  value.client.ownedPolicy=async()=>({collection:'catalog',generation:'9',policy_revision:revision});
+  value.workspace.edit=operation=>operation();
+  value.workspace.draft={load:message=>value.events.push(message)};
+  const rejected=assert.rejects(value.loadSelected(),{code:'connected_unauthorized'});
+  await entered.promise;
+  revision='2';
+  release.resolve();
+  await rejected;
+  assert.deepEqual(value.events,[]);
+  assert.equal(value.library.open,true);
+  revision='1';
+  await value.loadSelected();
+  assert.deepEqual(value.events,[item.message]);
+}));
+
 test('Graphic solid colors use admitted order, readable tooltips and selection; other artwork has no controls',()=>withDocument(async()=>{
   const {value,item}=fixture();value.graphicColors=node();const colors=['Red','Orange','Yellow','Green','Blue','Violet','White','Black'];value.selected={...item,color_pattern:true,colors,color:'Blue'};
   value.drawGraphicColors();assert.equal(value.graphicColors.style.visibility,'visible');assert.equal(value.graphicColors.children[0].textContent,UI_LABELS.GraphicColorMode);
@@ -161,7 +183,7 @@ function fixture(kind='item') {
   const value=Object.create(LibraryPanel.prototype),row=node('button'),library=node('dialog'),shadow=node(),viewport=node(),detail=node(),error=node();
   viewport.innerWidth=1000;viewport.innerHeight=700;library.open=true;library.append(row);row.dataset[kind==='item'?'item':'categoryId']=kind==='item'?'original':'category';row.shadow=shadow;
   const category={id:'category',revision:'2',name:'Birthday'},item={id:'original',revision:'3',name:'Candle',is_original:true,category_id:'category',hidden:false,purged:false,message:{synthetic:true}};
-  Object.assign(value,{workspace:{isConnected:true,shadowRoot:shadow,ownerDocument:{defaultView:viewport}},library,view:'graphics',epoch:1,librarySession:2,savedId:'saved',working:false,railReady:true,pageScope:{generation:'9',category_id:'category'},categoryPage:{generation:'9',entries:[category]},pageEntries:[item],selected:{id:'old'},client:{unresolved:false,get:async(id,op)=>op==='get_category'?category:item,page:async()=>({generation:'9',entries:[]})},events:[]});
+  Object.assign(value,{workspace:{isConnected:true,shadowRoot:shadow,ownerDocument:{defaultView:viewport}},library,view:'boards',epoch:1,librarySession:2,savedId:'saved',working:false,railReady:true,pageScope:{generation:'9',category_id:'category'},categoryPage:{generation:'9',entries:[category]},pageEntries:[item],selected:{id:'old'},client:{unresolved:false,get:async(id,op)=>op==='get_category'?category:item,page:async()=>({generation:'9',entries:[]})},events:[]});
   library.querySelector=selector=>selector==='[data-detail]'?detail:error;library.querySelectorAll=()=>[row];
   value.run=async(_dialog,operation)=>operation(()=>{});value.board=()=>value.events.push('preview');value.clearSelection=()=>{value.selected=null;value.savedSelection=new Set();value.deletedSelection=new Set();value.savedAnchor=value.deletedAnchor=null;};value.buttons=()=>{};value.clearDrag=()=>{};
   value.client.originalReview=async()=>({generation:'11',overlay_revision:'3',target_id:'replacement'});
@@ -170,10 +192,62 @@ function fixture(kind='item') {
   value.installLibraryContext();return {value,row,library,shadow,viewport,item,category};
 }
 
+test('Note uses the shared category commands with exact review and keeps mixed deletion explicit',()=>withDocument(async()=>{
+  const {value,row,category}=fixture('category'),actions=[],refreshed=[];
+  const second={id:'second',name:'Other',revision:'1',active_count:'0'};
+  const entries=[{...category,active_count:'1'},second];
+  const dialog=()=>{const target=node('dialog'),nodes=new Map();target.querySelector=selector=>{
+    if(!nodes.has(selector))nodes.set(selector,node());
+    return nodes.get(selector);
+  };return target;};
+  Object.assign(value,{view:'saved',noteLibraryOpener:row,
+    categoryCreate:dialog(),categoryEdit:dialog(),categoryDelete:dialog(),show:target=>target.showModal(),
+    refreshCategoryNameFeedback:()=>false,rotation:{active:false},
+    boardPresentation:{epoch:1,category:category.id,reviewPage:{collection:'catalog',generation:'9',revision:'2',connection:1},
+      categoryProjection:{generation:'9',entries},client:{generation:1},refresh:async(...args)=>refreshed.push(args)}});
+  Object.assign(value.client,{owned:true,ownedPolicy:async()=>({collection:'catalog',generation:'9',policy_revision:'2',manage_categories:true}),
+    page:async op=>({generation:'9',entries:op==='page_categories'?entries:[],next_cursor:null})});
+  value.mutation=async(command,args,valid,options)=>{
+    valid();options.checkCurrent();assert.equal(options.expectedCollection,'catalog');assert.equal(options.expectedGeneration,'9');
+    actions.push({command,args});return {references:[{id:'new'}]};
+  };
+
+  value.openAddCategory();
+  value.categoryCreate.querySelector('[data-category-name]').value='New';
+  await value.createCategory();
+  assert.equal(refreshed[0][1],'new');
+
+  await value.openLibraryContext(row);
+  await value.chooseLibraryContext('edit');
+  value.categoryEdit.querySelector('[data-library-name]').value='Renamed';
+  await value.submitCategoryChange('rename_category',value.categoryEdit);
+
+  await value.openLibraryContext(row);
+  await value.chooseLibraryContext('down');
+
+  await value.openLibraryContext(row);
+  await value.chooseLibraryContext('delete');
+  assert.equal(value.categoryDelete.open,true);
+  assert.equal(actions.length,3);
+  await value.submitCategoryChange('delete_category',value.categoryDelete,'keep');
+  assert.deepEqual(actions,[
+    {command:'add_category',args:{name:'New'}},
+    {command:'rename_category',args:{identity:'category',revision:'2',name:'Renamed'}},
+    {command:'reorder_categories',args:{identities:['second','category'],generation:'9'}},
+    {command:'delete_category',args:{identity:'category',revision:'2',generation:'9',disposition:'keep'}}
+  ]);
+
+  await value.openLibraryContext(row);
+  await value.chooseLibraryContext('edit');
+  value.boardPresentation.epoch++;
+  await assert.rejects(value.submitCategoryChange('rename_category',value.categoryEdit),{code:'stale_generation'});
+  assert.equal(actions.length,4);
+}));
+
 test('Library menu entries and label case match WPF exactly, with no Saved/All/Deleted menu',()=>{
-  assert.deepEqual(libraryMenuActions('item','original','saved','graphics'),[{action:'delete',label:'delete'}]);
-  assert.deepEqual(libraryMenuActions('category','category','saved','graphics'),[{action:'edit',label:'edit'},{action:'delete',label:'delete'}]);
-  for(const [kind,id,view] of [['category','saved','graphics'],['category','','saved'],['item','user','deleted'],['category','category','deleted']])assert.deepEqual(libraryMenuActions(kind,id,'saved',view),[]);
+  assert.deepEqual(libraryMenuActions('item','original','saved','boards'),[{action:'delete',label:'delete'}]);
+  assert.deepEqual(libraryMenuActions('category','category','saved','boards'),[{action:'edit',label:'edit'},{action:'delete',label:'delete'}]);
+  for(const [kind,id,view] of [['category','saved','boards'],['category','','saved'],['item','user','deleted'],['category','category','deleted']])assert.deepEqual(libraryMenuActions(kind,id,'saved',view),[]);
   assert.equal(UI_LABELS.LibraryPreviewLabel,'preview');assert.equal(UI_LABELS.Save,'save');
 });
 
@@ -183,9 +257,9 @@ test('Context position clamps to the viewport instead of overflowing at the poin
 });
 
 test('Carousel offers name editing only for saved records and no actions for Color field',()=>withDocument(async()=>{
-  const {value,item}=fixture();assert.equal(value.contextActions('item',item.id,'graphics').some(action=>action.action==='edit'),false);
-  item.is_original=false;for(const view of ['graphics','saved'])assert.deepEqual(value.contextActions('item',item.id,view).map(action=>[action.action,action.label]),[['edit','edit'],['delete','delete']]);
-  item.is_original=true;item.id='b34fa6e0-4d76-4fcb-9f82-51dad74b0001';assert.deepEqual(value.contextActions('item',item.id,'graphics'),[]);
+  const {value,item}=fixture();assert.equal(value.contextActions('item',item.id,'boards').some(action=>action.action==='edit'),false);
+  item.is_original=false;for(const view of ['boards','saved'])assert.deepEqual(value.contextActions('item',item.id,view).map(action=>[action.action,action.label]),[['edit','edit'],['delete','delete']]);
+  item.is_original=true;item.id='b34fa6e0-4d76-4fcb-9f82-51dad74b0001';assert.deepEqual(value.contextActions('item',item.id,'boards'),[]);
 }));
 
 test('Right-click reads/selects the actual original without mutation; Delete uses its dedicated owner',()=>withDocument(async()=>{
@@ -318,7 +392,7 @@ test('A rejected Library refresh retires category gestures and disables stale co
   value.categoryPage={generation:'9',entries:[{id:'category',name:'Birthday',revision:'2',active_count:'3',deleted_count:'0'}],counts:{active:'3',deleted:'0',saved_active:'0',saved_deleted:'0'}};
   library.querySelector=selector=>{if(selector==='[data-category-rail]')return host;if(selector==='[data-category]')return select;if(!controls.has(selector))controls.set(selector,node());return controls.get(selector);};
   value.drawCategoryRail(true);const row=host.children[0].children[0];value.categorySelection={row,pendingEdit:true};
-  value.readItems=async()=>{throw Object.assign(new Error('Synthetic generation disagreement'),{code:'stale_page'});};
+  value.readCatalogBoardWindow=async()=>{throw Object.assign(new Error('Synthetic generation disagreement'),{code:'stale_page'});};
   await assert.rejects(LibraryPanel.prototype.items.call(value,null,()=>{}),{code:'stale_page'});
   assert.equal(value.railReady,false);assert.equal(value.categorySelection,null);assert.equal(value.pageScope,null);assert.deepEqual(value.pageEntries,[]);
   assert.equal(host.children[0].children[0],row);assert.equal(row.disabled,true);assert.equal(row.children[1].textContent,'—');
@@ -349,7 +423,7 @@ test('A successful context deletion returns keyboard focus to the gallery instea
 test('Refreshing a carousel after deletion retains a valid window and clamps only an emptied last window',()=>withDocument(async()=>{
   for(const [size,requested,expected] of [[10,4,4],[8,8,4],[1,12,0],[0,4,0]]){
     const {value,library}=fixture();const selector={value:'category'};const base=library.querySelector.bind(library);library.querySelector=key=>key==='[data-category]'?selector:base(key);
-    value.client.page=async()=>({generation:'9',entries:Array.from({length:size},(_,index)=>({id:String(index),revision:'1'})),next_cursor:null});value.drawCategoryRail=()=>{};value.drawItems=async()=>{};value.items=LibraryPanel.prototype.items;
+    value.client.page=async()=>({generation:'9',entries:Array.from({length:size},(_,index)=>({id:String(index),revision:'1',category_id:'category'})),next_cursor:null});value.drawCategoryRail=()=>{};value.drawItems=async()=>{};value.items=LibraryPanel.prototype.items;
     await value.items(null,()=>{},requested);assert.equal(value.galleryOffset,expected);
   }
 }));

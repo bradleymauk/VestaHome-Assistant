@@ -66,6 +66,7 @@ async def read(owner, access, request, admission):
                 for run in published
                 if str(run.id) == request["identity"]
                 and str(run.revision) == str(request["revision"])
+                and run.definition.product == request.get("product", "Flagship")
             ),
             None,
         )

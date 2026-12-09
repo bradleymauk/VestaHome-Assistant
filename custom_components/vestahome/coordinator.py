@@ -10,27 +10,37 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util.dt import utcnow
 
-from ._protocol import encode_message
+from ._protocol import publication_payload
 from .connection import async_publish_message, async_verify_connection
-from .const import READBACK_DELAY_SECONDS, board_poll_interval
+from .const import CONF_PRODUCT, READBACK_DELAY_SECONDS, board_poll_interval
 from .coordinator_shutdown import CoordinatorShutdown, CoordinatorShutdownError
 from .domain.configuration import ConnectionDraft
-from .domain.message import LogicalMessage
+from .domain.message import LogicalMessage, NoteMessage
 from .domain.publication import PublishStatus, ReadbackStatus
-from .errors import CannotConnect, DeliveryUncertain, InvalidAuth, LocalApiError, OperationBusy
+from .errors import (
+    BoardTypeMismatch,
+    CannotConnect,
+    DeliveryUncertain,
+    InvalidAuth,
+    LocalApiError,
+    OperationBusy,
+)
 from .history_capture import PublishHistory
-from .presentation_source import PresentationSource
+from .presentation_source import Listener, PresentationSource
 
 _LOGGER = logging.getLogger(__name__)
 
 
-class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]):
+class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage | NoteMessage]):
     """One network operation at a time; only reads establish observed current state."""
 
     def __init__(
         self, hass: HomeAssistant, entry: ConfigEntry, draft: ConnectionDraft, *, history_owner=None
     ):
         self._action_target = entry.entry_id
+        self.product = entry.data.get(CONF_PRODUCT, "Flagship")
+        if self.product not in ("Flagship", "Note"):
+            raise ConfigEntryError("Local API board product is invalid.")
         from .publication_events import PublicationEvents
 
         self.publication_events = PublicationEvents(hass, entry.entry_id)
@@ -42,7 +52,7 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
         self._shutdown_owner = None
         self._draft = draft
         self._read_lock = asyncio.Lock()
-        self._read_task: asyncio.Task[LogicalMessage] | None = None
+        self._read_task: asyncio.Task[LogicalMessage | NoteMessage] | None = None
         self._generation = 0
         self._refresh_generation = None
         self._publishing = False
@@ -52,8 +62,7 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
         self._publish_status = PublishStatus.IDLE
         self._readback_status = ReadbackStatus.IDLE
         self.last_observed_at = None
-        self._presentation_listeners = {}
-        self._metadata_listeners = {}
+        self._initialize_presentation()
         self._history = (
             PublishHistory(
                 history_owner.service,
@@ -83,7 +92,7 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
             super().async_update_listeners()
 
     @property
-    def closed(self):
+    def closed(self) -> bool:
         """Whether read admission and presentation updates have been stopped."""
         return self._closing
 
@@ -99,7 +108,7 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
     def readback_status(self):
         return self._readback_status
 
-    def _attach_presentation(self):
+    def _attach_presentation(self) -> Listener:
         # Keep HA's normal polling ownership without emitting its intermediate
         # read callbacks before health/timestamp restoration has completed.
         if self._history and not self._presentation_listeners:
@@ -113,13 +122,17 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
         if not self._closing and not self._publishing and self._listeners:
             super()._schedule_refresh()
 
-    async def _async_update_data(self) -> LogicalMessage:
+    async def _async_update_data(self) -> LogicalMessage | NoteMessage:
         generation = self._generation
         async with self._read_lock:
             if self._closing or generation != self._generation:
                 raise asyncio.CancelledError()
             self._read_task = asyncio.create_task(
-                async_verify_connection(self.hass, self._draft),
+                async_verify_connection(
+                    self.hass,
+                    self._draft,
+                    **({"product": "Note"} if self.product == "Note" else {}),
+                ),
                 name="vestahome-read",
             )
             try:
@@ -163,7 +176,7 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
             ):
                 self.last_update_success, self.last_exception = health, failure
             else:
-                self._notify_current(self._library_owner)
+                self._notify_current(self._library_owner, (self.last_update_success, self.data))
                 self._notify_presentation()
             self._refresh_generation = None
 
@@ -188,26 +201,45 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
         self._invalidate_readback()
         await super().async_refresh()
 
-    async def async_publish(self, message: LogicalMessage, *, admission=None, **options):
+    def _validate_publication(self, message, options):
+        if type(message) is not (NoteMessage if self.product == "Note" else LogicalMessage):
+            raise BoardTypeMismatch()
+        publication_payload(message, **options)
+
+    async def async_publish(
+        self, message: LogicalMessage | NoteMessage, *, admission=None, **options
+    ):
         """Arbitrate every external publisher before entering the provider."""
-        encode_message(message, **options)
+        self._validate_publication(message, options)
         from .publication_events import operation
 
         with operation(self):
             return await self._async_publish_arbitrated(message, admission=admission, **options)
 
     async def _async_publish_arbitrated(self, message, *, admission=None, **options):
-        rotations = getattr(self._library_owner, "connected_rotations", None)
+        from .frontend_targets import publication_execution_owner
+
+        rotations = publication_execution_owner(self._library_owner)
         if rotations is not None:
             return await rotations.publish_single(
                 self,
                 lambda: self._async_publish_captured(message, admission=admission, **options),
                 admission=admission,
             )
+        scheduler = getattr(self._library_owner, "scheduler", None)
+        native = getattr(scheduler, "native_rotations", None)
+        if native is not None and scheduler.direct_note_allowed():
+            return await native.publish_single(
+                self._action_target,
+                self,
+                lambda: self._async_publish_captured(message, admission=admission, **options),
+                admission=admission,
+            )
         return await self._async_publish_captured(message, admission=admission, **options)
 
-    async def _async_publish_captured(self, message: LogicalMessage, *, admission=None, **options):
-        encode_message(message, **options)
+    async def _async_publish_captured(
+        self, message: LogicalMessage | NoteMessage, *, admission=None, **options
+    ):
         from .publication_events import operation
 
         with operation(self):
@@ -216,7 +248,7 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
     async def _async_publish_admitted(self, message, *, admission=None, **options):
         """Admit one explicit send, cancel obsolete reads and queue one readback."""
         # Preflight cannot disturb good in-flight work or last-known outcomes.
-        encode_message(message, **options)
+        self._validate_publication(message, options)
         if self._closing:
             raise asyncio.CancelledError()
         if self._publishing:

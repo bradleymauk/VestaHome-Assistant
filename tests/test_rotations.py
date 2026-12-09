@@ -6,8 +6,9 @@ from dataclasses import FrozenInstanceError
 from pathlib import Path
 from uuid import UUID, uuid4
 
+from custom_components.vestahome.domain import rotation_json
 from custom_components.vestahome.domain.connected_ownership import Ownership
-from custom_components.vestahome.domain.message import LogicalMessage
+from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
 from custom_components.vestahome.domain.rotations import (
     BoardRotation,
     RotationEntry,
@@ -30,8 +31,22 @@ def entry(board_id=None):
 
 
 class RotationTests(unittest.TestCase):
+    def test_note_rotation_shares_slots_and_requires_product_scoped_decoding(self):
+        source = uuid4()
+        frame = NoteMessage.blank()
+        entries = tuple(RotationEntry(uuid4(), source, frame) for _ in range(2))
+        original = BoardRotation(entries)
+        serialized = rotation_json.to_json(original)
+        decoded = rotation_json.from_json(serialized, product="Note")
+        self.assertEqual(decoded, original)
+        self.assertEqual(decoded.position_at(5 * 600_000_000).entry_index, 1)
+        self.assertEqual(decoded.without_board(source).product, "Note")
+        with self.assertRaises(RotationError):
+            rotation_json.from_json(serialized)
+        with self.assertRaises(RotationError):
+            BoardRotation((entries[0], entry(source)))
+
     def test_shared_source_eligibility_uses_identity_and_keeps_retained_codecs_readable(self):
-        from custom_components.vestahome.domain import rotation_json
         from custom_components.vestahome.domain.rotations import is_eligible_source
 
         for item in VECTORS["sourceEligibility"]:
@@ -44,8 +59,6 @@ class RotationTests(unittest.TestCase):
             self.assertEqual(rotation_json.from_json(rotation_json.to_json(definition)), definition)
 
     def test_shared_minimum_counts_occurrences_and_keeps_pruned_payloads_readable(self):
-        from custom_components.vestahome.domain import rotation_json
-
         sources = (uuid4(), uuid4())
         for item in VECTORS["operationAdmission"]:
             definition = BoardRotation(tuple(entry(sources[index]) for index in item["sources"]))

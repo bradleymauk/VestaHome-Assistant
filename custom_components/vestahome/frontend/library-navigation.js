@@ -13,7 +13,7 @@ export function canRetryStaleLibraryPage(view,reason,rotationActive,code,attempt
   // A Rotation draft still fails closed when background revalidation loses
   // its generation. Foreground navigation can rebuild under fresh proof.
   const eligibleView=view==='saved'||view==='deleted'
-    ||view==='graphics'&&(!rotationActive||reason!=='background');
+    ||view==='boards'&&(!rotationActive||reason!=='background');
   return eligibleView&&STALE_PAGE_CODES.has(code)&&STALE_PAGE_RETRY_REASONS.has(reason)
     &&attempt<MAX_LIBRARY_READ_RETRIES;
 }
@@ -27,6 +27,53 @@ export function waitForLibraryRetryDelay(attempt,signal=null){
     signal?.addEventListener('abort',complete,{once:true});
   });
 
+}
+// A stale projection retries within the same navigation. The caller owns
+// the product authority and may retire its read at each await boundary.
+export async function readStableLibraryPage(read,check,wait,{retry=true,retryBusy=false,delayFirstRetry=false}={}){
+  for(let attempt=0;;attempt++){
+    try{return await read(attempt);}
+    catch(error){
+      check();
+      if(!retry||attempt===MAX_LIBRARY_READ_RETRIES
+        ||!STALE_PAGE_CODES.has(error.code)&&!(retryBusy&&error.code==='library_busy'))throw error;
+      if(attempt||delayFirstRetry)await wait(attempt+Number(delayFirstRetry));
+      check();
+    }
+  }
+}
+
+// One latest read per surface. Retiring it releases retry delays immediately.
+// A dispatched transport reply still drains, and its closing proof is checked.
+export class LibraryReadSlot {
+  #active=null;
+
+  start(capture) {
+    this.retire();
+    const controller=new AbortController();
+    const current=capture(()=>this.#active?.signal===controller.signal&&!controller.signal.aborted);
+    const check=()=>{if(!current())throw libraryError('owned_cancelled');};
+    const wait=attempt=>waitForLibraryRetryDelay(attempt,controller.signal);
+    const ticket={current,check,wait,signal:controller.signal,retire:()=>controller.abort(),
+      read:(operation,options)=>readStableLibraryPage(async attempt=>{
+        check();
+        const value=await operation(attempt);
+        check();
+        return value;
+      },check,wait,options)};
+    this.#active=ticket;
+    return ticket;
+  }
+
+  finish(ticket) {
+    if(this.#active===ticket)this.#active=null;
+  }
+
+  retire() {
+    const ticket=this.#active;
+    this.#active=null;
+    ticket?.retire();
+  }
 }
 const measuredClamps=new WeakMap();
 function rememberClamp(list,direction){
@@ -59,6 +106,13 @@ export function libraryCarouselScrollTarget(list,direction) {
 
 // Owns navigation admission and scope-bound continuations. The client/payload,
 // collection storage and mutation owners remain behind explicit callbacks.
+export function libraryListPageDirection(event,list){
+  if(!event.deltaY||event.ctrlKey||event.shiftKey)return 0;
+  const direction=Math.sign(event.deltaY);
+  const atEdge=direction<0?list.scrollTop<=1:list.scrollHeight-list.clientHeight-list.scrollTop<=1;
+  return atEdge?direction:0;
+}
+
 export class LibraryNavigation {
   constructor(api) {this.api=api;}
   get carouselBlocked(){return this.api.carouselBlocked??(this.api.working||this.api.unresolved);}
@@ -82,7 +136,7 @@ export class LibraryNavigation {
       if(!options.prepared){
         this.api.surface.dataset.stalePageRecovery='';
         q(this.api.surface,'[data-empty]').textContent='Updating Library…';
-        if(attempt)await this.api.waitForPageRetry(attempt);
+        if(attempt)await this.api.waitForPageRetry(attempt,readTicket?.signal);
       }
       check();
       const result=await this.api.items(null,admitted,0,options);
@@ -96,7 +150,7 @@ export class LibraryNavigation {
     }
   }
   navigateLibraryCarousel(direction,{selectEdge=false}={}) {
-    if(this.carouselBlocked||this.api.dragging||this.api.view!=='graphics'||!this.api.galleryReady||![-1,1].includes(direction))return;
+    if(this.carouselBlocked||this.api.dragging||this.api.view!=='boards'||!this.api.galleryReady||![-1,1].includes(direction))return;
     const list=q(this.api.surface,'[data-items]'),scroll=libraryCarouselScrollState(list);
     if(!selectEdge&&(direction<0?scroll.previous:scroll.next)){
       this.api.cancelHover();const before=list.scrollLeft;list.scrollLeft=libraryCarouselScrollTarget(list,direction);
@@ -110,7 +164,7 @@ export class LibraryNavigation {
     const focused=this.api.activeElement,scope=this.api.pageScope,epoch=this.api.epoch,session=this.api.session;
     let admittedScope=null;
     const task=this.api.run(async valid=>{
-      const current=()=>{valid();if(this.api.view!=='graphics'||(q(this.api.surface,'[data-category]').value||null)!==scope.category_id)throw libraryError('library_session_changed');};
+      const current=()=>{valid();if(this.api.view!=='boards'||(q(this.api.surface,'[data-category]').value||null)!==scope.category_id)throw libraryError('library_session_changed');};
       if(crossing)await this.api.items(cursor,current,direction<0?Number.MAX_SAFE_INTEGER:0,{backwards:direction<0,expectedGeneration:scope.generation,reason:'page'});
       else{this.api.galleryOffset=offset;await this.api.drawItems(valid,{preserveSelection:true});}
       valid();admittedScope=this.api.pageScope;list.scrollLeft=direction<0?list.scrollWidth:0;const visible=libraryCarouselScrollState(list),edge=focused===q(this.api.surface,'[data-carousel-prev]')&&this.api.galleryOffset===0&&!this.api.itemPrevious&&!visible.previous||focused===q(this.api.surface,'[data-carousel-next]')&&this.api.galleryOffset+LIBRARY_THUMBNAILS>=this.api.entries.length&&!this.api.itemNext&&!visible.next;
@@ -119,28 +173,87 @@ export class LibraryNavigation {
     if(!selectEdge)return task;
     return Promise.resolve(task).then(()=>this.focusCarouselBoundary(direction,{scope,admittedScope,epoch,session}));
   }
+  scrollBoards(event,adapter=this.navigationWindow()){
+    if(event.defaultPrevented)return;
+    if(adapter.view!=='boards')return this.scrollLibraryList(event,adapter);
+    const delta=Math.abs(event.deltaX)>Math.abs(event.deltaY)?event.deltaX:event.shiftKey?event.deltaY:0;
+    const direction=Math.sign(delta);
+    if(!direction||adapter.blocked)return;
+    const list=q(this.api.surface,'[data-items]'),scroll=libraryCarouselScrollState(list);
+    const canScroll=direction<0?scroll.previous:scroll.next;
+    if(!canScroll&&!adapter.canPage(direction))return;
+    event.preventDefault();
+    if(canScroll&&adapter.scrollWindow){
+      const before=list.scrollLeft;
+      list.scrollLeft=libraryCarouselScrollTarget(list,direction);
+      if(Math.abs(list.scrollLeft-before)>1)return;
+      rememberClamp(list,direction);
+    }
+    return adapter.navigate(direction);
+  }
+  observeBoardScroll(){
+    const window=this.api.boardWindow?.();
+    if(window)return window.observe();
+    this.api.syncCarouselButtons();
+    return this.api.observeBoards();
+  }
+  pageBoardCarousel(direction){
+    const window=this.navigationWindow();
+    if(window.view==='boards'&&!window.blocked&&window.canPage(direction))return window.navigate(direction);
+  }
+  handleBoardCarouselKey(event){
+    if(event.ctrlKey||event.metaKey||event.altKey||event.shiftKey
+      ||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+    const window=this.navigationWindow();
+    const row=event.target.closest('[data-item]');
+    if(window.view!=='boards'||window.blocked||!row||!q(this.api.surface,'[data-items]').contains(row))return;
+    const index=window.entries.findIndex(entry=>entry.id===row.dataset.item);
+    if(index<0)return;
+    event.preventDefault();event.stopPropagation?.();
+    if(event.key==='Home'||event.key==='End')return window.jump(event.key);
+    const direction=event.key==='ArrowLeft'?-1:1;
+    const target=window.entries[index+direction];
+    if(target)return window.focus(target.id);
+    if(window.canPage(direction))return window.navigate(direction,{selectEdge:true,selectionOffset:direction<0?-1:0});
+  }
+  navigationWindow(){
+    const window=this.api.boardWindow?.();
+    if(window)return window;
+    const {view}=this.api;
+    if(view==='boards')return {view,blocked:this.carouselBlocked||this.api.dragging||!this.api.galleryReady,
+      entries:this.api.entries,jump:key=>this.api.jumpCarousel?.(key),focus:id=>this.api.focusCarouselIdentity(id),
+      canPage:direction=>{
+        const offset=this.api.galleryOffset+direction*LIBRARY_THUMBNAILS;
+        return offset>=0&&offset<this.api.entries.length||Boolean(direction<0?this.api.itemPrevious:this.api.itemNext);
+      },
+      navigate:(direction,options)=>this.api.moveCarousel?this.api.moveCarousel(direction,options):this.navigateLibraryCarousel(direction,options)};
+    return {view,continuous:this.api.continuous,observe:()=>this.api.observeBoards(),
+      blocked:this.api.working||this.api.unresolved||this.api.dragging||this.api.modalOpen||this.api.hasInlineEditor||!this.api.pageScope,
+      canPage:direction=>Boolean(direction<0?this.api.itemPrevious:this.api.itemNext),
+      navigate:direction=>this.navigateLibraryPage(direction,{fromScroll:true})};
+  }
   async jumpLibraryCarousel(key) {
-    if(this.carouselBlocked||this.api.dragging||this.api.view!=='graphics'||!this.api.galleryReady||!this.api.pageScope||!['Home','End'].includes(key))return;
+    if(this.carouselBlocked||this.api.dragging||this.api.view!=='boards'||!this.api.galleryReady||!this.api.pageScope||!['Home','End'].includes(key))return;
     const end=key==='End',scope=this.api.pageScope,epoch=this.api.epoch,session=this.api.session;
     if(!(end?this.api.itemNext:this.api.itemPrevious)){const entry=end?this.api.entries.at(-1):this.api.entries[0];if(entry)return this.api.focusCarouselIdentity(entry.id);return;}
     let admittedScope=null;
     await this.api.run(async valid=>{
-      const current=()=>{valid();if(this.api.view!=='graphics'||(q(this.api.surface,'[data-category]').value||null)!==scope.category_id)throw libraryError('library_session_changed');};
+      const current=()=>{valid();if(this.api.view!=='boards'||(q(this.api.surface,'[data-category]').value||null)!==scope.category_id)throw libraryError('library_session_changed');};
       await this.api.items(null,current,end?Number.MAX_SAFE_INTEGER:0,{backwards:end,expectedGeneration:scope.generation,reason:'page'});current();admittedScope=this.api.pageScope;
     });
     return this.focusCarouselBoundary(end?-1:1,{scope,admittedScope,epoch,session});
   }
   focusCarouselBoundary(direction,{scope,admittedScope,epoch,session}) {
-    if(this.carouselBlocked||this.api.dragging||!this.api.galleryReady||!this.api.surface.open||!this.api.connected||this.api.view!=='graphics'||this.api.epoch!==epoch||this.api.session!==session||this.api.pageScope!==admittedScope||this.api.pageScope===scope||this.api.pageScope?.generation!==scope.generation||this.api.pageScope?.category_id!==scope.category_id)return;
+    if(this.carouselBlocked||this.api.dragging||!this.api.galleryReady||!this.api.surface.open||!this.api.connected||this.api.view!=='boards'||this.api.epoch!==epoch||this.api.session!==session||this.api.pageScope!==admittedScope||this.api.pageScope===scope||this.api.pageScope?.generation!==scope.generation||this.api.pageScope?.category_id!==scope.category_id)return;
     const entry=direction<0?this.api.entries.at(-1):this.api.entries[0];if(entry)return this.api.focusCarouselIdentity(entry.id);
   }
   async focusCarouselIdentity(identity,{revealOnly=false}={}) {
-    if(this.carouselBlocked||this.api.dragging||this.api.view!=='graphics'||!this.api.galleryReady)return;
+    if(this.carouselBlocked||this.api.dragging||this.api.view!=='boards'||!this.api.galleryReady)return;
     if(revealOnly&&this.api.selected?.id!==identity)return;
     const index=this.api.entries.findIndex(entry=>entry.id===identity);if(index<0)return;
     const scope=this.api.pageScope,epoch=this.api.epoch,session=this.api.session,offset=Math.floor(index/LIBRARY_THUMBNAILS)*LIBRARY_THUMBNAILS;
     if(offset!==this.api.galleryOffset)await this.api.run(async valid=>{this.api.galleryOffset=offset;await this.api.drawItems(valid,revealOnly?{preserveSelection:true}:null);});
-    if(this.carouselBlocked||!this.api.galleryReady||this.api.view!=='graphics'||this.api.pageScope!==scope||this.api.epoch!==epoch||this.api.session!==session||!this.api.surface.open||!this.api.connected)return;
+    if(this.carouselBlocked||!this.api.galleryReady||this.api.view!=='boards'||this.api.pageScope!==scope||this.api.epoch!==epoch||this.api.session!==session||!this.api.surface.open||!this.api.connected)return;
     const row=[...this.api.surface.querySelectorAll('[data-item]')].find(value=>value.dataset.item===identity);if(!row?.isConnected||row.disabled)return;
     row.scrollIntoView?.({block:'nearest',inline:'nearest'});
     const list=this.api.surface.querySelector?.('[data-items]');
@@ -152,18 +265,16 @@ export class LibraryNavigation {
     this.api.focusAfterElement=row;return this.api.selectLibraryItem(this.api.entries[index],row,{});
   }
 
-  scrollLibraryList(event) {
-    if(this.api.continuous){if(event.deltaY>0)return this.api.observeBoards();return;}
-    if(!['saved','deleted'].includes(this.api.view)||!event.deltaY||event.ctrlKey||event.shiftKey)return;
-    const list=q(this.api.surface,'[data-items]'),direction=Math.sign(event.deltaY);
-    const atEdge=direction<0?list.scrollTop<=1:list.scrollHeight-list.clientHeight-list.scrollTop<=1;
-    if(!atEdge||!(direction<0?this.api.itemPrevious:this.api.itemNext))return;
-    if(this.api.working||this.api.unresolved||this.api.dragging||this.api.modalOpen||this.api.hasInlineEditor||!this.api.pageScope)return;
+  scrollLibraryList(event,adapter=this.navigationWindow()) {
+    if(adapter.continuous){if(event.deltaY>0)return adapter.observe();return;}
+    if(!['saved','deleted'].includes(adapter.view)||adapter.blocked)return;
+    const direction=libraryListPageDirection(event,q(this.api.surface,'[data-items]'));
+    if(!direction||!adapter.canPage(direction))return;
     event.preventDefault();
-    return this.navigateLibraryPage(direction,{fromScroll:true});
+    return adapter.navigate(direction);
   }
   navigateLibraryPage(direction,{selectionOffset=null,fromScroll=false,modifiers={}}={}) {
-    if(this.api.working||this.api.unresolved||this.api.dragging||!this.api.surface.open||!this.api.connected||!this.api.pageScope||!['graphics','saved','deleted'].includes(this.api.view)||![-1,1].includes(direction))return;
+    if(this.api.working||this.api.unresolved||this.api.dragging||!this.api.surface.open||!this.api.connected||!this.api.pageScope||!['boards','saved','deleted'].includes(this.api.view)||![-1,1].includes(direction))return;
     if(this.api.modalOpen)return;
     if(this.api.continuous)return direction>0?this.api.appendBoards({selectionOffset,modifiers}):undefined;
     if(selectionOffset!==null&&(!Number.isInteger(selectionOffset)||Math.abs(selectionOffset)>64||!['saved','deleted'].includes(this.api.view)))return;
@@ -206,8 +317,8 @@ export class LibraryNavigation {
   }
 
   syncCarouselButtons() {
-    const graphics=this.api.view==='graphics',scroll=libraryCarouselScrollState(q(this.api.surface,'[data-items]')),blocked=this.carouselBlocked||!graphics||!this.api.galleryReady;
-    q(this.api.surface,'[data-carousel]').hidden=!graphics;
+    const isBoardsView=this.api.view==='boards',scroll=libraryCarouselScrollState(q(this.api.surface,'[data-items]')),blocked=this.carouselBlocked||!isBoardsView||!this.api.galleryReady;
+    q(this.api.surface,'[data-carousel]').hidden=!isBoardsView;
     q(this.api.surface,'[data-carousel-prev]').disabled=blocked||!scroll.previous&&this.api.galleryOffset===0&&!this.api.itemPrevious;
     q(this.api.surface,'[data-carousel-next]').disabled=blocked||!scroll.next&&this.api.galleryOffset+LIBRARY_THUMBNAILS>=this.api.entries.length&&!this.api.itemNext;
   }

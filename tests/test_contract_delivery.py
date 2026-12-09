@@ -16,7 +16,7 @@ class ContractDeliveryTests(unittest.TestCase):
             path = import_contracts.ROOT / "contracts/src/VestaHome.Wpf/Resources/Text" / filename
             regions = re.findall(
                 r"^\s*#region Pinned to HA[ \t]*\n(.*?)^\s*#endregion",
-                path.read_text(encoding="utf-8"),
+                import_contracts.canonical_label_source(filename, path.read_text(encoding="utf-8")),
                 re.MULTILINE | re.DOTALL,
             )
             exports = re.findall(r"public const string (\w+) =", "\n".join(regions))
@@ -120,6 +120,9 @@ class ContractDeliveryTests(unittest.TestCase):
             path = "src/VestaHome.Wpf/Resources/Text/" + filename
             for name in names:
                 declaration = f"public const string {name} =".encode()
+                if name == "OpenLibraryButton" and declaration not in contents[path]:
+                    declaration = b"public const string GraphicButton ="
+                self.assertIn(declaration, contents[path])
                 for replacement in (
                     b"private const string Ignored =",
                     declaration + b' "prefix" +',

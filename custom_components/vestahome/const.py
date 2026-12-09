@@ -4,6 +4,7 @@ DOMAIN = "vestahome"
 CONF_PLAYGROUND = "playground"
 PLAYGROUND_UNIQUE_ID = "virtual-playground"
 CONF_ORIGIN = "origin"
+CONF_PRODUCT = "product"
 DEFAULT_ORIGIN = "http://vestaboard.local:7000"
 REQUEST_TIMEOUT_SECONDS = 8
 MAX_RESPONSE_BYTES = 16 * 1024

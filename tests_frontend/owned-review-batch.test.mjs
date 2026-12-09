@@ -8,6 +8,7 @@ function fixture({active=340,deleted=16,cost=250}={}){
   let clock=0,closingRevision='3';const batches=[],pending={owned:true,phase:'unknown',reserved:{collection_id:id(999),nonce:id(998),sequence:'1'}};
   const rows=Array.from({length:active+deleted},(_,index)=>({id:id(index+1),revision:'1',category_id:id(997),is_original:false,trashed:index>=active,message:{bits:Array.from({length:6},()=>Array(22).fill('Blank'))}}));
   const client={owned:true,generation:1,hass:{connection:{connected:true}},pending,
+    async transport(action,request){assert.equal(action,'request');assert.equal(request.op,'reconcile');assert.equal(request.token,pending.reserved);return null;},
     async ownedPolicy(){clock+=cost;return {collection:id(999),generation:'8',policy_revision:closingRevision};},
     async page(op,options){clock+=cost;if(op==='page_categories')return {generation:'8',entries:[],next_cursor:null};
       const source=rows.filter(row=>row.trashed===options.trashed),offset=options.cursor??0;return {generation:'8',entries:structuredClone(source.slice(offset,offset+64)),next_cursor:offset+64<source.length?offset+64:null};},
@@ -36,4 +37,32 @@ test('A changed closing policy prevents review publication without acknowledging
 test('Connection retirement after a batch prevents further review reads or release',async()=>{
   const f=fixture({active:32,deleted:0}),read=f.client.boardDetails;f.client.boardDetails=async(...args)=>{const rows=await read(...args);f.client.generation++;return rows;};
   await assert.rejects(f.writer.review(),{code:'library_session_changed'});assert.equal(f.batches.length,1);assert.equal(f.client.pending,f.pending);
+});
+
+test('Retiring the reviewed view during the closing policy read preserves the original',async()=>{
+  const f=fixture({active:1,deleted:0}),review=await f.writer.review();
+  const entered=Promise.withResolvers(),release=Promise.withResolvers();
+  const policy=f.client.ownedPolicy;
+  f.client.ownedPolicy=async()=>{entered.resolve();await release.promise;return policy();};
+  let admitted=true;
+  const acknowledgment=f.writer.acknowledge(review,()=>{if(!admitted)throw libraryError('owned_cancelled');});
+  await entered.promise;
+  admitted=false;
+  release.resolve();
+  await assert.rejects(acknowledgment,{code:'owned_cancelled'});
+  assert.equal(f.client.pending,f.pending);
+  assert.deepEqual(f.writer.originals,[]);
+});
+
+test('Only a complete review from this writer can acknowledge the original',async()=>{
+  const f=fixture({active:1,deleted:1});
+  f.rows[1].id=f.rows[0].id;
+  await assert.rejects(f.writer.review(),{code:'invalid_library_response'});
+  assert.equal(f.client.pending,f.pending);
+  f.rows[1].id=id(2);
+  const review=await f.writer.review();
+  await assert.rejects(f.writer.acknowledge({...review}),{code:'library_action_pending'});
+  assert.equal(f.client.pending,f.pending);
+  await f.writer.acknowledge(review);
+  assert.equal(f.client.pending,null);
 });

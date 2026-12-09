@@ -1,5 +1,7 @@
 # Rotation lifecycle execution profile
 
+Documentation privacy note (2026-12-06): <HA_HOST> in backup/share paths is an illustrative placeholder. Recorded backup names and validation outcomes are unchanged.
+
 The owner requested measured backend Delete/Restore improvement for selections
 of 64, 128 and 200 rotations. All offline work uses internally owned temporary
 SQLite stores, synthetic content and denied networking. No production paths,
@@ -99,7 +101,7 @@ source bytes passed before staging all 465 runtime files over Samba.
 
 Directory-switch promotion completed with all 465 installed hashes matching.
 The previous integration is retained at
-`\\192.168.5.40\config\vestahome-code-backups\20261122-152447\vestahome`.
+`\\<HA_HOST>\config\vestahome-code-backups\20261122-152447\vestahome`.
 The parent checkout's `artifacts/ha-rotation-execution-20261122/` retains the
 candidate, previous inventory, deployment manifest and rollback script alongside
 the root's unchanged live-before evidence. No application data, configuration or

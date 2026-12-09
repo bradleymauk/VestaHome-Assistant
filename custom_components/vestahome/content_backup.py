@@ -32,7 +32,10 @@ from .library_installation import InstallationRepository
 from .native_removals import FILENAME as REMOVALS
 from .native_removals import MAX_BYTES as REMOVAL_BYTES
 from .native_removals import NativeRemovals
-from .note_history_candidate import validate_backup_binding
+from .note_history_store import validate_backup_binding
+from .publication_originals import DATABASE as PUBLICATION_DATABASE
+from .publication_originals import REGISTRATION as PUBLICATION_REGISTRATION
+from .publication_originals import PublicationOriginals
 from .schedule_store import RESTORE_HOLD, ScheduleStore
 from .template_store import TemplateStore
 from .user_profiles import UserProfiles
@@ -46,12 +49,14 @@ DATABASES = (
 ATTRIBUTION_DATABASE = "action-attribution.sqlite3"
 ATTRIBUTED_DATABASES = (*DATABASES, ATTRIBUTION_DATABASE)
 ALL_DATABASES = (*ATTRIBUTED_DATABASES, ADOPTION_DATABASE, shared_settings_backup.DATABASE)
+BACKUP_DATABASES = (*ALL_DATABASES, PUBLICATION_DATABASE)
 PROFILES = "user-profiles.json"
 MARKERS = {
     "history.sqlite3": "history.sqlite3.registered",
     "schedules.sqlite3": "schedules.registered",
     "action-attribution.sqlite3": "action-attribution.registered",
     ADOPTION_DATABASE: "adoption-receipts.registered",
+    PUBLICATION_DATABASE: PUBLICATION_REGISTRATION,
     shared_settings_backup.DATABASE: shared_settings_backup.REGISTRATION,
 }
 COMPLETE = "content-backup.json"
@@ -147,7 +152,7 @@ def _small(path, limit):
     return value
 
 
-def _presence(directory):
+def _presence(directory, *, legacy_publication=False):
     shared_settings_backup.presence(directory, _plain, _regular)
     # The earlier private candidate accepted this fixture name; never omit an
     # unreviewed participant or silently rename it into the canonical bundle.
@@ -158,10 +163,10 @@ def _presence(directory):
         raise BackupError("content_store_missing")
     files = []
     files.extend(connected_role_backup.presence(directory, _regular))
-    for name in ALL_DATABASES:
+    for name in BACKUP_DATABASES:
         path = directory / name
         exists = path.exists() or path.is_symlink()
-        marker = MARKERS.get(name)
+        marker = None if legacy_publication and name == PUBLICATION_DATABASE else MARKERS.get(name)
         registered = marker and ((directory / marker).exists() or (directory / marker).is_symlink())
         if (name == DATABASES[0] and not exists) or (marker and bool(registered) != exists):
             raise BackupError("content_store_missing")
@@ -192,14 +197,20 @@ def _presence(directory):
     return tuple(sorted(files))
 
 
-def _admit(directory, files, check=None):
+def _admit(directory, files, check=None, *, legacy_publication=False):
     # Existence is checked first: InstallationRepository must never infer first use.
-    if _presence(directory) != files:
+    if _presence(directory, legacy_publication=legacy_publication) != files:
         raise BackupError("content_store_changed")
     library = InstallationRepository(directory / DATABASES[0])
     metadata = library.validate_startup()
     connected = is_connected_repository(library.repository)
     roles = connected_role_backup.FILENAME in files
+    if PUBLICATION_DATABASE in files:
+        if not connected:
+            raise BackupError("connected_policy_backup_required")
+        PublicationOriginals(directory).validate(
+            check or (lambda: None), registered=not legacy_publication
+        )
     if connected != roles:
         raise BackupError("connected_policy_backup_required")
     if connected:
@@ -270,14 +281,29 @@ def _seal(directory, files, identity, check):
     adopted = ADOPTION_DATABASE in files
     settings = shared_settings_backup.DATABASE in files
     roles = connected_role_backup.FILENAME in files
+    publication = PUBLICATION_DATABASE in files
     return _encode(
         {
-            "version": 5 if roles else 4 if settings else 3 if adopted else 2 if attributed else 1,
+            "version": 7
+            if PUBLICATION_REGISTRATION in files
+            else 6
+            if publication
+            else 5
+            if roles
+            else 4
+            if settings
+            else 3
+            if adopted
+            else 2
+            if attributed
+            else 1,
             "id": identity,
             "stores": {
                 name: "ready" if name in files else "uninitialized"
                 for name in (
-                    ALL_DATABASES
+                    BACKUP_DATABASES
+                    if publication
+                    else ALL_DATABASES
                     if settings or roles
                     else (*ATTRIBUTED_DATABASES, ADOPTION_DATABASE)
                     if adopted
@@ -307,7 +333,8 @@ def _validate(directory, check, *, restored=False):
     if not stat.S_ISDIR(directory.lstat().st_mode):
         raise BackupError("invalid_content_backup")
     content, identity = _completion(directory)
-    files = _presence(directory)
+    legacy_publication = json.loads(content).get("version") == 6
+    files = _presence(directory, legacy_publication=legacy_publication)
     extra = {PENDING if (directory / PENDING).exists() else ACTIVATED} if restored else set()
     roots = {name.split("/", 1)[0] for name in files}
     if {p.name for p in islice(directory.iterdir(), 20)} != {*roots, COMPLETE, *extra}:
@@ -318,7 +345,7 @@ def _validate(directory, check, *, restored=False):
         marker = directory / next(iter(extra))
         if _small(marker, 37) != (identity + "\n").encode():
             raise BackupError("invalid_content_restore")
-    result = _admit(directory, files, check)
+    result = _admit(directory, files, check, legacy_publication=legacy_publication)
     if content != _seal(directory, files, identity, check):
         raise BackupError("content_backup_incomplete")
     return result, files, identity
@@ -368,7 +395,7 @@ def _backup(directory, destination, check, require_adoption=False):
     stamps = {name: _stamp(directory / name) for name in files}
     with ExitStack() as stack:
         sources = {}
-        for name in ALL_DATABASES:
+        for name in BACKUP_DATABASES:
             if name not in files:
                 continue
             connection = stack.enter_context(
@@ -395,7 +422,7 @@ def _backup(directory, destination, check, require_adoption=False):
                 2_000_000 if name in (PROFILES, REMOVALS, connected_role_backup.FILENAME) else 128,
             )
             for name in files
-            if name not in ALL_DATABASES
+            if name not in BACKUP_DATABASES
         }
         check()
         try:
@@ -480,11 +507,21 @@ def _restore(source, destination, check):
     # Verify against the ORIGINAL seal before adding any restore-specific policy.
     if (
         seal != _seal(destination, files, identity, check)
-        or _admit(destination, files, check) != expected
+        or _admit(
+            destination,
+            files,
+            check,
+            legacy_publication=PUBLICATION_DATABASE in files
+            and PUBLICATION_REGISTRATION not in files,
+        )
+        != expected
     ):
         raise BackupError("content_backup_incomplete")
     if _small(source / COMPLETE, 4096) != seal or _validate(source, check)[0] != expected:
         raise BackupError("content_store_changed")
+    if PUBLICATION_DATABASE in files and PUBLICATION_REGISTRATION not in files:
+        PublicationOriginals(destination).admit(check)
+        files = tuple(sorted((*files, PUBLICATION_REGISTRATION)))
     if DATABASES[3] in files and RESTORE_HOLD not in files:
         _write(destination / RESTORE_HOLD, b"Review restored schedules before resuming.\n")
         files = tuple(sorted((*files, RESTORE_HOLD)))

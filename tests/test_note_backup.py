@@ -50,9 +50,9 @@ class NoteBackupTests(unittest.IsolatedAsyncioTestCase):
         async def allowed():
             pass
 
-        published = await note.paired(
+        published = await note.publication(
             {
-                "op": "note_pair_publish",
+                "op": "publish_execute",
                 "collection": collection,
                 "operation": operation,
                 "revision": 0,
@@ -62,9 +62,12 @@ class NoteBackupTests(unittest.IsolatedAsyncioTestCase):
             allowed,
         )
         favorite = await note.set_preferences(published["revision"], favorite=True)
+        profile = {"appearance": "White", "area_id": "office"}
+        profiled = await note.set_preferences(favorite["revision"], profile=profile)
+        self.assertTrue(profiled["committed"])
         due = "2026-12-01T12:01"
         await note.change_schedule(
-            favorite["revision"],
+            (await note.schedules())["revision"],
             "create",
             datetime(2026, 12, 1, 12, tzinfo=UTC),
             local=due,
@@ -90,17 +93,19 @@ class NoteBackupTests(unittest.IsolatedAsyncioTestCase):
         restored = NotePlayground(restored_store)
         snapshot = await restored.snapshot()
         self.assertTrue(snapshot["visible"] and snapshot["favorite"])
+        self.assertEqual(snapshot["profile"], profile)
         now = datetime(2026, 12, 1, 12, 1, tzinfo=UTC)
         await restored.dispatch_schedules(now, started=now)
         self.assertEqual(await restored.snapshot(), snapshot)
         self.assertEqual((await restored.schedules())["entries"][0]["state"], "paused")
-        receipt = await restored.paired(
-            {"op": "note_pair_original", "collection": collection, "operation": operation},
+        receipt = await restored.publication(
+            {"op": "publish_original", "collection": collection, "operation": operation},
             ACTOR,
             allowed,
         )
         self.assertEqual(receipt["frame"], published["frame"])
         self.assertEqual(receipt["receipt"], published["receipt"])
+        self.assertEqual(receipt["profile"], profile)
         staged_bytes = self.staged.read_bytes()
         self.assertEqual(self.command("restore-note", self.bundle, self.staged)[0], 2)
         self.assertEqual(self.staged.read_bytes(), staged_bytes)

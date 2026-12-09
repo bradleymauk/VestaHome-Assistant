@@ -4,6 +4,8 @@ from .configuration import InvalidOrigin, normalize_setup_origin
 from .hardware_identity import board_identity
 
 MAX_FILE_BYTES = 16384
+FLAGSHIP_VERSION = "Version: 1"
+NOTE_VERSION = "Version: 2"
 HEADING = "Vestaboard API key backup"
 WARNING = "PRIVATE: This file contains an unencrypted enablement token and API key. Keep it in a safe location."
 FIELDS = (
@@ -41,7 +43,7 @@ def label(value):
 
 
 def parse_configuration_file(text):
-    """Read the fresh v1 layout with required copied Board ID and Bit."""
+    """Read the product-bound format with required copied Board ID and Bit."""
     if type(text) is not str or len(text) > MAX_FILE_BYTES:
         raise ConfigurationFileError()
     try:
@@ -55,7 +57,6 @@ def parse_configuration_file(text):
         or lines[0] != HEADING
         or not lines[1].startswith("PRIVATE: ")
         or lines[2] != "Format: vestahome.board-configuration"
-        or lines[3] != "Version: 1"
         or lines[4] != ""
         or lines[-1] != ""
     ):
@@ -72,10 +73,12 @@ def parse_configuration_file(text):
     except ValueError:
         raise ConfigurationFileError() from None
     if (
-        values["Product"] != "Flagship"
+        (lines[3], values["Product"])
+        not in ((FLAGSHIP_VERSION, "Flagship"), (NOTE_VERSION, "Note"))
         or values["API"] != "Local"
         or values["Color"] not in ("Black", "White")
         or values["Bit"] not in ("Heart", "Degree")
+        or (values["Product"] == "Note" and values["Bit"] != "Heart")
         or not label(values["Name"])
         or values["Name"].casefold() == "playground"
         or not label(values["Location"])
@@ -97,7 +100,7 @@ def format_configuration_file(values):
             HEADING,
             WARNING,
             "Format: vestahome.board-configuration",
-            "Version: 1",
+            NOTE_VERSION if values["Product"] == "Note" else FLAGSHIP_VERSION,
             "",
             *(name + ": " + values[name] for name in FIELDS),
             "",

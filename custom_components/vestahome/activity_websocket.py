@@ -3,20 +3,26 @@
 import probatio
 from homeassistant.components import websocket_api
 
-from .activity import DEFAULTS, OPTION, baseline, preferences
+from .activity import DEFAULTS, NOTE_OPTION, OPTION, baseline, note_activity_entry, preferences
+from .note_playground import TARGET_ID
+
+
+def activity_board(entry, identity, option):
+    return dict(
+        entry_id=identity, baseline=baseline(entry, option), preferences=preferences(entry, option)
+    )
 
 
 def snapshot(hass):
     entries = hass.config_entries.async_entries("vestahome")
-    if len(entries) > 256:
+    note_entry = note_activity_entry(hass)
+    if len(entries) + int(note_entry is not None) > 256:
         raise ValueError("Board limit.")
     return {
         "version": 1,
         "defaults": dict(DEFAULTS),
-        "boards": [
-            dict(entry_id=entry.entry_id, baseline=baseline(entry), preferences=preferences(entry))
-            for entry in entries
-        ],
+        "boards": [activity_board(entry, entry.entry_id, OPTION) for entry in entries]
+        + ([activity_board(note_entry, TARGET_ID, NOTE_OPTION)] if note_entry is not None else []),
     }
 
 
@@ -43,7 +49,7 @@ async def websocket_activity_settings(hass, connection, msg):
             boards = msg["boards"]
             if type(boards) is not list or not 1 <= len(boards) <= 256:
                 raise ValueError("Invalid preferences.")
-            captured = []
+            captured = {}
             seen = set()
             for board in boards:
                 if type(board) is not dict or set(board) != {"entry_id", "baseline", "preferences"}:
@@ -59,22 +65,27 @@ async def websocket_activity_settings(hass, connection, msg):
                 if type(identity) is not str or identity in seen:
                     raise ValueError("Invalid identity.")
                 seen.add(identity)
-                entry = hass.config_entries.async_get_entry(identity)
+                note = identity == TARGET_ID
+                option = NOTE_OPTION if note else OPTION
+                entry = (
+                    note_activity_entry(hass)
+                    if note
+                    else hass.config_entries.async_get_entry(identity)
+                )
                 if (
                     entry is None
                     or entry.domain != "vestahome"
-                    or baseline(entry) != board["baseline"]
+                    or baseline(entry, option) != board["baseline"]
                 ):
                     raise ValueError("Stale preferences.")
-                captured.append((entry, dict(values)))
+                _, options = captured.setdefault(entry.entry_id, (entry, dict(entry.options)))
+                options[option] = dict(values)
             # HA's native update is synchronous: no await separates this complete
             # preflight from the bounded updates. An exceptional partial update
             # is reported as unconfirmed and requires a fresh read, never replay.
             admitted()
-            for entry, values in captured:
-                hass.config_entries.async_update_entry(
-                    entry, options={**entry.options, OPTION: dict(values)}
-                )
+            for entry, options in captured.values():
+                hass.config_entries.async_update_entry(entry, options=options)
         admitted()
         connection.send_result(msg["id"], snapshot(hass))
     except Exception:

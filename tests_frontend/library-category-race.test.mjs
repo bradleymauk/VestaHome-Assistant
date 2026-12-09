@@ -40,8 +40,17 @@ function fixture(){
 }
 function withDOM(operation){const previous=globalThis.document,value=fixture();globalThis.document=value.document;try{return operation(value);}finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}}
 
+test('The rail rejects a held page even when its same source is reactivated',async()=>{
+  const {rail,api}=fixture();
+  const held=Promise.withResolvers();
+  const read=rail.read(api,{page:()=>held.promise},{},()=>{});
+  rail.activate(api);
+  held.resolve(api.page);
+  await assert.rejects(read,error=>error.code==='library_session_changed');
+});
+
 test('Deleted to Boards expansion cannot change the category beneath a resolved pointer target',()=>withDOM(value=>{
-  value.rail.draw(true);value.api.view='graphics';value.rail.draw(true);
+  value.rail.draw(true);value.api.view='boards';value.rail.draw(true);
   const target=value.row('restore'),point=target.parentElement.getBoundingClientRect().top+22;
   const resolved=value.hit(point);assert.equal(resolved,target);
   for(const animation of value.animations)animation.finish();
@@ -50,7 +59,7 @@ test('Deleted to Boards expansion cannot change the category beneath a resolved 
 }));
 
 test('View transition cancels a retained reorder animation instead of replaying its old hit region',()=>withDOM(value=>{
-  value.api.view='graphics';value.rail.draw(true);
+  value.api.view='boards';value.rail.draw(true);
   const entries=value.api.page.entries;
   value.api.page={...value.api.page,entries:[entries.at(-2),...entries.slice(0,-2),entries.at(-1)]};
   value.rail.draw(true);assert.ok(value.animations.some(animation=>animation.active));
@@ -59,14 +68,14 @@ test('View transition cancels a retained reorder animation instead of replaying 
 }));
 
 test('Row reconciliation preserves both scroll axes and native category focus through anchoring',()=>withDOM(value=>{
-  value.api.view='graphics';value.rail.draw(true);value.host.scrollTop=123;value.host.scrollLeft=7;
+  value.api.view='boards';value.rail.draw(true);value.host.scrollTop=123;value.host.scrollLeft=7;
   const selected=value.row('restore');value.root.activeElement=selected;value.host.anchorShift=true;
   reconcileCategoryRows(value.host,[...value.host.children].reverse(),{animate:false});
   assert.equal(value.root.activeElement,selected);assert.equal(value.host.scrollTop,123);assert.equal(value.host.scrollLeft,7);
 }));
 
 test('Async category completion focuses the retained category without scrolling its rail',()=>withDOM(value=>{
-  value.api.view='graphics';value.rail.draw(true);value.host.scrollTop=123;
+  value.api.view='boards';value.rail.draw(true);value.host.scrollTop=123;
   const owner={},library={open:true,querySelectorAll:()=>value.host.querySelectorAll()};
   const panel=Object.assign(Object.create(LibraryPanel.prototype),{workOwner:owner,working:true,epoch:1,library,
     workspace:{isConnected:true},focusAfter:library,railFocus:'restore',buttons(){}});
@@ -87,13 +96,13 @@ test('Saved Board page completion can restore Library focus without pulling the 
 }));
 
 test('Obsolete category handlers cannot act between a view change and its new projection',()=>withDOM(value=>{
-  value.rail.draw(true);const previous=value.row('restore').onclick;value.api.view='graphics';previous({detail:1});
+  value.rail.draw(true);const previous=value.row('restore').onclick;value.api.view='boards';previous({detail:1});
   assert.deepEqual(value.selected,[]);value.rail.draw(true);value.row('restore').onclick({detail:1});
   assert.deepEqual(value.selected,['restore']);
 }));
 
 test('Same-view category membership changes settle immediately while count-only updates retain the selected row',()=>withDOM(value=>{
-  value.api.view='graphics';value.rail.draw(true);const selected=value.row('restore');value.root.activeElement=selected;
+  value.api.view='boards';value.rail.draw(true);const selected=value.row('restore');value.root.activeElement=selected;
   value.host.scrollTop=123;value.api.page={...value.api.page,entries:value.api.page.entries.map(row=>row.id==='restore'?{...row,active_count:'58'}:row)};
   value.rail.draw(true);assert.equal(value.row('restore'),selected);assert.equal(value.root.activeElement,selected);assert.equal(value.host.scrollTop,123);
   value.api.page={...value.api.page,entries:value.api.page.entries.filter(row=>row.id!=='1108a')};
@@ -109,7 +118,7 @@ test('Saved retains verified counts while a same-view read is pending and clears
 }));
 
 test('Confirmed reordering still animates and preserves selected category focus and scroll',()=>withDOM(value=>{
-  value.api.view='graphics';value.rail.draw(true);const selected=value.row('restore');value.root.activeElement=selected;
+  value.api.view='boards';value.rail.draw(true);const selected=value.row('restore');value.root.activeElement=selected;
   value.host.scrollTop=123;const entries=value.api.page.entries;
   value.api.page={...value.api.page,entries:[entries.at(-2),...entries.slice(0,-2),entries.at(-1)]};
   value.rail.draw(true);assert.ok(value.animations.some(animation=>animation.active));

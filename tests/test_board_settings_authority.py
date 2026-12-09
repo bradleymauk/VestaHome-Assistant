@@ -13,8 +13,10 @@ from custom_components.vestahome.board_settings_host import (
     settings_snapshot,
 )
 from custom_components.vestahome.domain.board_settings import BoardSettingsError, parse_request
+from custom_components.vestahome.note_playground import STORAGE_KEY, NotePlayground
 from tests.test_animation_player import SocketFreeTestLoop
 from tests.test_board_settings import MemoryStore, draft
+from tests.test_note_playground import MemoryStore as NoteStore
 from tests.test_schedule_authority import production_body
 
 
@@ -63,6 +65,52 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
             "action": "save",
             "settings": json.dumps(draft()),
         }
+
+    async def test_note_settings_reuse_the_authority_lease(self):
+        note = NotePlayground(NoteStore())
+        self.hass.data[STORAGE_KEY] = note
+        message = self.message() | {
+            "product": "Note",
+            "settings": {"revision": 0, "visible": False},
+        }
+        await self.adapter(self.hass, self.client, message)
+        self.assertEqual(self.replies[0][0], "result")
+        self.assertFalse((await note.snapshot())["visible"])
+
+        entered, release = asyncio.Event(), asyncio.Event()
+        original = note.set_preferences
+
+        async def gate(**kwargs):
+            entered.set()
+            await release.wait()
+            return await original(**kwargs)
+
+        note.set_preferences = gate
+        task = asyncio.create_task(
+            self.adapter(
+                self.hass, self.client, message | {"settings": {"revision": 1, "visible": True}}
+            )
+        )
+        async with asyncio.timeout(2):
+            await entered.wait()
+        self.client.user.is_admin = False
+        release.set()
+        await task
+        self.assertEqual(self.replies[-1][1][1], "unauthorized")
+        self.assertFalse((await note.snapshot())["visible"])
+
+    async def test_virtual_note_settings_rejects_noncanonical_preference_types(self):
+        note = NotePlayground(NoteStore())
+        self.hass.data[STORAGE_KEY] = note
+        for settings in ({"revision": True, "visible": False}, {"revision": 0, "visible": 0}):
+            with self.subTest(settings=settings):
+                await self.adapter(
+                    self.hass,
+                    self.client,
+                    self.message() | {"product": "Note", "settings": settings},
+                )
+                self.assertEqual(self.replies[-1][1][1], "invalid_board_settings")
+        self.assertTrue((await note.snapshot())["visible"])
 
     async def test_authority_and_membership_are_rechecked_before_dispatch(self):
         for mode in ("disconnect", "revoke", "user", "owner", "shutdown", "boards"):

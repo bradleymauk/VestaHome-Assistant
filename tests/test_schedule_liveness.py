@@ -95,6 +95,45 @@ class ScheduleLivenessTests(unittest.TestCase):
 class ScheduleDiagnosticTests(unittest.IsolatedAsyncioTestCase):
     loop_factory = SocketFreeTestLoop
 
+    async def test_additional_target_uses_the_existing_tick_and_admission(self):
+        from datetime import UTC, datetime
+
+        now = datetime(2026, 11, 30, 12, tzinfo=UTC)
+        calls = []
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def dispatch(active, *, started):
+            self.assertEqual(started, now)
+            calls.append(active)
+            entered.set()
+            await release.wait()
+
+        def snapshot():
+            calls.append("shared snapshot")
+            return {"state": "ready", "entries": []}
+
+        async def call(method):
+            return method()
+
+        service = SimpleNamespace(_call=call, _schedules=SimpleNamespace(snapshot=snapshot))
+        runtime = ScheduleRuntime(
+            service,
+            lambda _: None,
+            lambda: "UTC",
+            clock=lambda: now,
+            dispatch_additional_target=dispatch,
+        )
+        self.addAsyncCleanup(runtime.close)
+        tick = asyncio.create_task(runtime.tick())
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=3)
+            self.assertIsNone(await runtime.tick())
+            self.assertEqual(calls, [now])
+        finally:
+            release.set()
+            await tick
+        self.assertEqual(calls, [now, "shared snapshot"])
+
     async def test_rotation_source_backpressure_reports_code_then_complete_tick_recovery(self):
         snapshot_read = asyncio.Event()
         failed = False

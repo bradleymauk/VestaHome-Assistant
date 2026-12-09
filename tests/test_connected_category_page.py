@@ -5,11 +5,134 @@ import unittest
 from unittest.mock import patch
 
 from custom_components.vestahome import connected_library_wire as wire
+from custom_components.vestahome.connected_library_product_upgrade import (
+    ProductConnectedLibraryCandidate,
+    copy_product_candidate,
+)
+from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.library import LibraryError
+from custom_components.vestahome.domain.message import NoteMessage
 from tests.test_connected_library import ConnectedLibraryFixture
 
 
 class ConnectedCategoryPageTests(ConnectedLibraryFixture, unittest.TestCase):
+    def test_shared_category_lifecycle_preserves_both_products_and_original_receipt(self):
+        destination = self.directory / "category-mixed.sqlite3"
+        copy_product_candidate(self.directory / "library.sqlite3", destination, self.text)
+        self.repository = ProductConnectedLibraryCandidate(destination, self.text)
+        self.repository.validate_startup()
+
+        def category(name):
+            return self.execute("controller", "add_category", {"name": name})["references"][0][0]
+
+        first, second = category("Shared first"), category("Shared second")
+        rename = dict(identity=first, revision="1", name="Shared renamed")
+        self.execute("controller", "rename_category", rename)
+        with self.assertRaises(LibraryError) as stale:
+            self.execute("controller", "rename_category", rename)
+        self.assertEqual(stale.exception.code, "stale_revision")
+        before = self.request("controller", "categories", presentation=True, limit=64)
+        order = [row["id"] for row in before["entries"]]
+        left, right = order.index(first), order.index(second)
+        order[left], order[right] = order[right], order[left]
+        self.execute(
+            "controller",
+            "reorder_categories",
+            dict(identities=order, generation=self.generation()),
+        )
+        for product in ({}, {"product": "Note"}):
+            entries = self.request("controller", "categories", limit=64, **product)["entries"]
+            self.assertEqual(
+                [row["id"] for row in entries if row["id"] in {first, second}], [second, first]
+            )
+            self.assertEqual(
+                next(row["name"] for row in entries if row["id"] == first), "Shared renamed"
+            )
+
+        flagship = self.execute(
+            "controller",
+            "create",
+            dict(name="Flagship member", category_id=first, message=self.message),
+        )["references"][0][0]
+        create = dict(
+            command="create",
+            product="Note",
+            generation=self.generation(),
+            arguments=dict(
+                name="Note member", category_id=first, message=NoteMessage.blank().to_data()
+            ),
+        )
+        note_token = self.request("controller", "prepare", **create)["token"]
+        note = self.request("controller", "execute", **create, token=note_token, confirmed=True)[
+            "references"
+        ][0][0]
+        current = self.request("controller", "get_category", identity=first)
+        delete = dict(identity=first, revision=current["revision"], generation=self.generation())
+        with self.assertRaises(LibraryError) as nonempty:
+            self.execute("controller", "delete_category", delete | {"disposition": "empty"})
+        self.assertEqual(nonempty.exception.code, "category_not_empty")
+        args = delete | {"disposition": "keep"}
+        prepared, generation = self.prepare("controller", "delete_category", args)
+        receipt = self.request(
+            "controller",
+            "execute",
+            command="delete_category",
+            arguments=args,
+            generation=generation,
+            token=prepared["token"],
+            confirmed=True,
+            delta=1,
+        )
+        self.assertNotIn("delta", receipt)
+        self.assertEqual(receipt["affected"], 2)
+        self.assertEqual(self.request("controller", "reconcile", token=prepared["token"]), receipt)
+        self.assertEqual(self.generation(), receipt["generation"])
+        for identity, product in ((flagship, {}), (note, {"product": "Note"})):
+            board = self.request("controller", "get", identity=identity, **product)
+            self.assertEqual(board["category_id"], SAVED_CATEGORY_ID)
+            self.assertFalse(board["trashed"])
+
+    def test_note_observation_shares_the_board_snapshot_and_preserves_authority(self):
+        self.create(name="Flagship excluded from Note counts")
+        destination = self.directory / "mixed.sqlite3"
+        copy_product_candidate(self.directory / "library.sqlite3", destination, self.text)
+        self.repository = ProductConnectedLibraryCandidate(destination, self.text)
+        self.repository.validate_startup()
+        create = dict(
+            command="create",
+            product="Note",
+            generation=self.generation(),
+            arguments=dict(
+                name="Note Board",
+                category_id=SAVED_CATEGORY_ID,
+                message=NoteMessage.blank().to_data(),
+            ),
+        )
+        token = self.request("alice", "prepare", **create)["token"]
+        identity = self.request("alice", "execute", **create, token=token, confirmed=True)[
+            "references"
+        ][0][0]
+        policy = self.request("controller", "policy")
+        observation = {key: policy[key] for key in ("collection", "policy_revision")}
+        options = dict(product="Note", include_categories=True, observation=observation)
+        original = self.repository._transaction
+        with patch.object(self.repository, "_transaction", wraps=original) as transaction:
+            page = self.request("controller", "items", **options)
+        self.assertEqual(transaction.call_count, 1)
+        self.assertEqual(page["observation"], observation)
+        self.assertEqual(page["product"], "Note")
+        self.assertEqual(page["generation"], page["category_page"]["generation"])
+        self.assertEqual([row["id"] for row in page["entries"]], [identity])
+        self.assertEqual(page["category_page"]["counts"]["active"], "1")
+        self.assertNotIn("deleted_originals", page)
+        for who, proof in (
+            ("alice", observation),
+            ("controller", observation | {"policy_revision": "999"}),
+        ):
+            with self.assertRaises(LibraryError) as failure:
+                self.request(who, "items", **(options | {"observation": proof}))
+            self.assertEqual(failure.exception.code, "connected_unauthorized")
+
     def page(self, actor="alice", **options):
         return self.request(actor, "items", presentation=True, include_categories=True, **options)
 
@@ -115,6 +238,20 @@ class ConnectedCategoryPageTests(ConnectedLibraryFixture, unittest.TestCase):
         )
         with self.assertRaises(LibraryError) as failure:
             self.page("controller", preview_count=4, rotation_sources=True)
+        self.assertEqual(failure.exception.code, "invalid_page")
+
+    def test_rotation_source_navigation_can_read_metadata_without_previews(self):
+        policy = self.request("controller", "policy")
+        observation = {key: policy[key] for key in ("collection", "policy_revision")}
+        original = self.repository._transaction
+        with patch.object(self.repository, "_transaction", wraps=original) as transaction:
+            page = self.page("controller", observation=observation, rotation_sources=True)
+        self.assertEqual(transaction.call_count, 1)
+        self.assertNotIn("previews", page)
+        self.assertEqual(page["rotation_blank"]["generation"], page["generation"])
+        self.assertEqual(page["category_page"]["generation"], page["generation"])
+        with self.assertRaises(LibraryError) as failure:
+            self.page("controller", observation=observation, rotation_sources=True, trashed=True)
         self.assertEqual(failure.exception.code, "invalid_page")
 
     def test_category_supplement_is_bounded_and_continues_with_existing_cursor(self):

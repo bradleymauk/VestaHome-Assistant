@@ -35,7 +35,7 @@ test('An editor control pass delegates footer layout once; standalone browser up
 for(const kind of ['boards','rotations'])test(`Local draft controls stay usable during a Saved ${kind} move`,()=>withRecordDom(async()=>{
   const {editor,panel,client}=await refreshFixture();
   const footer=recordNode('footer');
-  for(const key of ['frequency','duration','now','schedule','save'])footer.append(editor.host.querySelector('[data-'+key+']'));
+  for(const key of ['frequency','duration','submit-rotation','mode-schedule','save'])footer.append(editor.host.querySelector('[data-'+key+']'));
   panel.library.append(footer);
   editor.layout=Object.assign(Object.create(RotationComposerLayout.prototype),{
     editor,footer,empty:recordNode('p'),emptyCarousel:recordNode(),clear:recordNode('button'),minimum:recordNode('p')
@@ -46,7 +46,7 @@ for(const kind of ['boards','rotations'])test(`Local draft controls stay usable 
   assert.equal(footer.querySelector('[data-frequency]').disabled,false);
   assert.equal(footer.querySelector('[data-duration]').disabled,false);
   assert.equal(footer.querySelector('[data-save]').disabled,true);
-  assert.equal(footer.querySelector('[data-now]').disabled,true);
+  assert.equal(footer.querySelector('[data-submit-rotation]').disabled,true);
   const occurrence=editor.entries[0].id;
   editor.moveOccurrence(occurrence,1);
   assert.equal(editor.entries[1].id,occurrence);

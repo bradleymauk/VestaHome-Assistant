@@ -9,6 +9,7 @@ from .gateway_client_host import _CLIENT_KEY, _Client
 from .gateway_management_host import STATE_KEY
 from .library_database import LibraryStorageError
 from .library_host import DATA_KEY
+from .refresh_changes import PAIRED_SCOPES
 
 
 async def bind(hass, connection, library, active):
@@ -56,7 +57,7 @@ async def bind(hass, connection, library, active):
         actor = ServerActor(client._resumed_client, principal.user_id, principal.token_id)
         # Computer management is a normal-browser controller operation. Other
         # scopes are metadata-only notifications for existing role-filtered reads.
-        scopes = frozenset({"library", "schedules", "history", "boards", "display"})
+        scopes = PAIRED_SCOPES
 
     async def authorize():
         current()

@@ -1,7 +1,173 @@
 # VestaHome Assistant work status
 
-The parent VestaHome TODO owns the presentation backlog. See
-[FRONTEND.md](docs/FRONTEND.md) for implementation ownership.
+Live task status is in [Assistant Issues](https://github.com/bradleymauk/VestaHome-Assistant/issues).
+The one private [Development Project](https://github.com/users/bradleymauk/projects/1)
+is a cross-product view. The parent VestaHome TODO provides the Issue migration
+index. Existing BACK/ENG/HA IDs and acceptance boundaries are preserved.
+See [FRONTEND.md](docs/FRONTEND.md) for implementation ownership.
+
+## Historical evidence archive — live tracking moved 2026-12-06
+
+All dated work-status and pending/complete statements below are retained evidence
+at their recorded candidate, not a competing live backlog. Later references to
+the parent TODO as canonical are superseded by repository Issues. Installed
+acceptance, deployment and release readiness must be updated in the owning Issue.
+No implementation or previously completed acceptance is reopened by migration.
+
+## BACK-121 automatic Library upgrade
+
+HA startup now runs registered Library upgrades before admitting clients.
+Source validation covers schema 7 through 9 to 10, product-bound receipt migration,
+backup failure, interrupted cutover,
+and held client admission. Installed HA Green migration and Linux HA startup
+qualification remain pending. [Upgrade and recovery](docs/CATALOG_UPGRADE.md#connected-note-library-startup-upgrades-back-121)
+owns the procedure and contract for future steps.
+
+## BACK-121 / BACK-150 / BACK-158 Note Library follow-through
+
+The shared dashboard card now admits Playground Assistant Note, renders the
+verified visible frame, and opens the corresponding workspace editor. The
+dashboard card and workspace refresh Current from its own post-commit scope.
+Installed dashboard placement, reconnect and visual acceptance remain open.
+
+Note writes signal the existing observation carrier without invalidating
+Flagship views. Open Note views revalidate authorized metadata after peer
+changes. HA pages the category rail and separates preview admission and
+Schedule refresh from Note mutation outcomes. A Note observation retries an
+overtaken metadata read in the same view and reuses a preview only for the
+same revision and authority. Note Saved and Deleted use the shared
+category-wide Board selection and bounded verified batch sequence. Permission
+metadata comes from the same connected role policy as Flagship. An uncertain
+reply stops later writes, and original lookup does not resume them. Note
+clipboard input uses the shared Playground editor and retains its rectangular
+plain-text fit check. Paired Windows receipt review
+checks both collection generation and policy revision. The existing HA Schedule
+client owns product-aware reads, writes, and original lookup for both products.
+Note keeps its typed payload and persisted original checkpoint. Rotation moves
+use the compact Note peer delta, and immediate Rotation changes use the verified
+receipt delta when supplied. Note History uses the existing exact deletion
+review. Recovery checks the retained original and never starts a deletion.
+Schedule list and preview reads for both products honor the active view through
+the final response. A retired read cannot replace the current schedule scope.
+The Library dialog shares Board page retirement, verified projection reads, and
+selected preview admission across products. Manual and peer refreshes use the
+current view scope.
+A same-view refresh keeps authorized rows visible while metadata is pending,
+and a refused authority clears the view. Note and Flagship use the same policy
+check before replacement rows are read. Note keeps display proof separately from
+write readiness so a transient failure cannot bypass the next policy check.
+Library browse windows, category rails and bulk review share one traversal for
+row and continuation admission. The rail keeps its generation and request-budget
+checks, and bulk review still checks permissions and closing authority.
+Saved and Deleted Board lists now share row adoption across products. Offline
+tests cover mid-refresh selection and scroll changes, category fallback, and
+incoming Flagship rows held until the closing authority check.
+Note and Flagship Board renames use the same metadata-only Library peer delta to update the
+admitted row and keep page anchors. A pending frame for the old revision
+retires and counts remain unchanged.
+Note and Flagship use the same original-outcome review flow and Board dialog,
+with verified live and Deleted frames and a closing policy proof. After
+confirmation both check the retained receipt before acknowledging an unknown
+outcome. A retired review leaves the original available for later lookup.
+Installed acceptance
+still needs the held-preview and role-change scenarios.
+
+Board paging now validates the same cursor fields for Note and Flagship,
+including collection, generation and query scope. A Note point read and a
+retained preview use the same board identity, revision, category and lifecycle
+checks. Cached frames cannot survive a mismatched row.
+The Note gallery uses the existing Board details batch for a visible window
+with multiple missing frames. A stale batch falls back to exact point reads
+for the still-current tiles. Authority loss retires the projection.
+On same-scope refresh, a retained Note row accepts local selection and focus.
+Only an admitted replacement page may start the new selected preview or act
+on the record.
+The continuous Board list also resumes a keyboard range after rebuilding
+an overtaken window. Both products require matching authority, retained
+range and boundary rows, and the same view and focus. It can try one more
+append before retiring the selection intent.
+Initial and refreshed Board windows use the same cursor fallback and
+closing proof. The projection carries the admitted cursor to both callers
+and the Flagship catalog supplements.
+Overtaken page or category metadata stops admission before optional catalog
+frames are requested. The closing authority proof still gates adoption.
+Flagship Saved and Deleted use the same selection controller during a move
+and during regular browsing. Selection and focus paint immediately. The
+move-time path excludes captured targets and only changes local selection.
+A stale selected Note preview requests its current category window once and
+admits a replacement frame only against the refreshed row.
+The Note Rotation source gallery and the cold Flagship fallback show admitted
+rows while visible frames load. Add and drag require the exact current frame
+in those projections, with independent authorization for publication and
+subsequent writes. A reply from a retired expander cannot repaint its source
+tiles. Flagship can still use the existing bounded observation snapshot when
+it already includes verified frames.
+The shared Rotation browser retires an overtaken preview in place when an
+exact-revision read reports that the row changed. Metadata, row focus and
+scroll survive while the browser refreshes the scoped catalog.
+Rotation row Edit and Copy use the same active-product admission for button
+state and dispatch. An unresolved outcome for an inactive product does not
+disable the reviewed actions in the active one.
+Saved and Deleted reconcile the preview window once when exact reads begin.
+Each later reply paints only its matching row.
+Both products use the same Rotation gesture queue. A queued action captures
+the active client and its connection generation, exact row and access scope.
+A replacement client or unresolved original retires waiting actions before dispatch.
+Both products publish verified move receipts before filling the remaining
+preview window after queued writes.
+Continuous Saved and Deleted Board paging uses the shared page and authority
+reader for both products. The closing policy proof still fences each append.
+Initial and positioned Board loads share invalid-cursor recovery, scoped to
+the requested category. Closed and superseded Note reads retire quietly.
+The continuous list owns Note Saved and Deleted scroll paging.
+Flagship and Note selected Board previews share one latest-selection lifecycle.
+
+The shared Rotation commands now admit Note definitions under the Note
+Library scope, with product-scoped metadata and preview reads. The saved
+definition and original receipt survive reopening the shared store. The
+connected Rotation permit and scheduler now bind the exact Assistant Note
+target and use the shared run and occurrence ledgers. Offline tests exercise
+immediate and scheduled publication, read-only lookup of run and Schedule
+receipts, and Flagship isolation. The shared connected Schedule renders Note
+Rotation frames through its existing preview. Explicit Resume checks the
+visible Note target. On the attached Schedule ledger, Hide persists the
+connected Note Rotation pause in the same transaction as visibility. Show
+leaves paused occurrences for explicit Resume. Note and Flagship use a
+shared Library page admission check and the same authorized read dispatcher.
+The Library binds shell actions once across products and retires Note through
+the shared dialog lifecycle, including when a browser close event is delayed.
+Rotation catalogs share the Library read retry policy and cancel backoff when
+their section or tab retires.
+Both Board projections share opening authority admission. Flagship also
+passes the view check to its category and supplemental reads and reuses
+the opening policy for the Rotation blank source.
+Both products now admit the loaded Board window and category rail together.
+Flagship adds its existing catalog originals and Rotation blank source to
+the same proof. A retired view stops before dispatching further reads.
+Note and Flagship use the same Board row metadata updater. Verified changes
+keep the row and action nodes in place while exact revision checks still
+replace outdated previews. Saving a rename respects focus outside its row.
+Category-only moves repaint the category field without rebuilding the
+author badge or identity text.
+Saved and Deleted now use one inline Board preview painter for frame
+reconciliation and attribution. Each caller still admits its selected
+record against the active Library scope and exact revision.
+Library rows and tooltips,
+History, and Schedule use the same stored-frame preview renderer. The Note
+Library toolbar and row load actions both revalidate the exact selected record.
+The existing Rotation editor uses typed Note metadata, previews, save receipts
+and the exact Assistant Note target for publication and Schedule. The shared
+Schedule ledger holds typed Note Board and Rotation playback state. Note Rotations
+now use the existing Saved and Deleted Rotation controller for typed previews,
+selection, category counts and receipt recovery. The shared Board page reader
+rebuilds the loaded window when a scoped refresh overtakes a continuation.
+Both products use the same Schedule change envelope and original lookup
+lifecycle. Connected Save attaches the overwrite review to the prepared
+record and revision. The registered upgrade to Schedule schema 4 moves
+the Note occurrences and originals into the shared Schedule payload in the
+same transaction as the matching History state update. Interrupted migration and
+post-commit original lookup have disposable fixture coverage. Installed
+migration and desktop acceptance remain open.
 
 ## Library tab navigation — 2026-12-03
 
@@ -368,6 +534,16 @@ The simulated Note Local API adapter checks cover bare and wrapped readback,
 one exact Classic publish, geometry and encoding rejection, HTTP and
 transport failures, and uncertain acknowledgments without replay. Installed
 physical Note setup, publish, and readback remain open.
+The shared read-only setup verifier accepts a declared Note or Flagship and
+checks the matching frame geometry with one authenticated read. Existing
+native Settings edits retain the saved product, omit the special-bit selector
+for a Note, and verify changed addresses and credentials using that product.
+Add Board and native configuration-file import now register a read-only
+physical Note in Settings. The connection test and cached Current use the
+same HA coordinator. Physical Note workspace editing, physical publication,
+and paired transfer remain open.
+Virtual Note Current checks the bound Schedule ledger without
+expanding its entries or original outcomes.
 The matching .NET Note adapter now follows the same publish acknowledgment
 rules. Offline tests exercise the 16 KiB boundary and a separate read after
 uncertain delivery without reposting.
@@ -2166,7 +2342,7 @@ label to "Rotations" in both products. Parent TODO owns completion and sequencin
 
 Subsequent owner steering replaces routine visible Refresh buttons everywhere
 in HA/WPF with automatic entry/change reads, a menu fallback and inline read
-Retry. HA Library, live board and Settings now share refresh-menu.js helpers;
+Retry. HA Library, live board and Settings now share recovery-refresh.js helpers;
 original command/receipt/client owners are retained. Three Library failure/menu,
 seven Settings-menu and ten updated Boards browser checks pass. The pinned syntax
 and frontend gate passes 865 cases. Four Manage checks pass for History entry,

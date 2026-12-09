@@ -46,6 +46,7 @@ export function validateOccurrencePresentation(value,stale){
   for(const [index,row]of rows.entries()){
     const entry=value.definition.entries[index],saver=row?.last_saver;
     if(!row||row.id!==entry.id||row.board!==entry.board||typeof row.private!=='boolean'||typeof row.synced!=='boolean')throw stale();
+    if(row.source_name!==undefined&&(typeof row.source_name!=='string'||!row.source_name.trim()||row.source_name.length>80))throw stale();
     if(saver!=null&&(!saver||typeof saver!=='object'||Array.isArray(saver)||(saver.name!==null&&(typeof saver.name!=='string'||!saver.name.trim()||saver.name.length>80))||(saver.accent!==null&&(typeof saver.accent!=='string'||!/^#[0-9a-fA-F]{6}$/.test(saver.accent)))||typeof saver.saved_utc!=='string'||!Number.isFinite(Date.parse(saver.saved_utc))))throw stale();
   }
 }

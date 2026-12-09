@@ -38,7 +38,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
             self.send_error(403)
             return
         if self.path == "/":
-            text = (ROOT / "tests_frontend/review.html").read_text(encoding="utf-8")
+            text = (ROOT / "tests_frontend/workspace-review.html").read_text(encoding="utf-8")
             data = (
                 text.replace(
                     "__TYPING_METADATA__", json.dumps(review_metadata()).replace("<", "\\u003c")

@@ -6,6 +6,7 @@ from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from custom_components.vestahome.domain.configuration_file import (
     ConfigurationFileError,
@@ -46,6 +47,12 @@ class ConfigurationImportTests(unittest.IsolatedAsyncioTestCase):
             parse_configuration_file(missing)
         with self.assertRaises(ConfigurationFileError):
             parse_configuration_file(text.replace("Bit: Degree", "Bit: Unknown"))
+        note = {**values(), "Product": "Note", "Bit": "Heart"}
+        note_text = format_configuration_file(note)
+        self.assertIn("Version: 2", note_text)
+        self.assertEqual(parse_configuration_file(note_text), note)
+        with self.assertRaises(ConfigurationFileError):
+            parse_configuration_file(note_text.replace("Bit: Heart", "Bit: Degree"))
 
     def test_versioned_roundtrip_and_rejected_versions_fields_and_products(self):
         text = format_configuration_file(values())
@@ -97,6 +104,48 @@ class ConfigurationImportTests(unittest.IsolatedAsyncioTestCase):
         flow.async_create_entry.assert_not_called()
         activate.assert_not_awaited()
         verify.assert_not_awaited()
+
+    async def test_note_import_registers_only_after_matching_read_and_preserves_product(self):
+        from custom_components.vestahome.errors import BoardTypeMismatch
+
+        flow, _progress, activate, verify = self.flow()
+        note = values() | {"Product": "Note", "Bit": "Heart"}
+        result = await flow.async_step_import_configuration(
+            {"configuration_file": format_configuration_file(note)}
+        )
+        self.assertEqual(result["step_id"], "board")
+        self.assertNotIn("special_bit", result["data_schema"])
+        flow.async_create_entry.assert_not_called()
+        draft = dict(
+            board_id=note["Board ID"],
+            origin=note["Endpoint"],
+            name=note["Name"],
+            appearance=note["Color"],
+            area_id="living",
+            enablement_token=note["Enablement Token"],
+            api_key=note["Local API Key"],
+        )
+        verify.side_effect = [BoardTypeMismatch(), None]
+        with patch.dict(
+            "sys.modules",
+            {
+                "custom_components.vestahome.config_flow": SimpleNamespace(
+                    async_verify_connection=verify
+                )
+            },
+        ):
+            invalid = await flow._async_board_setup(draft | {"special_bit": "Degree"})
+            self.assertEqual(invalid["errors"], {"base": "invalid_response"})
+            verify.assert_not_awaited()
+            failure = await flow._async_board_setup(draft)
+            self.assertEqual(failure["errors"], {"base": "board_type_mismatch"})
+            flow.async_create_entry.assert_not_called()
+            registered = await flow._async_board_setup(draft)
+        self.assertEqual(registered["data"]["product"], "Note")
+        self.assertEqual(registered["options"]["special_bit"], "Heart")
+        self.assertEqual(verify.await_count, 2)
+        self.assertTrue(all(call.kwargs == {"product": "Note"} for call in verify.await_args_list))
+        activate.assert_not_awaited()
 
     async def test_duplicate_name_or_endpoint_and_unreachable_import_do_not_advance(self):
         for entry, code in (
@@ -166,6 +215,140 @@ class ConfigurationImportTests(unittest.IsolatedAsyncioTestCase):
                 flow.async_create_entry.assert_not_called()
                 activate.assert_not_awaited()
                 verify.assert_not_awaited()
+
+    async def test_explicit_no_room_survives_failed_verification_for_either_product(self):
+        for product in ("Flagship", "Note"):
+            with self.subTest(product=product):
+                flow, _progress, activate, verify = self.flow()
+                imported = values() | {"Product": product, "Location": "Missing room"}
+                await flow.async_step_import_configuration(
+                    {"configuration_file": format_configuration_file(imported)}
+                )
+                draft = dict(
+                    board_id=imported["Board ID"],
+                    origin=imported["Endpoint"],
+                    name=imported["Name"],
+                    enablement_token=imported["Enablement Token"],
+                    api_key=imported["Local API Key"],
+                    area_id="",
+                    area_reviewed=True,
+                )
+                verify.side_effect = [CannotConnect(), None]
+                with patch.dict(
+                    "sys.modules",
+                    {
+                        "custom_components.vestahome.config_flow": SimpleNamespace(
+                            async_verify_connection=verify
+                        )
+                    },
+                ):
+                    rejected = await flow._async_board_setup(draft | {"area_reviewed": "true"})
+                    self.assertEqual(rejected["errors"], {"area_id": "invalid_area"})
+                    failed = await flow._async_board_setup(draft)
+                    self.assertEqual(failed["description_placeholders"]["import_ready"], "true")
+                    self.assertEqual(
+                        failed["description_placeholders"]["import_location"], "Missing room"
+                    )
+                    self.assertTrue(flow._board_details["area_reviewed"])
+                    flow.async_create_entry.assert_not_called()
+                    registered = await flow._async_board_setup(draft)
+                self.assertIsNone(registered["options"]["initial_area_id"])
+                self.assertEqual(registered["data"].get("product", "Flagship"), product)
+                self.assertEqual(verify.await_count, 2)
+                self.assertEqual(
+                    verify.await_args.kwargs, {"product": "Note"} if product == "Note" else {}
+                )
+                activate.assert_not_awaited()
+
+    async def test_verification_cannot_register_replacement_setup_details(self):
+        verified = asyncio.Event()
+        release = asyncio.Event()
+        flow, _progress, activate, verify = self.flow()
+
+        async def hold_verification(*_args, **_kwargs):
+            verified.set()
+            await release.wait()
+
+        verify.side_effect = hold_verification
+        with patch.dict(
+            "sys.modules",
+            {
+                "custom_components.vestahome.config_flow": SimpleNamespace(
+                    async_verify_connection=verify
+                )
+            },
+        ):
+            original = asyncio.create_task(
+                flow._async_board_setup(
+                    dict(
+                        origin="http://board.local:7000",
+                        board_id="synthetic-board-id",
+                        name="Studio",
+                        api_key="synthetic-key",
+                    )
+                )
+            )
+            try:
+                await asyncio.wait_for(verified.wait(), timeout=2)
+                await flow.async_step_note()
+            finally:
+                release.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await original
+        flow.async_create_entry.assert_not_called()
+        flow.async_set_unique_id.assert_not_awaited()
+        activate.assert_not_awaited()
+        self.assertEqual(flow._board_details["name"], "Vestaboard Note")
+
+    async def test_setup_rechecks_collisions_after_claiming_the_hardware_identity(self):
+        for product in ("Note", "Flagship"):
+            for same_identity in (True, False):
+                with self.subTest(product=product, same_identity=same_identity):
+                    await self.check_registration_collision(product, same_identity)
+
+    async def check_registration_collision(self, product, same_identity):
+        entries = []
+        flow, _progress, activate, verify = self.flow(entries)
+        original_identity = "synthetic-board-id"
+
+        async def add_concurrent_registration(_key):
+            existing_identity = original_identity.upper() if same_identity else "other-board-id"
+            entries.append(
+                SimpleNamespace(
+                    title="Existing board" if same_identity else "Studio",
+                    data={
+                        "board_id": existing_identity,
+                        "origin": "http://other.local",
+                        "product": "Flagship" if product == "Note" else "Note",
+                    },
+                )
+            )
+
+        flow.async_set_unique_id.side_effect = add_concurrent_registration
+        with patch.dict(
+            "sys.modules",
+            {
+                "custom_components.vestahome.config_flow": SimpleNamespace(
+                    async_verify_connection=verify
+                )
+            },
+        ):
+            result = await flow._async_board_setup(
+                dict(
+                    origin="http://board.local:7000",
+                    board_id=original_identity,
+                    name="Studio",
+                    api_key="synthetic-key",
+                    product=product,
+                )
+            )
+        expected = (
+            "duplicate_configuration_board_id" if same_identity else "duplicate_configuration_name"
+        )
+        self.assertEqual(result["errors"], {"base": expected})
+        verify.assert_awaited_once()
+        activate.assert_not_awaited()
+        flow.async_create_entry.assert_not_called()
 
     async def test_import_rechecks_duplicates_after_reachability_and_discards_closed_flow(self):
         for closed in (False, True):

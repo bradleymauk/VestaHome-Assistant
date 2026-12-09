@@ -9,11 +9,10 @@ from tempfile import TemporaryDirectory
 from .content_backup import BackupError, _encode, _path, _safe, _small, _sync, _write
 from .domain.message import _reject_constant, _unique_object
 from .domain.scheduling import pause_active
-from .note_playground import STORAGE_KEY, NotePlayground
+from .note_playground import NOTE_STORAGE_FIELDS, STORAGE_KEY, NotePlayground
 
 MAX_STORE_BYTES = 2_000_000
 FORMAT = "vestahome.note-backup-v1"
-NOTE_FIELDS = {"revision", "frame", "receipts", "visible", "favorite", "schedules"}
 
 
 def _read(path, limit):
@@ -34,7 +33,7 @@ def _validate_store(value):
         or value["minor_version"] != 1
         or value["key"] != STORAGE_KEY
         or type(value["data"]) is not dict
-        or set(value["data"]) - NOTE_FIELDS
+        or value["data"].keys() - NOTE_STORAGE_FIELDS
     ):
         raise BackupError("invalid_note_backup")
     return NotePlayground.validate_storage(value["data"])
@@ -100,6 +99,7 @@ def restore_note(source, destination):
         _, revision, _, _, rows = _validate_store(value)
         active = sum(row["state"] == "active" for row in rows)
         if active:
+            value["data"]["schedule_revision"] = NotePlayground.schedule_revision(value["data"]) + 1
             value["data"]["revision"] = revision + 1
             value["data"]["schedules"] = pause_active(rows, lambda _row: True)
         _validate_store(value)

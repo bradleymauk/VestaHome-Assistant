@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from .board_provisioning_host import BoardProvisioningHost
 from .board_provisioning_store import BoardProvisioningStore
+from .connected_settings_policy import SettingsFence
 from .domain.board_provisioning import BoardProvisioning
 from .domain.connected_access import Resource, evaluate
 from .domain.library import LibraryError
@@ -17,19 +18,6 @@ from .gateway_commit_fence import CommitFence
 from .gateway_shared_settings import SharedSettingsGateway
 from .shared_settings_host import SharedSettingsHost
 from .shared_settings_store import SharedSettingsStore
-
-
-class SettingsFence:
-    def __init__(self, access, fence):
-        self.access, self.fence = access, fence
-
-    def claim(self):
-        self.access.check()
-        self.fence.claim()
-        self.access.check()
-
-    def retire(self):
-        self.fence.retire()
 
 
 class ConnectedBoardSettings:

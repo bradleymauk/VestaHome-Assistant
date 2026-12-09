@@ -212,7 +212,7 @@ LABEL_NAMES = {
         "PublishNow",
         "PublishNowOption",
         "PublishScheduledOption",
-        "GraphicButton",
+        "OpenLibraryButton",
         "OpenManage",
         "ScheduleHeading",
         "ViewCalendars",
@@ -387,11 +387,21 @@ def generated_settings_resources(contents):
     ).encode("utf-8")
 
 
+def canonical_label_source(filename, text):
+    """Map the older pinned AppText declaration to the runtime label name."""
+    if filename == "AppText.Playground.cs":
+        return text.replace(
+            "public const string GraphicButton =", "public const string OpenLibraryButton ="
+        )
+    return text
+
+
 def generated_ui_labels(contents):
     """Reuse a reviewed literal-only WPF label subset; never execute C# source."""
     labels = {}
     for filename, names in LABEL_NAMES.items():
         text = contents["src/VestaHome.Wpf/Resources/Text/" + filename].decode("utf-8")
+        text = canonical_label_source(filename, text)
         for name in names:
             matches = re.findall(
                 rf'public const string {name} =\s*("(?:[^"\\\r\n]|\\[nrt"\\])*");', text

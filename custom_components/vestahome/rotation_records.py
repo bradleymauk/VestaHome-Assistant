@@ -8,6 +8,8 @@ from .domain.library_names import comparison_key, normalize_name
 from .domain.saved_rotation import ROOT_ID, SavedRotation
 from .library_database import LibraryStorageError
 
+PRODUCT_SQL = "COALESCE(json_extract(r.payload,'$.definition.product'),'Flagship')"
+
 
 def schema_statements():
     from .rotation_run_records import schema_statements as execution_schema
@@ -32,20 +34,25 @@ def initialize(connection):
     )
 
 
-def read(records, identity):
+def read(records, identity, *, product="Flagship"):
     row = records.connection.execute(
         "SELECT id,category_id,revision,owner_group,private,created_utc,payload,deleted FROM rotations WHERE id=?",
         (identity,),
     ).fetchone()
     if row is None:
         raise LibraryError("unknown_rotation")
-    return read_fields(row)
+    value = read_fields(row)
+    if product is not None and value.definition.product != product:
+        raise LibraryError("unknown_rotation")
+    return value
 
 
 def read_fields(row, *, decoder=None):
     """Decode the same authoritative fields for point reads and bounded admission."""
     try:
-        value = SavedRotation.from_json(row[6]) if decoder is None else decoder.from_json(row[6])
+        value = (
+            SavedRotation.from_stored_json(row[6]) if decoder is None else decoder.from_json(row[6])
+        )
         if row[7] != int(value.deleted) or row[:6] != (
             value.id,
             value.category_id,
@@ -64,7 +71,7 @@ def write(records, value, *, creator, lineage):
     if type(value) is not SavedRotation or value.revision < 1:
         raise LibraryError("invalid_saved_rotation")
     encoded = value.to_json()
-    SavedRotation.from_json(encoded)
+    SavedRotation.from_json(encoded, product=value.definition.product)
     connection = records.connection
     connection.execute(
         "INSERT INTO rotations(id,category_id,revision,owner_group,private,created_utc,payload,creator,lineage,name_key,deleted) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET category_id=excluded.category_id,revision=excluded.revision,owner_group=excluded.owner_group,private=excluded.private,created_utc=excluded.created_utc,payload=excluded.payload,name_key=excluded.name_key,deleted=excluded.deleted",
@@ -177,7 +184,7 @@ def remove_source(records, identity):
         "SELECT DISTINCT rotation_id FROM rotation_sources WHERE source_id=?", (identity,)
     ).fetchall()
     for (rotation_id,) in rows:
-        value = read(records, rotation_id)
+        value = read(records, rotation_id, product=None)
         creator, lineage = records.connection.execute(
             "SELECT creator,lineage FROM rotations WHERE id=?", (rotation_id,)
         ).fetchone()
@@ -240,7 +247,7 @@ def source_became_private(records, identity, owner):
         "SELECT DISTINCT rotation_id FROM rotation_sources WHERE source_id=?", (identity,)
     ).fetchall()
     for (rotation_id,) in rows:
-        value = read(records, rotation_id)
+        value = read(records, rotation_id, product=None)
         same = records.resolve_owner(value.owner_group) == records.resolve_owner(owner)
         if same and value.private:
             continue

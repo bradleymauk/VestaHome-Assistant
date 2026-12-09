@@ -3,6 +3,7 @@
 import asyncio
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from custom_components.vestahome.coordinator_shutdown import (
     CoordinatorShutdown,
@@ -121,11 +122,21 @@ class CoordinatorShutdownTests(unittest.IsolatedAsyncioTestCase):
             history.set()
 
         owner._history = SimpleNamespace(async_close=close_history)
-        stop = CoordinatorShutdown(owner, base, seconds=0.01)
+        stop = CoordinatorShutdown(owner, base)
+        budget = asyncio.timeout(None)
         try:
-            with self.assertRaises(CoordinatorShutdownError):
-                await stop.close()
-            self.assertTrue(history.is_set())
+            # Expire the caller's deadline once cleanup is observed while HA's
+            # polling shutdown remains held. Wall-clock scheduling is irrelevant.
+            with patch(
+                "custom_components.vestahome.coordinator_shutdown.asyncio", wraps=asyncio
+            ) as port:
+                port.timeout.return_value = budget
+                caller = asyncio.create_task(stop.close())
+                async with asyncio.timeout(5):
+                    await history.wait()
+                budget.reschedule(asyncio.get_running_loop().time())
+                with self.assertRaises(CoordinatorShutdownError):
+                    await caller
             first = stop.task
             self.assertFalse(first.done())
         finally:

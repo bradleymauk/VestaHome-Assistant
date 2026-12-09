@@ -1,11 +1,78 @@
+import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID} from './note-board-settings.js';
+import {validScheduleId} from './connected-schedule-reader.js';
+import {readOriginalCheckpoint,retainOriginalCheckpoint,forgetOriginalCheckpoint} from './original-checkpoint.js';
+import {captureBrowserAuthority} from './record-read-scope.js';
 // One explicit dispatch. Only receipt metadata survives an uncertain outcome;
 // closing/reconnecting never repeats the frozen schedule definition.
 const fail=code=>Object.assign(new Error('Review the original schedule action before continuing.'),{code});
 const require=value=>{if(!value)throw fail('invalid_schedule_response');};
 const freeze=value=>{if(value&&typeof value==='object'){Object.values(value).forEach(freeze);Object.freeze(value);}return value;};
 
+// Dispatch once, retain until the product adapter has verified the original.
+export async function settleScheduleChange({retain,sendVerified,forget,forgetRefusal=()=>false}){
+  retain();
+  let result;
+  try{result=await sendVerified();}
+  catch(error){if(forgetRefusal(error))forget();throw error;}
+  forget();
+  return result;
+}
+
+// Both adapters may read an original after loss of a reply. The captured
+// checkpoint and review must still own the view when the lookup settles.
+export async function recoverScheduleChange({current,lookup,verified,acknowledged=()=>false,forget,missing}){
+  require(current());
+  const reply=await lookup();
+  require(current());
+  if(verified(reply)||acknowledged(reply)){
+    forget();
+    return reply;
+  }
+  return missing(reply);
+}
+
+export const isNoteRotationSchedule=definition=>definition?.target_id===VIRTUAL_NOTE_PLAYBACK_TARGET_ID
+  &&definition.message?.kind==='rotation'&&definition.message.definition?.product==='Note';
+
+// Browser recovery is tied to the current administrator and retains only the
+// product's original-outcome proof inputs. Neither slot stores a definition.
+export class ScheduleOriginalCheckpoint{
+  constructor(getHass,product,validate,identity,limit=512){
+    Object.assign(this,{getHass,product,validate,identity,limit});
+    this.cache=new Map();
+  }
+  get key(){
+    const user=this.getHass()?.user;
+    return user?.is_admin===true&&typeof user.id==='string'&&user.id
+      ? 'vestahome.schedule.'+this.product+'.original:'+encodeURIComponent(user.id):null;
+  }
+  get pending(){
+    const key=this.key;
+    if(!this.cache.has(key)){
+      const original=readOriginalCheckpoint(key,this.limit);
+      if(this.validate(original))this.cache.set(key,freeze(original));
+    }
+    return this.cache.get(key)??null;
+  }
+  retain(key,original){
+    this.cache.set(key,freeze(original));
+    retainOriginalCheckpoint(key,original);
+  }
+  forget(key,original){
+    if(this.cache.get(key)!==original)return;
+    this.cache.delete(key);
+    forgetOriginalCheckpoint(key,this.identity,this.identity(original));
+  }
+}
+
 export class ConnectedScheduleWriter{
-  constructor(reader){this.reader=reader;this.pending=null;this.busy=false;}
+  constructor(reader){
+    this.reader=reader;this.busy=false;
+    this.originals=new ScheduleOriginalCheckpoint(()=>reader.getHass(),'connected',
+      value=>value?.connected===true&&Object.keys(value).length===4&&validScheduleId(value.collection)&&validScheduleId(value.store_id)&&validScheduleId(value.operation),
+      value=>[value.collection,value.store_id,value.operation].join("/"));
+  }
+  get pending(){return this.originals.pending;}
   async initialize(){
     if(this.busy||this.pending)throw fail('schedule_action_pending');
     const reader=this.reader,scope=reader.scope,hass=reader.getHass();
@@ -30,24 +97,35 @@ export class ConnectedScheduleWriter{
     const change=freeze(structuredClone(payload));
     if(change.op==='delete'||batch)require(change.confirm===true&&change.confirmed===true);
     require(typeof change.request_id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(change.request_id));
-    if(change.op==='resume')require(row.state==='paused'&&row.revision===change.revision&&scope.page.targets?.some(target=>target.id===row.target_id));
-    else if(change.op!=='delete'&&!batch)require(scope.page.targets?.some(target=>target.id===change.definition?.target_id));
+    if(change.op==='resume')require(row.state==='paused'&&row.revision===change.revision&&(
+      row.target_id===VIRTUAL_NOTE_PLAYBACK_TARGET_ID
+        ? row.content_kind==='rotation'&&scope.page.note_rotation_available===true
+        : scope.page.targets?.some(target=>target.id===row.target_id)));
+    else if(change.op!=='delete'&&!batch)require(isNoteRotationSchedule(change.definition)||scope.page.targets?.some(target=>target.id===change.definition?.target_id));
     this.busy=true;
+    const key=this.originals.key;
     try{
-      await reader.check(scope.policy,hass,scope.epoch);require(reader.scope===scope);
+      await reader.check(scope.policy,hass,scope.epoch);
+      require(reader.scope===scope&&this.originals.key===key&&!this.pending);
       // Retain before dispatch, including a policy failure after a successful commit.
-      this.pending=freeze({connected:true,collection:scope.page.collection,store_id:scope.page.store_id,operation:change.request_id});
-      const {confirmed=false,...command}=change;
+      const {confirmed=false,savedRotation,...command}=change;
       const rotation=change.op!=='resume'&&(command.definition?.message?.kind==='rotation'||row?.content_kind==='rotation');
       const request=change.op==='retime'
         ? {op:'schedule_retime',collection:scope.page.collection,store_id:change.store_id,generation:change.generation,id:row.id,revision:String(row.revision),operation:change.request_id,policy_revision:scope.policy.policy_revision,target_id:change.definition.target_id,local:change.definition.local,repeat:change.definition.repeat,confirmed}
-        : {op:rotation?'schedule_rotation_change':'schedule_change',collection:scope.page.collection,change:command,private:rotation,confirmed};
-      const result=await reader.exchange(request,hass,scope.epoch);
-      if(batch)require(result?.collection===scope.page.collection&&result.operation_id===change.request_id&&result.outcome==='committed');
-      const receipt=await this.lookup(hass,scope.epoch);
-      require(receipt?.outcome==='committed');
-      await reader.check(scope.policy,hass,scope.epoch);
-      this.pending=null;
+        : {op:rotation?'schedule_rotation_change':'schedule_change',collection:scope.page.collection,change:command,private:rotation,confirmed,
+          ...(savedRotation?{saved_rotation:savedRotation}:{})};
+      const original={connected:true,collection:scope.page.collection,store_id:scope.page.store_id,operation:change.request_id};
+      await settleScheduleChange({
+        retain:()=>this.originals.retain(key,original),
+        sendVerified:async()=>{
+          const result=await reader.exchange(request,hass,scope.epoch);
+          if(batch)require(result?.collection===scope.page.collection&&result.operation_id===change.request_id&&result.outcome==='committed');
+          const receipt=await this.lookup(hass,scope.epoch,original);
+          require(receipt?.outcome==='committed');
+          await reader.check(scope.policy,hass,scope.epoch);
+        },
+        forget:()=>this.originals.forget(key,original),
+      });
       return await reader.list();
     }finally{
       // A server refusal can also happen during delivery or original lookup,
@@ -55,31 +133,46 @@ export class ConnectedScheduleWriter{
       this.busy=false;
     }
   }
-  async lookup(hass,epoch){
-    const original=this.pending;require(original);
+  async lookup(hass,epoch,original){
+    require(original&&original===this.pending);
     const value=await this.reader.exchange({op:'schedule_original',collection:original.collection,store_id:original.store_id,operation:original.operation},hass,epoch);
-    require(value===null||value.collection===original.collection&&value.operation_id===original.operation&&value.outcome==='committed');return value;
+    require(original===this.pending&&(value===null||value.collection===original.collection&&value.operation_id===original.operation&&value.outcome==='committed'));return value;
   }
-  async reconcile(){
-    if(this.busy)throw fail('schedule_action_pending');
-    const reader=this.reader,hass=reader.getHass(),epoch=reader.epoch;this.busy=true;
-    try{
-      const policy=await reader.policy(hass,epoch);require(policy.collection===this.pending?.collection);
-      const receipt=await this.lookup(hass,epoch);
-      await reader.check(policy,hass,epoch);
-      if(receipt===null)throw fail('schedule_action_pending');
-      this.pending=null;return await reader.list();
-    }finally{this.busy=false;}
-  }
-  async acknowledge(reviewed){
+  reconcile(admitted){return this.recover(null,admitted);}
+  acknowledge(reviewed,admitted){return this.recover(reviewed,admitted);}
+  async recover(reviewed,admitted=()=>true){
     if(this.busy||!this.pending)throw fail('schedule_action_pending');
-    this.busy=true;
+    const reader=this.reader,hass=reader.getHass(),epoch=reader.epoch;this.busy=true;
+    const authority=captureBrowserAuthority(hass);
     try{
-      const original=this.pending,page=await this.reader.list();
-      require(original===this.pending&&page.collection===original.collection&&page.store_id===original.store_id&&page.collection===reviewed.collection&&page.store_id===reviewed.store_id&&page.generation===reviewed.generation&&page.policy_revision===reviewed.policy_revision);
-      // Explicit acknowledgment of the displayed current snapshot, never a
-      // claim that a missing receipt means failure and never a resend.
-      this.pending=null;return page;
+      const key=this.originals.key,original=this.pending;
+      const current=()=>admitted()&&original===this.pending&&key===this.originals.key
+        &&epoch===reader.epoch&&authority(reader.getHass());
+      const matches=page=>page.collection===original.collection&&page.store_id===original.store_id
+        &&page.collection===reviewed.collection&&page.store_id===reviewed.store_id
+        &&page.generation===reviewed.generation&&page.policy_revision===reviewed.policy_revision;
+      require(current());
+      if(reviewed)require(matches(await reader.list(current))&&current());
+      const policy=await reader.policy(hass,epoch);require(policy.collection===original?.collection);
+      const result=await recoverScheduleChange({
+        current,
+        lookup:async()=>{
+          const receipt=await this.lookup(hass,epoch,original);
+          await reader.check(policy,hass,epoch);
+          return receipt;
+        },
+        verified:receipt=>receipt?.outcome==='committed',
+        forget:()=>this.originals.forget(key,original),
+        missing:async()=>{
+          if(!reviewed)throw fail('schedule_action_pending');
+          // Confirm absence against the same reviewed Schedule after lookup.
+          const page=await reader.list(current);
+          require(matches(page)&&current());
+          this.originals.forget(key,original);
+          return page;
+        },
+      });
+      return result.outcome==='committed'?await reader.list(admitted):result;
     }finally{this.busy=false;}
   }
 }

@@ -1,357 +1,565 @@
-import {dialogChrome} from './dialog-chrome.js';
-import {SCHEDULE_CONFLICT_MESSAGE} from './board-labels.js';
+import {operationUuid} from './operation-uuid.js';
+import {VIRTUAL_NOTE_DISPLAY_NAME,VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,readCurrentNote,readNoteSnapshot,writeReviewedNotePreference} from './note-board-settings.js';
+import {Draft,validateMessage} from './editor.js';
+import {sha256} from './sha256.js';
+import {settleReviewedOriginal,readOriginalCheckpoint,retainOriginalCheckpoint,forgetOriginalCheckpoint} from './original-checkpoint.js';
 
-const ROWS = 3;
-const COLUMNS = 15;
-const TARGET_ID = 'urn:vestahome:assistant-playground:note:v1';
-export const NOTE_PLAYGROUND_TITLE = 'Playground Assistant Note';
-
-export function noteScheduleTarget(snapshot) {
-  return snapshot?.target_id === TARGET_ID && snapshot.visible === true ? TARGET_ID : null;
-}
-
-export function noteArrow(index, key) {
-  const row = Math.floor(index / COLUMNS), column = index % COLUMNS;
-  switch (key) {
-    case 'ArrowLeft': return column > 0 ? index - 1 : index;
-    case 'ArrowRight': return column < COLUMNS - 1 ? index + 1 : index;
-    case 'ArrowUp': return row > 0 ? index - COLUMNS : index;
-    case 'ArrowDown': return row < ROWS - 1 ? index + COLUMNS : index;
-    default: return null;
-  }
-}
-
-export function pasteNoteText(cells, index, text, glyphs) {
-  if (text.length > ROWS * (COLUMNS + 2)) return null;
-  const lines = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n');
-  const row = Math.floor(index / COLUMNS), column = index % COLUMNS;
-  if (row + lines.length > ROWS || lines.some(line => Array.from(line).length + column > COLUMNS)) return null;
-  const updated = cells.slice();
-  for (const [line, content] of lines.entries()) {
-    for (const [offset, glyph] of Array.from(content).entries()) {
-      const bit = glyph === '♥' ? 'Heart' : glyph === ' ' ? 'Blank'
-        : Object.hasOwn(glyphs, glyph) ? glyphs[glyph] : null;
-      if (!bit || bit === 'Degree') return null;
-      updated[(row + line) * COLUMNS + column + offset] = bit;
-    }
-  }
-  return updated;
-}
-
-export function attachNotePlayground(root, launch, call, {display, glyphs, logical_values: values}, canAccess = () => true, panels) {
-  const dialog = document.createElement('dialog');
-  dialog.className = 'note-playground';
-  dialog.setAttribute('aria-label', NOTE_PLAYGROUND_TITLE);
-  dialog.innerHTML = `<h2>${NOTE_PLAYGROUND_TITLE}</h2>
-    <div class="note-grid" data-current role="img" aria-label="Published Note"></div>
-    <div data-note-editor><h3>Draft</h3>
-      <div class="note-grid" data-draft aria-label="Note draft"></div>
-      <label>Selected bit <select data-value></select></label>
-    </div>
-    <p role="status"></p>
-    <p data-preference-status hidden>This Note is hidden.</p>
-    <div class="note-preferences"><button data-visibility>Hide Note</button> <button data-favorite>Favorite</button></div>
-    <details data-note-schedules><summary>Note schedules</summary>
-      <label>Note target <select data-schedule-target></select></label>
-      <p data-no-schedule-target hidden>No visible Note target is available.</p>
-      <label>Local time <input type="datetime-local" data-schedule-time></label>
-      <label>Repeat <select data-schedule-repeat><option value="once">Once</option><option value="daily">Daily</option><option value="weekly">Weekly</option></select></label>
-      <button data-schedule-add>Schedule draft</button>
-      <label>Schedule <select data-schedule-rows></select></label>
-      <p data-captured-target hidden>Captured target · Playground Assistant Note</p>
-      <section data-captured-preview hidden>
-        <h3>Captured Note preview</h3>
-        <div class="note-grid" data-schedule-preview role="img" aria-label="Captured Note preview"></div>
-      </section>
-      <p role="status" data-preview-status></p>
-      <button data-schedule-edit>Save selected schedule</button>
-      <button data-schedule-resume>Resume selected</button> <button data-schedule-delete>Remove selected</button>
-      <p role="status" data-schedule-status></p>
-    </details>
-    <footer><button data-note-library>Library</button><button data-note-history>History</button>
-    <button data-close>Close</button><button data-copy>Copy current to draft</button>
-    <button class="primary" data-publish>Publish</button></footer>`;
-  dialogChrome(dialog);
-  root.append(dialog);
-  const current = dialog.querySelector('[data-current]');
-  const draft = dialog.querySelector('[data-draft]');
-  const selector = dialog.querySelector('[data-value]');
-  const copy = dialog.querySelector('[data-copy]');
-  const publish = dialog.querySelector('[data-publish]');
-  const visibility = dialog.querySelector('[data-visibility]');
-  const favorite = dialog.querySelector('[data-favorite]');
-  const preferenceStatus = dialog.querySelector('[data-preference-status]');
-  const editor = dialog.querySelector('[data-note-editor]');
-  const status = dialog.querySelector(':scope > [role="status"]');
-  const scheduleDetails = dialog.querySelector('[data-note-schedules]');
-  const scheduleTime = scheduleDetails.querySelector('[data-schedule-time]');
-  const scheduleRepeat = scheduleDetails.querySelector('[data-schedule-repeat]');
-  const scheduleRows = scheduleDetails.querySelector('[data-schedule-rows]');
-  const scheduleTarget = scheduleDetails.querySelector('[data-schedule-target]');
-  const noScheduleTarget = scheduleDetails.querySelector('[data-no-schedule-target]');
-  const capturedTarget = scheduleDetails.querySelector('[data-captured-target]');
-  const capturedPreview = scheduleDetails.querySelector('[data-captured-preview]');
-  const schedulePreview = scheduleDetails.querySelector('[data-schedule-preview]');
-  const previewStatus = scheduleDetails.querySelector('[data-preview-status]');
-  const scheduleAdd = scheduleDetails.querySelector('[data-schedule-add]');
-  const scheduleResume = scheduleDetails.querySelector('[data-schedule-resume]');
-  const scheduleEdit = scheduleDetails.querySelector('[data-schedule-edit]');
-  const scheduleDelete = scheduleDetails.querySelector('[data-schedule-delete]');
-  const scheduleStatus = scheduleDetails.querySelector('[data-schedule-status]');
-  const vocabulary = values.filter(value => value !== 'Degree');
-  const glyph = value => value === 'Heart' ? '♥' : display[value] || '';
-  selector.replaceChildren(...vocabulary.map(value => new Option(glyph(value) || value, value)));
-  const cells = Array(ROWS * COLUMNS).fill('Blank');
-  let snapshot, selected = 0, pending = false;
-  let schedules = [];
-  let scheduleRevision, previewRequest = 0;
-  let opener, authorityGeneration = 0;
-  const selectedSchedule = () => schedules.find(row => row.id === scheduleRows.value);
-  const draftFrame = () => ({version:1, rows:ROWS, columns:COLUMNS,
-    bits:Array.from({length:ROWS}, (_, row) => cells.slice(row * COLUMNS, (row + 1) * COLUMNS))});
-
-  async function exchange(command, owner) {
-    if (owner !== authorityGeneration || !canAccess()) throw new Error('Note authority changed');
-    const reply = await call(command);
-    if (owner !== authorityGeneration || !canAccess()) throw new Error('Note authority changed');
-    return reply;
+// The workspace owns controls and layout. This owner fences the exact Note
+// session and uses the same revision-checked current and send operations.
+export class NotePlayground {
+  constructor({glyphs,logical_values},getHass,changed,publicationClient=()=>null,reviewPhysical=async()=>false,usesSharedExecution=()=>false) {
+    this.getHass=getHass;
+    this.publicationClient=publicationClient;
+    this.usesSharedExecution=usesSharedExecution;
+    this.reviewPhysical=reviewPhysical;
+    this.changed=changed;
+    this.values=new Set(logical_values.filter(value=>value!=='Degree'));
+    this.glyphs=Object.fromEntries(Object.entries(glyphs).filter(([,value])=>this.values.has(value)));
+    this.glyphs['♥']='Heart';
+    this.draft=this.virtualDraft=new Draft(this.glyphs,'Note');
+    this.generation=0;
+    this.observationRevision=0;
+    this.originals=new Map();
+    this.directQuiet=new Set();
+    this.directUncertain=new Set();
   }
 
-  function updateGrid(grid, bits, editable) {
-    if (!grid.childElementCount) {
-      grid.replaceChildren(...bits.map((_, index) => {
-        const tile = document.createElement(editable ? 'button' : 'span');
-        tile.className = 'cell';
-        if (editable) {
-          tile.onclick = () => { selected = index; paint(); selector.focus(); };
-          tile.onfocus = () => { if (selected !== index) { selected = index; paint(); } };
-        }
-        return tile;
-      }));
-    }
-    bits.forEach((value, index) => {
-      const tile = grid.children[index];
-      tile.dataset.color = value;
-      tile.textContent = glyph(value);
-      if (editable) {
-        tile.setAttribute('aria-label', `Row ${Math.floor(index / COLUMNS) + 1}, bit ${index % COLUMNS + 1}, ${value}`);
-        tile.setAttribute('aria-pressed', String(selected === index));
-        tile.tabIndex = selected === index ? 0 : -1;
+  get available() {
+    const hass=this.getHass();
+    return hass?.user?.is_admin===true&&!!hass.connection&&hass.connection.connected!==false;
+  }
+
+  get canBrowse() {return this.active&&this.available;}
+  get canRefresh() {return this.canBrowse&&!this.pending&&!this.favoritePending;}
+  get isDirectPhysical() {return this.physicalTarget?.publication_mode==='direct';}
+  get needsPhysicalBinding() {return this.physicalTarget?.publication_mode==='connected'&&!this.physicalTarget.shared_board;}
+  get canSchedule() {return this.canBrowse&&!this.currentReadFailed&&this.snapshot?.visible===true
+    &&(!this.physicalTarget||this.isDirectPhysical||Boolean(this.physicalTarget.shared_board));}
+  get canPublish() {return this.canRefresh&&this.canSchedule&&!this.original()
+    &&(!this.physicalTarget||(this.isDirectPhysical
+      ?!this.requiresDirectPublicationReview:Boolean(this.publicationClient())));}
+  get directTargetKey() {return JSON.stringify([this.getHass()?.user?.id,this.physicalTarget?.entry_id]);}
+  get requiresDirectPublicationReview(){return this.isDirectPhysical&&this.directUncertain.has(this.directTargetKey);}
+  get visibleSnapshot() {return this.canBrowse&&this.snapshot?.visible===true?this.snapshot:null;}
+  get canCopy() {return Boolean(this.visibleSnapshot);}
+  get canChangeFavorite() {
+    return !this.physicalTarget&&this.canSchedule&&!this.pending&&!this.favoritePending&&!this.favoriteNeedsRefresh;
+  }
+
+  async toggleFavorite() {
+    if(!this.canChangeFavorite)return;
+    const hass=this.getHass(),current=this.captureAdmission(hass),previous=this.snapshot;
+    const observation=this.observationRevision,request={connection:hass.connection,user:hass.user.id};
+    this.favoritePending=request;
+    this.changed();
+    try{
+      if(!current()||this.snapshot!==previous)return;
+      const {snapshot,applied}=await writeReviewedNotePreference(hass,previous,'favorite',this.values);
+      if(!current()||this.snapshot!==previous||this.favoritePending!==request)return;
+      if(observation!==this.observationRevision){
+        this.currentReadFailed=true;
+        return;
       }
-    });
-  }
-
-  function paint() {
-    updateGrid(current, snapshot?.frame.bits.flat() || cells.map(() => 'Blank'), false);
-    updateGrid(draft, cells, true);
-    selector.value = cells[selected];
-    copy.disabled = visibility.disabled = pending || !snapshot;
-    publish.disabled = favorite.disabled = pending || !snapshot?.visible;
-    visibility.textContent = snapshot?.visible === false ? 'Show Note' : 'Hide Note';
-    favorite.textContent = snapshot?.favorite ? 'Remove favorite' : 'Favorite';
-    preferenceStatus.hidden = snapshot?.visible !== false;
-    const eligibleTarget = noteScheduleTarget(snapshot);
-    if (eligibleTarget && !scheduleTarget.options.length)
-      scheduleTarget.replaceChildren(new Option(NOTE_PLAYGROUND_TITLE, eligibleTarget));
-    else if (!eligibleTarget && scheduleTarget.options.length) scheduleTarget.replaceChildren();
-    scheduleTarget.disabled = pending || !eligibleTarget;
-    scheduleTime.disabled = scheduleRepeat.disabled = scheduleTarget.disabled;
-    noScheduleTarget.hidden = snapshot?.visible !== false;
-    capturedTarget.hidden = selectedSchedule()?.target !== TARGET_ID;
-    const scheduleReady = !pending && Number.isSafeInteger(scheduleRevision);
-    scheduleAdd.disabled = !scheduleReady || scheduleTarget.value !== TARGET_ID || !scheduleTime.value;
-    scheduleResume.disabled = !scheduleReady || scheduleTarget.value !== TARGET_ID || selectedSchedule()?.state !== 'paused';
-    scheduleEdit.disabled = scheduleAdd.disabled || selectedSchedule()?.target !== TARGET_ID
-      || selectedSchedule()?.state === 'missed';
-    scheduleDelete.disabled = !scheduleReady || !selectedSchedule();
-  }
-
-  async function request(type, parameters) {
-    const owner = authorityGeneration;
-    pending = true;
-    status.textContent = '';
-    paint();
-    try {
-      const result = await exchange({type:`vestahome/${type}`, ...parameters}, owner);
-      if (result.target_id !== TARGET_ID) throw new Error('Unexpected Note target');
-      snapshot = result;
-      if (result.committed === false) status.textContent = 'The current Note changed. Your draft is still here.';
-      if (result.committed === true && type === 'note_publish') status.textContent = 'Published to Playground Assistant Note.';
-      if (scheduleDetails.open && !scheduleDetails.hidden) await readSchedules(owner);
-    } catch {
-      if (owner !== authorityGeneration) return;
-      snapshot = undefined;
-      status.textContent = 'Current Note could not be verified. Close and reopen to check it.';
-    } finally {
-      if (owner === authorityGeneration) { pending = false; paint(); }
-    }
-  }
-
-  async function readSchedules(owner) {
-    clearPreview();
-    scheduleRevision = undefined;
-    const {entries, revision} = await exchange({type:'vestahome/note_schedules'}, owner);
-    const previous = scheduleRows.value;
-    schedules = entries;
-    scheduleRevision = revision;
-    scheduleRows.replaceChildren(new Option('Select a schedule', ''), ...entries.map(row => {
-      const local = new Date(`${row.local}Z`).toLocaleString(undefined, {
-        dateStyle:'medium', timeStyle:'short', timeZone:'UTC',
-      });
-      const state = row.clock_gap ? 'missed (local time did not occur)'
-        : row.schedule_conflict ? `Missed: ${SCHEDULE_CONFLICT_MESSAGE}` : row.state;
-      return new Option(`${local} · ${row.repeat} · ${state}`, row.id);
-    }));
-    if (entries.some(row => row.id === previous)) scheduleRows.value = previous;
-    void readSchedulePreview();
-  }
-
-  function clearPreview() {
-    previewRequest++;
-    capturedPreview.hidden = true;
-    previewStatus.textContent = '';
-  }
-
-  async function readSchedulePreview() {
-    clearPreview();
-    const row = selectedSchedule(), revision = scheduleRevision, requestId = previewRequest;
-    if (row?.target !== TARGET_ID || !Number.isSafeInteger(revision) ||
-        !dialog.open || !scheduleDetails.open || scheduleDetails.hidden) return;
-    try {
-      const reply = await exchange({type:'vestahome/note_schedules', row_id:row.id, revision}, authorityGeneration);
-      if (requestId !== previewRequest) return;
-      const bits = reply.frame?.bits;
-      if (reply.row_id !== row.id || reply.revision !== revision || reply.target_id !== TARGET_ID ||
-          reply.frame?.version !== 1 || reply.frame.rows !== ROWS || reply.frame.columns !== COLUMNS ||
-          !Array.isArray(bits) || bits.length !== ROWS || bits.some(line =>
-            !Array.isArray(line) || line.length !== COLUMNS || line.some(bit => !vocabulary.includes(bit))))
-        throw new Error('Invalid Note preview');
-      updateGrid(schedulePreview, bits.flat(), false);
-      capturedPreview.hidden = false;
-    } catch {
-      if (requestId === previewRequest) previewStatus.textContent = 'The captured preview could not be verified.';
-    }
-  }
-
-  async function runSchedule(action, fields) {
-    const owner = authorityGeneration;
-    pending = true;
-    scheduleStatus.textContent = '';
-    paint();
-    try {
-      if (action) {
-        await exchange({type:'vestahome/note_change_schedule', revision:scheduleRevision, action, ...fields}, owner);
+      this.snapshot=snapshot;
+      this.notice=applied?'':'Note settings changed. Review the current favorite before trying again.';
+    }catch{
+      if(current()&&this.snapshot===previous&&this.favoritePending===request){
+        if(observation!==this.observationRevision)this.currentReadFailed=true;
+        this.favoriteNeedsRefresh=true;
+        this.notice='Note favorite could not be confirmed. Refresh the current Note before trying again.';
       }
-      snapshot = await exchange({type:'vestahome/note_current'}, owner);
-      await readSchedules(owner);
-    } catch (error) {
-      if (owner !== authorityGeneration) return;
-      if (error?.code === 'stale_schedules') {
-        scheduleStatus.textContent = 'The Note schedule changed. Review the current schedules before trying again.';
-        try { await readSchedules(owner); setClockFromSelection(); } catch {
-          if (owner === authorityGeneration) clearPreview();
+    }finally{
+      if(this.favoritePending===request){
+        this.favoritePending=null;
+        if(this.active){
+          this.changed();
+          if(!this.snapshot)await this.refreshObserved();
         }
-      } else scheduleStatus.textContent = error?.code === 'note_schedule_future_required'
-        ? 'Choose a new future time before resuming.' : 'The schedule could not be verified. Reopen Note schedules to check.';
-    } finally {
-      if (owner === authorityGeneration) { pending = false; paint(); }
+      }
     }
   }
 
-  draft.onkeydown = event => {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
-    const next = noteArrow(selected, event.key);
-    if (next === null) return;
-    event.preventDefault();
-    selected = next;
-    paint();
-    draft.children[next].focus();
-  };
-  draft.onpaste = event => {
-    const text = event.clipboardData?.getData('text/plain');
-    if (!text) return;
-    event.preventDefault();
-    const updated = pasteNoteText(cells, selected, text, glyphs);
-    status.textContent = updated ? '' : 'The text does not fit or contains a character the Note cannot display.';
-    if (updated) { cells.splice(0, cells.length, ...updated); paint(); }
-  };
-  selector.onchange = () => { cells[selected] = selector.value; paint(); };
-  copy.onclick = () => { cells.splice(0, cells.length, ...snapshot.frame.bits.flat()); paint(); };
-  visibility.onclick = () => request('note_preferences', {revision:snapshot.revision, visible:!snapshot.visible});
-  favorite.onclick = () => request('note_preferences', {revision:snapshot.revision, favorite:!snapshot.favorite});
-  publish.onclick = () => request('note_publish', {
-    revision: snapshot.revision,
-    frame: draftFrame(),
-  });
-  scheduleDetails.ontoggle = () => {
-    if (!scheduleDetails.open) clearPreview();
-    else if (!pending) return runSchedule();
-  };
-  scheduleTime.oninput = () => paint();
-  function setClockFromSelection() {
-    const row = selectedSchedule();
-    if (row) {scheduleTime.value = row.local; scheduleRepeat.value = row.repeat;}
+  captureAdmission(hass) {
+    const generation=this.generation,connection=hass.connection,user=hass.user.id;
+    return ()=>generation===this.generation&&this.canBrowse&&
+      this.getHass().connection===connection&&this.getHass().user.id===user;
   }
-  scheduleRows.onchange = () => {
-    setClockFromSelection();
-    paint();
-    return readSchedulePreview();
-  };
-  scheduleAdd.onclick = () => runSchedule('create', {
-    local:scheduleTime.value, repeat:scheduleRepeat.value, frame:draftFrame(),
-  });
-  scheduleResume.onclick = () => {
-    const row = selectedSchedule();
-    if (row) runSchedule('resume', {row_id:row.id, ...(row.repeat === 'once' && scheduleTime.value ? {local:scheduleTime.value} : {})});
-  };
-  scheduleEdit.onclick = () => {
-    const row = selectedSchedule();
-    if (row) runSchedule('edit', {row_id:row.id, local:scheduleTime.value, repeat:scheduleRepeat.value});
-  };
-  scheduleDelete.onclick = () => {
-    const row = selectedSchedule();
-    if (row) return runSchedule('delete', {row_id:row.id});
-  };
-  dialog.querySelector('[data-close]').onclick = () => dialog.close();
-  const library = dialog.querySelector('[data-note-library]'), history = dialog.querySelector('[data-note-history]');
-  library.onclick = () => { if (dialog.open && !library.hidden && canAccess()) return panels?.openLibrary(library,draftFrame); };
-  history.onclick = () => {
-    if (!dialog.open || history.hidden || !canAccess()) return;
-    const owner = authorityGeneration;
-    return panels?.openHistory(history, frame => {
-      if (owner !== authorityGeneration || !dialog.open || pending || !canAccess()) return false;
-      cells.splice(0, cells.length, ...frame.bits.flat());
-      paint();
+
+  selectTarget(target=null) {
+    if(this.active)return;
+    this.physicalTarget=target?{...target}:null;
+    this.draft=target?new Draft(this.glyphs,'Note'):this.virtualDraft;
+  }
+
+  updatePhysicalTarget(target){
+    const selected=this.physicalTarget;
+    if(!selected||!target||selected.entry_id!==target.entry_id||selected.shared_board!==target.shared_board)return false;
+    Object.assign(selected,target);
+    return true;
+  }
+
+  open() {
+    if(!this.available||this.active)return;
+    const hass=this.getHass();
+    if(this.favoritePending&&(this.favoritePending.connection!==hass.connection||this.favoritePending.user!==hass.user.id))
+      this.favoritePending=null;
+    this.active=true;
+    return this.refresh();
+  }
+
+  close() {
+    this.generation++;
+    this.active=this.pending=this.publishing=false;
+    this.snapshot=this.notice=undefined;
+    this.visualTransition=null;
+    this.currentReadFailed=false;
+    this.favoriteNeedsRefresh=false;
+    this.selectTarget();
+  }
+
+  retireCurrent() {
+    if(!this.active)return;
+    this.generation++;
+    this.snapshot=undefined;
+    this.visualTransition=null;
+    this.currentReadFailed=false;
+    this.pending=this.publishing=false;
+    this.changed();
+  }
+
+  reset() {
+    this.close();
+    this.draft=this.virtualDraft=new Draft(this.glyphs,'Note');
+  }
+
+  original(user=this.getHass()?.user?.id) {
+    if(!user)return null;
+    if(this.physicalTarget){
+      const key=this.physicalOriginalKey(user);
+      if(!key)return null;
+      const stored=this.originals.get(key)??readOriginalCheckpoint(key,1024);
+      if(stored?.target!==this.physicalTarget.shared_board||!validPhysicalReceipt(stored))return null;
+      this.originals.set(key,stored);
+      return stored;
+    }
+    if(this.originals.has(user))return this.originals.get(user);
+    const stored=readOriginalCheckpoint(`vestahome.note-publication.${user}`);
+    if(stored&&typeof stored.operation==='string'&&Number.isSafeInteger(stored.revision)&&stored.revision>=0){
+      this.originals.set(user,stored);
+      return stored;
+    }
+    return null;
+  }
+
+  refresh(confirmMissing=null) {
+    if(!this.canRefresh)return;
+    if(this.physicalTarget){
+      if(this.original())return this.recoverPhysical(confirmMissing);
+      if(this.isDirectPhysical)return this.refreshDirectPhysical();
+      return this.readPhysical(true);
+    }
+    const original=this.original();
+    return this.request('current',original?{operation:original.operation}:undefined,original,confirmMissing);
+  }
+
+  async refreshObserved(options={}) {
+    if(!this.canRefresh||this.original())return false;
+    if(this.physicalTarget)return this.readPhysical(false);
+    return this.request('current',undefined,null,null,true,{options,previous:this.snapshot});
+  }
+
+  async readPhysical(refresh,{holdPending=false}={}) {
+    const hass=this.getHass(), target=this.physicalTarget;
+    const current=this.captureAdmission(hass), observation=this.observationRevision, generation=this.generation;
+    const previous=this.visibleSnapshot,read={};
+    this.physicalRead=read;
+    const ownsRead=()=>this.physicalRead===read&&this.physicalTarget===target&&generation===this.generation;
+    const admitted=()=>ownsRead()&&current()&&observation===this.observationRevision;
+    this.pending=true;
+    this.changed();
+    try {
+      if(!current())return false;
+      const reply=await hass.callWS({type:refresh?'vestahome/refresh':'vestahome/current',product:'Note',entry_id:target.entry_id});
+      if(!admitted())return false;
+      const bits=validateMessage(reply.current,this.values,'Note');
+      if(reply.read_success===false&&reply.stale===true){
+        this.markPhysicalReadUnverified(previous);
+        return false;
+      }
+      if(reply.read_success!==true||reply.stale!==false)throw new Error('Unverified physical Note frame');
+      this.snapshot={bits,visible:true,appearance:target.appearance};
+      this.currentReadFailed=false;
+      this.notice='';
       return true;
-    });
-  };
-  dialog.addEventListener('close', () => { if(dialog.open)return; panels?.close(); clearPreview(); if (opener?.isConnected) opener.focus(); });
-  function open(settingsOnly, trigger) {
-    if (!canAccess()) return;
-    opener = trigger;
-    editor.hidden = copy.hidden = publish.hidden = scheduleDetails.hidden = settingsOnly;
-    library.hidden = history.hidden = settingsOnly || !panels;
-    dialog.showModal();
-    if (!pending) return request('note_current');
+    }catch(error){
+      if(admitted())this.markPhysicalReadUnverified(error?.code==='refresh_failed'?previous:null);
+      return false;
+    }finally{
+      if(ownsRead()&&this.active){
+        this.physicalRead=null;
+        if(!current())this.snapshot=undefined;
+        if(!holdPending)this.pending=false;
+        this.changed();
+      }
+    }
   }
-  function reset() {
-    authorityGeneration++;
-    panels?.close();
-    opener = snapshot = scheduleRevision = undefined;
-    pending = false;
-    cells.fill('Blank');
-    selected = 0;
-    schedules = [];
-    scheduleRows.replaceChildren();
-    schedulePreview.replaceChildren();
-    scheduleTime.value = '';
-    scheduleRepeat.value = 'once';
-    scheduleDetails.open = false;
-    status.textContent = scheduleStatus.textContent = '';
-    clearPreview();
-    if (dialog.open) dialog.close();
-    paint();
+
+  markPhysicalReadUnverified(previous){
+    this.snapshot=previous??undefined;
+    this.currentReadFailed=true;
+    this.notice='Physical Note Current could not be verified.';
   }
-  launch.onclick = () => open(false, launch);
-  return {openSettings: event => open(true, event.currentTarget), reset};
+
+  invalidateObserved(){this.observationRevision++;}
+
+  publish(options={},transitionCurrent=()=>true) {
+    if(!this.canPublish)return;
+    if(this.physicalTarget)return this.isDirectPhysical
+      ?this.publishDirectPhysical(options,transitionCurrent):this.publishPhysical(options,transitionCurrent);
+    if(this.usesSharedExecution())return this.publishConnectedVirtual(options,transitionCurrent);
+    const user=this.getHass().user.id;
+    const frame=this.draft.message(),message=JSON.stringify(frame);
+    const original={operation:operationUuid(),revision:this.snapshot.revision,fingerprint:sha256(message)};
+    this.originals.set(user,original);
+    retainOriginalCheckpoint(`vestahome.note-publication.${user}`,original);
+    return this.request('send',{operation:original.operation,revision:original.revision,message},original,null,false,{options,bits:frame.bits.flat()});
+  }
+
+  async publishConnectedVirtual(options,transitionCurrent){
+    const hass=this.getHass(),current=this.captureAdmission(hass),generation=this.generation;
+    const draft=this.draft,revision=draft.revision,expected=this.snapshot,frame=draft.message();
+    const operation=operationUuid(),client=this.publicationClient();
+    const valid=()=>current()&&!this.physicalTarget&&this.usesSharedExecution()
+      &&this.snapshot===expected&&this.draft===draft&&draft.revision===revision&&transitionCurrent();
+    if(!client)return false;
+    this.pending=this.publishing=true;this.changed();
+    try{
+      if(!client.owned)await client.status();
+      if(!valid())return false;
+      const {collection}=await client.ownedPolicy();
+      if(!valid())return false;
+      const permit=await client.transport('request',{version:2,op:'publish_prepare',collection,operation,
+        target:VIRTUAL_NOTE_PLAYBACK_TARGET_ID,note_revision:String(expected.revision),
+        message:{version:1,kind:'board',product:'Note',frame},options:{}});
+      if(!valid())return false;
+      if(!validPhysicalReceipt(permit)||permit.collection!==collection||permit.operation!==operation
+        ||permit.target!==VIRTUAL_NOTE_PLAYBACK_TARGET_ID||permit.state!=='prepared')throw new Error('Unverified Note permit');
+      if(permit.quiet_blocked&&!await this.reviewPhysical({kind:'quiet',target:{name:VIRTUAL_NOTE_DISPLAY_NAME},frame}))return false;
+      if(!valid())return false;
+      const original={collection,operation,revision:expected.revision,fingerprint:sha256(JSON.stringify(frame))};
+      this.originals.set(hass.user.id,original);
+      retainOriginalCheckpoint(`vestahome.note-publication.${hass.user.id}`,original);
+      return await this.request('send',{revision:String(original.revision),frame,permit:permit.permit,confirmed:permit.quiet_blocked},
+        original,null,false,{options,bits:frame.bits.flat()});
+    }catch {
+      if(current())this.notice='The Note publication could not be prepared.';
+      return false;
+    }finally{
+      if(generation===this.generation){this.pending=this.publishing=false;this.changed();}
+    }
+  }
+
+  physicalOriginalKey(user){
+    const target=this.physicalTarget?.shared_board;
+    return target?`vestahome.physical-publication.${user}.${target}`:null;
+  }
+
+  async refreshDirectPhysical(){
+    const key=this.directTargetKey,current=this.captureAdmission(this.getHass());
+    const verified=await this.readPhysical(true);
+    if(verified&&current()&&this.isDirectPhysical&&this.directUncertain.delete(key)){
+      this.notice='Current was refreshed. The previous delivery outcome is unknown.';
+      this.changed();
+    }
+    return verified;
+  }
+
+  async publishDirectPhysical(options,transitionCurrent){
+    const hass=this.getHass(),target=this.physicalTarget,key=this.directTargetKey;
+    const admitted=this.captureAdmission(hass),draft=this.draft,revision=draft.revision;
+    const current=()=>admitted()&&this.physicalTarget===target&&this.isDirectPhysical;
+    const reviewed=()=>current()&&this.draft===draft&&draft.revision===revision&&transitionCurrent();
+    const frame=draft.message(),quiet=this.directQuiet.has(key);
+    const generation=this.generation;
+    let acknowledged=false,dispatched=false;
+    this.publishing=this.pending=true;
+    this.changed();
+    try{
+      if(quiet&&!await this.reviewPhysical({kind:'quiet',target,frame}))return false;
+      if(!reviewed())return false;
+      this.directUncertain.add(key);
+      dispatched=true;
+      const reply=await hass.callWS({type:'vestahome/send',product:'Note',entry_id:target.entry_id,
+        message:JSON.stringify(frame),...options,...(quiet?{quiet_override:true}:{})});
+      if(reply?.publish_status!=='acknowledged')throw new Error('Unverified Note acknowledgement');
+      this.directQuiet.delete(key);
+      acknowledged=true;
+      this.directUncertain.delete(key);
+    }catch(error){
+      if(!dispatched){
+        if(current())this.notice='The publication review could not be confirmed.';
+      }else if(error?.code==='quiet_hours'){
+        this.directUncertain.delete(key);
+        this.directQuiet.add(key);
+        if(current())this.notice='Quiet Hours blocked publication. Choose Publish to review a one-publication override.';
+      }else if(['connected_policy_required','target_unavailable','board_unavailable','invalid_request','invalid_message','invalid_transition'].includes(error?.code)){
+        this.directUncertain.delete(key);
+        if(current())this.notice=error.code==='connected_policy_required'
+          ?'Shared execution is active. Reopen the workspace to verify this Note’s binding.'
+          :'The Note publication was blocked. Refresh Current before continuing.';
+      }else if(current())this.notice='Delivery was not confirmed. Refresh Current before deciding whether to publish again.';
+    }finally{
+      if(this.active&&this.generation===generation&&this.physicalTarget===target){
+        this.publishing=this.pending=false;
+        this.changed();
+      }
+    }
+    if(!acknowledged||!current())return false;
+    const refreshed=await this.readPhysical(true);
+    if(current()){
+      this.notice=refreshed?'Published to the physical Note.':'The Note acknowledged publication. Current could not be refreshed.';
+      this.changed();
+    }
+    return true;
+  }
+
+  async publishPhysical(options={},transitionCurrent=()=>true){
+    const hass=this.getHass(),client=this.publicationClient(),target=this.physicalTarget;
+    const current=this.captureAdmission(hass),draft=this.draft,revision=draft.revision;
+    const reviewCurrent=()=>current()&&transitionCurrent()&&this.draft===draft&&draft.revision===revision;
+    const key=this.physicalOriginalKey(hass.user.id);
+    const generation=this.generation,operation=operationUuid(),frame=draft.message();
+    let prepared=null,notice='';
+    this.publishing=this.pending=true;
+    this.changed();
+    try{
+      if(!client.owned)await client.status();
+      const {collection}=await client.ownedPolicy();
+      if(!reviewCurrent())return false;
+      const request=(op,args)=>client.transport('request',{version:2,op,collection,operation,...args});
+      prepared=await request('publish_prepare',{target:target.shared_board,
+        message:{version:1,kind:'board',product:'Note',frame},options});
+      if(!reviewCurrent()||this.physicalTarget!==target)return false;
+      if(!validPhysicalReceipt(prepared)||prepared.operation!==operation||prepared.collection!==collection
+        ||prepared.target!==target.shared_board||prepared.state!=='prepared')throw new Error('Unverified publication permit');
+      if(prepared.quiet_blocked&&!await this.reviewPhysical({kind:'quiet',target,frame}))return false;
+      if(!reviewCurrent())return false;
+      this.originals.set(key,prepared);
+      retainOriginalCheckpoint(key,prepared);
+      const result=await request('publish_execute',{permit:prepared.permit,confirmed:prepared.quiet_blocked});
+      if(!current())return false;
+      notice=this.settlePhysical(key,prepared,result);
+    }catch{
+      notice=this.originals.has(key)?'Delivery could not be confirmed. Refresh to check its original outcome.'
+        :'The Note publication could not be prepared.';
+    }finally{
+      if(generation===this.generation&&this.physicalTarget===target&&this.active){
+        this.publishing=this.pending=false;
+        if(current())this.notice=notice;
+        else{
+          this.snapshot=undefined;
+          this.currentReadFailed=true;
+        }
+        this.changed();
+        if(current()&&notice==='Published to the physical Note.'){
+          const refreshed=await this.readPhysical(true);
+          if(current()&&(refreshed||this.currentReadFailed)){
+            this.notice=refreshed?notice:notice+' '+this.notice;
+            this.changed();
+          }
+        }
+      }
+    }
+  }
+
+  async recoverPhysical(confirmMissing){
+    const hass=this.getHass(),client=this.publicationClient(),current=this.captureAdmission(hass);
+    const original=this.original(),key=this.physicalOriginalKey(hass.user.id);
+    const generation=this.generation,target=this.physicalTarget;
+    if(!client||!original)return false;
+    this.pending=true;
+    this.changed();
+    try{
+      if(!client.owned)await client.status();
+      const {collection}=await client.ownedPolicy();
+      if(!current()||collection!==original.collection)return false;
+      const result=await this.readPublicationOriginal(hass,original,true);
+      if(!current())return false;
+      const notice=result===null?'The publication outcome is unavailable.':this.settlePhysical(key,original,result);
+      const fresh=await this.readPhysical(true,{holdPending:true});
+      if(!current())return false;
+      if(fresh&&this.original()&&confirmMissing){
+        const reviewed=this.snapshot,observation=this.observationRevision;
+        const frame={version:1,rows:3,columns:15,bits:Array.from({length:3},(_,row)=>reviewed.bits.slice(row*15,(row+1)*15))};
+        const valid=()=>current()&&this.original()===original&&observation===this.observationRevision;
+        if(await settleReviewedOriginal({current:valid,confirm:()=>confirmMissing({kind:'uncertain',target,frame}),
+          read:async()=>{
+            const receipt=await this.readPublicationOriginal(hass,original,true);
+            const terminal=['published','blocked','expired'].includes(receipt?.state);
+            const unchanged=valid()&&!terminal&&await this.readPhysical(true,{holdPending:true})
+              &&reviewed.bits.every((value,index)=>value===this.snapshot?.bits[index]);
+            return {receipt,terminal,unchanged};
+          },settle:({receipt,terminal,unchanged})=>{
+            if(receipt!==null){
+              const outcome=this.settlePhysical(key,original,receipt);
+              if(terminal){this.notice=outcome;return true;}
+            }
+            if(!unchanged)return false;
+            this.clearPhysical(key,original);
+            this.notice='The original outcome was acknowledged.';
+            return true;
+          }}))return true;
+        if(!current())return false;
+      }
+      if(fresh)this.notice=notice;
+      else if(this.currentReadFailed)this.notice=notice+' '+this.notice;
+      return fresh;
+    }catch{
+      if(current())this.notice='The publication outcome is unavailable. Refresh to check it again.';
+      return false;
+    }finally{
+      if(generation===this.generation&&this.physicalTarget===target&&this.active){
+        if(!current())this.snapshot=undefined;
+        this.pending=false;
+        this.changed();
+      }
+    }
+  }
+
+  settlePhysical(key,original,result){
+    if(!validPhysicalReceipt(result)||['collection','operation','target','permit','fingerprint','quiet_blocked','name','zone']
+      .some(field=>result[field]!==original[field]))throw new Error('Unverified Note publication');
+    if(['published','blocked','expired'].includes(result.state))this.clearPhysical(key,original);
+    return result.state==='published'?'Published to the physical Note.':
+      ['blocked','expired'].includes(result.state)?'The Note publication was blocked.':
+        'Delivery could not be confirmed. Refresh to check its original outcome.';
+  }
+
+  clearPhysical(key,original){
+    if(this.originals.get(key)?.operation===original.operation)this.originals.delete(key);
+    forgetOriginalCheckpoint(key,value=>value.operation,original.operation,1024);
+  }
+
+  settleOriginal(user,original,reply){
+    const receipt=reply.receipt;
+    if(reply.operation!==original.operation||!receipt||receipt.expected!==original.revision||
+      !Number.isSafeInteger(reply.revision)||!Number.isSafeInteger(receipt.revision)||receipt.revision<0||receipt.revision>reply.revision||
+      !original.fingerprint||original.fingerprint!==receipt.fingerprint||typeof receipt.committed!=='boolean'||
+      (receipt.committed&&receipt.revision===reply.revision&&sha256(JSON.stringify({
+        version:reply.frame.version,rows:reply.frame.rows,columns:reply.frame.columns,bits:reply.frame.bits,
+      }))!==original.fingerprint)||
+      (receipt.committed?receipt.revision!==original.revision+1:receipt.revision===original.revision))return false;
+    this.clearOriginal(user,original);
+    this.notice=receipt.committed?'Published to Playground Assistant Note.':'The current Note changed. Your draft is still here.';
+    return true;
+  }
+
+  clearOriginal(user,original){
+    if(this.originals.get(user)===original)this.originals.delete(user);
+    forgetOriginalCheckpoint(`vestahome.note-publication.${user}`,value=>value.operation,original.operation);
+  }
+
+  readPublicationOriginal(hass,original,physical=false){
+    if(!original.collection)return readCurrentNote(hass,original.operation);
+    const target=physical?{permit:original.permit}:{product:'Note',target:VIRTUAL_NOTE_WORKSPACE_TARGET_ID};
+    return this.publicationClient().transport('request',{version:2,op:'publish_original',
+      collection:original.collection,operation:original.operation,...target});
+  }
+
+  loadCaptured() {
+    const generation=this.generation;
+    return frame=>{
+      if(generation!==this.generation||!this.canBrowse)return false;
+      try {this.draft.replaceCells(validateMessage(frame,this.values,'Note'));}
+      catch {return false;}
+      this.changed();
+      return true;
+    };
+  }
+
+  async request(type,fields,original,confirmMissing,preserveNotice=false,visual=null) {
+    const hass=this.getHass(),generation=this.generation,user=hass.user.id,current=this.captureAdmission(hass);
+    const observation=this.observationRevision;
+    this.pending=true;
+    this.publishing=type==='send';
+    if(!preserveNotice)this.notice='';
+    this.changed();
+    try {
+      if(!current())return false;
+      const reply=type==='current'
+        ? original?await this.readPublicationOriginal(hass,original):await readCurrentNote(hass)
+        : original?.collection
+        ? await this.publicationClient().transport('request',{version:2,op:'publish_execute',
+            product:'Note',target:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,collection:original.collection,operation:original.operation,...fields})
+        : await hass.callWS({type:'vestahome/send',product:'Note',entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,...fields});
+      if(!current())return false;
+      if(type==='current'&&!original&&observation!==this.observationRevision)return false;
+      const snapshot=readNoteSnapshot(reply,this.values);
+      if(!snapshot){
+        this.snapshot=undefined;
+        throw new Error('Invalid Note snapshot');
+      }
+      if(visual?.previous&&snapshot.revision<visual.previous.revision)return false;
+      const adopt=observation===this.observationRevision;
+      if(adopt){
+        this.currentReadFailed=false;
+        this.snapshot=snapshot;
+        if(!snapshot.visible)this.visualTransition=null;
+        if(!this.favoritePending)this.favoriteNeedsRefresh=false;
+      }
+      else this.currentReadFailed=true;
+      const settled=original&&this.settleOriginal(user,original,reply);
+      const exactPublication=visual?.bits&&adopt&&snapshot.visible&&settled&&reply.receipt.committed
+        &&reply.receipt.revision===snapshot.revision
+        &&snapshot.bits.every((bit,index)=>bit===visual.bits[index]);
+      const observedChange=visual?.previous?.visible&&snapshot.visible
+        &&snapshot.revision>visual.previous.revision
+        &&snapshot.bits.some((bit,index)=>bit!==visual.previous.bits[index]);
+      if(exactPublication||observedChange)
+        this.visualTransition={snapshot,options:observedChange?snapshot.rotationTransition??visual.options:visual.options};
+      if(original&&!settled){
+        if(reply.operation!==original.operation||reply.receipt!==null&&original.fingerprint)
+          throw new Error('Invalid Note receipt');
+        this.notice='The original Note publication has no verifiable receipt. Review the current Note before publishing again.';
+        if(confirmMissing&&adopt){
+          this.changed();
+          const valid=()=>current()&&observation===this.observationRevision&&this.original(user)===original;
+          await settleReviewedOriginal({current:valid,confirm:confirmMissing,read:()=>this.readPublicationOriginal(hass,original),
+            settle:fresh=>{
+              const observed=readNoteSnapshot(fresh,this.values);
+              if(!observed?.visible||fresh.operation!==original.operation)throw new Error('Invalid Note original review');
+              if(this.settleOriginal(user,original,fresh)){this.snapshot=observed;return true;}
+              if(fresh.receipt!==null)throw new Error('Invalid Note receipt');
+              if(observed.revision!==snapshot.revision||observed.bits.some((bit,index)=>bit!==snapshot.bits[index]))return false;
+              this.clearOriginal(user,original);
+              this.notice='Unknown Note publication acknowledged. Your draft is still here.';
+              return true;
+            }});
+        }
+      }
+      return true;
+    } catch (error) {
+      if(!current())return false;
+      this.currentReadFailed=true;
+      if(!preserveNotice||['unauthorized','not_found','forbidden'].includes(error?.code)||!this.available)
+        this.snapshot=undefined;
+      this.notice=original?'The original Note publication could not be verified. Refresh to check its outcome. Your draft is still here.'
+        :'Current Note could not be verified. Refresh the Note before publishing again.';
+      return false;
+    } finally {
+      if(generation===this.generation&&this.active){
+        if(!current())this.snapshot=undefined;
+        this.pending=this.publishing=false;
+        this.changed();
+      }
+    }
+  }
+}
+
+function validPhysicalReceipt(receipt){
+  const id=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+  return Boolean(receipt&&['collection','operation','target','permit'].every(key=>id.test(receipt[key]))
+    &&/^[0-9a-f]{64}$/.test(receipt.fingerprint)&&typeof receipt.quiet_blocked==='boolean'
+    &&typeof receipt.name==='string'&&typeof receipt.zone==='string'
+    &&['prepared','publishing','published','uncertain','blocked','expired'].includes(receipt.state));
 }

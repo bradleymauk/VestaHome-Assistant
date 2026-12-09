@@ -10,21 +10,26 @@ const node=(tag,key)=>{const value=recordNode(tag);if(key)value.dataset[key]='';
 
 // Synthetic carrier/DOM only. The actual Library run/cleanup, client, guarded
 // writer, Deleted view, metadata reader, row and carousel components run below.
-export async function deletedFixture(document,count=40){
-  const collection=deletedId(1000),root=deletedId(1),folder=deletedId(2),empty=deletedId(3),message={version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))};
-  const definition={version:1,frequency_minutes:5,duration_minutes:20,entries:[1,2].map(n=>({id:deletedId(n+100),board:deletedId(900),message,transition:null}))};
+export async function deletedFixture(document,count=40,product=null){
+  const note=product==='Note',height=note?3:6,width=note?15:22;
+  const collection=deletedId(1000),root=deletedId(1),folder=deletedId(2),empty=deletedId(3),message={version:1,rows:height,columns:width,bits:Array.from({length:height},()=>Array(width).fill('Blank'))};
+  const definition={version:note?2:1,...(note?{product}:{}),frequency_minutes:5,duration_minutes:20,entries:[1,2].map(n=>({id:deletedId(n+100),board:deletedId(900),message,transition:null}))};
   const state={collection,generation:100,revision:'4',requests:[],executions:0,mode:null,failAt:0,hook:null,categories:[{id:root,name:'Rotations',parent:null,revision:'1'},{id:folder,name:'Family',parent:root,revision:'2'},{id:empty,name:'Empty',parent:root,revision:'1'}],entries:Array.from({length:count},(_,index)=>({id:deletedId(index+10),revision:'2',name:'Rotation '+index,category_id:index%2?folder:root,created_utc:'2026-11-03T10:00:00Z',deleted_utc:'2026-11-04T12:00:00Z',trashed:true,can_edit:true,private:false,author:'Creator is not deleter',last_saver:{name:'Saver is not deleter'},definition}))};
   const metadata=row=>{if(!row)return null;const {definition,...value}=row;return value;};let sequence=0;
-  const client=new LibraryClient(new Set(['Blank']));client.connect({connection:{connected:true},async callWS(frame){
+  const client=new LibraryClient(new Set(['Blank']),product);client.connect({connection:{connected:true},async callWS(frame){
     if(frame.action!=='request')return {state:'ready',error:null,catalog:true,connected:true};const request=JSON.parse(frame.payload);state.requests.push(request);await state.hook?.(request);let result;
     switch(request.op){
-      case 'policy':result={collection:state.collection,generation:String(state.generation),policy_revision:state.revision,group:null,role:null,aliases:{}};break;
+      case 'policy':result={collection:state.collection,generation:String(state.generation),policy_revision:state.revision,group:null,role:null,aliases:{},move_floors:state.moveFloors};break;
+      case 'library_peer_delta':result={delta:state.peerMoves?{format:1,collection:state.collection,policy_revision:state.revision,
+        base_generation:request.base_generation,generation:String(state.generation),entries:[],category_order:null,
+        ...(note?{product}:{}),moves:{kind:'rotations',rows:state.peerMoves}}:null};break;
       case 'rotation_categories':case 'rotation_items':{
         const all=(request.op==='rotation_categories'?state.categories:state.entries.filter(row=>row.trashed===request.trashed).map(metadata)).filter(row=>row.id>(request.cursor?.last||'')).sort((a,b)=>a.id.localeCompare(b.id)),entries=all.slice(0,request.limit);
         result={format:1,generation:String(state.generation),entries,next:all.length>entries.length?{collection:state.collection,generation:String(state.generation),scope:request.op,last:entries.at(-1).id}:null};
         if(request.observation_policy_revision!==undefined){
           if(request.observation_policy_revision!==state.revision)throw libraryError('connected_unauthorized');
           result.observation_policy_revision=state.revision;
+          if(state.moveFloors)result.move_floors=state.moveFloors;
           result.categories={format:1,generation:String(state.generation),entries:state.categories.slice().sort((a,b)=>a.id.localeCompare(b.id)),next:null};
         }
         break;
@@ -72,6 +77,7 @@ export async function deletedFixture(document,count=40){
         if(request.command==='rotation_restore_selected'&&request.arguments.targets.some(target=>!state.entries.some(row=>row.id===target.identity&&row.trashed&&row.revision===target.revision&&(row.can_restore??row.can_edit))))throw libraryError('stale_revision');
         result={token:{collection_id:state.collection,sequence:String(++sequence),nonce:deletedId(2000+sequence)},confirmation_required:state.mode==='role-cancel'};break;
       }
+      case 'reconcile':result=state.original?.sequence===request.token.sequence?state.original.receipt:null;break;
       case 'execute':{
         state.executions++;const entry=state.entries.find(row=>row.id===request.arguments.identity);
         if(state.mode==='deny'&&state.executions===state.failAt)throw libraryError('connected_unauthorized');
@@ -101,8 +107,11 @@ export async function deletedFixture(document,count=40){
           break;
         }
         entry.revision=String(Number(entry.revision)+1);if(request.command==='rotation_restore'){entry.trashed=false;entry.deleted_utc=null;}else if(request.command==='rotation_delete'){entry.trashed=true;entry.deleted_utc='2026-11-05T12:00:00Z';}else if(request.command==='rotation_purge')state.entries=state.entries.filter(row=>row!==entry);else if(['rotation_move','move'].includes(request.command))entry.category_id=request.arguments.category_id;else if(request.command==='rotation_save')Object.assign(entry,{name:request.arguments.name,category_id:request.arguments.category_id,definition:request.arguments.definition,private:request.arguments.private});else throw Error('Unexpected mutation');state.generation++;
-        if(state.mode==='unknown'&&state.executions===state.failAt)throw libraryError('library_unavailable');
         result={generation:String(state.generation),references:request.command==='rotation_purge'?[]:[[entry.id,entry.revision]],affected:null};
+        if(state.mode==='unknown'&&state.executions===state.failAt){
+          state.original={sequence:request.token.sequence,receipt:result};
+          throw libraryError('library_unavailable');
+        }
         if(request.delta&&state.moveDelta&&['move','rotation_move'].includes(request.command)){
           const base={format:1,collection:state.collection,base_generation:request.generation,generation:result.generation,policy_revision:state.revision,category_order:null};
           result.delta=request.command==='move'?{...base,entries:[{...metadata(entry),is_original:false}]}

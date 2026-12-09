@@ -27,7 +27,7 @@ class SqliteLibrary:
         self.products = products
         self.schema_version = PRODUCT_SCHEMA_VERSION if products else SCHEMA_VERSION
 
-    def _transaction(self, operation, *, write, startup=False, recover=False):
+    def _transaction(self, operation, *, write, startup=False, recover=False, before_commit=None):
         _off_loop()
         try:
             with closing(self.database._connect(readonly=not (write or recover))) as connection:
@@ -54,6 +54,8 @@ class SqliteLibrary:
                         if records.changed:
                             attribution_store.commit(connection, metadata.collection_id, result)
                         self._before_commit(connection)
+                        if before_commit is not None:
+                            before_commit()
                         connection.execute("COMMIT")
                         if records.changed:
                             from .refresh_changes import changed

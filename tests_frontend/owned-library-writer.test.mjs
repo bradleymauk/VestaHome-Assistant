@@ -1,9 +1,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {LibraryClient} from '../custom_components/vestahome/frontend/library-client.js';
-import {acceptsPreparedOwnedIntent} from '../custom_components/vestahome/frontend/owned-library-ui.js';
+import {acceptsPreparedOwnedIntent,createOwnedLibraryConsent} from '../custom_components/vestahome/frontend/owned-library-ui.js';
 
 const collection='11111111-1111-4111-8111-111111111111',identity='22222222-2222-4222-8222-222222222222',nonce='33333333-3333-4333-8333-333333333333';
+
+test('Reviewed purge consent stays with its client and uses the shared Board or Rotation prompt',async()=>{
+  const note={product:'Note'},flagship={product:'Flagship'},prompts=[];
+  const descriptor={command:'rotation_purge_selected',arguments:{targets:[{identity,revision:'3'}]}};
+  const active={client:flagship,confirms:candidate=>candidate===descriptor};
+  const options={
+    sequence:()=>active,rotationName:()=> 'Reviewed rotation',boardName:()=> 'Reviewed board',
+    confirmPurge:(names,kind)=>{prompts.push([kind,names]);return false;},
+  };
+  assert.equal(await createOwnedLibraryConsent(flagship,options)(descriptor),true);
+  const consent=createOwnedLibraryConsent(note,options);
+  assert.equal(await consent(descriptor),false);
+  active.client=note;
+  assert.equal(await consent(descriptor),true);
+  assert.equal(await consent({...descriptor,arguments:{targets:[{identity,revision:'4'}]}}),false);
+  assert.equal(await consent({command:'purge_selected',arguments:{identities:[identity]}}),false);
+  assert.deepEqual(prompts,[
+    ['rotation',['Reviewed rotation']],['rotation',['Reviewed rotation']],['board',['Reviewed board']],
+  ]);
+});
 
 test('Exactly fenced no-dialog rotation moves use fresh transactional execution authority',async()=>{
   const {client,state}=fixture({advance:true});await client.status();
@@ -80,7 +100,7 @@ test('Prepared-intent consent cannot approve a purge, stale authority or a lost 
 });
 function signal(){let release;const promise=new Promise(resolve=>{release=resolve;});return {promise,release};}
 function fixture({warning=false,drop=false,committed=true,failure=null,advance=false}={}){
-  const state={generation:'1',revision:'1',frames:[],executes:0,failure},client=new LibraryClient(new Set(['Blank']));let prepared;
+  const state={generation:'1',revision:'1',frames:[],executes:0,failure,committed},client=new LibraryClient(new Set(['Blank']));let prepared;
   state.prepared=new Promise(resolve=>{prepared=resolve;});
   const outcome=()=>({generation:state.generation,references:[[identity,advance?'2':'1']],affected:null});
   const hass=()=>({connection:{connected:true},async callWS(message){
@@ -90,7 +110,7 @@ function fixture({warning=false,drop=false,committed=true,failure=null,advance=f
       case 'policy':result={collection,generation:state.generation,policy_revision:state.revision,group:null,role:null,aliases:{}};break;
       case 'prepare':assert.equal(request.version,2);result={token:{collection_id:collection,sequence:'1',nonce},confirmation_required:warning};prepared();break;
       case 'execute':state.executes++;if(drop||state.failure)throw Object.assign(Error('synthetic rejection'),{code:state.failure||'library_unavailable'});if(advance)state.generation=String(BigInt(state.generation)+1n);result=outcome();break;
-      case 'reconcile':result=committed?outcome():null;break;
+      case 'reconcile':result=state.committed?outcome():null;break;
       case 'categories':case 'items':case 'page_categories':case 'page_items':result={generation:state.generation,entries:[],next_cursor:null};break;
       case 'find_name':result={generation:state.generation,ids:[],more:false};break;
       case 'find_original':result=null;break;
@@ -227,18 +247,14 @@ for(const mode of ['review','acknowledgment','lookup'])test('A delayed '+mode+' 
   const late=mode==='review'?writer.review():mode==='lookup'?writer.reconcile():writer.acknowledge(review);
   await entered.promise;
   try{
-    if(mode==='lookup')await writer.acknowledge(review);
+    if(mode==='lookup')assert.equal((await writer.acknowledge(review)).status,'committed');
     else assert.equal((await writer.reconcile()).status,'committed');
   }finally{held.release();}
   await assert.rejects(late,{code:'library_action_pending'});
-  if(mode==='lookup'){
-    assert.equal(client.pending,null);
-    assert.equal(state.frames.some(frame=>frame.op==='reconcile'),false);
-  }else{
-    assert.equal(client.pending,original);
-    assert.equal(original.phase,'committed');
-    assert.equal(writer.originals.length,0);
-  }
+  assert.equal(client.pending,original);
+  assert.equal(original.phase,'committed');
+  assert.equal(writer.originals.length,0);
+  assert.equal(state.frames.filter(frame=>frame.op==='reconcile').length,1);
   assert.equal(state.executes,1);
 });
 
@@ -382,4 +398,93 @@ test('Unknown originals require a complete fresh review and an unchanged policy 
   const current=await client.ownedWriter.review();await client.ownedWriter.acknowledge(current);
   assert.equal(client.pending,null);assert.equal(state.executes,1);assert.equal(client.ownedWriter.originals[0].state,'acknowledged');
   assert.deepEqual(Object.keys(client.ownedWriter.originals[0]).sort(),['state','token']);
+});
+
+for(const outcome of ['cancelled','retired','committed','acknowledged'])test('Shared original review '+outcome+' never resends',async()=>{
+  const {client,state}=fixture({drop:true,committed:outcome==='committed'});
+  await client.status();
+  await assert.rejects(client.mutate('create',{name:'Unknown',category_id:identity,message:{}}));
+  let retired=false,confirmations=0;
+  const recover=()=>client.ownedWriter.reviewAndRecoverOriginal({
+    admitted:()=>{if(retired)throw new Error('review retired');},
+    confirm:()=>{confirmations++;retired=outcome==='retired';return outcome!=='cancelled';},
+  });
+  if(outcome==='retired')await assert.rejects(recover,/review retired/);
+  else assert.equal((await recover())?.status,outcome==='cancelled'?undefined:outcome);
+  const settled=outcome==='committed'||outcome==='acknowledged';
+  assert.equal(client.unresolved,!settled);
+  assert.equal(state.frames.filter(frame=>frame.op==='reconcile').length,outcome==='acknowledged'?2:1);
+  assert.equal(confirmations,outcome==='committed'?0:1);
+  if(outcome==='committed')assert.equal(state.frames.some(frame=>['page_categories','page_items','get_boards'].includes(frame.op)),false);
+  assert.equal(state.executes,1);
+});
+
+test('An original that commits during review settles as recovered without a resend',async()=>{
+  const {client,state}=fixture({drop:true,committed:false});
+  await client.status();
+  await assert.rejects(client.mutate('create',{name:'Unknown',category_id:identity,message:{}}));
+  const recovered=await client.ownedWriter.reviewAndRecoverOriginal({confirm:()=>{
+    state.committed=true;return true;
+  }});
+  assert.equal(recovered.status,'committed');
+  assert.equal(client.unresolved,false);
+  assert.equal(state.frames.filter(frame=>frame.op==='reconcile').length,2);
+  assert.equal(state.executes,1);
+});
+
+test('A second view cannot open an overlapping review or acknowledge a replacement original',async()=>{
+  const {client,state}=fixture({drop:true,committed:false});await client.status();
+  await assert.rejects(client.mutate('create',{name:'Unknown',category_id:identity,message:{}}));
+  const entered=signal(),approval=signal(),writer=client.ownedWriter;
+  const recovery=writer.reviewAndRecoverOriginal({confirm:async()=>{entered.release();await approval.promise;return true;}});
+  await entered.promise;
+  const replacement={...client.pending};
+  try{
+    await assert.rejects(writer.reviewAndRecoverOriginal({confirm:()=>assert.fail('Review is already open')}),{code:'library_action_pending'});
+    client.pending=replacement;
+  }finally{approval.release();}
+  await assert.rejects(recovery,{code:'library_action_pending'});
+  assert.equal(client.pending,replacement);
+  assert.equal(state.frames.filter(frame=>frame.op==='reconcile').length,1);
+  assert.equal(state.executes,1);
+});
+
+test('A retired review authority cannot look up or acknowledge the retained original',async()=>{
+  const {client,state}=fixture({drop:true});
+  await client.status();
+  await assert.rejects(client.mutate('create',{name:'Unknown',category_id:identity,message:{}}));
+  const pending=client.pending;
+  state.revision='2';
+  await assert.rejects(client.ownedWriter.reviewAndRecoverOriginal({
+    expected:{collection,generation:'1',revision:'1'},
+    confirm:()=>assert.fail('A retired review must not open'),
+  }),{code:'connected_unauthorized'});
+  assert.equal(client.pending,pending);
+  assert.equal(state.frames.some(frame=>frame.op==='reconcile'||frame.op==='page_items'),false);
+  assert.equal(state.executes,1);
+});
+
+test('Retiring the shared review while its receipt is held preserves the original',async()=>{
+  const {client,state}=fixture({drop:true});
+  await client.status();
+  await assert.rejects(client.mutate('create',{name:'Unknown',category_id:identity,message:{}}));
+  const pending=client.pending,entered=signal(),held=signal(),transport=client.transport.bind(client);
+  let retired=false;
+  client.transport=async(...args)=>{
+    const value=await transport(...args);
+    if(args[1]?.op==='reconcile'){entered.release();await held.promise;}
+    return value;
+  };
+  const recovery=client.ownedWriter.reviewAndRecoverOriginal({
+    admitted:()=>{if(retired)throw new Error('review retired');},
+    confirm:()=>true,
+  });
+  await entered.promise;
+  retired=true;
+  held.release();
+  await assert.rejects(recovery,/review retired/);
+  assert.equal(client.pending,pending);
+  assert.equal(pending.phase,'unknown');
+  assert.equal((await client.reconcile()).status,'committed');
+  assert.equal(state.executes,1);
 });

@@ -2,16 +2,157 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withRecordDom} from './record-test-dom.mjs';
 import {scheduleRenderFixture} from './schedule-render-fixture.mjs';
-import {ownScheduleCancel} from '../custom_components/vestahome/frontend/schedule-panel.js';
+import {ScheduleClient,ownScheduleCancel} from '../custom_components/vestahome/frontend/schedule-panel.js';
+import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from '../custom_components/vestahome/frontend/note-board-settings.js';
 
 const fixture=action=>withRecordDom(async document=>{const f=scheduleRenderFixture(document);try{await action(f);}finally{f.cleanup();}});
 const choice=row=>row.querySelector('.schedule-select');
 const action=(row,kind)=>row.querySelector(`[data-schedule-action="${kind}"]`);
 const deferred=()=>{let resolve;return {promise:new Promise(yes=>{resolve=yes;}),resolve};};
+const blankFrame=(rows,columns)=>({version:1,rows,columns,bits:Array.from({length:rows},()=>Array(columns).fill('Blank'))});
+
+for(const scenario of ['authority loss','one generation advance','repeated generation advances'])test(
+  'Schedule preview recovery after '+scenario,()=>fixture(async f=>{
+  const {panel,host,page}=f,hass=panel.workspace._hass;
+  const commands=[];
+  let policy='1',library='1',generation='1',firstPoint=true;
+  hass.user={id:'synthetic-admin',is_admin:true};
+  hass.callWS=async request=>{
+    if(request.action==='status')return {connected:true};
+    const {op,id}=JSON.parse(request.payload);commands.push(op);
+    let result;
+    if(op==='policy')result={collection:page.collection,generation:library,policy_revision:policy,role:null,group:null};
+    else if(op==='schedules')result={...page,generation,targets:undefined};
+    else if(op==='schedule_get'){
+      result={collection:page.collection,generation,entry:{...page.entries.find(row=>row.id===id),message:blankFrame(6,22),options:{}}};
+      if(firstPoint||scenario==='repeated generation advances'){
+        firstPoint=false;
+        if(scenario==='authority loss')policy='2';
+        else{library=String(Number(library)+1);generation=String(Number(generation)+1);}
+      }
+    }else assert.fail('A preview recovery must not write.');
+    return {payload:JSON.stringify({version:2,result})};
+  };
+  panel.client=new ScheduleClient(()=>hass,new Set(['Blank']));
+  panel.adopt(await panel.client.list());
+  const oldRow=host.children[0],oldDelete=action(oldRow,'delete');
+  await f.select(0);
+  await panel.previewRequest?.work;
+  if(scenario==='authority loss'){
+    assert.equal(panel.page,null);assert.equal(host.children.length,0);assert.equal(panel.client.reader.scope,null);
+    await oldDelete.onclick();
+    assert.equal(commands.filter(op=>op==='schedules').length,1);
+    assert.equal(commands.filter(op=>op==='schedule_get').length,1);
+  }else{
+    const blocked=scenario==='repeated generation advances';
+    assert.equal(panel.page.generation,'2');assert.equal(panel.readFailed,blocked);assert.equal(host.children[0],oldRow);
+    assert.equal(Boolean(oldRow.querySelector('.schedule-inline-preview')),!blocked);assert.equal(oldDelete.disabled,blocked);
+    assert.equal(commands.filter(op=>op==='schedules').length,2);
+    assert.equal(commands.filter(op=>op==='schedule_get').length,2);
+  }
+}));
+
+for(const changed of ['unrelated','content','timing','no-proof'])test('Virtual Note draft across '+changed+' Schedule update',()=>fixture(async f=>{
+  const {panel}=f,hass=panel.workspace._hass,fields=new Map(),submitted=[];
+  const {id}=panel.page.entries[0],otherId=panel.page.entries[1].id;
+  const frame=blankFrame(3,15),local='2035-01-01T12:00',fingerprint='a'.repeat(64);
+  let revision=3,note={id,target:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,product:'Note',local,repeat:'once',state:'active',zone:'UTC',
+    ...(changed==='no-proof'?{}:{frame_fingerprint:fingerprint})};
+  hass.user={id:'synthetic-admin',is_admin:true};
+  hass.callWS=async wire=>{
+    if(wire.action==='status')return {};
+    const request=JSON.parse(wire.payload);
+    const reply={target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision,visible:true,entries:revision===3?[note]:[note,{...note,id:otherId}]};
+    if(request.op==='get')return {payload:JSON.stringify({...reply,row_id:id,frame})};
+    if(request.op==='edit'){
+      submitted.push(request);assert.equal(request.generation,'4');
+      return {payload:JSON.stringify({...reply,revision:5,receipt:{request_id:request.request_id,revision:5}})};
+    }
+    assert.equal(request.op,'list');return {payload:JSON.stringify(reply)};
+  };
+  panel.client=new ScheduleClient(()=>hass,new Set(['Blank']));
+  panel.noteMode=true;panel.noteScheduleScope='virtual-boards';
+  panel.adopt(await panel.client.list({note:true}));
+  const original=panel.page;
+  panel.edit.querySelector=selector=>{
+    if(!fields.has(selector))fields.set(selector,{});
+    return fields.get(selector);
+  };
+  panel.edit.close=()=>{panel.edit.open=false;};
+  const draft=panel.capture={id,scope:original,connection:hass.connection,epoch:panel.epoch,
+    definition:{target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,message:(await panel.readScheduleCapture(original,id)).message}};
+  panel.edit.open=true;
+  panel.edit.querySelector('[data-target]').value=VIRTUAL_NOTE_WORKSPACE_TARGET_ID;
+  panel.edit.querySelector('[data-local]').value='2035-01-02T12:00';
+  panel.edit.querySelector('[data-repeat]').value='weekly';
+  revision=4;
+  if(changed==='content')note={...note,frame_fingerprint:'b'.repeat(64)};
+  if(changed==='timing')note={...note,repeat:'daily'};
+  await panel.open(true);
+  assert.equal(panel.capture,draft);
+  assert.equal(panel.edit.querySelector('[data-repeat]').value,'weekly');
+  const ready=changed==='unrelated';
+  assert.equal(draft.scope===panel.page,ready);
+  assert.equal(panel.edit.querySelector('[data-submit]').disabled,!ready);
+  await panel.save();
+  assert.equal(submitted.length,ready?1:0);
+  if(ready){
+    assert.equal(submitted[0].definition.local,'2035-01-02T12:00');
+    assert.equal(submitted[0].definition.repeat,'weekly');assert.equal(panel.client.pendingNoteSchedule,null);
+  }
+}));
 
 test('Unchanged connected Schedule still allocates and paints nothing',()=>fixture(async f=>{
   await f.select();const before=f.stats(),page=f.panel.page,preview=f.host.querySelector('.schedule-inline-preview');
   f.panel.adopt(structuredClone(page));assert.equal(f.panel.page,page);assert.deepEqual(f.stats(),before);assert.equal(f.host.querySelector('.schedule-inline-preview'),preview);
+}));
+
+test('An authorized failed Schedule read retains preview, selection and scroll and pauses all writes until retry',()=>fixture(async f=>{
+  const {panel,host,root}=f,row=host.children[0];
+  await f.select(0);
+  choice(row).focus({preventScroll:true});
+  const page=panel.page,preview=row.querySelector('.schedule-inline-preview'),offset=host.scrollTop;
+  panel.client.list=async()=>{throw Object.assign(new Error(),{code:'connected_schedule_read_superseded',olderGeneration:true});};
+  panel.client.verifyScheduleDisplay=async(previous,current)=>previous===page&&current();
+  await panel.observe();
+  assert.equal(panel.page,page);assert.equal(row.querySelector('.schedule-inline-preview'),preview);
+  assert.equal(root.activeElement,choice(row));assert.equal(host.scrollTop,offset);
+  assert.equal(action(row,'delete').disabled,true);assert.equal(choice(row).disabled,false);
+  await action(row,'delete').onclick();await panel.cancelEntries([page.entries[0]]);
+  assert.deepEqual(f.writes,[]);assert.equal(panel.readFailed,true);
+  panel.client.list=async()=>structuredClone(page);
+  await panel.observe();
+  assert.equal(panel.page,page);assert.equal(panel.readFailed,false);assert.equal(action(row,'delete').disabled,false);
+  assert.equal(panel.q('[data-status]').textContent,'');
+  assert.equal(row.querySelector('.schedule-inline-preview'),preview);
+}));
+
+test('A failed editor refresh preserves the draft until retry and clears it when access is lost',()=>fixture(async f=>{
+  const {panel,host}=f,page=panel.page,controls=new Map();
+  panel.edit.querySelector=selector=>{
+    if(!controls.has(selector))controls.set(selector,{});
+    return controls.get(selector);
+  };
+  panel.edit.close=()=>{panel.edit.open=false;};
+  panel.edit.open=true;
+  const draft=panel.capture={id:page.entries[0].id,scope:page,connection:panel.workspace._hass.connection,
+    epoch:panel.epoch,definition:{local:'2027-01-02T10:00'}};
+  panel.client.verifyScheduleDisplay=async(_,current)=>current();
+  panel.client.list=async()=>{throw new Error('synthetic read failure');};
+  await panel.open(true);
+  assert.equal(panel.capture,draft);assert.equal(panel.edit.open,true);assert.equal(host.children.length,32);
+  assert.equal(panel.edit.querySelector('[data-submit]').disabled,true);
+  assert.equal(panel.edit.querySelector('[data-refresh-editor]').hidden,false);
+  await panel.save();assert.deepEqual(f.writes,[]);
+  panel.client.list=async()=>structuredClone(page);
+  await panel.open(true);
+  assert.equal(panel.capture,draft);assert.equal(panel.edit.querySelector('[data-submit]').disabled,false);
+  assert.equal(panel.edit.querySelector('[data-refresh-editor]').hidden,true);
+  panel.client.list=async()=>{throw Object.assign(new Error(),{code:'unauthorized'});};
+  panel.client.verifyScheduleDisplay=()=>assert.fail('An explicit denial must clear the display.');
+  await panel.open(true);
+  assert.equal(panel.capture,null);assert.equal(panel.edit.open,false);assert.equal(host.children.length,0);
+  assert.deepEqual(f.writes,[]);
 }));
 
 test('One changed row retains every wrapper/action and the unchanged selected preview, focus and scroll',()=>fixture(async f=>{
@@ -196,10 +337,73 @@ test('Target and display/special-bit changes cannot leave stale glyphs or previe
   await f.select();f.panel.workspace.specialBit='Degree';f.panel.adopt(structuredClone(f.panel.page));assert.equal(f.host.querySelector('.schedule-inline-preview'),null);
 }));
 
-test('A revised selected schedule retires the prior preview until an explicit verified read',()=>fixture(async f=>{
-  await f.select();const preview=f.host.querySelector('.schedule-inline-preview');f.adopt(page=>{page.entries.at(-1).revision++;});
-  assert.equal(f.host.querySelector('.schedule-inline-preview'),null);assert.equal(choice(f.host.children.at(-1)).getAttribute('aria-expanded'),'false');
-  await f.select();assert.notEqual(f.host.querySelector('.schedule-inline-preview'),preview);assert.equal(f.reads.at(-1).generation,'2');
+test('A revised selected schedule refills its preview independently of later observation',()=>fixture(async f=>{
+  await f.select();
+  const preview=f.host.querySelector('.schedule-inline-preview'),selected=f.panel.selectedId;
+  const read=f.panel.client.request;
+  let release,entered;
+  const held=new Promise(resolve=>{release=resolve;}),started=new Promise(resolve=>{entered=resolve;});
+  f.panel.client.request=async request=>{if(request.generation==='2'){entered();await held;}return read(request);};
+  f.panel.client.list=async()=>{
+    const page=structuredClone(f.panel.page);
+    page.generation='3';page.entries.at(-1).revision++;
+    return page;
+  };
+  f.adopt(page=>{page.entries.at(-1).revision++;});
+  assert.equal(f.host.querySelector('.schedule-inline-preview'),null);
+  try{
+    await started;
+    assert.equal(await f.panel.observe(),true);
+    assert.equal(f.panel.selectedId,selected);
+    assert.equal(f.host.querySelector('.schedule-inline-preview'),null);
+  }finally{release();}
+  await choice(f.host.children.at(-1)).previewRead;
+  assert.ok(f.host.querySelector('.schedule-inline-preview'));
+  assert.notEqual(f.host.querySelector('.schedule-inline-preview'),preview);
+  assert.deepEqual(f.reads.map(row=>row.generation),['1','2','3']);
+}));
+
+test('A revised selected Note schedule uses the same automatic preview refill',()=>fixture(async f=>{
+  f.panel.noteMode=true;
+  f.panel.noteScheduleScope='virtual-boards';
+  const entry={...f.page.entries[0],target_id:'note-target'};
+  const notePage={note:true,state:'ready',generation:1,store_id:'note-target',
+    entries:[entry],targets:[{id:'note-target',name:'Note'}]};
+  const revisions=[];
+  f.panel.client.request=async request=>{
+    revisions.push(request.generation);
+    return {message:{version:1,product:'Note',rows:3,columns:15,
+      bits:Array.from({length:3},()=>Array(15).fill('Blank'))}};
+  };
+  f.panel.adopt(notePage);
+  await f.select(0);
+  const preview=f.host.querySelector('.schedule-inline-preview');
+  assert.ok(preview);
+  f.panel.adopt({...notePage,generation:2,entries:[{...entry,revision:2}]});
+  await choice(f.host.children[0]).previewRead;
+  assert.equal(f.panel.selectedId,entry.id);
+  assert.ok(f.host.querySelector('.schedule-inline-preview'));
+  assert.notEqual(f.host.querySelector('.schedule-inline-preview'),preview);
+  assert.deepEqual(revisions,[1,2]);
+}));
+
+test('Note Manage switches its Schedule list to Note Rotations and cancels through the shared writer',()=>fixture(async f=>{
+  const shared=structuredClone(f.panel.page),note=shared.entries[0];
+  note.target_id=VIRTUAL_NOTE_PLAYBACK_TARGET_ID;note.content_kind='rotation';
+  f.panel.noteMode=true;
+  f.panel.noteScheduleScope='virtual-boards';
+  f.panel.client.list=async({note:singleBoard})=>{assert.equal(singleBoard,false);return shared;};
+  f.panel.noteSchedulePicker={};
+  await f.panel.selectNoteScheduleKind(true);
+  assert.deepEqual(f.panel.page.entries,[note]);
+  assert.equal(f.host.children.length,1);
+  await f.panel.cancelEntries([shared.entries[1]]);
+  assert.equal(f.writes.length,0);
+  await f.panel.cancelEntries([note]);
+  assert.equal(f.writes.length,1);
+  assert.equal(f.writes[0].id,note.id);
+  assert.equal(f.writes[0].confirmed,true);
+  assert.equal(f.host.children.length,0);
 }));
 
 test('Reordering rows rebinds keyboard indices without changing selected identity',()=>fixture(async f=>{
@@ -221,18 +425,23 @@ test('New policy, store, epoch or connection cannot reuse the prior protected ro
   }
 }));
 
-test('Late preview replies cannot append or steal focus from a newer page selection',()=>fixture(async f=>{
-  const pending=deferred();f.panel.client.request=()=>pending.promise;
+for(const failure of [false,true])test('Retired preview '+(failure?'failures':'replies')+' preserve current rows and focus',()=>fixture(async f=>{
+  const pending=deferred();f.panel.client.request=async()=>{
+    const reply=await pending.promise;
+    if(failure)throw Object.assign(new Error('Retired preview'),{code:'connected_schedules_unavailable'});
+    return reply;
+  };
   const row=f.host.children[0],reading=f.panel.selectEntry(f.panel.page.entries[0],row,choice(row));
   await Promise.resolve();f.adopt();f.panel.selectedId=f.panel.page.entries[1].id;const next=choice(f.host.children[1]);f.root.activeElement=next;
   pending.resolve({message:{bits:Array.from({length:6},()=>Array(22).fill('Blank'))}});await reading;
   assert.equal(f.host.querySelector('.schedule-inline-preview'),null);assert.equal(f.root.activeElement,next);
+  assert.ok(f.panel.page.entries.length>1);
 }));
 
 test('Failure and disconnect release all row/preview records while retaining the pending original',()=>fixture(async f=>{
   await f.select();const receipt={operation:'synthetic-original'};f.panel.client.pending=receipt;f.panel.client.writer.pending=receipt;
   await f.panel.cancelEntries(f.panel.page.entries.slice(0,4));assert.equal(f.writes.length,0);
-  f.panel.failRead({code:'schedules_unavailable'});assert.equal(f.panel.scheduleRows,null);assert.equal(f.host.children.length,0);assert.equal(f.panel.bulkCancel.hidden,true);
+  f.panel.handleScheduleActionFailure({code:'schedules_unavailable'});assert.equal(f.panel.scheduleRows,null);assert.equal(f.host.children.length,0);assert.equal(f.panel.bulkCancel.hidden,true);
   assert.equal(f.panel.client.pending,receipt);assert.equal(f.panel.client.writer.pending,receipt);
   f.panel.adopt(structuredClone(f.page));f.panel.closeDisconnected();assert.equal(f.panel.scheduleRows,null);assert.equal(f.host.children.length,0);assert.equal(f.panel.client.pending,receipt);
 }));

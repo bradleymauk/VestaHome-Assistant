@@ -18,9 +18,15 @@ from .domain.board_settings import BoardSettingsError, parse_request
 @websocket_api.async_response
 async def websocket_board_management(hass, connection, msg):
     action = msg.get("action")
-    if action not in ("read", "save", "finish", "keep_current", "check_address") or set(msg) != (
-        {"id", "type", "action"} | ({"settings"} if action != "read" else set())
-    ):
+    read = action in ("read", "read_workspace")
+    if action not in (
+        "read",
+        "read_workspace",
+        "save",
+        "finish",
+        "keep_current",
+        "check_address",
+    ) or set(msg) != ({"id", "type", "action"} | ({"settings"} if not read else set())):
         _error(connection, msg["id"], "invalid_board_settings")
         return
     owner = hass.data.get(DATA_KEY)
@@ -47,15 +53,31 @@ async def websocket_board_management(hass, connection, msg):
         from .attribution_store import NATIVE_ACTOR
 
         admission()
-        request = None if action == "read" else parse_request(msg["settings"])
+        request = None if read else parse_request(msg["settings"])
+        operation = "read" if read else action
         token = NATIVE_ACTOR.set(getattr(user, "id", None))
         try:
             result = await owner.run_management(
-                lambda: management.dispatch(action, request, admission), admission
+                lambda: management.dispatch(operation, request, admission), admission
             )
         finally:
             NATIVE_ACTOR.reset(token)
         admission()
+        if action == "read_workspace":
+            from .note_playground import STORAGE_KEY
+
+            target = hass.data.get(STORAGE_KEY)
+            note = None
+            if target is not None:
+                try:
+                    note = await target.snapshot()
+                except OSError, ValueError:
+                    # The independent target can be unavailable while Flagship is healthy.
+                    pass
+            admission()
+            if hass.data.get(STORAGE_KEY) is not target:
+                raise BoardSettingsError("settings_closed")
+            result = {"boards": result, "note": note}
         connection.send_result(msg["id"], result)
     except asyncio.CancelledError:
         raise

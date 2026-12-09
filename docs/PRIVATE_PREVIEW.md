@@ -170,6 +170,8 @@ does not require HACS or a GitHub token; public distribution remains deferred.
    custom_components folder. Back up that integration folder first if it exists;
    never overwrite all custom_components. Restart only with approval.
 2. Add VestaHome Assistant through Settings > Devices & services > Add integration.
+   To connect hardware, choose the matching Flagship or Note option. Setup verifies
+   a complete frame for that product before saving the connection.
    Choose Playground for a unique virtual board without an address or key.
    Its explicit Publish saves local Current in the integration's private SQLite
    store; it never contacts a board. This is independent of the static demo's

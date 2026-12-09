@@ -136,7 +136,7 @@ export const UI_LABELS = Object.freeze({
   "PublishNow": "Publish",
   "PublishNowOption": "now",
   "PublishScheduledOption": "schedule",
-  "GraphicButton": "Library",
+  "OpenLibraryButton": "Library",
   "OpenManage": "Open schedules and history",
   "ScheduleHeading": "Schedule",
   "ViewCalendars": "view calendars",

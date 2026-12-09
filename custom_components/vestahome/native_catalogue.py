@@ -47,30 +47,14 @@ async def choices(hass, cache=None):
         and cache.policy == policy
     ):
         return cache.labels
+    products = ({}, {"product": "Note"}) if policy.get("note_library_version") == 1 else ({},)
     result = []
     for rotation in (False, True):
-        labels, cursor = [], None
-        for _ in range(8):
-            fields = dict(limit=64, cursor=cursor, trashed=False)
-            if rotation:
-                fields.update(collection=policy["collection"], tags=[], match_all=False)
-            else:
-                fields.update(users_only=True, presentation=True)
-            page = await request(
-                connected, actor, check, "rotation_items" if rotation else "items", **fields
+        labels = []
+        for product in products:
+            labels.extend(
+                await _product_choices(connected, actor, check, policy, rotation, product)
             )
-            if page["generation"] != policy["generation"]:
-                raise ValueError("Native selector catalogue changed.")
-            for row in page["entries"]:
-                if (
-                    not row.get("private")
-                    and not (row.get("ownership") or {}).get("private")
-                    and not row.get("trashed")
-                ):
-                    labels.append(dict(value=row["id"], label=row["name"]))
-            cursor = page.get("next_cursor")
-            if cursor is None:
-                break
         result.append(labels)
     if cache is not None:
         if await request(connected, actor, check, "policy") != policy:
@@ -82,6 +66,35 @@ async def choices(hass, cache=None):
             result,
         )
     return result
+
+
+async def _product_choices(connected, actor, check, policy, rotation, product):
+    labels, cursor = [], None
+    for _ in range(8):
+        fields = dict(limit=64, cursor=cursor, trashed=False, **product)
+        if rotation:
+            fields.update(collection=policy["collection"], tags=[], match_all=False)
+        elif product:
+            fields.update(include_permissions=True)
+        else:
+            fields.update(users_only=True, presentation=True)
+        page = await request(
+            connected, actor, check, "rotation_items" if rotation else "items", **fields
+        )
+        if page["generation"] != policy["generation"]:
+            raise ValueError("Native selector catalogue changed.")
+        for row in page["entries"]:
+            if (
+                not row.get("private")
+                and not (row.get("ownership") or {}).get("private")
+                and not row.get("trashed")
+            ):
+                label = row["name"] + (" (Note)" if product else "")
+                labels.append(dict(value=row["id"], label=label))
+        cursor = page.get("next_cursor")
+        if cursor is None:
+            break
+    return labels
 
 
 def setup(hass):
@@ -130,7 +143,7 @@ def setup(hass):
                         ),
                         field: dict(
                             name=label,
-                            description="Lists up to 512 public items. Enter an ID if the desired item is not listed.",
+                            description="Lists up to 512 public items per product. Enter an ID if the desired item is not listed.",
                             required=True,
                             selector={"select": {"custom_value": True, "options": values}},
                         ),

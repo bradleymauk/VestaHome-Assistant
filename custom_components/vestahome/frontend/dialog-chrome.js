@@ -11,9 +11,11 @@ export function restoreActionFocus(root,button,wasFocused){
 }
 
 // Change only overlaid paint, never the label's measured size or commit outcome.
+export function clearSavedFeedback(button){saveFeedbacks.get(button)?.();}
+
 export function savedFeedback(button,{label:feedbackLabel='Saved'}={}){
   if(!button?.isConnected)return Promise.resolve();
-  saveFeedbacks.get(button)?.();
+  clearSavedFeedback(button);
   const label=button.getAttribute('aria-label'),dialog=button.closest('dialog');button.dataset.savedFeedback='';button.setAttribute('aria-label',feedbackLabel);
   return new Promise(resolve=>{let timer;const clear=()=>{clearTimeout(timer);dialog?.removeEventListener('close',clear);if(saveFeedbacks.get(button)===clear){saveFeedbacks.delete(button);delete button.dataset.savedFeedback;if(label===null)button.removeAttribute('aria-label');else button.setAttribute('aria-label',label);}resolve();};saveFeedbacks.set(button,clear);dialog?.addEventListener('close',clear,{once:true});timer=setTimeout(clear,1000);});
 }
@@ -68,6 +70,52 @@ export function dialogChrome(dialog,selector='[data-close]') {
 export function syncDialogChrome(dialog,selector='[data-close]') {
   const close=dialog.querySelector(':scope > .dialog-titlebar [data-dialog-dismiss]'),original=[...dialog.querySelectorAll(selector)].find(control=>control.closest('dialog')===dialog);
   if(close&&original&&close!==original)close.disabled=original.disabled;
+}
+
+// The caller owns admission and the captured content. The dialog owns only
+// rendering, focus, and the user's decision.
+export function showCapturedReview(host,{title,help,details='',approve,cancelLabel=UI_LABELS.Cancel,paint,track=()=>{}}){
+  const document=host.ownerDocument??globalThis.document;
+  const dialog=document.createElement('dialog'),heading=document.createElement('h2');
+  const description=document.createElement('p'),content=document.createElement('div');
+  const footer=document.createElement('footer'),cancel=document.createElement('button'),accept=document.createElement('button');
+  heading.textContent=title;
+  description.textContent=help;
+  cancel.type=accept.type='button';
+  cancel.textContent=cancelLabel;
+  cancel.dataset.close='';
+  accept.textContent=approve;
+  accept.className='primary';
+  footer.append(cancel,accept);
+  dialog.append(heading,description);
+  if(details){
+    const target=document.createElement('p');
+    target.textContent=details;
+    dialog.append(target);
+  }
+  paint?.(content);
+  dialog.append(content,footer);
+  host.append(dialog);
+  dialogChrome(dialog);
+  confirmDialogOnEnter(dialog,accept);
+  return new Promise(resolve=>{
+    let done=false;
+    const finish=value=>{
+      if(done)return;
+      done=true;
+      if(dialog.open)dialog.close();
+      dialog.remove();
+      track(null,dialog);
+      resolve(value);
+    };
+    dialog.onclose=()=>finish(false);
+    dialog.oncancel=event=>{event.preventDefault();finish(false);};
+    cancel.onclick=()=>finish(false);
+    accept.onclick=()=>finish(true);
+    track(dialog);
+    dialog.showModal();
+    cancel.focus();
+  });
 }
 
 // Cancel only an idle inline draft; clicks inside its row and admitted work keep ownership.

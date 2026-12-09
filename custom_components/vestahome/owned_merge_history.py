@@ -68,7 +68,9 @@ def authors(repository):
             )
         )
         if state.schema_version >= 5:
-            recorded.update(connection.execute("SELECT id,actor FROM note_publishers"))
+            from .history_repository import note_history_authors
+
+            recorded.update(note_history_authors(connection, state.schema_version))
         return recorded
 
     return repository._run(read)
@@ -131,8 +133,11 @@ def execute(host, access, request, before_commit, *, legacy=False):
             entry = request["entry"]
             canonical = str(uuid4())
             revision = state.revision + 1
-            connection.execute(
-                "INSERT INTO entries VALUES(?,?,?,?,?,?,?)",
+            from .history_repository import insert_history_entry
+
+            insert_history_entry(
+                connection,
+                state,
                 (
                     revision,
                     canonical,

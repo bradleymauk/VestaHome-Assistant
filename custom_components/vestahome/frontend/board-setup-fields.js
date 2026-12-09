@@ -23,12 +23,8 @@ function keyBackupActions(actions,key,token,help){
   return {commands,sync};
 }
 
-// Decorative only: Note transport and Array execution remain unavailable. Do
-// not inherit the Flagship painter's absolute 6x22 cell positioning.
 function noteTypeThumbnail(actions){
-  const board=actions.panel.thumbnail('Black');board.removeAttribute('data-flagship-preview');board.dataset.setupNote='';
-  for(const cell of [...board.children].slice(45))cell.remove();
-  return board;
+  return actions.panel.thumbnail('Black',{product:'Note'},null,true);
 }
 
 export function boardTypeChoices(actions,content,submit,available,footer=null){
@@ -39,7 +35,10 @@ export function boardTypeChoices(actions,content,submit,available,footer=null){
     if(kind==='array'){visual=document.createElement('div');visual.className='board-type-array';for(let index=0;index<4;index++)visual.append(noteTypeThumbnail(actions));}
     else visual=kind==='note'?noteTypeThumbnail(actions):actions.panel.thumbnail('Black');
     const preview=document.createElement('div');preview.className='board-type-preview';preview.append(visual);
-    button.append(preview,heading,help);if(kind!=='board'||!available.includes('board')){button.disabled=true;button.dataset.setupUnavailable='true';button.title=help.textContent=T.unsupported;}else button.onclick=()=>submit({next_step_id:'board'});cards.append(button);
+    button.append(preview,heading,help);
+    if(kind==='array'||!available.includes(kind)){button.disabled=true;button.dataset.setupUnavailable='true';button.title=help.textContent=T.unsupported;}
+    else button.onclick=()=>submit({next_step_id:kind});
+    cards.append(button);
   }
   content.append(cards);if(available.includes('playground')){const playground=document.createElement('button');playground.type='button';playground.className='board-type-playground';playground.textContent=T.usePlayground;playground.onclick=()=>submit({next_step_id:'playground'});content.append(playground);}
   if(available.includes('import_configuration'))chooseConfigurationFile(actions,content,submit,{initial:true,buttonHost:footer||content,before:footer?.children[0]||null});
@@ -49,6 +48,8 @@ export function boardTypeChoices(actions,content,submit,available,footer=null){
 export function boardSetupFields(actions,result,{title,content,footer,cancel,submit}){
   if(result.step_id==='import_configuration'){title.textContent=T.importConfiguration;importConfigurationForm(actions,result,content,submit);return true;}
   if(!['board','activated'].includes(result.step_id))return false;
+  const product=result.description_placeholders?.configuration_product==='Note'?'Note':'Flagship';
+  const isNote=product==='Note';
   actions.dialog.dataset.setupForm='';
   const form=document.createElement('form'),back=document.createElement('button'),save=document.createElement('button');
   back.type=save.type='button';back.textContent=T.back;save.className='primary';footer.insertBefore(back,cancel);footer.append(save);content.append(form);
@@ -61,7 +62,7 @@ export function boardSetupFields(actions,result,{title,content,footer,cancel,sub
     key.type='password';key.readOnly=true;key.value=generated;key.autocomplete='off';key.title=T.credentialHelp;actions.key=key;field(T.newKey,key);help.textContent=T.keyBackupWarning;help.title=T.activationHelp;form.append(help);
     copy.type=download.type='button';copy.textContent=T.copyKey;download.textContent=T.downloadKey;
     copy.onclick=async()=>{try{await navigator.clipboard.writeText(key.value);}catch{help.textContent=T.keyExportFailed;}};
-    download.onclick=()=>{let url;try{const info=result.description_placeholders;const text=configurationFile({'Name':info.configuration_name,'Board ID':info.configuration_board_id,'Location':info.configuration_location,'Product':'Flagship','Color':info.configuration_color,'Bit':info.configuration_bit||'Heart','API':'Local','Endpoint':info.configuration_endpoint,'Enablement Token':info.generated_token,'Local API Key':key.value});url=URL.createObjectURL(new Blob([text],{type:'text/plain'}));const link=document.createElement('a');link.href=url;link.download='vestaboard.vestahome';link.click();}catch{help.textContent=T.keyExportFailed;}finally{if(url)URL.revokeObjectURL(url);}};
+    download.onclick=()=>{let url;try{const info=result.description_placeholders;const text=configurationFile({'Name':info.configuration_name,'Board ID':info.configuration_board_id,'Location':info.configuration_location,'Product':product,'Color':info.configuration_color,'Bit':info.configuration_bit||'Heart','API':'Local','Endpoint':info.configuration_endpoint,'Enablement Token':info.generated_token,'Local API Key':key.value});url=URL.createObjectURL(new Blob([text],{type:'text/plain'}));const link=document.createElement('a');link.href=url;link.download='vestaboard.vestahome';link.click();}catch{help.textContent=T.keyExportFailed;}finally{if(url)URL.revokeObjectURL(url);}};
     commands.className='board-setup-key-actions';commands.append(copy,download);form.append(commands);confirm.type='checkbox';confirm.checked=false;field(T.keyBackedUp,confirm);save.textContent=T.verify;save.disabled=back.disabled=true;confirm.onchange=()=>{save.disabled=back.disabled=!confirm.checked;save.dataset.setupUnavailable=back.dataset.setupUnavailable=String(!confirm.checked);};save.dataset.setupUnavailable=back.dataset.setupUnavailable='true';
     save.onclick=()=>{if(confirm.checked)submit({confirm:true});};back.onclick=()=>{if(confirm.checked){actions.setupStage='details';actions.setupExisting=true;submit({action:'back',confirm:true});}};return true;
   }
@@ -74,13 +75,14 @@ export function boardSetupFields(actions,result,{title,content,footer,cancel,sub
   const empty=document.createElement('option');empty.value='';empty.textContent=T.noArea;area.append(empty);
   for(const row of actions.panel.snapshot?.areas||[]){const option=document.createElement('option');option.value=row.area_id;option.textContent=row.name;area.append(option);}area.value=defaults.area_id||'';
   const sharedFields={boardId,origin,name,appearance,area,polling,bit:specialBit};
-  const editor=boardDetailsEditor({fields:sharedFields,adding:true,thumbnail:finish=>actions.panel.thumbnail(finish,null,finish,true),areas:actions.panel.snapshot?.areas||[],hass:actions.panel.workspace.hass,
+  const refreshIdentity=()=>identity.replaceChildren(actions.panel.thumbnail(appearance.value,{name:name.value,area_id:area.value||null,product}));
+  const editor=boardDetailsEditor({fields:sharedFields,adding:true,showSpecialBit:!isNote,thumbnail:finish=>actions.panel.thumbnail(finish,isNote?{product}:null,finish,true),areas:actions.panel.snapshot?.areas||[],hass:actions.panel.workspace.hass,
     checkAddress:()=>{if(!origin.value.trim()){setBoardFieldError(origin,T.setupErrors.invalid_origin);return;}if(origin.reportValidity()){actions.setupStage='details';submit({...draft(),action:'discover'});}}});
   auth.className='board-setup-auth';details.append(editor);form.replaceChildren(details,auth);
   const imported=result.description_placeholders?.import_ready==='true',locationField=[...editor.children].find(node=>node.dataset.boardField==='location'),importLocation=document.createElement('div');
   importLocation.className='board-details-fields';
-  if(imported){const name=result.description_placeholders.import_location||'',matches=(actions.panel.snapshot?.areas||[]).filter(row=>row.name.trim().toLowerCase()===name.trim().toLowerCase());area.value=matches.length===1?matches[0].area_id:defaults.area_id||'';}
-  let importRoomChosen=false;const locationMissing=()=>imported&&!area.value&&!importRoomChosen;
+  if(imported&&defaults.area_reviewed!==true&&!defaults.area_id){const name=result.description_placeholders.import_location||'',matches=(actions.panel.snapshot?.areas||[]).filter(row=>row.name.trim().toLowerCase()===name.trim().toLowerCase());area.value=matches.length===1?matches[0].area_id:defaults.area_id||'';}
+  let importRoomChosen=defaults.area_reviewed===true;const locationMissing=()=>imported&&!area.value&&!importRoomChosen;
   const existing=input('checkbox'),token=input('password'),key=input('password'),modeLabel=document.createElement('label'),tokenLabel=document.createElement('label'),keyLabel=document.createElement('label'),help=document.createElement('p'),request=document.createElement('a');
   existing.checked=actions.setupExisting===true;token.autocomplete=key.autocomplete='new-password';token.maxLength=key.maxLength=512;modeLabel.className='board-setup-check';const modeText=document.createElement('span');modeText.textContent=T.existingKey;modeLabel.append(existing,modeText);tokenLabel.textContent=T.token;tokenLabel.append(token,request);keyLabel.textContent=T.key;keyLabel.append(key);help.textContent=T.activationHelp;request.dataset.setupTokenRequest='';request.title=T.requestToken;request.setAttribute('aria-label',T.requestToken);request.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3h7v7 M21 3 10 14 M10 5H3v16h16v-7"/></svg>';request.href=T.tokenRequestUrl;request.target='_blank';request.rel='noopener noreferrer';const identity=document.createElement('div'),endpoint=document.createElement('p');identity.className='board-setup-identity';endpoint.className='muted';auth.append(identity,endpoint,modeLabel,tokenLabel,keyLabel,help);
   token.setAttribute('aria-label',T.token);key.setAttribute('aria-label',T.key);const backup=keyBackupActions(actions,key,token,help);keyLabel.className='board-setup-key-field';const keyRow=document.createElement('span');keyRow.className='board-setup-credential-row';keyRow.append(key,backup.commands);keyLabel.append(keyRow);tokenLabel.className='board-setup-token-field';
@@ -88,8 +90,8 @@ export function boardSetupFields(actions,result,{title,content,footer,cancel,sub
   const warning=document.createElement('p');warning.className='muted board-setup-backup-warning';warning.dataset.setupBackupWarning='';warning.textContent=T.keyBackupWarning;warning.hidden=true;auth.insertBefore(warning,help);help.className='muted';help.textContent='';
   const sync=()=>{backup.sync();warning.hidden=!(existing.checked&&setupCredentialValid(token.value)&&setupCredentialValid(key.value));const unavailable=actions.setupStage==='authentication'&&(locationMissing()||!setupCredentialValid(token.value)||(existing.checked&&!setupCredentialValid(key.value)));save.disabled=unavailable;save.dataset.setupUnavailable=String(unavailable);save.title=T.activateHelp;};
   actions.secretFields=[token,key];actions.syncSetup=sync;const mode=()=>{actions.setupExisting=existing.checked;key.value='';keyLabel.hidden=!existing.checked;help.textContent='';modeLabel.title=existing.checked?T.storageHelp:T.activationHelp;token.required=true;key.required=existing.checked;save.textContent=existing.checked?T.verify:T.enable;actions.key=existing.checked?key:token;sync();};existing.onchange=mode;token.oninput=key.oninput=()=>{help.textContent='';sync();};mode();
-  const draft=()=>({board_id:boardId.value.trim(),origin:origin.value,name:name.value,appearance:appearance.value,special_bit:specialBit.value,area_id:area.value,polling:polling.checked});
-  const stage=value=>{actions.setupStage=value;if(imported)(value==='authentication'?importLocation:editor).append(locationField);actions.setupFocus=value==='details'?boardId:value==='authentication'?token:null;content.dataset.setupStage=value;title.textContent=value==='api'?T.chooseApi:value==='details'?T.details:T.authentication;options.hidden=value!=='api';form.hidden=value==='api';details.hidden=value!=='details';auth.hidden=value!=='authentication';save.hidden=value==='api';save.textContent=value==='details'?T.next:existing.checked?T.verify:T.enable;token.value=key.value='';sync();if(value==='details')boardId.focus();if(value==='authentication'){identity.replaceChildren(actions.panel.thumbnail(appearance.value,{name:name.value,area_id:area.value||null}));endpoint.textContent=origin.value;token.focus();}};
+  const draft=()=>({board_id:boardId.value.trim(),origin:origin.value,name:name.value,appearance:appearance.value,special_bit:specialBit.value,area_id:area.value,polling:polling.checked,...(imported?{area_reviewed:importRoomChosen}:{})});
+  const stage=value=>{actions.setupStage=value;if(imported)(value==='authentication'?importLocation:editor).append(locationField);actions.setupFocus=value==='details'?boardId:value==='authentication'?token:null;content.dataset.setupStage=value;title.textContent=value==='api'?T.chooseApi:value==='details'?T.details:T.authentication;options.hidden=value!=='api';form.hidden=value==='api';details.hidden=value!=='details';auth.hidden=value!=='authentication';save.hidden=value==='api';save.textContent=value==='details'?T.next:existing.checked?T.verify:T.enable;token.value=key.value='';sync();if(value==='details')boardId.focus();if(value==='authentication'){refreshIdentity();endpoint.textContent=origin.value;token.focus();}};
   local.onclick=()=>stage('details');
   const advance=()=>{boardId.value=boardId.value.trim();if(actions.setupStage==='details'){if(validateBoardDetails(sharedFields,{adding:true})&&boardId.reportValidity()&&origin.reportValidity()&&name.reportValidity()){for(const control of [...details.querySelectorAll('input'),...details.querySelectorAll('select')])control.disabled=true;return submit({...draft(),action:'check_address'});}return;}if(actions.setupStage==='authentication'&&!locationMissing()&&setupCredentialValid(token.value)&&token.reportValidity()&&(!existing.checked||(setupCredentialValid(key.value)&&key.reportValidity())))return submit({...draft(),enablement_token:token.value.trim(),...(existing.checked?{api_key:key.value.trim()}:{})});};
   save.onclick=advance;form.onsubmit=event=>{event.preventDefault();advance();};back.onclick=()=>{if(actions.setupStage==='authentication')stage('details');else if(actions.setupStage==='details')stage('api');else actions.begin();};
@@ -100,8 +102,8 @@ export function boardSetupFields(actions,result,{title,content,footer,cancel,sub
   if(imported){
     token.value=defaults.enablement_token||'';key.value=defaults.api_key||'';auth.append(importLocation);
     const parent=actions.dialog,generation=actions.generation,snapshot=actions.panel.snapshot;
-    const locationSync=event=>{if(actions.dialog!==parent||actions.generation!==generation||actions.panel.snapshot!==snapshot||event&&!parent.open)return;if(event&&(!area.value||snapshot.areas.some(row=>row.area_id===area.value)))importRoomChosen=true;if(!locationMissing())closeRoomReconciliation(actions);setBoardFieldError(area,locationMissing()?'The imported location does not match a Home Assistant room. Select a room or No room to continue.':'');area.syncAreaPicker?.();identity.replaceChildren(actions.panel.thumbnail(appearance.value,{name:name.value,area_id:area.value||null}));sync();};
+    const locationSync=event=>{if(actions.dialog!==parent||actions.generation!==generation||actions.panel.snapshot!==snapshot||event&&!parent.open)return;if(event)importRoomChosen=area.value==='';if(!locationMissing())closeRoomReconciliation(actions);setBoardFieldError(area,locationMissing()?'The imported location does not match a Home Assistant room. Select a room or No room to continue.':'');area.syncAreaPicker?.();refreshIdentity();sync();};
     area.addEventListener('change',locationSync);locationSync();if(locationMissing())reconcileImportedRoom(actions,area,locationSync,result.description_placeholders.import_location);
   }
-  actions.configurationMetadata=()=>({'Name':name.value,'Board ID':boardId.value.trim(),'Location':actions.panel.snapshot?.areas?.find(row=>row.area_id===area.value)?.name||(importRoomChosen?'No Area':result.description_placeholders?.import_location||'No Area'),'Product':'Flagship','Color':appearance.value,'Bit':specialBit.value,'API':'Local','Endpoint':origin.value});return true;
+  actions.configurationMetadata=()=>({'Name':name.value,'Board ID':boardId.value.trim(),'Location':actions.panel.snapshot?.areas?.find(row=>row.area_id===area.value)?.name||(importRoomChosen?'No Area':result.description_placeholders?.import_location||'No Area'),'Product':product,'Color':appearance.value,'Bit':specialBit.value,'API':'Local','Endpoint':origin.value});return true;
 }

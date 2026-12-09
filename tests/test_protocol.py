@@ -140,6 +140,34 @@ class ProtocolTests(unittest.TestCase):
                 encode_message(value)
             self.assertEqual(str(caught.exception), "invalid_publish_message")
 
+    def test_note_transition_payload_and_board_specific_limits(self):
+        from custom_components.vestahome._protocol import publication_payload
+        from custom_components.vestahome.domain.message import NoteMessage
+
+        frame = NoteMessage.blank()
+        matrix = [[0] * 15 for _ in range(3)]
+        self.assertEqual(json.loads(publication_payload(frame)), matrix)
+        for strategy in ("column", "reverse-column"):
+            with self.subTest(strategy=strategy):
+                self.assertEqual(
+                    json.loads(
+                        publication_payload(
+                            frame, strategy=strategy, step_size=15, step_interval_ms=25
+                        )
+                    ),
+                    {
+                        "characters": matrix,
+                        "strategy": strategy,
+                        "step_size": 15,
+                        "step_interval_ms": 25,
+                    },
+                )
+        for strategy in ("edges-to-center", "row", "diagonal", "random"):
+            with self.subTest(strategy=strategy), self.assertRaises(InvalidTransition):
+                publication_payload(frame, strategy=strategy)
+        with self.assertRaises(InvalidTransition):
+            publication_payload(frame, strategy="column", step_size=16)
+
     def test_transition_payloads_and_zero_interval_omission(self):
         message = LogicalMessage.blank()
         for strategy in (
@@ -262,6 +290,7 @@ class ProtocolTests(unittest.TestCase):
                 "cannot_connect",
                 "invalid_response",
                 "board_type_mismatch",
+                "activation_in_progress",
                 "address_unreachable",
                 "duplicate_configuration",
                 "duplicate_configuration_name",

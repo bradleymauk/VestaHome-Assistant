@@ -2,8 +2,16 @@
 
 import re
 from dataclasses import dataclass
+from typing import Self, TypedDict, cast
 
 from .connected_access import group_identity
+
+
+class OwnershipData(TypedDict):
+    owner_group: str | None
+    creator_computer: str | None
+    private: bool
+    lineage: str
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -13,7 +21,7 @@ class Ownership:
     private: bool
     lineage: str
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if type(self.private) is not bool or not group_identity(self.lineage):
             raise ValueError("invalid_library_ownership")
         if self.owner_group is None:
@@ -28,20 +36,20 @@ class Ownership:
             raise ValueError("invalid_library_ownership")
 
     @classmethod
-    def from_data(cls, value):
-        if type(value) is not dict or set(value) != {
+    def from_data(cls, value: object) -> Self:
+        if type(value) is not dict or set(cast(dict[object, object], value)) != {
             "owner_group",
             "creator_computer",
             "private",
             "lineage",
         }:
             raise ValueError("invalid_library_ownership")
-        return cls(**value)
+        return cls(**cast(OwnershipData, value))
 
-    def as_data(self):
-        return dict(
-            owner_group=self.owner_group,
-            creator_computer=self.creator_computer,
-            private=self.private,
-            lineage=self.lineage,
-        )
+    def as_data(self) -> OwnershipData:
+        return {
+            "owner_group": self.owner_group,
+            "creator_computer": self.creator_computer,
+            "private": self.private,
+            "lineage": self.lineage,
+        }

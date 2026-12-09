@@ -1,0 +1,23 @@
+{
+  "pythonVersion": "3.14",
+  "typeCheckingMode": "strict",
+  "include": [
+    "custom_components/vestahome/domain/assistant_playground.py",
+    "custom_components/vestahome/domain/configuration.py",
+    "custom_components/vestahome/domain/connected_ownership.py",
+    "custom_components/vestahome/domain/hardware_identity.py",
+    "custom_components/vestahome/domain/history.py",
+    "custom_components/vestahome/domain/history_identity.py",
+    "custom_components/vestahome/domain/message.py",
+    "custom_components/vestahome/domain/presentation.py",
+    "custom_components/vestahome/domain/publication.py",
+    "custom_components/vestahome/domain/publication_content.py",
+    "custom_components/vestahome/domain/rotation_execution.py",
+    "custom_components/vestahome/domain/rotation_json.py",
+    "custom_components/vestahome/domain/rotation_run_json.py",
+    "custom_components/vestahome/domain/rotation_sources.py",
+    "custom_components/vestahome/domain/rotations.py",
+    "custom_components/vestahome/domain/saved_rotation.py",
+    "custom_components/vestahome/transition_options.py"
+  ]
+}

@@ -2,11 +2,122 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {AdvancedSource,SOURCE_LIMIT} from '../custom_components/vestahome/frontend/advanced-source.js';
 import {AdvancedPanel} from '../custom_components/vestahome/frontend/advanced-panel.js';
+import {Draft} from '../custom_components/vestahome/frontend/editor.js';
 
 const blank=()=>({version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))});
 const reply=()=>({message:blank(),warning_count:0});
 const held=()=>{let resolve,reject;const promise=new Promise((ok,no)=>{resolve=ok;reject=no;});return {promise,resolve,reject};};
 const model=call=>new AdvancedSource(call,new Set(['Blank','A']));
+
+test('Advanced reports the admitted geometry and distinguishes clean frames, replacements and invalid input',async()=>{
+  const panel=Object.assign(Object.create(AdvancedPanel.prototype),{active:true});
+  const source=panel.session=model(async()=>reply());
+  source.open(blank());
+  await source.run();
+  assert.equal(panel.validationText(true),'valid Flagship message · 6 rows × 22 columns\nno unsupported values');
+
+  const note=new Draft({},'Note').message();
+  source.open(note,'Note');
+  source.call=async()=>({message:note,warning_count:1});
+  await source.run();
+  assert.equal(panel.validationText(true),'valid Note message · 3 rows × 15 columns\nunsupported characters replaced');
+  assert.equal(source.valid,true);
+  for(const [mode,code,description] of [
+    ['logical_json','invalid_logical_message',/complete 3 × 15 logical message/],
+    ['vbml','vbml_dimensions',/3 × 15 VBML root style for Note/],
+  ]){
+    source.select(mode);source.edit('bad source');
+    source.call=async()=>{throw {code};};
+    await source.run();
+    assert.match(panel.validationText(true),description);
+    assert.equal(source.message,null);
+    assert.equal(source.valid,false);
+  }
+  assert.match(panel.validationText(false),/Playground changed/);
+});
+
+test('Note Advanced starts with the exact nonblank draft in Logical JSON',async()=>{
+  const note=new Draft({},'Note').message();
+  note.bits[0][1]='Heart';
+  const calls=[],source=new AdvancedSource(async command=>{
+    calls.push(command);return {message:JSON.parse(command.source),warning_count:0};
+  },new Set(['Blank','Heart']));
+  source.open(note,'Note');await source.run();
+  assert.equal(source.mode,'logical_json');
+  assert.deepEqual(source.message,note);
+  assert.equal(source.valid,true);
+  assert.equal(calls[0].product,'Note');
+});
+
+test('Template data stays in the Advanced session and a stale preview cannot become applicable',async()=>{
+  const first=held(),second=held(),calls=[];
+  const note=new Draft({},'Note').message(),latest=structuredClone(note);latest.bits[0][0]='Heart';
+  const source=new AdvancedSource(command=>{calls.push(command);return calls.length===1?first.promise:second.promise;},new Set(['Blank','Heart']));
+  source.open(note,'Note');source.select('template');source.edit('{{status}}');source.setTemplateData('{"status":"A"}');
+  const validating=source.run();
+  source.setTemplateData('{"status":"♥"}');
+  first.resolve({message:note,warning_count:0});await Promise.resolve();
+  assert.equal(source.valid,false);
+  second.resolve({message:latest,warning_count:0});await validating;
+  assert.equal(calls[0].template_data,'{"status":"A"}');
+  assert.equal(calls[1].template_data,'{"status":"♥"}');
+  assert.equal(calls[1].product,'Note');
+  assert.deepEqual(source.message,latest);
+  source.close();assert.equal(source.templateData,'');assert.equal(source.valid,false);
+});
+
+test('Note Advanced applies a typed Template frame through the draft undo path and retires on a product switch',async()=>{
+  const note={generation:1,canBrowse:true},connection={connected:true};
+  const draft=new Draft({},'Note'),values=new Set(['Blank','A','Heart']);
+  const message=draft.message();message.bits[0][1]='Heart';
+  const requests=[];
+  const source=new AdvancedSource(async request=>{requests.push(request);return {message,warning_count:0};},values);
+  source.open(draft.message(),'Note');
+  source.select('template');assert.equal(source.mode,'template');
+  source.edit('{{status}}');source.setTemplateData('{"status":"A♥"}');
+  await source.run();
+  assert.equal(source.valid,true);
+  assert.equal(requests[0].mode,'template');
+  assert.equal(requests[0].template_data,'{"status":"A♥"}');
+  assert.equal(requests[0].product,'Note');
+  assert.equal(draft.message().bits[0][1],'Blank');
+
+  let closed=0;
+  const workspace={draft,values,notePlayground:note,_hass:{connection,user:{id:'local'}},loadGeneration:1,
+    stopPreview(){},edit(operation){operation();},input:{focus(){}}};
+  const panel=Object.assign(Object.create(AdvancedPanel.prototype),{
+    workspace,active:true,session:source,use:{},
+    capture:{draft,note,generation:1,revision:draft.revision,load:1,connection,user:'local'},
+    owner:{library:{close(){closed++;}}},
+    sync(){this.use.disabled=!this.isDraftCurrent()||!this.session.valid;}
+  });
+  panel.apply();
+  assert.equal(closed,1);
+  assert.equal(draft.message().bits[0][1],'Heart');
+  draft.history();
+  assert.equal(draft.message().bits[0][1],'Blank');
+  workspace.draft=new Draft({},'Flagship');
+  panel.apply();
+  assert.equal(closed,1);
+  assert.equal(workspace.draft.message().bits[0][1],'Blank');
+});
+
+for(const product of ['Flagship','Note'])test(`${product} Advanced rejects the other geometry and cannot publish after reopening`,async()=>{
+  const pending=held(),source=model(()=>pending.promise),draft=new Draft({},product);
+  source.open(draft.message(),product);
+  const validation=source.run();pending.resolve({message:new Draft({},product==='Note'?'Flagship':'Note').message(),warning_count:0});await validation;
+  assert.equal(source.valid,false);
+  const next=held();source.call=()=>next.promise;
+  source.edit('New');const heldValidation=source.run();
+  source.close();
+  const replacement=new Draft({},product);replacement.cells[1]='A';
+  const fresh=held(),started=held();source.call=()=>{started.resolve();return fresh.promise;};
+  source.open(replacement.message(),product);
+  next.resolve({message:draft.message(),warning_count:0});await started.promise;
+  assert.equal(source.message,null);
+  fresh.resolve({message:replacement.message(),warning_count:0});
+  await heldValidation;assert.deepEqual(source.message,replacement.message());
+});
 
 test('Advanced Text captures centered defaults and explicit alignment/policy independently of caller changes',async()=>{
   const calls=[],source=model(async request=>{calls.push(request);return reply();});source.open(blank());source.edit('A');await source.run();

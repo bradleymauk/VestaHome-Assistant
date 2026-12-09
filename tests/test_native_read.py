@@ -7,11 +7,51 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace as NS
+from typing import TypedDict
 from unittest.mock import AsyncMock, patch
 
+from custom_components.vestahome.board_settings_host import board_visibility_stamp
+from custom_components.vestahome.const import DOMAIN
 from custom_components.vestahome.native_read import NativeRead, NativeScopeChanged, calendar_events
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
+from tests.test_schedule_authority import production_body
+
+STATUS_SOURCE = Path(__file__).parents[1] / "custom_components/vestahome/native_status.py"
+
+
+class Coordinator:
+    def __class_getitem__(cls, _item):
+        return cls
+
+    def __init__(self, hass, _logger, **_kwargs):
+        self.hass = hass
+        self.async_refresh = AsyncMock()
+
+
+class UpdateFailed(RuntimeError):
+    def __init__(self, message, *, translation_domain, translation_key):
+        super().__init__(message)
+        self.translation_domain = translation_domain
+        self.translation_key = translation_key
+
+
+def status_type():
+    namespace = dict(
+        DataUpdateCoordinator=Coordinator,
+        TypedDict=TypedDict,
+        datetime=datetime,
+        timedelta=timedelta,
+        NativeRead=NativeRead,
+        NativeScopeChanged=NativeScopeChanged,
+        UpdateFailed=UpdateFailed,
+        DOMAIN=DOMAIN,
+        board_visibility_stamp=board_visibility_stamp,
+        callback=lambda function: function,
+    )
+    production_body(STATUS_SOURCE, "StatusProjection", namespace)
+    return production_body(STATUS_SOURCE, "NativeStatus", namespace)
 
 
 class NativeReadTests(unittest.IsolatedAsyncioTestCase):
@@ -24,22 +64,7 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
         self.pool.shutdown(wait=True)
 
     def status(self, hass):
-        from tests.test_schedule_authority import production_body
-
-        namespace = dict(
-            DataUpdateCoordinator=object,
-            NativeRead=NativeRead,
-            NativeScopeChanged=NativeScopeChanged,
-            UpdateFailed=RuntimeError,
-            callback=lambda function: function,
-        )
-        from pathlib import Path
-
-        kind = production_body(
-            Path(__file__).parents[1] / "custom_components/vestahome/native_status.py",
-            "NativeStatus",
-            namespace,
-        )
+        kind = status_type()
         status = object.__new__(kind)
         status.hass = hass
         status.entry = NS(entry_id="virtual", runtime_data=NS(closed=False))
@@ -47,10 +72,6 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
         return status
 
     async def test_initial_status_waits_for_ha_started_and_retired_board_never_reads(self):
-        from pathlib import Path
-
-        from tests.test_schedule_authority import production_body
-
         pending, cleanup = [], []
         remove = AsyncMock()
 
@@ -58,20 +79,7 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
             pending.append((hass, callback))
             return remove
 
-        class Coordinator:
-            def __init__(self, hass, _logger, **_kwargs):
-                self.hass = hass
-                self.async_refresh = AsyncMock()
-
-        kind = production_body(
-            Path(__file__).parents[1] / "custom_components/vestahome/native_status.py",
-            "NativeStatus",
-            dict(
-                DataUpdateCoordinator=Coordinator,
-                timedelta=timedelta,
-                callback=lambda function: function,
-            ),
-        )
+        kind = status_type()
         hass = NS()
         entry = NS(runtime_data=NS(closed=False), async_on_unload=cleanup.append)
         with patch.dict(
@@ -124,8 +132,10 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
             return result
 
         owner.service._read = changing
-        with self.assertRaisesRegex(RuntimeError, "status is unavailable"):
+        with self.assertRaisesRegex(UpdateFailed, "status is unavailable") as failure:
             await status._async_update_data()
+        self.assertEqual(failure.exception.translation_domain, DOMAIN)
+        self.assertEqual(failure.exception.translation_key, "native_status_unavailable")
         self.assertEqual(calls, 2)
 
         async def corrupt(_function):

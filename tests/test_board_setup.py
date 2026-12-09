@@ -113,6 +113,7 @@ def flow_fixture(verify=None, activate=None):
             )
         ),
         CONF_ORIGIN="origin",
+        CONF_PRODUCT="product",
         DEFAULT_ORIGIN=ORIGIN,
         DOMAIN="vestahome",
         ConnectionDraft=ConnectionDraft,
@@ -157,6 +158,55 @@ def flow_fixture(verify=None, activate=None):
 
 class BoardSetupTests(unittest.IsolatedAsyncioTestCase):
     loop_factory = SocketFreeTestLoop
+
+    async def test_back_from_note_setup_retires_the_draft_without_verification(self):
+        flow, _progress, _areas, _resolve, activate, verify = flow_fixture()
+        flow.async_step_user = AsyncMock(return_value={"type": "menu"})
+        await flow.async_step_note()
+
+        with patch.dict(
+            "sys.modules",
+            {
+                "custom_components.vestahome.config_flow": SimpleNamespace(
+                    async_verify_connection=verify
+                )
+            },
+        ):
+            result = await flow._async_board_setup(
+                DETAILS | {"action": "back", "enablement_token": "synthetic-token"}
+            )
+
+        self.assertEqual(result, {"type": "menu"})
+        flow.async_step_user.assert_awaited_once()
+        self.assertEqual(
+            (await flow._async_board_setup(None))["description_placeholders"][
+                "configuration_product"
+            ],
+            "Flagship",
+        )
+        verify.assert_not_awaited()
+        activate.assert_not_awaited()
+        flow.async_create_entry.assert_not_called()
+
+    async def test_manual_note_selection_reuses_setup_and_saves_a_verified_note(self):
+        flow, _progress, _areas, _resolve, activate, verify = flow_fixture()
+        form = await flow.async_step_note()
+        self.assertEqual(form["step_id"], "board")
+        self.assertEqual(form["description_placeholders"]["configuration_product"], "Note")
+        self.assertNotIn("special_bit", form["data_schema"])
+        with patch.dict(
+            "sys.modules",
+            {
+                "custom_components.vestahome.config_flow": SimpleNamespace(
+                    async_verify_connection=verify
+                )
+            },
+        ):
+            result = await flow._async_board_setup(DETAILS | {"api_key": "synthetic-note-key"})
+        self.assertEqual(result["data"]["product"], "Note")
+        self.assertEqual(result["options"]["special_bit"], "Heart")
+        self.assertEqual(verify.await_args.kwargs, {"product": "Note"})
+        activate.assert_not_awaited()
 
     async def test_existing_token_and_key_verify_without_activation_or_token_persistence(self):
         flow, _progress, _areas, _resolve, activate, verify = flow_fixture()
@@ -214,6 +264,7 @@ class BoardSetupTests(unittest.IsolatedAsyncioTestCase):
         entry = SimpleNamespace(
             entry_id="new-board",
             title="Studio",
+            data={"product": "Note"},
             options={
                 "setup_appearance": "White",
                 "initial_area_id": "studio",
@@ -251,6 +302,7 @@ class BoardSetupTests(unittest.IsolatedAsyncioTestCase):
             },
         ):
             apply_initial_settings(hass, entry)
+            self.assertEqual(devices.async_get_or_create.call_args.kwargs["model"], "Note")
             self.assertTrue(entry.pref_disable_polling)
             self.assertEqual(
                 entry.options, {"setup_appearance": "White", "subscribe_to_updates": True}
@@ -327,9 +379,43 @@ class BoardSetupTests(unittest.IsolatedAsyncioTestCase):
         )
         result = await flow._async_board_setup(DETAILS | {"enablement_token": "synthetic-token"})
         self.assertEqual(result, {"type": "abort", "reason": "activation_uncertain"})
+        self.assertEqual(
+            await flow._async_board_setup(DETAILS | {"enablement_token": "synthetic-token"}),
+            result,
+        )
         flow.async_create_entry.assert_not_called()
         verify.assert_not_awaited()
         activate.assert_awaited_once()
+
+    async def test_concurrent_enablement_never_replays_or_replaces_the_key_review(self):
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def hold_activation(*_args):
+            started.set()
+            await release.wait()
+            return ConnectionDraft(ORIGIN, "synthetic-issued-key")
+
+        flow, _progress, _areas, _resolve, activate, verify = flow_fixture(
+            activate=AsyncMock(side_effect=hold_activation)
+        )
+        submit = DETAILS | {"enablement_token": "synthetic-token"}
+        operation = asyncio.create_task(flow._async_board_setup(submit))
+        try:
+            await asyncio.wait_for(started.wait(), timeout=2)
+            assert (await flow._async_board_setup(submit))["errors"] == {
+                "base": "activation_in_progress"
+            }
+            assert (await flow.async_step_note())["errors"] == {"base": "activation_in_progress"}
+        finally:
+            release.set()
+        original = await operation
+        repeated = await flow._async_board_setup(submit)
+        self.assertEqual(original["step_id"], "activated")
+        self.assertEqual(repeated["description_placeholders"], original["description_placeholders"])
+        activate.assert_awaited_once()
+        verify.assert_not_awaited()
+        flow.async_create_entry.assert_not_called()
 
     async def test_new_key_backup_and_failed_read_retain_key_without_reenabling(self):
         flow, _progress, _areas, _resolve, activate, verify = flow_fixture(
@@ -372,32 +458,42 @@ class BoardSetupTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(verify.await_count, 2)
 
     async def test_cancellation_and_removed_area_after_verification_never_create_entry(self):
-        for mode in ("cancel", "area"):
-            flow, progress, areas, _resolve, activate, verify = flow_fixture()
+        for product in ("Flagship", "Note"):
+            for mode in ("cancel", "area"):
+                with self.subTest(product=product, mode=mode):
+                    await self.verify_setup_retirement(product, mode)
 
-            async def during_read(*_args, mode=mode, progress=progress, areas=areas):
-                if mode == "cancel":
-                    progress.clear()
-                else:
-                    areas.clear()
+    async def verify_setup_retirement(self, product, mode):
+        flow, progress, areas, _resolve, activate, verify = flow_fixture()
+        if product == "Note":
+            await flow.async_step_note()
 
-            verify.side_effect = during_read
-            with patch.dict(
-                "sys.modules",
-                {
-                    "custom_components.vestahome.config_flow": SimpleNamespace(
-                        async_verify_connection=verify
-                    )
-                },
-            ):
-                if mode == "cancel":
-                    with self.assertRaises(asyncio.CancelledError):
-                        await flow._async_board_setup(DETAILS | {"api_key": "synthetic-key"})
-                else:
-                    result = await flow._async_board_setup(DETAILS | {"api_key": "synthetic-key"})
-                    self.assertEqual(result["errors"], {"area_id": "invalid_area"})
-            flow.async_create_entry.assert_not_called()
-            activate.assert_not_awaited()
+        async def during_read(*_args, **fields):
+            self.assertEqual(fields.get("product", "Flagship"), product)
+            if mode == "cancel":
+                progress.clear()
+            else:
+                areas.clear()
+
+        verify.side_effect = during_read
+        submit = DETAILS | {"api_key": "synthetic-key"}
+        with patch.dict(
+            "sys.modules",
+            {
+                "custom_components.vestahome.config_flow": SimpleNamespace(
+                    async_verify_connection=verify
+                )
+            },
+        ):
+            if mode == "cancel":
+                with self.assertRaises(asyncio.CancelledError):
+                    await flow._async_board_setup(submit)
+            else:
+                result = await flow._async_board_setup(submit)
+                self.assertEqual(result["errors"], {"area_id": "invalid_area"})
+        verify.assert_awaited_once()
+        flow.async_create_entry.assert_not_called()
+        activate.assert_not_awaited()
 
     async def test_hostname_resolution_is_ipv4_bounded_and_preserves_the_entered_port(self):
         namespace = dict(

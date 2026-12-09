@@ -14,11 +14,27 @@ from .library_metadata_pages import PAGE_BYTES, bounded_page, check_cursor, quer
 from .library_tag_filter import tag_filter
 
 ROTATION_BATCH_SIZE = 20
+ROTATION_READ_OPERATIONS = frozenset(
+    {
+        "rotation_blank_source",
+        "rotation_get_batch",
+        "rotation_metadata_batch",
+        "rotation_get",
+        "rotation_metadata",
+        "rotation_items",
+        "rotation_tags",
+        "rotation_categories",
+    }
+)
 
 
 def parse(value):
     op = value["op"]
     required = {"version", "op", "collection"}
+    if "product" in value:
+        required.add("product")
+        if value["product"] not in ("Flagship", "Note"):
+            raise LibraryError("invalid_library_request")
     if op == "rotation_blank_source":
         pass
     elif op in {"rotation_get_batch", "rotation_metadata_batch"}:
@@ -48,6 +64,8 @@ def parse(value):
             raise LibraryError("invalid_library_request")
     wire.fields(value, required)
     result = dict(op=op, collection=_identity(value["collection"]))
+    if "product" in required:
+        result["product"] = value["product"]
     if "presentation" in required:
         result["presentation"] = value["presentation"]
     if "preview_revision" in required:
@@ -85,8 +103,10 @@ def parse(value):
     return result
 
 
-def _item(catalog, access, identity, *, content=False, presentation=False, cache=None):
-    value = records.read(catalog.records, identity)
+def _item(
+    catalog, access, identity, *, product="Flagship", content=False, presentation=False, cache=None
+):
+    value = records.read(catalog.records, identity, product=product)
     creator, lineage = catalog.connection.execute(
         "SELECT creator,lineage FROM rotations WHERE id=?", (identity,)
     ).fetchone()
@@ -124,10 +144,11 @@ def _item(catalog, access, identity, *, content=False, presentation=False, cache
 
 def query(catalog, access, request, *, page_bytes=PAGE_BYTES):
     collection = catalog.connection.execute("SELECT collection_id FROM collection").fetchone()[0]
+    product = request.get("product", "Flagship")
     if request["collection"] != collection:
         raise LibraryError("connected_library_changed")
     if request["op"] == "rotation_blank_source":
-        return blank_source_projection(catalog)
+        return blank_source_projection(catalog, product=product)
     if "observation_policy_revision" in request:
         return _observation(catalog, access, request, page_bytes)
     if request["op"] == "rotation_get":
@@ -137,6 +158,7 @@ def query(catalog, access, request, *, page_bytes=PAGE_BYTES):
             catalog,
             access,
             request["identity"],
+            product=product,
             content=True,
             presentation=request.get("presentation", False),
         )
@@ -152,6 +174,7 @@ def query(catalog, access, request, *, page_bytes=PAGE_BYTES):
                     catalog,
                     access,
                     identity,
+                    product=product,
                     content=True,
                     presentation=request.get("presentation", False),
                     cache=cache,
@@ -165,11 +188,11 @@ def query(catalog, access, request, *, page_bytes=PAGE_BYTES):
             rows = []
         return dict(generation=str(generation), entries=rows)
     if request["op"] == "rotation_metadata":
-        return metadata.read(catalog, access, request["identity"])
+        return metadata.read(catalog, access, request["identity"], product=product)
     if request["op"] == "rotation_metadata_batch":
         generation = catalog.records.generation
         entries = (
-            metadata.move_checks(catalog, access, request["identities"])
+            metadata.move_checks(catalog, access, request["identities"], product=product)
             if generation == request["generation"]
             else []
         )
@@ -228,20 +251,28 @@ def _preview(catalog, access, request):
     if request["policy_revision"] != access.revision:
         raise LibraryError("connected_unauthorized")
     identity = request["identity"]
+    product = request.get("product", "Flagship")
     revision = catalog.connection.execute(
-        "SELECT revision FROM rotations WHERE id=?", (identity,)
+        "SELECT revision FROM rotations r WHERE id=? AND " + records.PRODUCT_SQL + "=?",
+        (identity, product),
     ).fetchone()
     entry = None
     if revision == (request["preview_revision"],):
         entry = _item(
-            catalog, access, identity, content=True, presentation=request.get("presentation", False)
+            catalog,
+            access,
+            identity,
+            product=product,
+            content=True,
+            presentation=request.get("presentation", False),
         )
     return dict(policy_revision=str(access.revision), entry=entry)
 
 
-def blank_source_projection(catalog):
-    return blank_source() | dict(
-        generation=str(catalog.records.generation), excluded_source=_excluded_source(catalog)
+def blank_source_projection(catalog, *, product="Flagship"):
+    return blank_source(product) | dict(
+        generation=str(catalog.records.generation),
+        excluded_source=_excluded_source(catalog) if product == "Flagship" else None,
     )
 
 
@@ -269,8 +300,8 @@ def _page(catalog, access, request, last, page_bytes):
         " OR r.owner_group IN (" + ",".join("?" for _ in groups) + ")" if groups else ""
     )
     clause, parameters = "(" + clause + ")", list(groups)
-    clause += " AND r.deleted=?"
-    parameters.append(int(request["trashed"]))
+    clause += " AND r.deleted=? AND " + records.PRODUCT_SQL + "=?"
+    parameters.extend((int(request["trashed"]), request.get("product", "Flagship")))
     if "category_id" in request:
         clause += " AND r.category_id=?"
         parameters.append(request["category_id"])

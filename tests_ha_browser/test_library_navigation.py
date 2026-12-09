@@ -15,9 +15,9 @@ async def test_saved_boards_are_available_in_boards_and_in_saved(installation, b
     await seed(hass, "Navigation second")
     workspace = await open_workspace(installation, browser_page)
     with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
-        library = await library_dialog(workspace, view="graphics")
+        library = await library_dialog(workspace, view="boards")
         await expect(library.locator('[data-rotation-tab] + [data-view="saved"]')).to_be_visible()
-        await expect(library.locator('[data-view="graphics"]')).to_have_attribute(
+        await expect(library.locator('[data-view="boards"]')).to_have_attribute(
             "aria-pressed", "true"
         )
         await select_category(library, "Saved")
@@ -51,12 +51,12 @@ async def test_boards_deleted_navigation_and_reload_preserve_saved_content_and_d
     page, _ = browser_page
     draft = await workspace.evaluate("element=>element.draft.snapshot()")
     with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
-        library = await library_dialog(workspace, view="graphics")
+        library = await library_dialog(workspace, view="boards")
         await library.locator('[data-view="deleted"]').click()
         await expect(library.locator('[data-view="deleted"]')).to_have_attribute(
             "aria-pressed", "true"
         )
-        await library.locator('[data-view="graphics"]').click()
+        await library.locator('[data-view="boards"]').click()
         await select_category(library, "Saved")
         await expect(
             library.get_by_role("button", name="Persistent navigation board", exact=True)
@@ -65,7 +65,7 @@ async def test_boards_deleted_navigation_and_reload_preserve_saved_content_and_d
         await library.locator("[data-close]").click()
         await page.reload()
         workspace = page.locator("vestahome-workspace")
-        library = await library_dialog(workspace, view="graphics")
+        library = await library_dialog(workspace, view="boards")
         await expect(library.locator('[data-view="saved"]')).to_be_visible()
         await select_category(library, "Saved")
         await expect(
@@ -82,7 +82,7 @@ async def test_saved_shift_navigation_appends_rows_and_keeps_the_continuous_rang
     workspace = await open_workspace(installation, browser_page)
     page, _ = browser_page
     with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
-        library = await library_dialog(workspace, view="graphics")
+        library = await library_dialog(workspace, view="boards")
         await library.locator('[data-view="saved"]').click()
         choices = library.locator("[data-items] [data-item]")
         selected = library.locator('[data-items] [data-item][aria-pressed="true"]')

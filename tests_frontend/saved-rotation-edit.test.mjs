@@ -63,7 +63,9 @@ test('Saved rotation pencil captures name/category only, cancel writes nothing a
   await f.owner.saveInlineSaved();assert.equal(f.state.executions,1);assert.equal(f.owner.inlineSaved,null);
   const after=f.state.entries.find(row=>row.id===f.entry.id);assert.equal(after.name,'Renamed rotation');assert.equal(after.category_id,f.folder);
   assert.deepEqual(after.definition,before.definition);assert.equal(after.private,before.private);assert.equal(after.created_utc,before.created_utc);
-  assert.equal(f.owner.refreshes,1);
+  assert.equal(f.owner.refreshes,0);
+  assert.equal(f.view.rows.get(after.id).entry.name,after.name);
+  assert.equal(f.view.rows.get(after.id).entry.category_id,after.category_id);
 }));
 
 test('Saved rotation Add verifies the new category and retains the unsaved edit',()=>withRecordDom(async document=>{

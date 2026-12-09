@@ -84,6 +84,12 @@ test('Random color mode reserves swatch geometry without exposing hidden control
   assert.doesNotMatch(source,/library-density-ticks|createElement\('datalist'\)/);
 });
 
+test('Rotation remove action binds the same hook used by the editor markup',()=>{
+  const source=readFileSync(new URL('../custom_components/vestahome/frontend/rotation-editor.js',import.meta.url),'utf8');
+  assert.match(source,/<button data-remove-rotation-occurrence>remove<\/button>/);
+  assert.match(source,/\['remove-rotation-occurrence',\(\)=>this\.remove\(\)\]/);
+});
+
 test('Reviewed WPF board labels preserve current owner wording, casing and punctuation',()=>{
   assert.deepEqual(BOARD_LABELS,{
     RetryRead:'Retry',
@@ -122,7 +128,7 @@ test('Reviewed WPF board labels preserve current owner wording, casing and punct
     PermanentlyDeleteItem:'Permanently delete board',
     BundledRestoreOnly:'Bundled boards can be restored; permanent deletion is unavailable.',
     NoTemplatesAvailable:'no templates are available',
-    NoGraphicsAvailable:'no boards are available in this category',
+    NoBoardsInCategory:'no boards are available in this category',
     NoDeletedItems:'no deleted boards',
   });
   assert.ok(Object.isFrozen(BOARD_LABELS));

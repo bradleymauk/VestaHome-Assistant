@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {withRecordDom} from './record-test-dom.mjs';
-import {boardIdentity} from '../custom_components/vestahome/frontend/board-identity.js';
+import {boardIdentity,boardIdentityStyles} from '../custom_components/vestahome/frontend/board-identity.js';
 import {UI_LABELS} from '../custom_components/vestahome/frontend/shared-labels.js';
 import {ACTION_ICON_PATHS,actionIcon} from '../custom_components/vestahome/frontend/action-icons.js';
 import {publishActionCard} from '../custom_components/vestahome/frontend/publish-action-cards.js';
@@ -12,6 +12,17 @@ test('Shared board identity uses the board initial, preserves finish and never s
 test('Script cards keep their state badge and primary action without last-start subtext',()=>withRecordDom(()=>{
  const selection={registry_id:'one',entity_id:'script.one'},card=publishActionCard({entry_id:'board',name:'Board',available:true,selection,outcome:'accepted'},[{...selection,name:'Selected script',available:true,state:'ready'}],{choose(){},inspect(){},remove(){},text:{missing:'Missing',unsupported:'Unsupported',remove:'remove',replace:'replace script',attach:'attach script'},hass:null});
  assert.equal(card.querySelector('.publish-action-outcome'),null);assert.equal(card.querySelector('.publish-action-name').textContent,'Selected script');assert.equal(card.querySelector('.script-state-badge').getAttribute('aria-label'),'Ready');assert.equal(card.querySelector('.publish-action-card-actions').children[1].dataset.buttonFamily,'Primary');
+}));
+
+test('Virtual target identity uses the hardware model label and fixed HA blue glyph for both finishes',()=>withRecordDom(()=>{
+  for(const appearance of ['Black','White'])for(const product of ['Flagship','Note']){
+    const virtual=boardIdentity({name:'Playground Assistant Note',virtual:true,product,appearance},null);
+    const physical=boardIdentity({name:'Vestaboard',product,appearance},null);
+    assert.equal(virtual.querySelector('.board-identity-details').textContent,`${product}\n${appearance}`);
+    assert.equal(virtual.querySelector('.board-identity-bit').dataset.virtual,'true');
+    assert.equal(physical.querySelector('.board-identity-bit').dataset.virtual,undefined);
+  }
+  assert.match(boardIdentityStyles,/\.board-identity-bit\[data-virtual="true"\]\{color:#18bcf2;/);
 }));
 
 test('Empty Schedule/History text is read from the authenticated WPF label subset without local overrides',()=>{

@@ -14,7 +14,17 @@ from .gateway_authorization import _identity
 from .gateway_pairing_json import _pairs
 from .refresh_changes import changed
 
-AUTHORITY_REFRESH_SCOPES = ("computers", "library", "schedules", "history", "boards")
+AUTHORITY_REFRESH_SCOPES = (
+    "computers",
+    "library",
+    "schedules",
+    "history",
+    "boards",
+    "note_library",
+    "note_history",
+    "note_schedules",
+    "note_current",
+)
 _REPLACE_DELAYS = (0.01, 0.02, 0.04, 0.08, 0.15)
 MAX_POLICY_BYTES = 262144
 

@@ -7,12 +7,14 @@ from unittest.mock import patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.helpers import area_registry
 from playwright.async_api import expect
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.vestahome.const import CONF_PLAYGROUND, PLAYGROUND_UNIQUE_ID
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.history_repository import SCHEMA_V1, HistoryRepository
+from custom_components.vestahome.note_playground import STORAGE_KEY, TARGET_ID
 from tests_ha_browser.library_ui import dismiss_tooltip
 
 # Reuse the existing browser lifecycle owner and both required engine fixtures.
@@ -55,6 +57,64 @@ async def install_current_clock(workspace):
       element.currentVisual.player.clock={now:()=>clock.time,set:(callback,delay)=>{clock.delay=delay;clock.timers.set(++clock.next,callback);return clock.next;},clear:id=>clock.timers.delete(id)};
       clock.advance=ms=>{clock.time+=ms;const pending=[...clock.timers.values()];clock.timers.clear();pending.forEach(callback=>callback());};
     }""")
+
+
+@pytest.mark.parametrize("drop_reply", [False, True])
+async def test_note_profile_survives_publication_and_original_review(
+    installation, browser_page, hass, drop_reply
+):
+    room = area_registry.async_get(hass).async_create("Note Office")
+    owner = hass.data[STORAGE_KEY]
+    review = await owner.snapshot()
+    saved = await owner.set_preferences(
+        review["revision"], profile={"appearance": "White", "area_id": room.id}
+    )
+    assert saved["committed"]
+
+    workspace = await open_workspace(installation, browser_page)
+    picker = workspace.get_by_role("combobox", name="Board", exact=True)
+    await picker.click()
+    await workspace.locator(f'.board-target-options [data-area-value="{TARGET_ID}"]').click()
+    await expect(picker).to_contain_text("Note Office")
+    await expect(workspace).to_have_attribute("finish", "White")
+    await workspace.evaluate(
+        """(element, dropReply)=>{
+          const note=element.notePlayground, getHass=note.getHass, changed=note.changed;
+          const trace=element.notePublicationReview={sends:0,originals:0,profiles:[]};
+          note.getHass=()=>{
+            const hass=getHass();
+            return {...hass,callWS:async command=>{
+              if(command.type==='vestahome/current'&&command.operation)trace.originals++;
+              if(command.type!=='vestahome/send')return hass.callWS(command);
+              trace.sends++;
+              const reply=await hass.callWS(command);
+              if(dropReply)throw new Error('Synthetic dropped Note publication reply');
+              return reply;
+            }};
+          };
+          note.changed=()=>{
+            if(note.snapshot)trace.profiles.push(note.snapshot.profile??null);
+            changed();
+          };
+        }""",
+        drop_reply,
+    )
+
+    capture = workspace.locator("[data-input]")
+    await capture.focus()
+    await capture.press("A")
+    await workspace.locator("[data-send]").click()
+    notice = workspace.locator("main [data-notice]")
+    if drop_reply:
+        await expect(notice).to_contain_text("original Note publication could not be verified")
+        await workspace.locator("[data-refresh]").click()
+    await expect(notice).to_contain_text("Published to Playground Assistant Note")
+    await expect(workspace).to_have_attribute("finish", "White")
+    await expect(picker).to_contain_text("Note Office")
+    trace = await workspace.evaluate("element=>element.notePublicationReview")
+    assert trace["sends"] == 1
+    assert trace["originals"] == int(drop_reply)
+    assert trace["profiles"] and all(profile == saved["profile"] for profile in trace["profiles"])
 
 
 async def test_copy_live_layout_and_tabbed_guide(virtual_workspace):

@@ -52,7 +52,9 @@ def instant(local, timezone):
     return value.astimezone(UTC)
 
 
-def definition(value, *, allow_empty=False, allow_pruned=False, allow_ineligible=False):
+def definition(
+    value, *, allow_empty=False, allow_pruned=False, allow_ineligible=False, note_board=False
+):
     if type(value) is not dict or set(value) != {
         "target_id",
         "local",
@@ -72,10 +74,28 @@ def definition(value, *, allow_empty=False, allow_pruned=False, allow_ineligible
     if value["repeat"] not in REPEAT:
         raise ScheduleError("invalid_schedule")
     from ..errors import InvalidTransition
-    from ..transition_options import validate_transition
+    from ..transition_options import validate_note_transition, validate_transition
+    from .assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
+
+    if note_board:
+        from .message import NoteMessage
+
+        if target != VIRTUAL_NOTE_PLAYBACK_TARGET_ID or value["options"] != {}:
+            raise ScheduleError("invalid_schedule")
+        try:
+            return value | {"message": NoteMessage.from_data(value["message"]).to_data()}
+        except ValueError, TypeError:
+            raise ScheduleError("invalid_schedule") from None
 
     try:
+        from .message import NoteMessage
+
         content = decode(value["message"])
+
+        if target == VIRTUAL_NOTE_PLAYBACK_TARGET_ID and (
+            type(content) is not BoardRotation or content.product != "Note"
+        ):
+            raise ValueError()
         if type(content) is BoardRotation and (
             not (content.has_content if allow_pruned else content.has_required_occurrences)
             and not allow_empty
@@ -94,10 +114,48 @@ def definition(value, *, allow_empty=False, allow_pruned=False, allow_ineligible
             "step_interval_ms",
         }:
             raise ValueError()
-        validate_transition(**value["options"])
+        validator = (
+            validate_note_transition if type(content) is NoteMessage else validate_transition
+        )
+        validator(**value["options"])
     except ValueError, TypeError, InvalidTransition:
         raise ScheduleError("invalid_schedule") from None
     return value
+
+
+def due_slots(entries, now, target):
+    """Group active occurrences by target and resolved instant in ledger order."""
+    slots = {}
+    for entry in entries:
+        if entry["state"] != "active":
+            continue
+        when = instant(entry["local"], entry["zone"])
+        if when is None:
+            current = now.astimezone(zone(entry["zone"])).replace(tzinfo=None)
+            if local_time(entry["local"]) > current:
+                continue
+        elif when > now:
+            continue
+        key = (target(entry), when) if when is not None else (entry["id"], None)
+        slots.setdefault(key, []).append(entry)
+    return slots
+
+
+def dispatch_miss(due, now, *, startup=False, started=None):
+    """Classify a due clock before a device or virtual frame can be touched."""
+    if due is None:
+        return "invalid_local_time"
+    if startup or (started is not None and due < started):
+        return "startup_overdue"
+    return "late" if now - due > DISPATCH_GRACE else None
+
+
+def allocate_due_slot(group, due, now, *, startup=False, started=None, reserved=False):
+    """Order one due slot and identify whether its first occurrence can execute."""
+    ranked = sorted(group, key=collision_priority)
+    return ranked, not reserved and dispatch_miss(
+        due, now, startup=startup, started=started
+    ) is None
 
 
 def retain_missed(entries):
@@ -139,16 +197,22 @@ def next_occurrence(item, now):
     return candidate
 
 
+def future_instant(local, timezone, now):
+    """Resolve a wall-clock minute only when its first instant is still future."""
+    when = instant(local, timezone)
+    return when if when is not None and when > now else None
+
+
 def resume_local(item, replacement, now):
     """Select a future occurrence for explicit Resume, preserving recurring clocks."""
     if item["repeat"] == "once":
         local = replacement if replacement is not None else item["local"]
-        when = instant(local, item["zone"])
-        return local if when is not None and when > now else None
+        return local if future_instant(local, item["zone"], now) is not None else None
     if replacement is not None:
         return None
-    when = instant(item["local"], item["zone"])
-    return item["local"] if when is not None and when > now else next_occurrence(item, now)
+    if future_instant(item["local"], item["zone"], now) is not None:
+        return item["local"]
+    return next_occurrence(item, now)
 
 
 def pause_active(rows, matches):
@@ -169,6 +233,20 @@ def missed_locals(item, now):
         (previous + timedelta(days=days * index)).isoformat(timespec="minutes")
         for index in range(max(0, last - LIMIT + 1), last + 1)
     ]
+
+
+def recurrence_settlement(item, now, *, delivered):
+    """Calculate the next wall clock and bounded elapsed clocks for either product."""
+    upcoming = next_occurrence(item, now)
+    if item["repeat"] == "once":
+        return upcoming, ()
+    days = 1 if item["repeat"] == "daily" else 7
+    local_now = now.astimezone(zone(item["zone"])).replace(tzinfo=None)
+    if upcoming is not None and (last := local_time(upcoming) - timedelta(days=days)) > local_now:
+        # The first instant of a repeated clock can elapse before wall time catches up.
+        now = instant(last.isoformat(timespec="minutes"), item["zone"]) or now
+    elapsed = missed_locals(item, now)
+    return upcoming, [local for local in elapsed if not delivered or local != item["local"]]
 
 
 def quiet_policy(value):

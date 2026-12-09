@@ -1,5 +1,6 @@
 """Immutable run evidence and stable occurrence cursor; no HA, SQL or timer."""
 
+from collections.abc import Container
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -10,7 +11,7 @@ from .rotations import MINIMUM_OCCURRENCES, TICKS_PER_MINUTE, BoardRotation
 
 
 class RunError(LibraryError):
-    def __init__(self, code="invalid_rotation_run"):
+    def __init__(self, code: str = "invalid_rotation_run") -> None:
         super().__init__(code)
 
 
@@ -33,6 +34,10 @@ class SlotOutcome(StrEnum):
     SKIPPED = "skipped"
 
 
+def _is_identity(value: object, *, allow_zero: bool = False) -> bool:
+    return isinstance(value, UUID) and (allow_zero or value.int != 0)
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class RunSlot:
     slot: int
@@ -41,14 +46,13 @@ class RunSlot:
     outcome: SlotOutcome
     at_utc: datetime
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if (
             type(self.slot) is not int
             or not 0 <= self.slot < 120
             or type(self.entry_index) is not int
             or self.entry_index < 0
-            or not isinstance(self.entry, UUID)
-            or not self.entry.int
+            or not _is_identity(self.entry)
             or type(self.outcome) is not SlotOutcome
             or type(self.at_utc) is not datetime
             or self.at_utc.utcoffset() != UTC.utcoffset(self.at_utc)
@@ -69,13 +73,11 @@ class RunRecord:
     status: RunStatus = RunStatus.ACTIVE
     slots: tuple[RunSlot, ...] = ()
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if (
-            not isinstance(self.id, UUID)
-            or not self.id.int
-            or not isinstance(self.target, UUID)
-            or not isinstance(self.group, UUID)
-            or not self.group.int
+            not _is_identity(self.id)
+            or not _is_identity(self.target, allow_zero=True)
+            or not _is_identity(self.group)
             or type(self.revision) is not int
             or not 0 <= self.revision < 2**63
             or not valid_name(self.name)
@@ -116,26 +118,24 @@ class RunRecord:
                 raise RunError()
             previous = slot.slot
             previous_time = slot.at_utc
+        last = self.last
         if (
-            self.last
-            and self.last.outcome == SlotOutcome.CLAIMED
+            last is not None
+            and last.outcome == SlotOutcome.CLAIMED
             and self.status not in {RunStatus.ACTIVE, RunStatus.UNCERTAIN}
             or self.status == RunStatus.UNCERTAIN
-            and (
-                self.last is None
-                or self.last.outcome not in {SlotOutcome.CLAIMED, SlotOutcome.UNCERTAIN}
-            )
+            and (last is None or last.outcome not in {SlotOutcome.CLAIMED, SlotOutcome.UNCERTAIN})
             or self.status == RunStatus.ACKNOWLEDGED
-            and (self.last is None or self.last.outcome != SlotOutcome.UNCERTAIN)
+            and (last is None or last.outcome != SlotOutcome.UNCERTAIN)
         ):
             raise RunError()
 
     @property
-    def last(self):
+    def last(self) -> RunSlot | None:
         return self.slots[-1] if self.slots else None
 
 
-def valid_name(value):
+def valid_name(value: object) -> bool:
     try:
         return (
             type(value) is str
@@ -147,7 +147,7 @@ def valid_name(value):
         return False
 
 
-def membership_status(definition, available):
+def membership_status(definition: BoardRotation, available: Container[UUID]) -> RunStatus:
     """Count occurrences, including repeats; never shorten the immutable run sequence."""
     count = sum(entry.board_id in available for entry in definition.entries)
     return (
@@ -159,10 +159,13 @@ def membership_status(definition, available):
     )
 
 
-def next_slot(run, elapsed_ticks, available):
+def next_slot(
+    run: RunRecord, elapsed_ticks: int, available: Container[UUID]
+) -> tuple[int, int] | None:
     if type(elapsed_ticks) is not int or elapsed_ticks < 0:
         raise RunError()
-    if run.status != RunStatus.ACTIVE or run.last and run.last.outcome == SlotOutcome.CLAIMED:
+    last = run.last
+    if run.status != RunStatus.ACTIVE or last is not None and last.outcome == SlotOutcome.CLAIMED:
         return None
     if elapsed_ticks >= run.definition.timing.duration_minutes * TICKS_PER_MINUTE:
         return None
@@ -172,14 +175,13 @@ def next_slot(run, elapsed_ticks, available):
         > TICKS_PER_MINUTE
     ):
         return None
-    if run.last and slot <= run.last.slot:
+    if last is not None and slot <= last.slot:
         return None
     count = len(run.definition.entries)
-    start = (
-        (run.last.entry_index if run.last else -1) + slot - (run.last.slot if run.last else -1)
-    ) % count
+    start = ((last.entry_index if last else -1) + slot - (last.slot if last else -1)) % count
     for offset in range(count):
         index = (start + offset) % count
         if run.definition.entries[index].board_id in available:
             return slot, index
+    return None
     return None

@@ -53,7 +53,7 @@ async function fixture(action){return withRecordDom(async document=>{
     return {payload:JSON.stringify({version:2,result})};}};client.connect(hass);await client.status();client.confirmOwnedChange=async()=>false;
   const shadowRoot=recordNode(),library=recordNode('dialog');library.open=true;shadowRoot.append(library);const workspace={shadowRoot,isConnected:true,ownerDocument:document,values:new Set(['Blank'])},host=recordNode(),rail=recordNode('nav'),savedSelect=recordNode('select'),target=recordNode('select');library.append(host,rail);
   const targetLabel=recordNode('label');targetLabel.append(target);host.append(targetLabel);
-  for(const [name,value]of [['name','Draft title'],['rotation-category',folder],['frequency','5'],['duration','20']]){const node=recordNode(name==='rotation-category'?'select':'input');node.setAttribute('data-'+name,'');node.value=value;host.append(node);}const status=recordNode('p');status.dataset.rotationStatus='';host.append(status);
+  for(const [name,value]of [['rotation-name','Draft title'],['rotation-category',folder],['frequency','5'],['duration','20']]){const node=recordNode(name==='rotation-category'?'select':'input');node.setAttribute('data-'+name,'');node.value=value;host.append(node);}const status=recordNode('p');status.dataset.rotationStatus='';host.append(status);
   const owner={client,workspace,library,librarySession:1,working:false,names:new LibraryNames({maximumUtf16Units:80,trimCodePoints:[32],ordinalUpperPairs:Array.from({length:26},(_,i)=>[97+i,65+i])}),
     board(){},async run(_dialog,operation){this.working=true;try{await operation(()=>{if(!library.open||!workspace.isConnected)throw Error('retired');});}finally{this.working=false;editor.categories?.sync();}}};
   const editor=Object.assign(Object.create(RotationEditor.prototype),{owner,host,epoch:1,active:true,scope:id(90),entries:structuredClone(definition.entries),saved:null,savedSelect,target,rotationsNav:{open:true},boardsNav:{open:false},sync(){},async refreshSources(){this.refreshes=(this.refreshes||0)+1;}});
@@ -69,7 +69,7 @@ for(const mode of ['verified','paginated','stale-cursor','invalid-delta','replac
   'replaced-navigation','archive','missing-archive','wrong-archive'])test('Rotation Save '+mode+' updates the editor and verifies Boards pagination',()=>fixture(async({editor,state,frames,fields})=>{
   state.mode=mode;editor.rotationsNav.open=false;editor.boardsNav.open=true;
   editor.carousel={render(){}};editor.transition={show(){}};
-  Object.assign(editor.owner,{view:'graphics',pageScope:{generation:'8',category_id:null,authority:{collection,policy_revision:'4'}},categoryPage:{generation:'8'}});
+  Object.assign(editor.owner,{view:'boards',pageScope:{generation:'8',category_id:null,authority:{collection,policy_revision:'4'}},categoryPage:{generation:'8'}});
   const previous={collection_id:collection,generation:'8',position:'10',identity:id(20),scope:['catalog-items',null,false]};
   const next={...previous,generation:mode==='stale-cursor'?'7':'8',position:'12',identity:id(21)};
   if(mode==='paginated'||mode==='stale-cursor'){

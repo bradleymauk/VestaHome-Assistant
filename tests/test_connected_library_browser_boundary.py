@@ -4,7 +4,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from custom_components.vestahome.connected_library_browser import request
+from custom_components.vestahome.connected_library_browser import request, with_reviewer
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.gateway_authorization import GatewayAuthorizationError
 from custom_components.vestahome.library_host import DATA_KEY
@@ -47,4 +47,32 @@ class BrowserBoundaryTests(unittest.IsolatedAsyncioTestCase):
                 bind=AsyncMock(return_value=reviewer),
             )
         self.assertEqual(raised.exception.code, "unauthorized")
+        self.assertEqual(closed, [True])
+
+    async def test_owner_replacement_retires_the_entire_browser_operation(self):
+        carrier = SimpleNamespace(request=AsyncMock(return_value="reviewed"))
+        library = SimpleNamespace(connected_library=carrier)
+        hass = SimpleNamespace(data={DATA_KEY: library}, is_stopping=False)
+        replacement = SimpleNamespace(request=AsyncMock())
+        closed = []
+        reviewer = SimpleNamespace(
+            user_id="ha_admin",
+            token_id="ha_browser",
+            check_owner=lambda _: None,
+            close=lambda: closed.append(True),
+        )
+        bind = AsyncMock(return_value=reviewer)
+
+        async def operation(exchange):
+            self.assertEqual(await exchange("policy"), "reviewed")
+            library.connected_library = replacement
+            return await exchange("change")
+
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            await with_reviewer(
+                hass, object(), library, SimpleNamespace(active=True), operation, bind=bind
+            )
+        bind.assert_awaited_once()
+        carrier.request.assert_awaited_once()
+        replacement.request.assert_not_awaited()
         self.assertEqual(closed, [True])

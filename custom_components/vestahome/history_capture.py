@@ -12,6 +12,7 @@ from .attribution_store import PUBLICATION_ACTOR
 from .domain.history import HistoryError, HistoryRecord, HistorySummary
 from .domain.library import LibraryError
 from .domain.publication import PublishStatus
+from .domain.publication_content import product
 from .library_database import LibraryStorageError
 
 _LOGGER = logging.getLogger(__name__)
@@ -98,11 +99,21 @@ class PublishHistory:
         name = self.name()
         try:
             summary = HistorySummary(
-                str(self.new_id()), self.target_id, name, self.source, self._time()
+                str(self.new_id()),
+                self.target_id,
+                name,
+                self.source,
+                self._time(),
+                product(message),
             )
         except HistoryError:
             summary = HistorySummary(
-                str(self.new_id()), self.target_id, "Configured board", self.source, self._time()
+                str(self.new_id()),
+                self.target_id,
+                "Configured board",
+                self.source,
+                self._time(),
+                product(message),
             )
         from .publication_scope import PUBLICATION_SCOPE
 

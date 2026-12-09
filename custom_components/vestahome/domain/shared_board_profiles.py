@@ -32,7 +32,9 @@ def validate_profiles(rows):
         board = identity(row["board"])
         if (
             board <= previous
-            or row["device_type"] != "Flagship"
+            or row["device_type"] not in ("Flagship", "Note")
+            or row["device_type"] == "Note"
+            and row["special_bit"] != "Heart"
             or row["provider"] != "Local"
             or type(row["appearance"]) is not str
             or row["appearance"] not in {"Black", "White"}

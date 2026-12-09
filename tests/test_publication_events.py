@@ -10,7 +10,11 @@ from unittest.mock import patch
 from uuid import UUID
 
 from custom_components.vestahome.domain.library import LibraryError
-from custom_components.vestahome.domain.message import LogicalMessage, MessageFormatError
+from custom_components.vestahome.domain.message import (
+    LogicalMessage,
+    MessageFormatError,
+    NoteMessage,
+)
 from custom_components.vestahome.domain.publication import PublishStatus
 from custom_components.vestahome.errors import (
     DeliveryUncertain,
@@ -56,13 +60,18 @@ class PhysicalPublicationEventTests(unittest.IsolatedAsyncioTestCase):
         return target
 
     async def test_nested_real_publisher_emits_once_at_ack_and_readback_adds_nothing(self):
-        target = self.coordinator()
-        await target.async_publish(LogicalMessage.blank())
-        await self.drain(target)
-        self.assertEqual(target.publish_status, PublishStatus.ACKNOWLEDGED)
-        self.assertEqual(len(self.events), 1)
-        self.assertEqual(self.events[0][0], "vestahome_published")
-        assert_payload(self, self.events[0])
+        for product, frame in (("Flagship", LogicalMessage.blank()), ("Note", NoteMessage.blank())):
+            with self.subTest(product=product):
+                self.events.clear()
+                self.sends = 0
+                target = self.coordinator()
+                target.product = product
+                await target.async_publish(frame)
+                await self.drain(target)
+                self.assertEqual(target.publish_status, PublishStatus.ACKNOWLEDGED)
+                self.assertEqual(self.sends, 1)
+                self.assertEqual([kind for kind, _ in self.events], ["vestahome_published"])
+                assert_payload(self, self.events[0])
 
     async def test_websocket_auth_and_validation_precede_event_attempts(self):
         for mode in (
@@ -71,6 +80,7 @@ class PhysicalPublicationEventTests(unittest.IsolatedAsyncioTestCase):
             "invalid_options",
             "unknown_field",
             "quiet",
+            "shared_unavailable",
             "send",
         ):
             with self.subTest(mode=mode):
@@ -98,7 +108,9 @@ class PhysicalPublicationEventTests(unittest.IsolatedAsyncioTestCase):
                     return lambda: None
 
                 self.hass.data["event_test_owner"] = NS(
-                    scheduler=NS(publication_guard=policy), connected_rotations=None
+                    scheduler=NS(publication_guard=policy),
+                    connected_rotations=None,
+                    connected_required=mode == "shared_unavailable",
                 )
                 options = {"strategy", "step_interval_ms", "step_size"}
                 adapter = adapter_tests.production_body(
@@ -115,6 +127,7 @@ class PhysicalPublicationEventTests(unittest.IsolatedAsyncioTestCase):
                         _OPTIONS=options,
                         _FIELDS={"id", "type", "entry_id", "message", "quiet_override", *options},
                         _request_board=lambda *_args, entry=entry, target=target: (entry, target),
+                        _loaded_board=lambda *_args, entry=entry, target=target: (entry, target),
                     ),
                 )
                 message = dict(
@@ -147,6 +160,8 @@ class PhysicalPublicationEventTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([kind for kind, _ in self.events], [expected] if expected else [])
                 self.assertEqual(bool(results), mode == "send")
                 self.assertEqual(bool(errors), mode != "send")
+                if mode == "shared_unavailable":
+                    self.assertEqual(errors[0][1], "connected_policy_required")
 
     async def test_definite_provider_rejection_has_one_failed_event(self):
         for error in (LocalApiError(), InvalidAuth()):

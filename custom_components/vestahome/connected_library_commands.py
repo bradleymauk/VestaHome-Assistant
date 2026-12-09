@@ -171,18 +171,25 @@ class ConnectedCommands:
         if protected.category_id == category:
             raise LibraryError("protected_name")
         action = "Delete" if arguments.get("disposition") == "delete" else "Recategorize"
-        identities = [
-            row[0]
-            for row in self.records.connection.execute(
-                "SELECT id FROM items WHERE category_id=? AND trashed=0 UNION ALL "
-                "SELECT id FROM catalog_overlays WHERE category_id=?",
-                (category, category),
-            )
-        ]
-        for identity in identities:
-            self.item(identity, action)
+        with self.records.shared_category_scope(category):
+            identities = [
+                row[0]
+                for row in self.records.connection.execute(
+                    "SELECT id FROM items WHERE category_id=? AND trashed=0 UNION ALL "
+                    "SELECT id FROM catalog_overlays WHERE category_id=?",
+                    (category, category),
+                )
+            ]
+            for identity in identities:
+                self.item(identity, action)
 
     def execute(self, command, arguments):
+        if command == "delete_category":
+            with self.records.shared_category_scope(arguments["identity"]):
+                return self._execute(command, arguments)
+        return self._execute(command, arguments)
+
+    def _execute(self, command, arguments):
         if command.startswith("rotation_"):
             from .rotation_commands import RotationCommands
 

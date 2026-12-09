@@ -1,6 +1,5 @@
-"""Explicit existing-key setup, admitted only after a complete Flagship read."""
+"""Native setup and credential management for verified Vestaboard connections."""
 
-import asyncio
 from typing import Any
 
 import probatio
@@ -10,7 +9,13 @@ from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, Tex
 
 from .board_setup_flow import BoardSetupFlow
 from .connection import async_verify_connection
-from .const import CONF_ORIGIN, CONF_PLAYGROUND, DEFAULT_ORIGIN, DOMAIN, PLAYGROUND_UNIQUE_ID
+from .const import (
+    CONF_ORIGIN,
+    CONF_PLAYGROUND,
+    CONF_PRODUCT,
+    DOMAIN,
+    PLAYGROUND_UNIQUE_ID,
+)
 from .domain.configuration import (
     ConnectionDraft,
     InvalidCredential,
@@ -50,7 +55,10 @@ class VestaHomeConfigFlow(BoardSetupFlow, ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="configuration_changed")
         self._check_import_unique(profile["endpoint"], profile["name"], profile["board_id"])
         draft = ConnectionDraft(profile["endpoint"], credential["local_api_key"])
-        await async_verify_connection(self.hass, draft)
+        product = profile.get("device_type", "Flagship")
+        await async_verify_connection(
+            self.hass, draft, **({"product": "Note"} if product == "Note" else {})
+        )
         admission()
         self._setup_alive()
         self._check_import_unique(profile["endpoint"], profile["name"], profile["board_id"])
@@ -68,6 +76,7 @@ class VestaHomeConfigFlow(BoardSetupFlow, ConfigFlow, domain=DOMAIN):
                 CONF_ORIGIN: draft.origin,
                 CONF_API_KEY: draft.api_key,
                 "board_id": profile["board_id"],
+                **({CONF_PRODUCT: product} if product == "Note" else {}),
                 **(
                     {"enablement_token": credential["enablement_token"]}
                     if credential["enablement_token"] is not None
@@ -99,7 +108,7 @@ class VestaHomeConfigFlow(BoardSetupFlow, ConfigFlow, domain=DOMAIN):
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         return self.async_show_menu(
-            step_id="user", menu_options=["playground", "board", "import_configuration"]
+            step_id="user", menu_options=["playground", "board", "note", "import_configuration"]
         )
 
     async def async_step_board(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -141,18 +150,17 @@ class VestaHomeConfigFlow(BoardSetupFlow, ConfigFlow, domain=DOMAIN):
         )
 
     async def _async_connection_step(
-        self, step: str, user_input: dict[str, Any] | None, entry: ConfigEntry | None = None
+        self, step: str, user_input: dict[str, Any] | None, entry: ConfigEntry
     ) -> ConfigFlowResult:
         errors = {}
-        if entry and entry.data.get(CONF_PLAYGROUND) is True:
+        if entry.data.get(CONF_PLAYGROUND) is True:
             return self.async_abort(reason="playground_entry")
-        original = dict(entry.data) if entry else None
-        if entry:
-            if not hasattr(self, "_entry_snapshot"):
-                self._entry_snapshot = original
-            elif original != self._entry_snapshot:
-                return self.async_abort(reason="configuration_changed")
-        origin = original[CONF_ORIGIN] if original else DEFAULT_ORIGIN
+        original = dict(entry.data)
+        if not hasattr(self, "_entry_snapshot"):
+            self._entry_snapshot = original
+        elif original != self._entry_snapshot:
+            return self.async_abort(reason="configuration_changed")
+        origin = original[CONF_ORIGIN]
         if user_input is not None:
             try:
                 key = user_input.get(CONF_API_KEY, "")
@@ -171,20 +179,17 @@ class VestaHomeConfigFlow(BoardSetupFlow, ConfigFlow, domain=DOMAIN):
             else:
                 self._async_abort_entries_match({CONF_ORIGIN: draft.origin})
                 try:
-                    await async_verify_connection(self.hass, draft)
+                    product = original.get(CONF_PRODUCT, "Flagship")
+                    try:
+                        await async_verify_connection(
+                            self.hass, draft, **({"product": "Note"} if product == "Note" else {})
+                        )
+                    finally:
+                        self._setup_alive()
                 except LocalApiError as error:
                     errors["base"] = error.code
                 else:
-                    if not any(
-                        flow["flow_id"] == self.flow_id
-                        for flow in self.hass.config_entries.flow.async_progress_by_handler(
-                            DOMAIN, include_uninitialized=True
-                        )
-                    ):
-                        # The manager already removed this flow. Returning another
-                        # abort would try to finish it twice; propagate cancellation.
-                        raise asyncio.CancelledError()
-                    if entry and (
+                    if (
                         self.hass.config_entries.async_get_entry(entry.entry_id) is not entry
                         or dict(entry.data) != original
                     ):
@@ -192,34 +197,23 @@ class VestaHomeConfigFlow(BoardSetupFlow, ConfigFlow, domain=DOMAIN):
                     # Recheck after awaiting: another flow may have saved meanwhile.
                     self._async_abort_entries_match({CONF_ORIGIN: draft.origin})
                     data = {CONF_ORIGIN: draft.origin, CONF_API_KEY: draft.api_key}
-                    if entry:
-                        from .native_attribution import options, project, request_actor
+                    from .native_attribution import options, project, request_actor
 
-                        actor = request_actor()
-                        original_options = dict(entry.options)
-                        await project(self.hass, entry)
-                        if (
-                            self.hass.config_entries.async_get_entry(entry.entry_id) is not entry
-                            or dict(entry.data) != original
-                            or dict(entry.options) != original_options
-                        ):
-                            return self.async_abort(reason="configuration_changed")
-                        if not any(
-                            flow["flow_id"] == self.flow_id
-                            for flow in self.hass.config_entries.flow.async_progress_by_handler(
-                                DOMAIN, include_uninitialized=True
-                            )
-                        ):
-                            raise asyncio.CancelledError()
-                        self._async_abort_entries_match({CONF_ORIGIN: draft.origin})
-                        return self.async_update_reload_and_abort(
-                            entry,
-                            data_updates=data,
-                            options=options(entry.options, actor, "edit_board"),
-                        )
-                    return self.async_create_entry(
-                        title="Vestaboard Flagship",
-                        data=data,
+                    actor = request_actor()
+                    original_options = dict(entry.options)
+                    await project(self.hass, entry)
+                    if (
+                        self.hass.config_entries.async_get_entry(entry.entry_id) is not entry
+                        or dict(entry.data) != original
+                        or dict(entry.options) != original_options
+                    ):
+                        return self.async_abort(reason="configuration_changed")
+                    self._setup_alive()
+                    self._async_abort_entries_match({CONF_ORIGIN: draft.origin})
+                    return self.async_update_reload_and_abort(
+                        entry,
+                        data_updates=data,
+                        options=options(entry.options, actor, "edit_board"),
                     )
         # Never echo the entered key through defaults/suggestions or error text.
         schema = {}

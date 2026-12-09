@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {installRecoveryRefresh,installSettingsRefresh} from '../custom_components/vestahome/frontend/refresh-menu.js';
+import {installRecoveryRefresh,installSettingsRefresh} from '../custom_components/vestahome/frontend/recovery-refresh.js';
 import {withRecordDom,recordNode} from './record-test-dom.mjs';
 
 test('Refresh rehosts the existing read at the footer start, only for explicit recovery, without a menu',()=>withRecordDom(()=>{

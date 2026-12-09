@@ -23,7 +23,7 @@ from tests_ha_browser.test_workspace import open_workspace
 
 async def color_field(library):
     await select_category(library, "Color")
-    await library.locator('[data-view="graphics"]').click()
+    await library.locator('[data-view="boards"]').click()
     await library.get_by_role("button", name="Color Field", exact=True).click()
     await expect(library.locator("[data-pattern-density]")).to_be_enabled()
 
@@ -48,7 +48,7 @@ async def test_single_graphic_card_and_both_carousel_arrows_share_the_centerline
     installation, browser_page
 ):
     workspace = await open_workspace(installation, browser_page)
-    library = await library_dialog(workspace, "graphics")
+    library = await library_dialog(workspace, "boards")
     await color_field(library)
     await expect(library.locator("[data-items] [data-item]")).to_have_count(1)
     await assert_carousel_centerline(library)
@@ -58,7 +58,7 @@ async def test_library_stable_tabs_empty_graphics_divider_and_modal_category_cre
     installation, browser_page
 ):
     workspace = await open_workspace(installation, browser_page)
-    library = await library_dialog(workspace, "graphics")
+    library = await library_dialog(workspace, "boards")
     initial = await library.bounding_box()
     assert initial is not None
     await expect(library.locator(".outcome")).to_be_hidden()
@@ -87,13 +87,13 @@ async def test_library_stable_tabs_empty_graphics_divider_and_modal_category_cre
     await separator.press("ArrowRight")
     await expect(separator).to_have_attribute("aria-valuenow", "140")
     await expect(library.locator('[data-view="saved"]')).to_have_count(1)
-    for view in ("deleted", "graphics"):
+    for view in ("deleted", "boards"):
         await library.locator(f'[data-view="{view}"]').click()
         await expect(library.locator("[data-refresh-library]")).to_be_enabled()
         bounds = await library.bounding_box()
         assert bounds is not None and abs(bounds["height"] - initial["height"]) < 1
         assert abs(bounds["width"] - initial["width"]) < 1
-        if view != "graphics":
+        if view != "boards":
             await expect(library.locator("[data-library-sidebar]")).to_be_visible()
             await expect(separator).to_be_visible()
             await expect(library.locator("[data-library-paging]")).to_have_count(0)
@@ -136,7 +136,7 @@ async def test_carousel_keyboard_and_horizontal_wheel_cross_only_bounded_thumbna
     for index in range(7):
         await seed(hass, f"Carousel {index}")
     draft = await workspace.evaluate("element=>element.draft.snapshot()")
-    library = await library_dialog(workspace, view="graphics")
+    library = await library_dialog(workspace, view="boards")
     await select_category(library, "Saved")
     rows = library.locator("[data-items] [data-item]")
     await expect(rows).to_have_count(4)
@@ -153,7 +153,7 @@ async def test_carousel_keyboard_and_horizontal_wheel_cross_only_bounded_thumbna
         if await library.locator("[data-carousel-position]").inner_text() == "5–7 of 7":
             break
         await page.mouse.wheel(400, 0)
-        await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
+        await expect(library.locator('[data-view="boards"]')).to_be_enabled()
     await expect(rows).to_have_count(3)
     await expect(rows.first).to_be_enabled()
     await expect(library.locator("[data-carousel-position]")).to_contain_text("5–7 of 7")
@@ -174,7 +174,7 @@ async def test_deleted_rows_show_type_and_target_named_recovery_or_confirmed_pur
     await seed(hass, "Recover target")
     draft = await workspace.evaluate("element=>element.draft.snapshot()")
     with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
-        library = await library_dialog(workspace, view="graphics")
+        library = await library_dialog(workspace, view="boards")
         await select_category(library, "Birthday")
         await library.get_by_role("button", name="Candle", exact=True).click()
         await item_action(library, "delete").click()
@@ -296,7 +296,7 @@ async def test_boards_category_removal_reviews_full_scope(installation, browser_
     assert (
         await workspace.evaluate("element=>element.libraryPanel.pageScope.generation") == generation
     )
-    await library.locator('[data-view="graphics"]').click()
+    await library.locator('[data-view="boards"]').click()
     await select_category(library, "Birthday")
     await expect(rail.get_by_role("button", name="Birthday (3)", exact=True)).to_be_visible()
     await expect(library.get_by_role("button", name="Candle", exact=True)).to_be_visible()
@@ -308,7 +308,7 @@ async def test_wpf_category_context_inline_edit_double_click_and_protected_saved
     workspace = await open_workspace(installation, browser_page)
     library = await library_dialog(workspace)
     await create_category(workspace, library, "Custom category")
-    await library.locator('[data-view="graphics"]').click()
+    await library.locator('[data-view="boards"]').click()
     rail = library.locator("[data-category-rail]")
     category = rail.get_by_role("button", name="Custom category (0)", exact=True)
     await expect(category).to_be_enabled()
@@ -480,7 +480,7 @@ async def test_solid_pattern_color_preview_load_and_cancel_never_save_or_publish
     with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
         library = await library_dialog(workspace)
         await select_category(library, "Color")
-        await library.locator('[data-view="graphics"]').click()
+        await library.locator('[data-view="boards"]').click()
         await library.get_by_role("button", name="Color Field", exact=True).click()
         colors = library.locator(".graphic-colors")
         await expect(colors).to_be_visible()
@@ -501,7 +501,7 @@ async def test_solid_pattern_color_preview_load_and_cancel_never_save_or_publish
         await library.locator("[data-close]").click()
         library = await library_dialog(workspace)
         await select_category(library, "Color")
-        await library.locator('[data-view="graphics"]').click()
+        await library.locator('[data-view="boards"]').click()
         await library.get_by_role("button", name="Color Field", exact=True).click()
         await expect(library.locator('[data-graphic-color="Blue"]')).to_have_attribute(
             "aria-pressed", "true"
@@ -530,7 +530,7 @@ async def test_mixed_catalog_carousel_drag_order_move_and_new_category_survive_r
     await change(hass, "move", *created.references[0], birthday)
     await reopen_library(workspace, library)
     await select_category(library, "Birthday")
-    await library.locator('[data-view="graphics"]').click()
+    await library.locator('[data-view="boards"]').click()
     labels = library.locator("[data-items] .item-label")
     await expect(labels).to_have_count(4)
     initial = await labels.all_text_contents()
@@ -551,7 +551,7 @@ async def test_mixed_catalog_carousel_drag_order_move_and_new_category_survive_r
         await expect(workspace.locator("[data-library]")).to_be_enabled()
         library = await library_dialog(workspace)
         await select_category(library, "Birthday")
-        await library.locator('[data-view="graphics"]').click()
+        await library.locator('[data-view="boards"]').click()
         await expect(library.locator("[data-items] .item-label")).to_have_text(ordered)
         candle = library.get_by_role("button", name="Candle", exact=True)
         color_id = await library.locator('[data-category] option:has-text("Color")').get_attribute(
@@ -610,7 +610,7 @@ async def test_mixed_catalog_carousel_drag_order_move_and_new_category_survive_r
         await expect(workspace.locator("[data-library]")).to_be_enabled()
         library = await library_dialog(workspace)
         await select_category(library, "Catalog moves")
-        await library.locator('[data-view="graphics"]').click()
+        await library.locator('[data-view="boards"]').click()
         await library.get_by_role("button", name="Candle", exact=True).click()
         assert await preview_colors(library) == original
         publish.assert_not_called()
@@ -669,7 +669,7 @@ async def test_bulk_permanent_delete_cancel_confirm_and_reload_preserve_unselect
     with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
         library = await library_dialog(workspace)
         await select_category(library, "Birthday")
-        await library.locator('[data-view="graphics"]').click()
+        await library.locator('[data-view="boards"]').click()
         await library.get_by_role("button", name="Candle", exact=True).click()
         await expect(item_action(library, "delete")).to_be_enabled()
         await item_action(library, "delete").click()
@@ -677,7 +677,7 @@ async def test_bulk_permanent_delete_cancel_confirm_and_reload_preserve_unselect
         await select_category(library, "All categories")
         await library.locator('[data-view="deleted"]').click()
         await library.get_by_role("button", name="Candle", exact=True).click()
-        await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
+        await expect(library.locator('[data-view="boards"]')).to_be_enabled()
         await library.get_by_role("button", name="Trash one", exact=True).click(
             modifiers=["Control"]
         )
@@ -746,7 +746,7 @@ async def test_restore_all_bundled_without_replacements_restores_across_categori
     workspace = await open_workspace(installation, browser_page)
     with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
         library = await library_dialog(workspace)
-        await library.locator('[data-view="graphics"]').click()
+        await library.locator('[data-view="boards"]').click()
         for category, name in (("Birthday", "Candle"), ("Sports", "Scoreboard")):
             await select_category(library, category)
             await library.get_by_role("button", name=name, exact=True).click()
@@ -758,7 +758,7 @@ async def test_restore_all_bundled_without_replacements_restores_across_categori
         review = workspace.get_by_role("dialog", name="Restore deleted boards?", exact=True)
         await expect(library.locator("[data-deleted-row]")).to_have_count(0)
         await expect(review).not_to_be_visible()
-        await library.locator('[data-view="graphics"]').click()
+        await library.locator('[data-view="boards"]').click()
         await select_category(library, "Birthday")
         await expect(library.get_by_role("button", name="Candle", exact=True)).to_be_visible()
         await select_category(library, "Sports")
@@ -774,11 +774,11 @@ async def test_catalog_preview_save_cancel_replacement_reload_and_original_resto
     assert hass.data[DATA_KEY].service.catalog_supported
     with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
         library = await library_dialog(workspace)
-        await expect(library.locator('[data-view="graphics"]')).to_have_attribute(
+        await expect(library.locator('[data-view="boards"]')).to_have_attribute(
             "aria-pressed", "true"
         )
         await select_category(library, "Birthday")
-        await library.locator('[data-view="graphics"]').click()
+        await library.locator('[data-view="boards"]').click()
         candle = library.get_by_role("button", name="Candle", exact=True)
         await candle.click()
         await expect(library.locator("[data-rename]")).not_to_be_visible()
@@ -831,7 +831,7 @@ async def test_wpf_carousel_context_delete_keyboard_cancel_and_session_undo(
     draft = await workspace.evaluate("element=>element.draft.snapshot()")
     library = await library_dialog(workspace)
     await select_category(library, "Birthday")
-    await library.locator('[data-view="graphics"]').click()
+    await library.locator('[data-view="boards"]').click()
     candle = library.get_by_role("button", name="Candle", exact=True)
     with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
         await candle.click(button="right")

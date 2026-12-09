@@ -37,6 +37,21 @@ from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 
 
 class RotationRuntimeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_post_claim_authority_failure_settles_blocked_before_provider_dispatch(self):
+        async def authorize(run):
+            if run.last is not None and run.last.outcome == SlotOutcome.CLAIMED:
+                raise RuntimeError("Synthetic authority loss.")
+            return True
+
+        self.runtime.authorize = authorize
+        with self.assertRaisesRegex(RuntimeError, "Synthetic authority loss"):
+            await self.runtime.start(self.run)
+        original = await self.call(self.store.original, self.run.id)
+        self.assertEqual(
+            (original.status, original.last.outcome), (RunStatus.BLOCKED, SlotOutcome.BLOCKED)
+        )
+        self.assertEqual(self.sent, [])
+
     async def test_activity_reports_verified_run_lifecycle_without_replaying_originals(self):
         events = []
         self.runtime.activity = lambda run, status: events.append((run.id, status))

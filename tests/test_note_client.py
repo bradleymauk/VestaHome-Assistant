@@ -4,23 +4,28 @@ import asyncio
 import json
 import sys
 import unittest
+from contextlib import contextmanager
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Literal
 from unittest.mock import patch
 
+from custom_components.vestahome._protocol import publication_payload
 from custom_components.vestahome.const import MAX_RESPONSE_BYTES
 from custom_components.vestahome.domain.configuration import ConnectionDraft
-from custom_components.vestahome.domain.message import NoteMessage
+from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
 from custom_components.vestahome.errors import (
     BoardTypeMismatch,
     CannotConnect,
     DeliveryUncertain,
     InvalidAuth,
     InvalidPublishMessage,
+    InvalidTransition,
     LocalApiError,
 )
 from tests.test_animation_player import SocketFreeTestLoop
+from tests.test_schedule_authority import production_body
 
 
 class Response:
@@ -81,6 +86,35 @@ class NoteClientTests(unittest.IsolatedAsyncioTestCase):
             raise self.response
         return self.response
 
+    async def test_setup_verifies_the_declared_product_with_a_single_read(self):
+        @contextmanager
+        def private_session(_hass):
+            yield self.session
+
+        verify = production_body(
+            Path(__file__).parents[1] / "custom_components/vestahome/connection.py",
+            "async_verify_connection",
+            dict(
+                HomeAssistant=object,
+                ConnectionDraft=ConnectionDraft,
+                Literal=Literal,
+                LogicalMessage=LogicalMessage,
+                NoteMessage=NoteMessage,
+                _private_session=private_session,
+                async_read_message=self.client.async_read_message,
+                async_read_note_message=self.client.async_read_note_message,
+            ),
+        )
+        for product, frame_type, rows, columns in (
+            ("Flagship", LogicalMessage, 6, 22),
+            ("Note", NoteMessage, 3, 15),
+        ):
+            self.response = Response(json.dumps([[0] * columns for _ in range(rows)]).encode())
+            self.assertIsInstance(await verify(None, self.connection, product=product), frame_type)
+        with self.assertRaises(BoardTypeMismatch):
+            await verify(None, self.connection, product="Flagship")
+        self.assertEqual([call[0] for call in self.calls], ["get"] * 3)
+
     async def test_note_reads_bare_and_wrapped_frames_and_sends_exact_matrix(self):
         matrix = [[0] * 15 for _ in range(3)]
         matrix[0][0] = 62
@@ -98,6 +132,41 @@ class NoteClientTests(unittest.IsolatedAsyncioTestCase):
             self.assertIs(kwargs["allow_redirects"], False)
             if method == "post":
                 self.assertEqual(json.loads(kwargs["data"]), matrix)
+
+    async def test_coordinator_connection_sends_the_typed_note_frame_once(self):
+        sessions = []
+
+        @contextmanager
+        def private_session(_hass):
+            sessions.append(self.session)
+            yield self.session
+
+        publish = production_body(
+            Path(__file__).parents[1] / "custom_components/vestahome/connection.py",
+            "async_publish_message",
+            dict(
+                HomeAssistant=object,
+                ConnectionDraft=ConnectionDraft,
+                LogicalMessage=LogicalMessage,
+                NoteMessage=NoteMessage,
+                _private_session=private_session,
+                publication_payload=publication_payload,
+                _async_send_payload=self.client._async_send_payload,
+            ),
+        )
+        matrix = [[0] * 15 for _ in range(3)]
+        matrix[-1][-1] = 62
+        self.response = Response(json.dumps(matrix).encode())
+        frame = await self.client.async_read_note_message(self.session, self.connection)
+        with self.assertRaises(InvalidTransition):
+            await publish(None, self.connection, frame, step_size=1)
+        self.assertEqual(sessions, [])
+        self.response = TimeoutError()
+        with self.assertRaises(DeliveryUncertain):
+            await publish(None, self.connection, frame)
+        self.assertEqual(len(sessions), 1)
+        self.assertEqual([call[0] for call in self.calls], ["get", "post"])
+        self.assertEqual(json.loads(self.calls[-1][2]["data"]), matrix)
 
     async def test_note_rejects_malformed_or_oversized_readback(self):
         matrix = [[0] * 15 for _ in range(3)]

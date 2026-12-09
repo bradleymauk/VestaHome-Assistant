@@ -4,7 +4,7 @@ import asyncio
 import sys
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import ANY, AsyncMock, patch
 from uuid import uuid4
 
 from custom_components.vestahome.board_management import BoardManagement
@@ -190,6 +190,37 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
         self.assertTrue(self.native_store.state.is_visible("board-a"))
         self.assertTrue(board_visible(self.hardware.hass, "board-a"))
         pause.assert_not_awaited()
+
+    async def test_note_visibility_recovers_discarded_hide_and_show_replies(self):
+        await self.setup_edit()
+        reviewed = await self.review(
+            profile=self.source | dict(device_type="Note", special_bit="Heart")
+        )
+        installed = await self.commit(reviewed)
+        self.assertEqual(installed["status"], "ready")
+        self.assertEqual(installed["profile"]["device_type"], "Note")
+        transaction = self.native_owner.management.transaction
+        transaction.execute = self.worker
+        transaction.pause_schedules = AsyncMock()
+        target = installed["target"]
+        scope = dict(collection=self.collection, target=target)
+        for visible in (False, True):
+            with self.subTest(visible=visible):
+                scope["operation"] = str(uuid4())
+                review = await self.send("admin", "native_board_edit_visibility_review", **scope)
+                await self.send(
+                    "admin",
+                    "native_board_edit_visibility_commit",
+                    **scope,
+                    baseline=review["baseline"],
+                    visible=visible,
+                )
+                committed = self.native_store.state
+                result = await self.send("admin", "native_board_edit_visibility_original", **scope)
+                self.assertEqual((result["outcome"], result["visible"]), ("committed", visible))
+                self.assertEqual(self.native_store.state, committed)
+                self.assertEqual(board_visible(self.hardware.hass, "created-board"), visible)
+        transaction.pause_schedules.assert_awaited_once_with({"created-board"}, ANY)
 
     def use_live_rooms(self):
         self.library.connected_board_settings.rooms = lambda: dict(

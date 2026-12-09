@@ -81,6 +81,41 @@ async def test_existing_empty_directory_fails_closed_without_disabling_setup(has
     await owner.async_stop(None)
 
 
+async def test_startup_holds_library_admission_during_schema_upgrade(hass):
+    from custom_components.vestahome import note_library_upgrade
+    from custom_components.vestahome.library_installation import InstallationRepository
+
+    database = hass.config.path("vestahome", "library.sqlite3")
+    previous = InstallationRepository(database, connected_fresh=True)
+    await hass.async_add_executor_job(previous.validate_startup)
+    entered, release = threading.Event(), threading.Event()
+
+    def hold_cutover(phase):
+        if phase == "cutover_before_replace":
+            entered.set()
+            if not release.wait(5):
+                raise RuntimeError("synthetic release timeout")
+
+    with patch.object(note_library_upgrade, "_phase", side_effect=hold_cutover):
+        task = asyncio.create_task(async_setup_library(hass))
+        try:
+            async with asyncio.timeout(3):
+                while not entered.is_set():
+                    await asyncio.sleep(0.001)
+            owner = await async_setup_library(hass)
+            assert owner.service.state == "starting"
+            assert owner.connected_library is None
+            with pytest.raises(LibraryStorageError, match="library_not_ready"):
+                await owner.service.async_page_items()
+        finally:
+            release.set()
+            owner = await task
+    assert owner.service.state == "ready"
+    assert owner.connected_library.repository.schema_version == 9
+    assert len((await connected(owner, "items"))["entries"]) == 30
+    await owner.async_stop(None)
+
+
 async def test_board_entry_removal_does_not_close_or_delete_domain_library(hass):
     owner = await async_setup_library(hass)
     token, result = await create(owner)

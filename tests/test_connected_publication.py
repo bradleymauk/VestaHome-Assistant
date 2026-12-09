@@ -10,17 +10,20 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from custom_components.vestahome.attribution_store import PUBLICATION_ACTOR
+from custom_components.vestahome.domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.shared_settings import SharedSettings
 from custom_components.vestahome.gateway_shared_settings import BoardBindings
 from custom_components.vestahome.history_capture import PublishHistory
 from custom_components.vestahome.library_host import LibraryHost
 from custom_components.vestahome.library_installation import InstallationRepository
+from custom_components.vestahome.note_playground import TARGET_ID, NotePlayground
 from custom_components.vestahome.publication_author import computer_actor
 from custom_components.vestahome.shared_settings_host import SharedSettingsHost
 from custom_components.vestahome.shared_settings_store import SharedSettingsStore
 from tests.test_connected_library import ConnectedLibraryFixture, live
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
+from tests.test_note_playground import MemoryStore, frame_with
 from tests.test_shared_settings import BOARD, BOARDS, ZONES, initial
 
 
@@ -106,6 +109,83 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
             self.actors[caller], json.dumps(dict(version=2, op=op, **values)), live
         )
         return json.loads(result)["result"]
+
+    async def test_note_favorite_requires_admin_and_rechecks_at_commit(self):
+        test = self
+
+        class RevocationStore(MemoryStore):
+            async def async_save_with_history(self, data, captures, *, before_commit):
+                def revoke():
+                    current = test.roles.read()
+                    group = current["computers"]["admin"]["group"]
+                    test.roles.set_role(current["revision"], group, "User", before_commit=live)
+                    before_commit()
+
+                await test.worker(revoke)
+                await self.async_save(data)
+
+        storage = RevocationStore()
+        self.library.note_playground = NotePlayground(storage)
+        target = dict(collection=self.collection, product="Note", target=TARGET_ID)
+        identity = dict(**target, operation=str(uuid4()))
+        self.assertFalse((await self.send("alice", "target_current", **target))["favorite"])
+        for actor in ("alice", "owner"):
+            for op, fields in (
+                ("board_settings_update", dict(revision="0", favorite=True)),
+                ("board_settings_original", {}),
+            ):
+                with (
+                    self.subTest(actor=actor, op=op),
+                    self.assertRaisesRegex(LibraryError, "connected_unauthorized"),
+                ):
+                    await self.send(actor, op, **identity, **fields)
+        with self.assertRaisesRegex(LibraryError, "connected_policy_changed"):
+            await self.send(
+                "admin", "board_settings_update", **identity, revision="0", favorite=True
+            )
+        self.assertIsNone(storage.data)
+
+    async def test_controller_recovers_its_note_preference_via_the_device_management_rule(self):
+        test = self
+
+        class TransactionalStore(MemoryStore):
+            async def async_save_with_history(self, data, captures, *, before_commit):
+                await test.worker(before_commit)
+                await self.async_save(data)
+
+        self.library.note_playground = NotePlayground(TransactionalStore())
+        identity = dict(
+            collection=self.collection, product="Note", target=TARGET_ID, operation=str(uuid4())
+        )
+        applied = await self.send(
+            "controller", "board_settings_update", **identity, revision="0", favorite=True
+        )
+        self.assertTrue(applied["favorite"])
+        self.assertTrue(applied["receipt"]["committed"])
+        self.assertEqual(
+            applied, await self.send("controller", "board_settings_original", **identity)
+        )
+        separate_actor = await self.send("admin", "board_settings_original", **identity)
+        self.assertIsNone(separate_actor["receipt"])
+
+        admin_change = identity | {"operation": str(uuid4())}
+        saved = await self.send(
+            "admin", "board_settings_update", **admin_change, revision="1", favorite=False
+        )
+
+        def demote():
+            roles = self.roles.read()
+            group = roles["computers"]["admin"]["group"]
+            self.roles.set_role(roles["revision"], group, "User", before_commit=live)
+
+        await self.worker(demote)
+        self.assertEqual(saved, await self.send("admin", "board_settings_original", **admin_change))
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            await self.send("admin", "board_settings_original", **identity)
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            await self.send(
+                "admin", "board_settings_update", **admin_change, revision="2", favorite=True
+            )
 
     async def prepare(self, actor="alice", **values):
         return await self.send(
@@ -248,8 +328,14 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         self.assertEqual((await self.original(receipt))["state"], "publishing")
         release.set()
         await self.host.close()
+        # Reopen the publication owner with an empty permit cache.
+        self.library.connected_library.publications = type(self.host)(
+            self.library.connected_library, self.host.resolve
+        )
         self.assertEqual((await self.original(receipt))["state"], "published")
-        await self.execute(receipt)
+        self.assertEqual((await self.execute(receipt))["state"], "published")
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            await self.original(receipt, "bob")
         self.assertEqual(len(self.sends), 1)
 
     async def test_uncertain_delivery_is_retained_and_never_resent(self):
@@ -267,6 +353,57 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         self.assertEqual((await self.execute(receipt))["state"], "expired")
         self.assertIsNone(await self.original(dict(receipt, permit=str(uuid4()))))
         self.assertEqual(self.sends, [])
+
+    async def test_virtual_note_requires_the_same_quiet_review_and_recovers_its_atomic_original(
+        self,
+    ):
+        test = self
+
+        class TransactionalStore(MemoryStore):
+            async def async_save_with_history(self, data, captures, *, before_commit):
+                await test.worker(before_commit)
+                await self.async_save(data)
+
+        self.library.note_playground = NotePlayground(TransactionalStore())
+        value = json.loads(json.dumps(self.value))
+        value["quiet_hours"]["enabled"] = True
+        for day in value["quiet_hours"]["days"]:
+            day.update(enabled=True, start_minute=480, end_minute=1080)
+        policy = SharedSettings(json.dumps(value).encode())
+        self.library.shared_settings.host.read = lambda _admission: asyncio.sleep(0, result=policy)
+        frame = frame_with("A").to_data()
+        operation = str(uuid4())
+        prepare = dict(
+            operation=operation,
+            target=VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
+            note_revision="0",
+            message=dict(version=1, kind="board", product="Note", frame=frame),
+            options={},
+        )
+        with self.assertRaisesRegex(LibraryError, "quiet_hours_active"):
+            await self.send("alice", "publish_prepare", **prepare)
+        receipt = await self.send("admin", "publish_prepare", **prepare)
+        self.assertTrue(receipt["quiet_blocked"])
+        request = dict(
+            operation=operation,
+            product="Note",
+            target=TARGET_ID,
+            revision="0",
+            frame=frame,
+            permit=receipt["permit"],
+        )
+        with self.assertRaisesRegex(LibraryError, "publication_confirmation_required"):
+            await self.send("admin", "publish_execute", **request, confirmed=False)
+        with self.assertRaisesRegex(LibraryError, "publication_changed"):
+            await self.send("alice", "publish_execute", **request, confirmed=True)
+        applied = await self.send("admin", "publish_execute", **request, confirmed=True)
+        self.assertTrue(applied["receipt"]["committed"])
+        original = await self.send(
+            "admin", "publish_original", operation=operation, product="Note", target=TARGET_ID
+        )
+        self.assertEqual(original, applied)
+        with self.assertRaisesRegex(LibraryError, "publication_changed"):
+            await self.send("admin", "publish_execute", **request, confirmed=True)
 
     async def test_policy_and_binding_changes_fence_provider_admission(self):
         for change in ("settings", "binding", "backup", "role"):

@@ -7,7 +7,7 @@ from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntryState
 
 from .board_settings_host import DATA_KEY, ERRORS, settings_snapshot
-from .const import CONF_PLAYGROUND, DOMAIN
+from .const import CONF_PLAYGROUND, CONF_PRODUCT, DOMAIN
 from .domain.board_settings import MAX_BOARDS, BoardSettingsError, identity, parse_request
 from .playground_presentation import board_display_name
 
@@ -28,6 +28,7 @@ def configured_boards(hass):
             "virtual": entry.data.get(CONF_PLAYGROUND) is True,
             "available": entry.state is ConfigEntryState.LOADED,
             "appearance": setup_appearance(entry),
+            **({"product": "Note"} if entry.data.get(CONF_PRODUCT) == "Note" else {}),
             **(
                 {"special_bit": "Degree"}
                 if getattr(entry, "options", {}).get("special_bit") == "Degree"
@@ -60,7 +61,10 @@ def _error(connection, message_id, code):
 async def websocket_board_settings(hass, connection, msg):
     """Fence auth, connection, owner and board membership at write dispatch."""
     action = msg.get("action")
+    note = msg.get("product") == "Note"
     expected = {"id", "type", "action"} | ({"settings"} if action == "save" else set())
+    if note:
+        expected.add("product")
     if action not in ("read", "save") or set(msg) != expected:
         _error(connection, msg["id"], "invalid_board_settings")
         return
@@ -82,6 +86,50 @@ async def websocket_board_settings(hass, connection, msg):
 
     try:
         admission()
+        if note:
+            from .note_playground import STORAGE_KEY
+
+            target = hass.data.get(STORAGE_KEY)
+            if target is None:
+                raise BoardSettingsError("settings_unavailable")
+
+            def note_admission():
+                admission()
+                if hass.data.get(STORAGE_KEY) is not target:
+                    raise BoardSettingsError("settings_closed")
+
+            if action == "read":
+                result = await target.snapshot()
+            else:
+                settings = msg["settings"]
+                if type(settings) is not dict or set(settings) not in (
+                    {"revision", "visible"},
+                    {"revision", "favorite"},
+                    {"revision", "profile"},
+                ):
+                    raise BoardSettingsError("invalid_board_settings")
+                if type(settings["revision"]) is not int or settings["revision"] < 0:
+                    raise BoardSettingsError("invalid_board_settings")
+                for field in ("visible", "favorite"):
+                    if field in settings and type(settings[field]) is not bool:
+                        raise BoardSettingsError("invalid_board_settings")
+                admit_area_change = None
+                if "profile" in settings:
+                    from homeassistant.helpers import area_registry
+
+                    def admit_area_change(area):
+                        if (
+                            area is not None
+                            and area_registry.async_get(hass).async_get_area(area) is None
+                        ):
+                            raise BoardSettingsError("board_settings_changed")
+
+                result = await target.set_preferences(
+                    **settings, admission=note_admission, admit_area_change=admit_area_change
+                )
+            note_admission()
+            connection.send_result(msg["id"], result)
+            return
         boards = configured_boards(hass)
         keys = {row["entry_id"] for row in boards}
 

@@ -1,16 +1,18 @@
 """Strict administrator scheduling requests on the retained Library worker."""
 
+import hashlib
 import json
 from datetime import UTC, datetime
 
 from .domain.history import identity
-from .domain.scheduling import LIMIT, ScheduleError, local_time
+from .domain.scheduling import LIMIT, REPEAT, ScheduleError, local_time
 from .schedule_store import encode, pairs
 
 MUTATIONS = ("create", "edit", "delete", "quiet", "publish_now", "resume")
+NATIVE_SCHEDULE_MAX_BYTES = 256 * 1024
 
 
-def parse(payload, *, maximum_bytes=16384, allow_batch=False):
+def decode_request(payload, maximum_bytes=16384):
     try:
         if (
             type(payload) is not str
@@ -21,11 +23,53 @@ def parse(payload, *, maximum_bytes=16384, allow_batch=False):
         request = json.loads(payload, object_pairs_hook=pairs)
         if type(request) is not dict:
             raise ValueError()
+        return request
+    except ValueError, TypeError, UnicodeError, RecursionError:
+        raise ScheduleError("invalid_schedule_request") from None
+
+
+def parse(payload, *, maximum_bytes=16384, allow_batch=False, native_original=False):
+    return validate_request(
+        decode_request(payload, maximum_bytes),
+        allow_batch=allow_batch,
+        native_original=native_original,
+    )
+
+
+def validate_request(
+    request, *, allow_batch=False, allow_original=False, native_original=False, allow_retime=False
+):
+    try:
+        if type(request) is not dict:
+            raise ValueError()
         op = request.get("op")
         if op in ("list", "initialize"):
             expected = {"op"} | ({"confirm"} if op == "initialize" else set())
         elif op == "get":
             expected = {"op", "store_id", "generation", "id"}
+        elif op == "original" and native_original:
+            expected = {"op", "request"}
+            original = validate_request(request["request"])
+            if original["op"] not in MUTATIONS:
+                raise ValueError()
+        elif op == "original" and allow_original:
+            expected = {"op", "store_id", "operation"}
+            identity(request["operation"])
+        elif op == "retime" and allow_retime:
+            expected = {
+                "op",
+                "store_id",
+                "generation",
+                "request_id",
+                "id",
+                "revision",
+                "local",
+                "repeat",
+            }
+            identity(request["request_id"])
+            local_time(request["local"])
+            if request["repeat"] not in REPEAT:
+                raise ValueError()
         elif op == "delete_selected" and allow_batch:
             expected = {"op", "store_id", "generation", "request_id", "entries", "confirm"}
             identity(request["request_id"])
@@ -68,6 +112,7 @@ def parse(payload, *, maximum_bytes=16384, allow_batch=False):
             raise ValueError()
         if "store_id" in request:
             identity(request["store_id"])
+        if "generation" in request:
             value = request["generation"]
             if (
                 type(value) is not str
@@ -80,7 +125,7 @@ def parse(payload, *, maximum_bytes=16384, allow_batch=False):
                 raise ValueError()
         if "id" in request:
             identity(request["id"])
-        if op in ("publish_now", "resume") and (
+        if op in ("publish_now", "resume", "retime") and (
             type(request["revision"]) is not int or not 1 <= request["revision"] < 2**63
         ):
             raise ValueError()
@@ -122,14 +167,35 @@ def public(value):
 
 
 def dispatch(store, payload, timezone, *, now=None, is_visible=None, before_commit=None):
-    request = parse(payload)
-    if "connected" in store.snapshot():
+    request = parse(payload, maximum_bytes=NATIVE_SCHEDULE_MAX_BYTES, native_original=True)
+    snapshot = store.snapshot()
+    if "connected" in snapshot:
         raise ScheduleError("connected_policy_required")
     op = request["op"]
     if op == "initialize":
         value = store.initialize()
     elif op == "list":
-        value = store.snapshot()
+        value = snapshot
+    elif op == "original":
+        original = request["request"]
+        if snapshot.get("store_id") != original["store_id"]:
+            raise ScheduleError("schedule_store_changed")
+        operation = original["request_id"]
+        receipt = next((row for row in snapshot["receipts"] if row["id"] == operation), None)
+        if (
+            receipt
+            and receipt["fingerprint"] != hashlib.sha256(encode(original).encode()).hexdigest()
+        ):
+            raise ScheduleError("schedule_operation_reused")
+        if before_commit is not None:
+            before_commit()
+        return encode(
+            public(snapshot)
+            | {
+                "operation_id": operation,
+                "original_outcome": receipt["outcome"] if receipt else None,
+            }
+        )
     elif op == "get":
         value = store.snapshot()
         if (
@@ -153,9 +219,8 @@ def dispatch(store, payload, timezone, *, now=None, is_visible=None, before_comm
             request,
             now or datetime.now(UTC),
             timezone,
-            **(
-                {"is_visible": is_visible, "before_commit": before_commit} if op == "resume" else {}
-            ),
+            is_visible=is_visible,
+            before_commit=before_commit,
         )
     else:
         raise ScheduleError("invalid_schedule_request")

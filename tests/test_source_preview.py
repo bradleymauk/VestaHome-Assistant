@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from custom_components.vestahome.domain.message import LogicalMessage
+from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
 from custom_components.vestahome.source_preview import SourcePreviewError, preview_source
 from tests.test_animation_player import SocketFreeTestLoop
 
@@ -36,6 +36,94 @@ def responder():
 
 
 class SourcePreviewTests(unittest.TestCase):
+    def test_note_preview_uses_the_shared_source_route_with_exact_geometry(self):
+        request = {"mode": "text", "action": "preview", "product": "Note"}
+        result = preview_source(request | {"source": "A♥*°"})
+        self.assertEqual((result["message"]["rows"], result["message"]["columns"]), (3, 15))
+        self.assertEqual(result["message"]["bits"][1][5:9], ["A", "Heart", "Heart", "QuestionMark"])
+        self.assertEqual(result["warning_count"], 1)
+        with self.assertRaisesRegex(SourcePreviewError, "^text_overflow$"):
+            preview_source(request | {"source": "A" * 46})
+        logical = request | {"mode": "logical_json"}
+        self.assertEqual(
+            preview_source(logical | {"source": NoteMessage.blank().to_json()})["message"],
+            NoteMessage.blank().to_data(),
+        )
+        with self.assertRaisesRegex(SourcePreviewError, "^invalid_logical_message$"):
+            preview_source(logical | {"source": LogicalMessage.blank().to_json()})
+
+    def test_template_preview_reuses_the_product_text_formatter(self):
+        request = {
+            "mode": "template",
+            "action": "preview",
+            "source": "{{#if status}}{{status}}{{else}}OFF{{/if}}",
+            "template_data": '{"status":"A♥"}',
+            "text_options": {
+                "horizontal_alignment": "Left",
+                "vertical_alignment": "Top",
+                "unsupported_character_policy": "Reject",
+            },
+        }
+        for product, size, value, expected in (
+            ("Note", (3, 15), "A♥", ["A", "Heart"]),
+            ("Flagship", (6, 22), "AB", ["A", "B"]),
+        ):
+            message = preview_source(
+                request | {"product": product, "template_data": json.dumps({"status": value})}
+            )["message"]
+            self.assertEqual((message["rows"], message["columns"]), size)
+            self.assertEqual(message["bits"][0][:2], expected)
+        self.assertEqual(
+            preview_source(request | {"template_data": '{"status":null}'})["message"]["bits"][0][
+                :3
+            ],
+            ["O", "F", "F"],
+        )
+        errors = (
+            ({"template_data": '{"status":"A","status":"B"}'}, "duplicate_json_member"),
+            ({"template_data": '{"status":4}'}, "template_data"),
+            ({"template_data": "null"}, "template_input"),
+            ({"template_data": "{}", "source": "{{unknown}}"}, "template_variable_missing"),
+            ({"source": "A" * 46, "product": "Note"}, "text_overflow"),
+            ({"mode": "text"}, "invalid_source_request"),
+            ({"action": "format"}, "source_action_unavailable"),
+        )
+        for changes, code in errors:
+            with (
+                self.subTest(code=code),
+                self.assertRaisesRegex(SourcePreviewError, "^" + code + "$"),
+            ):
+                preview_source(request | changes)
+
+    def test_note_vbml_bounds_and_heart_use_existing_compiler(self):
+        request = {"mode": "vbml", "action": "preview", "product": "Note"}
+        source = json.dumps(
+            {
+                "style": {"height": 3, "width": 15},
+                "props": {"mark": "❤️°{62}"},
+                "components": [
+                    {
+                        "style": {"height": 1, "width": 1, "absolutePosition": {"x": 14, "y": 2}},
+                        "rawCharacters": [[62]],
+                    },
+                    {"style": {"justify": "center", "align": "center"}, "template": "I{{mark}}U"},
+                ],
+            }
+        )
+        result = preview_source(request | {"source": source})["message"]
+        self.assertEqual((result["rows"], result["columns"]), (3, 15))
+        self.assertEqual(result["bits"][1][5:10], ["I", "Heart", "Heart", "Heart", "U"])
+        self.assertEqual(result["bits"][2][14], "Heart")
+        for edits, error in (
+            ({"product": "Flagship"}, "vbml_dimensions"),
+            ({"source": '{"components":[{"template":"A"}]}'}, "vbml_dimensions"),
+            ({"source": source.replace('"x": 14', '"x": 2147483647')}, "vbml_bounds"),
+        ):
+            with self.assertRaisesRegex(SourcePreviewError, "^" + error + "$"):
+                preview_source(request | {"source": source} | edits)
+        flagship = self.request('{"components":[{"rawCharacters":[[62]]}]}', "vbml")
+        self.assertEqual(flagship["message"]["bits"][0][0], "Degree")
+
     def test_utf16_source_budget_depth_and_expanding_output_match_editor_admission(self):
         message = LogicalMessage.blank().to_json()
         boundary = " " * (128 * 1024 - len(message)) + message
@@ -125,11 +213,23 @@ class SourcePreviewTests(unittest.TestCase):
             path.read_text(encoding="utf-8").split(" = ", 1)[1].rstrip().removesuffix(";")
         )
         self.assertEqual(len(examples), 14)
-        self.assertEqual(len([row for row in examples if row["supported"]]), 13)
+        self.assertEqual(sum(row.get("product", "Flagship") == "Flagship" for row in examples), 13)
         for sample in examples:
-            if sample["supported"]:
-                with self.subTest(name=sample["name"]):
-                    self.assertEqual(self.request(sample["source"], "vbml")["message"]["rows"], 6)
+            with self.subTest(name=sample["name"]):
+                product = sample.get("product", "Flagship")
+                message = preview_source(
+                    {
+                        "mode": "vbml",
+                        "source": sample["source"],
+                        "action": "preview",
+                        "product": product,
+                    }
+                )["message"]
+                if product == "Note":
+                    self.assertEqual(message["rows"], 3)
+                    self.assertEqual(message["bits"][1][6], "Heart")
+                else:
+                    self.assertEqual(message["rows"], 6)
 
     def test_format_and_compact_preserve_semantics(self):
         source = '{"a":[1,true,null],"b":"line\\nnext"}'
@@ -232,6 +332,14 @@ class SourcePreviewTests(unittest.TestCase):
         self.assertEqual(results[-1][1]["message"]["bits"][5][17:22], list("HELLO"))
         self.loop.run_until_complete(handler(hass, connection, {**request, "publish": True}))
         self.assertEqual(errors[-1][1], "invalid_source_request")
+        template = request | {
+            "mode": "template",
+            "product": "Note",
+            "source": "{{status}}",
+            "template_data": '{"status":"A♥"}',
+        }
+        self.loop.run_until_complete(handler(hass, connection, template))
+        self.assertEqual(results[-1][1]["message"]["bits"][2][-2:], ["A", "Heart"])
 
     def test_one_worker_per_connection_and_retired_principals_receive_no_late_payload(self):
         async def verify(retirement):

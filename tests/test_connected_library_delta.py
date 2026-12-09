@@ -53,6 +53,31 @@ class ConnectedLibraryDeltaTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertEqual(delta["entries"][0]["revision"], "3")
         self.assertEqual(delta["generation"], self.generation())
 
+    def test_compact_flagship_renames_return_only_authorized_board_metadata(self):
+        public = self.create("bob", "Flagship peer original")
+        private = self.create("bob", "Flagship private original", private=True)
+        base = self.generation()
+        for board, name in ((public, "Flagship peer rename"), (private, "Flagship private rename")):
+            self.execute("bob", "rename", self.item_arguments(board) | {"name": name})
+        policy = self.request("controller", "policy")
+        self.assertEqual(policy["move_floors"]["board_renames"], base)
+        delta = self.peer_read(base, compact=True)
+        self.assertEqual(delta["entries"], [])
+        self.assertEqual(
+            delta["board_renames"],
+            [
+                dict(
+                    id=public["id"],
+                    revision="2",
+                    category_id=SAVED_CATEGORY_ID,
+                    trashed=False,
+                    name="Flagship peer rename",
+                )
+            ],
+        )
+        self.assertNotIn(private["id"], str(delta))
+        self.assertNotIn("message", str(delta))
+
     def test_peer_decline_diagnostics_are_bounded_and_debug_only(self):
         logger = "custom_components.vestahome.connected_library_delta"
         base = self.generation()
@@ -73,7 +98,7 @@ class ConnectedLibraryDeltaTests(ConnectedLibraryFixture, unittest.TestCase):
             self.assertIsNone(self.peer_read(self.generation()))
         self.assertIn("reason=generation_window", captured.output[0])
 
-    def peer_read(self, base, actor="alice", revision=None):
+    def peer_read(self, base, actor="alice", revision=None, *, compact=False):
         policy = self.request(actor, "policy")
         return self.request(
             actor,
@@ -82,6 +107,7 @@ class ConnectedLibraryDeltaTests(ConnectedLibraryFixture, unittest.TestCase):
             generation=policy["generation"],
             base_generation=base,
             policy_revision=policy["policy_revision"] if revision is None else revision,
+            **({"compact_moves": True} if compact else {}),
         )["delta"]
 
     def test_peer_catches_up_multiple_commits_without_disclosing_private_ids(self):

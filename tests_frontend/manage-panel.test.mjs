@@ -27,18 +27,25 @@ function fixture(){
   return {manager,events,tabs};
 }
 
-test('Note opens only the existing History owner and cannot activate Schedule',async()=>{
+test('Note uses the existing History and Schedule views and retires the product mode on close',async()=>{
   const {manager,events,tabs}=fixture(),trigger={};
   manager.workspace={isConnected:true,_hass:{connection:{}}};
-  await manager.openHistoryForNote(trigger);
+  await manager.openForNote(trigger,undefined,'history');
   assert.equal(manager.noteHistoryOpener,trigger);
-  assert.equal(manager.history.readOnlyNote,true);
-  assert.equal(tabs[0].hidden,true);
+  assert.equal(manager.history.isNoteHistoryScope,true);
+  assert.equal(manager.scheduled.noteMode,trigger);
+  assert.equal(manager.scheduled.noteScheduleScope,'virtual-boards');
+  assert.equal(tabs[0].hidden,undefined);
   await manager.open('scheduled');
-  assert.deepEqual(events,['window',{name:'history',args:[true]}]);
+  assert.deepEqual(events,['window',{name:'history',args:[true]},'close history',{name:'scheduled',args:[false,true]}]);
   manager.endNoteHistory();
-  assert.equal(manager.history.readOnlyNote,false);
-  assert.equal(tabs[0].hidden,false);
+  assert.equal(manager.history.isNoteHistoryScope,false);
+  assert.equal(manager.scheduled.noteMode,null);
+  assert.equal(manager.scheduled.noteScheduleScope,null);
+  manager.dialog.close();
+  await manager.openForNote(trigger,undefined,'scheduled','desk-note');
+  assert.equal(manager.scheduled.noteScheduleScope,'physical-target');
+  assert.equal(manager.scheduled.physicalNoteScheduleEntry,'desk-note');
 });
 
 test('History reads on observation while visible and drops its subscription on close',async()=>{
@@ -47,8 +54,9 @@ test('History reads on observation while visible and drops its subscription on c
   manager.dialog.open=true;manager.active='history';manager.history.scope={};manager.history.observe=()=>reads++;
   manager.watchHistory();const watch=manager.historyWatch;manager.watchHistory();assert.equal(manager.historyWatch,watch);
   await connection.signal('history');await watch.drain();assert.equal(reads,1);
-  manager.active='scheduled';await connection.signal('history');await watch.drain();assert.equal(reads,1);
-  manager.active='history';manager.workspace.isConnected=false;await connection.signal('history');await watch.drain();assert.equal(reads,1);
+  await connection.signal('note_history');await watch.drain();assert.equal(reads,2);
+  manager.active='scheduled';await connection.signal('note_history');await watch.drain();assert.equal(reads,2);
+  manager.active='history';manager.workspace.isConnected=false;await connection.signal('history');await watch.drain();assert.equal(reads,2);
   manager.stopHistoryWatch();assert.equal(manager.historyWatch,null);
 });
 test('Combined manager opens exactly one existing owner and switches tabs without a new window',async()=>{

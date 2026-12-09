@@ -7,7 +7,7 @@ import {PublishActionsPanel,ACTION_TEXT} from './publish-actions-panel.js';
 import {HomeAssistantSettings} from './home-assistant-settings.js';
 import {ProfilePanel,PROFILE_TEXT} from './profile-panel.js';
 import {dialogChrome,savedFeedback} from './dialog-chrome.js';
-import {installSettingsRefresh} from './refresh-menu.js';
+import {installSettingsRefresh} from './recovery-refresh.js';
 import {BoardSettingsPanel} from './board-settings-panel.js';
 import {ApplicationCategorySettings} from './application-category-settings.js';
 import {SettingsInformation} from './settings-information.js';
@@ -51,7 +51,7 @@ export function installSettingsFooter(dialog){
 }
 
 export class SettingsPanel {
-  constructor(workspace,openNoteSettings){
+  constructor(workspace){
     this.workspace=workspace;this.preference=presentationPreference();this.current=this.preference.read();
     this.button=workspace.shadowRoot.querySelector('[data-settings]');
     this.dialog=document.createElement('dialog');this.dialog.className='settings-panel';this.dialog.setAttribute('aria-label',UI_LABELS.Settings);
@@ -122,7 +122,6 @@ export class SettingsPanel {
           <dl data-about-info class="settings-details"></dl><div data-about-links class="settings-links"></div><p data-about-disclaimer></p></div>
         </section>
         <section id="settings-boards" role="tabpanel" aria-labelledby="settings-tab-boards" hidden><div class="settings-section-heading"><h3>${UI_LABELS.SettingsVestaboards}</h3><button type="button" data-board-add>${S.addBoard}</button></div><div data-board-settings></div>
-          <button type="button" data-note-settings hidden>Playground Assistant Note settings</button>
           <p class="settings-accessible-help">${S.automaticReadsUseHomeAssistantListenersWith}</p>
         </section>
         <section id="settings-scheduling" role="tabpanel" aria-labelledby="settings-tab-scheduling" hidden><div class="settings-section-heading"><h3>${S.scheduling}</h3></div><div data-shared-quiet></div></section>
@@ -131,8 +130,6 @@ export class SettingsPanel {
       </div></div><p data-status role="status"></p><button data-close hidden>${UI_LABELS.Close}</button>`;
     workspace.shadowRoot.append(this.dialog);this.boards=new BoardSettingsPanel(this);this.categories=new ApplicationCategorySettings(this);this.information=new SettingsInformation(this);this.gateway=new GatewayManagementPanel(this);this.quiet=new SharedQuietHoursPanel(this);this.actions=new PublishActionsPanel(this);this.button.onclick=()=>this.open();
     this.homeAssistant=new HomeAssistantSettings(this);
-    const noteSettings=this.q('[data-note-settings]');
-    if(openNoteSettings){noteSettings.hidden=false;noteSettings.onclick=openNoteSettings;}
     this.q('[data-close]').onclick=()=>this.dialog.close();this.q('[data-cancel]').onclick=()=>this.dialog.close();
     this.q('form').onsubmit=event=>{event.preventDefault();this.save();};
     this.q('form').oninput=()=>{this.clearFeedback();this.syncEnabled();};
@@ -146,7 +143,7 @@ export class SettingsPanel {
     const setup=(name,owner,action,needed,host=this.q(`[data-settings-footer-page="${name}"] .settings-footer-actions`))=>{
       if(!action||!host)return;owner.readRetry=installSettingsRefresh(action,host,needed);
     };
-    const boards=this.boards;setup('boards',boards,boards.q('[data-board-refresh]'),()=>boards.client.uncertain||Boolean(boards.snapshot?.recovery)||!boards.snapshot&&Boolean(boards.q('[data-board-error]').textContent));
+    const boards=this.boards;setup('boards',boards,boards.q('[data-board-refresh]'),()=>boards.note?.needsRefresh||boards.client.uncertain||Boolean(boards.snapshot?.recovery)||!boards.snapshot&&Boolean(boards.q('[data-board-error]').textContent));
     for(const row of this.categories.sections.values()){const panel=row.panel;setup('categories',panel,panel.q('[data-category-refresh]'),()=>panel.client.unresolved||!panel.page&&Boolean(panel.q('[data-category-error]').textContent),row.footer);}
     const quiet=this.quiet;setup('scheduling',quiet,quiet.refreshButton,()=>Boolean(quiet.client.pending)||quiet.feedback.classList.contains('error'));
     const actions=this.actions;setup('home-assistant',actions,actions.refresh,()=>!actions.current&&actions.feedback.classList.contains('error'));
@@ -154,6 +151,7 @@ export class SettingsPanel {
   }
   q(selector){return this.dialog.querySelector(selector);}
   page(name){
+    if(this.pageName==='boards'&&name!=='boards')this.boards?.closeNoteSettings?.();
     if(this.pageName==='home-assistant'&&name!=='home-assistant')this.homeAssistant?.close();
     if(this.pageName==='scheduling'&&name!=='scheduling')this.quiet?.close();
     if(this.pageName==='categories'&&name!=='categories')this.categories?.close();
@@ -164,6 +162,11 @@ export class SettingsPanel {
     this.tabNavigation?.sync();
     if(changed){const body=this.q('.settings-body');if(body)body.scrollTop=0;const content=this.q('#settings-'+name)?.querySelector?.('.settings-page-content');if(content)content.scrollTop=0;}
     if(changed&&this.dialog.open){if(name==='boards')this.boards?.open();if(name==='customization')this.profile?.open();if(name==='scheduling')this.quiet?.open();if(name==='home-assistant'){if(this.homeAssistant)this.homeAssistant.open();else this.actions?.open();}if(name==='categories')this.categories?.open();if(name==='diagnostics')this.information?.show();if(name==='vestahome')this.gateway?.open();}
+  }
+  openNoteBoard(){
+    if(!this.workspace.isConnected||this.workspace.hass?.user?.is_admin!==true)return;
+    this.open('boards');
+    return this.boards.focusNoteCard();
   }
   async openAddBoard(){
     this.open('boards');

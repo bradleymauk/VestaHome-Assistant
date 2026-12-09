@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from collections.abc import Callable
 
 from .const import DOMAIN
 from .domain.history import HistoryError
@@ -37,8 +38,10 @@ class LibraryHost:
         templates=None,
         schedules=None,
         adoption_receipts=None,
+        report_storage_admission: Callable[[str | None], None] | None = None,
     ):
         self._executor = executor
+        self._report_storage_admission = report_storage_admission
         self.service = LibraryService(
             repository,
             executor,
@@ -90,12 +93,14 @@ class LibraryHost:
 
         check()
         fence = CommitFence(check)
+        registration = CommitFence(check)
         try:
             repository, authority = await self.service._call(
-                partial(attach, self.service, store, fence.claim)
+                partial(attach, self.service, store, fence.claim, registration.claim)
             )
         finally:
             fence.retire()
+            registration.retire()
         check()
         self.connected_library = ConnectedLibraryHost(self, repository, authority)
 
@@ -217,9 +222,13 @@ class LibraryHost:
             await self.service.async_start()
         except LibraryStorageError as error:
             self.error = error.code
+            if self._report_storage_admission is not None:
+                self._report_storage_admission(error.code)
             return
         else:
             self.error = None
+            if self._report_storage_admission is not None:
+                self._report_storage_admission(None)
         if self.service.history_configured:
             try:
                 setup_stage("library_history")
@@ -252,12 +261,13 @@ async def async_setup_library(hass):
     from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 
     from .attribution_store import AttributionStore
+    from .library_repairs import report_role_admission, report_storage_admission
     from .setup_diagnostics import library_setup_stage as setup_stage
 
     if DATA_KEY in hass.data:
         return hass.data[DATA_KEY]
     repository = InstallationRepository(
-        hass.config.path(DOMAIN, "library.sqlite3"), connected_fresh=True
+        hass.config.path(DOMAIN, "library.sqlite3"), connected_fresh=True, upgrade_on_start=True
     )
     attribution = AttributionStore(hass.config.path(DOMAIN, "action-attribution.sqlite3"))
     owner = LibraryHost(
@@ -268,6 +278,7 @@ async def async_setup_library(hass):
         ),
         templates=TemplateStore(hass.config.path(DOMAIN, "templates.sqlite3")),
         schedules=ScheduleStore(hass.config.path(DOMAIN, "schedules.sqlite3")),
+        report_storage_admission=lambda error: report_storage_admission(hass, error),
     )
     hass.data[DATA_KEY] = owner
     from .user_profiles import UserProfiles
@@ -290,9 +301,12 @@ async def async_setup_library(hass):
         try:
             setup_stage("library_attach")
             await owner.async_attach_existing_connected(current)
-        except LibraryError, LibraryStorageError:
+        except (LibraryError, LibraryStorageError) as error:
             owner.error = "connected_unauthorized"
             _LOGGER.error("Connected Library access is unavailable; existing data is unchanged.")
+            report_role_admission(hass, error.code)
+        else:
+            report_role_admission(hass, None)
     if owner.error is None:
         try:
             setup_stage("library_removals")

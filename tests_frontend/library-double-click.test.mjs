@@ -6,7 +6,7 @@ function fixture() {
   const events=[],load={disabled:false},row={dataset:{item:'board'},isConnected:true,setAttribute(){}},detail={};
   const item={id:'board',revision:'1',category_id:'category',is_original:false,trashed:false,message:{bits:[[1]]}};
   const library={open:true,contains:node=>node===row,querySelector:key=>key==='[data-load]'?load:detail,querySelectorAll:()=>[row],close(){this.open=false;}};
-  const value=Object.assign(Object.create(LibraryPanel.prototype),{library,view:'graphics',epoch:1,librarySession:1,working:false,
+  const value=Object.assign(Object.create(LibraryPanel.prototype),{library,view:'boards',epoch:1,librarySession:1,working:false,
     pageEntries:[item],pageScope:{generation:'1',category_id:null},categoryPage:{generation:'1'},selected:item,
     client:{unresolved:false,get:async()=>item,page:async()=>({generation:'1'})},workspace:{isConnected:true,values:[],edit:action=>{events.push('edit');action();},draft:{load:message=>events.push(message)}}});
   value.run=async(_dialog,action)=>{value.working=true;try{await action(()=>{if(!library.open||!value.workspace.isConnected)throw Error('obsolete');});}catch{events.push('rejected');}finally{value.working=false;value.buttons();}};
@@ -22,7 +22,7 @@ test('Carousel double-click uses the existing revalidated Playground load, never
 });
 
 test('Preview double-click loads only the current eligible Graphics or Saved board',async()=>{
-  for(const view of ['graphics','saved']){
+  for(const view of ['boards','saved']){
     const {value,item,events}=fixture();value.view=view;
     await value.doubleClickBoardPreview(item);
     assert.deepEqual(events,['edit',item.message]);

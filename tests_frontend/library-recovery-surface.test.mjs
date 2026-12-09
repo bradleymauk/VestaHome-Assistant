@@ -29,7 +29,7 @@ test('Read failure and uncertain originals independently keep recovery reachable
 }));
 
 test('Active rotation uncertainty shares the same overlay; retired rotation feedback cannot leak into another tab',()=>withRecordDom(()=>{
-  const value=fixture(),notice=recordNode(),status=recordNode('p'),original=recordNode('button');notice.className='rotation-notice';status.dataset.rotationStatus='';original.dataset.original='';notice.append(status,original);value.host.append(notice);
+  const value=fixture(),notice=recordNode(),status=recordNode('p'),original=recordNode('button');notice.className='rotation-notice';status.dataset.rotationStatus='';original.dataset.checkOriginalPublication='';notice.append(status,original);value.host.append(notice);
   notice.hidden=false;original.hidden=false;value.sync();assert.equal(value.host.hidden,false);
   original.hidden=true;status.textContent='Unknown publication';value.sync();assert.equal(value.host.hidden,false);
   notice.hidden=true;value.sync();assert.equal(value.host.hidden,true);assert.equal(status.textContent,'Unknown publication');

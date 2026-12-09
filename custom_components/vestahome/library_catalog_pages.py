@@ -205,7 +205,7 @@ def items(
     return CatalogPage(records.generation, tuple(entries), continuation, previous)
 
 
-def active_category_counts(catalog, visibility):
+def active_category_counts(catalog, visibility, *, include_originals=True):
     """Capture active Board counts in the caller's verified Library transaction."""
     catalog.guard()
     connection = catalog.connection
@@ -222,11 +222,12 @@ def active_category_counts(catalog, visibility):
             parameters,
         )
     )
-    for category, count in connection.execute(
-        "SELECT category_id,count(*) FROM catalog_overlays WHERE purged=0 AND hidden=0 "
-        "GROUP BY category_id"
-    ):
-        counts[category] = counts.get(category, 0) + count
+    if include_originals:
+        for category, count in connection.execute(
+            "SELECT category_id,count(*) FROM catalog_overlays WHERE purged=0 AND hidden=0 "
+            "GROUP BY category_id"
+        ):
+            counts[category] = counts.get(category, 0) + count
     return dict(
         active=str(sum(counts.values())),
         saved_active=str(counts.get(SAVED_CATEGORY_ID, 0)),

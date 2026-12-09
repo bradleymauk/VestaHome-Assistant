@@ -1,5 +1,21 @@
 {
   "entity": {
+    "calendar": {
+      "schedule": {
+        "default": "mdi:calendar-clock"
+      }
+    },
+    "sensor": {
+      "activity": {
+        "default": "mdi:timeline-text-outline"
+      },
+      "connection_status": {
+        "default": "mdi:lan-connect"
+      },
+      "rotation": {
+        "default": "mdi:autorenew"
+      }
+    },
     "button": {
       "refresh": {
         "default": "mdi:refresh"

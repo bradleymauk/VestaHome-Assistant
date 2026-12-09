@@ -8,13 +8,22 @@ import tempfile
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 from custom_components.vestahome.connected_library_wire import parse
-from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
+from custom_components.vestahome.domain.assistant_playground import VIRTUAL_NOTE_SCHEDULE_STORE_ID
+from custom_components.vestahome.domain.history import HistoryError, identity
+from custom_components.vestahome.domain.message import (
+    LogicalMessage,
+    NoteMessage,
+    NoteMessageFormatError,
+)
 from custom_components.vestahome.domain.scheduling import ScheduleError, definition
-from custom_components.vestahome.note_playground import NotePlayground
+from custom_components.vestahome.note_playground import TARGET_ID, NotePlayground
+from custom_components.vestahome.note_schedule_request import note_schedule_request
 from tests.test_animation_player import SocketFreeTestLoop
+from tests.test_schedule_authority import production_body
 
 ACTOR = "a" * 64
 OTHER_ACTOR = "b" * 64
@@ -52,6 +61,28 @@ def frame_with(value):
     return NoteMessage.from_data(frame)
 
 
+async def publish_frame(owner, revision, frame):
+    async def check():
+        pass
+
+    result = await owner.publication(
+        {
+            "op": "publish_execute",
+            "collection": str(uuid4()),
+            "operation": str(uuid4()),
+            "revision": revision,
+            "frame": frame,
+        },
+        ACTOR,
+        check,
+    )
+    return (
+        NoteMessage.from_data(result["frame"]),
+        result["revision"],
+        result["receipt"]["committed"],
+    )
+
+
 class NoteScheduleBoundaryTests(unittest.TestCase):
     def test_existing_scheduler_rejects_note_payload_even_with_a_flagship_target(self):
         schedule = {
@@ -69,19 +100,224 @@ class NoteScheduleBoundaryTests(unittest.TestCase):
 class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
     loop_factory = SocketFreeTestLoop
 
+    async def test_committed_slot_keeps_its_current_hint_after_cancellation_until_next_revision(
+        self,
+    ):
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        class HeldStore(MemoryStore):
+            async def async_save(self, data):
+                entered.set()
+                await release.wait()
+                await super().async_save(data)
+
+        async def check():
+            pass
+
+        store = HeldStore()
+        note = NotePlayground(store)
+        options = {"strategy": "reverse-column", "step_size": 4}
+        request = {
+            "op": "publish_execute",
+            "collection": str(uuid4()),
+            "operation": str(uuid4()),
+            "revision": 0,
+            "frame": frame_with("Heart"),
+        }
+        publication = asyncio.create_task(
+            note.publication(
+                request, ACTOR, check, activity_source="rotation", rotation_options=options
+            )
+        )
+        await entered.wait()
+        publication.cancel()
+        release.set()
+        with self.assertRaises(asyncio.CancelledError):
+            await publication
+        self.assertEqual((await note.snapshot())["rotation_transition"], options)
+        self.assertNotIn("rotation_transition", store.data)
+        self.assertNotIn("rotation_transition", await NotePlayground(store).snapshot())
+        await publish_frame(note, 1, frame_with("A"))
+        self.assertNotIn("rotation_transition", await note.snapshot())
+
+    async def test_browser_publication_rechecks_admin_before_commit(self):
+        root = Path(__file__).parents[1] / "custom_components/vestahome"
+        lease = production_body(root / "library_websocket.py", "_RequestLease", {})
+        path = root / "note_playground_websocket.py"
+        namespace = {
+            "__package__": "custom_components.vestahome",
+            "_RequestLease": lease,
+            "_DATA_KEY": "note",
+            "_LEASE": "lease",
+            "_BROWSER_PUBLICATIONS": str(uuid4()),
+            "hashlib": hashlib,
+            "identity": identity,
+            "TARGET_ID": TARGET_ID,
+            "HistoryError": HistoryError,
+            "NoteMessage": NoteMessage,
+            "NoteMessageFormatError": NoteMessageFormatError,
+        }
+        production_body(path, "_note_request", namespace)
+        send = production_body(path, "note_send", namespace)
+        current = production_body(path, "note_current", namespace)
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        class HeldStore(MemoryStore):
+            async def async_load(self):
+                entered.set()
+                await release.wait()
+                return await super().async_load()
+
+        store = HeldStore()
+        note = NotePlayground(store)
+        replies = []
+        connection = SimpleNamespace(
+            user=SimpleNamespace(is_admin=True, id="admin"),
+            subscriptions={},
+            send_result=lambda *args: replies.append(("result", args)),
+            send_error=lambda *args: replies.append(("error", args)),
+        )
+        hass = SimpleNamespace(
+            data={"note": note},
+            auth=SimpleNamespace(
+                async_get_refresh_token=lambda _token: SimpleNamespace(token_type="normal")
+            ),
+        )
+        target = {"id": 1, "type": "vestahome/current", "product": "Note", "entry_id": TARGET_ID}
+        command = target | {
+            "type": "vestahome/send",
+            "operation": str(uuid4()),
+            "revision": 0,
+            "message": frame_with("A").to_json(),
+        }
+        await current(hass, connection, target | {"entry_id": "flagship"})
+        await send(hass, connection, command | {"message": LogicalMessage.blank().to_json()})
+        self.assertEqual([result[1][1] for result in replies], ["invalid_request", "invalid_note"])
+        replies.clear()
+        task = asyncio.create_task(send(hass, connection, command))
+        try:
+            async with asyncio.timeout(2):
+                await entered.wait()
+            connection.user.is_admin = False
+        finally:
+            release.set()
+        await task
+        self.assertEqual(replies[0][0], "error")
+        self.assertEqual(replies[0][1][1], "unauthorized")
+        self.assertIsNone(store.data)
+        self.assertEqual(connection.subscriptions, {})
+        connection.user.is_admin = True
+        profile = {"appearance": "White", "area_id": "office"}
+        profiled = await note.set_preferences(0, profile=profile)
+        command["revision"] = profiled["revision"]
+        entered.clear()
+        release.clear()
+        observation = asyncio.create_task(current(hass, connection, target))
+        async with asyncio.timeout(2):
+            await entered.wait()
+        publication = asyncio.create_task(send(hass, connection, command | {"id": 2}))
+        await asyncio.sleep(0)
+        self.assertEqual(len(connection.subscriptions), 2)
+        release.set()
+        await asyncio.gather(observation, publication)
+        committed = replies[-1][1][1]
+        self.assertTrue(committed["receipt"]["committed"])
+        self.assertEqual(committed["profile"], profile)
+        await current(hass, connection, target)
+        self.assertEqual(replies[-1][1][1]["frame"], frame_with("A").to_data())
+        lookup = target | {"operation": command["operation"]}
+        await current(hass, connection, lookup)
+        self.assertEqual(replies[-1][1][1], committed)
+        connection.user = SimpleNamespace(is_admin=True, id="other-admin")
+        await current(hass, connection, lookup)
+        self.assertIsNone(replies[-1][1][1]["receipt"])
+        self.assertEqual(store.data["revision"], 2)
+
+    async def test_shared_schedule_request_keeps_note_revision_and_commit_admission(self):
+        store = MemoryStore()
+        note = NotePlayground(store)
+        scheduled = await note.change_schedule(
+            0,
+            "create",
+            datetime(2026, 12, 1, tzinfo=UTC),
+            local="2026-12-02T08:00",
+            repeat="once",
+            timezone="UTC",
+            proposed=NoteMessage.blank(),
+        )
+        row_id = scheduled["entries"][0]["id"]
+        change = dict(
+            op="delete",
+            store_id=VIRTUAL_NOTE_SCHEDULE_STORE_ID,
+            generation="1",
+            id=row_id,
+            confirm=True,
+            request_id=str(uuid4()),
+        )
+        request = {"product": "Note", **change}
+        original = dict(
+            product="Note",
+            op="original",
+            store_id=VIRTUAL_NOTE_SCHEDULE_STORE_ID,
+            operation=change["request_id"],
+        )
+
+        async def call(payload, admission=lambda: None, *, user_id="admin"):
+            return json.loads(
+                await note_schedule_request(note, payload, "UTC", admission, user_id=user_id)
+            )
+
+        checks = 0
+
+        def check():
+            nonlocal checks
+            checks += 1
+            if checks == 2:
+                raise ScheduleError("blocked")
+
+        with self.assertRaisesRegex(ScheduleError, "blocked"):
+            await call(request, check)
+        self.assertEqual(await note.schedules(), scheduled)
+        self.assertIsNone((await call(original))["receipt"])
+        for invalid in (
+            original | {"operation": "not-a-uuid"},
+            original | {"store_id": str(uuid4())},
+            original | {"generation": "1"},
+        ):
+            with (
+                self.subTest(fields=invalid),
+                self.assertRaisesRegex(ScheduleError, "invalid_schedule_request"),
+            ):
+                await call(invalid)
+        with self.assertRaisesRegex(ScheduleError, "stale_schedules"):
+            await call(request | {"generation": "0"})
+        with self.assertRaisesRegex(ScheduleError, "invalid_schedule_request"):
+            await call(request | {"confirm": False})
+        result = await call(request)
+        self.assertEqual(result["entries"], [])
+        self.assertEqual(result["revision"], 2)
+        note = NotePlayground(store)
+        await note.set_preferences(2, visible=False)
+        recovered = await call(original)
+        self.assertEqual(recovered["revision"], 3)
+        self.assertEqual(recovered["receipt"], {"request_id": change["request_id"], "revision": 2})
+        self.assertIsNone((await call(original, user_id="different-admin"))["receipt"])
+        with self.assertRaisesRegex(ScheduleError, "schedule_action_pending"):
+            await call(request)
+
     async def test_retired_authority_discards_replies_and_can_recover_committed_original(self):
         store = MemoryStore()
         note = NotePlayground(store)
         collection, operation = str(uuid4()), str(uuid4())
         frame = frame_with("Heart")
         publish = dict(
-            op="note_pair_publish",
+            op="publish_execute",
             collection=collection,
             operation=operation,
             revision=0,
             frame=frame,
         )
-        lookup = dict(op="note_pair_original", collection=collection, operation=operation)
+        lookup = dict(op="publish_original", collection=collection, operation=operation)
 
         async def denied():
             raise PermissionError("Synthetic retired authority.")
@@ -94,10 +330,10 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
                 await denied()
 
         with self.assertRaises(PermissionError):
-            await note.paired(publish, ACTOR, denied)
+            await note.publication(publish, ACTOR, denied)
         self.assertIsNone(store.data)
         with self.assertRaises(PermissionError):
-            await note.paired(publish, ACTOR, retire_after_commit)
+            await note.publication(publish, ACTOR, retire_after_commit)
         committed = copy.deepcopy(store.data)
         self.assertEqual(await note.read(), (frame, 1))
 
@@ -110,11 +346,11 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
                 await denied()
 
         with self.assertRaises(PermissionError):
-            await note.paired(lookup, ACTOR, retire_during_lookup)
+            await note.publication(lookup, ACTOR, retire_during_lookup)
         self.assertEqual(store.data, committed)
         reopened = NotePlayground(store)
-        self.assertIsNone((await reopened.paired(lookup, OTHER_ACTOR, allowed))["receipt"])
-        recovered = await reopened.paired(lookup, ACTOR, allowed)
+        self.assertIsNone((await reopened.publication(lookup, OTHER_ACTOR, allowed))["receipt"])
+        recovered = await reopened.publication(lookup, ACTOR, allowed)
         self.assertTrue(recovered["receipt"]["committed"])
         self.assertEqual(recovered["frame"], frame.to_data())
         self.assertEqual(store.data, committed)
@@ -221,24 +457,69 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
         independent = NotePlayground(MemoryStore())
         expected = frame_with("Heart")
         self.assertEqual(await note.read(), (NoteMessage.blank(), 0))
-        self.assertEqual(await note.publish(0, expected), (expected, 1, True))
+        self.assertEqual(await publish_frame(note, 0, expected), (expected, 1, True))
         self.assertEqual(await NotePlayground(storage).read(), (expected, 1))
         self.assertEqual(await independent.read(), (NoteMessage.blank(), 0))
         self.assertEqual(NoteMessage.from_json(expected.to_json()), expected)
         with self.assertRaises(ValueError):
-            await note.publish(1, LogicalMessage.blank())
+            await publish_frame(note, 1, LogicalMessage.blank())
         with self.assertRaises(ValueError):
             NoteMessage.from_json(LogicalMessage.blank().to_json())
+
+    async def test_profile_is_durable_and_checked_against_reviewed_revision(self):
+        storage = MemoryStore()
+        note = NotePlayground(storage)
+        frame = frame_with("Heart")
+        await publish_frame(note, 0, frame)
+        profile = {"appearance": "White", "area_id": "office"}
+        saved = await note.set_preferences(1, profile=profile)
+        self.assertTrue(saved["committed"])
+        self.assertEqual(saved["revision"], 2)
+        reopened = NotePlayground(storage)
+        self.assertEqual(await reopened.read(), (frame, 2))
+        self.assertEqual((await reopened.snapshot())["profile"], profile)
+        stale = await reopened.set_preferences(1, profile={"appearance": "Black", "area_id": None})
+        self.assertFalse(stale["committed"])
+        self.assertEqual(stale["profile"], profile)
+
+    async def test_appearance_can_preserve_a_deleted_area_but_cannot_select_one(self):
+        note = NotePlayground(MemoryStore())
+        await note.set_preferences(0, profile={"appearance": "White", "area_id": "removed"})
+
+        def reject_missing_area(area):
+            if area is not None:
+                raise ValueError("Area is unavailable.")
+
+        same_area = await note.set_preferences(
+            1,
+            profile={"appearance": "Black", "area_id": "removed"},
+            admit_area_change=reject_missing_area,
+        )
+        self.assertTrue(same_area["committed"])
+        self.assertEqual(same_area["profile"], {"appearance": "Black", "area_id": "removed"})
+        with self.assertRaisesRegex(ValueError, "Area is unavailable"):
+            await note.set_preferences(
+                2,
+                profile={"appearance": "White", "area_id": "also-removed"},
+                admit_area_change=reject_missing_area,
+            )
+        self.assertEqual((await note.snapshot())["revision"], 2)
+        cleared = await note.set_preferences(
+            2,
+            profile={"appearance": "Black", "area_id": None},
+            admit_area_change=reject_missing_area,
+        )
+        self.assertIsNone(cleared["profile"]["area_id"])
 
     async def test_conflicting_writes_serialize_and_failed_write_leaves_note_intact(self):
         storage = MemoryStore()
         note = NotePlayground(storage)
         left, right = frame_with("A"), frame_with("B")
-        writes = await asyncio.gather(note.publish(0, left), note.publish(0, right))
+        writes = await asyncio.gather(publish_frame(note, 0, left), publish_frame(note, 0, right))
         self.assertEqual(writes, [(left, 1, True), (left, 1, False)])
         storage.reject_save = True
         with self.assertRaises(OSError):
-            await note.publish(1, right)
+            await publish_frame(note, 1, right)
         self.assertEqual(await note.read(), (left, 1))
 
     async def test_visibility_clears_favorite_durably_and_stale_favorite_cannot_restore_it(self):
@@ -262,16 +543,96 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(
             (await reopened.set_preferences(hidden["revision"], favorite=True))["committed"]
         )
-        self.assertFalse((await reopened.publish(hidden["revision"], frame_with("A")))[2])
+        with self.assertRaisesRegex(ValueError, "hidden"):
+            await publish_frame(reopened, hidden["revision"], frame_with("A"))
         shown = await reopened.set_preferences(hidden["revision"], visible=True)
         self.assertTrue(shown["visible"])
         self.assertFalse(shown["favorite"])
+
+    async def test_paired_favorite_is_typed_exact_and_never_captures_history(self):
+        collection, operation = str(uuid4()), str(uuid4())
+        admission_lost = False
+
+        class TransactionalStore(MemoryStore):
+            async def async_save_with_history(self, data, captures, *, before_commit=None):
+                self_test.assertEqual(captures, ())
+                if before_commit is not None:
+                    before_commit()
+                await self.async_save(data)
+
+        def commit():
+            if admission_lost:
+                raise PermissionError("synthetic revoked administrator")
+
+        async def check():
+            pass
+
+        def request(op, **fields):
+            return parse(
+                json.dumps(
+                    dict(
+                        version=2,
+                        op=op,
+                        collection=collection,
+                        operation=operation,
+                        product="Note",
+                        target=TARGET_ID,
+                        **fields,
+                    )
+                )
+            )
+
+        self_test = self
+        storage = TransactionalStore()
+        note = NotePlayground(storage)
+        update = request("board_settings_update", revision="0", favorite=True)
+        original = request("board_settings_original")
+        admission_lost = True
+        with self.assertRaises(PermissionError):
+            await note.publication(update, ACTOR, check, before_commit=commit)
+        self.assertIsNone((await note.publication(original, ACTOR, check))["receipt"])
+        self.assertFalse((await note.snapshot())["favorite"])
+        admission_lost = False
+        applied = await note.publication(update, ACTOR, check, before_commit=commit)
+        self.assertTrue(applied["favorite"])
+        self.assertEqual(applied["revision"], 1)
+        self.assertTrue(applied["receipt"]["committed"])
+        reopened = NotePlayground(storage)
+        self.assertEqual(await reopened.publication(original, ACTOR, check), applied)
+        self.assertIsNone((await reopened.publication(original, OTHER_ACTOR, check))["receipt"])
+        with self.assertRaises(ValueError):
+            await reopened.publication(request("publish_original"), ACTOR, check)
+        hidden = await reopened.set_preferences(1, visible=False)
+        self.assertFalse(hidden["favorite"])
+        self.assertEqual(
+            (await reopened.publication(original, ACTOR, check))["receipt"], applied["receipt"]
+        )
+        operation = str(uuid4())
+        late = await reopened.publication(
+            request("board_settings_update", revision="1", favorite=True),
+            ACTOR,
+            check,
+            before_commit=commit,
+        )
+        self.assertFalse(late["receipt"]["committed"])
+        self.assertFalse(late["favorite"])
 
     async def test_paired_wire_recovers_committed_original_after_lost_reply_and_native_update(self):
         collection, operation = str(uuid4()), str(uuid4())
 
         def request(op, **fields):
-            return parse(json.dumps(dict(version=2, op=op, collection=collection, **fields)))
+            return parse(
+                json.dumps(
+                    dict(
+                        version=2,
+                        op=op,
+                        collection=collection,
+                        product="Note",
+                        target="urn:vestahome:assistant-playground:note:v1",
+                        **fields,
+                    )
+                )
+            )
 
         async def check():
             return None
@@ -280,19 +641,26 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "note.json"
             note = NotePlayground(FileStore(path))
-            self.assertEqual(await note.publish(0, frame_with("A")), (frame_with("A"), 1, True))
+            self.assertEqual(
+                await publish_frame(note, 0, frame_with("A")), (frame_with("A"), 1, True)
+            )
             note = NotePlayground(FileStore(path))
-            current = await note.paired(request("note_pair_current"), ACTOR, check)
+            current = await note.publication(request("target_current"), ACTOR, check)
             self.assertEqual(current["frame"], frame_with("A").to_data())
             publish = request(
-                "note_pair_publish", operation=operation, revision="1", frame=proposed.to_data()
+                "publish_execute",
+                operation=operation,
+                revision="1",
+                frame=proposed.to_data(),
+                permit=str(uuid4()),
+                confirmed=False,
             )
-            await note.paired(publish, ACTOR, check)  # Deliberately lose the reply.
+            await note.publication(publish, ACTOR, check)  # Deliberately lose the reply.
             reopened = NotePlayground(FileStore(path))
             self.assertEqual(await reopened.read(), (proposed, 2))
-            await reopened.publish(2, frame_with("B"))
-            original = request("note_pair_original", operation=operation)
-            result = await reopened.paired(original, ACTOR, check)
+            await publish_frame(reopened, 2, frame_with("B"))
+            original = request("publish_original", operation=operation)
+            result = await reopened.publication(original, ACTOR, check)
             self.assertEqual(
                 result["receipt"],
                 {
@@ -303,19 +671,26 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
                 },
             )
             self.assertEqual((result["frame"], result["revision"]), (frame_with("B").to_data(), 3))
-            self.assertIsNone((await reopened.paired(original, OTHER_ACTOR, check))["receipt"])
-            self.assertEqual(await reopened.paired(publish, ACTOR, check), result)
+            self.assertIsNone((await reopened.publication(original, OTHER_ACTOR, check))["receipt"])
+            self.assertEqual(await reopened.publication(publish, ACTOR, check), result)
             stale = request(
-                "note_pair_publish", operation=str(uuid4()), revision="1", frame=proposed.to_data()
+                "publish_execute",
+                operation=str(uuid4()),
+                revision="1",
+                frame=proposed.to_data(),
+                permit=str(uuid4()),
+                confirmed=False,
             )
-            self.assertFalse((await reopened.paired(stale, ACTOR, check))["receipt"]["committed"])
+            self.assertFalse(
+                (await reopened.publication(stale, ACTOR, check))["receipt"]["committed"]
+            )
             self.assertEqual(await reopened.read(), (frame_with("B"), 3))
 
     async def test_revocation_at_admission_leaves_state_and_original_unchanged(self):
         note = NotePlayground(MemoryStore())
         collection, operation = str(uuid4()), str(uuid4())
         request = dict(
-            op="note_pair_publish",
+            op="publish_execute",
             collection=collection,
             operation=operation,
             revision=0,
@@ -326,7 +701,7 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
             raise PermissionError
 
         with self.assertRaises(PermissionError):
-            await note.paired(request, ACTOR, revoked)
+            await note.publication(request, ACTOR, revoked)
         self.assertEqual(await note.read(), (NoteMessage.blank(), 0))
 
     async def test_expired_paired_receipt_does_not_change_the_current_frame(self):
@@ -339,9 +714,9 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
 
         for revision, operation in enumerate(operations):
             frame = frame_with("Heart" if revision % 2 else "A")
-            result = await note.paired(
+            result = await note.publication(
                 dict(
-                    op="note_pair_publish",
+                    op="publish_execute",
                     collection=collection,
                     operation=operation,
                     revision=revision,
@@ -353,8 +728,8 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(result["receipt"]["committed"])
 
         async def lookup(operation):
-            return await note.paired(
-                dict(op="note_pair_original", collection=collection, operation=operation),
+            return await note.publication(
+                dict(op="publish_original", collection=collection, operation=operation),
                 ACTOR,
                 check,
             )
@@ -376,9 +751,9 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
         async def check():
             return None
 
-        await note.paired(
+        await note.publication(
             dict(
-                op="note_pair_publish",
+                op="publish_execute",
                 collection=collection,
                 operation=operation,
                 revision=0,
@@ -388,7 +763,7 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
             check,
         )
         checkpoint = copy.deepcopy(store.data)
-        lookup = dict(op="note_pair_original", collection=collection, operation=operation)
+        lookup = dict(op="publish_original", collection=collection, operation=operation)
         receipt = checkpoint["receipts"][0]
         invalid = (
             [receipt, receipt],
@@ -404,9 +779,9 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
                 store.data = copy.deepcopy(checkpoint | {"receipts": damaged})
                 before = copy.deepcopy(store.data)
                 with self.assertRaises(ValueError):
-                    await NotePlayground(store).paired(lookup, ACTOR, check)
+                    await NotePlayground(store).publication(lookup, ACTOR, check)
                 self.assertEqual(store.data, before)
         store.data = checkpoint
-        result = await NotePlayground(store).paired(lookup, ACTOR, check)
+        result = await NotePlayground(store).publication(lookup, ACTOR, check)
         self.assertTrue(result["receipt"]["committed"])
         self.assertEqual(result["frame"], frame.to_data())

@@ -17,6 +17,10 @@ test('Decorative board identity previews center names, place location below and 
   const bits=boardIdentityPreview('Kitchen board','Kitchen',glyphs);assert.equal(bits.length,132);
   assert.equal(bits.slice(48,61).join(''),'KITCHENBlankBOARD');assert.equal(bits.slice(110,127).join(''),'LOCATION:BlankKITCHEN');
   const long=boardIdentityPreview('A'.repeat(200),'B'.repeat(200),glyphs);assert.equal(long.length,132);assert.deepEqual(long.slice(-3),['.','.','.']);assert.ok(long.includes('.'));
+  const note=boardIdentityPreview('Desk Note','Library',glyphs,'Note');
+  assert.equal(note.length,45);
+  assert.equal(note.slice(3,12).join(''),'DESKBlankNOTE');
+  assert.deepEqual(note.slice(30,33),['R','Y','Blank']);
 });
 class Element {
   constructor(tag='div'){this.tagName=tag;this.children=[];this.dataset={};this.classList={add(){}};this.value='';this.textContent='';this.open=false;}
@@ -51,7 +55,7 @@ function fixture(){
   const panel=Object.create(BoardSettingsPanel.prototype),nodes=new Map();
   for(const name of ['rows','recovery','error','status','save','refresh','missing-default','add'])nodes.set(`[data-board-${name}]`,new Element());
   nodes.set('[data-preferred]',new Element('select'));
-  Object.assign(panel,{generation:0,busy:false,inputs:new Map(),fields:new Map(),client:{uncertain:false},settings:{dialog:{open:true},current:{finish:'Black'}},host:new Element(),q:key=>nodes.get(key)});
+  Object.assign(panel,{generation:0,busy:false,inputs:new Map(),fields:new Map(),client:{uncertain:false},settings:{dialog:{open:true},pageName:'boards',current:{finish:'Black'}},host:new Element(),q:key=>nodes.get(key)});
   panel.workspace={isConnected:true,hass:{connection:{}},entryId:'physical',draft:{cells:['A']},capabilities:{display:{},boards:[]},shadowRoot:new Element(),libraryPanel:{renderer(){}},update(){},renderPreview(){},applyBoardAppearance(){},stopPreview(){},stopCurrentMotion(){},startCurrentMotion(){}};
   panel.native=new BoardNativeActions(panel);return {panel,nodes};
 }
@@ -64,7 +68,7 @@ test('Combined codec freezes native metadata, Areas and recovery; unknown or mal
 });
 
 test('Combined client routes only management commands and recovery requires an explicit recorded baseline',async()=>{
-  const calls=[],hass={connection:{},callWS:async command=>{calls.push(command);return snapshot();}},client=new BoardSettingsClient(()=>hass,{management:true});
+  const calls=[],hass={connection:{},user:{id:'admin',is_admin:true},callWS:async command=>{calls.push(command);return snapshot();}},client=new BoardSettingsClient(()=>hass,{management:true});
   await client.read();await client.save({baseline:'a'.repeat(64)});await client.recover('b'.repeat(64),true);
   assert.deepEqual(calls.map(call=>[call.type,call.action]),[['vestahome/board_management','read'],['vestahome/board_management','save'],['vestahome/board_management','keep_current']]);
   assert.deepEqual(JSON.parse(calls[2].settings),{baseline:'b'.repeat(64),confirm:true});
@@ -73,7 +77,7 @@ test('Combined client routes only management commands and recovery requires an e
 
 test('Recovery snapshot keeps Save blocked until an authoritative review is completed',async()=>{
   let reply=snapshot({recovery:{can_finish:false,requested:{preferred_entry_id:null,boards:[]}}});
-  const client=new BoardSettingsClient(()=>({connection,callWS:async()=>reply}),{management:true}),connection={};
+  const client=new BoardSettingsClient(()=>({connection,user:{id:'admin',is_admin:true},callWS:async()=>reply}),{management:true}),connection={};
   await client.read();assert.equal(client.uncertain,true);await assert.rejects(client.save({}));reply=snapshot();await client.recover(reply.baseline,true);assert.equal(client.uncertain,false);
 });
 
@@ -172,7 +176,7 @@ test('Connection Test is read-only and leaves drafts and observed stream ownersh
 }));
 
 test('Settings board loading keeps the footer silent while pending and still reports failure',()=>dom(async()=>{
-  const {panel,nodes}=fixture(),read=deferred();panel.client.read=()=>read.promise;
+  const {panel,nodes}=fixture(),read=deferred();panel.client.readWorkspace=()=>read.promise;
   const work=panel.open();
   assert.equal(panel.busy,true);assert.equal(nodes.get('[data-board-status]').textContent,'');
   assert.equal(nodes.get('[data-board-save]').disabled,true);
@@ -187,6 +191,39 @@ test('Settings board saving keeps the footer silent and retains uncertain-outcom
   save.reject(Error('synthetic lost reply'));await work;
   assert.equal(panel.client.uncertain,true);assert.ok(nodes.get('[data-board-error]').textContent);
   assert.equal(nodes.get('[data-board-status]').textContent,'');
+}));
+
+test('Physical Board hide and show lost replies are resolved by a read, for both products',()=>dom(async()=>{
+  for(const product of ['Flagship','Note']){
+    const {panel,nodes}=fixture(),calls=[];
+    let visible=true,revision=0;
+    const current=()=>snapshot({revision:String(revision),boards:[{...row(),...(product==='Note'?{product}:{}),visible},row(true)]});
+    const hass=panel.workspace.hass;hass.user={id:'admin',is_admin:true};
+    hass.callWS=async command=>{
+      calls.push(command.action);
+      if(command.action==='read_workspace')return {boards:current(),note:null};
+      assert.equal(command.action,'save');
+      const draft=JSON.parse(command.settings);
+      assert.equal(draft.revision,String(revision));
+      visible=!draft.hidden_entry_ids.includes('physical');revision++;
+      throw Error('synthetic reply lost after commit');
+    };
+    panel.client=new BoardSettingsClient(()=>hass,{management:true});
+    panel.adopt(boardManagementSnapshot(current()));
+    for(const requested of [false,true]){
+      const card=nodes.get('[data-board-rows]').children[0];
+      const button=card.querySelectorAll('button').find(candidate=>candidate.title===(requested?'show':'hide'));
+      assert.ok(button);
+      await button.onclick();
+      assert.equal(panel.client.uncertain,true);
+      assert.equal(panel.snapshot.boards[0].visible,!requested);
+      assert.equal(panel.canNativeAction(),false);
+      await panel.open();
+      assert.equal(panel.client.uncertain,false);
+      assert.equal(panel.snapshot.boards[0].visible,requested);
+    }
+    assert.deepEqual(calls,['save','read_workspace','save','read_workspace']);
+  }
 }));
 
 test('Connection Test names the HA display board in success and failure results',()=>dom(async()=>{
@@ -219,7 +256,8 @@ test('Confirmed deletion refreshes metadata and selects the next physical board 
     const {panel}=fixture(),other={...row(),entry_id:'second',name:'Second'};
     panel.adopt(boardManagementSnapshot(snapshot({boards:[row(),other,row(true)]})));
     panel.workspace.entryId='physical';const calls=[];panel.confirm=async()=>true;panel.workspace.hass.callApi=async(...args)=>calls.push(args);
-    panel.workspace.picker={value:'physical',replaceChildren(){},onchange:async()=>{panel.workspace.entryId=panel.workspace.picker.value;}};
+    panel.workspace.picker={value:'physical'};
+    panel.workspace.selectFlagshipTarget=async target=>{panel.workspace.entryId=target;};
     panel.open=async()=>panel.adopt(boardManagementSnapshot(snapshot({boards:physicalRemains?[other,row(true)]:[row(true)]})));
     await panel.native.remove(panel.snapshot.boards[0]);assert.deepEqual(calls,[['DELETE','config/config_entries/entry/physical']]);
     assert.equal(panel.workspace.entryId,physicalRemains?'second':'playground');assert.equal(panel.client.uncertain,false);
@@ -254,6 +292,65 @@ test('Explicit No room works without rooms; obsolete inline changes cannot admit
     await Promise.resolve();const review=actions.roomReview,credentials=[...actions.secretFields],verify=actions.dialog.querySelectorAll('button').find(button=>button.className==='primary');
     if(mode==='empty'){assert.equal(verify.disabled,true);assert.ok(review.host.textContent.includes(T.reconcileRoomEmpty));review.select.value='';review.select.emit('change');assert.equal(verify.disabled,false);}else{panel.snapshot={...panel.snapshot};review.select.value='living';review.select.emit('change');assert.equal(verify.disabled,true);assert.deepEqual(calls,[]);}
     actions.close();assert.equal(actions.roomReview,null);assert.equal(review.host.removed,true);assert.ok(credentials.every(field=>field.value===''));assert.deepEqual(calls,[['DELETE','config/config_entries/flow/held-room']]);
+  }
+}));
+
+test('Physical import sends the explicit No room choice and retains it after a verification error',()=>dom(async()=>{
+  for(const product of ['Flagship','Note']){
+    const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot({areas:[]})));
+    const actions=panel.native,calls=[];actions.hass=panel.workspace.hass;
+    const form={type:'form',flow_id:'room-import',step_id:'board',
+      description_placeholders:{address_checked_origin:'http://synthetic.invalid',import_ready:'true',import_location:'Missing room',configuration_product:product},
+      data_schema:[{name:'board_id',default:'SYNTHETIC'},{name:'origin',default:'http://synthetic.invalid'}]};
+    actions.hass.callApi=async(...args)=>{
+      calls.push(args);return {...form,errors:{base:'cannot_connect'},data_schema:[...form.data_schema,{name:'area_reviewed',default:true}]};
+    };
+    actions.show({...form,data_schema:[...form.data_schema,{name:'api_key',default:'synthetic-key'},{name:'enablement_token',default:'synthetic-token'}]},null);
+    const verify=()=>actions.dialog.querySelectorAll('button').find(button=>button.className==='primary');
+    const area=actions.roomReview.select;
+    assert.equal(verify().disabled,true);
+    area.value='';area.emit('change');
+    assert.equal(verify().disabled,false);
+    await verify().onclick();
+    assert.equal(calls[0][2].area_id,'');
+    assert.equal(calls[0][2].area_reviewed,true);
+    assert.equal(actions.roomReview,null);
+    assert.equal(actions.configurationMetadata().Location,'No Area');
+    assert.ok(actions.secretFields.every(field=>field.value===''));
+    actions.close();
+  }
+}));
+
+test('A lost native configuration import reply is recovered through Settings without submitting again',()=>dom(async()=>{
+  for(const product of ['Flagship','Note']){
+    const {panel}=fixture(),calls=[];const hass=panel.workspace.hass;
+    hass.user={id:'admin',is_admin:true};
+    const initial=snapshot();let saved=initial;
+    panel.client=new BoardSettingsClient(()=>hass,{management:true});
+    panel.adopt(boardManagementSnapshot(initial));
+    hass.callApi=async(method,path,input)=>{
+      calls.push([method,path]);
+      if(method==='DELETE')return;
+      assert.equal(method,'POST');assert.equal(input.board_id,'SYNTHETIC-IMPORT');
+      const board={...row(),entry_id:'imported',name:'Imported',board_id:input.board_id,...(product==='Note'?{product}:{})};
+      saved={...initial,revision:'1',boards:[...initial.boards,board]};
+      throw Error('synthetic reply lost after registration');
+    };
+    hass.callWS=async command=>{calls.push([command.type,command.action]);return {boards:saved,note:null};};
+    const actions=panel.native;actions.hass=hass;
+    actions.show({type:'form',flow_id:'import-original',step_id:'board',description_placeholders:{
+      address_checked_origin:'http://imported.invalid',import_ready:'true',import_location:'Living room',configuration_product:product},
+      data_schema:Object.entries({board_id:'SYNTHETIC-IMPORT',origin:'http://imported.invalid',name:'Imported',
+        api_key:'synthetic-key',enablement_token:'synthetic-token',area_id:'living',area_reviewed:true}).map(([name,value])=>({name,default:value}))},null);
+    await actions.dialog.querySelectorAll('button').find(button=>button.className==='primary').onclick();
+    assert.equal(actions.dialog,null);
+    assert.equal(panel.client.uncertain,true);
+    await panel.open();
+    const imported=panel.snapshot.boards.find(board=>board.entry_id==='imported');
+    assert.equal(imported?.board_id,'SYNTHETIC-IMPORT');assert.equal(imported?.product??'Flagship',product);
+    assert.equal(panel.client.uncertain,false);
+    assert.equal(calls.filter(([method])=>method==='POST').length,1);
+    assert.deepEqual(calls.at(-1),['vestahome/board_management','read_workspace']);
   }
 }));
 
@@ -294,11 +391,22 @@ test('Native setup starts only the selected integration; late initial flow is ca
   const pending=panel.native.begin();panel.native.close();wait.resolve({type:'menu',flow_id:'late-flow'});await pending;assert.deepEqual(calls,[['POST','config/config_entries/flow',{handler:'vestahome'}],['DELETE','config/config_entries/flow/late-flow']]);assert.equal(panel.native.dialog,null);
 }));
 
-test('Product choice matches three WPF device cards and a separate Playground action',()=>dom(()=>{
+test('Product choice offers Note setup alongside Flagship and Playground',()=>dom(async()=>{
   const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const actions=panel.native;actions.hass=panel.workspace.hass;
-  actions.show({type:'menu',step_id:'user',flow_id:'type-flow',menu_options:['board','playground']},null);
+  const calls=[];
+  panel.workspace.hass.callApi=async(...args)=>{calls.push(args);return {
+    type:'form',step_id:'board',flow_id:'type-flow',data_schema:[{name:'name',default:'Vestaboard Note'}],
+    description_placeholders:{configuration_product:'Note'},
+  };};
+  actions.show({type:'menu',step_id:'user',flow_id:'type-flow',menu_options:['board','note','playground']},null);
   const buttons=actions.dialog.querySelectorAll('button'),cards=buttons.filter(button=>button.dataset.setupType);
-  assert.deepEqual(cards.map(card=>card.dataset.setupType),['board','note','array']);assert.equal(cards[1].disabled,true);assert.equal(cards[2].disabled,true);assert.equal(cards[1].title,T.unsupported);assert.ok(buttons.some(button=>button.textContent===T.usePlayground));assert.equal(actions.dialog.dataset.setupTypes,'true');
+  assert.deepEqual(cards.map(card=>card.dataset.setupType),['board','note','array']);
+  assert.ok(!cards[1].disabled);assert.equal(cards[1].title,cards[0].title);assert.equal(cards[2].disabled,true);
+  assert.ok(buttons.some(button=>button.textContent===T.usePlayground));
+  await cards[1].onclick();
+  assert.deepEqual(calls[0][2],{next_step_id:'note'});
+  assert.equal(actions.configurationMetadata().Product,'Note');
+  assert.equal(actions.configurationMetadata().Bit,'Heart');
 }));
 
 test('Reconfigure leaves stored key blank; only explicit input is submitted and immediately cleared',()=>dom(async()=>{
@@ -407,6 +515,9 @@ test('Newly activated keys require backup acknowledgement and are cleared on clo
 test('Configuration picker filters files and opens only prefilled authentication after native import validation',()=>dom(async()=>{
   const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const calls=[],actions=panel.native;
   const text=configurationFile({'Name':'Imported','Board ID':'synthetic-board-id','Bit':'Heart','Location':'Living room','Product':'Flagship','Color':'White','API':'Local','Endpoint':'http://board.local:7000','Enablement Token':'synthetic-token','Local API Key':'synthetic-key'});
+  const noteValues={'Name':'Imported','Board ID':'synthetic-board-id','Bit':'Heart','Location':'Living room','Product':'Note','Color':'White','API':'Local','Endpoint':'http://board.local:7000','Enablement Token':'synthetic-token','Local API Key':'synthetic-key'};
+  assert.equal(configurationFile(noteValues),text.replace('Version: 1','Version: 2').replace('Product: Flagship','Product: Note'));
+  assert.throws(()=>configurationFile({...noteValues,Bit:'Degree'}));
   panel.workspace.hass.callApi=async(...args)=>{calls.push(args);return args[2].next_step_id?{type:'form',flow_id:'flow-import',step_id:'import_configuration'}:{type:'form',flow_id:'flow-import',step_id:'board',data_schema:[{name:'board_id',default:'synthetic-board-id'},{name:'origin',default:'http://board.local:7000'},{name:'name',default:'Imported'},{name:'api_key',default:'synthetic-key'},{name:'enablement_token',default:'synthetic-token'}],description_placeholders:{address_checked_origin:'http://board.local:7000',import_ready:'true',import_location:'Living room'}};};
   actions.hass=panel.workspace.hass;actions.show({type:'menu',flow_id:'flow-import',step_id:'user',menu_options:['board','playground','import_configuration']},null);
   const file=actions.dialog.querySelectorAll('input').find(node=>node.type==='file');assert.equal(file.accept,'.vestahome');

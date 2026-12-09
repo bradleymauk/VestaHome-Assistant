@@ -1,5 +1,7 @@
-import {libraryError} from './library-client.js';
+import {libraryError,readLibraryBoardPage,walkLibraryBoardPages} from './library-client.js';
 import {beginLibraryTiming} from './library-timing.js';
+import {captureLibraryBoardViewport} from './library-layout.js';
+import {libraryReadFailure} from './record-read-scope.js';
 
 export const LIBRARY_BATCH_SIZE=64;
 export const LIBRARY_SELECTION_LIMIT=5000;
@@ -54,7 +56,8 @@ export class VerifiedLibraryBatches{
   progress(){return {completed:this.completed,total:this.entries.length,uncertain:Boolean(this.inFlight?.pending&&this.client.unresolved)};}
   async recover(result,check){
     const flight=this.inFlight;
-    if(!this.stopped||!flight?.pending||this.client.pending!==flight.pending)return false;
+    if(!this.stopped||!flight?.pending||this.client.pending!==flight.pending
+      ||flight.pending.phase!=='committed'||flight.pending.outcome!==result)return false;
     this.accept(result,flight.batch,flight.base);this.inFlight=null;
     await this.settle(flight.batch,result,flight.base,check,true);check();return true;
   }
@@ -64,32 +67,71 @@ export async function readBulkBoardSelection(client,scope,filters,check,policy){
   const before=policy??bulkScope(await client.ownedPolicy(false,check,'validation-policy'));check();
   if(!sameAuthority(before,scope))throw libraryError('connected_unauthorized');
   if(before.generation!==scope.generation)throw libraryError('stale_generation');
-  const entries=[],seen=new Set(),cursors=new Set(),deadline=performance.now()+30000;let cursor=null,bytes=0;
-  do{
-    const page=await client.page('page_items',{...filters,limit:64,cursor,include_details:true,include_permissions:true},check);check();
+  const entries=[],deadline=performance.now()+30000;let bytes=0;
+  await walkLibraryBoardPages(async cursor=>{
+    const page=await readLibraryBoardPage(client,{...filters,limit:64,cursor,include_details:true,include_permissions:true},check);
     if(page.generation!==scope.generation)throw libraryError('stale_generation');
+    if(page.policy_revision!==undefined&&page.policy_revision!==scope.policyRevision||
+      page.next_cursor?.collection_id!==undefined&&page.next_cursor.collection_id!==scope.collection)
+      throw libraryError('connected_unauthorized');
     bytes+=new TextEncoder().encode(JSON.stringify(page)).length;
     if(bytes>16*1024*1024||performance.now()>deadline)throw libraryError('bulk_selection_limit');
+    return page;
+  },page=>{
     for(const row of page.entries){
-      if(seen.has(row.id))throw libraryError('invalid_library_response');
       if(entries.length>=LIBRARY_SELECTION_LIMIT)throw libraryError('bulk_selection_limit');
       for(const action of ['delete','restore','purge'])if(typeof row['can_'+action]!=='boolean')throw libraryError('invalid_library_response');
-      seen.add(row.id);entries.push(row);
+      entries.push(row);
     }
-    cursor=page.next_cursor;
-    if(cursor){const key=JSON.stringify(cursor);if(cursors.has(key)||!page.entries.length)throw libraryError('invalid_page_cursor');cursors.add(key);}
-  }while(cursor);
+  },{limit:64,rowError:'invalid_library_response',cursorError:'invalid_page_cursor'});
   const after=bulkScope(await client.ownedPolicy(false,check,'validation-policy'));check();
   if(!sameAuthority(after,scope))throw libraryError('connected_unauthorized');
   if(after.generation!==scope.generation)throw libraryError('stale_generation');
   return entries;
 }
 
+const pendingBoardSelections=new WeakMap();
+
+// Category-wide selection is a read owned by the originating list and focus.
+// It must not replace a newer selection or take admission away from navigation.
+export async function selectLibraryBoardCategory(client,scope,filters,{
+  list,surface,root=list.getRootNode?.(),current,stillVisible,publish,failed}){
+  const focused=root?.activeElement;
+  let retired=false;
+  const focusLeft=()=>{retired=true;};
+  const active=()=>!retired&&current()&&root?.activeElement===focused;
+  if(pendingBoardSelections.get(list)?.())return false;
+  pendingBoardSelections.set(list,active);
+  list.addEventListener('focusout',focusLeft);
+  const check=()=>{if(pendingBoardSelections.get(list)!==active||!active())throw libraryError('owned_cancelled');};
+  try{
+    const entries=await readBulkBoardSelection(client,scope,filters,check);
+    check();
+    const permitted=entries.filter(row=>filters.trashed?row.can_restore||row.can_purge:row.can_delete);
+    const restoreViewport=captureLibraryBoardViewport(list,surface,root);
+    await publish(entries,new Set(permitted.map(row=>row.id)),permitted[0]?.id??null);
+    if(pendingBoardSelections.get(list)===active&&stillVisible())restoreViewport();
+    return true;
+  }catch(error){
+    const failure=libraryReadFailure(error.code);
+    if(pendingBoardSelections.get(list)===active&&active()&&failure!=='retired')failed(failure);
+    return false;
+  }finally{
+    list.removeEventListener('focusout',focusLeft);
+    if(pendingBoardSelections.get(list)===active)pendingBoardSelections.delete(list);
+  }
+}
+
 export function verifyBulkBoardTargets(rows,expected,command){
   const live=new Map(rows.map(row=>[row.id,row]));
   for(const row of expected){const current=live.get(row.id);
     if(!current||current.revision!==row.revision||Boolean(current.is_original)!==Boolean(row.is_original)||row.category_id!==undefined&&current.category_id!==row.category_id)throw libraryError('stale_revision');
-    if(command&&!current['can_'+command])throw libraryError('connected_unauthorized');
+    if(command&&!current['can_'+command]){
+      const error=libraryError('connected_unauthorized');
+      // The active role may still display this item even when this action is denied.
+      error.targetDenied=true;
+      throw error;
+    }
   }
 }
 
@@ -100,7 +142,8 @@ export async function verifiedBulkBoardProjection(api,scope,filters,expected,com
   const page=api.pageEntries,context=api.pageScope;
   if(!context?.authority||!Array.isArray(page)||expected.some(row=>row.is_original===true)
     ||context.authority.collection!==scope.collection||context.authority.policy_revision!==scope.policyRevision||context.generation!==scope.generation
-    ||context.category_id!==filters.category_id||context.trashed!==filters.trashed||Boolean(context.users_only)!==Boolean(filters.users_only))return null;
+    ||context.category_id!==filters.category_id||context.trashed!==filters.trashed
+    ||Boolean(context.recent)!==Boolean(filters.recent)||Boolean(context.users_only)!==Boolean(filters.users_only))return null;
   const rows=new Map(page.map(row=>[row.id,row]));
   if(rows.size!==page.length||expected.some(row=>!rows.has(row.id)||rows.get(row.id).is_original!==false||['delete','restore','purge'].some(action=>typeof rows.get(row.id)['can_'+action]!=='boolean')))return null;
   const policy=livePolicy??bulkScope(await api.client.ownedPolicy(false,check,'validation-policy'));check();

@@ -48,7 +48,7 @@ class ConnectedBoardRegistration:
         return sorted(result, key=lambda row: row["profile"]["board"])
 
     async def request(self, access, request, participant, shared, admission, fence, register_check):
-        from .connected_board_settings import SettingsFence
+        from .connected_settings_policy import SettingsFence
 
         if evaluate(access.principal, "ManageDevices", Resource("SharedSettings")) != "Allowed":
             raise LibraryError("connected_unauthorized")

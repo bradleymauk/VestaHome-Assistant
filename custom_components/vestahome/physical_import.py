@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from functools import partial
 from uuid import UUID, uuid4, uuid5
 
-from .connected_board_settings import SettingsFence
+from .connected_settings_policy import SettingsFence
 from .domain.board_settings import BoardSettingsError
 from .domain.hardware_identity import identity_key
 from .domain.library import LibraryError, _identity
@@ -196,21 +196,35 @@ class PhysicalBoardImport:
         entry, row = matches[0]
         if row["actor"] != access.actor.digest.hex() or row["collection"] != request["collection"]:
             raise LibraryError("connected_unauthorized")
-        status = row["status"]
+        status = "held"
+        product = row["profile"].get("device_type", "Flagship")
+        if row["status"] == "ready":
+            coordinator = self.ready_target(entry, row["target"], product)
+            if coordinator is not None and await native_healthy(self.native, admission):
+                admission()
+                if self.ready_target(entry, row["target"], product) is coordinator:
+                    status = "ready"
+        return self.result(request, status, row["target"], row["profile"])
+
+    def ready_target(self, entry, target, product):
+        """Keep an original bound to its native entry, product and live owner."""
         binding = self.library.board_provisioning.host.current_bindings()
+        if (
+            self.native.hass.config_entries.async_get_entry(entry.entry_id) is not entry
+            or entry.options.get("shared_configuration_pending") is not None
+            or entry.data.get("product", "Flagship") != product
+            or binding.native.get(target) != entry.entry_id
+        ):
+            return None
         coordinator = self.library.connected_library.publications.resolve(entry.entry_id)
         if (
-            status != "ready"
-            or entry.options.get("shared_configuration_pending") is not None
-            or binding.native.get(row["target"]) != entry.entry_id
-            or coordinator is None
+            coordinator is None
             or coordinator.closed
             or getattr(coordinator, "virtual", False)
+            or getattr(coordinator, "product", "Flagship") != product
         ):
-            status = "held"
-        if status == "ready" and not await native_healthy(self.native, admission):
-            status = "held"
-        return self.result(request, status, row["target"], row["profile"])
+            return None
+        return coordinator
 
     @staticmethod
     def result(request, status, target, profile):
@@ -261,6 +275,8 @@ class PhysicalBoardImport:
         room = source["room"]
         if matched:
             selected = matched[0]
+            if selected.product != source.get("device_type", "Flagship"):
+                raise LibraryError("physical_import_collision")
             catalog = {row["id"]: row for row in rooms["rooms"]}
             current = next(
                 row
@@ -536,11 +552,14 @@ class PhysicalBoardImport:
                 if not await self.native.hass.config_entries.async_reload(entry.entry_id):
                     raise LibraryError("physical_import_unavailable")
             admission()
-            coordinator = host.publications.resolve(entry.entry_id)
-            if coordinator is None or coordinator.closed or getattr(coordinator, "virtual", False):
+            product = profile.get("device_type", "Flagship")
+            coordinator = self.ready_target(entry, target, product)
+            if coordinator is None:
                 raise LibraryError("physical_import_unavailable")
             await host._call(access.check)
             admission()
+            if self.ready_target(entry, target, product) is not coordinator:
+                raise LibraryError("physical_import_unavailable")
             self.save_receipt(entry, receipt | dict(status="ready"))
             changes = getattr(library, "refresh_changes", None)
             if changes is not None:

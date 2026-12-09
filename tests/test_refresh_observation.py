@@ -270,7 +270,22 @@ class RefreshCommitTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTestCa
         )
         await asyncio.sleep(0)
         self.assertEqual(
-            self.changes, [frozenset({"library", "schedules", "history", "boards", "computers"})]
+            self.changes,
+            [
+                frozenset(
+                    {
+                        "library",
+                        "schedules",
+                        "history",
+                        "boards",
+                        "computers",
+                        "note_library",
+                        "note_history",
+                        "note_schedules",
+                        "note_current",
+                    }
+                )
+            ],
         )
         self.assertNotIn("alice", repr(self.changes))
 

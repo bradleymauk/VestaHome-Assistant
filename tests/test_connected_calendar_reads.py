@@ -1,5 +1,6 @@
 """Native calendar reads over actual disposable connected SQL and role owners."""
 
+import json
 import unittest
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
@@ -7,13 +8,18 @@ from types import SimpleNamespace as NS
 from uuid import uuid4
 
 from custom_components.vestahome.domain.library import LibraryError
+from custom_components.vestahome.domain.message import NoteMessage
+from custom_components.vestahome.domain.publication_content import encode
+from custom_components.vestahome.domain.shared_settings import SharedSettings
 from custom_components.vestahome.gateway_shared_settings import BoardBindings
 from custom_components.vestahome.native_read import NativeScopeChanged, calendar_events
+from custom_components.vestahome.shared_settings_host import SharedSettingsHost
+from custom_components.vestahome.shared_settings_store import SharedSettingsStore
 from tests import test_connected_scheduling as scheduling_fixture
-from tests.test_connected_library import ConnectedLibraryFixture
+from tests.test_connected_library import ConnectedLibraryFixture, live
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 from tests.test_scheduling import definition, request
-from tests.test_shared_settings import BOARD
+from tests.test_shared_settings import BOARD, BOARDS, ZONES, profile_state
 
 
 class ConnectedCalendarReadTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTestCase):
@@ -24,13 +30,31 @@ class ConnectedCalendarReadTests(ConnectedLibraryFixture, unittest.IsolatedAsync
 
     async def seed(self, local, *, private=False, repeat="once"):
         state = await self.worker(self.store.snapshot)
-        change = request(
-            state, id=str(uuid4()), definition=definition(target=BOARD, local=local, repeat=repeat)
-        )
+        content = definition(target=BOARD, local=local, repeat=repeat)
+        if getattr(self.target, "product", None) == "Note":
+            content["message"] = encode(NoteMessage.blank())
+        change = request(state, id=str(uuid4()), definition=content)
         await self.send("alice", "schedule_change", change=change, private=private, confirmed=False)
         return change["id"]
 
     async def test_connected_sql_calendar_shows_scheduler_of_public_and_private_slots(self):
+        await self.verify_calendar_privacy_and_attribution()
+
+    async def test_connected_note_calendar_shares_privacy_and_attribution(self):
+        previous = self.library.shared_settings.host
+        settings = profile_state(await previous.read(live)).document()
+        settings["boards"][0]["device_type"] = "Note"
+        settings["preferred"] = None
+        await previous.stop()
+        snapshot = SharedSettings(json.dumps(settings).encode())
+        store = SharedSettingsStore(self.directory / "calendar-note-settings", snapshot.context)
+        await self.worker(lambda: store.initialize(snapshot, BOARDS, ZONES))
+        self.library.shared_settings = NS(host=SharedSettingsHost(store, self.worker), zones=ZONES)
+        self.library.connected_schedules.settings = self.library.shared_settings
+        self.target.product = "Note"
+        await self.verify_calendar_privacy_and_attribution()
+
+    async def verify_calendar_privacy_and_attribution(self):
         await self.send(
             "alice",
             "customization_initialize",

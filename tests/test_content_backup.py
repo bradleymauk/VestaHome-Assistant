@@ -29,15 +29,15 @@ from custom_components.vestahome.history_publication import publish_playground
 from custom_components.vestahome.library_host import LibraryHost
 from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.library_repository import SqliteLibrary
-from custom_components.vestahome.note_history_candidate import (
+from custom_components.vestahome.note_history_store import (
     NoteHistoryStore,
     open_installed_note,
-    prepare_offline_candidate,
 )
 from custom_components.vestahome.note_playground import TARGET_ID, NotePlayground
 from custom_components.vestahome.schedule_store import RESTORE_HOLD, ScheduleStore
 from custom_components.vestahome.shared_settings_store import SharedSettingsStore
 from custom_components.vestahome.template_store import TemplateStore
+from tests.note_history_fixture import prepare_offline_candidate
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 from tests.test_note_playground import ACTOR, frame_with
 from tests.test_shared_settings import BOARD, BOARDS, ZONES, Permit, next_state, profile_state
@@ -170,9 +170,10 @@ class ContentCases:
         adapter.migrate_shared_schedules()
         collection = self.library.validate_startup().collection_id
         operation = str(uuid4())
+        schedule_operation = ACTOR, str(uuid4())
         frame = frame_with("Heart")
         publish = dict(
-            op="note_pair_publish",
+            op="publish_execute",
             collection=collection,
             operation=operation,
             revision=0,
@@ -184,21 +185,24 @@ class ContentCases:
 
         async def configure():
             note = NotePlayground(adapter)
-            result = await note.paired(publish, ACTOR, admitted, publisher="synthetic_author")
+            result = await note.publication(publish, ACTOR, admitted, publisher="synthetic_author")
             schedule = await note.change_schedule(
-                result["revision"],
+                (await note.schedules())["revision"],
                 "create",
                 NOW,
                 local="2026-10-19T12:01",
                 repeat="once",
                 timezone="UTC",
                 proposed=frame_with("Red"),
+                operation=schedule_operation,
             )
-            await note.set_preferences(schedule["revision"], visible=False)
-            return result
+            hidden = await note.set_preferences((await note.snapshot())["revision"], visible=False)
+            self.assertTrue(hidden["committed"])
+            self.assertEqual((await note.schedules())["entries"][0]["state"], "paused")
+            return result, schedule["receipt"]
 
         with asyncio.Runner(loop_factory=PollingWorkerLoop) as runner:
-            published = runner.run(configure())
+            published, schedule_receipt = runner.run(configure())
             repository = self.history.repository
 
             def break_binding(connection, state):
@@ -276,8 +280,8 @@ class ContentCases:
                     shown = await restored.set_preferences(snapshot["revision"], visible=True)
                     paused = await restored.schedules()
                     self.assertEqual(paused["entries"][0]["state"], "paused")
-                    original = await restored.paired(
-                        publish | {"op": "note_pair_original"}, ACTOR, admitted
+                    original = await restored.publication(
+                        publish | {"op": "publish_original"}, ACTOR, admitted
                     )
                     self.assertEqual(original["receipt"], published["receipt"])
                     self.assertEqual(original["frame"], shown["frame"])
@@ -300,6 +304,8 @@ class ContentCases:
                     await owner.dispatch_schedules(due, started=qualified)
                     await owner.dispatch_schedules(due, started=qualified)
                     self.assertEqual((await owner.read())[0], frame if held else frame_with("Red"))
+                    original = await owner.schedule_original(*schedule_operation)
+                    self.assertEqual(original["receipt"], schedule_receipt)
                 finally:
                     await host.async_stop(None)
 

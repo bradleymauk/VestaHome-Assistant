@@ -83,12 +83,16 @@ test('A faulty panel cannot block sibling invalidation, ACK or disconnect cleanu
 });
 
 test('Cards/panels on one HA connection share one values-free stream; scope reads stay separate',async()=>{
-  const connection=new Connection();let history=0,boards=0;
+  const connection=new Connection();let history=0,boards=0,notes=0;
   const first=watchRefresh(workspace(connection),{scope:'history',read:()=>history++});
-  const second=watchRefresh(workspace(connection),{scope:'boards',read:()=>boards++});await settle();
-  assert.equal(connection.streams.length,1);assert.deepEqual(connection.streams[0].request,{type:'vestahome/observe',scopes:['library','schedules','history','boards','computers']});assert.deepEqual(connection.streams[0].options,{resubscribe:false});
+  const second=watchRefresh(workspace(connection),{scope:'boards',read:()=>boards++});
+  const note=watchRefresh(workspace(connection),{scope:'note_library',read:()=>notes++});await settle();
+  assert.equal(connection.streams.length,1);assert.deepEqual(connection.streams[0].request,{type:'vestahome/observe',scopes:['library','schedules','history','boards','computers','note_library','note_history','note_schedules','note_current']});assert.deepEqual(connection.streams[0].options,{resubscribe:false});
   connection.data(1,['history']);await settle();assert.equal(history,1);assert.equal(boards,0);
   assert.deepEqual(connection.acks,[{type:'vestahome/observe_ack',subscription:17,sequence:'1'}]);
+  connection.data(2,['note_library']);await settle();assert.equal(notes,1);assert.equal(boards,0);assert.equal(history,1);
+  connection.data(3,['note_history']);await settle();assert.equal(notes,1);assert.equal(boards,0);assert.equal(history,1);
+  note.stop();
   first.stop();assert.equal(connection.disposals,0);second.stop();assert.equal(connection.disposals,1);await settle();assert.equal(connection.events.get('ready').size,0);
 });
 

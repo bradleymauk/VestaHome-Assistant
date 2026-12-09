@@ -12,7 +12,7 @@ function fixture(t,search='?vestahome_timing=1&vestahome_move_benchmark=1'){
   globalThis.document={createElement:recordNode};console.debug=()=>{};
   t.after(()=>{globalThis.document=doc;console.debug=debug;if(previous)Object.defineProperty(globalThis,'location',previous);else delete globalThis.location;});
   let release;const held=new Promise(resolve=>{release=resolve;}),sent=[];
-  const panel={library:Object.assign(recordNode(),{open:true}),client:{hass:{user:{is_admin:true}}},view:'graphics',
+  const panel={library:Object.assign(recordNode(),{open:true}),client:{hass:{user:{is_admin:true}}},view:'boards',
     pageScope:{category_id:'source'},categoryPage:{entries:[{id:'source',name:'Source'},{id:'target',name:'Target'}]},
     pageEntries:Array.from({length:4},(_,i)=>({id:String(i),name:'Reviewed '+i,is_original:false})),epoch:1,librarySession:2,
     canQueueBoard(id,action){return !this.client.unresolved&&this.pageEntries.some(row=>row.id===id&&(action==='delete'?row.can_delete!==false:row.can_move!==false))&&this.carouselMutations.canAccept(id,'board',action);},

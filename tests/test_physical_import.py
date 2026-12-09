@@ -112,6 +112,7 @@ class PhysicalImportFixture(ConnectedLibraryFixture):
                 data=dict(
                     board_id=profile["board_id"],
                     origin=profile["endpoint"],
+                    product=profile.get("device_type", "Flagship"),
                     api_key=data["credential"]["local_api_key"],
                 ),
                 options={
@@ -131,7 +132,11 @@ class PhysicalImportFixture(ConnectedLibraryFixture):
             return dict(type="create_entry", result=entry)
 
         async def reload(key):
-            self.coordinators[key] = SimpleNamespace(closed=False, virtual=False)
+            self.coordinators[key] = SimpleNamespace(
+                closed=False,
+                virtual=False,
+                product=self.entries.rows[key].data.get("product", "Flagship"),
+            )
             self.entries.reloads.append(key)
             return True
 
@@ -150,7 +155,7 @@ class PhysicalImportFixture(ConnectedLibraryFixture):
                 appearance=self.hardware.appearance(row.entry_id),
                 special_bit=row.special_bit,
                 provider="Local",
-                device_type="Flagship",
+                device_type=row.product,
             )
             for row in self.hardware.capture()
             if not row.virtual
@@ -181,6 +186,185 @@ class PhysicalImportFixture(ConnectedLibraryFixture):
 
 
 class PhysicalImportTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCase):
+    async def test_flagship_peer_replacement_retires_held_current_and_original(self):
+        from custom_components.vestahome.domain.message import LogicalMessage
+
+        await self.setup_import()
+        target = (await self.call())["snapshot"]["boards"][0]["board"]
+        await self.check_peer_replacement(target, "board-a", LogicalMessage.blank())
+
+    async def test_note_peer_replacement_retires_held_current_and_original(self):
+        from custom_components.vestahome.domain.message import NoteMessage
+
+        await self.setup_import()
+        reviewed = await self.review(
+            profile=self.source | dict(device_type="Note", special_bit="Heart")
+        )
+        target = (await self.commit(reviewed))["target"]
+        await self.check_peer_replacement(target, "created-board", NoteMessage.blank())
+
+    async def check_peer_replacement(self, target, native, frame):
+        from custom_components.vestahome.domain.publication_content import encode
+
+        coordinator = self.coordinators[native]
+        coordinator.data, coordinator.last_update_success = frame, True
+
+        async def send(_frame, *, admission, **_options):
+            admission()
+
+        coordinator.async_publish = AsyncMock(side_effect=send)
+        operations = dict(collection=self.collection, operation=str(uuid4()))
+        prepared = await self.send(
+            "alice",
+            "publish_prepare",
+            target=target,
+            message=encode(frame),
+            options={},
+            **operations,
+        )
+        operations["permit"] = prepared["permit"]
+        published = await self.send("alice", "publish_execute", confirmed=False, **operations)
+        self.assertEqual(published["state"], "published")
+
+        current_captured, original_captured, release = (
+            asyncio.Event(),
+            asyncio.Event(),
+            asyncio.Event(),
+        )
+        publications = self.library.connected_library.publications
+        publications.permits.clear()
+        original = publications._read_original
+
+        async def hold_current():
+            current_captured.set()
+            await release.wait()
+
+        async def hold_original(access, request):
+            receipt = await original(access, request)
+            self.assertEqual(receipt["state"], "published")
+            original_captured.set()
+            await release.wait()
+            return receipt
+
+        coordinator.async_request_refresh = AsyncMock(side_effect=hold_current)
+        with patch.object(publications, "_read_original", hold_original):
+            tasks = [
+                asyncio.create_task(
+                    self.send("alice", "target_current", collection=self.collection, target=target)
+                ),
+                asyncio.create_task(self.send("alice", "publish_original", **operations)),
+            ]
+            try:
+                await asyncio.wait_for(
+                    asyncio.gather(current_captured.wait(), original_captured.wait()), timeout=2
+                )
+                review = await self.send(
+                    "controller", "computer_review", kind="replace", source="alice", target="bob"
+                )
+                await self.send(
+                    "controller",
+                    "computer_commit",
+                    operation=str(uuid4()),
+                    review=review,
+                    confirmed=True,
+                )
+            finally:
+                release.set()
+                results = await asyncio.wait_for(
+                    asyncio.gather(*tasks, return_exceptions=True), timeout=2
+                )
+        for result in results:
+            self.assertIsInstance(result, LibraryError)
+            self.assertEqual(result.code, "connected_unauthorized")
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            await self.send("bob", "publish_original", **operations)
+        coordinator.async_publish.assert_awaited_once()
+
+    async def test_paired_current_never_falls_back_when_the_reviewed_coordinator_retires(self):
+        from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
+
+        await self.setup_import()
+        flagship = (await self.call())["snapshot"]["boards"][0]["board"]
+        reviewed = await self.review(
+            profile=self.source | dict(device_type="Note", special_bit="Heart")
+        )
+        note = (await self.commit(reviewed))["target"]
+        for target, native, frame in (
+            (flagship, "board-a", LogicalMessage.blank()),
+            (note, "created-board", NoteMessage.blank()),
+        ):
+            with self.subTest(native=native):
+                await self.check_held_current(target, native, frame)
+
+    async def check_held_current(self, target, native, frame):
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def hold():
+            entered.set()
+            await release.wait()
+
+        coordinator = self.coordinators[native]
+        coordinator.data, coordinator.last_update_success = frame, True
+        coordinator.async_request_refresh = AsyncMock(side_effect=hold)
+        replacement = SimpleNamespace(**vars(coordinator))
+        replacement.async_request_refresh = AsyncMock()
+        pending = asyncio.create_task(
+            self.send("alice", "target_current", collection=self.collection, target=target)
+        )
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=2)
+            self.coordinators[native] = replacement
+        finally:
+            release.set()
+        with self.assertRaisesRegex(LibraryError, "publication_target_unavailable"):
+            await pending
+        coordinator.async_request_refresh.assert_awaited_once()
+        replacement.async_request_refresh.assert_not_awaited()
+
+    async def test_note_import_recovers_typed_original_without_flagship_execution(self):
+        from custom_components.vestahome.execution_targets import capture
+
+        await self.setup_import()
+        profile = self.source | dict(device_type="Note", special_bit="Heart")
+        reviewed = await self.review(profile=profile)
+        result = await self.commit(reviewed)
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(result["profile"]["device_type"], "Note")
+        original = await self.send(
+            "alice",
+            "physical_board_import_original",
+            collection=self.collection,
+            operation=reviewed["operation"],
+        )
+        self.assertEqual(original, result)
+        snapshot = (await self.call())["snapshot"]
+        row = next(row for row in snapshot["boards"] if row["board"] == result["target"])
+        self.assertEqual(row["device_type"], "Note")
+        catalog = await self.send("alice", "targets", collection=self.collection)
+        self.assertNotIn(result["target"], {row["id"] for row in catalog["targets"]})
+        binding = self.library.board_provisioning.host.current_bindings()
+        with self.assertRaises(LibraryError):
+            capture(self.library, snapshot, binding, result["target"], self.coordinators.get)
+
+        from custom_components.vestahome.domain.message import NoteMessage
+
+        board = self.coordinators["created-board"]
+        board.data = NoteMessage.blank()
+        board.last_update_success = True
+        board.async_request_refresh = AsyncMock()
+        self.library.target_presentation = lambda: {
+            key: ("physical", "Office", None) for key in self.coordinators
+        }
+        typed_catalog = await self.send("alice", "targets", collection=self.collection, format=2)
+        note = next(row for row in typed_catalog["targets"] if row["id"] == result["target"])
+        self.assertEqual(note["product"], "Note")
+        current = await self.send(
+            "alice", "target_current", collection=self.collection, target=result["target"]
+        )
+        self.assertEqual(current["message"], board.data.to_data())
+        board.async_request_refresh.assert_awaited_once()
+        self.assertEqual(len(self.creations), 1)
+
     async def test_existing_association_accepts_independent_operations_without_native_overwrite(
         self,
     ):
@@ -385,6 +569,34 @@ class PhysicalImportTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCas
         journal = await self.worker(self.native_journal.load)
         self.assertTrue(journal.completed)
         self.assertEqual(dict(journal.after.profiles)["board-a"], "Black")
+
+    async def test_ready_original_does_not_attach_to_a_replaced_or_different_product_target(self):
+        await self.setup_import()
+        reviewed = await self.review()
+        result = await self.commit(reviewed)
+        self.assertEqual(result["status"], "ready")
+        entry = self.entries.rows["created-board"]
+        request = dict(collection=self.collection, operation=reviewed["operation"])
+        row = entry.options[OPTION][0]
+        access = SimpleNamespace(actor=SimpleNamespace(digest=bytes.fromhex(row["actor"])))
+        writes = list(self.entries.writes)
+
+        async def replace_during_check(_native, _admission):
+            self.coordinators[entry.entry_id] = SimpleNamespace(
+                closed=False, virtual=False, product="Flagship"
+            )
+            return True
+
+        with patch(
+            "custom_components.vestahome.physical_import.native_healthy", replace_during_check
+        ):
+            held = await self.importer.original(access, request, lambda: None)
+        self.assertEqual(held["status"], "held")
+        self.coordinators[entry.entry_id].product = "Note"
+        original = await self.send("alice", "physical_board_import_original", **request)
+        self.assertEqual(original["status"], "held")
+        self.assertEqual(self.entries.writes, writes)
+        self.assertEqual(len(self.creations), 1)
 
     async def test_ready_original_detects_lost_native_area_on_fresh_owner_without_repair(self):
         await self.setup_import()

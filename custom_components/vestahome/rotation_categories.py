@@ -39,7 +39,7 @@ class RotationCategories:
             for (rotation_id,) in self.records.connection.execute(
                 "SELECT id FROM rotations WHERE category_id=?", (identity,)
             ):
-                value = records.read(self.records, rotation_id)
+                value = records.read(self.records, rotation_id, product=None)
                 # Folder removal cannot give an administrator edit rights to
                 # another user's private definitions, including those in Trash.
                 self.owner.require(
@@ -100,7 +100,7 @@ class RotationCategories:
             for (rotation_id,) in connection.execute(
                 "SELECT id FROM rotations WHERE category_id=?", (identity,)
             ).fetchall():
-                value = records.read(self.records, rotation_id)
+                value = records.read(self.records, rotation_id, product=None)
                 creator, lineage = connection.execute(
                     "SELECT creator,lineage FROM rotations WHERE id=?", (rotation_id,)
                 ).fetchone()

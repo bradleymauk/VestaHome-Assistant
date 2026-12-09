@@ -22,6 +22,7 @@ def validate(entry, operation, *, rotation):
             "zone",
             "fence",
         },
+        {"options"},
     )
     normalize_name(entry["name"])
     if type(entry["zone"]) is not str or not 1 <= len(entry["zone"]) <= 80:
@@ -32,17 +33,20 @@ def validate(entry, operation, *, rotation):
         raise LibraryError("invalid_operation")
     from .domain.scheduling import definition
 
+    frame = decode(entry["message"])
+    if "options" in entry and type(frame) is BoardRotation:
+        raise LibraryError("invalid_operation")
     definition(
         dict(
             target_id=entry["target"],
             local=entry["local"],
             repeat=entry["repeat"],
             message=entry["message"],
-            options={},
+            options=entry.get("options", {}),
         ),
         # Source eligibility is resolved inside the original/receipt transaction,
         # after canonical remapping. This carrier still enforces shape and minimum.
         allow_ineligible=rotation,
     )
-    if (type(decode(entry["message"])) is BoardRotation) != rotation:
+    if (type(frame) is BoardRotation) != rotation:
         raise LibraryError("invalid_operation")

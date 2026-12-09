@@ -84,7 +84,7 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         )
 
         async def note(op, **fields):
-            raw = json.dumps(dict(version=3, op=op, product="Note", **fields))
+            raw = json.dumps(dict(version=2, op=op, product="Note", **fields))
             reply = await self.library.connected_library.request(self.actors["alice"], raw, live)
             return json.loads(reply)["result"]
 
@@ -102,6 +102,10 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         prepared = await note("prepare", **args)
         token = prepared["token"]
         committed = await note("execute", **args, token=token, confirmed=True)
+        from custom_components.vestahome.native_catalogue import choices
+
+        boards, _ = await choices(SimpleNamespace(data={"vestahome_library": host}))
+        self.assertIn(committed["references"][0][0], {row["value"] for row in boards})
         await host.async_stop(None)
 
         def restore():
@@ -369,7 +373,13 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         await asyncio.sleep(0)
         self.assertEqual(signals, [profile_scopes])
 
-        authority_scopes = profile_scopes | {"boards"}
+        authority_scopes = profile_scopes | {
+            "boards",
+            "note_library",
+            "note_history",
+            "note_schedules",
+            "note_current",
+        }
         await self.manage("role", "alice", "alice", role="Owner")
         await asyncio.wait_for(delivered.wait(), 1)
         self.assertEqual(signals, [profile_scopes, authority_scopes])
@@ -1008,6 +1018,86 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         # The current live installation's approval and source bytes were untouched.
         self.assertEqual(await self.worker(self.roles.read), before)
         self.assertIsNotNone(await self.send("bob", "get", identity=board["id"]))
+
+    async def test_content_restore_retains_the_physical_publication_original(self):
+        from custom_components.vestahome.publication_originals import (
+            DATABASE,
+            REGISTRATION,
+            PublicationOriginals,
+        )
+
+        operation = str(uuid4())
+        actor = "a" * 64
+        collection = (await self.send("alice", "policy"))["collection"]
+        receipt = dict(
+            collection=collection,
+            operation=operation,
+            permit=str(uuid4()),
+            target=str(uuid4()),
+            name="Synthetic Note",
+            zone="UTC",
+            quiet_blocked=False,
+            fingerprint="b" * 64,
+            state="uncertain",
+        )
+        source = PublicationOriginals(self.directory)
+        await self.worker(partial(source.retain, actor, receipt, first=True))
+        target, restored = self.directory / "bundle", self.directory / "restored"
+        await self.worker(partial(content_backup.backup, self.directory, target))
+        manifest = json.loads((target / content_backup.COMPLETE).read_bytes())
+        self.assertEqual(manifest["version"], 7)
+        self.assertIn(DATABASE, manifest["files"])
+        self.assertIn(REGISTRATION, manifest["files"])
+        await self.worker(partial(content_backup.restore_backup, target, restored))
+        copies = PublicationOriginals(restored)
+        self.assertEqual(
+            await self.worker(partial(copies.read, operation)), dict(actor=actor, receipt=receipt)
+        )
+
+        (target / REGISTRATION).unlink()
+        files = tuple(name for name in sorted(manifest["files"]) if name != REGISTRATION)
+        sealed = await self.worker(
+            partial(content_backup._seal, target, files, manifest["id"], lambda: None)
+        )
+        (target / content_backup.COMPLETE).write_bytes(sealed)
+        upgraded = self.directory / "restored-v6"
+        await self.worker(partial(content_backup.restore_backup, target, upgraded))
+        restored_seal = json.loads((upgraded / content_backup.COMPLETE).read_bytes())
+        self.assertEqual(restored_seal["version"], 7)
+        self.assertEqual(
+            await self.worker(partial(PublicationOriginals(upgraded).read, operation)),
+            dict(actor=actor, receipt=receipt),
+        )
+
+        with patch("custom_components.vestahome.publication_originals.MAXIMUM_ORIGINALS", 1):
+            with self.assertRaisesRegex(LibraryError, "publication_original_capacity"):
+                await self.worker(
+                    partial(source.retain, actor, dict(receipt, operation=str(uuid4())), first=True)
+                )
+            self.assertEqual(
+                await self.worker(partial(source.read, operation)),
+                dict(actor=actor, receipt=receipt),
+            )
+
+        source.path.unlink()
+        await self.library.async_stop(None)
+        self.library = LibraryHost(
+            InstallationRepository(self.directory / "library.sqlite3"), self.worker
+        )
+        self.addAsyncCleanup(self.library.async_stop, None)
+        await self.library.async_start()
+        with self.assertLogs(
+            "custom_components.vestahome.connected_library_host", level="ERROR"
+        ) as logged:
+            await self.library.async_attach_existing_connected(live)
+        self.assertIn("publication_original_unavailable", logged.output[0])
+        self.assertEqual((await self.send("alice", "policy"))["collection"], collection)
+        with self.assertRaisesRegex(LibraryError, "publication_original_unavailable"):
+            await self.worker(partial(source.read, operation))
+        with self.assertRaises(content_backup.BackupError):
+            await self.worker(
+                partial(content_backup.backup, self.directory, self.directory / "incomplete")
+            )
 
     async def test_interrupted_restore_has_no_completion_and_missing_roles_fail_whole_bundle(self):
         target, restored = self.directory / "bundle", self.directory / "restored"

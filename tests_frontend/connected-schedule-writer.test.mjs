@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {ConnectedScheduleWriter} from '../custom_components/vestahome/frontend/connected-schedule-writer.js';
+import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID} from '../custom_components/vestahome/frontend/note-board-settings.js';
 
 const id='11111111-1111-4111-8111-111111111111',operation='22222222-2222-4222-8222-222222222222';
 function fixture(){
@@ -13,6 +14,19 @@ function fixture(){
 test('One schedule write uses captured scope, confirms receipt and sends no initialization',async()=>{
   const {writer,state,change}=fixture();await writer.change(change);assert.equal(writer.pending,null);
   assert.deepEqual(state.frames.map(frame=>frame.op),['schedule_change','schedule_original']);assert.equal(state.frames[0].private,false);assert.equal(state.frames[0].confirmed,false);
+});
+test('Virtual Note Rotation Resume requires verified target availability outside the Board picker',async()=>{
+  const {writer,reader,state,change}=fixture(),page=reader.scope.page;
+  Object.assign(page.entries[0],{target_id:VIRTUAL_NOTE_PLAYBACK_TARGET_ID,content_kind:'rotation',state:'paused',revision:1});
+  const {definition:_definition,...intent}=change,resume={...intent,op:'resume',revision:1};
+  page.note_rotation_available=false;
+  await assert.rejects(writer.change(resume));
+  assert.equal(state.frames.length,0);
+  page.note_rotation_available=true;
+  await writer.change(resume);
+  assert.deepEqual(state.frames.map(frame=>frame.op),['schedule_change','schedule_original']);
+  assert.equal(state.frames[0].change.op,'resume');
+  assert.equal(writer.pending,null);
 });
 test('Lost response retains metadata only, blocks another dispatch and checks original without replay',async()=>{
   const {writer,state,change,reader}=fixture();state.lost=true;await assert.rejects(writer.change(change));
@@ -45,11 +59,23 @@ test('Connected cancellation batches dispatch once, verify the original receipt 
   assert.deepEqual(state.frames[0].change.entries,batch.entries);assert.equal(writer.pending,null);
 });
 test('Only explicit review of an unchanged current list can acknowledge a missing receipt',async()=>{
-  const {writer,state,change,reader}=fixture();state.lost=true;await assert.rejects(writer.change(change));
+  const {writer,state,change,reader}=fixture();state.lost=true;state.missing=true;await assert.rejects(writer.change(change));
   const reviewed={...reader.scope.page,policy_revision:'1'};reader.list=async()=>({...reviewed,generation:'2'});
   await assert.rejects(writer.acknowledge(reviewed));assert.ok(writer.pending);
   reader.list=async()=>reviewed;await writer.acknowledge(reviewed);assert.equal(writer.pending,null);
   assert.equal(state.frames.filter(frame=>frame.op==='schedule_change').length,1);
+});
+test('Schedule acknowledgment checks again for the receipt and cannot clear a moved review',async()=>{
+  for(const committed of [false,true]){
+    const {writer,state,change,reader}=fixture();state.lost=true;state.missing=!committed;
+    await assert.rejects(writer.change(change));
+    const reviewed=reader.scope.page;const exchange=reader.exchange;
+    reader.exchange=async frame=>{const value=await exchange(frame);reader.scope.page={...reviewed,generation:'2'};return value;};
+    if(committed)assert.equal((await writer.acknowledge(reviewed)).generation,'2');
+    else await assert.rejects(writer.acknowledge(reviewed));
+    assert.equal(writer.pending===null,committed);
+    assert.deepEqual(state.frames.map(frame=>frame.op),['schedule_change','schedule_original']);
+  }
 });
 test('Post-dispatch authority or store refusals never clear the unresolved original',async()=>{
   for(const code of ['connected_unauthorized','stale_schedules','target_unavailable','quiet_hours']){
@@ -65,4 +91,29 @@ test('Fresh activation requires a captured eligible scope and sends only one exp
   reader.exchange=async frame=>{state.frames.push(frame);return {};};
   await writer.initialize();assert.deepEqual(state.frames,[{op:'schedule_initialize',collection:id,store_id:null,generation:null,confirmed:true}]);
   reader.scope.page.has_existing_data=true;await assert.rejects(writer.initialize());assert.equal(state.frames.length,1);
+});
+
+test('A refreshed browser recovers the same administrator schedule original without a second write',async()=>{
+  const {writer,state,change,reader}=fixture(),saved=new Map();
+  const prior=Object.getOwnPropertyDescriptor(globalThis,'sessionStorage');
+  Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:{
+    getItem:key=>saved.get(key)??null,setItem:(key,value)=>saved.set(key,value),removeItem:key=>saved.delete(key),
+  }});
+  try{
+    const hass=reader.getHass();
+    hass.user={is_admin:true,id:'first'};
+    state.lost=true;
+    await assert.rejects(writer.change(change));
+    hass.user={is_admin:true,id:'another'};
+    assert.equal(new ConnectedScheduleWriter(reader).pending,null);
+    hass.user={is_admin:true,id:'first'};
+    const reloaded=new ConnectedScheduleWriter(reader);
+    assert.equal(reloaded.pending.operation,operation);
+    await reloaded.reconcile();
+    assert.deepEqual(state.frames.map(frame=>frame.op),['schedule_change','schedule_original']);
+    assert.equal(saved.size,0);
+  }finally{
+    if(prior)Object.defineProperty(globalThis,'sessionStorage',prior);
+    else delete globalThis.sessionStorage;
+  }
 });

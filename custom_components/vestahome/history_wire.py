@@ -21,10 +21,12 @@ def _pairs(pairs):
 def _summary(value):
     result = asdict(value)
     result["id"] = result.pop("identity")
+    if result["product"] == "Flagship":
+        result.pop("product")
     return result
 
 
-def dispatch(owner, payload):
+def dispatch(owner, payload, *, before_commit=None):
     try:
         if (
             type(payload) is not str
@@ -51,6 +53,10 @@ def dispatch(owner, payload):
                 "delete": {"operation_id", "identities", "confirm"},
                 "upgrade": {"confirm"},
             }[op]
+            if op == "delete" and "original_only" in request:
+                if request["original_only"] is not True:
+                    raise ValueError()
+                expected.add("original_only")
             if set(request) != expected:
                 raise ValueError()
             identity(request["store_id"])
@@ -83,16 +89,22 @@ def dispatch(owner, payload):
     except ValueError, TypeError, RecursionError, UnicodeError:
         raise HistoryError("invalid_history_request") from None
     if op == "initialize":
-        owner.initialize()
+        owner.initialize(before_create=before_commit)
     receipt = None
     if op == "upgrade":
-        owner.upgrade(request["store_id"], int(request["revision"]))
+        owner.upgrade(request["store_id"], int(request["revision"]), before_commit=before_commit)
     elif op == "delete":
         _, committed, count = owner.delete(
             request["store_id"],
             int(request["revision"]),
             request["operation_id"],
             tuple(request["identities"]),
+            **({"original_only": True} if request.get("original_only") else {}),
+            **(
+                {"before_commit": before_commit}
+                if before_commit and not request.get("original_only")
+                else {}
+            ),
         )
         receipt = {
             "operation_id": request["operation_id"],
@@ -103,7 +115,7 @@ def dispatch(owner, payload):
     result = {
         "store_id": state.store_id,
         "revision": str(state.revision),
-        "schema_version": state.schema_version,
+        "schema_version": min(state.schema_version, 5),
     }
     if receipt is not None:
         result["deletion"] = receipt

@@ -18,7 +18,7 @@ def validate_rows(records, check):
     try:
         while batch := cursor.fetchmany(BATCH_SIZE):
             check()
-            decoder = SavedRotationDecoder()
+            decoder = SavedRotationDecoder(product=None)
             identities = tuple(row[0] for row in batch)
             marks = ",".join("?" for _ in identities)
             sources = {identity: set() for identity in identities}

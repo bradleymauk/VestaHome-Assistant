@@ -10,14 +10,24 @@ import {friendlyDateTime} from '../custom_components/vestahome/frontend/date-dis
 
 const id=n=>n.toString(16).padStart(8,'0')+'-1111-4111-8111-111111111111';
 
+test('Rotation publication wires the rendered mode and submit controls',()=>withRecordDom(document=>{
+  const {editor,layout}=composer(document),calls=[];
+  editor.setPublicationMode=scheduled=>calls.push(scheduled);
+  editor.publishFromFooter=()=>calls.push('submit');
+  editor.bindPublicationActions();
+  for(const selector of ['[data-mode-now]','[data-mode-schedule]','[data-submit-rotation]'])
+    layout.footer.querySelector(selector).onclick();
+  assert.deepEqual(calls,[false,true,'submit']);
+}));
+
 test('Opening Rotations from Saved hands the Board rail back before layout or reads',async()=>{
   const library=recordNode('dialog'),status=recordNode('p');status.setAttribute('data-status','');library.append(status);
   const panel=Object.assign(Object.create(LibraryPanel.prototype),{library,view:'saved'});
   let railOwner='saved';
   panel.recordRotations={resetNavigation(){railOwner=panel.view;}};
-  panel.libraryLayout={view(){assert.equal(railOwner,'graphics');}};
-  panel.navigateLibraryItems=async()=>assert.equal(railOwner,'graphics');
-  await panel.loadLibraryView('graphics',()=>{},{retainCategory:true,keepRotation:true});
+  panel.libraryLayout={view(){assert.equal(railOwner,'boards');}};
+  panel.navigateLibraryItems=async()=>assert.equal(railOwner,'boards');
+  await panel.loadLibraryView('boards',()=>{},{retainCategory:true,keepRotation:true});
 });
 
 test('Rotation navigation always chooses one section and cancels inline category editing',()=>{
@@ -62,11 +72,11 @@ function composer(document){
   }
   const library=recordNode('dialog'),host=recordNode(),carouselHost=recordNode();library.open=true;carouselHost.dataset.rotationItems='';library.append(host);host.append(carouselHost);const actions=recordNode(),fields=recordNode(),publication=recordNode();publication.dataset.publication='';host.append(actions,fields,publication);
   actions.className='rotation-actions';
-  for(const name of ['add','left','right','remove']){const button=recordNode('button');button.setAttribute('data-'+name,'');actions.append(button);}
-  for(const name of ['frequency','duration','name','rotation-category']){const label=recordNode('label'),input=recordNode(name==='rotation-category'?'select':'input');input.setAttribute('data-'+name,'');label.append(input);fields.append(label);}
+  for(const name of ['add-rotation-board','move-occurrence-left','move-occurrence-right','remove-rotation-occurrence']){const button=recordNode('button');button.setAttribute('data-'+name,'');actions.append(button);}
+  for(const name of ['frequency','duration','rotation-name','rotation-category']){const label=recordNode('label'),input=recordNode(name==='rotation-category'?'select':'input');input.setAttribute('data-'+name,'');label.append(input);fields.append(label);}
   for(const name of ['save','new','rotation-delete']){const button=recordNode('button');button.setAttribute('data-'+name,'');fields.append(button);}
   const modes=recordNode(),mode=recordNode(),publishActions=recordNode();mode.className='publish-mode';modes.append(mode);publication.append(modes,publishActions);
-  for(const name of ['mode-now','schedule','now']){const button=recordNode('button');button.setAttribute('data-'+name,'');(name==='now'?publishActions:mode).append(button);}const label=recordNode('label'),target=recordNode('select');label.append(target);publication.append(label);
+  for(const name of ['mode-now','mode-schedule','submit-rotation']){const button=recordNode('button');button.setAttribute('data-'+name,'');(name==='submit-rotation'?publishActions:mode).append(button);}const label=recordNode('label'),target=recordNode('select');label.append(target);publication.append(label);
   const transition=recordNode();transition.dataset.transition='';host.append(transition);
   library.append(recordNode('footer'));
   const source=recordNode('button');source.dataset.item=id(20);library.append(source);const workspace={isConnected:true,ownerDocument:document,shadowRoot:recordNode()},calls=[];
@@ -75,13 +85,13 @@ function composer(document){
 }
 
 test('Composer rehosts timing/publication/save controls, hides inline names and provides the shared empty/minimum hint',()=>withRecordDom(document=>{
-  const {editor,layout,fields}=composer(document),footer=layout.footer;assert.equal(footer.parentElement.tag,'footer');assert.equal(editor.host.contains(footer),false);assert.equal(footer.children[0],editor.target.parentElement);assert.equal(footer.querySelector('[data-frequency]').closest('label').parentElement.className,'rotation-timing-group');assert.equal(fields.hidden,true);assert.equal(editor.host.querySelector('[data-left]').hidden,true);assert.equal(footer.querySelector('[data-save]').dataset.buttonFamily,'Icon');
+  const {editor,layout,fields}=composer(document),footer=layout.footer;assert.equal(footer.parentElement.tag,'footer');assert.equal(editor.host.contains(footer),false);assert.equal(footer.children[0],editor.target.parentElement);assert.equal(footer.querySelector('[data-frequency]').closest('label').parentElement.className,'rotation-timing-group');assert.equal(fields.hidden,true);assert.equal(editor.host.querySelector('[data-move-occurrence-left]').hidden,true);assert.equal(footer.querySelector('[data-save]').dataset.buttonFamily,'Icon');
   const preview=editor.host.querySelector('.rotation-draft-preview'),caption=preview.querySelector('.rotation-preview-caption');
   assert.equal(layout.clear.parentElement,caption.parentElement);assert.equal(caption.parentElement.parentElement,preview);assert.equal(layout.clear.textContent,'clear');
   assert.equal(layout.clear.hidden,false);assert.equal(layout.clear.disabled,false);
   editor.entries=[];editor.markDraftClean();editor.render();
   assert.equal(layout.clear.hidden,true);assert.equal(layout.clear.disabled,true);assert.equal(caption.parentElement.parentElement,preview);
-  assert.equal(layout.empty.hidden,false);assert.match(layout.minimum.textContent,/at least two/);assert.match(footer.querySelector('[data-now]').title,/at least two/);
+  assert.equal(layout.empty.hidden,false);assert.match(layout.minimum.textContent,/at least two/);assert.match(footer.querySelector('[data-submit-rotation]').title,/at least two/);
   const frequency=footer.querySelector('[data-frequency]'),defaultFrequency=frequency.value;
   frequency.value='10';frequency.listeners.get('change')();assert.equal(layout.clear.hidden,false);
   frequency.value=defaultFrequency;frequency.listeners.get('input')();assert.equal(layout.clear.hidden,true);
@@ -92,7 +102,7 @@ test('Composer rehosts timing/publication/save controls, hides inline names and 
 
 test('Add board uses its own centered action row and a downward vector chevron',()=>withRecordDom(document=>{
   const {editor}=composer(document);
-  const add=editor.host.querySelector('[data-add]');
+  const add=editor.host.querySelector('[data-add-rotation-board]');
   assert.equal(add.parentElement.className,'rotation-add-action');
   assert.match(add.innerHTML,/<path d="M6 9l6 6 6-6"/);
   assert.ok(add.getAttribute('aria-label'));
@@ -116,7 +126,7 @@ test('Browse keeps the same footer and target while saved timing cannot dirty th
   const before=editor.draftSnapshot(),entry={id:id(88),available:true,definition:{frequency_minutes:10,duration_minutes:40,entries:[{},{}]}};
   editor.rotationsNav={open:true};editor.savedSelect={value:entry.id};editor.browser={records:new Map([[entry.id,entry]]),authorized:()=>true};editor.target.value='board';editor.host.hidden=true;layout.sync();
   assert.equal(footer.hidden,false);assert.equal(editor.target.parentElement,home);assert.equal(footer.children[0],home);
-  assert.equal(frequency.value,'10');assert.equal(duration.value,'40');assert.equal(frequency.disabled,true);assert.equal(duration.disabled,true);assert.equal(footer.querySelector('[data-now]').disabled,false);assert.equal(editor.draftSnapshot(),before);
+  assert.equal(frequency.value,'10');assert.equal(duration.value,'40');assert.equal(frequency.disabled,true);assert.equal(duration.disabled,true);assert.equal(footer.querySelector('[data-submit-rotation]').disabled,false);assert.equal(editor.draftSnapshot(),before);
   editor.rotationsNav.open=false;editor.host.hidden=false;layout.sync();assert.equal(frequency.value,'5');assert.equal(duration.value,'20');assert.equal(editor.draftSnapshot(),before);assert.equal(footer.children[0],home);
 }));
 
@@ -131,7 +141,7 @@ test('Empty Rotation keeps a visible carousel drop surface that disappears when 
 
 test('Browse inline scheduling captures the saved definition and rejects changed selection or definition before commit',()=>withRecordDom(async()=>{
   for(const mode of ['valid','selection','definition']){
-    const host=recordNode(),send=recordNode('button');send.dataset.now='';host.append(send);
+    const host=recordNode(),send=recordNode('button');send.dataset.submitRotation='';host.append(send);
     const row={id:'saved',available:true,definition:{version:1,frequency_minutes:10,duration_minutes:40,entries:[{id:'first'},{id:'second'}]}},sent=[],panel={async createRotationInline(payload,valid){valid();sent.push(payload);}};
     const editor=Object.assign(Object.create(RotationEditor.prototype),{host,active:true,entries:[],rotationsNav:{open:true},savedSelect:{value:row.id},target:{value:'board'},scheduleMode:true,
       owner:{workspace:{schedulePanel:panel}},layout:{scheduleTiming:{local:{value:'2026-11-21T12:00',reportValidity:()=>true},repeat:{value:'once'}}},browser:{records:new Map([[row.id,row]]),current:value=>value===row,authorized:()=>true},
@@ -163,9 +173,26 @@ test('Zero/one-occurrence actions and the Color Field source are refused before 
 
 function targetFixture(document){
   const library=recordNode('dialog');library.open=true;const label=recordNode('label'),target=recordNode('select');target.append(new Option('Alpha',id(1)),new Option('Beta',id(2)));target.value=id(1);label.append(target);library.append(label);const painted=[],calls=[],workspace={entryId:'native-a',capabilities:{boards:[{entry_id:'native-a',shared_board:id(1),name:'Alpha'},{entry_id:'native-b',shared_board:id(2),name:'Beta'}]},session:{entryId:'native-a',ready:true,state:{current:{board:'A'},stale:false}},picker:{value:'native-a'}};
-  workspace.picker.onchange=async()=>{calls.push(workspace.picker.value);workspace.entryId=workspace.picker.value;workspace.session.entryId=workspace.entryId;workspace.session.state={current:{board:workspace.entryId},stale:false};};
+  workspace.selectFlagshipTarget=async target=>{calls.push(target);workspace.entryId=target;workspace.session.entryId=target;workspace.session.state={current:{board:target},stale:false};};
   const editor={active:true,target,owner:{workspace,library,board:(_host,message)=>painted.push(message)}};const preview=new RotationTargetPreview(editor);return {editor,preview,workspace,painted,calls};
 }
+
+test('A selected alternate Note reads independently and discards a retired target or authority',async()=>{
+  for(const retire of ['none','selection','visibility','authority']){
+    const read=Promise.withResolvers(),snapshot={visible:true,revision:1,bits:[]};
+    const workspace={_hass:{connection:{},user:{id:'alice'}},notePlayground:{physicalTarget:{entry_id:'active'}}};
+    let selected={entry_id:'alternate'};
+    const editor={active:true,epoch:1,targetSelectionRevision:1,target:{value:'alternate'},
+      owner:{workspace,library:{open:true}},currentNote:()=>read.promise};
+    const preview=Object.assign(Object.create(RotationTargetPreview.prototype),{editor,update(){},selectedNote:()=>selected});
+    const pending=preview.observeNoteSelection();
+    if(retire==='selection')editor.targetSelectionRevision++;
+    if(retire==='visibility')selected=null;
+    if(retire==='authority')workspace._hass={...workspace._hass,user:{id:'bob'}};
+    read.resolve(snapshot);await pending;
+    assert.equal(preview.noteObservation?.snapshot,retire==='none'?snapshot:undefined);
+  }
+});
 
 test('One hundred editor retire/reopen cycles clear drag state and reject late drops without losing the retained draft',()=>withRecordDom(document=>{
   const {editor,layout,calls}=composer(document);editor.savedSelect=recordNode('select');editor.browser={clear(){}};editor.sync=()=>layout.sync();const entries=editor.entries;let disposed=0;
@@ -212,7 +239,7 @@ test('Unmapped/ambiguous targets, stale sessions and closing clear live captures
 }));
 
 test('Retiring the editor during main-target selection prevents a late preview paint',()=>withRecordDom(async document=>{
-  const {editor,preview,workspace,painted}=targetFixture(document);let release;workspace.picker.onchange=()=>new Promise(resolve=>release=resolve);editor.target.value=id(2);preview.selecting=true;const pending=preview.select(()=>{if(!editor.active)throw Error('retired');});editor.active=false;release();await assert.rejects(pending,/retired/);assert.equal(painted.length,0);
+  const {editor,preview,workspace,painted}=targetFixture(document);let release;workspace.selectFlagshipTarget=()=>new Promise(resolve=>release=resolve);editor.target.value=id(2);preview.selecting=true;const pending=preview.select(()=>{if(!editor.active)throw Error('retired');});editor.active=false;release();await assert.rejects(pending,/retired/);assert.equal(painted.length,0);
 }));
 
 test('Native target identity refresh updates stale selection keys without reconnecting or publishing',()=>withRecordDom(document=>{

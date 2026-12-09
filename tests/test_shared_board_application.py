@@ -121,7 +121,10 @@ class SharedBoardApplicationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_restart_hold_stops_before_attribution_or_provider_setup(self):
         class EntryError(Exception):
-            pass
+            def __init__(self, message, *, translation_domain, translation_key):
+                super().__init__(message)
+                self.translation_domain = translation_domain
+                self.translation_key = translation_key
 
         async def forbidden(*_args):
             raise AssertionError("Pending application must not enter runtime setup")
@@ -137,8 +140,10 @@ class SharedBoardApplicationTests(unittest.IsolatedAsyncioTestCase):
             "custom_components.vestahome.entity": SimpleNamespace(PLATFORMS=[]),
             "custom_components.vestahome.native_attribution": SimpleNamespace(project=forbidden),
         }
-        with patch.dict(sys.modules, modules), self.assertRaises(EntryError):
+        with patch.dict(sys.modules, modules), self.assertRaises(EntryError) as failure:
             await setup(SimpleNamespace(), SimpleNamespace(options={PENDING: True}))
+        self.assertEqual(failure.exception.translation_domain, "vestahome")
+        self.assertEqual(failure.exception.translation_key, "shared_configuration_recovery")
 
     async def test_conflicting_target_is_rejected_before_unload(self):
         self.entries.rows["other-board"] = SimpleNamespace(

@@ -2,7 +2,8 @@
 
 from pathlib import Path
 
-from .connected_library_schema import PRODUCT_SCHEMA_VERSION
+from .connected_library_schema import OPERATION_PRODUCT_VERSION, PRODUCT_SCHEMA_VERSION
+from .connected_library_schema import SCHEMA_VERSION as CONNECTED_SCHEMA_VERSION
 from .domain.graphic_catalog import MAX_CATALOG_CHARACTERS, CatalogFormatError, parse_catalog
 from .library_catalog_repository import CatalogRepository
 from .library_catalog_schema import CATALOG_SCHEMA_VERSION, initialize_catalog_candidate
@@ -24,17 +25,18 @@ def packaged_catalog():
 
 
 class InstallationRepository:
-    """Select one fully admitted owner without upgrading, merging or resetting.
+    """Select one fully admitted owner, with upgrades enabled only by HA startup.
 
     Header selection is not admission: the selected owner performs its complete
     semantic validation and guarded native recovery. Every filesystem/SQL call
     remains on the existing serialized worker. Only the capability is read on-loop.
     """
 
-    def __init__(self, path, *, connected_fresh=False):
+    def __init__(self, path, *, connected_fresh=False, upgrade_on_start=False):
         self.database = LibraryDatabase(path)
         self._repository = None
         self.connected_fresh = connected_fresh
+        self._upgrade_on_start = upgrade_on_start
 
     @property
     def catalog_supported(self):
@@ -57,10 +59,23 @@ class InstallationRepository:
             roles = ConnectedRoleStore(self.database._path.with_name("roles.json"))
             if any(path.exists() or path.is_symlink() for path in (roles.path, roles.marker)):
                 raise LibraryStorageError("invalid_library_store")
-            candidate = ConnectedLibraryRepository(self.database._path, text)
+            if self._upgrade_on_start:
+                from .connected_library_product_upgrade import ProductConnectedLibraryCandidate
+
+                candidate = ProductConnectedLibraryCandidate(
+                    self.database._path, text, operation_product=True
+                )
+            else:
+                candidate = ConnectedLibraryRepository(self.database._path, text)
 
             def create(connection, identity):
-                initialize(connection, text, identity)
+                initialize(
+                    connection,
+                    text,
+                    identity,
+                    products=self._upgrade_on_start,
+                    operation_product=self._upgrade_on_start,
+                )
                 roles.change(0, lambda _value: None, lambda: None)
 
             return self.database._create(create, candidate._validate_connection)
@@ -75,18 +90,26 @@ class InstallationRepository:
         self._repository = None
         prepare_path(self.database, self._create_catalog)
         version = self.database.header_version()
+        if self._upgrade_on_start:
+            from .library_upgrades import upgrade_before_admission
+
+            version = upgrade_before_admission(self.database, version)
         if version == SCHEMA_VERSION:
             selected = SqliteLibrary(self.database._path)
         elif version == CATALOG_SCHEMA_VERSION:
             selected = CatalogRepository(self.database._path, packaged_catalog())
-        elif version == 7:
+        elif version == CONNECTED_SCHEMA_VERSION:
             from .connected_library_repository import ConnectedLibraryRepository
 
             selected = ConnectedLibraryRepository(self.database._path, packaged_catalog())
-        elif version == PRODUCT_SCHEMA_VERSION:
+        elif version in (PRODUCT_SCHEMA_VERSION, OPERATION_PRODUCT_VERSION):
             from .connected_library_product_upgrade import ProductConnectedLibraryCandidate
 
-            selected = ProductConnectedLibraryCandidate(self.database._path, packaged_catalog())
+            selected = ProductConnectedLibraryCandidate(
+                self.database._path,
+                packaged_catalog(),
+                operation_product=version == OPERATION_PRODUCT_VERSION,
+            )
         else:
             raise LibraryStorageError("unsupported_library_schema")
         metadata = selected.validate_startup()

@@ -27,8 +27,33 @@
     }
   },
   "exceptions": {
+    "shared_configuration_recovery": {
+      "message": "Shared board configuration requires explicit recovery."
+    },
+    "invalid_playground_configuration": {
+      "message": "Playground configuration is invalid."
+    },
+    "invalid_local_api_configuration": {
+      "message": "Local API configuration or response is invalid."
+    },
+    "native_status_unavailable": {
+      "message": "VestaHome status is unavailable."
+    },
+    "schedule_calendar_unavailable": {
+      "message": "VestaHome schedule calendar is unavailable."
+    },
     "refresh_failed": {
       "message": "Unable to refresh the board. Check the connection and Local API key."
+    }
+  },
+  "issues": {
+    "library_role_admission": {
+      "title": "VestaHome could not verify connected Library permissions",
+      "description": "Keep the existing Library and permission files. Follow the VestaHome Content Backup guide to verify or restore the matching files from this installation. Restart Home Assistant after correcting the permissions store so VestaHome can verify it again."
+    },
+    "library_storage_admission": {
+      "title": "VestaHome could not open the Library",
+      "description": "Check the VestaHome log for the storage or upgrade error. Preserve the existing Library and use the VestaHome Catalog Upgrade and Content Backup guides to check your installation or restore a verified backup. Restart Home Assistant after resolving the storage issue."
     }
   },
   "config": {
@@ -64,6 +89,7 @@
         "menu_options": {
           "playground": "Playground — no board or key required",
           "board": "Connect a physical Vestaboard Flagship",
+          "note": "Connect a physical Vestaboard Note",
           "import_configuration": "Import configuration"
         }
       },
@@ -72,8 +98,8 @@
         "description": "Use the editor and publish to a persistent virtual board. Nothing is sent to hardware. When you first open VestaHome, choose a Home Assistant Room or No room. You can change the room later in Settings. A physical board can be added separately and must pass connection verification."
       },
       "board": {
-        "title": "Connect a Vestaboard Flagship",
-        "description": "Enter board details, then an existing Local API key or an emailed enablement token (never both). Discover resolves only the entered hostname. Enablement changes the board immediately and returns a new key for backup. Verification reads a complete Flagship before HA configuration is saved. HA configuration/backups may contain the key; HTTP traffic is not encrypted. Cards update silently.",
+        "title": "Connect a physical Vestaboard {configuration_product}",
+        "description": "Enter board details and the emailed enablement token. Include the Local API key if the board is already enabled. Discover resolves only the entered hostname. Enablement changes the board immediately and returns a key for backup. HA saves the connection only after a complete read of the selected product. HA configuration and backups may contain the key.",
         "data": {
           "origin": "Local API address",
           "api_key": "Local API key",
@@ -83,6 +109,7 @@
           "appearance": "Color",
           "special_bit": "Bit",
           "area_id": "Home Assistant Room",
+          "area_reviewed": "I reviewed the imported room and chose No room",
           "polling": "Enable monitoring",
           "action": "Action"
         },
@@ -109,7 +136,8 @@
       "duplicate_configuration_board_id": "This Board ID is already configured. Edit the existing board to update its address.",
       "duplicate_configuration": "A Vestaboard with this name or endpoint is already configured.",
       "invalid_response": "The board returned an unsupported or invalid response.",
-      "board_type_mismatch": "This address returned a 3 × 15 Note board. A 6 × 22 Flagship is required."
+      "board_type_mismatch": "The board returned a frame for a different product. Check the address and board type.",
+      "activation_in_progress": "Local API enablement is still in progress. Wait for the original request."
     },
     "abort": {
       "activation_uncertain": "Enablement was not confirmed and may have changed the board. Do not repeat it automatically. Check the board and preserve any returned key before starting again.",

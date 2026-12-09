@@ -21,8 +21,12 @@ test('HA derives the exact WPF fitted geometry from the authenticated measured p
   assert.match(flagshipPreviewStyles,/aspect-ratio:888\/329/);
   assert.match(flagshipPreviewStyles,/\[data-thumbnail\]\{height:auto;/);
   assert.ok(styles.includes(flagshipPreviewStyles));
-  assert.equal((flagshipPreviewStyles.match(/left:/g)||[]).length,22);
-  assert.equal((flagshipPreviewStyles.match(/top:/g)||[]).length,6);
+  const ruleCount=(attribute,axis)=>flagshipPreviewStyles.split('\n').filter(line=>
+    line.includes(`[${attribute}]>.cell:nth-child`)&&line.includes(`{${axis}:`)).length;
+  assert.equal(ruleCount('data-flagship-preview','left'),22);
+  assert.equal(ruleCount('data-flagship-preview','top'),6);
+  assert.equal(ruleCount('data-note-preview-frame','left'),15);
+  assert.equal(ruleCount('data-note-preview-frame','top'),3);
 });
 
 test('Every fitted bit face maps to its own index across desktop sizes and fractional scaling',()=>{

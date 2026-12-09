@@ -4,16 +4,64 @@ import {withRecordDom} from './record-test-dom.mjs';
 import {historyRenderFixture,historyRenderId} from './history-render-fixture.mjs';
 const fixture=action=>withRecordDom(async document=>{const f=historyRenderFixture(document);try{await action(f);}finally{f.cleanup();}});
 
+for(const [mode,note] of [['refresh',false],['observation',true],['expired preview',false],['deletion',true]]){
+  test('History rejects an older revision returned by '+mode,()=>fixture(async f=>{
+    const {panel,host}=f;
+    panel.isNoteHistoryScope=note;
+    const verified=f.adopt(page=>{page.revision='9007199254740993';page.policy_revision='4';});
+    const lower={...verified,revision:'9007199254740992',entries:[]};
+    const row=host.children[0],record=verified.entries[0];
+    let read;panel.readHistoryPage=()=>new Promise(resolve=>read=resolve);
+    if(mode==='deletion'){
+      panel.client.delete=async payload=>{f.writes.push(payload);return lower;};
+      await panel.remove({op:'delete',identities:[record.id]});
+      assert.equal(f.writes.length,1);
+    }else if(mode==='expired preview'){
+      let points=0;
+      panel.client.get=async()=>{points++;throw Object.assign(new Error(),{code:'stale_history'});};
+      panel.readHistoryPage=async()=>lower;
+      assert.equal(await panel.readReviewedHistoryFrame(verified,record,()=>{}),null);
+      assert.equal(points,1);
+    }else{
+      const pending=mode==='refresh'?panel.refresh():panel.observe();
+      read(lower);await pending;
+    }
+    assert.equal(panel.scope,verified);
+    assert.equal(host.children[0],row);
+    assert.equal(row.querySelector('[data-row-action="delete"]').disabled,true);
+    assert.match(panel.q('[data-notice]').textContent,/older revision/);
+    panel.readHistoryPage=async()=>verified;
+    await panel.observe();
+    assert.equal(panel.scope,verified);
+    assert.equal(row.querySelector('[data-row-action="delete"]').disabled,false);
+  }));
+}
+
+test('History accepts a lower starting revision under a new policy or in a replacement store',()=>fixture(async f=>{
+  const verified=f.adopt(page=>{page.revision='11';page.policy_revision='4';});
+  const newPolicy={...verified,revision:'2',policy_revision:'5'};
+  f.panel.readHistoryPage=async()=>newPolicy;
+  await f.panel.refresh();
+  assert.equal(f.panel.scope,newPolicy);
+  const newStore={...newPolicy,revision:'1',store_id:historyRenderId(200)};
+  f.panel.readHistoryPage=async()=>newStore;
+  await f.panel.refresh();
+  assert.equal(f.panel.scope,newStore);
+}));
+
 test('typed Note History previews in both editors and loads only into Note',()=>fixture(async f=>{
   const {panel,host}=f;
   const frame={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('A'))};
   f.adopt(page=>{page.entries[0].target_id='urn:vestahome:assistant-playground:note:v1';});
   panel.client.get=async (_scope,entry)=>({...entry,message:frame});
   await panel.select(panel.scope.entries[0]);
-  assert.match(panel.q('[data-preview]').className,/history-note-frame/);
+  const preview=panel.q('[data-preview]');
+  assert.equal(preview.getAttribute('data-note-preview-frame'),'');
+  assert.equal(preview.getAttribute('data-flagship-preview'),null);
+  assert.equal(preview.children.filter(child=>child.className==='cell').length,45);
   assert.equal(host.children[0].querySelector('[data-row-action="load"]').disabled,true);
   let loaded;
-  panel.readOnlyNote=true;
+  panel.isNoteHistoryScope=true;
   panel.loadNoteFrame=value=>{loaded=value;return true;};
   panel.dialog.close=()=>{panel.dialog.open=false;};
   f.adopt();
@@ -29,7 +77,7 @@ test('Note History preserves Flagship previews, blocks use and clears the previe
   await panel.select(panel.scope.entries[0]);
   const flagshipRow=host.children[0];
   assert.equal(flagshipRow.querySelector('[data-row-action="load"]').disabled,false);
-  panel.readOnlyNote=true;
+  panel.isNoteHistoryScope=true;
   f.adopt();
   assert.equal(host.children.length,f.page.entries.length);
   assert.notEqual(host.children[0],flagshipRow);
@@ -45,7 +93,7 @@ test('Note History preserves Flagship previews, blocks use and clears the previe
   await load.onclick({stopPropagation(){}});
   assert.equal(f.reads.length,before);
   assert.equal(f.writes.length,0);
-  panel.readOnlyNote=false;
+  panel.isNoteHistoryScope=false;
   f.adopt();
   assert.equal(panel.preview,null);
   assert.equal(host.children[0].querySelector('[data-row-action="load"]').disabled,false);

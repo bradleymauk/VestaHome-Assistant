@@ -7,6 +7,7 @@ from contextvars import ContextVar
 
 EVENT = "vestahome_activity"
 OPTION = "activity_preferences"
+NOTE_OPTION = "note_activity_preferences"
 SOURCE = ContextVar("vestahome_activity_source", default=None)
 CONTEXT = ContextVar("vestahome_activity_context", default=None)
 DEFAULTS = dict.fromkeys(
@@ -111,8 +112,8 @@ def end_request(tokens):
     SOURCE.reset(tokens[1])
 
 
-def preferences(entry):
-    value = entry.options.get(OPTION)
+def preferences(entry, option=OPTION):
+    value = entry.options.get(option)
     if value is None:
         return dict(DEFAULTS)
     if (
@@ -124,9 +125,9 @@ def preferences(entry):
     return dict(value)
 
 
-def baseline(entry):
+def baseline(entry, option=OPTION):
     return hashlib.sha256(
-        json.dumps(entry.options.get(OPTION), sort_keys=True).encode()
+        json.dumps(entry.options.get(option), sort_keys=True).encode()
     ).hexdigest()
 
 
@@ -138,13 +139,14 @@ def device_for(hass, entry_id):
     )
 
 
-def entity_for(hass, entry_id):
+def entity_for(hass, entry_id, *, note=False):
     """Use the native registry identity, including owner renames; never guess IDs."""
     try:
         from homeassistant.helpers import entity_registry
 
         registry = entity_registry.async_get(hass)
-        identity = registry.async_get_entity_id("sensor", "vestahome", f"{entry_id}_activity")
+        unique_id = f"{entry_id}_note_activity" if note else f"{entry_id}_activity"
+        identity = registry.async_get_entity_id("sensor", "vestahome", unique_id)
         row = registry.async_get(identity) if identity else None
         if row is not None and row.config_entry_id == entry_id and row.disabled_by is None:
             return identity
@@ -152,6 +154,20 @@ def entity_for(hass, entry_id):
         # Recorder association is best effort, just like device Activity itself.
         pass
     return None
+
+
+def note_activity_entry(hass):
+    from .const import CONF_PLAYGROUND, PLAYGROUND_UNIQUE_ID
+
+    return next(
+        (
+            entry
+            for entry in hass.config_entries.async_entries("vestahome")
+            if getattr(entry, "unique_id", None) == PLAYGROUND_UNIQUE_ID
+            and entry.data.get(CONF_PLAYGROUND) is True
+        ),
+        None,
+    )
 
 
 def emit(
@@ -164,6 +180,7 @@ def emit(
     context=None,
     script_entity_id=None,
     script_name=None,
+    note=False,
 ):
     """Best effort, loop-side and bounded. Failures cannot affect the actual operation."""
     try:
@@ -171,15 +188,33 @@ def emit(
             return
         from .native_board_events import emit as emit_native
 
-        emit_native(hass, entry_id, kind, context=context)
-        entry = hass.config_entries.async_get_entry(entry_id)
-        if entry is None or entry.domain != "vestahome" or not preferences(entry)[KINDS[kind][0]]:
+        if note:
+            from .note_playground import TARGET_ID
+
+            entry = note_activity_entry(hass)
+            if entry_id != TARGET_ID or entry is None:
+                return
+            from homeassistant.helpers import device_registry
+
+            device = device_registry.async_get(hass).async_get_device_by_identifier(
+                ("vestahome", TARGET_ID), entry.entry_id
+            )
+            option = NOTE_OPTION
+        else:
+            emit_native(hass, entry_id, kind, context=context)
+            entry = hass.config_entries.async_get_entry(entry_id)
+            device = device_for(hass, entry_id)
+            option = OPTION
+        if (
+            entry is None
+            or entry.domain != "vestahome"
+            or not preferences(entry, option)[KINDS[kind][0]]
+        ):
             return
-        device = device_for(hass, entry_id)
         if device is None:
             return
         data = dict(version=1, device_id=device.id, entry_id=entry_id, kind=kind)
-        if entity := entity_for(hass, entry_id):
+        if entity := entity_for(hass, entry.entry_id, note=note):
             data["entity_id"] = entity
         if source in {"schedule", "rotation", "script", "manual"}:
             data["source"] = source

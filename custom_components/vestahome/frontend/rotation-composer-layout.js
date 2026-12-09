@@ -20,12 +20,12 @@ export class RotationComposerLayout{
     timing.append(q('[data-frequency]').closest('label'),q('[data-duration]').closest('label'));footer.append(editor.target.parentElement,timing,q('[data-publication]'),actions);
     const workspace=editor.owner.workspace;
     this.suggestedDate=()=>defaultScheduleLocal(new Date(),workspace._hass?.config?.time_zone);
-    this.scheduleTiming=inlineScheduleControls(footer.querySelector('[data-schedule]'),footer.querySelector('[data-now]'),()=>workspace._hass?.locale,this.suggestedDate);
+    this.scheduleTiming=inlineScheduleControls(footer.querySelector('[data-mode-schedule]'),footer.querySelector('[data-submit-rotation]'),()=>workspace._hass?.locale,this.suggestedDate);
     footer.querySelector('[data-publication]').dataset.scheduleMode='false';
-    for(const name of ['name','rotation-category'])q('[data-'+name+']').closest('label').hidden=true;
+    for(const selector of ['[data-rotation-name]','[data-rotation-category]'])q(selector).closest('label').hidden=true;
     const save=q('[data-save]'),old=save.parentElement;save.innerHTML=LIBRARY_SAVE_ICON;save.setAttribute('aria-label',ROTATION_LABELS.SaveRotationHeading);save.title=ROTATION_LABELS.SaveRotationHeading;actions.append(buttonFamily(save,'Icon'));q('[data-rotation-delete]').hidden=true;old.hidden=true;
-    for(const name of ['left','right','remove'])q('[data-'+name+']').hidden=true;
-    const add=buttonFamily(q('[data-add]'),'Icon');
+    for(const selector of ['[data-move-occurrence-left]','[data-move-occurrence-right]','[data-remove-rotation-occurrence]'])q(selector).hidden=true;
+    const add=buttonFamily(q('[data-add-rotation-board]'),'Icon');
     add.innerHTML=libraryChevron('down');add.setAttribute('aria-label',ROTATION_LABELS.AddOccurrence);add.title=ROTATION_LABELS.AddOccurrence;
     const addRow=add.parentElement;
     addRow.classList.remove('rotation-actions');addRow.classList.add('rotation-add-action');
@@ -44,7 +44,7 @@ export class RotationComposerLayout{
     editor.host.replaceChildren(body,this.minimum);this.footer=footer;footer.hidden=true;const libraryFooter=editor.owner.library.querySelector('footer');libraryFooter.insertBefore(footer,libraryFooter.firstChild);
     const dialog=document.createElement('dialog'),choices=document.createElement('div');dialog.className='library-context';choices.setAttribute('role','menu');dialog.append(choices);editor.owner.workspace.shadowRoot.append(dialog);
     this.menu=new LibraryContextMenu({dialog,choices,surface:editor.owner.library,canRestore:()=>editor.active,viewport:()=>editor.owner.workspace.ownerDocument.defaultView,active:()=>editor.owner.workspace.shadowRoot.activeElement,choose:action=>{const target=this.menu.target;this.menu.close(false);if(!target||target.epoch!==editor.epoch||this.occurrenceBlocked(target))return;if(action==='add')return editor.add(target.id);if(action==='remove')editor.removeOccurrence(target.id);}});
-    const source=event=>{if(!editor.boardsNav.open)return null;const row=event.target.closest('[data-item]');return row&&editor.owner.pageEntries?.some(item=>item.id===row.dataset.item)&&row.dataset.item!==ROTATION_COLOR_FIELD_ID?{row,id:row.dataset.item,kind:'source'}:null;};
+    const source=event=>{if(!editor.boardsNav.open)return null;const row=event.target.closest('[data-item]');return row&&(editor.sourceEntries??editor.owner.pageEntries)?.some(item=>item.id===row.dataset.item)&&row.dataset.item!==ROTATION_COLOR_FIELD_ID?{row,id:row.dataset.item,kind:'source'}:null;};
     const destination=event=>{const row=event.target.closest('[data-occurrence]');return row&&carousel.contains(row)&&editor.entries.some(entry=>entry.id===row.dataset.occurrence)?{row,id:row.dataset.occurrence,kind:'occurrence'}:null;};
     editor.owner.library.addEventListener('contextmenu',event=>{const target=destination(event)||source(event);if(!target||this.occurrenceBlocked(target))return;event.preventDefault();event.stopPropagation();this.menu.show({...target,epoch:editor.epoch},[{action:target.kind==='source'?'add':'remove',label:target.kind==='source'?ROTATION_LABELS.AddOccurrence:ROTATION_LABELS.RemoveOccurrence}],event)?.focus();},true);
     editor.owner.library.addEventListener('dblclick',event=>{const target=destination(event)||source(event);if(!target||this.occurrenceBlocked(target))return;event.preventDefault();event.stopPropagation();if(target.kind==='source')return editor.add(target.id);editor.removeOccurrence(target.id);},true);
@@ -75,9 +75,9 @@ export class RotationComposerLayout{
     editor.owner.library.addEventListener('dragend',()=>this.clearDrag());
     editor.owner.library.addEventListener('keydown',event=>{if(event.key==='Escape')this.clearDrag();},true);
   }
-  occurrenceBlocked(target){return this.localDraftBlocked()||target.kind==='source'&&libraryWriteBlocked(this.editor.owner);}
+  occurrenceBlocked(target){return this.localDraftBlocked()||target.kind==='source'&&libraryWriteBlocked(this.editor.actionScope??this.editor.owner);}
   localDraftBlocked(){const editor=this.editor;return !editor.active||!editor.owner.library.open||!editor.owner.workspace.isConnected
-    ||(editor.localDraftBlocked??libraryWriteBlocked(editor.owner));}
+    ||(editor.localDraftBlocked??libraryWriteBlocked(editor.actionScope??editor.owner));}
   syncClear(){
     const editor=this.editor;
     this.clear.hidden=!editor.entries.length&&!editor.saved&&editor.draftSnapshot()===editor.cleanDraft;
@@ -110,13 +110,13 @@ export class RotationComposerLayout{
     }
     this.footer.hidden=!editor.active||!browsing&&editor.host.hidden;this.footer.inert=Boolean(editor.opening);editor.owner.library.dataset.rotationComposing=String(!this.footer.hidden);
     if(browsing){
-      const blocked=this.localDraftBlocked()||libraryWriteBlocked(editor.owner)||editor.refreshPending||Boolean(editor.pending)||!record?.available||minimum||!editor.browser.authorized();
-      const publish=this.footer.querySelector('[data-now]'),schedule=this.footer.querySelector('[data-schedule]');
+      const blocked=this.localDraftBlocked()||libraryWriteBlocked(editor.actionScope??editor.owner)||editor.refreshPending||Boolean(editor.pending)||!record?.available||minimum||!editor.browser.authorized();
+      const publish=this.footer.querySelector('[data-submit-rotation]'),schedule=this.footer.querySelector('[data-mode-schedule]');
       const publishDisabled=blocked||!editor.target.value;
       if(publish.disabled!==publishDisabled)publish.disabled=publishDisabled;
       if(schedule.disabled!==blocked)schedule.disabled=blocked;
     }
-    for(const selector of ['save','now','schedule']){const button=this.footer.querySelector('[data-'+selector+']');button.title=minimum?ROTATION_LABELS.RotationMinimum:selector==='save'?ROTATION_LABELS.SaveRotationHeading:'';if(minimum)button.setAttribute('aria-describedby',this.minimum.id);else button.removeAttribute('aria-describedby');}
+    for(const selector of ['save','submit-rotation','mode-schedule']){const button=this.footer.querySelector('[data-'+selector+']');button.title=minimum?ROTATION_LABELS.RotationMinimum:selector==='save'?ROTATION_LABELS.SaveRotationHeading:'';if(minimum)button.setAttribute('aria-describedby',this.minimum.id);else button.removeAttribute('aria-describedby');}
     for(const row of editor.carousel.host.querySelectorAll('[data-occurrence]'))row.setAttribute('aria-keyshortcuts','Alt+ArrowLeft Alt+ArrowRight Delete');
     if(!editor.active)this.menu.close(false);
   }
