@@ -7,6 +7,7 @@ module never opens an independent database, timer or provider connection.
 import hashlib
 from dataclasses import replace
 from datetime import timedelta
+from functools import lru_cache
 from uuid import UUID
 
 from .domain import rotation_run_json as codec
@@ -49,7 +50,7 @@ def schema_statements():
     )
 
 
-def read(records, identity, *, target=False):
+def read(records, identity, *, target=False, _decode=None):
     row = records.connection.execute(
         "SELECT r.id,r.target,r.record FROM rotation_execution_targets t JOIN rotation_runs r ON r.id=t.run WHERE t.target=?"
         if target
@@ -66,7 +67,8 @@ def read(records, identity, *, target=False):
                 raise RotationOriginalArchived(original)
         return None
     try:
-        value = codec.from_json(row[2])
+        decoder = codec.from_json if _decode is None else _decode
+        value = decoder(row[2])
         if (str(value.id), str(value.target)) != row[:2]:
             raise RunError()
         return value
@@ -130,6 +132,11 @@ def removed_sources(records, run):
 def validate(records, check):
     from .domain.rotation_json import identity as validate_identity
 
+    # Existing startup checks reread retained runs through the same snapshot.
+    # Reuse only a successful immutable decode of the exact stored bytes.
+    # The row identity/target and all relational checks still run on each read.
+    decode = lru_cache(maxsize=8)(codec.from_json)
+
     for board, generation in records.connection.execute(
         "SELECT board,generation FROM rotation_source_retirements"
     ):
@@ -143,8 +150,8 @@ def validate(records, check):
 
     for (identity,) in records.connection.execute("SELECT id FROM rotation_runs"):
         check()
-        run = read(records, identity)
-        current = read(records, run.target, target=True)
+        run = read(records, identity, _decode=decode)
+        current = read(records, run.target, target=True, _decode=decode)
         if run.status in {RunStatus.ACTIVE, RunStatus.UNCERTAIN} and (
             current is None or current.id != run.id
         ):
@@ -161,7 +168,7 @@ def validate(records, check):
         "SELECT target,run FROM rotation_execution_targets"
     ):
         check()
-        value = read(records, run)
+        value = read(records, run, _decode=decode)
         if value is None or str(value.target) != target:
             raise LibraryStorageError("invalid_library_store")
     for row in records.connection.execute(

@@ -14,6 +14,73 @@ the parent TODO as canonical are superseded by repository Issues. Installed
 acceptance, deployment and release readiness must be updated in the owning Issue.
 No implementation or previously completed acceptance is reopened by migration.
 
+## BACK-161 HA Green platform preparation — 2026-12-09
+
+Before the change, two entry platform waits were 25.95 s and 25.32 s, of
+which only 28.4 ms was inside the measured module body window. The entry
+totals were 26.08 s and 26.16 s. Earlier HA Green worker sampling captured
+unrelated integration imports on Core's dedicated import worker during the
+same pre-body wait. No worker sample was taken on the December 9 baseline.
+
+After the code-only deployment and one Core restart, the import batch took
+441.8 ms in the integration setup, including 14.7 ms of executor queue
+time and 403.2 ms of worker time. Both entry imports hit HA's cache. The
+entries completed in 382.4 ms and 3,124.5 ms. The integration setup
+completed in 8,209.4 ms, including 5,440.3 ms for Library startup.
+The workspace and Library loaded a category count and preview. Debug
+logging was confirmed enabled. No physical-board publish was performed.
+The backup contains only the four changed Python files under
+`/config/vestahome-code-backups/platform-startup-20261209`.
+
+## BACK-161 HA Green Library initialization — 2026-12-09
+
+The original Library startup phase took 5,440.3 ms at 08:55 ET. The code-only
+diagnostic restart at 09:03 measured 3,689.1 ms, including 3,564.9 ms for the
+snapshot and 4.6 ms to open SQL. The first optimized run at 09:09 measured
+6,881.9 ms, including 6,772.2 ms for the snapshot. The final code-only restart
+at 09:13 returned in 4,973.5 ms, including 4,852.2 ms for the snapshot.
+Connected validation was 240.3, 2,468.0 and 172.7 ms in the three instrumented
+boots. Worker CPU was 823.7, 825.7 and 763.3 ms. These measurements show where
+startup spends time and do not establish a repeatable installed speedup.
+
+On a disposable 400-Board/200-Rotation fixture, a competing Python thread
+increased the same complete admission from 47.6 ms wall / 46.9 ms CPU to
+10,802.3 ms wall / 78.1 ms CPU, with identical admitted metadata. This demonstrates
+the effect of interpreter contention on the validation workload. It does not
+identify the thread or lock responsible for the installed waits.
+
+Startup reuses only exact immutable manifest/run decodes, reads catalog registry
+and overlays together, streams category rows, and scans ownership lineage once.
+The original snapshot, integrity, timestamp, authorization and recovery checks
+remain in place. The Library reopened with its category count and preview and
+debug logging was enabled. No physical-board publication was performed.
+
+## BACK-161 HA Green Library worker contention — 2026-12-09
+
+Temporary in-Core sampling used native thread CPU and runnable clocks, wait
+classes and code labels only. The 09:38 ET traced startup spent 12.21 s in
+Library initialization. The worker accrued 0.90 s CPU and 10 ms runnable
+wait. HA's import executor accrued about 7.0 s of CPU with Matter import
+frames sampled and 1.46 s with Samsung TV import frames sampled. At 09:41 ET,
+the 4.19 s restart placed worker futex samples inside receipt-reference reads,
+Board saver and deletion validation, and Rotation validation. The calibrated
+wait addresses did not identify an exact userspace mutex.
+
+An offline SQLite metadata test with competing Python work reduced wall time
+from 1.66 s to 0.45 s by returning one bounded page per SQLite result, with
+identical rows. The deployed code batches those handoffs for receipt references,
+ownership and attribution while retaining the existing checks, receipt
+precedence, fresh snapshot, deadlines and recovery. The 09:46 ET traced
+restart took 3.67 s. Remaining waits in Board and Rotation scans coincided
+with CPU time on the import executor under OpenAI Conversation import frames.
+The normal startup logger was restored and the temporary sampler was removed.
+The two clean restarts measured Library initialization at 1,979.5 ms and
+2,540.3 ms, with 736.8 ms and 753.2 ms of worker CPU. Overall integration
+setup took 7,711.9 ms and 16,520.6 ms. Native removal reconciliation was
+the slowest stage on both clean runs. The browser loaded Library previews
+on both boots and verified 271 Board category entries on the second.
+Debug logging was left enabled. No physical-board publication was performed.
+
 ## BACK-121 automatic Library upgrade
 
 HA startup now runs registered Library upgrades before admitting clients.

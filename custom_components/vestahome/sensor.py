@@ -14,10 +14,7 @@ PARALLEL_UPDATES = 0
 
 with measure("sensor_import"):
     from homeassistant.components.sensor import SensorEntity
-    from homeassistant.helpers.device_registry import DeviceInfo
     from homeassistant.helpers.entity import EntityCategory
-
-    from .const import DOMAIN
 
 
 async def async_setup_entry(
@@ -51,15 +48,10 @@ class BoardActivitySource(SensorEntity):
 
     def __init__(self, entry, *, note=False):
         if note:
-            from .note_playground import TARGET_ID
+            from .native_status import note_device_info
 
             self._attr_unique_id = f"{entry.entry_id}_note_activity"
-            self._attr_device_info = DeviceInfo(
-                identifiers={(DOMAIN, TARGET_ID)},
-                name="Playground Assistant Note",
-                manufacturer="VestaHome",
-                model="Playground Note",
-            )
+            self._attr_device_info = note_device_info()
             return
         self._attr_unique_id = f"{entry.entry_id}_activity"
         from .native_status import device_info

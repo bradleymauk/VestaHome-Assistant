@@ -139,6 +139,8 @@ def validate(records, *, catalog_text=None, catalog_version=None):
 
 
 def _validate(records, check_deadline, expected, version):
+    from .library_records import category_metadata_fields
+
     connection = records.connection
     _require(
         connection.execute("SELECT 1 FROM sqlite_schema WHERE length(sql)>65536 LIMIT 1").fetchone()
@@ -187,9 +189,11 @@ def _validate(records, check_deadline, expected, version):
         "SELECT count(*),min(position),max(position) FROM categories WHERE active=1"
     ).fetchone()
     _require(positions == (count, 0, count - 1))
-    for (identity,) in _rows(connection, "SELECT id FROM categories"):
+    for row in _rows(
+        connection, "SELECT id,name,revision,position,active,name_key FROM categories"
+    ):
         check_deadline()
-        category, position, active = records.category_state(identity)
+        category, position, active = category_metadata_fields(row)
         _require(position >= 0 and (active or category.revision >= 2))
     _require(
         connection.execute(

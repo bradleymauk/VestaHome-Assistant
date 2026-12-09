@@ -5,6 +5,7 @@ from .domain.library import LibraryError, _identity
 from .domain.rotation_sources import is_blank_source
 from .domain.saved_rotation import _timestamp
 from .library_database import LibraryStorageError
+from .library_validation_pages import metadata_rows
 from .publication_author import ASSISTANT_ACTOR, computer_actor
 
 TABLE = "connected_board_savers"
@@ -26,9 +27,7 @@ def validate(connection, check):
         STATEMENT,
     ):
         raise LibraryStorageError("invalid_library_store")
-    for identity, actor, saved in connection.execute(
-        "SELECT id,actor,saved_utc FROM connected_board_savers"
-    ):
+    for identity, actor, saved in metadata_rows(connection, TABLE, ("id", "actor", "saved_utc")):
         check()
         _identity(identity)
         if not valid_actor(actor):

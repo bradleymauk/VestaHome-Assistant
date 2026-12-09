@@ -31,6 +31,7 @@ from .library_database import (
 from .library_read_timing import policy_stage
 from .library_records import LibraryRecords
 from .library_validation import validate
+from .setup_work import validation_section
 
 
 class CatalogRepository:
@@ -58,7 +59,7 @@ class CatalogRepository:
         if before_commit is not None and not write:
             raise LibraryError("invalid_operation")
         try:
-            with policy_stage("sql_open"):
+            with policy_stage("sql_open"), validation_section("sql_open"):
                 connection = self.database._connect(readonly=not (write or recover))
             with closing(connection):
                 with policy_stage("transaction_setup"):

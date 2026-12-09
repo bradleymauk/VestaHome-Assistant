@@ -555,7 +555,7 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
                 f"{translation_domain}:{translation_key}"
             ),
             device_info=lambda _: {},
-            owner=lambda *_: NS(last_update_success=True),
+            owner=lambda *_, **__: NS(last_update_success=True),
             calendar_events=AsyncMock(
                 return_value=schedule_occurrences(
                     [
@@ -664,7 +664,7 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
                 CalendarEvent=lambda **fields: NS(**fields),
                 HomeAssistantError=RuntimeError,
                 device_info=lambda _: {},
-                owner=lambda *_: status,
+                owner=lambda *_, **__: status,
                 callback=lambda function: function,
                 er=NS(
                     async_get=lambda _: registry,

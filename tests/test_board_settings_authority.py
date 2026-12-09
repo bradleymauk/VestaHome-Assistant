@@ -2,9 +2,11 @@
 
 import asyncio
 import json
+import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from custom_components.vestahome.board_settings_host import (
     DATA_KEY,
@@ -13,7 +15,11 @@ from custom_components.vestahome.board_settings_host import (
     settings_snapshot,
 )
 from custom_components.vestahome.domain.board_settings import BoardSettingsError, parse_request
-from custom_components.vestahome.note_playground import STORAGE_KEY, NotePlayground
+from custom_components.vestahome.note_playground import (
+    STORAGE_KEY,
+    VISIBILITY_SIGNAL,
+    NotePlayground,
+)
 from tests.test_animation_player import SocketFreeTestLoop
 from tests.test_board_settings import MemoryStore, draft
 from tests.test_note_playground import MemoryStore as NoteStore
@@ -73,7 +79,13 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
             "product": "Note",
             "settings": {"revision": 0, "visible": False},
         }
-        await self.adapter(self.hass, self.client, message)
+        dispatch = Mock()
+        with patch.dict(
+            sys.modules,
+            {"homeassistant.helpers.dispatcher": SimpleNamespace(async_dispatcher_send=dispatch)},
+        ):
+            await self.adapter(self.hass, self.client, message)
+        dispatch.assert_called_once_with(self.hass, VISIBILITY_SIGNAL)
         self.assertEqual(self.replies[0][0], "result")
         self.assertFalse((await note.snapshot())["visible"])
 

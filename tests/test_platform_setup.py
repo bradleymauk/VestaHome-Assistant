@@ -25,6 +25,51 @@ class PlatformSetupTests(unittest.IsolatedAsyncioTestCase):
         )
         self.enterContext(patch.dict(sys.modules, {"homeassistant.setup": setup}))
 
+    async def test_boot_preparation_fills_native_cache_before_entry_forwarding(self):
+        cached = set()
+        integration = SimpleNamespace(
+            platforms_are_loaded=cached.issuperset,
+            get_platform=cached.add,
+            async_get_platforms=AsyncMock(),
+        )
+
+        async def executor_job(callback, *args):
+            callback(*args)
+
+        hass = SimpleNamespace(
+            async_add_executor_job=AsyncMock(side_effect=executor_job),
+            config_entries=SimpleNamespace(async_forward_entry_setups=AsyncMock()),
+        )
+        loader = SimpleNamespace(async_get_integration=AsyncMock(return_value=integration))
+        with patch.dict(sys.modules, {"homeassistant.loader": loader}):
+            await platform_setup.prepare(hass, "vestahome", platform_setup.BOARD_PLATFORMS)
+            await platform_setup.prepare(hass, "vestahome", platform_setup.BOARD_PLATFORMS)
+            for platforms in (platform_setup.BOARD_PLATFORMS, platform_setup.PLAYGROUND_PLATFORMS):
+                entry = SimpleNamespace(domain="vestahome")
+                await platform_setup.forward(hass, entry, platforms)
+                hass.config_entries.async_forward_entry_setups.assert_awaited_with(entry, platforms)
+
+        hass.async_add_executor_job.assert_awaited_once()
+        integration.async_get_platforms.assert_not_awaited()
+
+    async def test_preparation_import_error_keeps_native_entry_fallback(self):
+        integration = SimpleNamespace(
+            platforms_are_loaded=lambda _: False, async_get_platforms=AsyncMock()
+        )
+        hass = SimpleNamespace(
+            async_add_executor_job=AsyncMock(side_effect=ImportError()),
+            config_entries=SimpleNamespace(async_forward_entry_setups=AsyncMock()),
+        )
+        loader = SimpleNamespace(async_get_integration=AsyncMock(return_value=integration))
+        entry = SimpleNamespace(domain="vestahome")
+        platforms = platform_setup.PLAYGROUND_PLATFORMS
+        with patch.dict(sys.modules, {"homeassistant.loader": loader}):
+            await platform_setup.prepare(hass, entry.domain, platforms)
+            await platform_setup.forward(hass, entry, platforms)
+
+        integration.async_get_platforms.assert_awaited_once_with(platforms)
+        hass.config_entries.async_forward_entry_setups.assert_awaited_once_with(entry, platforms)
+
     async def test_native_wait_context_covers_only_uncached_import_and_retires_before_forward(self):
         for cached in (False, True):
             state = SimpleNamespace(events=[], sentinel=object(), active=False, hass=None)

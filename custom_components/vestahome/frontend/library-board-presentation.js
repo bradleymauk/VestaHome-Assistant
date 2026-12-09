@@ -12,11 +12,14 @@ import {libraryEmptyText,adoptLibraryBoardRecords,libraryBoardRecordRow,reconcil
 import {boardPreviewNeedsMetadata,planLibraryBoardSelection,readLibraryBoardPresentationPreview,retainLibraryBoardSelection,LibraryBoardPreviewOwner} from './library-record-selection-reads.js';
 import {watchRefresh} from './refresh-subscription.js';
 import {canReadLibraryBoardSelection,canReadLibraryPresentation,libraryReadCurrent,libraryReadFailure,libraryWriteBlocked,publishLibraryBoardFrame,retainRecordPreview} from './record-read-scope.js';
-import {LibraryMoveProjection,libraryMoveFloor,onlyLibraryMovesSince,projectBoardPeerWindow} from './library-move-projection.js';
+import {LibraryMoveProjection,libraryMoveFloor,onlyLibraryMovesSince,projectBoardPeerWindow,projectPeerBoardMove} from './library-move-projection.js';
+import {sortLibraryRecordDates} from './library-record-rotation-reader.js';
 import {commitLibraryMoves} from './library-move-batch.js';
 import {unknownLibraryOriginal} from './owned-library-ui.js';
 import {bulkFailureText,LIBRARY_BATCH_SIZE,readBulkBoardSelection,selectLibraryBoardCategory,verifiedBulkBoardProjection,
   verifyBulkBoardTargets,VerifiedLibraryBatches} from './library-bulk-actions.js';
+
+const LIBRARY_BOARD_RECORD_PAGE_SIZE=32;
 
 // The dialog shares page retirement, projection reads, and selected-preview
 // admission. Catalog and typed records supply their own row rendering policies.
@@ -379,7 +382,7 @@ export class LibraryBoardPresentation {
   async readProjection(trashed,category,cursor,check,extent,authority){
     if(!this.client.owned)await this.client.statusWhenIdle(check);
     check();
-    const limit=this.view==='boards'&&this.thumbnail?LIBRARY_THUMBNAILS:32;
+    const limit=this.view==='boards'&&this.thumbnail?LIBRARY_THUMBNAILS:LIBRARY_BOARD_RECORD_PAGE_SIZE;
     const firstPage=!cursor&&!(extent>limit);
     if(firstPage&&authority?.observation)
       return this.readObservedBoardProjection(category,trashed,limit,authority,check);
@@ -1017,6 +1020,7 @@ export class LibraryBoardPresentation {
       },
     });
     this.changing=true;
+    this.bulkSequence=sequence;
     this.endDrag();
     this.updateSelectionActions();
     let failure;
@@ -1025,6 +1029,7 @@ export class LibraryBoardPresentation {
     }catch(error){
       failure=error;
     }finally{
+      if(this.bulkSequence===sequence)this.bulkSequence=null;
       this.changing=false;
       if(epoch===this.epoch){
         this.updateSelectionActions();
@@ -1063,7 +1068,7 @@ export class LibraryBoardPresentation {
         publish:(row,result,base)=>{
           generation=result.generation;
           journal.record(row,destination,generation);
-          this.paintMoveReceipt(source,base,generation,journal,row,destination);
+          this.paintMoveReceipt(source,base,result,journal,row,destination);
         },
         // Give navigation and rendering time between independently verified writes.
         yieldAfter:()=>new Promise(resolve=>setTimeout(resolve,0)),
@@ -1093,23 +1098,33 @@ export class LibraryBoardPresentation {
       }
     }
   }
-  paintMoveReceipt(source,base,generation,journal,moved,destination){
+  paintMoveReceipt(source,base,receipt,journal,moved,destination){
+    const {generation}=receipt;
     const page=this.reviewPage,categories=this.categoryProjection;
     if(this.view==='deleted'||page?.generation!==base||page.collection!==source.collection||
       page.connection!==source.connection||page.revision!==source.revision||categories?.generation!==base)return;
     const counts=journal.counts('boards',base,categories.entries.map(row=>[row.id,row.active_count]));
     this.categoryProjection={...categories,generation,entries:categories.entries.map(row=>({...row,active_count:counts.get(row.id)}))};
     this.renderCategories(this.categoryProjection);
-    if(this.view==='boards'||this.category===destination&&!this.rowBindings.has(moved.id))
-      this.completePage=false;
     this.pageGeneration=generation;
     this.reviewPage={...page,generation};
     if(this.view==='saved'){
       const entries=this.visibleEntries();
-      const projected=journal.projectRows('boards',entries,base)
-        .filter(row=>!this.category||row.category_id===this.category);
+      let projected=journal.projectRows('boards',entries,base)
+        .filter(row=>!this.category||row.category_id===this.category)
+        .map(row=>row.id===moved.id?{...row,category_name:this.categoryNames.get(destination)}:row);
+      if(this.category===destination&&!this.rowBindings.has(moved.id)){
+        const count=categories.entries.find(row=>row.id===destination)?.active_count;
+        // A verified original and receipt supply this row. A partial window
+        // needs a scoped read to establish its membership and ordering.
+        const arriving=this.completePage&&count===String(entries.length)&&entries.length<LIBRARY_BOARD_RECORD_PAGE_SIZE
+          ?projectPeerBoardMove(moved,{...receipt.references[0],category_id:destination}):null;
+        if(arriving)projected=sortLibraryRecordDates([...projected,{...arriving,category_name:this.categoryNames.get(destination)}],'captured_utc');
+        else this.completePage=false;
+      }
       this.publishBoardRows(entries,projected);
     }else{
+      this.completePage=false;
       this.updateSelectionActions();
     }
     if(this.completePage)this.syncEmptyBoardView();

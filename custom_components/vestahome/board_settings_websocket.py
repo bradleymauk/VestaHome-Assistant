@@ -124,9 +124,16 @@ async def websocket_board_settings(hass, connection, msg):
                         ):
                             raise BoardSettingsError("board_settings_changed")
 
+                visibility_epoch = target.visibility_epoch
                 result = await target.set_preferences(
                     **settings, admission=note_admission, admit_area_change=admit_area_change
                 )
+                if visibility_epoch != target.visibility_epoch:
+                    from homeassistant.helpers.dispatcher import async_dispatcher_send
+
+                    from .note_playground import VISIBILITY_SIGNAL
+
+                    async_dispatcher_send(hass, VISIBILITY_SIGNAL)
             note_admission()
             connection.send_result(msg["id"], result)
             return

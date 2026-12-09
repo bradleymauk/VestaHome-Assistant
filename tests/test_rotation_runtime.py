@@ -8,8 +8,10 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
+from custom_components.vestahome.domain import rotation_run_json
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.domain.rotation_execution import (
@@ -515,6 +517,16 @@ class RotationRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 await runtime.start(oldest)
         finally:
             await runtime.close()
+
+    async def test_startup_reuses_a_run_decode_only_within_one_snapshot(self):
+        await self.runtime.start(self.run)
+        with patch.object(
+            rotation_run_json, "from_json", wraps=rotation_run_json.from_json
+        ) as decode:
+            await self.call(self.library.validate_startup)
+            self.assertEqual(decode.call_count, 1)
+            await self.call(self.library.validate_startup)
+            self.assertEqual(decode.call_count, 2)
 
     async def test_scalar_projection_corruption_is_rejected_at_startup(self):
         await self.runtime.start(self.run)

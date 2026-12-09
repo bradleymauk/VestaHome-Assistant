@@ -4,6 +4,8 @@ import asyncio
 from functools import partial
 from uuid import UUID
 
+from .domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
+from .domain.history import NOTE_HISTORY_TARGET
 from .domain.library import LibraryError
 
 
@@ -67,7 +69,7 @@ class NativeRead:
         ):
             raise NativeScopeChanged("Native metadata ownership changed.")
 
-    async def schedules(self, projection=None, *, calendar=False):
+    async def schedules(self, projection=None, *, calendar=False, note_rows=None):
         self.check()
 
         def project():
@@ -94,6 +96,11 @@ class NativeRead:
                 author = self._schedule_author(access, state) if calendar else None
                 rows = []
                 for row in state["entries"]:
+                    if (
+                        note_rows is not None
+                        and row["target_id"] != VIRTUAL_NOTE_PLAYBACK_TARGET_ID
+                    ):
+                        continue
                     owner = row.get("ownership", {})
                     private = owner.get("private", False)
                     if private and not calendar:
@@ -116,6 +123,21 @@ class NativeRead:
                 if self.connected is not None
                 else {row["target_id"]: row["target_id"] for row in rows}
             )
+            if note_rows is not None:
+                native_target = VIRTUAL_NOTE_PLAYBACK_TARGET_ID
+                author = self._schedule_author(access, state)
+                for row in state.get("note_entries", note_rows):
+                    owner = row.get("ownership", {})
+                    rows.append(
+                        {key: row[key] for key in ("id", "local", "zone", "repeat", "state")}
+                        | {
+                            "target_id": native_target,
+                            "private": owner.get("private", False),
+                            "author": author(row, owner),
+                            "publication_type": "board",
+                        }
+                    )
+                targets = {native_target: NOTE_HISTORY_TARGET}
             try:
                 result = projection(rows, targets) if projection is not None else (rows, targets)
             except ValueError, OverflowError:
@@ -132,6 +154,22 @@ class NativeRead:
         result = await self.service._read(project)
         self.check()
         return result
+
+    async def note_schedules(self):
+        """Read only the reserved virtual Note target across its two schedule kinds."""
+        from .note_playground import STORAGE_KEY
+
+        note = self.hass.data.get(STORAGE_KEY)
+        if note is None:
+            raise NativeScopeChanged("Virtual Note owner is unavailable.")
+        visible, epoch, fallback = await note.native_schedule_metadata()
+        rows, targets = (
+            await self.schedules(calendar=True, note_rows=fallback) if visible else ([], {})
+        )
+        self.check()
+        if self.hass.data.get(STORAGE_KEY) is not note or note.visibility_epoch != epoch:
+            raise NativeScopeChanged("Virtual Note visibility changed.")
+        return visible, (note, epoch), rows, targets
 
     def _schedule_author(self, access, state):
         from .connected_role_store import canonical
@@ -256,7 +294,11 @@ class NativeRead:
 async def calendar_events(hass, entry_id, start, end):
     from .native_projection import schedule_occurrences
 
-    return await NativeRead(hass).schedules(
+    read = NativeRead(hass)
+    if entry_id == NOTE_HISTORY_TARGET:
+        _, _, rows, targets = await read.note_schedules()
+        return schedule_occurrences(rows, targets, start, end)
+    return await read.schedules(
         lambda rows, targets: schedule_occurrences(
             rows, {key: value for key, value in targets.items() if value == entry_id}, start, end
         ),

@@ -523,16 +523,23 @@ export class LibraryRecordRotations{
       check();const name=owner.names.normalize(editing.input.value),category=editing.select.value,scope=editing.scope;
       if(name===editing.entry.name&&category===editing.entry.category_id)return;
       if(!this.catalog.categories.some(row=>row.id===category))throw libraryError('stale_generation');
-      await libraryRecordRotationPolicy((this.client??owner.client),scope,check);
-      const payload=(await this.readPayloads(scope,[editing.entry],check)).get(editing.identity);check();
-      if(!payload?.can_edit||JSON.stringify(payload)!==editing.original)throw libraryError('stale_revision');
-      await libraryRecordRotationPolicy((this.client??owner.client),scope,check);check();
-      const args={identity:editing.identity,revision:editing.revision,name,category_id:category,private:payload.private===true||payload.ownership?.private===true,definition:payload.definition};
+      const client=this.client??owner.client,moveOnly=name===editing.entry.name;
+      const args={identity:editing.identity,revision:editing.revision,category_id:category};
+      await libraryRecordRotationPolicy(client,scope,check);check();
+      if(!moveOnly){
+        const payload=(await this.readPayloads(scope,[editing.entry],check)).get(editing.identity);check();
+        if(!payload?.can_edit||JSON.stringify(payload)!==editing.original)throw libraryError('stale_revision');
+        await libraryRecordRotationPolicy(client,scope,check);check();
+        Object.assign(args,{name,private:payload.private===true||payload.ownership?.private===true,definition:payload.definition});
+      }
       let result;
       try{
-        result=await (this.client??owner.client).mutate('rotation_save',args,{expectedGeneration:scope.generation,expectedCollection:scope.collection,expectedPolicyRevision:scope.policyRevision,checkCurrent:check,
-          ...((this.client??owner.client).product==='Note'?{expectedArchive:false}:{})});valid();
-        if(result.status!=='committed'||result.references.length!==1||result.references[0].id!==editing.identity)throw libraryError('library_action_pending');
+        result=await client.mutate(moveOnly?'rotation_move':'rotation_save',args,{
+          expectedGeneration:scope.generation,expectedCollection:scope.collection,expectedPolicyRevision:scope.policyRevision,checkCurrent:check,
+          ...(moveOnly?{requestDelta:true}:client.product==='Note'?{expectedArchive:false}:{}),
+        });valid();
+        if(result.status!=='committed'||result.references.length!==1||result.references[0].id!==editing.identity
+          ||result.references[0].revision!==String(BigInt(editing.revision)+1n))throw libraryError('library_action_pending');
       }catch(error){
         // A known name rejection permits correction. Uncertain replies belong
         // to the original recovery owner and retire the submitted draft.
@@ -540,6 +547,10 @@ export class LibraryRecordRotations{
         throw error;
       }
       if(owner.inlineSaved===editing)owner.closeInlineSaved(false);
+      if(moveOnly&&this.applyCommittedProductMove(editing.entry,category,scope,result)){
+        owner.advanceUnchangedBoardPage(scope,this.scope);
+        return;
+      }
       await this.refreshRecordProjection(valid);
     });
   }

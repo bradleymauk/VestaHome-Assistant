@@ -485,6 +485,16 @@ HA uses the same Note row publication path after a local receipt and a peer
 delta, including selection retention and replacement of an obsolete preview.
 Both products use the same empty-state labels. A move receipt may show the
 empty state only when the complete Board window is known.
+A locally verified Note Board move can insert an arriving row in a complete
+Saved destination window immediately. The admitted source row supplies its
+metadata and the receipt supplies its exact new revision. A partial window
+still uses a scoped read. A category-only edit of a Saved Rotation uses the
+same revision-bound move command as dragging it to a category. If its receipt
+cannot update the current window, only that Rotation projection is refreshed.
+When a verified Rotation-only receipt updates the Rotation window, the
+unchanged Board window can advance using its existing scope and cursor checks.
+Deferred visibility validation checks an open Rotation editor against Rotation
+metadata, with the same opening and closing authority proofs.
 Note preview replies, including cached gallery frames, require the current
 read lifetime and exact row revision. A rejected authority check retires the
 affected Note projection, and a retired selection silently drops its reply.

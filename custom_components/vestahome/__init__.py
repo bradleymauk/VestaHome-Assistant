@@ -25,7 +25,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     from .computer_host import KEY as COMPUTER_KEY
     from .computer_host import Computers
     from .computer_websocket import websocket_computers
-    from .const import DOMAIN
+    from .const import CONF_PLAYGROUND, DOMAIN
     from .discovery_http import async_schedule_discovery, async_set_discovery_ready
     from .frontend_setup import async_schedule_frontend
     from .gateway_connection_host import begin_setup, finish_setup
@@ -38,6 +38,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     from .library_host import async_setup_library
     from .library_websocket import websocket_library
     from .note_playground_websocket import setup_note_playground
+    from .platform_setup import BOARD_PLATFORMS, PLAYGROUND_PLATFORMS, prepare
     from .playground_room_setup_websocket import websocket_playground_room_setup
     from .profile_websocket import websocket_profile
     from .publish_actions_host import setup_publish_actions
@@ -54,6 +55,18 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         websocket_send,
         websocket_subscribe,
     )
+
+    entries = hass.config_entries.async_entries(
+        DOMAIN, include_ignore=False, include_disabled=False
+    )
+    if entries:
+        setup_stage("platform_preparation")
+        platforms = (
+            PLAYGROUND_PLATFORMS
+            if all(entry.data.get(CONF_PLAYGROUND) is True for entry in entries)
+            else BOARD_PLATFORMS
+        )
+        await prepare(hass, DOMAIN, platforms)
 
     setup_stage("commands")
     setup_publish_actions(hass)

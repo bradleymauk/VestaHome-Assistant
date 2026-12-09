@@ -242,13 +242,28 @@ retires the fence before drain; known preclaim errors retain their classificatio
 No result/authority cache, mutation retry, stale original read or new timeout is
 introduced. Existing shutdown owners retain incomplete work under their budgets.
 
-HA platform_setup retains only six fixed-label module timing spans, protected
-by a short lock. The existing HA-owned import await reports first-body offset,
-body window and tail without summing nested spans or claiming the first interval
-is executor queue time. Cached and overlapping imports remain HA-owned; original
-exceptions/cancellation and awaited forwarding are unchanged. No task, authority,
-payload or entry owner is retained by these diagnostics. Native measurement is
-pending the next authorized deployment; parent roadmap 62 owns that follow-up.
+Before starting its configured entries, VestaHome prepares the needed native
+platforms in one regular HA executor job using HA's thread-safe platform cache.
+This avoids a second trip through Core's shared boot import queue. Playground-only
+installs prepare the sensor and calendar. HA still awaits entity forwarding after
+each coordinator is admitted. If early import fails, the entry runs HA's normal
+loader and failure handling. Platform preparation logs the worker's measured
+queue and execution intervals. The fixed-label module spans separately report
+first-body offset, body window and tail without summing nested spans.
+
+Library startup reports the restore gate, header and schema selection, packaged
+manifest load, SQL open, and coherent snapshot validation separately. Catalog
+registry admission reads the fixed asset and overlay rows together. Every
+asset, category and replacement is still checked. Rotation run admission may
+reuse an exact immutable payload decode within one validation call. It still
+reads and checks each row identity, target, status, request fingerprint,
+execution link and archived original against the current snapshot.
+Connected ownership checks each lineage in one grouped scan. Every member must
+agree on owner and creator, including whether those values are absent.
+The startup ownership and attribution scans transfer bounded metadata pages from
+SQLite to the existing worker. This reduces interpreter-lock handoffs during HA
+boot. Each decoded row passes the same field checks. Receipt reference batches
+retain their original table precedence, deadline and revision floor.
 
 Catalog validation parity remains independent of presentation text: Python and
 .NET admit the frozen version-one inventory and logical variants, while display

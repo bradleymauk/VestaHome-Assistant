@@ -88,6 +88,37 @@ test('Saved rotation Add verifies the new category and retains the unsaved edit'
   assert.equal(f.state.entries.find(row=>row.id===f.entry.id).category_id,folder.id);
 }));
 
+test('A category-only Saved Rotation edit uses the same revision-bound move as drag and preserves its definition',()=>withRecordDom(async document=>{
+  const f=await fixture(document),before=structuredClone(f.state.entries[0]);
+  await f.view.beginMetadataEdit(f.entry);
+  f.owner.inlineSaved.select.value=f.folder;
+  f.state.requests.length=0;
+  await f.owner.saveInlineSaved();
+  const sent=f.state.requests.filter(row=>row.op==='execute');
+  assert.equal(sent.length,1);
+  assert.equal(sent[0].command,'rotation_move');
+  assert.deepEqual(sent[0].arguments,{identity:before.id,revision:before.revision,category_id:f.folder});
+  const after=f.state.entries.find(row=>row.id===before.id);
+  assert.equal(after.category_id,f.folder);
+  assert.equal(after.name,before.name);
+  assert.deepEqual(after.definition,before.definition);
+  assert.equal(f.view.rows.get(after.id).entry.category_id,f.folder);
+}));
+
+test('Deferred visibility checks an open Saved Rotation edit as a Rotation',()=>withRecordDom(async document=>{
+  const f=await fixture(document);
+  f.state.entries.find(row=>row.id===f.entry.id).ownership={
+    owner_group:null,creator_computer:null,lineage:f.entry.id,private:false,
+  };
+  await f.view.beginMetadataEdit(f.entry);
+  const scope=f.owner.pageScope,epoch=f.owner.epoch,session=f.owner.librarySession;
+  f.owner.pageEntries=[];
+  const before=f.state.requests.length,policy=await f.client.ownedPolicy();
+  await f.owner.validateDeferredVisibility({epoch,session,scope},policy);
+  const requests=f.state.requests.slice(before).filter(row=>row.op!=='policy');
+  assert.deepEqual(requests.map(row=>[row.op,row.identity]),[['rotation_metadata',f.entry.id]]);
+}));
+
 for(const change of ['generation','authority','revision','session','denied'])test('Saved rotation metadata save refuses '+change+' before mutation',()=>withRecordDom(async document=>{
   const f=await fixture(document);await f.view.beginMetadataEdit(f.entry);const editing=f.owner.inlineSaved;editing.input.value='Must not write';
   if(change==='generation')f.state.generation++;if(change==='authority')f.state.revision='5';

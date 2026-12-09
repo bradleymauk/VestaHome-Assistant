@@ -69,6 +69,7 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
         status.hass = hass
         status.entry = NS(entry_id="virtual", runtime_data=NS(closed=False))
         status.board = status.entry.runtime_data
+        status.note = False
         return status
 
     async def test_initial_status_waits_for_ha_started_and_retired_board_never_reads(self):

@@ -124,11 +124,14 @@ def _backup_history(repository, history, destination, timeout):
 
 def _start_repository(repository):
     # A partial or not-yet-approved offline restore must never become first use.
-    from .content_backup import PENDING
+    from .setup_work import validation_section
 
-    marker = repository.database._path.parent / PENDING
-    if marker.exists() or marker.is_symlink():
-        raise LibraryStorageError("content_restore_pending")
+    with validation_section("restore_gate"):
+        from .content_backup import PENDING
+
+        marker = repository.database._path.parent / PENDING
+        if marker.exists() or marker.is_symlink():
+            raise LibraryStorageError("content_restore_pending")
     return repository.validate_startup()
 
 

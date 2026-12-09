@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {LibraryCategoryRail} from '../custom_components/vestahome/frontend/library-category-rail.js';
 import {LibraryBoardPresentation} from '../custom_components/vestahome/frontend/library-board-presentation.js';
+import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
 import {OwnedLibraryWriter} from '../custom_components/vestahome/frontend/owned-library-writer.js';
 import {captureBoardView} from '../custom_components/vestahome/frontend/record-read-scope.js';
 import {recordNode,withRecordDom} from './record-test-dom.mjs';
@@ -136,6 +137,7 @@ for(const count of [3,73])test(`Note bulk drop verifies counts and ${count===3?'
   let generation=1,receipt,successfulPrepares=0;
   const commands=[];
   const secondWrite=Promise.withResolvers(),allowSecondWrite=Promise.withResolvers();
+  const thirdWrite=Promise.withResolvers(),allowThirdWrite=Promise.withResolvers();
   const packet=result=>({payload:JSON.stringify({version:2,result})});
   library.connect({connection:{connected:true},user:{id:'test'},async callWS(wire){
     if(wire.action==='status')return {state:'ready',error:null,connected:true};
@@ -162,6 +164,7 @@ for(const count of [3,73])test(`Note bulk drop verifies counts and ${count===3?'
     if(request.op==='reconcile')return packet(receipt);
     assert.equal(request.op,'execute');
     if(count===73&&commands.length===1){secondWrite.resolve();await allowSecondWrite.promise;}
+    if(count===73&&commands.length===2){thirdWrite.resolve();await allowThirdWrite.promise;}
     const row=rows.find(row=>row.id===request.arguments.identity);
     assert.equal(row.revision,request.arguments.revision);
     commands.push(row.id);row.revision='2';row.category_id=destination;
@@ -182,7 +185,13 @@ for(const count of [3,73])test(`Note bulk drop verifies counts and ${count===3?'
       assert.equal(library.category,destination);
       assert.equal(library.rowBindings.size,1);
       assert.ok(library.rowBindings.has(board));
-    }finally{allowSecondWrite.resolve();}
+      allowSecondWrite.resolve();
+      await Promise.race([thirdWrite.promise,dropping.then(()=>assert.fail('Move settled before its third write'))]);
+      assert.equal(library.categoryProjection.entries.find(row=>row.id===destination).active_count,'2');
+      assert.deepEqual(library.rowBindings.get(nonce)?.record,
+        {...rows[1],category_name:'Destination'},'The verified receipt paints the arriving row before the batch settles');
+      assert.equal(library.completePage,true);
+    }finally{allowSecondWrite.resolve();allowThirdWrite.resolve();}
     await dropping;
     assert.deepEqual(commands,rows.map(row=>row.id));
     assert.equal(library.client.unresolved,false);
@@ -211,18 +220,19 @@ function noteLibrary(root,values){
   return library;
 }
 
-for(const scenario of ['complete','lost reply','partially loaded']){
+for(const scenario of ['complete','lost reply','partially loaded','diagnostic reply']){
   test(`Note settles a 73-record selection in bounded writes (${scenario})`,()=>withRecordDom(async()=>{
-    const loseReply=scenario==='lost reply',partial=scenario==='partially loaded';
+    const diagnosticReply=scenario==='diagnostic reply',loseReply=scenario==='lost reply'||diagnosticReply,partial=scenario==='partially loaded';
     const root=recordNode(),nodes=new Map();
     root.querySelector=selector=>{if(!nodes.has(selector))nodes.set(selector,recordNode());return nodes.get(selector);};
     const library=noteLibrary(root,new Set());
     const rows=Array.from({length:partial?105:73},(_,index)=>({
-      id:`11111111-4444-4444-8444-${String(index).padStart(12,'0')}`,name:`Board ${index}`,
+      id:`11111111-4444-4444-8444-${String(index).padStart(12,'0')}`,
+      name:diagnosticReply?`Codex Note Move 20261209 ${String(index+1).padStart(3,'0')}`:`Board ${index}`,
       revision:'1',category_id:saved,is_original:false,can_delete:true,can_restore:false,can_purge:false,
     }));
     let generation=1,receipt,visible=[...rows];
-    const sent=[], reads=[];
+    const sent=[], reads=[];let lookups=0;
     const packet=result=>({payload:JSON.stringify({version:2,result})});
     library.client.confirmOwnedChange=()=>true;
     library.connect({connection:{connected:true},user:{id:'test'},async callWS(wire){
@@ -238,7 +248,7 @@ for(const scenario of ['complete','lost reply','partially loaded']){
           ?noteCursor(model.generation,'items-recent',request.category_id,request.trashed,start+limit,rows.at(-1).id):null});
       }
       if(request.op==='prepare')return packet({token:{collection_id:collection,sequence:String(generation),nonce},confirmation_required:false});
-      if(request.op==='reconcile')return packet(receipt);
+      if(request.op==='reconcile'){lookups++;return packet(receipt);}
       assert.equal(request.op,'execute');
       const identities=request.arguments.identities;
       assert.equal(library.rowBindings.size,visible.length-(partial?9:0));
@@ -246,7 +256,7 @@ for(const scenario of ['complete','lost reply','partially loaded']){
       sent.push(identities);
       visible=visible.filter(row=>!identities.includes(row.id));
       receipt={generation:String(++generation),references:[],affected:identities.length};
-      if(loseReply&&sent.length===2)throw Error('lost response');
+      if(loseReply&&!diagnosticReply&&sent.length===2)throw Error('lost response');
       return packet(receipt);
     }},()=>null);
     await library.refresh('saved',saved);
@@ -258,7 +268,26 @@ for(const scenario of ['complete','lost reply','partially loaded']){
       library.selected=new Set(rows.slice(0,73).map(row=>row.id));
     }else await library.selectAllRecordBoards();
     assert.equal(library.selected.size,73);
-    await library.changeSelection('delete_selected');
+    if(diagnosticReply){
+      const location=Object.getOwnPropertyDescriptor(globalThis,'location');
+      Object.defineProperty(globalThis,'location',{configurable:true,value:{search:'?vestahome_timing=1&vestahome_bulk_diagnostic=1'}});
+      try{
+        const panel={client:{hass:{user:{is_admin:true}}},library:root,
+          noteLibraryOpener:true,boardPresentation:library,librarySession:1,
+          syncNoteCategoryControls(){},tabNavigation:{sync(){}}};
+        root.open=true;
+        LibraryPanel.prototype.buttons.call(panel);
+        const diagnostic=panel.bulkDiagnostic;
+        assert.equal(diagnostic.root.hidden,false);
+        diagnostic.arm.click();
+        await library.changeSelection('delete_selected');
+        assert.equal(diagnostic.armed,false);
+        assert.match(diagnostic.status.textContent,/Second batch reply discarded/);
+      }finally{
+        if(location)Object.defineProperty(globalThis,'location',location);
+        else delete globalThis.location;
+      }
+    }else await library.changeSelection('delete_selected');
     assert.deepEqual(sent.map(batch=>batch.length),[64,9]);
     assert.deepEqual(sent.flat(),rows.slice(0,73).map(row=>row.id));
     if(!partial)assert.deepEqual(reads.filter(read=>read.include_permissions).map(read=>read.limit),[64,64]);
@@ -269,6 +298,7 @@ for(const scenario of ['complete','lost reply','partially loaded']){
     }
     assert.equal(library.rowBindings.size,partial?32:0);
     assert.equal(sent.length,2);
+    assert.equal(lookups,loseReply?1:0);
   }));
 }
 
