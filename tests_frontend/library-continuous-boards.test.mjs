@@ -106,6 +106,21 @@ test('Concurrent scroll events share one admission and busy, unresolved or retir
   api.enabled=false;assert.equal(loader.load(),undefined);api.enabled=true;api.blocked=true;assert.equal(loader.load(),undefined);
 });
 
+test('A keyboard request joins a pending scroll append and advances the original range once',async()=>{
+  const {api,calls,selected,loader}=fixture(),release=Promise.withResolvers(),modifiers={shiftKey:true,selectionAnchor:'0'};
+  const read=api.client.page.bind(api.client);
+  api.client.page=async(...args)=>{await release.promise;return read(...args);};
+  api.host.scrollTop=600;
+  const scroll=loader.observe();
+  const keyboard=loader.load({selectionOffset:0,modifiers});
+  release.resolve();
+  await Promise.all([scroll,keyboard]);
+  assert.equal(calls.filter(value=>value.limit).length,1);
+  assert.equal(selected.length,1);
+  assert.equal(selected[0].entry.id,'32');
+  assert.equal(selected[0].modifiers,modifiers);
+});
+
 for(const product of [null,'Note'])test((product??'Flagship')+' resumes a blocked scroll once within the same view',async()=>{
   for(const retire of [null,'scroll','category','session']){
     const {api,calls,loader}=fixture('saved',product);

@@ -107,7 +107,7 @@ async def test_note_profile_survives_publication_and_original_review(
     notice = workspace.locator("main [data-notice]")
     if drop_reply:
         await expect(notice).to_contain_text("original Note publication could not be verified")
-        await workspace.locator("[data-refresh]").click()
+        await workspace.locator("main [data-refresh]").click()
     await expect(notice).to_contain_text("Published to Playground Assistant Note")
     await expect(workspace).to_have_attribute("finish", "White")
     await expect(picker).to_contain_text("Note Office")
@@ -307,9 +307,10 @@ async def test_history_lost_committed_reply_checks_exact_original_without_redele
             "element=>{element.historyPanel.disconnect();element.historyPanel.connect(element.reviewHistoryHass);}"
         )
         await workspace.locator("[data-open-manage]").click()
-    await expect(history.locator("[data-check]")).to_be_visible()
-    await history.locator("[data-check]").click()
-    await expect(history.locator("[data-check]")).not_to_be_visible()
+    check_original = history.get_by_role("button", name="Check original deletion")
+    await expect(check_original).to_be_visible()
+    await check_original.click()
+    await expect(check_original).not_to_be_visible()
     await expect(history.locator("[data-notice]")).to_be_empty()
     await expect(history.get_by_role("option")).to_have_count(0)
     await expect(workspace.locator('[data-manage-tab="history"]')).to_be_focused()

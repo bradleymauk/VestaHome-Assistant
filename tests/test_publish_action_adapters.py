@@ -112,6 +112,7 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
         owner._history = None
         owner._closing = False
         owner._publishing = False
+        owner._publication_admitted = False
         owner._generation = 0
         owner._read_task = None
         owner._read_lock = asyncio.Lock()

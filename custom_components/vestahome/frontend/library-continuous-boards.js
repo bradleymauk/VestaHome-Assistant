@@ -52,12 +52,12 @@ export class ContinuousBoardList {
   }
   load({selectionOffset=null,modifiers={}}={},resumeSelection=true){
     const api=this.api;
-    if(!api.enabled||api.blocked||this.readingCurrentWindow||!api.scope||!api.next)return;
+    if(!api.enabled||api.blocked||!api.scope)return;
+    if(this.readingCurrentWindow)return selectionOffset===null?undefined:this.read.continueSelection(selectionOffset,modifiers);
+    if(!api.next)return;
     const scope=api.scope,entries=api.entries,cursor=api.next,view=api.view,session=api.session,epoch=api.epoch,client=api.client;
     const read=this.read={scope,client,pending:true};
     const focused=api.focused;let appended=null,next=cursor;
-    const selection=selectionOffset!==null&&api.selection?[...api.selection]:null;
-    const selectionCurrent=()=>selection===null||selection.length===api.selection?.size&&selection.every(id=>api.selection.has(id));
     const attached=()=>this.read===read&&api.enabled&&!api.blocked&&api.client===client
       &&api.view===view&&api.session===session&&api.epoch===epoch;
     const current=()=>attached()&&api.scope===scope&&(sameRows(api.entries,entries)||sameRows(api.entries,appended))&&api.next===next;
@@ -82,7 +82,7 @@ export class ContinuousBoardList {
         if(error.code==='invalid_page_cursor'||libraryReadFailure(error.code)==='retry'){
           try{
             await api.restoreWindow(scope,check,valid);
-            if(resumeSelection&&selectionOffset!==null&&api.scope!==scope&&sameQuery(scope,api.scope))
+            if(resumeSelection&&api.scope!==scope&&sameQuery(scope,api.scope))
               recovered={scope:api.scope,epoch:api.epoch};
             return;
           }catch(failure){
@@ -96,24 +96,31 @@ export class ContinuousBoardList {
       read.pending=false;
       if(attached())api.settled?.();
     });
-    if(selectionOffset===null)return task;
-    return Promise.resolve(task).then(()=>{
-      if(!selectionCurrent())return;
+    read.continueSelection=(offset,modifiers)=>{
+      const intent=read.selectionIntent={},origin=api.entries,selectionFocus=api.focused;
+      const selection=api.selection?[...api.selection]:null;
+      return task.then(()=>{
+      if(read.selectionIntent!==intent||api.focused!==selectionFocus
+        ||selection!==null&&(selection.length!==api.selection?.size||selection.some(id=>!api.selection.has(id))))return;
       if(recovered){
         if(!api.enabled||api.blocked||api.scope!==recovered.scope||api.epoch!==recovered.epoch
-          ||api.client!==client||api.session!==session||api.view!==view||api.focused!==focused)return;
-        const edge=api.entries.findIndex(entry=>entry.id===entries.at(-1)?.id);
+          ||api.client!==client||api.session!==session||api.view!==view)return;
+        const edge=api.entries.findIndex(entry=>entry.id===origin.at(-1)?.id);
         const anchor=modifiers.selectionAnchor;
         if(edge<0||anchor&&!api.entries.some(entry=>entry.id===anchor))return;
-        const target=edge+1+Math.max(0,selectionOffset);
+        const target=edge+1+Math.max(0,offset);
         // Keep the original boundary after the scoped rebuild. One retry can
         // append the missing row, while losing focus or authority retires it.
         if(target>=api.entries.length)return this.load({selectionOffset:target-api.entries.length,modifiers},false);
         return api.select(api.entries[target],modifiers);
       }
-      if(!loaded||!retainFocus||api.blocked||!current())return;
-      const entry=api.entries[Math.min(api.entries.length-1,entries.length+Math.max(0,selectionOffset))];
+      if(!loaded||api.blocked||!current())return;
+      const entry=api.entries[origin.length+Math.max(0,offset)];
       if(entry) return api.select(entry,modifiers);
-    });
+      if(api.next)return this.load({selectionOffset:Math.max(0,origin.length+offset-api.entries.length),modifiers},false);
+      if(api.entries.length>origin.length)return api.select(api.entries.at(-1),modifiers);
+      });
+    };
+    return selectionOffset===null?task:read.continueSelection(selectionOffset,modifiers);
   }
 }
