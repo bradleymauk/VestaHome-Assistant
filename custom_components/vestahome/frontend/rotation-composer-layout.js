@@ -9,6 +9,15 @@ import {ROTATION_COLOR_FIELD_ID} from './rotation-blank-source.js';
 import {libraryWriteBlocked} from './record-read-scope.js';
 // Rehost product controls rather than duplicating timing, publication or state.
 export class RotationComposerLayout{
+  setAddSourceMode(draftLabel){
+    if(this.addSourceLabel===draftLabel)return;
+    this.addSourceLabel=draftLabel;
+    const label=draftLabel??ROTATION_LABELS.AddOccurrence;
+    this.addSource.dataset.textAction=String(draftLabel!==null);
+    if(draftLabel===null)this.addSource.innerHTML=libraryChevron('down');
+    else this.addSource.textContent=draftLabel;
+    this.addSource.setAttribute('aria-label',label);this.addSource.title=label;
+  }
   constructor(editor){
     this.editor=editor;const q=selector=>editor.host.querySelector(selector),carousel=q('[data-rotation-items]');
     this.empty=document.createElement('p');this.empty.className='rotation-empty text-secondary';this.empty.textContent=ROTATION_LABELS.RotationEmpty;
@@ -26,7 +35,7 @@ export class RotationComposerLayout{
     const save=q('[data-save]'),old=save.parentElement;save.innerHTML=LIBRARY_SAVE_ICON;save.setAttribute('aria-label',ROTATION_LABELS.SaveRotationHeading);save.title=ROTATION_LABELS.SaveRotationHeading;actions.append(buttonFamily(save,'Icon'));q('[data-rotation-delete]').hidden=true;old.hidden=true;
     for(const selector of ['[data-move-occurrence-left]','[data-move-occurrence-right]','[data-remove-rotation-occurrence]'])q(selector).hidden=true;
     const add=buttonFamily(q('[data-add-rotation-board]'),'Icon');
-    add.innerHTML=libraryChevron('down');add.setAttribute('aria-label',ROTATION_LABELS.AddOccurrence);add.title=ROTATION_LABELS.AddOccurrence;
+    this.addSource=add;this.setAddSourceMode(null);
     const addRow=add.parentElement;
     addRow.classList.remove('rotation-actions');addRow.classList.add('rotation-add-action');
     this.clear=buttonFamily(q('[data-new]'),'Secondary');this.clear.textContent='clear';this.clear.setAttribute('aria-label','Clear rotation editor');this.clear.hidden=true;captionRow.append(this.clear,caption);

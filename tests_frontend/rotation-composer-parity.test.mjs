@@ -101,8 +101,13 @@ test('Composer rehosts timing/publication/save controls, hides inline names and 
 }));
 
 test('Add board uses its own centered action row and a downward vector chevron',()=>withRecordDom(document=>{
-  const {editor}=composer(document);
+  const {editor,layout}=composer(document);
   const add=editor.host.querySelector('[data-add-rotation-board]');
+  layout.setAddSourceMode('add board draft');
+  assert.equal(add.textContent,'add board draft');
+  assert.equal(add.dataset.textAction,'true');
+  layout.setAddSourceMode(null);
+  assert.equal(add.dataset.textAction,'false');
   assert.equal(add.parentElement.className,'rotation-add-action');
   assert.match(add.innerHTML,/<path d="M6 9l6 6 6-6"/);
   assert.ok(add.getAttribute('aria-label'));

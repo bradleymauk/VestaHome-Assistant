@@ -205,7 +205,7 @@ test('Keyboard range selection, Ctrl+A and End address metadata outside the firs
 }));
 
 test('Category switches paint replacement metadata before previews and still show the empty category',()=>fixture(async({view,state,folder,empty})=>{
-  await view.selectSection('rotations');let release;state.hook=request=>request.op==='rotation_get_batch'?new Promise(resolve=>release=resolve):null;const pending=view.selectCategory(folder);await deletedFlush();assert.equal(view.category,folder);assert.equal(view.rows.size,20);assert.ok(view.payloads.size<20);state.hook=null;release();await pending;assert.equal(view.payloads.size,LIBRARY_RECORD_INITIAL_PREVIEW_COUNT);await view.selectCategory(empty);assert.equal(view.rows.size,0);assert.equal(view.payloads.size,0);assert.equal(view.list.children[0].textContent,'no deleted rotations');
+  await view.selectSection('rotations');let release;state.hook=request=>request.op==='rotation_get_batch'?new Promise(resolve=>release=resolve):null;const pending=view.selectCategory(folder);await deletedFlush();assert.equal(view.category,folder);assert.equal(view.rows.size,20);assert.ok(view.payloads.size<20);state.hook=null;release();await pending;assert.equal(view.payloads.size,LIBRARY_RECORD_INITIAL_PREVIEW_COUNT);await view.selectCategory(empty);assert.equal(view.rows.size,0);assert.equal(view.payloads.size,0);assert.equal(view.list.children[0].textContent,'no Flagship rotations in this category');
 }));
 
 test('Metadata pagination includes all records without loading their definitions eagerly',()=>fixture(async({view,state})=>{

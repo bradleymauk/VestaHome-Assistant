@@ -25,7 +25,7 @@ test('Library control rules separate retained browse, verified selections, draft
 
 test('An editor control pass delegates footer layout once; standalone browser updates still refresh it',()=>withRecordDom(async()=>{
   const {editor}=await refreshFixture({browsing:true});let layouts=0;
-  editor.layout={sync(){layouts++;}};
+  editor.layout={sync(){layouts++;},setAddSourceMode(){}};
   editor.sync();assert.equal(layouts,1);
   editor.browser.sync();assert.equal(layouts,2);
   editor.owner.client.pending={phase:'unknown'};editor.sync();assert.equal(layouts,3);
@@ -38,7 +38,7 @@ for(const kind of ['boards','rotations'])test(`Local draft controls stay usable 
   for(const key of ['frequency','duration','submit-rotation','mode-schedule','save'])footer.append(editor.host.querySelector('[data-'+key+']'));
   panel.library.append(footer);
   editor.layout=Object.assign(Object.create(RotationComposerLayout.prototype),{
-    editor,footer,empty:recordNode('p'),emptyCarousel:recordNode(),clear:recordNode('button'),minimum:recordNode('p')
+    editor,footer,addSource:recordNode('button'),empty:recordNode('p'),emptyCarousel:recordNode(),clear:recordNode('button'),minimum:recordNode('p')
   });
   panel.working=true;panel.beginSavedMoveBrowsing(kind,[],'destination');
   editor.sync();

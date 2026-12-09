@@ -83,7 +83,7 @@ test('Note Library shows empty compatible tabs and returns to the Flagship read 
   });
   await panel.openLibraryForNote(trigger);
   assert.ok(Object.hasOwn(library.dataset,'libraryBoardSource'));
-  assert.equal(empty.textContent,'no boards are available in this category');
+  assert.equal(empty.textContent,'no Note boards in this category');
   const noteCategory=rail.children[0];
   assert.ok(noteCategory);
   assert.equal(panel.getCategoryRail(),boardPresentation.rail);
@@ -95,9 +95,9 @@ test('Note Library shows empty compatible tabs and returns to the Flagship read 
   assert.equal(rotation.hidden,false);
   assert.equal(advanced.hidden,false);
   await panel.switchLibraryView('saved');
-  assert.equal(empty.textContent,'no saved boards');
+  assert.equal(empty.textContent,'no saved Note boards');
   await panel.switchLibraryView('deleted');
-  assert.equal(empty.textContent,'no deleted boards');
+  assert.equal(empty.textContent,'no deleted Note boards');
   assert.deepEqual(calls,[]);
   const retire=boardPresentation.close.bind(boardPresentation);
   let retirements=0, lateClose;
@@ -136,7 +136,7 @@ test('Note Library shows empty compatible tabs and returns to the Flagship read 
   lateClose();
   assert.ok(library.open);
   assert.ok(Object.hasOwn(library.dataset,'libraryBoardSource'));
-  assert.equal(empty.textContent,'no boards are available in this category');
+  assert.equal(empty.textContent,'no Note boards in this category');
 }));
 
 test('Deleted selection follows Ctrl toggle and Shift ranges in visible order, never off-page identities',()=>{
@@ -707,10 +707,8 @@ test('Saving a bundled name reviews the actual existing payload before any creat
   value.overwrite={querySelector(selector){if(!nodes.has('overwrite'+selector))nodes.set('overwrite'+selector,{textContent:'',focus:()=>events.push('cancel-focus')});return nodes.get('overwrite'+selector);}};
   const review={original_id:'original',generation:'9',target_id:'replacement',message:{synthetic:'existing replacement'}};value.capture={message:{synthetic:'draft'}};value.names={normalize:value=>value.trim()};
   value.run=async(_dialog,op)=>op(()=>{});value.checkCapture=()=>{};value.client.catalog=true;value.client.originalReview=async(name,byName)=>{assert.equal(name,'Candle');assert.equal(byName,true);return review;};value.client.find=()=>assert.fail('Reserved name must not use user collision path');value.mutation=()=>assert.fail('Review is not consent');value.board=(_element,message)=>events.push(message);value.show=dialog=>assert.equal(dialog,value.overwrite);
-  // saveDraft intentionally starts run without returning it; retain the task in
-  // this test owner so the assertions cover completion, not just admission.
-  let task;const run=value.run;value.run=(...args)=>(task=run(...args));value.saveDraft();await task;
-  assert.deepEqual(value.target,{review});assert.deepEqual(events,[review.message,'cancel-focus']);assert.match(nodes.get('overwritep').textContent,/previous saved replacement/);
+  await value.saveDraft();
+  assert.deepEqual(value.target,{review,capture:value.capture});assert.deepEqual(events,[review.message,'cancel-focus']);assert.match(nodes.get('overwritep').textContent,/previous saved replacement/);
 });
 
 test('Moving an original to a new category submits one generation-fenced atomic command',async()=>{

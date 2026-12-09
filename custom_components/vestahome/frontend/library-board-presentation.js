@@ -1,5 +1,5 @@
 import {captureLibrarySurfaceControls} from './library-surface-actions.js';
-import {createLibraryBoardFrameReader,libraryError,matchesLibraryBoardRecord,openLibraryPresentation,readLibraryBoardEnvelope,readLibraryBoardPage,readLibraryBoardProjection,readLibraryBoardWindow,submitLibraryBoard,readVerifiedLibraryBoard,verifyLibraryPresentation} from './library-client.js';
+import {createBoardOverwriteReview,createLibraryBoardFrameReader,libraryError,matchesLibraryBoardRecord,openLibraryPresentation,readLibraryBoardEnvelope,readLibraryBoardPage,readLibraryBoardProjection,readLibraryBoardWindow,submitLibraryBoard,readVerifiedLibraryBoard,verifyLibraryPresentation} from './library-client.js';
 import {renderStoredBoardPreview} from './board-renderer.js';
 import {captureLibraryBoardViewport,revealLibraryRecord} from './library-layout.js';
 import {LibraryInlineEditors} from './library-inline-editors.js';
@@ -8,7 +8,7 @@ import {ContinuousBoardList} from './library-continuous-boards.js';
 import {LibraryListKeyboard,libraryKeyboardTarget} from './library-list-keyboard.js';
 import {appendLibraryRecordPreviewBadges} from './record-row.js';
 import {friendlyDateTime} from './date-display.js';
-import {LIBRARY_EMPTY_TEXT,adoptLibraryBoardRecords,libraryBoardRecordRow,reconcileBoardRecord,reconcileInlineBoardPreview} from './library-board-rows.js';
+import {libraryEmptyText,adoptLibraryBoardRecords,libraryBoardRecordRow,reconcileBoardRecord,reconcileInlineBoardPreview} from './library-board-rows.js';
 import {boardPreviewNeedsMetadata,planLibraryBoardSelection,readLibraryBoardPresentationPreview,retainLibraryBoardSelection,LibraryBoardPreviewOwner} from './library-record-selection-reads.js';
 import {watchRefresh} from './refresh-subscription.js';
 import {canReadLibraryBoardSelection,canReadLibraryPresentation,libraryReadCurrent,libraryReadFailure,libraryWriteBlocked,publishLibraryBoardFrame,retainRecordPreview} from './record-read-scope.js';
@@ -26,15 +26,25 @@ export class LibraryBoardPresentation {
     this.pageReads=new LibraryReadSlot();
     this.previews=new LibraryBoardPreviewOwner();
   }
-  bindTypedRecords(host,client,display,savedId,categoryRail,hover,thumbnail){
+  bindTypedRecords(host,client,display,savedId,categoryRail,hover,thumbnail,categoryEdit){
     this.host=host;this.display=display;this.savedId=savedId;this.epoch=0;
     this.categoryNames=new Map();
     this.client=client;
     this.categoryRail=categoryRail.host;
     this.railSource={
       host:this.categoryRail,savedId,
-      select:row=>this.refresh(this.view,row.id),
-      closeEditor:()=>{},syncInsets:()=>{},doubleClick:()=>{},
+      select:(row,button,event)=>{
+        if(event?.detail>1||this.category===row.id)return;
+        this.categorySelectionRead=this.refresh(this.view,row.id);
+        return this.categorySelectionRead;
+      },
+      closeEditor:()=>categoryEdit?.close(),syncInsets:()=>{},
+      doubleClick:async button=>{
+        const epoch=this.epoch;
+        await this.categorySelectionRead;
+        if(this.epoch===epoch&&this.category===button.dataset.categoryId&&button.isConnected)
+          return categoryEdit?.open(button);
+      },
     };
     this.rail=categoryRail;
     const library=this;
@@ -226,22 +236,12 @@ export class LibraryBoardPresentation {
         check:current,
         lookup:check=>this.client.find(name,check),
         create:check=>this.change('create',{name,category_id:category,message},page.generation,check),
-        overwrite:(existing,check)=>{
-          this.reviewedOverwrite={existing,check};
-          return this.change('overwrite',{identity:existing.id,revision:existing.revision,message},page.generation,check);
-        },
+        overwrite:(existing,check)=>this.change('overwrite',{identity:existing.id,revision:existing.revision,message},
+          page.generation,check,createBoardOverwriteReview(existing,check,(...args)=>this.confirmOverwrite?.(...args))),
       });
     }catch(error){
       if(epoch===this.epoch&&error.code!=='owned_cancelled')this.status('Could not verify the saved board. Try Refresh.',true);
-    }finally{this.saveLookup=false;this.reviewedOverwrite=null;}
-  }
-  async confirmPreparedOverwrite({arguments:args}){
-    const review=this.reviewedOverwrite;
-    if(!review||review.existing.id!==args.identity||review.existing.revision!==args.revision)return false;
-    review.check();
-    if(!await this.confirmOverwrite?.(review.existing.name,review.existing.message,args.message))return false;
-    review.check();
-    return this.reviewedOverwrite===review;
+    }finally{this.saveLookup=false;}
   }
   updatePaging(){
     void this.continuousBoards?.resume();
@@ -950,7 +950,7 @@ export class LibraryBoardPresentation {
       &&this.publishPeerBoardUpdate(page,categories,policy,delta);
   }
   syncEmptyBoardView(){
-    const target=this.find('[data-empty]'),text=this.rowBindings.size?'':LIBRARY_EMPTY_TEXT[this.view];
+    const target=this.find('[data-empty]'),text=this.rowBindings.size?'':libraryEmptyText(this.view,{product:this.client.product,category:this.category});
     if(target.textContent!==text)target.textContent=text;
   }
   updateSelectionActions(){
@@ -1146,7 +1146,7 @@ export class LibraryBoardPresentation {
       this.recoveryControls();
     else await this.refresh(this.view,this.category,null,true,true);
   }
-  async change(command,args,expectedGeneration,admit=null){
+  async change(command,args,expectedGeneration,admit=null,review=null){
     if(this.changing||command!=='reconcile'&&this.client.unresolved)return;
     this.endDrag();
     const page=this.reviewPage;
@@ -1158,6 +1158,7 @@ export class LibraryBoardPresentation {
         throw libraryError('library_session_changed');
       const result=command==='reconcile'?await this.client.reconcile():await this.client.mutate(command,args,{
         expectedGeneration,expectedCollection:page.collection,expectedPolicyRevision:page.revision,
+        review,
         checkCurrent:()=>{this.current(epoch);admit?.();},
       });
       this.current(epoch);

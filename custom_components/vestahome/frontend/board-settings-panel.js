@@ -210,6 +210,12 @@ export class BoardSettingsPanel {
     button.classList.add('settings-board-visibility');
     button.innerHTML=actionIcon(visible?'eye':'eyeOff');button.dataset.buttonFamily='Secondary';return button;
   }
+  markHiddenPreview(visual,visible){
+    if(visible!==false)return;
+    visual.dataset.hiddenPreview='true';
+    const mark=document.createElement('span');mark.className='settings-hidden-board-mark';
+    mark.innerHTML=actionIcon('eyeOff');visual.append(mark);
+  }
   favoriteButton(action,label,favorite,visible,run){
     const button=action(label,run);
     button.className='settings-board-default';button.dataset.boardUnavailable=String(!visible);
@@ -225,6 +231,7 @@ export class BoardSettingsPanel {
     const visual=document.createElement('div');visual.className='board settings-board-thumbnail';visual.dataset.finish=note.profile?.appearance??'Black';
     visual.setAttribute('aria-hidden','true');
     renderNotePreview(visual,note.bits,this.workspace.capabilities.display);
+    this.markHiddenPreview(visual,note.visible);
     editButton(action(UI_LABELS.LibraryCategoryEdit,()=>this.openNoteEditor(note)),UI_LABELS.LibraryCategoryEdit+' — '+VIRTUAL_NOTE_DISPLAY_NAME).dataset.noteSetting='edit';
     this.visibilityButton(action,note.visible,()=>this.changeNotePreference('visible')).dataset.noteSetting='visible';
     this.favoriteButton(action,note.favorite?UI_LABELS.NoteRemoveFavorite:UI_LABELS.NoteFavorite,note.favorite,note.visible,
@@ -275,6 +282,7 @@ export class BoardSettingsPanel {
       row.dataset.editing=String(this.editing===board.entry_id);
       if(board.area_id){const location=document.createElement('span'),label=document.createElement('span'),icon=document.createElement('ha-icon');location.className='settings-board-location muted';const area=this.snapshot.areas?.find(area=>area.area_id===board.area_id)?.name||B.unavailableArea;icon.setAttribute('icon',this.workspace.hass?.areas?.[board.area_id]?.icon||'mdi:map-marker-outline');icon.setAttribute('aria-hidden','true');label.textContent=area;location.append(icon,label);identity.append(location);}
       const input=this.inputs.get(board.entry_id),visual=this.thumbnail(input.value,board);
+      this.markHiddenPreview(visual,board.visible);
       editButton(action(UI_LABELS.LibraryCategoryEdit,()=>{if(this.busy||this.client.uncertain)return;if(this.editing)this.cancelEditor();this.editing=board.entry_id;this.draw();}),UI_LABELS.LibraryCategoryEdit+' — '+boardDisplayName(board));
       if(this.snapshot.version===2){
         const visible=board.visible!==false;

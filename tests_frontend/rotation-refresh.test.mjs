@@ -245,7 +245,7 @@ test('A peer Rotation move keeps the composer timing and target stable while pub
   footer.append(editor.target.parentElement);
   panel.library.append(footer);
   editor.layout=Object.assign(Object.create(RotationComposerLayout.prototype),{
-    editor,footer,empty:recordNode('p'),clear:recordNode('button'),minimum:recordNode('p')
+    editor,footer,addSource:recordNode('button'),empty:recordNode('p'),clear:recordNode('button'),minimum:recordNode('p')
   });
   await panel.items(null,()=>{});
   const frequency=footer.querySelector('[data-frequency]'),duration=footer.querySelector('[data-duration]');

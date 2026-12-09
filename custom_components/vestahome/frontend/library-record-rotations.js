@@ -1,3 +1,4 @@
+import {libraryEmptyText} from './library-board-rows.js';
 import {UI_LABELS,ROTATION_LABELS} from './board-labels.js';
 import {recordRow,appendLibraryRecordPreviewBadges} from './record-row.js';
 import {RotationCarousel,rotationTimingCaption} from './rotation-components.js';
@@ -265,7 +266,7 @@ export class LibraryRecordRotations{
       row.ondblclick=event=>{const control=event.target.closest('button,input,select,textarea,a,[contenteditable="true"]');if(control&&control!==choice||event.target.closest('[data-record-action]'))return;event.stopPropagation();if(current()&&this.saved)return this.useSaved(this.rows.get(entry.id).entry);};
       const preview=document.createElement('div');preview.className='library-record-rotation-preview rotation-preview-attribution';row.append(preview);this.rows.set(entry.id,{row,choice,preview,purge,edit,restore,entry,displayKey});return row;
     });for(const [id,value]of retained)if(this.rows.get(id)!==value)value.carousel?.dispose();reconcileCategoryRows(this.list,nodes);
-    if(!entries.length){const empty=document.createElement('p');empty.className='rotation-browser-empty text-secondary';empty.textContent=this.saved?ROTATION_LABELS.NoSavedRotations:ROTATION_LABELS.NoDeletedRotations;this.list.append(empty);}
+    if(!entries.length){const empty=document.createElement('p');empty.className='rotation-browser-empty text-secondary';empty.textContent=libraryEmptyText(this.saved?'saved':'deleted',{product:this.client?.product??'Flagship',category:this.category,rotations:true});this.list.append(empty);}
     this.paint();
   }
   paint(){

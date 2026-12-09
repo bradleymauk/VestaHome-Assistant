@@ -7,11 +7,11 @@ import {UI_LABELS,BOARD_LABELS} from './board-labels.js';
 import {LIBRARY_EDIT_ICON,LIBRARY_TRASH_ICON,bundledMark} from './library-icons.js';
 import {buttonFamily} from './button-families.js';
 
-export const LIBRARY_EMPTY_TEXT=Object.freeze({
-  boards:BOARD_LABELS.NoBoardsInCategory,
-  saved:UI_LABELS.NoSavedBoards,
-  deleted:BOARD_LABELS.NoDeletedItems,
-});
+export function libraryEmptyText(view,{product='Flagship',category=null,rotations=false}={}){
+  const items=rotations?'rotations':'boards';
+  if(category||view==='boards')return `no ${product} ${items} in this category`;
+  return `no ${view} ${product} ${items}`;
+}
 
 // Both Saved and Deleted adopt an already verified record window here. The
 // caller owns the scope and supplies its authorized row actions and selection.

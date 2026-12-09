@@ -1,3 +1,4 @@
+import {libraryEmptyText} from './library-board-rows.js';
 import {appendLibraryRecordPreviewBadges,recordRow} from './record-row.js';
 import {RotationCarousel,rotationTimingCaption} from './rotation-components.js';
 import {validateRotation} from './rotation-definition.js';
@@ -387,7 +388,7 @@ export class RotationBrowser{
       if(!values.length){
         const empty=this.emptyRow??=document.createElement('p');
         empty.className='rotation-browser-empty text-secondary';
-        const text=editor.showDeleted?ROTATION_LABELS.NoDeletedRotations:category?ROTATION_LABELS.NoRotationsInCategory:ROTATION_LABELS.NoSavedRotations;
+        const text=libraryEmptyText(editor.showDeleted?'deleted':'saved',{product:editor.product,category,rotations:true});
         if(empty.textContent!==text)empty.textContent=text;
         next.push(empty);
       }

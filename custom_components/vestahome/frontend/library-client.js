@@ -89,6 +89,16 @@ export async function submitLibraryBoard({lookup,create,overwrite,check}){
   return existing?overwrite(existing,check):create(check);
 }
 
+export function createBoardOverwriteReview(existing,check,confirm){
+  return async ({arguments:args})=>{
+    if(existing.id!==args.identity||existing.revision!==args.revision)return false;
+    check();
+    if(!await confirm(existing.name,existing.message,args.message))return false;
+    check();
+    return true;
+  };
+}
+
 export async function readLibraryBoardPage(client,args,check,policy=null){
   check();
   const page=await client.page('page_items',args,check);

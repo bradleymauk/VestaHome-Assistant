@@ -50,6 +50,21 @@ import {BoardSettingsPanel} from '../custom_components/vestahome/frontend/board-
 import {UI_LABELS} from '../custom_components/vestahome/frontend/board-labels.js';
 import {readFileSync} from 'node:fs';
 
+test('Settings overlays the crossed-out eye only for confirmed hidden previews',()=>{
+  const prior=globalThis.document;
+  globalThis.document={createElement:()=>({})};
+  try{
+    const overlays=[],visual={dataset:{},append:overlay=>overlays.push(overlay)};
+    BoardSettingsPanel.prototype.markHiddenPreview(visual,true);
+    BoardSettingsPanel.prototype.markHiddenPreview(visual,undefined);
+    assert.equal(overlays.length,0);
+    BoardSettingsPanel.prototype.markHiddenPreview(visual,false);
+    assert.equal(visual.dataset.hiddenPreview,'true');
+    assert.equal(overlays[0].className,'settings-hidden-board-mark');
+    assert.match(overlays[0].innerHTML,/data-action-icon="eyeOff".*aria-hidden="true"/);
+  }finally{globalThis.document=prior;}
+});
+
 const row=(id='board-a',appearance='Black')=>({entry_id:id,name:'Synthetic '+id,virtual:false,available:true,appearance});
 const snapshot=(extra={})=>({version:1,revision:'0',preferred_entry_id:null,boards:[row()],...extra});
 test('Physical Note settings retain their product and reject Degree',()=>{

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {LIBRARY_RAIL,libraryRailWidth,libraryRailPreference,blankLibraryMessage,installLibraryLayout,installSaveCategoryAction,installCategoryAddOption,SAVE_CATEGORY_ADD,libraryDragPreview,reconcileCategoryRows} from '../custom_components/vestahome/frontend/library-layout.js';
 import {recordNode} from './record-test-dom.mjs';
 import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
-import {LIBRARY_EMPTY_TEXT} from '../custom_components/vestahome/frontend/library-board-rows.js';
+import {libraryEmptyText} from '../custom_components/vestahome/frontend/library-board-rows.js';
 import {styles} from '../custom_components/vestahome/frontend/styles.js';
 
 test('Retained row bounds are all measured before the first animation starts',()=>{
@@ -105,8 +105,14 @@ test('Dropdown category creation leaves no stale separate-button references in L
 });
 
 test('Saved and Deleted pin shared lowercase board wording in a centered collection overlay',()=>shell(async value=>{
-  assert.deepEqual(LIBRARY_EMPTY_TEXT,{boards:'no boards are available in this category',saved:'no saved boards',deleted:'no deleted boards'});
-  assert.ok(Object.isFrozen(LIBRARY_EMPTY_TEXT));
+  for(const product of ['Flagship','Note'])for(const rotations of [false,true]){
+    const items=rotations?'rotations':'boards';
+    assert.equal(libraryEmptyText('boards',{product,rotations}),`no ${product} ${items} in this category`);
+    for(const view of ['saved','deleted']){
+      assert.equal(libraryEmptyText(view,{product,rotations}),`no ${view} ${product} ${items}`);
+      assert.equal(libraryEmptyText(view,{product,rotations,category:'category'}),`no ${product} ${items} in this category`);
+    }
+  }
   installLibraryLayout(value.root,value.layout,value.sidebar,value.content);const css=value.root.children.at(-1).textContent;
   assert.match(css,/\[data-library-content\]\{display:grid;grid-template-rows:auto minmax\(0,1fr\);overflow:hidden/);
   assert.match(css,/\[data-items\]\{grid-row:2;grid-column:1;border:1px solid var\(--divider-color\);border-radius:6px/);

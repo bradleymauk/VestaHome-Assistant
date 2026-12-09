@@ -218,30 +218,29 @@ test('Note uses the shared category commands with exact review and keeps mixed d
   assert.equal(refreshed[0][1],'new');
 
   await value.openLibraryContext(row);
+  assert.deepEqual(value.contextChoices.children.map(button=>button.textContent),['edit','delete']);
   await value.chooseLibraryContext('edit');
-  value.categoryEdit.querySelector('[data-library-name]').value='Renamed';
-  await value.submitCategoryChange('rename_category',value.categoryEdit);
-
-  await value.openLibraryContext(row);
-  await value.chooseLibraryContext('down');
+  assert.ok(value.inlineCategory);
+  assert.equal(value.categoryEdit.open,false);
+  value.inlineCategory.input.value='Renamed';
+  await value.saveInlineCategory();
 
   await value.openLibraryContext(row);
   await value.chooseLibraryContext('delete');
   assert.equal(value.categoryDelete.open,true);
-  assert.equal(actions.length,3);
+  assert.equal(actions.length,2);
   await value.submitCategoryChange('delete_category',value.categoryDelete,'keep');
   assert.deepEqual(actions,[
     {command:'add_category',args:{name:'New'}},
     {command:'rename_category',args:{identity:'category',revision:'2',name:'Renamed'}},
-    {command:'reorder_categories',args:{identities:['second','category'],generation:'9'}},
     {command:'delete_category',args:{identity:'category',revision:'2',generation:'9',disposition:'keep'}}
   ]);
 
-  await value.openLibraryContext(row);
-  await value.chooseLibraryContext('edit');
+  await value.doubleClickCategory(row);
+  assert.ok(value.inlineCategory);
   value.boardPresentation.epoch++;
-  await assert.rejects(value.submitCategoryChange('rename_category',value.categoryEdit),{code:'stale_generation'});
-  assert.equal(actions.length,4);
+  await assert.rejects(value.saveInlineCategory(),{code:'stale_generation'});
+  assert.equal(actions.length,3);
 }));
 
 test('Library menu entries and label case match WPF exactly, with no Saved/All/Deleted menu',()=>{

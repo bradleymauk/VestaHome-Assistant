@@ -870,7 +870,13 @@ class RotationPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncio
             "alice", "rotation_publish_original", operation=prepared["operation"]
         )
         self.assertEqual(original["state"], "uncertain")
-        discovered = await self.api("alice", "rotation_publish_pending", target=BOARD)
+        from unittest.mock import patch
+
+        # Discovery must return the admitted uncertain snapshot. A second read
+        # by operation could instead observe a concurrently acknowledged run.
+        store = self.library.connected_rotations.store
+        with patch.object(store, "original_evidence", side_effect=AssertionError("second read")):
+            discovered = await self.api("alice", "rotation_publish_pending", target=BOARD)
         self.assertEqual(discovered, original)
         self.assertNotIn("definition", discovered)
         self.assertNotIn("permit", discovered)
@@ -893,6 +899,7 @@ class RotationPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncio
             confirmed=True,
         )
         self.assertEqual(acknowledged["state"], "acknowledged")
+        self.assertIsNone(await self.api("alice", "rotation_publish_pending", target=BOARD))
         self.assertEqual(len(self.sends), 1)
 
     async def test_reopened_host_reads_durable_original_without_replaying(self):

@@ -607,7 +607,7 @@ test('Deleting a browse row captures its revision, preserves the editable draft 
 }));
 
 test('Empty folders use secondary empty text and busy/retired rows cannot act',()=>withRecordDom(async()=>{
-  const {browser,editor,host,items,calls}=fixture();await browser.read(()=>{});const value=browser.records.get(items[0].id);editor.owner.working=true;browser.select(value);await browser.remove(value);assert.equal(editor.savedSelect.value,'');assert.equal(calls.some(call=>call.command),false);editor.owner.working=false;editor.navigation.selected='empty';await browser.read(()=>{});assert.equal(host.querySelector('.rotation-browser-empty').textContent,'no rotations in this category');assert.equal(host.querySelector('.rotation-browser-empty').className.includes('text-secondary'),true);
+  const {browser,editor,host,items,calls}=fixture();await browser.read(()=>{});const value=browser.records.get(items[0].id);editor.owner.working=true;browser.select(value);await browser.remove(value);assert.equal(editor.savedSelect.value,'');assert.equal(calls.some(call=>call.command),false);editor.owner.working=false;editor.navigation.selected='empty';await browser.read(()=>{});assert.equal(host.querySelector('.rotation-browser-empty').textContent,'no Flagship rotations in this category');assert.equal(host.querySelector('.rotation-browser-empty').className.includes('text-secondary'),true);
 }));
 
 test('Rotation drag carries only a scoped identity and Escape retires the gesture without changing the draft',()=>withRecordDom(async()=>{

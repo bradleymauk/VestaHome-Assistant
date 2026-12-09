@@ -255,9 +255,9 @@ export class RotationEditor{
         const draggable=this.canDragSource(row);
         if(row.draggable!==draggable)row.draggable=draggable;
       }
+    this.layout?.setAddSourceMode(this.directRotation?(this.note?ROTATION_LABELS.AddNoteDraft:'add board draft'):null);
     if(this.directRotation){
       const add=rotationControl(this,'[data-add-rotation-board]');
-      add.textContent=this.note?ROTATION_LABELS.AddNoteDraft:'add board draft';
       this.addCurrent.textContent=this.note?ROTATION_LABELS.AddCurrentNote:'add current board';
       add.disabled=this.localDraftBlocked||!this.canScheduleNativeTarget||this.entries.length>=120;
       this.addCurrent.disabled=add.disabled;
@@ -511,10 +511,7 @@ export class RotationEditor{
     this.owner.library.dataset.rotationBrowsing=String(browsing);
     const direct=this.directRotation;
     this.tab.hidden=!editorClient(this).owned&&!direct;
-    if(this.addCurrent){
-      this.addCurrent.hidden=!direct;
-      if(!direct)rotationControl(this,'[data-add-rotation-board]').textContent='add selected board';
-    }
+    if(this.addCurrent)this.addCurrent.hidden=!direct;
     this.owner.library.dataset.rotationOpening=String(Boolean(this.opening));
     const hideRefreshing=!this.opening&&!!this.refreshPending&&!this.refreshRetained;
     const browseCatalog=this.canBrowseRetainedCatalog();

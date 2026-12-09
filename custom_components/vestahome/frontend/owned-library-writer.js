@@ -69,7 +69,7 @@ export class OwnedLibraryWriter {
     try{return await this.#mutate(command,args,options);}
     finally{this.#writing=false;}
   }
-  async #mutate(command,args,{expectedGeneration,expectedCollection,expectedPolicyRevision,removalDelta=false,requestDelta=false,checkCurrent=null,savedMove=false,expectedArchive}){
+  async #mutate(command,args,{expectedGeneration,expectedCollection,expectedPolicyRevision,removalDelta=false,requestDelta=false,checkCurrent=null,savedMove=false,expectedArchive,review=null}){
     requestDelta ||= removalDelta;
     if(expectedGeneration!==undefined&&!count(expectedGeneration))throw this.error('invalid_library_request');
     if(expectedCollection!==undefined&&!id(expectedCollection)||expectedPolicyRevision!==undefined&&!count(expectedPolicyRevision))throw this.error('invalid_library_request');
@@ -111,14 +111,14 @@ export class OwnedLibraryWriter {
     const pending={owned:true,descriptor,reserved,policy,generation,request,phase:'prepared',outcome:null,noteExpectation};this.client.pending=pending;
     let immediateIntent=false;
     try{
-      if(prepared.confirmation_required||noteBatch&&command!=='restore_selected'){
+      if(review||prepared.confirmation_required||noteBatch&&command!=='restore_selected'){
         // Only the current synchronous prepared-intent owner can mark this handoff.
         // A dialog or delayed callback retains the additional client policy read.
-        let accepting=true,review;
-        try{review=this.client.confirmOwnedChange?.(descriptor,()=>{
+        let accepting=true,decision;
+        try{decision=review?review(descriptor):this.client.confirmOwnedChange?.(descriptor,()=>{
           if(accepting&&this.client.pending===pending&&pending.phase==='prepared')immediateIntent=true;
         });}finally{accepting=false;}
-        if(!await review)throw this.error('owned_cancelled');
+        if(!await decision)throw this.error('owned_cancelled');
         this.current(generation);
       }
       // A no-dialog bounded action already captures all three page fences. Execute

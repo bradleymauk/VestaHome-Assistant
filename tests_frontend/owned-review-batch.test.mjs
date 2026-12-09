@@ -18,6 +18,27 @@ function fixture({active=340,deleted=16,cost=250}={}){
 }
 async function fakeTime(f,action){const previous=globalThis.performance;globalThis.performance={now:f.clock};try{await action();}finally{globalThis.performance=previous;}}
 
+test('Save requires explicit overwrite review even when prepare does not require a policy confirmation',async()=>{
+  const f=fixture({active:1,deleted:0});
+  f.client.pending=null;
+  f.client.clearPendingOriginal=(_owner,pending)=>{assert.equal(f.client.pending,pending);f.client.pending=null;};
+  let reviews=0;
+  f.client.transport=async(_channel,request)=>{
+    assert.equal(request.op,'prepare','Cancel must never send a mutation');
+    return {confirmation_required:false,token:f.pending.reserved};
+  };
+  await assert.rejects(f.writer.mutate('overwrite',{identity:id(1),revision:'1',message:f.rows[0].message},{
+    review:descriptor=>{
+      assert.equal(descriptor.arguments.identity,id(1));
+      assert.equal(descriptor.arguments.revision,'1');
+      reviews++;
+      return false;
+    },
+  }),{code:'owned_cancelled'});
+  assert.equal(reviews,1);
+  assert.equal(f.client.pending,null);
+});
+
 test('A complete large unknown-original review batches every active and deleted payload within the existing deadline',async()=>{
   const f=fixture();await fakeTime(f,async()=>{const review=await f.writer.review();assert.equal(review.boards,356);assert.equal(review.items.length,356);assert.equal(f.batches.length,23);assert.ok(f.batches.every(size=>size>=1&&size<=16));assert.ok(f.clock()<30000);assert.equal(f.client.pending,f.pending);assert.ok(Object.isFrozen(review.items.at(-1).message.bits));});
 });

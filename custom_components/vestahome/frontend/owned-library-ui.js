@@ -16,12 +16,11 @@ export function acceptsPreparedOwnedIntent(client,descriptor,acceptImmediateInte
   if(accepted)acceptImmediateIntent?.();return accepted;
 }
 
-export function createOwnedLibraryConsent(client,{sequence,boardName,rotationName,confirmPurge,confirmOverwrite}){
+export function createOwnedLibraryConsent(client,{sequence,boardName,rotationName,confirmPurge}){
   return (descriptor,acceptImmediateIntent)=>{
     const active=sequence();
     if(active?.client===client&&active.confirms(descriptor))return Promise.resolve(true);
     const {command,arguments:args}=descriptor,identity=args.identity??args.review?.original_id;
-    if(command==='overwrite'&&confirmOverwrite)return confirmOverwrite(descriptor);
     if(['rotation_purge','rotation_purge_selected'].includes(command)){
       const names=(args.targets??[{identity}]).map(row=>rotationName(row.identity)??'Selected rotation');
       return confirmPurge(names,'rotation');
@@ -53,9 +52,10 @@ export function installOwnedLibraryWrites(panel){
 
   submit.onclick=()=>{if(dialog.open&&settle)finish(true);};
   q(dialog,'[data-save-confirm]').onclick=()=>submit.click();
-  const show=(summary,before=null,after=null,acknowledge=false,items=[],purgeNames=[],saveFields=null)=>{
+  const show=(summary,before=null,after=null,acknowledge=false,items=[],purgeNames=[],saveFields=null,overwrite=false)=>{
     finish(false);q(dialog,'[data-summary]').textContent=summary;
-    const purge=purgeNames.length>0,heading=purge?BOARD_LABELS.DeleteManageItemsConfirmationTitle:'Review Shared Library change';
+    const purge=purgeNames.length>0,heading=overwrite?BOARD_LABELS.OverwriteExistingBoardHeading:
+      purge?BOARD_LABELS.DeleteManageItemsConfirmationTitle:'Review Shared Library change';
     const saving=saveFields!==null;
     dialog.toggleAttribute('data-save-review',saving);
     dialog.toggleAttribute('data-permanent-delete',purge);dialog.setAttribute('aria-label',saving?UI_LABELS.SaveBoardHeading:heading);q(dialog,'h2').textContent=saving?UI_LABELS.SaveBoardHeading:heading;
@@ -68,9 +68,9 @@ export function installOwnedLibraryWrites(panel){
     q(dialog,'[data-save-confirm]').hidden=!saving;q(dialog,'[data-save-confirm]').disabled=false;submit.hidden=saving;
     names.hidden=!purge;names.replaceChildren(...purgeNames.map(name=>{const item=document.createElement('li');item.textContent=name;return item;}));
     submit.toggleAttribute('data-explicit-review',acknowledge);
-    submit.textContent=purge?'confirm':acknowledge?'acknowledge unknown outcome':'confirm change';submit.disabled=false;
+    submit.textContent=overwrite?BOARD_LABELS.Overwrite:purge?'confirm':acknowledge?'acknowledge unknown outcome':'confirm change';submit.disabled=false;
     for(const [selector,message] of [['[data-before]',before],['[data-after]',after]]){const host=q(dialog,selector);host.hidden=!message;host.replaceChildren();if(message)panel.board(host,message);}
-    q(dialog,'[data-before-label]').hidden=!saving||!before;q(dialog,'[data-after-label]').hidden=!saving||!after;
+    q(dialog,'[data-before-label]').hidden=!(saving||overwrite)||!before;q(dialog,'[data-after-label]').hidden=!(saving||overwrite)||!after;
     const current=q(dialog,'[data-current-review]');current.replaceChildren();current.hidden=!acknowledge;
     for(const item of items){const row=document.createElement('details'),title=document.createElement('summary'),preview=document.createElement('div');title.textContent=`${item.name} · ${item.trashed||item.hidden||item.purged?'Deleted':'Saved'}`;preview.className='board';row.append(title,preview);row.addEventListener('toggle',()=>{if(row.open&&!preview.childElementCount)panel.board(preview,item.message);});current.append(row);}
     dialog.showModal();q(dialog,'[data-close]').focus();return new Promise(resolve=>{settle=resolve;});
@@ -107,7 +107,7 @@ export function installOwnedLibraryWrites(panel){
   }
   return {
     bindClient,confirmPurge,reviewCurrent,confirmLibraryReview,
-    confirmOverwrite:(name,before,after)=>show(`${name}. ${UI_LABELS.OverwriteRecoveryHelp}`,before,after),
+    confirmOverwrite:(name,before,after)=>show(`${name}. ${UI_LABELS.OverwriteRecoveryHelp}`,before,after,false,[],[],null,true),
     confirmCurrentReview:(message='Acknowledge the original outcome after reviewing the current Library. This will not resend the action.')=>show(message,null,null,true),
     cancel(){finish(false);},
     sync(){

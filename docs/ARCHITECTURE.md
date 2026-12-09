@@ -10,7 +10,9 @@ clients. HA owns its DOM and CSS, browser lifecycle and local guidance.
 The existing text import consumes only its reviewed WPF subset. VestaMac
 consumes portable .NET contracts and does not add a dependency to HA.
 Note and Flagship Board overwrites recognize the same transfer intent and use
-the same confirmation policy. Only frame parsing varies by product. Ownership
+the same request-scoped confirmation in the writer. The review checks the
+captured identity and revision before showing the frames and rechecks the Save
+submission before returning to the writer. Only frame parsing varies by product. Ownership
 transfer retains the archive's previous owner and uses the existing
 revision-bound, product-scoped receipt and recovery path.
 Browser Library recovery holds one confirmation against the captured original.

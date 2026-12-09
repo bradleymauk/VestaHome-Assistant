@@ -225,7 +225,7 @@ class RotationPublication:
             )
             if access.owner(str(run.group)) != expected:
                 return None
-            return await self.original(access, {**request, "operation": str(run.id)}, admission)
+            return self._present_run_original(run, request["collection"])
         if op == "rotation_publish_acknowledge":
             return await self.acknowledge(access, request, admission, fence)
         plan = self.plans.get(request["permit"])
@@ -423,6 +423,7 @@ class RotationPublication:
             identity, target, group, publisher, revision, status, _digest = archived
             self.owned(access, group, request["collection"])
             result = dict(
+                collection=request["collection"],
                 operation=identity,
                 target=target,
                 publisher=publisher,
@@ -449,17 +450,22 @@ class RotationPublication:
                 await self.finish_original_read(access, request, admission)
                 return None
             self.owned(access, run.group, request["collection"])
-            result = dict(
-                operation=str(run.id),
-                target=str(run.target),
-                publisher=run.publisher,
-                revision=str(run.revision),
-                state=run.status.value,
-                archived=False,
-                acknowledged_slots=sum(slot.outcome == SlotOutcome.PUBLISHED for slot in run.slots),
-            )
+            result = self._present_run_original(run, request["collection"])
         await self.finish_original_read(access, request, admission)
-        return dict(collection=request["collection"], **result)
+        return result
+
+    @staticmethod
+    def _present_run_original(run, collection):
+        return dict(
+            collection=collection,
+            operation=str(run.id),
+            target=str(run.target),
+            publisher=run.publisher,
+            revision=str(run.revision),
+            state=run.status.value,
+            archived=False,
+            acknowledged_slots=sum(slot.outcome == SlotOutcome.PUBLISHED for slot in run.slots),
+        )
 
     async def finish_original_read(self, access, request, admission):
         await self.owner.call(access.check)

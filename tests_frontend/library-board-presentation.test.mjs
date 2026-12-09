@@ -1,4 +1,4 @@
-import {LibraryClient,readLibraryBoardEnvelope} from '../custom_components/vestahome/frontend/library-client.js';
+import {createBoardOverwriteReview,LibraryClient,readLibraryBoardEnvelope} from '../custom_components/vestahome/frontend/library-client.js';
 import {installLibrarySurfaceActions} from '../custom_components/vestahome/frontend/library-surface-actions.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -80,18 +80,15 @@ test('A held Note preview drains while only the newest Board selection waits',()
   assert.deepEqual(paints,[saved]);
 }));
 
-test('Note overwrite review displays the exact prepared frame for the captured revision',()=>withRecordDom(async()=>{
-  const root=recordNode(),nodes=new Map();
-  root.querySelector=selector=>{if(!nodes.has(selector))nodes.set(selector,recordNode());return nodes.get(selector);};
-  const library=noteLibrary(root,new Set());
+test('Shared overwrite review displays the exact prepared frame for the captured revision',async()=>{
   const before={version:1,rows:3,columns:15,bits:[]},after=Object.freeze({...before,bits:Object.freeze(['prepared'])});
-  library.reviewedOverwrite={existing:{id:board,revision:'2',name:'Reviewed Note',message:before},check:()=>{}};
   const shown=[];
-  library.confirmOverwrite=(...args)=>{shown.push(args);return true;};
-  assert.equal(await library.confirmPreparedOverwrite({arguments:{identity:board,revision:'1',message:after}}),false);
-  assert.equal(await library.confirmPreparedOverwrite({arguments:{identity:board,revision:'2',message:after}}),true);
+  const review=createBoardOverwriteReview({id:board,revision:'2',name:'Reviewed Note',message:before},
+    ()=>{},(...args)=>{shown.push(args);return true;});
+  assert.equal(await review({arguments:{identity:board,revision:'1',message:after}}),false);
+  assert.equal(await review({arguments:{identity:board,revision:'2',message:after}}),true);
   assert.deepEqual(shown,[['Reviewed Note',before,after]]);
-}));
+});
 
 test('Note source previews retire with the expander and refill the same tile on return',()=>withRecordDom(async()=>{
   const root=recordNode(),nodes=new Map();
@@ -1311,7 +1308,6 @@ test('Note Saved appends through continuous paging and retires a confirmed Save 
   assert.equal(library.rowBindings.get(first.id).row,firstRow);
 
   let open=true;
-  library.client.confirmOwnedChange=descriptor=>library.confirmPreparedOverwrite(descriptor);
   library.confirmOverwrite=async()=>{open=false;return true;};
   await library.save(first.name,saved,frame,()=>open);
   assert.ok(commands.includes('find_name'));
