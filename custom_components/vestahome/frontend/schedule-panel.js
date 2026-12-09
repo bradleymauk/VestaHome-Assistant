@@ -80,6 +80,7 @@ const EDIT_SCHEDULE=UI_LABELS.ScheduleEdit;
 const canEditSchedule=(page,entry)=>entry.state!=='claimed'&&(!page.note||(entry.can_retime===true||entry.can_edit!==false&&!entry.redacted)&&entry.state!=='missed'&&Boolean(page.targets.length))
   &&(!page.connected||entry.can_edit||entry.can_retime===true);
 const canGroupScheduleCancellation=page=>Boolean(page?.connected||page?.note);
+const usesSharedScheduleExecution=status=>status?.shared_execution??status?.connected;
 const canCancelSchedule=(page,entry)=>entry.state!=='claimed'&&(!page.connected||entry.can_cancel===true)&&(!page.note||entry.can_cancel!==false);
 const canResumeSchedule=(page,entry,target)=>entry.state==='paused'&&Boolean(target)
   &&(!page.connected||entry.can_edit===true&&(page.note||entry.target_id!==VIRTUAL_NOTE_PLAYBACK_TARGET_ID||page.note_rotation_available===true))
@@ -174,7 +175,7 @@ export class ScheduleClient {
     let status;
     try{status=await hass.callWS({type:'vestahome/library',action:'status'});}
     finally{read.check();}
-    if(status.connected===true)this.connected=true;else require(!this.connected);
+    if(usesSharedScheduleExecution(status)===true)this.connected=true;else require(!this.connected);
     if(note){
       try{
         const page=this.readNotePage(this.connected
@@ -210,13 +211,13 @@ export class ScheduleClient {
         return active()&&policy.collection===page.collection&&policy.policy_revision===page.policy_revision;
       }
       const status=await hass.callWS({type:'vestahome/library',action:'status'});
-      return active()&&status?.connected!==true&&!this.connected;
+      return active()&&usesSharedScheduleExecution(status)!==true&&!this.connected;
     }
     const prior=this.nativeScheduleScope;
     if(!prior||prior.generation!==this.generation||!prior.authority(hass)
       ||prior.page.store_id!==page.store_id||prior.page.generation!==page.generation)return false;
     const status=await hass.callWS({type:'vestahome/library',action:'status'});
-    return current()&&authority(this.getHass())&&status?.connected===false&&!this.connected&&this.nativeScheduleScope===prior;
+    return current()&&authority(this.getHass())&&usesSharedScheduleExecution(status)===false&&!this.connected&&this.nativeScheduleScope===prior;
   }
   async change(payload,{page,current=()=>true}={}){
     require(current());

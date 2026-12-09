@@ -6,6 +6,7 @@ import threading
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
 import pytest
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
@@ -14,6 +15,7 @@ from custom_components.vestahome import async_setup, async_unload_entry
 from custom_components.vestahome.connected_library_authority import ServerActor
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.message import LogicalMessage
+from custom_components.vestahome.frontend_targets import shared_execution_required
 from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.library_host import DATA_KEY, async_setup_library
 
@@ -81,8 +83,23 @@ async def test_existing_empty_directory_fails_closed_without_disabling_setup(has
     await owner.async_stop(None)
 
 
+async def test_fresh_catalog_execution_is_native_until_roles_are_provisioned(hass):
+    assert await async_setup(hass, {})
+    owner = hass.data[DATA_KEY]
+    assert owner.connected_library is not None
+    assert not shared_execution_required(owner)
+    roles = owner.connected_library.authority.store
+    await owner.connected_library._call(
+        lambda: roles.change(
+            0, lambda value: value["groups"].update({str(uuid4()): "Admin"}), lambda: None
+        )
+    )
+    assert shared_execution_required(owner)
+
+
 async def test_startup_holds_library_admission_during_schema_upgrade(hass):
     from custom_components.vestahome import note_library_upgrade
+    from custom_components.vestahome.connected_library_schema import OPERATION_PRODUCT_VERSION
     from custom_components.vestahome.library_installation import InstallationRepository
 
     database = hass.config.path("vestahome", "library.sqlite3")
@@ -111,7 +128,7 @@ async def test_startup_holds_library_admission_during_schema_upgrade(hass):
             release.set()
             owner = await task
     assert owner.service.state == "ready"
-    assert owner.connected_library.repository.schema_version == 9
+    assert owner.connected_library.repository.schema_version == OPERATION_PRODUCT_VERSION
     assert len((await connected(owner, "items"))["entries"]) == 30
     await owner.async_stop(None)
 

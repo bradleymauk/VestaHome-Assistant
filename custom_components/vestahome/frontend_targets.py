@@ -7,9 +7,25 @@ from .domain.shared_settings import SharedSettingsError
 
 def shared_execution_required(owner):
     """A required or loaded shared collection cannot fall back to native writes."""
+    library = getattr(owner, "connected_library", None)
+    if getattr(owner, "native_execution_unprovisioned", False) and library is not None:
+        policy = library.authority.store.snapshot
+        if (
+            policy is not None
+            and policy["revision"] == 0
+            and not policy["restore_pending"]
+            and not policy["computers"]
+            and not policy["groups"]
+            and getattr(owner, "error", None) is None
+            and getattr(owner, "shared_settings", None) is None
+            and getattr(owner, "board_provisioning", None) is None
+            and getattr(owner, "connected_schedules", None) is None
+            and getattr(owner, "connected_rotations", None) is None
+        ):
+            return False
     return bool(
         getattr(owner, "connected_required", False)
-        or getattr(owner, "connected_library", None) is not None
+        or library is not None
         or getattr(owner, "connected_schedules", None) is not None
     )
 

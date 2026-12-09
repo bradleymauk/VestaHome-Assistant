@@ -133,7 +133,7 @@ async def test_pending_history_reply_is_fenced_by_connection_admin_and_owner(has
     owner = hass.data[DATA_KEY]
     entered, release = asyncio.Event(), asyncio.Event()
 
-    async def held(_payload):
+    async def held(_payload, *, before_commit):
         entered.set()
         await release.wait()
         return '{"private":"synthetic history content"}'
@@ -183,8 +183,8 @@ async def test_committed_deletion_lost_reply_reconciles_only_original_request(ha
     entered, release = asyncio.Event(), asyncio.Event()
     original_request = owner.service.async_history_request
 
-    async def committed_then_held(value):
-        result = await original_request(value)
+    async def committed_then_held(value, *, before_commit):
+        result = await original_request(value, before_commit=before_commit)
         entered.set()
         await release.wait()
         return result

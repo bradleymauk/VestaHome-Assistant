@@ -64,6 +64,8 @@ async def native_carrier(hass, playground, monkeypatch):
                 available=True,
                 definition={},
             )
+            if op == "rotation_get":
+                result["revision"] = "1"
             if state.after_get:
                 await state.after_get()
         elif op.endswith("publish_prepare"):

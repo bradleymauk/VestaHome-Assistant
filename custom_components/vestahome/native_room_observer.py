@@ -145,13 +145,13 @@ class NativeRoomObserver:
                     fence.retire()
                     self.fence = None
                 self.snapshot = snapshot
-        except LibraryStorageError:
+        except LibraryStorageError as error:
             self.dirty = True
-            if not (self.closed or self.paused or self.library.service.backup_paused):
+            if self._ready() or error.code not in ("library_closed", "library_not_ready"):
                 _LOGGER.error("Native room metadata invalidation was not confirmed")
         except LibraryError as error:
             self.dirty = True
-            if error.code != "native_metadata_retired" or not (self.closed or self.paused):
+            if error.code != "native_metadata_retired" or self._ready():
                 _LOGGER.error("Native room metadata invalidation was not confirmed")
         except Exception:
             self.dirty = True

@@ -63,6 +63,7 @@ class LibraryHost:
         self.shared_settings = None
         self.connected_library = None
         self.connected_required = False
+        self.native_execution_unprovisioned = False
         self.connected_schedules = None
         self.connected_rotations = None
         self.board_provisioning = None
@@ -123,6 +124,24 @@ class LibraryHost:
         self.connected_required = store is not None
         if store is not None:
             await self.async_attach_connected_library(store, admission)
+
+            # Fresh installations use the same catalog and role formats as
+            # paired ones. Execution is still native until it is provisioned.
+            def unprovisioned():
+                for name in ("shared-settings", "board-provisioning"):
+                    try:
+                        store.path.with_name(name).lstat()
+                    except FileNotFoundError:
+                        continue
+                    return False
+                return True
+
+            try:
+                absent = await self.connected_library._call(unprovisioned)
+            except OSError:
+                absent = False
+            admission()
+            self.native_execution_unprovisioned = absent
 
     async def ensure_connected_execution(self, admission):
         """Compose current participants on the existing timer, never a fixture-only path."""

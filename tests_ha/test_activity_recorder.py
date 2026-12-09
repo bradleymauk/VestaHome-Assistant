@@ -2,6 +2,7 @@
 
 import json
 
+import pytest
 from homeassistant.components.recorder.util import session_scope
 from homeassistant.core import Context
 from homeassistant.helpers import entity_registry
@@ -13,6 +14,11 @@ from sqlalchemy import text
 from custom_components.vestahome.activity import EVENT, emit, entity_for
 from custom_components.vestahome.note_playground import TARGET_ID
 from tests_ha.test_playground import playground as playground
+
+
+@pytest.fixture
+def native_test_storage(recorder_db_url):
+    """Prepare the Recorder URL before the autouse HA principal fixture."""
 
 
 def read_publication_activity(hass):

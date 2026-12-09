@@ -257,13 +257,6 @@ async def websocket_schedules(hass, connection, msg):
                     connection,
                     "publishing" if request["op"] == "publish_now" else "scheduling",
                 )
-                if (
-                    request["op"] == "quiet"
-                    and getattr(owner, "connected_library", None) is not None
-                ):
-                    # Connected policy has one authoritative settings participant.
-                    # Computers and the HA browser use its role-guarded v2 API.
-                    raise LibraryError("connected_policy_required")
                 target = None
                 if request["op"] in ("create", "edit"):
                     fields = definition(request["definition"])

@@ -32,7 +32,7 @@ def native_http_transport(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-async def native_command_principals(hass):
+async def native_command_principals(native_test_storage, hass):
     """Use HA auth storage in the harness temp tree, never real credentials."""
     principals = {}
     # HA makes its first user the installation owner. An owner remains admin
@@ -55,3 +55,8 @@ async def native_command_principals(hass):
         for _user, token in principals.values():
             if hass.auth.async_get_refresh_token(token.id) is token:
                 hass.auth.async_remove_refresh_token(token)
+
+
+@pytest.fixture
+def native_test_storage():
+    """Allow a native fixture to select test storage before HA is created."""

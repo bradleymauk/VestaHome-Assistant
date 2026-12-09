@@ -147,13 +147,22 @@ async def websocket_library(hass, connection, msg):
     if action == "status":
         from .frontend_targets import shared_execution_required
 
+        connected = (
+            getattr(owner, "connected_required", False)
+            or getattr(owner, "connected_library", None) is not None
+        )
         connection.send_result(
             msg["id"],
             {
                 "state": owner.service.state,
                 "error": _code(owner.error) if owner.error else None,
                 "catalog": owner.service.catalog_supported,
-                **({"connected": True} if shared_execution_required(owner) else {}),
+                **({"connected": True} if connected else {}),
+                **(
+                    {"shared_execution": False}
+                    if connected and not shared_execution_required(owner)
+                    else {}
+                ),
             },
         )
         return
