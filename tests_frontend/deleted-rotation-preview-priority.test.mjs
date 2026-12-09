@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {withRecordDom,recordNode} from './record-test-dom.mjs';
 import {deletedFixture,deletedFlush} from './deleted-rotation-fixture.mjs';
 import {libraryError} from '../custom_components/vestahome/frontend/library-client.js';
+import {LibraryBulkDiagnostic} from '../custom_components/vestahome/frontend/library-bulk-diagnostic.js';
 
 const deferred=()=>{let resolve;const promise=new Promise(yes=>resolve=yes);return {promise,resolve};};
 
@@ -84,9 +85,61 @@ for(const saved of [false,true])test(`Large ${saved?'delete':'restore'} lost rep
   assert.equal(state.executions,2);assert.equal(owner.refreshes,1);assert.match(owner.library.querySelector('[data-error]').textContent,/128 of 200/);
   assert.equal(owner.bulkSequence,null);assert.equal(client.unresolved,false);assert.equal(owner.working,false);
 },{saved,count:201}));
-async function fixture(action,{saved=false,count=100,product=null}={}){return withRecordDom(async document=>{
+test('The Note Rotation diagnostic drops only the second confirmed batch and recovers without resend',()=>fixture(async({view,owner,state,client})=>{
+  const originalLocation=Object.getOwnPropertyDescriptor(globalThis,'location');
+  Object.defineProperty(globalThis,'location',{configurable:true,value:{search:'?vestahome_timing=1&vestahome_bulk_diagnostic=1'}});
+  owner.purge=recordNode('dialog');
+  owner.noteLibraryOpener=true;
+  owner.boardPresentation={client};
+  client.hass.user={is_admin:true};
+  const diagnostic=new LibraryBulkDiagnostic(owner);
+  const warn=console.warn,expectedWarnings=[];
+  console.warn=(message,stage,kind,...rest)=>{
+    if(message==='VestaHome read failure'&&stage==='library'&&kind==='read-failed')
+      expectedWarnings.push(kind);
+    else warn(message,stage,kind,...rest);
+  };
+  try{
+    diagnostic.arm.click();
+    const carrier=client.hass.callWS;
+    client.hass.callWS=async frame=>{
+      const request=JSON.parse(frame.payload);
+      const response=await carrier(frame);
+      if(request.op==='execute'&&state.executions===2){
+        const {delta,...receipt}=JSON.parse(response.payload).result;
+        state.original={sequence:request.token.sequence,receipt};
+      }
+      return response;
+    };
+    view.selection=new Set(view.filtered().map(entry=>entry.id));
+    const action=view.lifecycle('delete');
+    for(let i=0;i<300&&!view.review?.open;i++)await Promise.resolve();
+    assert.equal(view.review?.open,true);
+    view.review.querySelector('footer').children.at(-1).click();
+    await action;
+    assert.match(diagnostic.status.textContent,/Second batch reply discarded/);
+    assert.deepEqual(expectedWarnings,['read-failed']);
+    assert.equal(client.pending.phase,'unknown');
+    assert.deepEqual(state.requests.filter(request=>request.op==='execute').map(request=>request.arguments.targets.length),[64,9]);
+    const original=await client.reconcile();
+    assert.equal(original.status,'committed');
+    assert.match(owner.library.querySelector('[data-error]').textContent,/64 of 73/);
+    assert.equal(await owner.refreshRecoveredNoteRotations(original,()=>{}),true);
+    assert.equal(owner.library.querySelector('[data-error]').textContent,'');
+    assert.equal(owner.bulkSequence,null);
+    assert.equal(state.requests.filter(request=>request.op==='reconcile').length,1);
+    assert.equal(state.executions,2);
+  }finally{
+    console.warn=warn;
+    diagnostic.disable();
+    if(originalLocation)Object.defineProperty(globalThis,'location',originalLocation);
+    else delete globalThis.location;
+  }
+},{saved:true,count:73,product:'Note',diagnosticNames:true}));
+async function fixture(action,{saved=false,count=100,product=null,diagnosticNames=false}={}){return withRecordDom(async document=>{
   const f=await deletedFixture(document,count,product);
   if(saved){f.owner.view='saved';for(const row of f.state.entries)Object.assign(row,{trashed:false,deleted_utc:null});}
+  if(diagnosticNames)f.state.entries.forEach((row,index)=>{row.name='Codex Note Rotation Move 20261209 '+String(index+1).padStart(3,'0');});
   await f.initialize();await f.view.selectSection('rotations');f.state.requests.length=0;await action(f);
 });}
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Literal, TypedDict
 
 from .platform_setup import measure
@@ -40,10 +40,11 @@ class StatusProjection(TypedDict, total=False):
     next_publication: datetime | None
     rotation: str | None
     visibility_stamp: tuple[object, int] | None
+    visible: bool
 
 
 class NativeStatus(DataUpdateCoordinator[StatusProjection]):
-    def __init__(self, hass: HomeAssistant, entry: VestaHomeConfigEntry) -> None:
+    def __init__(self, hass: HomeAssistant, entry: VestaHomeConfigEntry, *, note=False) -> None:
         import logging
 
         from homeassistant.helpers.start import async_at_started
@@ -60,6 +61,7 @@ class NativeStatus(DataUpdateCoordinator[StatusProjection]):
         )
         self.entry = entry
         self.board = board
+        self.note = note
         self.published: datetime | None = None
         self.data = {}
         self.last_update_success = False
@@ -103,6 +105,25 @@ class NativeStatus(DataUpdateCoordinator[StatusProjection]):
         for attempt in range(2):
             try:
                 read = NativeRead(self.hass)
+                if self.note:
+                    from .domain.history import NOTE_HISTORY_TARGET
+                    from .native_projection import next_scheduled_publication
+
+                    visible, stamp, rows, targets = await read.note_schedules()
+                    return (
+                        {
+                            "next_publication": next_scheduled_publication(
+                                [row for row in rows if not row["private"]],
+                                targets,
+                                NOTE_HISTORY_TARGET,
+                                datetime.now(UTC),
+                            ),
+                            "visibility_stamp": stamp,
+                            "visible": visible,
+                        }
+                        if self.current()
+                        else {}
+                    )
                 stamp = board_visibility_stamp(self.hass, self.entry.entry_id)
                 next_due = await read.next_publication(self.entry.entry_id)
                 rotation = await read.rotation_status(self.entry.entry_id)
@@ -122,11 +143,12 @@ class NativeStatus(DataUpdateCoordinator[StatusProjection]):
         return {}
 
 
-def owner(hass: HomeAssistant, entry: VestaHomeConfigEntry) -> NativeStatus:
-    owners: dict[str, NativeStatus] = hass.data.setdefault(KEY, {})
-    if (status := owners.get(entry.entry_id)) is not None and status.current():
+def owner(hass: HomeAssistant, entry: VestaHomeConfigEntry, *, note=False) -> NativeStatus:
+    key = (entry.entry_id, "Note") if note else entry.entry_id
+    owners: dict[str | tuple[str, str], NativeStatus] = hass.data.setdefault(KEY, {})
+    if (status := owners.get(key)) is not None and status.current():
         return status
-    status = owners[entry.entry_id] = NativeStatus(hass, entry)
+    status = owners[key] = NativeStatus(hass, entry, note=note)
     entry.async_on_unload(hass.bus.async_listen("vestahome_published", status.publication))
     entry.async_on_unload(status.board.async_add_metadata_listener(status.push, status.push))
 
@@ -134,8 +156,8 @@ def owner(hass: HomeAssistant, entry: VestaHomeConfigEntry) -> NativeStatus:
     def retire() -> None:
         # HA interprets a non-None unload result as an awaitable. Removing this
         # exact owner is synchronous and must not return the removed instance.
-        if owners.get(entry.entry_id) is status:
-            owners.pop(entry.entry_id)
+        if owners.get(key) is status:
+            owners.pop(key)
 
     entry.async_on_unload(retire)
     return status
@@ -148,6 +170,17 @@ def device_info(entry: VestaHomeConfigEntry) -> DeviceInfo:
         name=entry.title,
         manufacturer="VestaHome" if virtual else "Vestaboard",
         model="Playground" if virtual else entry.data.get(CONF_PRODUCT, "Flagship"),
+    )
+
+
+def note_device_info() -> DeviceInfo:
+    from .domain.history import NOTE_HISTORY_TARGET
+
+    return DeviceInfo(
+        identifiers={(DOMAIN, NOTE_HISTORY_TARGET)},
+        name="Playground Assistant Note",
+        manufacturer="VestaHome",
+        model="Playground Note",
     )
 
 

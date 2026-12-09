@@ -5,14 +5,18 @@ import unittest
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace as NS
+from unittest.mock import patch
 from uuid import uuid4
 
+from custom_components.vestahome.domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
+from custom_components.vestahome.domain.history import NOTE_HISTORY_TARGET
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import NoteMessage
 from custom_components.vestahome.domain.publication_content import encode
 from custom_components.vestahome.domain.shared_settings import SharedSettings
 from custom_components.vestahome.gateway_shared_settings import BoardBindings
 from custom_components.vestahome.native_read import NativeScopeChanged, calendar_events
+from custom_components.vestahome.note_playground import STORAGE_KEY
 from custom_components.vestahome.shared_settings_host import SharedSettingsHost
 from custom_components.vestahome.shared_settings_store import SharedSettingsStore
 from tests import test_connected_scheduling as scheduling_fixture
@@ -53,6 +57,63 @@ class ConnectedCalendarReadTests(ConnectedLibraryFixture, unittest.IsolatedAsync
         self.library.connected_schedules.settings = self.library.shared_settings
         self.target.product = "Note"
         await self.verify_calendar_privacy_and_attribution()
+
+    async def test_virtual_note_calendar_combines_both_partitions_and_fences_visibility(self):
+        await self.seed("2026-11-25T11:00")
+        board, rotation = str(uuid4()), str(uuid4())
+        before = await self.worker(self.store.snapshot)
+        occurrence = {
+            "local": "2026-11-25T12:00",
+            "zone": "UTC",
+            "repeat": "daily",
+            "state": "active",
+        }
+        ledger = before | {
+            "note_entries": [occurrence | {"id": board, "ownership": {"private": True}}],
+            "entries": [
+                *before["entries"],
+                occurrence
+                | {
+                    "id": rotation,
+                    "target_id": VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
+                    "message": {"kind": "rotation"},
+                },
+            ],
+        }
+        note = NS(visibility_epoch=0)
+
+        async def metadata():
+            return note.visibility_epoch == 0, note.visibility_epoch, []
+
+        note.native_schedule_metadata = metadata
+        hass = NS(data={"vestahome_library": self.library, STORAGE_KEY: note})
+        start = datetime(2026, 11, 25, tzinfo=UTC)
+        end = start + timedelta(days=1)
+        with patch.object(self.store, "snapshot", return_value=ledger):
+            rows = await calendar_events(hass, NOTE_HISTORY_TARGET, start, end)
+            self.assertEqual(
+                {
+                    (row["uid"].split(":", 1)[0], row["private"], row["publication_type"])
+                    for row in rows
+                },
+                {(board, True, None), (rotation, False, "rotation")},
+            )
+            physical = await calendar_events(hass, "synthetic", start, end)
+            self.assertEqual(len(physical), 1)
+
+            original = self.library.service._read
+
+            async def hide(read):
+                result = await original(read)
+                note.visibility_epoch += 1
+                return result
+
+            with patch.object(self.library.service, "_read", hide):
+                with self.assertRaises(NativeScopeChanged):
+                    await calendar_events(hass, NOTE_HISTORY_TARGET, start, end)
+            self.assertEqual(await calendar_events(hass, NOTE_HISTORY_TARGET, start, end), [])
+        self.assertEqual(await self.worker(self.store.snapshot), before)
+        self.assertEqual(self.sends, [])
 
     async def verify_calendar_privacy_and_attribution(self):
         await self.send(

@@ -7,6 +7,7 @@ from .domain.message import decode_board_frame
 from .domain.rotation_sources import is_blank_source
 from .domain.saved_rotation import _timestamp
 from .library_database import LibraryStorageError
+from .library_validation_pages import metadata_rows
 from .publication_author import resolve
 
 TABLE = "rotation_history_savers"
@@ -29,8 +30,8 @@ def validate(connection, check):
         STATEMENT,
     ):
         raise LibraryStorageError("invalid_library_store")
-    for run, occurrence, actor, saved in connection.execute(
-        "SELECT * FROM rotation_history_savers"
+    for run, occurrence, actor, saved in metadata_rows(
+        connection, TABLE, ("run", "occurrence", "actor", "saved_utc")
     ):
         check()
         _identity(run)

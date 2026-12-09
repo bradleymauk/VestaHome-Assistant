@@ -3,6 +3,7 @@
 from .attribution_store import valid_actor
 from .domain.library import _identity
 from .library_database import LibraryStorageError
+from .library_validation_pages import metadata_rows
 from .publication_author import ASSISTANT_ACTOR, computer_actor
 
 TABLE = "connected_board_deletions"
@@ -24,7 +25,7 @@ def validate(connection, check):
         STATEMENT,
     ):
         raise LibraryStorageError("invalid_library_store")
-    for identity, actor in connection.execute("SELECT id,actor FROM connected_board_deletions"):
+    for identity, actor in metadata_rows(connection, TABLE, ("id", "actor")):
         check()
         _identity(identity)
         if not valid_actor(actor):

@@ -4,21 +4,24 @@ from pathlib import Path
 
 from .connected_library_schema import OPERATION_PRODUCT_VERSION, PRODUCT_SCHEMA_VERSION
 from .connected_library_schema import SCHEMA_VERSION as CONNECTED_SCHEMA_VERSION
-from .domain.graphic_catalog import MAX_CATALOG_CHARACTERS, CatalogFormatError, parse_catalog
+from .domain.graphic_catalog import MAX_CATALOG_CHARACTERS, CatalogFormatError
 from .library_catalog_repository import CatalogRepository
-from .library_catalog_schema import CATALOG_SCHEMA_VERSION, initialize_catalog_candidate
+from .library_catalog_schema import CATALOG_SCHEMA_VERSION, baseline, initialize_catalog_candidate
 from .library_database import SCHEMA_VERSION, LibraryDatabase, LibraryStorageError, _off_loop
 from .library_initialization import prepare_path
 from .library_repository import SqliteLibrary
+from .setup_work import validation_section
 
 
 def packaged_catalog():
     """Read only the fixed shipped manifest, bounded before parsing, off-loop."""
     _off_loop()
     try:
-        with Path(__file__).with_name("graphic-catalog-v1.json").open(encoding="utf-8") as source:
-            text = source.read(MAX_CATALOG_CHARACTERS + 1)
-        parse_catalog(text)
+        with validation_section("manifest"):
+            path = Path(__file__).with_name("graphic-catalog-v1.json")
+            with path.open(encoding="utf-8") as source:
+                text = source.read(MAX_CATALOG_CHARACTERS + 1)
+            baseline(text)
         return text
     except OSError, UnicodeError, CatalogFormatError:
         raise LibraryStorageError("invalid_library_store") from None
@@ -88,12 +91,22 @@ class InstallationRepository:
     def validate_startup(self):
         _off_loop()
         self._repository = None
-        prepare_path(self.database, self._create_catalog)
-        version = self.database.header_version()
+        with validation_section("library_path"):
+            prepare_path(self.database, self._create_catalog)
+            version = self.database.header_version()
         if self._upgrade_on_start:
-            from .library_upgrades import upgrade_before_admission
+            with validation_section("schema_upgrade"):
+                from .library_upgrades import upgrade_before_admission
 
-            version = upgrade_before_admission(self.database, version)
+                version = upgrade_before_admission(self.database, version)
+        with validation_section("repository_selection"):
+            selected = self._select_repository(version)
+        with validation_section("library_snapshot"):
+            metadata = selected.validate_startup()
+        self._repository = selected
+        return metadata
+
+    def _select_repository(self, version):
         if version == SCHEMA_VERSION:
             selected = SqliteLibrary(self.database._path)
         elif version == CATALOG_SCHEMA_VERSION:
@@ -112,9 +125,7 @@ class InstallationRepository:
             )
         else:
             raise LibraryStorageError("unsupported_library_schema")
-        metadata = selected.validate_startup()
-        self._repository = selected
-        return metadata
+        return selected
 
     # Explicit service surface, not arbitrary attribute/method forwarding.
     def prepare(self, command, *args, **kwargs):

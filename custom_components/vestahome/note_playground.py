@@ -19,6 +19,7 @@ from .publication_author import ASSISTANT_ACTOR, schedule_creator_actor
 
 TARGET_ID = NOTE_HISTORY_TARGET
 STORAGE_KEY = "vestahome.note_playground"
+VISIBILITY_SIGNAL = "vestahome_note_playground_visibility"
 NOTE_STORAGE_FIELDS = frozenset(
     {
         "revision",
@@ -146,6 +147,20 @@ class NotePlayground:
         async with self._lock:
             _, _, _, preferences, rows, _, revision = await self._load()
             return self._schedule_snapshot(revision, rows, preferences, access, quiet)
+
+    async def native_schedule_metadata(self):
+        """Capture visibility and content-free metadata for the native calendar."""
+        async with self._lock:
+            _, _, _, preferences, rows, _, _ = await self._load()
+            return (
+                preferences["visible"],
+                self.visibility_epoch,
+                [
+                    {key: row[key] for key in ("id", "local", "zone", "repeat", "state")}
+                    | {"ownership": row.get("ownership", {})}
+                    for row in rows
+                ],
+            )
 
     async def schedule_original(self, actor, request_id, access=None, quiet=None):
         """Return commit evidence only for the actor that submitted the schedule change."""

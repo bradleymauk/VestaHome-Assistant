@@ -19,6 +19,7 @@ _STAGES = frozenset(
         "imports",
         "configuration",
         "attribution",
+        "platform_preparation",
         "commands",
         "library",
         "library_start",

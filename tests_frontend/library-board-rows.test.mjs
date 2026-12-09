@@ -86,7 +86,7 @@ test('A Note move receipt keeps the existing Saved row and action controls in Al
   const row=host.children[0];
   const controls=row.querySelectorAll('button');
   const journal=new LibraryMoveProjection('boards');journal.record(original,'new','2');
-  owner.paintMoveReceipt(page,'1','2',journal,original,'new');
+  owner.paintMoveReceipt(page,'1',{generation:'2',references:[{id:'one',revision:'2'}]},journal,original,'new');
   assert.equal(owner.rowBindings.get(original.id).row,row);
   assert.deepEqual(row.querySelectorAll('button'),controls);
   assert.equal(row.parentElement,host);
@@ -97,7 +97,7 @@ test('A Note move receipt keeps the existing Saved row and action controls in Al
   owner.completePage=false;
   const moved=owner.rowBindings.get(original.id).record;
   journal.record(moved,'old','3');
-  owner.paintMoveReceipt(page,'2','3',journal,moved,'old');
+  owner.paintMoveReceipt(page,'2',{generation:'3',references:[{id:'one',revision:'3'}]},journal,moved,'old');
   assert.equal(owner.rowBindings.size,0);
   assert.equal(empty.textContent,'','An incomplete window cannot prove that the category is empty');
 }));

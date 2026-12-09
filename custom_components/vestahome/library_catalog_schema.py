@@ -178,18 +178,21 @@ def validate_catalog_records(records, text, check_deadline, *, version=CATALOG_S
         is None
     )
     rank_limit = connection.execute("SELECT next_order FROM collection").fetchone()[0]
+    # Both registries have already passed their fixed manifest cardinality check.
+    # Read the same scalar rows together; the per-asset and link checks stay below.
+    rows = {
+        row[0]: (row[:6], row[6:])
+        for row in connection.execute(
+            "SELECT a.id,a.preset_key,a.name,a.name_key,a.category_id,a.default_rank,"
+            "o.revision,o.category_id,o.rank,o.hidden,o.purged,o.replacement_id "
+            "FROM catalog_assets a JOIN catalog_overlays o ON o.id=a.id"
+        )
+    }
     for index, asset in enumerate(catalog.assets):
         check_deadline()
-        require(
-            connection.execute(
-                "SELECT * FROM catalog_assets WHERE id=?", (asset.identity,)
-            ).fetchone()
-            == asset_row(asset, len(catalog.assets) - index)
-        )
-        revision, category, rank, hidden, purged, linked = connection.execute(
-            "SELECT revision,category_id,rank,hidden,purged,replacement_id FROM catalog_overlays WHERE id=?",
-            (asset.identity,),
-        ).fetchone()
+        stored_asset, overlay = rows.get(asset.identity, (None, None))
+        require(stored_asset == asset_row(asset, len(catalog.assets) - index))
+        revision, category, rank, hidden, purged, linked = overlay
         require(
             revision >= 1
             and 1 <= rank <= rank_limit

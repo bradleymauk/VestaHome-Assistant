@@ -9,7 +9,23 @@ from .setup_timing import _write
 
 _CURRENT = ContextVar("vestahome_setup_work", default=None)
 _SECTIONS = frozenset(
-    ("merge", "base", "tags", "rotations", "catalog", "connected", "item_rows", "integrity")
+    (
+        "restore_gate",
+        "library_path",
+        "schema_upgrade",
+        "repository_selection",
+        "manifest",
+        "library_snapshot",
+        "sql_open",
+        "merge",
+        "base",
+        "tags",
+        "rotations",
+        "catalog",
+        "connected",
+        "item_rows",
+        "integrity",
+    )
 )
 
 

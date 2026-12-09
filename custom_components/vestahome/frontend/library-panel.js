@@ -265,17 +265,7 @@ export class LibraryPanel {
     });
     this.boardPresentation.observeVisibleRecords=()=>this.noteRotationRecordsVisible
       ?this.recordRotations.refreshVisibleCatalog():null;
-    this.boardPresentation.refreshRecoveredRecords=async(result,check)=>{
-      if(!this.noteRotationRecordsVisible)return false;
-      const sequence=this.bulkSequence;
-      if(result&&sequence?.client===this.boardPresentation.client){
-        await sequence.recover(result,check);
-        if(this.bulkSequence===sequence)this.bulkSequence=null;
-      }
-      check();
-      await this.recordRotations.openCatalog({waitForPreview:false});
-      return true;
-    };
+    this.boardPresentation.refreshRecoveredRecords=(result,check)=>this.refreshRecoveredNoteRotations(result,check);
     this.boardPresentation.confirmLibraryReview=review=>this.ownedUi.confirmLibraryReview(review);
     this.boardPresentation.confirmOverwrite=(...args)=>this.ownedUi.confirmOverwrite(...args);
     this.boardPresentation.sourcePreviewChanged=()=>this.rotation.syncSourceActions();
@@ -1184,6 +1174,8 @@ export class LibraryPanel {
     q(this.overwrite,'[data-submit]').disabled = blocked || this.client.unresolved;
   }
   buttons() {
+    if(bulkDiagnosticEnabled(this)){this.bulkDiagnostic??=new LibraryBulkDiagnostic(this);this.bulkDiagnostic.sync();}
+    else this.bulkDiagnostic?.disable();
     if(this.noteLibraryOpener){
       if(this.advanced?.active)this.advanced.sync();
       this.syncNoteCategoryControls();
@@ -1295,8 +1287,6 @@ export class LibraryPanel {
     for(const dialog of [this.save,this.overwrite,this.library,this.purge,this.edit,this.categoryCreate,this.categoryEdit,this.categoryDelete])syncDialogChrome(dialog);
     if(moveBenchmarkEnabled(this)){this.moveBenchmark??=new LibraryMoveBenchmark(this);this.moveBenchmark.sync();}
     else if(this.moveBenchmark)this.moveBenchmark.root.hidden=true;
-    if(bulkDiagnosticEnabled(this)){this.bulkDiagnostic??=new LibraryBulkDiagnostic(this);this.bulkDiagnostic.sync();}
-    else if(this.bulkDiagnostic){this.bulkDiagnostic.root.hidden=true;if(this.client.discardBulkReply===this.bulkDiagnostic.receiver)this.client.discardBulkReply=null;}
   }
   syncBoardCategoryNavigation(){
     for(const button of this.library.querySelectorAll('[data-category-id]')){
@@ -1408,7 +1398,9 @@ export class LibraryPanel {
     if(!sameAuthority(before))throw libraryError('connected_unauthorized');
     const records=new Map((this.pageEntries||[]).map(entry=>[entry.id,entry]));
     for(const entry of [this.selected,this.editTarget,this.target])if(entry?.id)records.set(entry.id,entry);
-    if(this.inlineSaved?.identity&&!records.has(this.inlineSaved.identity))records.set(this.inlineSaved.identity,{id:this.inlineSaved.identity});
+    const inlineRotation=this.inlineSaved?.kind==='rotation'?this.inlineSaved:null;
+    if(this.inlineSaved?.identity&&!inlineRotation&&!records.has(this.inlineSaved.identity))
+      records.set(this.inlineSaved.identity,{id:this.inlineSaved.identity});
     let bulkVisibility=null;
     const pending=this.bulkSequence?.inFlight?.pending;
     const rotationOriginal=this.client.unresolved&&pending&&pending===this.client.pending
@@ -1433,6 +1425,7 @@ export class LibraryPanel {
     const editor=this.rotation,refresh=editor?.draftRefresh,capture=refresh?.begin({retainPixels:true});
     if(capture)await refresh.validate(capture,before,current);current();
     const rotations=new Map([...(editor?.browser?.records?.values()||[])].map(record=>[record.id,record]));
+    if(inlineRotation)rotations.set(inlineRotation.identity,inlineRotation.entry);
     if(rotations.size>64)throw libraryError('operation_too_large');
     for(const record of rotations.values()){
       const fresh=await this.client.transport('request',{version:2,op:'rotation_metadata',collection:policy.collection,identity:record.id});current();
@@ -2240,6 +2233,20 @@ export class LibraryPanel {
   }
   get noteRotationRecordsVisible(){
     return Boolean(this.noteLibraryOpener&&this.recordRotations?.active()&&this.recordRotations.section==='rotations');
+  }
+  async refreshRecoveredNoteRotations(result,check){
+    if(!this.noteRotationRecordsVisible)return false;
+    const sequence=this.bulkSequence;
+    let progress=null;
+    if(result&&sequence?.client===this.boardPresentation.client&&await sequence.recover(result,check)){
+      progress=sequence.progress();
+      if(this.bulkSequence===sequence)this.bulkSequence=null;
+    }
+    check();
+    await this.recordRotations.openCatalog({waitForPreview:false});
+    check();
+    if(progress)q(this.library,'[data-error]').textContent=progress.completed===progress.total?'':bulkFailureText(progress);
+    return true;
   }
   endNoteLibrary() {
     if(!this.noteLibraryOpener)return;

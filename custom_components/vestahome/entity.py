@@ -1,6 +1,6 @@
 """Config-entry-scoped entity identity and shared coordinator ownership."""
 
-from .platform_setup import measure
+from .platform_setup import BOARD_PLATFORMS, measure
 
 with measure("entity_import"):
     from homeassistant.const import Platform
@@ -11,7 +11,7 @@ with measure("entity_import"):
     from .const import DOMAIN
     from .coordinator import BoardCoordinator
 
-PLATFORMS = (Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SENSOR, Platform.CALENDAR)
+PLATFORMS = tuple(Platform(platform) for platform in BOARD_PLATFORMS)
 
 
 class BoardEntity(CoordinatorEntity[BoardCoordinator]):

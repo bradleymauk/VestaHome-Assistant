@@ -5,6 +5,7 @@ from .domain.connected_ownership import Ownership
 from .library_catalog_schema import initialize_catalog_candidate
 from .library_database import LibraryStorageError
 from .library_records import _timestamp
+from .library_validation_pages import metadata_rows
 
 SCHEMA_VERSION = 7
 PRODUCT_SCHEMA_VERSION = 9
@@ -81,8 +82,10 @@ def validate_connected(records, check_deadline):
         ).fetchone()
         is None
     )
-    for identity, owner, creator, private, lineage in connection.execute(
-        "SELECT * FROM item_ownership"
+    for identity, owner, creator, private, lineage in metadata_rows(
+        connection,
+        "item_ownership",
+        ("id", "owner_group", "creator_computer", "private", "lineage"),
     ):
         check_deadline()
         require(group_identity(identity) and private in (0, 1))
@@ -91,8 +94,12 @@ def validate_connected(records, check_deadline):
         Ownership(owner, creator, bool(private), lineage)
     require(
         connection.execute(
-            "SELECT 1 FROM item_ownership a JOIN item_ownership b ON a.lineage=b.lineage "
-            "WHERE a.owner_group IS NOT b.owner_group OR a.creator_computer IS NOT b.creator_computer LIMIT 1"
+            # Per-column equality within each lineage is equivalent to the
+            # previous pairwise IS NOT check, including mixtures with NULL.
+            "SELECT 1 FROM item_ownership GROUP BY lineage HAVING "
+            "MIN(owner_group) IS NOT MAX(owner_group) OR COUNT(owner_group) NOT IN (0,COUNT(*)) OR "
+            "MIN(creator_computer) IS NOT MAX(creator_computer) "
+            "OR COUNT(creator_computer) NOT IN (0,COUNT(*)) LIMIT 1"
         ).fetchone()
         is None
     )

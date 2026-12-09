@@ -9,6 +9,39 @@ from tests.test_connected_library import ConnectedLibraryFixture
 
 
 class StartupOwnershipValidationTests(ConnectedLibraryFixture, unittest.TestCase):
+    def test_lineage_rejects_a_different_owner_creator_or_unowned_member(self):
+        first = self.create(name="First")
+        second = self.create(name="Second")
+        third = self.create(actor="bob", name="Third")
+        path = self.repository.database._path
+        with closing(sqlite3.connect(path)) as connection:
+            lineage = connection.execute(
+                "SELECT lineage FROM item_ownership WHERE id=?", (first["id"],)
+            ).fetchone()[0]
+            alternate_owner = connection.execute(
+                "SELECT owner_group FROM item_ownership WHERE id=?", (third["id"],)
+            ).fetchone()[0]
+            connection.execute(
+                "UPDATE item_ownership SET lineage=? WHERE id=?", (lineage, second["id"])
+            )
+            connection.commit()
+        self.repository.validate_startup()
+        for assignment, args in (
+            ("owner_group=?", (alternate_owner,)),
+            ("creator_computer=?", ("bob",)),
+            ("owner_group=NULL,creator_computer=NULL,private=0", ()),
+        ):
+            with self.subTest(assignment=assignment), closing(sqlite3.connect(path)) as connection:
+                connection.execute("SAVEPOINT ownership")
+                connection.execute(
+                    f"UPDATE item_ownership SET {assignment} WHERE id=?", (*args, second["id"])
+                )
+                with self.assertRaisesRegex(LibraryStorageError, "invalid_library_store"):
+                    self.repository._validate_connection(connection)
+                connection.execute("ROLLBACK TO ownership")
+                connection.execute("RELEASE ownership")
+        self.repository.validate_startup()
+
     def test_changed_ownership_is_revalidated_and_rejection_does_not_write(self):
         item = self.create(private=True)
         path = self.repository.database._path

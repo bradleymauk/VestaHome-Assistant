@@ -7,6 +7,9 @@ from time import perf_counter, process_time, thread_time
 
 from .setup_timing import _write
 
+BOARD_PLATFORMS = ("binary_sensor", "button", "sensor", "calendar")
+PLAYGROUND_PLATFORMS = ("sensor", "calendar")
+
 _IMPORT_STAGES = frozenset(
     f"{name}_import"
     for name in ("binary_sensor", "button", "sensor", "calendar", "native_status", "entity")
@@ -39,6 +42,7 @@ def measure(stage, *, scope="callback", cached=None):
     if stage not in (
         "lookup",
         "imports",
+        "prepare",
         "forward",
         "binary_sensor_callback",
         "button_callback",
@@ -52,7 +56,11 @@ def measure(stage, *, scope="callback", cached=None):
         "entity_import",
     ):
         raise ValueError("Invalid platform timing stage.")
-    if scope not in ("callback", "board", "sensor_only") or cached not in (None, True, False):
+    if scope not in ("callback", "board", "playground", "sensor_only") or cached not in (
+        None,
+        True,
+        False,
+    ):
         raise ValueError("Invalid platform timing context.")
     started, cpu_started, thread_started = perf_counter(), process_time(), thread_time()
     try:
@@ -73,6 +81,42 @@ def measure(stage, *, scope="callback", cached=None):
             max(0.0, (process_time() - cpu_started) * 1000),
             max(0.0, (thread_time() - thread_started) * 1000),
         )
+
+
+def _load_platforms(integration, platforms, submitted):
+    started = perf_counter()
+    try:
+        for platform in platforms:
+            integration.get_platform(platform)
+    finally:
+        _write(
+            logging.DEBUG,
+            "VH-PLATFORM-PREPARE queue_ms=%.1f worker_ms=%.1f",
+            (started - submitted) * 1000,
+            (perf_counter() - started) * 1000,
+        )
+
+
+async def prepare(hass, domain, platforms):
+    """Fill HA's platform cache once, before HA starts forwarding entries."""
+    from homeassistant.loader import async_get_integration
+
+    integration = await async_get_integration(hass, domain)
+    if integration.platforms_are_loaded(platforms):
+        return
+    scope = "board" if platforms == BOARD_PLATFORMS else "playground"
+    started = perf_counter()
+    try:
+        with measure("prepare", scope=scope):
+            # get_platform is HA's thread-safe cache loader. Schedule this small
+            # import batch once on the regular executor so unrelated boot imports
+            # cannot queue ahead of it on the single dedicated import worker.
+            await hass.async_add_executor_job(_load_platforms, integration, platforms, started)
+    except ImportError:
+        # Native forwarding still owns import fallback and per-entry failure.
+        _write(logging.WARNING, "VH-PLATFORM preparation deferred to native entry loading")
+    finally:
+        _import_boundary(started)
 
 
 async def forward(hass, entry, platforms):
