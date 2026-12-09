@@ -3,13 +3,13 @@
 [Documentation home](README.md) · [Getting started](GETTING_STARTED.md)
 
 Release preparation — these documented workflows still need acceptance on the
-approved candidate. See compatibility, privacy and support for their limits.
+approved candidate. See compatibility, privacy, and support for their limits.
 
 After installation and setup, select the virtual Playground if it is available.
 Compose a draft and preview it before selecting a physical board. Preview is a
 local visual check. Publishing to a selected board is a separate action.
 
-## Compose, save and find content
+## Compose, save, and find content
 
 1. Select the intended board or Playground and check its connection status.
 2. Build the message in Playground and preview the layout and transition.
@@ -58,12 +58,12 @@ authenticated reconfiguration flow. Quiet Hours affect publication behavior;
 check the configured policy when planning schedules. Activity recording controls
 are separate from script/automation execution and permissions.
 
-## Select, edit and delete deliberately
+## Select, edit, and delete deliberately
 
 Click a row to select it. Use the app's range/multi-selection controls for a
 group, and check the highlighted rows before a bulk action. Scroll to continue
 browsing the current list. Shift can extend the selection while more rows load;
-selection does not carry into another category, tab or separate page.
+selection does not carry into another category, tab, or separate page.
 
 Use the pencil for a saved item's name/category edit. Enter submits the edit
 when its Save action is available; Escape or deselecting that row cancels the
@@ -71,7 +71,7 @@ unsaved change. Double-clicking a Saved Board invokes **use in playground**;
 double-clicking a Saved Rotation invokes **use in editor**, rather than editing
 its metadata. Interactive fields/buttons retain their own actions.
 
-In Saved, Deleted, Scheduled and History, the Delete key follows the applicable
+In Saved, Deleted, Scheduled, and History, the Delete key follows the applicable
 delete action when the list has focus and you have permission. It must not delete
 a list item while you are typing in an input. Review the affected items and the
 confirmation before submitting. Deleting History uses one review/confirmation,
@@ -80,7 +80,7 @@ saved content are different actions, with separate retention/recovery rules.
 
 ## Use Home Assistant workflows
 
-VestaHome exposes native integration actions, events, status and read-only
+VestaHome exposes native integration actions, events, status, and read-only
 schedule calendars. Use the supported selectors and the current target rather
 than copying internal identifiers from logs. An automation action and an Activity
 record are different: recording preferences do not themselves authorize or stop
@@ -110,7 +110,7 @@ update failure, return to the documented known-good backup procedure in the
 [installation guide](INSTALLATION.md). Share only reviewed and redacted
 diagnostics via the channels in the [support guide](../SUPPORT.md).
 
-This is preparation guidance. Final screenshots, tested hardware and compatibility
+This is preparation guidance. Final screenshots, tested hardware, and compatibility
 versions require the approved beta candidate. Verify the guide on that exact
 build before publishing it.
 

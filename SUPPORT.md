@@ -19,10 +19,10 @@ been announced as available; version/device qualification is still pending.
 Search existing reports. Include the installed VestaHome/HA versions, installation
 type, standalone or connected use, desktop browser/version, expected/actual
 result and minimal steps. Connected reports should include the Windows version.
-Keep model information general; omit serials, addresses and keys.
+Keep model information general; omit serials, addresses, and keys.
 
 Attach only necessary reviewed/redacted excerpts or screenshots. Do not upload
-full diagnostics, private messages, configuration, databases or backups.
+full diagnostics, private messages, configuration, databases, or backups.
 If an operation was uncertain, describe its recovery state without repeating it.
 
 A request does not promise a change or deadline. Accepted work has one owning

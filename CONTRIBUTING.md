@@ -8,7 +8,7 @@ without private information. Security reports use the private reporting route.
 ## Code and artwork proposals
 
 Discuss the scope and contribution terms before submitting implementation,
-dependencies, artwork, fonts or substantial examples. Identify material you did
+dependencies, artwork, fonts, or substantial examples. Identify material you did
 not create and its source/license. Public readability alone is not permission
 to copy or redistribute third-party material.
 
@@ -22,11 +22,11 @@ See [license and notice status](docs/LICENSE_AND_NOTICES.md).
 ## Work boundaries
 
 Keep existing BACK/ENG/HA references when discussing accepted work. Follow
-repository instructions, pinned tooling, isolated data and shared specifications
+repository instructions, pinned tooling, isolated data, and shared specifications
 for later agreed implementation. Preserve authorization, integrity, receipt
 verification and original-only recovery. Never use live credentials or production
 databases as test fixtures.
 
-An idea, vote or pull request does not promise acceptance, a delivery date or
+An idea, vote, or pull request does not promise acceptance, a delivery date, or
 publication. Release approval remains with the maintainer.
 See [community guidance](docs/COMMUNITY.md) and [Support](SUPPORT.md).

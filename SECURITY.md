@@ -5,7 +5,7 @@ Report vulnerabilities through
 Do not open a public Issue with exploit details, credentials, private messages,
 databases or unredacted diagnostics.
 
-Include affected application/Home Assistant versions, impact and minimal steps
+Include affected application/Home Assistant versions, impact, and minimal steps
 using disposable data. Never send a live key or full backup, test somebody else's
 installation or publish to hardware without its owner's authorization.
 
@@ -13,7 +13,7 @@ installation or publish to hardware without its owner's authorization.
 
 Reports are reviewed on a best-effort basis, with no guaranteed response or
 resolution time. Coordinate investigation and disclosure through the private
-report. No fixed embargo, bounty or separate safe-harbor program is promised.
+report. No fixed embargo, bounty, or separate safe-harbor program is promised.
 
 Keep necessary diagnostic material restricted and review retained copies when
 a case closes. Do not assume the maintainer can erase records from your

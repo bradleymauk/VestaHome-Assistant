@@ -3,7 +3,7 @@
 [Documentation home](README.md) · [Support](../SUPPORT.md)
 
 These pages describe the intended public-beta policy and data categories.
-The exact release's provider, retention and removal disclosures will accompany
+The exact release's provider, retention, and removal disclosures will accompany
 its qualified candidate. This is not a completed audit of every current feature.
 
 ## Data in your installation
@@ -15,14 +15,14 @@ Browser storage also supports presentation preferences and session handoff/recov
 Home Assistant Activity may show board/script names and causal links.
 
 Do not assume that removing integration code or a configuration entry erases
-saved content, browser state, recorder records or independent backups. Deleted
-content, visible History and recovery evidence have separate retention purposes.
+saved content, browser state, recorder records, or independent backups. Deleted
+content, visible History, and recovery evidence have separate retention purposes.
 No universal destruction deadline or VestaHome-provided encryption-at-rest
 guarantee is made by this page.
 
 ## Connections and optional providers
 
-Local board use, connected Windows operation, integration updates and optional
+Local board use, connected Windows operation, integration updates, and optional
 configured providers have different network connections. Standalone HA does not
 require the Windows client. The separate AI Composer needs its own provider
 disclosure; AI–Integrated is excluded from the public-beta scope.
@@ -34,12 +34,12 @@ every dependency or optional service.
 ## Sharing diagnostics and feedback
 
 Sharing a diagnostic is initiated by you. Review and redact it first.
-Never post keys, private messages, databases or unredacted backups in public
+Never post keys, private messages, databases, or unredacted backups in public
 Issues or Discussions. Public reports remain visible when closed.
 
 Maintainers should request only necessary information and review unnecessary
 diagnostic copies at case closure. No promise is made to erase data from your
-installation, GitHub/provider backups or copies outside maintainer control.
+installation, GitHub/provider backups, or copies outside maintainer control.
 Do not clear an uncertain operation's original checkpoint as a privacy cleanup
 or a troubleshooting shortcut.
 

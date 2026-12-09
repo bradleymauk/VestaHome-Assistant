@@ -23,13 +23,13 @@ frontend scope.
 | Area | Intended scope / qualification boundary |
 | --- | --- |
 | Virtual Playground | No physical board required; exact-candidate UI acceptance still applies |
-| Flagship Local API | Publish the verified model, setup and read/publish/readback results with the release |
+| Flagship Local API | Publish the verified model, setup, and read/publish/readback results with the release |
 | Single Note Local API | Publish a separate verified entry; implementation or simulated tests do not establish physical acceptance |
 | Note Array / coordinated multi-board operation | Not advertised as supported in this beta |
 | Cloud API | Not advertised as a supported connection method in this beta |
 | Standalone HA | Included in release scope; qualify installation and data recovery |
 | Connected Windows | Included in release scope; qualify matching versions and lifecycle behavior |
-| AI Composer | Separate provider requirements, charges and privacy disclosure must accompany any shipped feature |
+| AI Composer | Separate provider requirements, charges, and privacy disclosure must accompany any shipped feature |
 | AI–Integrated | Excluded from this release |
 
 Final public wording must follow the approved candidate's verified scope. Do not

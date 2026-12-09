@@ -11,7 +11,7 @@ administrator for installation and initial integration setup. Check
 [installation and upgrades](INSTALLATION.md).
 
 The Windows app is optional. A virtual Playground needs no physical board.
-A physical board needs the supported Local API, its address and its credentials;
+A physical board needs the supported Local API, its address, and its credentials;
 enter those only in the setup UI. Never paste them into Issues or Discussions.
 
 ## Your first draft

@@ -3,7 +3,7 @@
 [Documentation home](README.md) · [Getting started](GETTING_STARTED.md)
 
 These are release-preparation instructions. No approved beta release is
-announced by this page. Minimum version, tested installation types and exact
+announced by this page. Minimum version, tested installation types, and exact
 migration steps must be verified on the final candidate before publication.
 
 These proposed steps require exact-candidate confirmation.

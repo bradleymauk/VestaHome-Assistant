@@ -13,7 +13,7 @@ details; they are not disposable cache data.
 | What you see | What to check next |
 | --- | --- |
 | Workspace waiting for VestaHome to start | Allow HA startup to settle, use the displayed **Check again** action, then inspect setup logs if it still fails |
-| Connection test fails | Check the selected board, network address and Local API configuration; use the credential/configuration UI, never public logs or Issues |
+| Connection test fails | Check the selected board, network address, and Local API configuration; use the credential/configuration UI, never public logs or Issues |
 | Empty Library/category or missing previews | Check the target, tab and category, let admitted loading settle, and record whether counts and previews disagree; do not purge content to repair the view |
 | Permission/readiness message | Follow the normal connected-client approval or current-user flow; do not weaken roles or bypass review |
 | Calendar looks different from Schedule | Verify the target and scheduling time zone; edit through VestaHome because the native calendar is read-only |
@@ -44,12 +44,12 @@ the board as a first troubleshooting step.
 Do not publish repeatedly to test connectivity. If a publication was already
 sent and its result is unknown, review that original first.
 
-## Content, scrolling or previews
+## Content, scrolling, or previews
 
 For a reproducible report, record the tab, expander/category, approximate item
-count, keyboard/mouse action and whether another client was changing content.
+count, keyboard/mouse action, and whether another client was changing content.
 Distinguish a preview that is still loading from an empty verified category.
-Never alter database rows, disable integrity checks or clear recovery state to
+Never alter database rows, disable integrity checks, or clear recovery state to
 make a preview appear.
 
 ## Uncertain outcomes
@@ -57,14 +57,14 @@ make a preview appear.
 Use **check original** when offered. It asks about the operation already sent;
 it does not grant permission to start another copy. If its result is still
 unknown, retain the recovery information and contact support. Do not clear
-browser session storage, delete checkpoints or restore selected files simply
+browser session storage, delete checkpoints, or restore selected files simply
 to remove the warning.
 
 ## Requesting help
 
 Use the [support guide](../SUPPORT.md) and include a minimal redacted
 reproduction. A diagnostic may still contain sensitive information; review it
-before uploading. Never attach credentials, a whole database or an unredacted
+before uploading. Never attach credentials, a whole database, or an unredacted
 backup. Send security-sensitive details through private reporting.
 
 [Documentation home](README.md) · [Backup and recovery](BACKUP_RECOVERY.md)

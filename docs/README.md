@@ -8,11 +8,11 @@ you want to do.
 | --- | --- |
 | See what VestaHome Assistant does | [Overview](../README.md) |
 | Set up my first workspace | [Getting started](GETTING_STARTED.md) |
-| Install, update or transition from a manual installation | [Installation and upgrades](INSTALLATION.md) |
-| Compose, organize and schedule content | [Everyday use](USER_GUIDE.md) |
-| Check supported versions, devices and limitations | [Compatibility](COMPATIBILITY.md) |
+| Install, update, or transition from a manual installation | [Installation and upgrades](INSTALLATION.md) |
+| Compose, organize, and schedule content | [Everyday use](USER_GUIDE.md) |
+| Check supported versions, devices, and limitations | [Compatibility](COMPATIBILITY.md) |
 | Find a quick answer | [Frequently asked questions](FAQ.md) |
-| Fix a connection, startup or content problem | [Troubleshooting](TROUBLESHOOTING.md) |
+| Fix a connection, startup, or content problem | [Troubleshooting](TROUBLESHOOTING.md) |
 | Prepare for an update or recover safely | [Backup and recovery](BACKUP_RECOVERY.md) |
 | Understand stored data and sharing | [Privacy](PRIVACY.md) |
 | Understand permitted use | [License and notice status](LICENSE_AND_NOTICES.md), [notice status](LICENSE_AND_NOTICES.md) |
