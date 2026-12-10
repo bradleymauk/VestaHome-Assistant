@@ -10,6 +10,7 @@ from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.library_host import DATA_KEY
 from custom_components.vestahome.library_initialization import InstallationLibrary
+from custom_components.vestahome.note_playground import STORAGE_KEY
 from tests.ha_browser.library_seed import connected_change
 from tests.ha_browser.library_ui import carousel_window, select_category, settle_carousel
 from tests.ha_browser.test_workspace import browser_engine as browser_engine
@@ -791,11 +792,18 @@ async def test_permanent_dialog_bounds_cancel_and_missing_board_recovery(
     ).to_be_disabled()
     await library.press("Escape")
     await expect(workspace.locator("[data-library]")).to_be_focused()
-    await hass.config_entries.async_unload(entry_id)
+    assert await hass.config_entries.async_unload(entry_id)
     await page.reload()
+    board = workspace.get_by_role("combobox", name="Board", exact=True)
+    await expect(board).to_contain_text("Playground Assistant Note")
     unavailable = workspace.locator("dialog.workspace-error")
+    await expect(unavailable).not_to_be_visible()
+
+    note = hass.data[STORAGE_KEY]
+    await note.set_preferences((await note.snapshot())["revision"], visible=False)
+    await page.reload()
     await expect(unavailable).to_be_visible()
-    # Unloading retains the configured entry: this is setup retry, not no entries.
+    # With no visible fallback, the unloaded configured entry remains eligible for setup retry.
     await expect(unavailable).to_contain_text("VestaHome Assistant is waiting to start")
     await expect(unavailable.get_by_role("button", name="Check again")).to_be_enabled()
 

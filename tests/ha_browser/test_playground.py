@@ -484,8 +484,10 @@ async def test_virtual_current_external_publish_detach_target_change_and_unload(
     await entry.runtime_data.async_publish(LogicalMessage([["B"] * 22 for _ in range(6)]))
     await expect(workspace.locator("[data-current]")).to_have_attribute("data-animating", "true")
     assert await hass.config_entries.async_unload(entry.entry_id)
+    await expect(workspace.locator("[data-picker]")).to_have_value(installation[3])
     await expect(workspace.locator("[data-current]")).to_have_attribute("data-animating", "false")
-    await expect(workspace.locator("main [data-notice]")).to_contain_text("unavailable")
+    await expect(workspace.locator("[data-current] .cell").first).not_to_have_text("B")
+    await expect(workspace.get_by_role("region", name="Live board", exact=True)).to_be_visible()
 
 
 async def test_real_playground_publish_reopen_and_clear_undo(installation, browser_page, hass):
