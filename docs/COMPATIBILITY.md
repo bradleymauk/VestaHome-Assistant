@@ -29,8 +29,6 @@ frontend scope.
 | Cloud API | Not advertised as a supported connection method in this beta |
 | Standalone HA | Included in release scope; qualify installation and data recovery |
 | Connected Windows | Included in release scope; qualify matching versions and lifecycle behavior |
-| AI Composer | Separate provider requirements, charges, and privacy disclosure must accompany any shipped feature |
-| AI–Integrated | Excluded from this release |
 
 Final public wording must follow the approved candidate's verified scope. Do not
 infer support from a model appearing in a development selector or a repository

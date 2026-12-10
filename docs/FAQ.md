@@ -63,10 +63,10 @@ approved beta candidate.
 
 ## Will my data stay entirely on my network?
 
-- Do not assume that. Local board/Windows use, integration updates, and optional
-  configured providers have different connections. The [privacy draft](PRIVACY.md)
-  describes the disclosure work; final provider and retention details accompany
-  the candidate. No blanket all-local or no-telemetry claim is made.
+- It depends on your setup. Local board and Windows connections use your home
+  network, while downloading or updating the integration may involve internet
+  services. Our [privacy information](PRIVACY.md) explains connections and stored
+  data. Final connection and retention details will accompany the beta release.
 
 ## Where do I ask for help?
 
