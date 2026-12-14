@@ -48,6 +48,11 @@ class ConnectedSettingsGateway:
         admission()
         return context
 
+    async def validate_delivery(self, context, admission):
+        admission()
+        await self.connected._call(context.check, read=True)
+        admission()
+
     def protect(self, context, expected, proposed, fence):
         before, after = expected.document(), proposed.document()
         actions = []

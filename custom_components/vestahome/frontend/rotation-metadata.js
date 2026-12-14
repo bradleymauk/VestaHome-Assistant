@@ -1,8 +1,26 @@
 import {ROTATION_LABELS} from './board-labels.js';
 import {libraryError} from './library-client.js';
-import {libraryMoveFloor,onlyLibraryMovesSince} from './library-move-projection.js';
+import {libraryMoveFloor,onlyLibraryMovesSince,peerGenerationGap} from './library-move-projection.js';
 export const rotationCategoryDisplayName=row=>row.parent===null?ROTATION_LABELS.DefaultCategory:row.name;
 export const rotationDisplayCategories=rows=>rows.map(row=>row.parent===null?{...row,name:rotationCategoryDisplayName(row)}:row);
+export function groupRotationsByCategory(items){
+  const groups=new Map();
+  for(const item of items){
+    const group=groups.get(item.category_id);
+    if(group)group.push(item);else groups.set(item.category_id,[item]);
+  }
+  return groups;
+}
+
+export async function readRotationCategoryReview(request,policy,category,check,source=null){
+  const result=await request('rotation_category_review',{category_id:category.id,generation:policy.generation,policy_revision:policy.policy_revision,...(source?{source}: {})},policy,check);
+  check();
+  if(result?.collection!==policy.collection||result.generation!==policy.generation||result.policy_revision!==policy.policy_revision
+    ||result.category?.id!==category.id||result.category.revision!==category.revision||result.category.parent!==category.parent
+    ||(source?result.source?.id!==source:!Number.isSafeInteger(result.rotations)||result.rotations<0))
+    throw new Error('Rotation Library changed.');
+  return result;
+}
 // Metadata only: definitions remain point reads. Every page belongs to one
 // captured generation; never adopt a partial tree after a concurrent edit.
 export async function rotationMetadataPages(request,check,op,args={},firstPage=null){
@@ -43,10 +61,15 @@ async function advanceObservedCatalog(previous,client,check,policy,trashed){
     ||previous.policy.policy_revision!==policy.policy_revision)return null;
   const [categories,items]=previous.result;
   const base=items.generation;
-  const advance=entries=>[{...categories,generation:policy.generation},
+  const advance=(entries,folders=categories.entries)=>[{...categories,entries:folders,generation:policy.generation},
     {...items,entries,generation:policy.generation,moveFloors:policy.move_floors}];
   if(onlyLibraryMovesSince(policy,libraryMoveFloor(client.product,'boards'),base))return advance(items.entries);
-  if(trashed||!onlyLibraryMovesSince(policy,libraryMoveFloor(client.product,'rotations'),base)||!client.readPeerChanges)return null;
+  if(trashed||!onlyLibraryMovesSince(policy,libraryMoveFloor(client.product,'rotations'),base)||!client.readPeerChanges){
+    const delta=await client.readRotationPeerChanges?.(policy,base,check);
+    if(!delta)return null;
+    const projected=projectRotationPeerChanges(categories.entries,items.entries,delta,trashed,peerGenerationGap(policy,base));
+    return projected?advance(projected.entries,projected.categories):null;
+  }
   const changes=(await client.readPeerChanges(policy,'rotations',base,check))?.rows;
   if(!changes?.length)return null;
   const entries=new Map(items.entries.map(row=>[row.id,row]));
@@ -57,6 +80,36 @@ async function advanceObservedCatalog(previous,client,check,policy,trashed){
     entries.set(changed.id,{...prior,category_id:changed.category_id,revision:changed.revision});
   }
   return advance([...entries.values()]);
+}
+
+function projectRotationPeerChanges(categories,entries,delta,trashed,gap){
+  const categoryRows=new Map(categories.map(row=>[row.id,row]));
+  const rotationRows=new Map(entries.map(row=>[row.id,row]));
+  const exactAdvance=(prior,changed)=>{
+    const revision=BigInt(changed.revision)-BigInt(prior?.revision??0);
+    return revision>0n&&revision<=gap;
+  };
+  try{
+    for(const folder of delta.categories){
+      const prior=categoryRows.get(folder.id);
+      if(prior?.parent===null||!exactAdvance(prior,folder))return null;
+      categoryRows.set(folder.id,folder);
+    }
+    const folders=[...categoryRows.values()];
+    if(folders.filter(row=>row.parent===null).length!==1)return null;
+    rotationCategoryOptions(folders);
+    for(const changed of delta.rotations){
+      if(!categoryRows.has(changed.category_id))return null;
+      const prior=rotationRows.get(changed.id);
+      if(prior&&(!exactAdvance(prior,changed)||prior.created_utc!==changed.created_utc
+        ||['owner_group','creator_computer','lineage'].some(key=>prior.ownership?.[key]!==changed.ownership[key])))return null;
+      if(changed.trashed===trashed)rotationRows.set(changed.id,changed);
+      else rotationRows.delete(changed.id);
+    }
+    return {categories:folders,entries:[...rotationRows.values()].sort((left,right)=>left.id<right.id?-1:left.id>right.id?1:0)};
+  }catch{
+    return null;
+  }
 }
 
 // Browse surfaces share an authenticated metadata snapshot. Each caller

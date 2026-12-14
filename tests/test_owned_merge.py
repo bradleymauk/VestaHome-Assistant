@@ -12,7 +12,7 @@ from custom_components.vestahome.connected_library_wire import dispatch
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.library_names import comparison_key
 from custom_components.vestahome.domain.owned_merge_names import allocate
-from custom_components.vestahome.history_repository import HistoryRepository
+from custom_components.vestahome.history_repository import TYPED_HISTORY_VERSION, HistoryRepository
 from custom_components.vestahome.owned_merge import board
 from custom_components.vestahome.owned_merge_history import authors, execute
 from tests.test_connected_library import ConnectedLibraryFixture, Fence
@@ -286,6 +286,14 @@ class OwnedMergeTests(ConnectedLibraryFixture, unittest.TestCase):
             copied, self.authority, self.actors["alice"], json.dumps(query), Fence()
         )
         self.assertEqual(outcome, board(copied, captured.access, captured.request, Fence().claim))
+        from custom_components.vestahome.connected_board_savers import read
+        from custom_components.vestahome.publication_author import computer_actor
+
+        saved = copied._transaction(
+            lambda catalog: read(catalog.connection, outcome["canonical"]),
+            access=captured.access,
+        )
+        self.assertEqual(saved, (computer_actor("alice"), value["entry"]["captured_utc"]))
 
     def test_failed_commit_cannot_leave_origin_or_receipt(self):
         from unittest.mock import patch
@@ -385,7 +393,7 @@ class HistoricalMergeTests(ConnectedLibraryFixture, unittest.TestCase):
         result = self.call(value)
         self.assertEqual(result, self.call(value))
         state, rows = self.history.list_metadata()
-        self.assertEqual(4, state.schema_version)
+        self.assertEqual(TYPED_HISTORY_VERSION, state.schema_version)
         self.assertEqual(1, len(rows))
         self.assertIsNone(rows[0].target_id)
         self.assertEqual("unknown", rows[0].source)

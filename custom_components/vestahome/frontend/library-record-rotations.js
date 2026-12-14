@@ -19,6 +19,7 @@ import {LibraryReadSlot} from './library-navigation.js';
 import {savedDeleteDelta,savedDeleteRevises} from './saved-delete-delta.js';
 import {detachDeletedRotationDraft} from './rotation-draft-refresh.js';
 import {LibrarySavedDrag} from './library-saved-drag.js';
+import {ROTATION_PREVIEW_BATCH_SIZE} from './rotation-preview-reader.js';
 import {canReadLibraryPresentation,libraryReadFailure,noteLibraryPageScope,recordReadCurrent,retainRecordPreview,retainRecordSelection} from './record-read-scope.js';
 import {LIBRARY_RECORD_INITIAL_PREVIEW_COUNT,LIBRARY_RECORD_ROTATION_WINDOW,rotationRecordScope,libraryRecordRotationPolicy,libraryRecordRotationMetadata,readLibraryRecordRotations,readLibraryRecordRotationPayloads,readObservedRecordPreviews,sortLibraryRotationRecords} from './library-record-rotation-reader.js';
 
@@ -689,14 +690,29 @@ export class LibraryRecordRotations{
         &&['can_restore','can_purge'].every(key=>!Object.hasOwn(live,key)||typeof live[key]==='boolean');});
     let rows=projected;
     if(!reuse){
-      const fresh=await readLibraryRecordRotations((this.client??this.owner.client),scope,check,trashed);
+      const client=this.client??this.owner.client;
+      rows=new Map();
+      for(let offset=0;offset<remaining.length;offset+=ROTATION_PREVIEW_BATCH_SIZE){
+        const identities=remaining.slice(offset,offset+ROTATION_PREVIEW_BATCH_SIZE).map(row=>row.id);
+        const fresh=await client.readRequest({version:2,op:'rotation_metadata_batch',collection:scope.collection,
+          generation:scope.generation,identities},check).catch(error=>{
+          if(error.code==='unknown_rotation')throw libraryError('stale_revision');
+          throw error;
+        });check();
+        if(fresh?.generation!==scope.generation||!Array.isArray(fresh.entries)||fresh.entries.length!==identities.length)
+          throw libraryError('stale_revision');
+        for(const [index,row] of fresh.entries.entries()){
+          if(row?.id!==identities[index]||row.trashed!==trashed||typeof row.can_edit!=='boolean'
+            ||['can_restore','can_purge'].some(key=>Object.hasOwn(row,key)&&typeof row[key]!=='boolean'))
+            throw libraryError('stale_revision');
+          rows.set(row.id,row);
+        }
+      }
       await libraryRecordRotationPolicy((this.client??this.owner.client),scope,check);
-      rows=new Map(fresh.entries.map(row=>[row.id,row]));
     }
     for(const entry of remaining){
       const live=rows.get(entry.id);
       if(!live||live.revision!==entry.revision||live.category_id!==entry.category_id)throw libraryError('stale_revision');
-      libraryRecordRotationMetadata(live,trashed);
       if(trashed?!Boolean(live['can_'+command]??live.can_edit):!this.canAct(live,command))throw libraryError('connected_unauthorized');
     }
   }

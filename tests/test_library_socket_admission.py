@@ -131,6 +131,11 @@ class LibrarySocketAdmissionTests(IsolatedAsyncioTestCase):
             ],
         )
         self.assertEqual(errors[0][:2], (2, "connected_unauthorized"))
+        owner.connected_required = False
+        await run(
+            hass, connection, dict(id=3, type="vestahome/library", action="request", payload="{}")
+        )
+        self.assertEqual(errors[1][:2], (3, "connected_unauthorized"))
         owner.async_start.assert_not_awaited()
         owner.service.async_request.assert_not_awaited()
 

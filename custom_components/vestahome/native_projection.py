@@ -1,6 +1,6 @@
 """Content-free native HA projections; no device I/O or execution authority."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 
 from .domain.scheduling import instant, local_time
 
@@ -57,19 +57,6 @@ def schedule_occurrences(entries, targets, start, end):
             except OverflowError:
                 break
     return sorted(rows, key=lambda row: (row["start"], row["uid"]))
-
-
-async def read_schedules(hass):
-    """Read public metadata through the shared current-scope owner."""
-    from .native_read import NativeRead
-
-    return await NativeRead(hass).schedules()
-
-
-async def next_publication(hass, entry_id, *, now=None):
-    now = now or datetime.now(UTC)
-    rows, targets = await read_schedules(hass)
-    return next_scheduled_publication(rows, targets, entry_id, now)
 
 
 def next_scheduled_publication(rows, targets, entry_id, now):

@@ -87,11 +87,11 @@ class CredentialExchangeTests(unittest.IsolatedAsyncioTestCase):
             return True
 
         entries.async_unload = unload
-        metadata = BoardSettingsHost(MemoryStore(), execute)
-        await metadata.read()
+        metadata = BoardSettingsHost(MemoryStore())
         metadata.management = BoardManagement(
             metadata, CombinedBoardSave(metadata.store, MemoryJournal(), execute, native), native
         )
+        await metadata.read()
         native.hass.data = {DATA_KEY: metadata}
         await self.exchange(self.wire(str(uuid4())))
         with patch.dict(

@@ -37,7 +37,7 @@ class ConnectedHistoryTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         self.history = HistoryRepository(self.directory / "history.sqlite3")
         await self.worker(self.history.create)
         self.library = LibraryHost(
-            InstallationRepository(self.repository.database._path),
+            InstallationRepository.for_catalog_fixture(self.repository.database._path),
             self.worker,
             history=self.history,
         )
@@ -114,7 +114,6 @@ class ConnectedHistoryTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         from custom_components.vestahome.attribution_store import PUBLICATION_ACTOR
         from custom_components.vestahome.domain.message import NoteMessage
         from custom_components.vestahome.history_capture import PublishHistory
-        from tests.note_history_fixture import prepare_offline_candidate
 
         def customize():
             current = self.roles.read()
@@ -128,7 +127,6 @@ class ConnectedHistoryTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
             )
 
         await self.worker(customize)
-        await self.worker(lambda: prepare_offline_candidate(self.history))
         publisher = PublishHistory(
             self.library.service, "native_secret", lambda: "Desk Note", "physical"
         )

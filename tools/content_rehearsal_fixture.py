@@ -1,7 +1,9 @@
 """Synthetic fixture inside a copied product snapshot; never discover real data."""
 
 import json
+import sqlite3
 import sys
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -19,7 +21,7 @@ def main():
         not root.name.startswith("vestahome-content-rehearsal-")
         or not package.is_absolute()
         or data.parent != root
-        or data.name not in ("original", "restored")
+        or data.name not in ("original", "bundle")
     ):
         raise ValueError("Invalid isolated content fixture.")
     sys.addaudithook(deny_network)
@@ -30,14 +32,44 @@ def main():
     from custom_components.vestahome.history_installation import HistoryInstallation
     from custom_components.vestahome.history_publication import publish_playground
     from custom_components.vestahome.library_installation import InstallationRepository
-    from custom_components.vestahome.schedule_store import RESTORE_HOLD, ScheduleStore
+    from custom_components.vestahome.native_playground_authority import access
+    from custom_components.vestahome.schedule_store import ScheduleStore
     from custom_components.vestahome.template_store import TemplateStore
 
-    library = InstallationRepository(data / "library.sqlite3")
-    library.validate_startup()
+    library_path = data / "library.sqlite3"
+    library = InstallationRepository(library_path)
+    metadata = library.validate_startup()
     history = HistoryInstallation(data / "history.sqlite3")
     templates = TemplateStore(data / "templates.sqlite3")
     schedules = ScheduleStore(data / "schedules.sqlite3")
+
+    def save(name, board):
+        repository = library.repository
+        actor = access(repository)
+        arguments = dict(name=name, category_id=SAVED_CATEGORY_ID, message=board, private=False)
+        token, warning = repository.prepare(
+            actor.authority,
+            actor.actor,
+            "create",
+            arguments,
+            metadata.generation,
+            metadata.collection_id,
+            before_commit=actor.check,
+        )
+        if warning:
+            raise ValueError("Unexpected synthetic board warning.")
+        result = repository.execute(
+            actor,
+            token,
+            "create",
+            arguments,
+            metadata.generation,
+            metadata.collection_id,
+            before_commit=actor.check,
+        )
+        if repository.reconcile(actor, token) != result:
+            raise ValueError("Synthetic original was not retained.")
+
     if sys.argv[3] == "create":
         history.initialize()
         templates.initialize()
@@ -49,9 +81,10 @@ def main():
             ),
             board,
         )
-        publish_playground(history.repository, library.repository, record, 0, 0)
-        args = ("create", "Synthetic rehearsal item", SAVED_CATEGORY_ID, board)
-        library.execute(library.prepare(*args), *args)
+        publish_playground(
+            history.repository, library.repository, record, 0, 0, access=access(library.repository)
+        )
+        save("Synthetic rehearsal item", board)
         schedules.mutate(
             {
                 "op": "create",
@@ -81,9 +114,10 @@ def main():
             ),
             board,
         )
-        publish_playground(history.repository, library.repository, record, 1, 1)
-        args = ("create", "Synthetic later item", SAVED_CATEGORY_ID, board)
-        library.execute(library.prepare(*args), *args)
+        publish_playground(
+            history.repository, library.repository, record, 1, 1, access=access(library.repository)
+        )
+        save("Synthetic later item", board)
         template = templates.snapshot()
         templates.mutate(
             "hide",
@@ -108,25 +142,25 @@ def main():
     state, entries = history.list_metadata()
     template = templates.snapshot()
     schedule = schedules.snapshot()
-    items = library.page_items(users_only=True, limit=32)
+    # Inspect only the disposable fixture's row counts.
+    with closing(sqlite3.connect(library_path.as_uri() + "?mode=ro", uri=True)) as database:
+        items = database.execute("SELECT count(*) FROM items").fetchone()[0]
+        originals = database.execute("SELECT count(*) FROM connected_operations").fetchone()[0]
     # Board text stays inside the fixture. The report contains only assertions.
     if (
-        library.get_playground().revision != (2 if advanced else 1)
+        history.get_playground().revision != (2 if advanced else 1)
         or len(entries) != (2 if advanced else 1)
         or state.revision != (2 if advanced else 1)
         or template["state"] != "ready"
         or schedule["state"] != "ready"
         or len(schedule["entries"]) != 1
-        or len(items.entries) != (2 if advanced else 1)
+        or items != (2 if advanced else 1)
+        or originals != items
         or sum(entry["hidden"] for entry in template["entries"]) != int(advanced)
         or schedule["quiet"]["enabled"] is not advanced
     ):
         raise ValueError("Synthetic content rehearsal mismatch.")
-    print(
-        json.dumps(
-            {"ok": True, "content_verified": True, "execution_held": (data / RESTORE_HOLD).exists()}
-        )
-    )
+    print(json.dumps({"ok": True, "content_verified": True}))
 
 
 if __name__ == "__main__":

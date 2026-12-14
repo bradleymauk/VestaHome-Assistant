@@ -27,17 +27,16 @@ class ReviewLibrary:
         *,
         physical_board=False,
         connected_computers=False,
-        owned_library=False,
+        shared_targets=False,
         uninitialized_schedules=False,
     ):
         self._physical_board = physical_board
         self._connected_computers = connected_computers
-        self._owned_library = owned_library
+        self._shared_targets = shared_targets
         self._uninitialized_schedules = uninitialized_schedules
         self.token = token_urlsafe(32)
         self._directory = None
         self._worker = None
-        self._repository = None
         self._slots = BoundedSemaphore(1)
         self._runtime = None
 
@@ -47,16 +46,16 @@ class ReviewLibrary:
         self._directory = TemporaryDirectory(prefix="vestahome-product-ui-review-")
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="review-library")
         try:
-            self._worker.submit(self._initialize).result()
+            installation = self._worker.submit(self._initialize).result()
             self._runtime = ReviewRuntime(
-                self._repository,
+                installation,
                 self._history,
                 self._templates,
                 self._schedules,
                 self._worker,
                 settings_directory=Path(self._directory.name) / "board-settings",
                 connected_computers=self._connected_computers,
-                owned_library=self._owned_library,
+                shared_targets=self._shared_targets,
                 uninitialized_schedules=self._uninitialized_schedules,
             )
             if self._physical_board:
@@ -68,13 +67,13 @@ class ReviewLibrary:
 
     def _initialize(self):
         path = Path(self._directory.name) / "synthetic" / "library.sqlite3"
-        installation = InstallationRepository(path, connected_fresh=self._owned_library)
+        installation = InstallationRepository(path)
         installation.validate_startup()
-        self._repository = installation.repository
         self._templates = TemplateStore(path.parent / "templates.sqlite3")
         self._history = HistoryInstallation(path.parent / "history.sqlite3")
         self._history.initialize()
         self._schedules = ScheduleStore(path.parent / "schedules.sqlite3")
+        return installation
 
     def __exit__(self, _kind, _value, _traceback):
         worker, self._worker = self._worker, None
@@ -85,7 +84,6 @@ class ReviewLibrary:
             if worker is not None:
                 worker.shutdown(wait=True, cancel_futures=True)
         finally:
-            self._repository = None
             directory, self._directory = self._directory, None
             if directory is not None:
                 directory.cleanup()
@@ -110,7 +108,6 @@ class ReviewLibrary:
             "vestahome/send",
             "vestahome/current",
             "vestahome/refresh",
-            "vestahome/board_settings",
             "vestahome/publish_actions",
             "vestahome/board_management",
             "vestahome/review_native_api",
@@ -139,7 +136,7 @@ class ReviewLibrary:
             elif value["type"] == "vestahome/board_management":
                 action = value.get("action")
                 fields(value, {"type", "action"} | ({"settings"} if action != "read" else set()))
-                if action not in ("read", "save", "finish", "keep_current"):
+                if action not in ("read", "save", "set_startup", "finish", "keep_current"):
                     raise LibraryError("invalid_library_request")
             elif value["type"] == "vestahome/publish_actions":
                 action = value.get("action")
@@ -148,11 +145,6 @@ class ReviewLibrary:
                     {"type", "action"}
                     | ({"entry_id", "baseline", "selection"} if action == "save" else set()),
                 )
-                if action not in ("read", "save"):
-                    raise LibraryError("invalid_library_request")
-            elif value["type"] == "vestahome/board_settings":
-                action = value.get("action")
-                fields(value, {"type", "action"} | ({"settings"} if action == "save" else set()))
                 if action not in ("read", "save"):
                     raise LibraryError("invalid_library_request")
             elif value["type"] in (

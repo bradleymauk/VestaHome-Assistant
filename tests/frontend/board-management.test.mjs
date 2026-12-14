@@ -60,6 +60,19 @@ function fixture(){
   panel.native=new BoardNativeActions(panel);return {panel,nodes};
 }
 
+test('Playground Assistant Note Settings renders its title and room without using the published frame',()=>dom(()=>{
+  const {panel}=fixture();
+  panel.snapshot={areas:[{area_id:'office',name:'Office'}]};
+  panel.workspace.capabilities.glyphs=Object.fromEntries([...'ABCDEFGHIJKLMNOPQRSTUVWXYZ: .?'].map(letter=>[letter,letter===' '?'Blank':letter]));
+  panel.workspace.capabilities.display=panel.workspace.capabilities.glyphs;
+  panel.note={snapshot:{profile:{area_id:'office',appearance:'White'},visible:true,bits:Array(45).fill('X')}};
+  const preview=panel.noteCard().children[1];
+  const lines=Array.from({length:3},(_,row)=>preview.children.slice(row*15,row*15+15).map(cell=>cell.textContent||' ').join('').trim());
+  assert.equal(preview.dataset.finish,'White');
+  assert.equal(preview.children.length,45);
+  assert.deepEqual(lines,['PLAYGROUND','ASSISTANT NOTE','OFFICE']);
+}));
+
 test('Combined codec freezes native metadata, Areas and recovery; unknown or malformed authority is refused',()=>{
   const good=boardManagementSnapshot(snapshot());assert.ok(Object.isFrozen(good.boards[0]));assert.ok(Object.isFrozen(good.areas[0]));
   const requested={preferred_entry_id:'physical',boards:[Object.fromEntries(Object.entries(row()).filter(([key])=>key!=='available'))]};

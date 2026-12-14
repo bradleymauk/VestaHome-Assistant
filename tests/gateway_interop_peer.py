@@ -7,17 +7,17 @@ are synthetic; candidate parsing, authorization, receipts and SQL are production
 
 import asyncio
 import base64
+import hashlib
 import json
 import sys
 import traceback
-from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from custom_components.vestahome import content_backup
+from custom_components.vestahome.attribution_store import AttributionStore
 from custom_components.vestahome.board_provisioning_store import BoardProvisioningStore
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.library import LibraryError
@@ -25,7 +25,6 @@ from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.domain.shared_settings import SharedSettings
 from custom_components.vestahome.gateway_client_host import _dispatch
 from custom_components.vestahome.gateway_shared_settings import BoardBindings, SharedSettingsGateway
-from custom_components.vestahome.library_adoption_receipts import FILENAME, AdoptionReceiptStore
 from custom_components.vestahome.library_host import DATA_KEY as LIBRARY_KEY
 from custom_components.vestahome.library_host import LibraryHost
 from custom_components.vestahome.library_installation import InstallationRepository
@@ -36,6 +35,15 @@ from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 from tests.test_shared_settings import BOARD, BOARDS, ZONES, Permit, profile_state
 
 MAX_FRAME = 768 * 1024
+
+
+async def original_lookup_read_only(request, call):
+    if request.get("op") != "publish_original":
+        return await call()
+    with patch.object(
+        AttributionStore, "write", side_effect=AssertionError("Original lookup wrote attribution.")
+    ):
+        return await call()
 
 
 class Peer:
@@ -50,49 +58,35 @@ class Peer:
     async def start(self):
         fixture = self.fixture
         await fixture.asyncSetUp()
-        receipts = AdoptionReceiptStore(fixture.root / "library" / FILENAME)
-        self.adoption_store = receipts
         self.library = LibraryHost(
             InstallationRepository(fixture.root / "library" / "library.sqlite3"),
             fixture.execute,
-            adoption_receipts=receipts,
         )
         fixture.hass.data[LIBRARY_KEY] = self.library
         await self.library.async_start()
-        service = self.library.service
+        if self.library.error is not None:
+            raise ValueError("fixture_library_unavailable")
+        self.initial_library_digest = await fixture.execute(self.library_digest)
 
-        def initialize_adoption():
-            repository = service._repository.repository
-            # Capture-time assertions must not depend on host clock resolution
-            # or elapsed scheduling time between the cross-process commands.
-            repository.now = lambda: datetime(2026, 10, 1, tzinfo=UTC)
-            collection = repository._transaction(
-                lambda catalog: catalog.connection.execute(
-                    "SELECT collection_id FROM collection"
-                ).fetchone()[0]
-            )
-            receipts.initialize(collection)
-
-        await fixture.execute(initialize_adoption)
-        token = await service.async_prepare(
-            "create", "Interop original", SAVED_CATEGORY_ID, LogicalMessage.blank()
-        )
-        result = await service.async_execute(
-            token, "create", "Interop original", SAVED_CATEGORY_ID, LogicalMessage.blank()
-        )
-        self.identity = result.references[0][0]
-        self.original = await service.async_get(self.identity)
         return {
             "python": ".".join(map(str, sys.version_info[:3])),
             "origin": fixture.identity.origin,
             "coordinator": fixture.identity.coordinator,
             "history": fixture.identity.history,
             "identityRevision": str(fixture.identity.revision),
-            "item": self.identity,
         }
+
+    def library_digest(self):
+        path = self.library.service._repository.database._path
+        with path.open("rb") as handle:
+            return hashlib.file_digest(handle, "sha256").digest()
 
     async def command(self, value):
         operation = value["op"]
+        if value == {"op": "release-color-field-setup"}:
+            from tests.gateway_interop_connected import setup_release_color_field
+
+            return await setup_release_color_field(self)
         if operation == "library-acceptance-start" and type(value.get("note")) is bool:
             from tests.gateway_interop_library_acceptance import LibraryAcceptanceFixture
 
@@ -128,6 +122,8 @@ class Peer:
             return await self.physical_note.reopen_publications()
         if value == {"op": "physical-note-tick"}:
             return await self.physical_note.tick()
+        if value == {"op": "physical-note-publication-attribution"}:
+            return await self.physical_note.publication_attribution()
         if value == {"op": "flagship-setup"}:
             from tests.gateway_interop_flagship import FlagshipFixture
 
@@ -136,19 +132,16 @@ class Peer:
         if operation == "flagship-reopen":
             await self.flagship.reopen()
             return {"reopened": True}
-        if value == {"op": "flagship-content-restore"}:
-            await self.flagship.restore_content()
-            return {"restored": True}
-        if value == {"op": "flagship-content-resume"}:
-            await self.flagship.resume_restored_content()
-            return {"resumed": True}
+        if value == {"op": "flagship-publication-reopen"}:
+            await self.flagship.reopen_publication()
+            return {"reopened": True}
         if operation == "flagship-show":
             await self.flagship.show(value["target"])
             return {"shown": True}
         if operation == "flagship-state":
             return await self.flagship.state(value["minutes"])
         if operation == "flagship-publication-attribution":
-            return self.flagship.publication_attribution(value["target"])
+            return await self.flagship.publication_attribution(value["target"])
         if operation == "history-interop-start" and type(value.get("note")) is bool:
             from tests.gateway_interop_history import HistoryFixture
 
@@ -213,7 +206,7 @@ class Peer:
         if operation == "recurring-rotation-next":
             return await self.virtual_schedule.run_after_resume(value["identity"])
         if (
-            value == {"op": "connected-setup"}
+            value in ({"op": "connected-setup"}, {"op": "connected-current-setup"})
             or (
                 operation == "connected-setup"
                 and set(value) == {"op", "delta_boards"}
@@ -229,7 +222,12 @@ class Peer:
         ):
             from tests.gateway_interop_connected import setup
 
-            return await setup(self, value.get("delta_boards"), value.get("metadata_rotations", 0))
+            return await setup(
+                self,
+                value.get("delta_boards"),
+                value.get("metadata_rotations", 0),
+                current_schema=operation == "connected-current-setup",
+            )
         fixture = self.fixture
         if value == {"op": "note-hide"}:
             note = self.library.note_playground
@@ -243,17 +241,10 @@ class Peer:
             "note-schedule-show",
             "note-schedule-resume",
             "note-schedule-due",
-            "note-snapshot-restore",
-            "note-snapshot-resume",
-            "note-history-enable",
             "note-profile",
             "note-preferences-admin",
             "note-preferences-reopen",
-            "note-mixed-restore",
-            "note-product-library-failed-cutover",
-            "note-product-library-rollback",
-            "note-product-library",
-            "note-product-library-reopen",
+            "note-library-reopen",
             "note-page-seed",
             "note-page-peer-write",
             "note-paired-inspect",
@@ -327,7 +318,7 @@ class Peer:
             if (
                 set(value) != {"op", "index"}
                 or type(value["index"]) is not int
-                or value["index"] not in {1, 2, 3, 9}
+                or value["index"] not in {1, 2, 3, 4, 9}
             ):
                 raise ValueError("fixture_peer_edit")
 
@@ -374,7 +365,13 @@ class Peer:
                 return await interop_reply(self.schedule_roles, request)
             if hasattr(self, "virtual_rotation") and (
                 request.get("op")
-                in {"policy", "rotation_execution", "target_current", "target_observed"}
+                in {
+                    "policy",
+                    "rotation_deliveries",
+                    "rotation_execution",
+                    "target_current",
+                    "target_observed",
+                }
                 or request.get("op", "").startswith("rotation_publish_")
             ):
                 return await interop_reply(self.virtual_rotation, request)
@@ -406,7 +403,9 @@ class Peer:
                     "history_get",
                 }
             ):
-                payload = await self.physical_note.request(request)
+                payload = await original_lookup_read_only(
+                    request, lambda: self.physical_note.request(request)
+                )
                 return {"payload": base64.b64encode(payload).decode("ascii")}
             if hasattr(self, "flagship") and (
                 request.get("op", "").startswith("native_board_edit_visibility_")
@@ -420,7 +419,9 @@ class Peer:
                     "schedules",
                 }
             ):
-                result = await self.flagship.request(raw)
+                result = await original_lookup_read_only(
+                    request, lambda: self.flagship.request(raw)
+                )
                 payload = json.dumps({"version": 2, "result": result}, separators=(",", ":"))
                 return {"payload": base64.b64encode(payload.encode()).decode("ascii")}
             key = request.get("phase", request.get("kind", "invalid"))
@@ -521,26 +522,6 @@ class Peer:
                 ),
             )
             return {"reconnected": True}
-        if operation == "concurrent-edit":
-            item = await self.library.service.async_get(self.identity)
-            token = await self.library.service.async_prepare(
-                "rename", self.identity, item.revision, "Concurrent interop edit"
-            )
-            await self.library.service.async_execute(
-                token, "rename", self.identity, item.revision, "Concurrent interop edit"
-            )
-            return {"changed": True}
-        if operation == "advance-library-clock":
-
-            def advance_clock():
-                self.library.service._repository.repository.now = lambda: datetime(
-                    2026, 10, 2, tzinfo=UTC
-                )
-
-            await fixture.execute(advance_clock)
-            return {"advanced": True}
-        if operation == "adoption-backup-restore":
-            return await self.restore_adoption()
         if operation == "settings-setup":
             if self.library.shared_settings is not None:
                 raise ValueError("fixture_settings_already_initialized")
@@ -594,65 +575,16 @@ class Peer:
                 "bound": dict(self.library.board_provisioning.host.current_bindings().native)
                 == {BOARD: "board-a"}
             }
-        if operation == "adoption-support":
-            enabled = value["enabled"]
-            if type(enabled) is not bool:
-                raise ValueError("fixture_invalid_support")
-            self.library.adoption_receipts = self.adoption_store if enabled else None
-            return {"configured": enabled}
         if operation == "revoke":
             fixture.auth.revoke_token(fixture.token.id)
             return {"revoked": True}
         if operation == "inspect":
-            item = await self.library.service.async_get(self.identity)
             return {
-                "name": item.name,
-                "revision": item.revision,
-                "payloadPreserved": item.message == self.original.message,
-                "capturePreserved": item.captured_utc == self.original.captured_utc,
                 "counts": dict(self.counts),
+                "libraryPreserved": await fixture.execute(self.library_digest)
+                == self.initial_library_digest,
             }
         raise ValueError("fixture_unknown_operation")
-
-    async def restore_adoption(self):
-        """Explicit stopped-content-host fixture; never restores installed HA."""
-        fixture = self.fixture
-        for callback in tuple(fixture.connection.subscriptions.values()):
-            callback()
-        await asyncio.sleep(0)
-        fixture.connection.subscriptions.clear()
-        settings = self.library.shared_settings
-        await self.library.async_stop(None)
-        directory = self.library.service._repository.database._path.parent
-        archive, restored = fixture.root / "content-archive", fixture.root / "restored-library"
-
-        def restore():
-            expected = content_backup.backup(directory, archive, require_adoption=True)
-            identity = content_backup.restore_backup(archive, restored)
-            content_backup.activate_restore(restored, identity, confirm=True)
-            if expected.adoption is None:
-                raise ValueError("fixture_missing_adoption")
-            return json.loads((archive / content_backup.COMPLETE).read_bytes())["version"]
-
-        version = await fixture.execute(restore)
-        self.library = LibraryHost(
-            InstallationRepository(restored / "library.sqlite3"),
-            fixture.execute,
-            adoption_receipts=AdoptionReceiptStore(restored / FILENAME),
-        )
-        fixture.hass.data[LIBRARY_KEY] = self.library
-        self.adoption_store = self.library.adoption_receipts
-        await self.library.async_start()
-        if settings is not None:
-            self.library.shared_settings = SharedSettingsGateway(
-                SharedSettingsHost(
-                    SharedSettingsStore(restored / "shared-settings", settings.host.store.context),
-                    fixture.execute,
-                ),
-                lambda: self.settings_binding,
-                ZONES,
-            )
-        return {"restored": self.library.error is None, "version": version}
 
     async def close(self):
         # Library drains before the fixture shuts down its owned worker pool.
@@ -716,6 +648,8 @@ def deny_network(event, _arguments):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:]:
+        raise ValueError("invalid_peer_arguments")
     sys.addaudithook(deny_network)
     with asyncio.Runner(loop_factory=PollingWorkerLoop) as runner:
         runner.run(main())

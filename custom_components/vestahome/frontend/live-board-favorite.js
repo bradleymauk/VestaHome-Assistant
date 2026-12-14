@@ -50,13 +50,13 @@ export class LiveBoardFavorite {
     try{
       const before=await this.client.read();
       if(!current())return;
-      if(target!==VIRTUAL_NOTE_STARTUP_ENTRY_ID&&!before.boards.some(board=>board.entry_id===target&&board.available))throw new Error('board_settings_changed');
+      if(before.recovery){this.reviewActors.add(actor);this.showFailure();return;}
+      if(target!==VIRTUAL_NOTE_STARTUP_ENTRY_ID&&!before.boards.some(board=>board.entry_id===target&&board.available&&board.visible!==false))throw new Error('board_settings_changed');
       if(before.preferred_entry_id===target){this.adopt(before);return;}
-      const appearances=before.boards.map(board=>({entry_id:board.entry_id,appearance:board.appearance}));
       this.reviewActors.add(actor);dispatched=true;
-      const result=await this.client.save({revision:before.revision,preferred_entry_id:target,appearances});
+      const result=await this.client.setStartup(before,target);
       if(!current())return;
-      if(result.preferred_entry_id!==target||BigInt(result.revision)!==BigInt(before.revision)+1n||JSON.stringify(result.boards.map(board=>({entry_id:board.entry_id,appearance:board.appearance})))!==JSON.stringify(appearances))throw new Error('board_settings_changed');
+      if(result.recovery||result.preferred_entry_id!==target||BigInt(result.revision)!==BigInt(before.revision)+1n)throw new Error('board_settings_changed');
       this.reviewActors.delete(actor);this.adopt(result);
     }catch{
       if(!current())return;
@@ -78,7 +78,12 @@ export class LiveBoardFavorite {
   async check(){
     if(this.busy||!this.needsReview)return;const {actor,current}=this.capture();this.busy=true;this.sync();
     const check=this.dialog.querySelector('[data-check]');check.disabled=true;
-    try{const result=await this.client.read();if(current()){this.reviewActors.delete(actor);this.dialog.close();this.adopt(result);}}
+    try{
+      const result=await this.client.read();
+      if(!current())return;
+      if(result.recovery){this.dialog.querySelector('[data-favorite-error]').textContent='Review the pending Board Settings save before changing the startup default.';return;}
+      this.reviewActors.delete(actor);this.dialog.close();this.adopt(result);
+    }
     catch{if(current())this.dialog.querySelector('[data-favorite-error]').textContent='The current startup default could not be verified. Check the connection and try this read again. Nothing was resent.';}
     finally{this.busy=false;check.disabled=false;this.sync();}
   }

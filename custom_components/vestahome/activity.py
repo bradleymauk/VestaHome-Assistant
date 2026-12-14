@@ -170,6 +170,33 @@ def note_activity_entry(hass):
     )
 
 
+def update_note_publication_status(hass, entry):
+    status = (
+        getattr(hass, "data", {}).get("vestahome_native_status", {}).get((entry.entry_id, "Note"))
+    )
+    if status is not None:
+        status.note_publication()
+
+
+def deliver_publication(hass, event, context=None):
+    """Hand off a retained event to HA without replaying automations or scripts."""
+    if event.note:
+        from .note_playground import TARGET_ID
+
+        target = TARGET_ID
+    else:
+        target = event.entry_id
+    return emit(
+        hass,
+        target,
+        event.kind,
+        source=event.source,
+        context=context,
+        note=event.note,
+        delivery=event,
+    )
+
+
 def emit(
     hass,
     entry_id,
@@ -181,6 +208,7 @@ def emit(
     script_entity_id=None,
     script_name=None,
     note=False,
+    delivery=None,
 ):
     """Best effort, loop-side and bounded. Failures cannot affect the actual operation."""
     try:
@@ -193,15 +221,11 @@ def emit(
 
             entry = note_activity_entry(hass)
             if entry_id != TARGET_ID or entry is None:
-                return
-            if kind in {"published", "rotation_member"}:
-                status = (
-                    getattr(hass, "data", {})
-                    .get("vestahome_native_status", {})
-                    .get((entry.entry_id, "Note"))
-                )
-                if status is not None:
-                    status.note_publication()
+                return delivery is not None
+            if delivery is not None and delivery.entry_id != entry.entry_id:
+                return True
+            if delivery is None and kind in {"published", "rotation_member"}:
+                update_note_publication_status(hass, entry)
             from homeassistant.helpers import device_registry
 
             device = device_registry.async_get(hass).async_get_device_by_identifier(
@@ -209,23 +233,27 @@ def emit(
             )
             option = NOTE_OPTION
         else:
-            emit_native(hass, entry_id, kind, context=context)
+            if delivery is None:
+                emit_native(hass, entry_id, kind, context=context)
             entry = hass.config_entries.async_get_entry(entry_id)
-            device = device_for(hass, entry_id)
             option = OPTION
         if (
             entry is None
             or entry.domain != "vestahome"
             or not preferences(entry, option)[KINDS[kind][0]]
         ):
-            return
+            return delivery is not None
+        if not note:
+            device = device_for(hass, entry_id)
         if device is None:
-            return
+            return False
         data = dict(version=1, device_id=device.id, entry_id=entry_id, kind=kind)
         if entity := entity_for(hass, entry.entry_id, note=note):
             data["entity_id"] = entity
         if source in {"schedule", "rotation", "script", "manual"}:
             data["source"] = source
+        if delivery is not None:
+            data.update(activity_id=delivery.identity, occurred_utc=delivery.occurred_utc)
         if reason in REASONS:
             data["reason"] = reason
         if kind.startswith("script_") and script_identity(script_entity_id):
@@ -233,9 +261,10 @@ def emit(
             if name := label(script_name):
                 data["script_name"] = name
         hass.bus.async_fire(EVENT, data, context=context)
+        return True
     except Exception:
         # No exception text, document, identity or content is logged here.
-        return
+        return False
 
 
 class BoardActivity:
@@ -268,6 +297,15 @@ class BoardActivity:
             if self.failures >= 2 and self.health is True:
                 self.health = False
                 emit(self.hass, self.entry_id, "connection_lost")
+
+
+def publication_activity_kind(outcome, source):
+    return {
+        "published": "rotation_member" if source == "rotation" else "published",
+        "publish_failed": "failed",
+        "publish_blocked": "blocked",
+        "uncertain": "uncertain",
+    }.get(outcome)
 
 
 def publication_source():

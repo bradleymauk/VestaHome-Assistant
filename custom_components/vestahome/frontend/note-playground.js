@@ -138,13 +138,14 @@ export class NotePlayground {
       const key=this.physicalOriginalKey(user);
       if(!key)return null;
       const stored=this.originals.get(key)??readOriginalCheckpoint(key,1024);
-      if(stored?.target!==this.physicalTarget.shared_board||!validPhysicalReceipt(stored))return null;
+      if(stored?.target!==this.physicalTarget.shared_board||!validPublicationReceipt(stored))return null;
       this.originals.set(key,stored);
       return stored;
     }
     if(this.originals.has(user))return this.originals.get(user);
-    const stored=readOriginalCheckpoint(`vestahome.note-publication.${user}`);
-    if(stored&&typeof stored.operation==='string'&&Number.isSafeInteger(stored.revision)&&stored.revision>=0){
+    const stored=readOriginalCheckpoint(`vestahome.note-publication.${user}`,1024);
+    if(stored&&typeof stored.operation==='string'&&Number.isSafeInteger(stored.revision)&&stored.revision>=0
+      &&(!stored.collection||stored.target===VIRTUAL_NOTE_PLAYBACK_TARGET_ID&&validPublicationReceipt(stored))){
       this.originals.set(user,stored);
       return stored;
     }
@@ -222,15 +223,16 @@ export class NotePlayground {
     const original={operation:operationUuid(),revision:this.snapshot.revision,fingerprint:sha256(message)};
     this.originals.set(user,original);
     retainOriginalCheckpoint(`vestahome.note-publication.${user}`,original);
-    return this.request('send',{operation:original.operation,revision:original.revision,message},original,null,false,{options,bits:frame.bits.flat()});
+    return this.request('send',{operation:original.operation,revision:original.revision,message,...options},original,null,false,{options,bits:frame.bits.flat()});
   }
 
   async publishConnectedVirtual(options,transitionCurrent){
     const hass=this.getHass(),current=this.captureAdmission(hass),generation=this.generation;
     const draft=this.draft,revision=draft.revision,expected=this.snapshot,frame=draft.message();
+    const source=this.savedBoardSource;
     const operation=operationUuid(),client=this.publicationClient();
     const valid=()=>current()&&!this.physicalTarget&&this.usesSharedExecution()
-      &&this.snapshot===expected&&this.draft===draft&&draft.revision===revision&&transitionCurrent();
+      &&this.snapshot===expected&&this.draft===draft&&draft.revision===revision&&this.savedBoardSource===source&&transitionCurrent();
     if(!client)return false;
     this.pending=this.publishing=true;this.changed();
     try{
@@ -240,16 +242,16 @@ export class NotePlayground {
       if(!valid())return false;
       const permit=await client.transport('request',{version:2,op:'publish_prepare',collection,operation,
         target:VIRTUAL_NOTE_PLAYBACK_TARGET_ID,note_revision:String(expected.revision),
-        message:{version:1,kind:'board',product:'Note',frame},options:{}});
+        message:{version:1,kind:'board',product:'Note',frame},options,...(source?{source_id:source}:{})});
       if(!valid())return false;
-      if(!validPhysicalReceipt(permit)||permit.collection!==collection||permit.operation!==operation
+      if(!validPublicationReceipt(permit)||permit.collection!==collection||permit.operation!==operation
         ||permit.target!==VIRTUAL_NOTE_PLAYBACK_TARGET_ID||permit.state!=='prepared')throw new Error('Unverified Note permit');
       if(permit.quiet_blocked&&!await this.reviewPhysical({kind:'quiet',target:{name:VIRTUAL_NOTE_DISPLAY_NAME},frame}))return false;
       if(!valid())return false;
-      const original={collection,operation,revision:expected.revision,fingerprint:sha256(JSON.stringify(frame))};
+      const original={...permit,revision:expected.revision};
       this.originals.set(hass.user.id,original);
       retainOriginalCheckpoint(`vestahome.note-publication.${hass.user.id}`,original);
-      return await this.request('send',{revision:String(original.revision),frame,permit:permit.permit,confirmed:permit.quiet_blocked},
+      return await this.request('send',{confirmed:permit.quiet_blocked},
         original,null,false,{options,bits:frame.bits.flat()});
     }catch {
       if(current())this.notice='The Note publication could not be prepared.';
@@ -326,7 +328,8 @@ export class NotePlayground {
   async publishPhysical(options={},transitionCurrent=()=>true){
     const hass=this.getHass(),client=this.publicationClient(),target=this.physicalTarget;
     const current=this.captureAdmission(hass),draft=this.draft,revision=draft.revision;
-    const reviewCurrent=()=>current()&&transitionCurrent()&&this.draft===draft&&draft.revision===revision;
+    const source=this.savedBoardSource;
+    const reviewCurrent=()=>current()&&transitionCurrent()&&this.draft===draft&&draft.revision===revision&&this.savedBoardSource===source;
     const key=this.physicalOriginalKey(hass.user.id);
     const generation=this.generation,operation=operationUuid(),frame=draft.message();
     let prepared=null,notice='';
@@ -338,9 +341,9 @@ export class NotePlayground {
       if(!reviewCurrent())return false;
       const request=(op,args)=>client.transport('request',{version:2,op,collection,operation,...args});
       prepared=await request('publish_prepare',{target:target.shared_board,
-        message:{version:1,kind:'board',product:'Note',frame},options});
+        message:{version:1,kind:'board',product:'Note',frame},options,...(source?{source_id:source}:{})});
       if(!reviewCurrent()||this.physicalTarget!==target)return false;
-      if(!validPhysicalReceipt(prepared)||prepared.operation!==operation||prepared.collection!==collection
+      if(!validPublicationReceipt(prepared)||prepared.operation!==operation||prepared.collection!==collection
         ||prepared.target!==target.shared_board||prepared.state!=='prepared')throw new Error('Unverified publication permit');
       if(prepared.quiet_blocked&&!await this.reviewPhysical({kind:'quiet',target,frame}))return false;
       if(!reviewCurrent())return false;
@@ -383,7 +386,7 @@ export class NotePlayground {
       if(!client.owned)await client.status();
       const {collection}=await client.ownedPolicy();
       if(!current()||collection!==original.collection)return false;
-      const result=await this.readPublicationOriginal(hass,original,true);
+      const result=await this.readPublicationOriginal(hass,original);
       if(!current())return false;
       const notice=result===null?'The publication outcome is unavailable.':this.settlePhysical(key,original,result);
       const fresh=await this.readPhysical(true,{holdPending:true});
@@ -394,7 +397,7 @@ export class NotePlayground {
         const valid=()=>current()&&this.original()===original&&observation===this.observationRevision;
         if(await settleReviewedOriginal({current:valid,confirm:()=>confirmMissing({kind:'uncertain',target,frame}),
           read:async()=>{
-            const receipt=await this.readPublicationOriginal(hass,original,true);
+            const receipt=await this.readPublicationOriginal(hass,original);
             const terminal=['published','blocked','expired'].includes(receipt?.state);
             const unchanged=valid()&&!terminal&&await this.readPhysical(true,{holdPending:true})
               &&reviewed.bits.every((value,index)=>value===this.snapshot?.bits[index]);
@@ -427,9 +430,8 @@ export class NotePlayground {
   }
 
   settlePhysical(key,original,result){
-    if(!validPhysicalReceipt(result)||['collection','operation','target','permit','fingerprint','quiet_blocked','name','zone']
-      .some(field=>result[field]!==original[field]))throw new Error('Unverified Note publication');
-    if(['published','blocked','expired'].includes(result.state))this.clearPhysical(key,original);
+    verifyPublicationReceipt(original,result);
+    if(isTerminalPublication(result))this.clearPhysical(key,original);
     return result.state==='published'?'Published to the physical Note.':
       ['blocked','expired'].includes(result.state)?'The Note publication was blocked.':
         'Delivery could not be confirmed. Refresh to check its original outcome.';
@@ -456,25 +458,41 @@ export class NotePlayground {
 
   clearOriginal(user,original){
     if(this.originals.get(user)===original)this.originals.delete(user);
-    forgetOriginalCheckpoint(`vestahome.note-publication.${user}`,value=>value.operation,original.operation);
+    forgetOriginalCheckpoint(`vestahome.note-publication.${user}`,value=>value.operation,original.operation,1024);
   }
 
-  readPublicationOriginal(hass,original,physical=false){
+  readPublicationOriginal(hass,original){
     if(!original.collection)return readCurrentNote(hass,original.operation);
-    const target=physical?{permit:original.permit}:{product:'Note',target:VIRTUAL_NOTE_WORKSPACE_TARGET_ID};
     return this.publicationClient().transport('request',{version:2,op:'publish_original',
-      collection:original.collection,operation:original.operation,...target});
+      collection:original.collection,operation:original.operation,permit:original.permit});
+  }
+
+  async readConnectedVirtualOriginal(hass,original,current){
+    const client=this.publicationClient();
+    if(!client.owned)await client.status();
+    const {collection}=await client.ownedPolicy();
+    if(!current()||collection!==original.collection)throw new Error('Note publication scope changed');
+    const receipt=await this.readPublicationOriginal(hass,original);
+    if(receipt!==null)verifyPublicationReceipt(original,receipt);
+    return receipt;
   }
 
   loadCaptured() {
     const generation=this.generation;
-    return frame=>{
+    return (frame,source)=>{
       if(generation!==this.generation||!this.canBrowse)return false;
       try {this.draft.replaceCells(validateMessage(frame,this.values,'Note'));}
       catch {return false;}
+      this.savedSource=source?{source,draft:this.draft,generation,revision:this.draft.revision}:null;
       this.changed();
       return true;
     };
+  }
+
+  get savedBoardSource(){
+    const saved=this.savedSource;
+    return saved&&saved.generation===this.generation&&saved.draft===this.draft
+      &&saved.revision===this.draft.revision?saved.source:null;
   }
 
   async request(type,fields,original,confirmMissing,preserveNotice=false,visual=null) {
@@ -486,12 +504,22 @@ export class NotePlayground {
     this.changed();
     try {
       if(!current())return false;
-      const reply=type==='current'
-        ? original?await this.readPublicationOriginal(hass,original):await readCurrentNote(hass)
-        : original?.collection
-        ? await this.publicationClient().transport('request',{version:2,op:'publish_execute',
-            product:'Note',target:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,collection:original.collection,operation:original.operation,...fields})
-        : await hass.callWS({type:'vestahome/send',product:'Note',entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,...fields});
+      const connected=Boolean(original?.collection);
+      let reply,receipt;
+      if(connected){
+        if(type==='send'){
+          receipt=await this.publicationClient().transport('request',{version:2,op:'publish_execute',
+            collection:original.collection,operation:original.operation,permit:original.permit,...fields});
+          verifyPublicationReceipt(original,receipt);
+        }else receipt=await this.readConnectedVirtualOriginal(hass,original,current);
+        if(!current())return false;
+        if(isTerminalPublication(receipt))this.settleConnectedVirtual(user,original,receipt);
+        reply=await readCurrentNote(hass);
+      }else if(type==='current'){
+        reply=original?await this.readPublicationOriginal(hass,original):await readCurrentNote(hass);
+      }else{
+        reply=await hass.callWS({type:'vestahome/send',product:'Note',entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,...fields});
+      }
       if(!current())return false;
       if(type==='current'&&!original&&observation!==this.observationRevision)return false;
       const snapshot=readNoteSnapshot(reply,this.values);
@@ -508,9 +536,10 @@ export class NotePlayground {
         if(!this.favoritePending)this.favoriteNeedsRefresh=false;
       }
       else this.currentReadFailed=true;
-      const settled=original&&this.settleOriginal(user,original,reply);
-      const exactPublication=visual?.bits&&adopt&&snapshot.visible&&settled&&reply.receipt.committed
-        &&reply.receipt.revision===snapshot.revision
+      const settled=connected?isTerminalPublication(receipt):original&&this.settleOriginal(user,original,reply);
+      const publishedRevision=connected?receipt?.state==='published'?original.revision+1:null
+        :reply.receipt?.committed?reply.receipt.revision:null;
+      const exactPublication=visual?.bits&&adopt&&snapshot.visible&&settled&&publishedRevision===snapshot.revision
         &&snapshot.bits.every((bit,index)=>bit===visual.bits[index]);
       const observedChange=visual?.previous?.visible&&snapshot.visible
         &&snapshot.revision>visual.previous.revision
@@ -518,18 +547,25 @@ export class NotePlayground {
       if(exactPublication||observedChange)
         this.visualTransition={snapshot,options:observedChange?snapshot.rotationTransition??visual.options:visual.options};
       if(original&&!settled){
-        if(reply.operation!==original.operation||reply.receipt!==null&&original.fingerprint)
+        if(!connected&&(reply.operation!==original.operation||reply.receipt!==null&&original.fingerprint))
           throw new Error('Invalid Note receipt');
         this.notice='The original Note publication has no verifiable receipt. Review the current Note before publishing again.';
         if(confirmMissing&&adopt){
           this.changed();
           const valid=()=>current()&&observation===this.observationRevision&&this.original(user)===original;
-          await settleReviewedOriginal({current:valid,confirm:confirmMissing,read:()=>this.readPublicationOriginal(hass,original),
-            settle:fresh=>{
+          const read=connected?async()=>{
+            const recovered=await this.readConnectedVirtualOriginal(hass,original,valid);
+            return {fresh:await readCurrentNote(hass),recovered};
+          }:async()=>({fresh:await this.readPublicationOriginal(hass,original)});
+          await settleReviewedOriginal({current:valid,confirm:confirmMissing,read,
+            settle:({fresh,recovered})=>{
               const observed=readNoteSnapshot(fresh,this.values);
-              if(!observed?.visible||fresh.operation!==original.operation)throw new Error('Invalid Note original review');
-              if(this.settleOriginal(user,original,fresh)){this.snapshot=observed;return true;}
-              if(fresh.receipt!==null)throw new Error('Invalid Note receipt');
+              if(!observed?.visible||!connected&&fresh.operation!==original.operation)throw new Error('Invalid Note original review');
+              if(connected?isTerminalPublication(recovered):this.settleOriginal(user,original,fresh)){
+                if(connected)this.settleConnectedVirtual(user,original,recovered);
+                this.snapshot=observed;return true;
+              }
+              if(!connected&&fresh.receipt!==null)throw new Error('Invalid Note receipt');
               if(observed.revision!==snapshot.revision||observed.bits.some((bit,index)=>bit!==snapshot.bits[index]))return false;
               this.clearOriginal(user,original);
               this.notice='Unknown Note publication acknowledged. Your draft is still here.';
@@ -543,8 +579,10 @@ export class NotePlayground {
       this.currentReadFailed=true;
       if(!preserveNotice||['unauthorized','not_found','forbidden'].includes(error?.code)||!this.available)
         this.snapshot=undefined;
-      this.notice=original?'The original Note publication could not be verified. Refresh to check its outcome. Your draft is still here.'
-        :'Current Note could not be verified. Refresh the Note before publishing again.';
+      if(!original||this.original(user))
+        this.notice=original?'The original Note publication could not be verified. Refresh to check its outcome. Your draft is still here.'
+          :'Current Note could not be verified. Refresh the Note before publishing again.';
+      else this.notice+=' Current could not be refreshed.';
       return false;
     } finally {
       if(generation===this.generation&&this.active){
@@ -554,9 +592,22 @@ export class NotePlayground {
       }
     }
   }
+
+  settleConnectedVirtual(user,original,receipt){
+    this.clearOriginal(user,original);
+    this.notice=receipt.state==='published'?'Published to Playground Assistant Note.'
+      :'The Note publication was blocked. Your draft is still here.';
+  }
 }
 
-function validPhysicalReceipt(receipt){
+const isTerminalPublication=receipt=>['published','blocked','expired'].includes(receipt?.state);
+
+function verifyPublicationReceipt(original,result){
+  if(!validPublicationReceipt(result)||['collection','operation','target','permit','fingerprint','quiet_blocked','name','zone']
+    .some(field=>result[field]!==original[field]))throw new Error('Unverified Note publication');
+}
+
+function validPublicationReceipt(receipt){
   const id=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
   return Boolean(receipt&&['collection','operation','target','permit'].every(key=>id.test(receipt[key]))
     &&/^[0-9a-f]{64}$/.test(receipt.fingerprint)&&typeof receipt.quiet_blocked==='boolean'

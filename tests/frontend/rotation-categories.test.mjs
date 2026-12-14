@@ -17,10 +17,17 @@ function fixture(document){
   const editor={active:true,epoch:1,rotationsNav:{open:true},navigation:{host:rail,categories,selected:nested.id},owner:{library,librarySession:2,working:false,names:{normalize(value){if(!value.trim())throw Error('invalid name');return value.trim();}},workspace:{isConnected:true,ownerDocument:document,shadowRoot:recordNode()},client:{unresolved:false,async mutate(command,args){calls.push({command,args});return {status:'committed'};}}},draftReview:{async decision(){calls.push('confirmation');return 'remove';}},
     async run(action){this.owner.working=true;try{await action(()=>{if(this.retired)throw Error('retired');});}finally{this.owner.working=false;}},async refreshSources(){calls.push('refresh');},
     async request(op){return {format:1,generation:'1',entries:op==='rotation_categories'?categories:[],next:null};}};
-  editor.owner.client.ownedPolicy=async()=>({collection:id(99),generation:(await editor.request('rotation_categories')).generation,policy_revision:'1'});
+  editor.owner.client.ownedPolicy=async()=>({collection:id(99),generation:editor.policyGeneration??'1',policy_revision:'1'});
   editor.owner.client.transport=(_type,args)=>editor.request(args.op,args);
   const mutate=editor.owner.client.mutate;editor.owner.client.mutate=async(command,args)=>{const result=await mutate(command,args);if(command==='rotation_add_category'){categories.push({id:args.identity,name:args.name,parent:args.parent,revision:'1'});return {...result,references:[],affected:'1'};}return result;};
   const controls=new RotationCategories(editor,host);return {controls,editor,root,category,nested,row,calls,categories};
+}
+
+function review(op,args,policy,categories,{count=0,source=null}={}){
+  assert.equal(op,'rotation_category_review');
+  assert.equal(args.generation,policy.generation);assert.equal(args.policy_revision,policy.policy_revision);
+  assert.equal(args.source,source?.id);
+  return {...policy,category:categories.find(row=>row.id===args.category_id),...(source?{source}:{rotations:count})};
 }
 
 test('Rotation category rename reuses the Boards inline editor with cancel/save themes and exact parent/revision',()=>withRecordDom(async document=>{
@@ -40,11 +47,11 @@ test('Fresh categories are added to the top level regardless of the selected nes
 }));
 
 test('Empty categories delete without confirmation, while populated categories require review',()=>withRecordDom(async document=>{
-  for(const count of [0,1]){const {controls,editor,category,calls,categories}=fixture(document);editor.request=async op=>({format:1,generation:'1',entries:op==='rotation_categories'?categories:count?[{id:id(10),category_id:category.id}]:[],next:null});await controls.remove(category);assert.equal(calls.includes('confirmation'),count>0);assert.deepEqual(calls.find(call=>call.command),{command:'rotation_delete_category',args:{identity:category.id,revision:'4'}});}
+  for(const count of [0,1]){const {controls,editor,category,calls,categories}=fixture(document);editor.request=async(op,args,policy)=>review(op,args,policy,categories,{count});await controls.remove(category);assert.equal(calls.includes('confirmation'),count>0);assert.deepEqual(calls.find(call=>call.command),{command:'rotation_delete_category',args:{identity:category.id,revision:'4'}});}
 }));
 
 test('Cancelled removal, stale category revisions and retired authority cannot delete a category',()=>withRecordDom(async document=>{
-  for(const mode of ['cancel','stale','retired']){const {controls,editor,category,calls,categories}=fixture(document);editor.request=async op=>({format:1,generation:'1',entries:op==='rotation_categories'?categories.map(row=>mode==='stale'&&row.id===category.id?{...row,revision:'5'}:row):[{id:id(10),category_id:category.id}],next:null});editor.draftReview.decision=async()=>{if(mode==='retired')editor.retired=true;return mode==='cancel'?'cancel':'remove';};if(mode==='cancel')await controls.remove(category);else await assert.rejects(controls.remove(category),/changed|retired/);assert.equal(calls.some(call=>call.command),false);}
+  for(const mode of ['cancel','stale','retired']){const {controls,editor,category,calls,categories}=fixture(document);editor.request=async(op,args,policy)=>review(op,args,policy,categories.map(row=>mode==='stale'&&row.id===category.id?{...row,revision:'5'}:row),{count:1});editor.draftReview.decision=async()=>{if(mode==='retired')editor.retired=true;return mode==='cancel'?'cancel':'remove';};if(mode==='cancel')await controls.remove(category);else await assert.rejects(controls.remove(category),/changed|retired/);assert.equal(calls.some(call=>call.command),false);}
 }));
 
 test('Protected root and inaccessible/busy category surfaces cannot enter editing or mutate',()=>withRecordDom(async document=>{
@@ -60,10 +67,8 @@ test('Category moves preserve captured content/privacy/tags and retain the selec
     const {controls,editor,root,category,categories,calls}=fixture(document),draft=[{draft:'preserved'}];
     editor.entries=draft;editor.scope='scope';editor.savedSelect={value:''};
     const value={id:id(10),revision:mode==='stale'?'6':'5',category_id:category.id,can_edit:mode!=='denied',trashed:false};
-    editor.request=async op=>{
-      assert.notEqual(op,'rotation_get');
-      return {format:1,generation:'2',entries:op==='rotation_categories'?categories:[value],next:null};
-    };
+    editor.policyGeneration='2';
+    editor.request=async(op,args,policy)=>review(op,args,policy,categories,{source:value});
     editor.owner.client.mutate=async(command,args,fence)=>{calls.push({command,args,fence});return {status:mode};};
     const pending=controls.move({id:value.id,revision:'5',epoch:1,scope:'scope'},root);
     const rejected=mode==='stale'||mode==='denied';

@@ -1,17 +1,18 @@
 """Bounded board-detail pages on disposable role-bound SQLite stores."""
 
+import base64
 import json
 import unittest
 from unittest.mock import patch
 
+from custom_components.vestahome.connected_board_detail_page import encode_palette
 from custom_components.vestahome.connected_library_commands import ConnectedCommands
-from custom_components.vestahome.connected_library_wire import dispatch
+from custom_components.vestahome.connected_library_wire import MAX_BYTES, dispatch
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.domain.values import LOGICAL_VALUES
 from custom_components.vestahome.gateway_approvals import ApprovalError
-from custom_components.vestahome.gateway_library_response import MAX_BYTES
 from tests.test_connected_library import ConnectedLibraryFixture, Fence, live
 
 
@@ -51,13 +52,14 @@ class ConnectedBoardBatchTests(ConnectedLibraryFixture, unittest.TestCase):
 
         return self.repository._transaction(populate, write=True, before_commit=live, access=access)
 
-    def raw_details(self, identities, generation=None):
+    def raw_details(self, identities, generation=None, **options):
         payload = json.dumps(
             dict(
                 version=2,
                 op="get_boards",
                 identities=identities,
                 generation=generation or self.generation(),
+                **options,
             )
         )
         return dispatch(self.repository, self.authority, self.actors["alice"], payload, Fence())
@@ -70,6 +72,53 @@ class ConnectedBoardBatchTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertEqual(result["remaining_ids"], [])
         self.assertEqual(self.repository.database._path.read_bytes(), before)
         self.assertEqual({row["author"] for row in result["entries"]}, {"Codex"})
+
+    def test_run_details_fit_the_utf8_budget_and_keep_the_verified_suffix(self):
+        identities = self.seed_details(worst=True)
+        generation = self.generation()
+        before = self.repository.database._path.read_bytes()
+        options = {"frame_format": "palette-runs-v1"}
+        raw = self.raw_details(identities, generation, **options)
+        old = self.raw_details(identities, generation, frame_format="palette-v1")
+        self.assertIn("界", raw)
+        self.assertLess(len(raw.encode("utf-8")), len(old.encode("utf-8")) * 0.75)
+        result = json.loads(raw)["result"]
+        self.assertEqual([row["id"] for row in result["entries"]], identities)
+        self.assertEqual(result["remaining_ids"], [])
+        for entry in result["entries"]:
+            message = entry["message"]
+            self.assertEqual(message["format"], "palette-runs-v1")
+            self.assertEqual(message["palette"], [max(LOGICAL_VALUES, key=len)])
+            self.assertEqual(base64.b64decode(message["runs"]), bytes((132, 0)))
+
+        budget = 32 * 1024
+        with patch("custom_components.vestahome.connected_library_wire.MAX_BYTES", budget):
+            raw = self.raw_details(identities, generation, **options)
+        page = json.loads(raw)["result"]
+        self.assertEqual(page["generation"], generation)
+        self.assertLessEqual(len(raw.encode("utf-8")), budget)
+        self.assertTrue(page["entries"])
+        self.assertTrue(page["remaining_ids"])
+        self.assertEqual(page["remaining_ids"], identities[len(page["entries"]) :])
+        entries = result["entries"][: len(page["entries"]) + 1]
+        extended = dict(
+            generation=generation, entries=entries, remaining_ids=identities[len(entries) :]
+        )
+        self.assertGreater(
+            len(
+                json.dumps(
+                    dict(version=2, result=extended), ensure_ascii=False, separators=(",", ":")
+                ).encode("utf-8")
+            ),
+            budget,
+        )
+        self.assertEqual(self.repository.database._path.read_bytes(), before)
+
+    def test_compact_details_keep_literal_cells_when_runs_would_expand_them(self):
+        for rows, columns in ((6, 22), (3, 15)):
+            with self.subTest(rows=rows, columns=columns):
+                message = {"bits": [["Blank", "A"] * (columns // 2) + ["A"] * (columns % 2)] * rows}
+                self.assertEqual(encode_palette(message, allow_runs=True), encode_palette(message))
 
     def test_worst_case_saved_details_stay_inside_the_carrier_budget(self):
         self.verify_worst_case_details(False)

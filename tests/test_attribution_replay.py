@@ -19,6 +19,12 @@ class AttributionReplayTests(unittest.TestCase):
         self.record = ("create_board", "synthetic-board:receipt", "original-user")
         self.store.record("native_boards", (self.record,))
 
+    def test_empty_projection_does_not_create_a_store(self):
+        store = attribution_store.AttributionStore(self.store.path.with_name("empty.sqlite3"))
+        store.record("native_boards", ())
+        self.assertFalse(store.path.exists())
+        self.assertFalse(store.marker.exists())
+
     def test_known_receipt_needs_no_write_lock_and_cannot_replace_original_actor(self):
         before = self.store.path.read_bytes()
         with closing(sqlite3.connect(self.store.path, autocommit=True)) as writer:

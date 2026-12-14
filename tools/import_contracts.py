@@ -68,7 +68,7 @@ NATIVE_VALUES = ROOT / "custom_components/vestahome/_native_values.py"
 LIBRARY_NAMES = ROOT / "custom_components/vestahome/domain/_library_names.py"
 UI_LABELS = ROOT / "custom_components/vestahome/frontend/shared-labels.js"
 UI_RESOURCES = ROOT / "custom_components/vestahome/frontend/settings-resources.js"
-GRAPHIC_CATALOG = ROOT / "custom_components/vestahome/graphic-catalog-v1.json"
+GRAPHIC_CATALOG = ROOT / "contracts/spec/graphic-catalog-v1.json"
 LABEL_NAMES = {
     "AppText.Rotations.cs": (
         "RotationEdit",
@@ -606,7 +606,6 @@ def import_or_check(source=None):
         LIBRARY_NAMES.write_bytes(library_names)
         UI_LABELS.write_bytes(ui_labels)
         UI_RESOURCES.write_bytes(ui_resources)
-        GRAPHIC_CATALOG.write_bytes(catalog)
     # Adoption advances independently so ordinary label/resource pins stay fixed.
     from tools.import_adoption_contracts import import_or_check as adoption_contracts
 

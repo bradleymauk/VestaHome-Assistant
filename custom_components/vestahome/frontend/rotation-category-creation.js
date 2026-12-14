@@ -52,7 +52,7 @@ export class RotationCategoryCreation{
     if(projected){
       const live=await client.ownedPolicy();check();
       if(live.collection===fresh.collection&&live.policy_revision===fresh.policyRevision&&live.generation===result.generation){
-        return {...fresh,entries:[...fresh.entries,projected],generation:result.generation,category:projected,verifiedBaseGeneration:fresh.generation};
+        return {...fresh,entries:[...fresh.entries,projected],generation:result.generation,category:projected};
       }
     }
     const page=await readRotationCategoryOrder(client,check);check();

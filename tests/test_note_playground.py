@@ -14,14 +14,19 @@ from uuid import uuid4
 from custom_components.vestahome.connected_library_wire import parse
 from custom_components.vestahome.domain.assistant_playground import VIRTUAL_NOTE_SCHEDULE_STORE_ID
 from custom_components.vestahome.domain.history import HistoryError, identity
+from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import (
     LogicalMessage,
     NoteMessage,
     NoteMessageFormatError,
 )
 from custom_components.vestahome.domain.scheduling import ScheduleError, definition
+from custom_components.vestahome.native_publication import (
+    capture_native_publication_context,
+    native_virtual_note_publication,
+)
 from custom_components.vestahome.note_playground import TARGET_ID, NotePlayground
-from custom_components.vestahome.note_schedule_request import note_schedule_request
+from custom_components.vestahome.note_schedule_request import execute_note_schedule
 from tests.test_animation_player import SocketFreeTestLoop
 from tests.test_schedule_authority import production_body
 
@@ -100,6 +105,21 @@ class NoteScheduleBoundaryTests(unittest.TestCase):
 class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
     loop_factory = SocketFreeTestLoop
 
+    async def test_native_observation_time_comes_from_confirmed_content_and_survives_reopen(self):
+        store = MemoryStore()
+        owner = NotePlayground(store)
+        await owner.native_schedule_visibility()
+        self.assertIsNone(owner.last_observed_at)
+        await publish_frame(owner, 0, frame_with("A"))
+        observed = owner.last_observed_at
+        self.assertIsNotNone(observed)
+        restarted = NotePlayground(store)
+        for _ in range(2):
+            await restarted.native_schedule_visibility()
+            self.assertEqual(restarted.last_observed_at, observed)
+        await publish_frame(restarted, 0, frame_with("B"))
+        self.assertEqual(restarted.last_observed_at, observed)
+
     async def test_committed_slot_keeps_its_current_hint_after_cancellation_until_next_revision(
         self,
     ):
@@ -149,8 +169,8 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
             "_RequestLease": lease,
             "_DATA_KEY": "note",
             "_LEASE": "lease",
-            "_BROWSER_PUBLICATIONS": str(uuid4()),
-            "hashlib": hashlib,
+            "capture_native_publication_context": capture_native_publication_context,
+            "native_virtual_note_publication": native_virtual_note_publication,
             "identity": identity,
             "TARGET_ID": TARGET_ID,
             "HistoryError": HistoryError,
@@ -263,9 +283,7 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
         )
 
         async def call(payload, admission=lambda: None, *, user_id="admin"):
-            return json.loads(
-                await note_schedule_request(note, payload, "UTC", admission, user_id=user_id)
-            )
+            return await execute_note_schedule(note, payload, "UTC", admission, actor_id=user_id)
 
         checks = 0
 
@@ -444,7 +462,7 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
                 (await reopened.schedules())["entries"][0]["local"], "2026-12-03T12:02"
             )
             tampered = json.loads(path.read_text())
-            tampered["schedules"][0]["product"] = "Flagship"
+            tampered["schedules"][0]["message"]["product"] = "Flagship"
             path.write_text(json.dumps(tampered))
             with self.assertRaises(ScheduleError):
                 await NotePlayground(FileStore(path)).dispatch_schedules(
@@ -605,7 +623,7 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await reopened.publication(original, ACTOR, check), applied)
         self.assertIsNone((await reopened.publication(original, OTHER_ACTOR, check))["receipt"])
         with self.assertRaises(ValueError):
-            await reopened.publication(request("publish_original"), ACTOR, check)
+            await reopened.publication(original | {"op": "publish_original"}, ACTOR, check)
         hidden = await reopened.set_preferences(1, visible=False)
         self.assertFalse(hidden["favorite"])
         self.assertEqual(
@@ -621,22 +639,8 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(late["receipt"]["committed"])
         self.assertFalse(late["favorite"])
 
-    async def test_paired_wire_recovers_committed_original_after_lost_reply_and_native_update(self):
+    async def test_native_note_recovers_committed_original_after_lost_reply_and_later_update(self):
         collection, operation = str(uuid4()), str(uuid4())
-
-        def request(op, **fields):
-            return parse(
-                json.dumps(
-                    dict(
-                        version=2,
-                        op=op,
-                        collection=collection,
-                        product="Note",
-                        target="urn:vestahome:assistant-playground:note:v1",
-                        **fields,
-                    )
-                )
-            )
 
         async def check():
             return None
@@ -649,21 +653,20 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
                 await publish_frame(note, 0, frame_with("A")), (frame_with("A"), 1, True)
             )
             note = NotePlayground(FileStore(path))
-            current = await note.publication(request("target_current"), ACTOR, check)
+            current = await note.snapshot()
             self.assertEqual(current["frame"], frame_with("A").to_data())
-            publish = request(
-                "publish_execute",
+            publish = dict(
+                op="publish_execute",
                 operation=operation,
-                revision="1",
-                frame=proposed.to_data(),
-                permit=str(uuid4()),
-                confirmed=False,
+                collection=collection,
+                revision=1,
+                frame=proposed,
             )
             await note.publication(publish, ACTOR, check)  # Deliberately lose the reply.
             reopened = NotePlayground(FileStore(path))
             self.assertEqual(await reopened.read(), (proposed, 2))
             await publish_frame(reopened, 2, frame_with("B"))
-            original = request("publish_original", operation=operation)
+            original = dict(op="publish_original", operation=operation, collection=collection)
             result = await reopened.publication(original, ACTOR, check)
             self.assertEqual(
                 result["receipt"],
@@ -677,18 +680,33 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((result["frame"], result["revision"]), (frame_with("B").to_data(), 3))
             self.assertIsNone((await reopened.publication(original, OTHER_ACTOR, check))["receipt"])
             self.assertEqual(await reopened.publication(publish, ACTOR, check), result)
-            stale = request(
-                "publish_execute",
-                operation=str(uuid4()),
-                revision="1",
-                frame=proposed.to_data(),
-                permit=str(uuid4()),
-                confirmed=False,
-            )
+            stale = publish | {"operation": str(uuid4()), "revision": 1}
             self.assertFalse(
                 (await reopened.publication(stale, ACTOR, check))["receipt"]["committed"]
             )
             self.assertEqual(await reopened.read(), (frame_with("B"), 3))
+
+    def test_owned_gateway_rejects_legacy_note_publication_requests(self):
+        identity = dict(
+            version=2,
+            collection=str(uuid4()),
+            operation=str(uuid4()),
+            product="Note",
+            target=TARGET_ID,
+        )
+        for request in (
+            dict(op="publish_original", **identity),
+            dict(
+                op="publish_execute",
+                revision="0",
+                frame=frame_with("Heart").to_data(),
+                permit=str(uuid4()),
+                confirmed=False,
+                **identity,
+            ),
+        ):
+            with self.subTest(op=request["op"]), self.assertRaises(LibraryError):
+                parse(json.dumps(request))
 
     async def test_revocation_at_admission_leaves_state_and_original_unchanged(self):
         note = NotePlayground(MemoryStore())

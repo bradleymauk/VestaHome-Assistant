@@ -182,21 +182,13 @@ class RotationPublication:
 
             return await read(self.owner, access, request, admission)
         if op == "rotation_deliveries":
-            from .rotation_delivery_feed import present, read
+            from .rotation_delivery_feed import read
 
-            def snapshot(records, *, create=False):
+            def snapshot(records):
                 access.check()
-                if create or present(records.connection):
-                    return read(records.connection, request)
-                return None
+                return read(records.connection, request)
 
             result = await self.owner.call(self.owner.transaction, snapshot)
-            if result is None:
-                result = await self.owner.call(
-                    self.owner.transaction,
-                    lambda records: snapshot(records, create=True),
-                    write=True,
-                )
             await self.owner.call(access.check)
             self.current(access, request, admission)
             return dict(collection=request["collection"], **result)

@@ -15,9 +15,13 @@ from custom_components.vestahome.domain.scheduling import ScheduleError
 from custom_components.vestahome.errors import LocalApiError
 from custom_components.vestahome.frontend_targets import shared_execution_required
 from custom_components.vestahome.library_database import LibraryStorageError
-from custom_components.vestahome.note_schedule_request import note_schedule_request
+from custom_components.vestahome.note_schedule_request import execute_note_schedule
 from custom_components.vestahome.publication_author import ASSISTANT_ACTOR
-from custom_components.vestahome.schedule_wire import NATIVE_SCHEDULE_MAX_BYTES, decode_request
+from custom_components.vestahome.schedule_wire import (
+    NATIVE_SCHEDULE_MAX_BYTES,
+    decode_request,
+    encode,
+)
 from tests.test_animation_player import SocketFreeTestLoop
 
 
@@ -52,7 +56,8 @@ class ScheduleAuthorityTests(unittest.IsolatedAsyncioTestCase):
             decode_request=decode_request,
             validate_request=lambda _request, **_options: None,
             shared_execution_required=shared_execution_required,
-            note_schedule_request=note_schedule_request,
+            execute_note_schedule=execute_note_schedule,
+            encode=encode,
         )
         adapter = production_body(root / "schedule_websocket.py", "websocket_schedules", namespace)
         for mode in (

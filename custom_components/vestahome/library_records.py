@@ -15,6 +15,8 @@ from .domain.rotation_sources import BLANK_SOURCE_ID, is_blank_source
 from .library_database import LibraryStorageError
 
 ITEM_COLUMNS = "id,name,category_id,payload,captured_utc,rank,revision,trashed,deleted_utc,device_type,deleted_category_name,name_key"
+ITEM_DETAIL_COLUMNS = ",".join(f"i.{column}" for column in ITEM_COLUMNS.split(","))
+ITEM_METADATA_COLUMNS = ITEM_COLUMNS.replace(",payload,", ",")
 
 
 def _name_probe_keys(keys):
@@ -123,22 +125,37 @@ class LibraryRecords:
         return category
 
     def item(self, identity):
-        from .library_tag_records import read as read_tags
+        from .domain.hashtags import HashtagSet
+        from .library_tag_records import BOARD_TAG_PROJECTION
 
         row = self.connection.execute(
-            f"SELECT {ITEM_COLUMNS} FROM items WHERE id=?", (identity,)
+            f"SELECT {ITEM_DETAIL_COLUMNS}, {BOARD_TAG_PROJECTION} FROM items i WHERE i.id=?",
+            (identity,),
         ).fetchone()
         if row is None:
-            gone = self.connection.execute(
-                "SELECT 1 FROM markers WHERE id=?", (identity,)
-            ).fetchone()
-            raise LibraryError("item_gone" if gone else "item_missing")
+            self._missing_item(identity)
         try:
-            fields = self._item_fields(row)
+            fields = self._item_fields(row[:-1])
             self.category_state(row[2])
-            return LibraryItem(**fields, tags=read_tags(self, identity))
+            tags = HashtagSet.from_json(row[-1])
+            return LibraryItem(**fields, tags=tags)
         except ValueError, TypeError:
             raise LibraryStorageError("invalid_library_store") from None
+
+    def item_metadata(self, identity):
+        """Read the validated Board identity and lifecycle without its frame or tags."""
+        row = self.connection.execute(
+            f"SELECT {ITEM_METADATA_COLUMNS} FROM items WHERE id=?", (identity,)
+        ).fetchone()
+        if row is None:
+            self._missing_item(identity)
+        metadata = item_metadata_fields(row, products=self.products)
+        self.category_state(metadata["category_id"])
+        return metadata
+
+    def _missing_item(self, identity):
+        gone = self.connection.execute("SELECT 1 FROM markers WHERE id=?", (identity,)).fetchone()
+        raise LibraryError("item_gone" if gone else "item_missing")
 
     def _item_fields(self, row):
         """Shared full payload/metadata admission for point reads and startup scans."""
@@ -222,6 +239,53 @@ class LibraryRecords:
             from .rotation_records import remove_source
 
             remove_source(self, item.id)
+
+    def write_item_lifecycle(self, item, expected_revision):
+        """Settle a validated delete or restore without rewriting content or tags."""
+        mutable_board_identity(item.id)
+        updated = self.connection.execute(
+            "UPDATE main.items SET category_id=?,name=?,name_key=?,revision=?,trashed=?,deleted_utc=?,"
+            "deleted_category_name=? WHERE id=? AND revision=? AND trashed=?",
+            (
+                item.category_id,
+                item.name,
+                comparison_key(item.name).encode("utf-8"),
+                item.revision,
+                int(item.trashed),
+                item.deleted_utc,
+                item.deleted_category_name,
+                item.id,
+                expected_revision,
+                int(not item.trashed),
+            ),
+        )
+        if updated.rowcount != 1:
+            raise LibraryError("stale_revision")
+        self.changed = True
+        if item.trashed:
+            from .rotation_records import remove_source
+
+            remove_source(self, item.id)
+
+    def write_item_metadata(self, item, expected_revision):
+        """Update an active Board without rewriting its frame or tags."""
+        mutable_board_identity(item.id)
+        updated = self.connection.execute(
+            "UPDATE main.items SET name=?,name_key=?,category_id=?,captured_utc=?,revision=? "
+            "WHERE id=? AND revision=? AND trashed=0",
+            (
+                item.name,
+                comparison_key(item.name).encode("utf-8"),
+                item.category_id,
+                item.captured_utc,
+                item.revision,
+                item.id,
+                expected_revision,
+            ),
+        )
+        if updated.rowcount != 1:
+            raise LibraryError("stale_revision")
+        self.changed = True
 
     def _shift(self, start, delta):
         # Move the suffix into a disjoint positive range first: SQLite's unique

@@ -7,13 +7,18 @@ from .library_database import LibraryStorageError
 REFERENCE_BATCH = 64
 
 
-def validate_references(connection, references, version, check):
+def validate_references(connection, references, check):
     if not 0 < len(references) <= REFERENCE_BATCH:
         raise LibraryStorageError("invalid_library_store")
     identities = tuple(identity for identity, _revision in references)
-    tables = ("categories", "items", "markers", "rotations", "rotation_categories")
-    if version in (5, 6, 7, 9, 10):
-        tables += ("catalog_overlays",)
+    tables = (
+        "categories",
+        "items",
+        "markers",
+        "rotations",
+        "rotation_categories",
+        "catalog_overlays",
+    )
     marks = ",".join("?" for _ in identities)
     candidates = " UNION ALL ".join(
         f"SELECT id,revision,{priority} AS priority FROM {table} WHERE id IN ({marks})"

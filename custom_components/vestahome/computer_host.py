@@ -5,7 +5,8 @@ import time
 from functools import partial
 from uuid import uuid4
 
-from .computer_policy import ComputerPolicyStore, allows
+from .computer_policy import allows
+from .connected_role_store import ConnectedRoleStore
 from .gateway_approvals import ApprovalError
 from .gateway_commit_fence import CommitFence
 from .gateway_trusted_review import PairingReviewOwner
@@ -28,45 +29,32 @@ class Computers:
     def __init__(self, hass, library):
         self.hass, self.library = hass, library
         connected = getattr(library, "connected_library", None)
-        self.role_bound = getattr(library, "connected_required", False) or connected is not None
-        if self.role_bound:
-            from .connected_role_store import ConnectedRoleStore
-
-            self.store = (
-                connected.authority.store
-                if connected is not None
-                else ConnectedRoleStore(
-                    library.service._repository.database._path.with_name("roles.json")
-                )
+        self.store = (
+            connected.authority.store
+            if connected is not None
+            else ConnectedRoleStore(
+                library.service._repository.database._path.with_name(ConnectedRoleStore.filename)
             )
-        else:
-            self.store = ComputerPolicyStore(hass.config.path("vestahome", "computers.json"))
-        self.snapshot = None
+        )
         self.work = None
         self.backup_snapshot = None
         self.tokens = frozenset()
 
     @property
     def snapshot(self):
-        return self.store.snapshot if self.role_bound else self._snapshot
-
-    @snapshot.setter
-    def snapshot(self, value):
-        self._snapshot = value
+        return self.store.snapshot
 
     async def load(self, *, startup=False):
         def read():
-            if self.role_bound and not self.store.path.is_file():
+            if not self.store.path.is_file():
                 raise ApprovalError()
             return self.store.read()
 
         connected = getattr(self.library, "connected_library", None)
         call = partial(policy_call, read)
-        participant = (
-            connected if self.role_bound and connected is not None else self.library.service
-        )
+        participant = connected if connected is not None else self.library.service
         run = participant.async_startup_read if startup else participant._call
-        self.snapshot = await run(call)
+        await run(call)
 
     def manager(self):
         return self.hass.data.get("vestahome_gateway_management")
@@ -112,7 +100,6 @@ class Computers:
         if self.work is not None and not self.work.done():
             raise ApprovalError()
         self.retire()
-        self.snapshot = None
 
         def current():
             if self.hass.data.get(KEY) is not self or self.hass.is_stopping is not False:
@@ -127,9 +114,7 @@ class Computers:
                 run = (
                     self.library.service._backup_call if maintenance else self.library.service._call
                 )
-                self.snapshot = await run(
-                    partial(policy_call, self.store.change, revision, mutate, fence.claim)
-                )
+                await run(partial(policy_call, self.store.change, revision, mutate, fence.claim))
                 return self.snapshot
             finally:
                 fence.retire()
@@ -139,28 +124,6 @@ class Computers:
         # until status reload rather than retaining an old permission snapshot.
         self.work.add_done_callback(lambda task: task.exception() if not task.cancelled() else None)
         return await asyncio.shield(self.work)
-
-    def status(self):
-        value = self.snapshot
-        if value is None:
-            raise ApprovalError()
-        manager = self.manager()
-        return dict(
-            revision=str(value["revision"]),
-            auto_approve=value["auto_approve"],
-            restore_pending=value["restore_pending"],
-            ready=manager is not None and not manager.closed,
-            computers=[
-                dict(
-                    client=client,
-                    approved=row["approved"],
-                    publishing=row["publishing"],
-                    scheduling=row["scheduling"],
-                    shared_library=True,
-                )
-                for client, row in sorted(value["computers"].items())
-            ],
-        )
 
     async def approved(
         self, client, principal, *, check=None, label=None, customization=None, app_version=None
@@ -175,55 +138,43 @@ class Computers:
 
         def update(document):
             previous = document["computers"].get(client)
-            if self.role_bound:
-                if previous is not None and (previous["user"], previous["token"]) != (
-                    principal.user_id,
-                    principal.token_id,
-                ):
-                    raise ApprovalError()
-                if any(
-                    key != client and row["token"] == principal.token_id
-                    for key, row in document["computers"].items()
-                ):
-                    raise ApprovalError()
-                if previous is None:
-                    group = str(uuid4())
-                    document["groups"][group] = "User"
-                    document["computers"][client] = dict(
-                        user=principal.user_id, token=principal.token_id, group=group, approved=True
-                    )
-                    if customization is not None:
-                        from .connected_customization import profile
+            if previous is not None and (previous["user"], previous["token"]) != (
+                principal.user_id,
+                principal.token_id,
+            ):
+                raise ApprovalError()
+            if any(
+                key != client and row["token"] == principal.token_id
+                for key, row in document["computers"].items()
+            ):
+                raise ApprovalError()
+            if previous is None:
+                group = str(uuid4())
+                document["groups"][group] = "User"
+                document["computers"][client] = dict(
+                    user=principal.user_id, token=principal.token_id, group=group, approved=True
+                )
+                if customization is not None:
+                    from .connected_customization import profile
 
-                        document.setdefault("customizations", {})[group] = profile(customization)
-                else:
-                    previous["approved"] = True
-                if label is not None:
-                    document.setdefault("client_labels", {})[client] = label
-                if app_version is not None:
-                    from .connected_client_version import version
+                    document.setdefault("customizations", {})[group] = profile(customization)
+            else:
+                previous["approved"] = True
+            if label is not None:
+                document.setdefault("client_labels", {})[client] = label
+            if app_version is not None:
+                from .connected_client_version import version
 
-                    document.setdefault("client_versions", {})[client] = version(app_version)
-                return
-            for row in document["computers"].values():
-                if row["token"] == principal.token_id:
-                    row["approved"] = False
-            document["computers"][client] = dict(
-                user=principal.user_id,
-                token=principal.token_id,
-                approved=True,
-                publishing=previous["publishing"] if previous else True,
-                scheduling=previous["scheduling"] if previous else True,
-            )
+                document.setdefault("client_versions", {})[client] = version(app_version)
 
         await self.change(value["revision"], update, check)
         self.tokens = self.tokens | {principal.token_id}
 
     async def standing_consent(self, manager, value):
-        consent = value.get("auto_approval", value)
-        user = await self.hass.auth.async_get_user(
-            consent["user"] if self.role_bound else consent["approver_user"]
-        )
+        consent = value.get("auto_approval")
+        if consent is None:
+            raise ApprovalError()
+        user = await self.hass.auth.async_get_user(consent["user"])
         reviewer = StandingConsent(self, manager, value, user)
         reviewer.check_owner(manager.owner)
         return reviewer
@@ -348,9 +299,10 @@ class StandingConsent:
         self.computers, self.manager, self.snapshot, self.user = computers, manager, snapshot, user
 
     def check_owner(self, owner, *, check_snapshot=True):
-        consent = self.snapshot.get("auto_approval", self.snapshot)
-        token_id = consent["token"] if self.computers.role_bound else consent["approver_token"]
-        user_id = consent["user"] if self.computers.role_bound else consent["approver_user"]
+        consent = self.snapshot.get("auto_approval")
+        if consent is None:
+            raise ApprovalError()
+        token_id, user_id = consent["token"], consent["user"]
         token = self.computers.hass.auth.async_get_refresh_token(token_id)
         if (
             owner is not self.manager.owner

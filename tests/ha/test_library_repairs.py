@@ -15,7 +15,7 @@ async def test_library_repair_persists_until_confirmed_admission(hass):
     report_storage_admission(hass, "library_busy")
     assert issues.async_get_issue(DOMAIN, issue_id) is None
 
-    report_storage_admission(hass, "library_upgrade_failed")
+    report_storage_admission(hass, "unsupported_library_schema")
     issue = issues.async_get_issue(DOMAIN, issue_id)
     assert issue is not None
     assert issue.translation_key == issue_id

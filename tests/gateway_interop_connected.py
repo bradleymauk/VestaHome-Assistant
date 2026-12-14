@@ -11,13 +11,19 @@ from custom_components.vestahome.connected_role_store import ConnectedRoleStore
 from custom_components.vestahome.domain import rotation_json
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.message import LogicalMessage
+from custom_components.vestahome.domain.publication import PublishStatus
 from custom_components.vestahome.domain.rotations import BoardRotation, RotationEntry
 from custom_components.vestahome.domain.saved_rotation import ROOT_ID
 from custom_components.vestahome.domain.values import LOGICAL_VALUES
+from custom_components.vestahome.history_installation import HistoryInstallation
 from custom_components.vestahome.library_host import DATA_KEY, LibraryHost
-from custom_components.vestahome.library_installation import InstallationRepository
-from custom_components.vestahome.note_playground import NotePlayground
-from tests.test_note_playground import FileStore
+from custom_components.vestahome.library_installation import (
+    InstallationRepository,
+    packaged_catalog,
+)
+from custom_components.vestahome.note_history_store import open_installed_note
+from custom_components.vestahome.schedule_store import ScheduleStore
+from tests.test_history_repository import capture
 
 
 def current():
@@ -29,7 +35,37 @@ class Fence:
         current()
 
 
-async def setup(peer, delta_boards=None, metadata_rotations=0):
+async def setup_release_color_field(peer):
+    """Pair against a disposable current-schema release store and its actual manifest."""
+    await peer.library.async_stop(None)
+    fixture = peer.fixture
+    path = fixture.root / "release" / "library.sqlite3"
+    repository = InstallationRepository(path)
+    peer.library = LibraryHost(repository, fixture.execute)
+    fixture.hass.data[DATA_KEY] = peer.library
+    await peer.library.async_start()
+    if peer.library.error is not None:
+        raise ValueError("fixture_connected_unavailable")
+    roles = ConnectedRoleStore(path.with_name("roles.sqlite3"))
+
+    def authorize():
+        group = str(uuid4())
+
+        def enroll(value):
+            value["groups"][group] = "User"
+            value["computers"]["client-a"] = dict(
+                user=fixture.user.id, token=fixture.token.id, group=group, approved=True
+            )
+
+        roles.change(roles.read()["revision"], enroll, current)
+        return repository.validate_startup().collection_id
+
+    collection = await fixture.execute(authorize)
+    await peer.library.async_attach_connected_library(roles, current)
+    return {"collection": collection}
+
+
+async def setup(peer, delta_boards=None, metadata_rotations=0, *, current_schema=False):
     if peer.library.connected_library is not None:
         raise ValueError("fixture_connected_already_initialized")
     await peer.library.async_stop(None)
@@ -38,17 +74,20 @@ async def setup(peer, delta_boards=None, metadata_rotations=0):
 
     def seed():
         directory = fixture.root / "connected"
+        text = packaged_catalog(release=current_schema)
         directory.mkdir()
-        text = peer.library.service._repository.repository.text
         repository = ConnectedLibraryRepository(directory / "library.sqlite3", text)
         repository.create_fresh()
         repository.validate_startup()
-        roles = ConnectedRoleStore(directory / "roles.json")
+        roles = ConnectedRoleStore(directory / "roles.sqlite3")
         actors = {
             "browser": ServerActor(None, "synthetic-browser", "synthetic-browser-session", True),
             "client-a": ServerActor("client-a", fixture.user.id, fixture.token.id),
             "other": ServerActor("other", "synthetic-other-user", "synthetic-other-token"),
         }
+        primary_name = (
+            "Note Reviewer" if current_schema else ("界" * 100 if delta_boards else "Codex")
+        )
 
         def enroll(value):
             for client, actor in actors.items():
@@ -63,11 +102,9 @@ async def setup(peer, delta_boards=None, metadata_rotations=0):
                 value["computers"][client] = dict(
                     user=actor.user, token=actor.token, group=group, approved=True
                 )
-                if metadata_rotations or delta_boards:
+                if current_schema or metadata_rotations or delta_boards:
                     value.setdefault("customizations", {})[group] = dict(
-                        name=("界" * 100 if delta_boards else "Codex")
-                        if client == "client-a"
-                        else "Peer",
+                        name=primary_name if client == "client-a" else "Peer",
                         accent="#3B82F6",
                         preview="Realistic",
                     )
@@ -192,15 +229,30 @@ async def setup(peer, delta_boards=None, metadata_rotations=0):
     result = await fixture.execute(seed_rotation)
     for index in range(metadata_rotations):
         await fixture.execute(lambda index=index: seed_rotation(index))
+    history = (
+        HistoryInstallation(roles.path.with_name("history.sqlite3")) if current_schema else None
+    )
+    schedules = ScheduleStore(roles.path.with_name("schedules.sqlite3")) if current_schema else None
     peer.library = LibraryHost(
-        InstallationRepository(roles.path.with_name("library.sqlite3")), fixture.execute
+        (
+            InstallationRepository(roles.path.with_name("library.sqlite3"))
+            if current_schema
+            else InstallationRepository.for_catalog_fixture(roles.path.with_name("library.sqlite3"))
+        ),
+        fixture.execute,
+        history=history,
+        schedules=schedules,
     )
     fixture.hass.data[DATA_KEY] = peer.library
     await peer.library.async_start()
     if peer.library.error is not None:
         raise ValueError("fixture_connected_unavailable")
     await peer.library.async_attach_connected_library(roles, current)
-    peer.library.note_playground = NotePlayground(FileStore(fixture.root / "assistant-note.json"))
+    if history is not None:
+        peer.library.note_playground = await open_installed_note(peer.library.service)
+        await fixture.execute(
+            lambda: history.append(capture(1, source="playground"), PublishStatus.ACKNOWLEDGED, 0)
+        )
     if delta_boards is not None:
         live_repository = peer.library.connected_library.repository
         peer.peer_library_write = execute

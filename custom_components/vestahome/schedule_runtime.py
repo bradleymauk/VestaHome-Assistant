@@ -12,12 +12,14 @@ from .domain.rotations import BoardRotation
 from .domain.scheduling import (
     ScheduleError,
     allocate_due_slot,
+    dispatch_is_quiet,
     dispatch_miss,
     due_slots,
     instant,
-    is_quiet,
 )
 from .errors import DeliveryUncertain, LocalApiError, OperationBusy
+from .gateway_approvals import ApprovalError
+from .gateway_commit_fence import CommitFence
 from .library_database import LibraryStorageError
 from .rotation_run_records import RotationConflict
 from .schedule_wire import NATIVE_SCHEDULE_MAX_BYTES, encode, parse, public
@@ -37,6 +39,34 @@ _LIBRARY_FAILURE_CODES = frozenset(
 )
 
 
+class SchedulePublicationCommit:
+    """Bind publication settlement to the already-admitted occurrence."""
+
+    def __init__(self, store, captured, clock, *, deferred=None, admission=None):
+        self.store, self.captured, self.clock = store, captured, clock
+        self.deferred = deferred
+        self._fence = CommitFence(admission) if admission is not None else None
+
+    def attach(self, connection, history_path):
+        self.store.attach_to_history_transaction(connection, history_path)
+
+    def settle(self, connection):
+        self.store.settle_attached_publication(
+            connection, self.captured, self.clock(), deferred=self.deferred
+        )
+
+    def authorize_commit(self):
+        if self._fence is not None:
+            try:
+                self._fence.claim()
+            except ApprovalError:
+                raise ScheduleError("blocked") from None
+
+    def retire(self):
+        if self._fence is not None:
+            self._fence.retire()
+
+
 class ScheduleRuntime:
     """Injected clock/target seams let tests run without HA, sockets or real time."""
 
@@ -52,7 +82,7 @@ class ScheduleRuntime:
         start_rotation=None,
         target_visible=lambda _identity: True,
         target_visibility_stamp=lambda _identity: None,
-        dispatch_additional_target=None,
+        virtual_note_host=None,
         direct_note_allowed=lambda: True,
     ):
         self.service, self.resolve, self.timezone, self.clock = service, resolve, timezone, clock
@@ -74,7 +104,7 @@ class ScheduleRuntime:
         self.start_rotation = start_rotation
         self.target_visible = target_visible
         self.target_visibility_stamp = target_visibility_stamp
-        self.dispatch_additional_target = dispatch_additional_target
+        self.virtual_note_host = virtual_note_host
         self.direct_note_allowed = direct_note_allowed
         self.rotation_tick = None
         self.native_rotations = None
@@ -91,7 +121,7 @@ class ScheduleRuntime:
     def connected(self):
         return getattr(self.service, "connected_schedules", None)
 
-    async def pause_for_visibility(self, identities):
+    async def pause_for_visibility(self, identities, *, board_settings=None, admit=None):
         """Pause native and paired occurrences under the ledger's existing write fence."""
         connected = self.connected
         targets = set(identities)
@@ -103,13 +133,14 @@ class ScheduleRuntime:
             targets.update(key for key, native in binding.native.items() if native in identities)
             if virtual is not None and virtual.native in identities:
                 targets.add(virtual.identity)
-            state = await self.call(self.store.snapshot)
+            state = await self.call(self.store.read_active_targets, frozenset(targets))
             for row in state["entries"]:
-                if row["target_id"] in targets and row["state"] == "active":
-                    context = await connected.execution(row)
-                    if context is None:
-                        raise ScheduleError("target_unavailable")
-                    proofs[row["id"]] = (row["revision"], context)
+                context = await connected.execution(row)
+                if context is None:
+                    raise ScheduleError("target_unavailable")
+                proofs[row["id"]] = (row["revision"], context)
+
+        fence = CommitFence(admit) if admit is not None else None
 
         def check():
             if (
@@ -121,6 +152,11 @@ class ScheduleRuntime:
                 )
             ):
                 raise ScheduleError("target_unavailable")
+            if fence is not None:
+                try:
+                    fence.claim()
+                except ApprovalError:
+                    raise ScheduleError("unauthorized") from None
 
         def authorize(state, row):
             proof = proofs.get(row["id"])
@@ -128,15 +164,24 @@ class ScheduleRuntime:
                 raise ScheduleError("stale_schedules")
             proof[1].authorize(state, row)
 
-        await self.call(
-            self.store.pause_targets,
-            frozenset(targets),
-            authorize=authorize if connected is not None else None,
-            before_commit=check,
-        )
+        try:
+            await self.call(
+                self.store.pause_targets,
+                frozenset(targets),
+                authorize=authorize if connected is not None else None,
+                before_commit=check,
+                board_settings=board_settings,
+            )
+        finally:
+            if fence is not None:
+                fence.retire()
 
     def invalidate(self):
         self.epoch += 1
+
+    def check_execution_epoch(self, epoch):
+        if self.closed or self.activation_pending or self.epoch != epoch:
+            raise ScheduleError("target_unavailable")
 
     def start(self, create_task=asyncio.create_task):
         if self.task is None and not self.closed:
@@ -162,7 +207,7 @@ class ScheduleRuntime:
             value = (await shared.host.read(lambda: None)).document()["quiet_hours"]
             policy, timezone = quiet_from_shared(value), value["time_zone"]
         else:
-            value = await self.call(self.store.snapshot)
+            value = await self.call(self.store.read_snapshot)
             policy = value.get("quiet")
         connected, virtual_binding = self.connected, None
         if connected is not None and shared is not None:
@@ -195,10 +240,9 @@ class ScheduleRuntime:
             ):
                 raise ScheduleError("target_unavailable")
             if (
-                policy is not None
-                and not override
+                not override
                 and (virtual_binding is not None or not getattr(target, "virtual", False))
-                and is_quiet(policy, self.clock(), timezone)
+                and dispatch_is_quiet(policy, self.clock(), timezone)
             ):
                 raise ScheduleError("quiet_hours")
 
@@ -235,12 +279,45 @@ class ScheduleRuntime:
             except TimeoutError:
                 pass
 
-    async def _dispatch_local_target(self):
+    async def _settle_virtual_note_due(self):
         # A local storage failure must not stop unrelated device schedules.
+        from .frontend_targets import shared_execution_required
+
+        host = self.virtual_note_host
+        note = getattr(host, "note_playground", None)
+        if note is None:
+            return
+        connected = host.connected_library
+        owned = shared_execution_required(host)
+        epoch = self.epoch
+
+        def admission():
+            self.check_execution_epoch(epoch)
+            if (
+                getattr(self.service, "backup_paused", False)
+                or self.virtual_note_host is not host
+                or host.note_playground is not note
+                or host.connected_library is not connected
+                or shared_execution_required(host) != owned
+            ):
+                raise ScheduleError("target_unavailable")
+
+        async def review(rows):
+            if connected is None:
+                raise ScheduleError("connected_policy_required")
+            return await connected.schedule_requests.review_virtual_note_execution(rows)
+
         try:
-            await self.dispatch_additional_target(self.clock(), started=self.started_at)
+            await note.dispatch_schedules(
+                self.clock(),
+                started=self.started_at,
+                review_owned=review if owned else None,
+                admission=admission,
+            )
             self.reported_local_storage_failure = False
-        except OSError, ValueError:
+        except (OSError, ValueError) as error:
+            if isinstance(error, ScheduleError) and error.code in ("target_unavailable", "blocked"):
+                return
             if not self.reported_local_storage_failure:
                 _LOGGER.warning("Virtual schedule storage is unavailable.")
                 self.reported_local_storage_failure = True
@@ -253,9 +330,9 @@ class ScheduleRuntime:
         self.idle.clear()
         self.manual_task = asyncio.current_task()
         try:
-            if self.dispatch_additional_target is not None:
-                self._tick_stage = "additional_target"
-                await self._dispatch_local_target()
+            if self.virtual_note_host is not None:
+                self._tick_stage = "virtual_note_execution"
+                await self._settle_virtual_note_due()
             if self.rotation_tick is not None:
                 self._tick_stage = "rotation_tick"
                 await self.rotation_tick()
@@ -266,7 +343,8 @@ class ScheduleRuntime:
                 self._tick_stage = "rotation_sources"
                 await self.connected.reconcile_rotation_sources()
             self._tick_stage = "schedule_snapshot"
-            value = await self.call(self.store.snapshot)
+            observed = self.clock()
+            value = await self.call(self.store.read_due, observed)
             if value["state"] != "ready":
                 self.startup = False
                 return
@@ -281,7 +359,7 @@ class ScheduleRuntime:
                     return
                 if entry["state"] == "claimed":
                     await self.call(self.store.finish, entry, "interrupted", self.clock())
-            due_groups = due_slots(value["entries"], self.clock(), lambda entry: entry["target_id"])
+            due_groups = due_slots(value["entries"], observed, lambda entry: entry["target_id"])
             for (_, due), group in due_groups.items():
                 if self.closed:
                     return
@@ -332,26 +410,46 @@ class ScheduleRuntime:
             and not self.target_visible(native)
         ):
             return
+        candidate = execution.coordinator if execution is not None else self.resolve(native)
+        deferred = (
+            getattr(candidate, "virtual", False)
+            and getattr(candidate, "atomic_schedule_settlement", False)
+            and entry["message"].get("kind") is None
+        )
+        authorize = execution.authorize if execution is not None else None
         captured, quiet = await self.call(
             self.store.claim,
             entry["id"],
             entry["revision"],
             manual=request is not None,
             request=request,
-            **(
-                {"authorize": execution.authorize, "before_commit": execution.worker_check}
-                if execution is not None
-                else {}
-            ),
+            authorize=authorize,
+            before_commit=execution.worker_check if execution is not None else None,
+            review_only=deferred,
         )
         if captured is None:
             return
         native = execution.native if execution is not None else captured["target_id"]
-        target = note_target.owner if note_target is not None else self.resolve(native)
+        target = candidate if deferred or execution is not None else self.resolve(native)
         if execution is not None:
             quiet = execution.quiet
         manual = request is not None
         computer_token, computer_actor = None, None
+
+        async def finish(outcome, *, if_claimed=False):
+            if deferred:
+                await self.call(
+                    self.store.finish_uncommitted_virtual,
+                    captured,
+                    outcome,
+                    self.clock(),
+                    request=request,
+                    authorize=authorize,
+                )
+            else:
+                await self.call(
+                    self.store.finish, captured, outcome, self.clock(), if_claimed=if_claimed
+                )
 
         def computer_authority():
             if computer_token is not None:
@@ -374,22 +472,15 @@ class ScheduleRuntime:
                 computer_authority()
             if authority is not None:
                 authority()
-            if (
-                self.closed
-                or epoch != self.epoch
-                or (note_target is None and self.resolve(native) is not target)
-            ):
+            self.check_execution_epoch(epoch)
+            if execution is None and self.resolve(native) is not target:
                 raise ScheduleError("target_unavailable")
             due, now = instant(captured["local"], captured["zone"]), self.clock()
             if not manual and (reason := dispatch_miss(due, now, startup=startup)) is not None:
                 raise ScheduleError(reason)
             if (
                 (execution is not None or not getattr(target, "virtual", False))
-                and (
-                    is_quiet(quiet, now, captured["zone"])
-                    or not manual
-                    and is_quiet(quiet, due, captured["zone"])
-                )
+                and dispatch_is_quiet(quiet, now, captured["zone"], due=None if manual else due)
                 and not (manual and request["override_quiet"])
                 and not (execution is not None and approved(captured))
             ):
@@ -403,7 +494,7 @@ class ScheduleRuntime:
                 admission()
             except ScheduleError as error:
                 outcome = error.code
-            await self.call(self.store.finish, captured, outcome, self.clock())
+            await finish(outcome)
             return True
 
         from .publication_events import begin, end
@@ -413,6 +504,8 @@ class ScheduleRuntime:
 
         activity_token = SOURCE.set("manual" if manual else "schedule")
         outcome = "delivery_uncertain"
+        settlement = None
+        rotation = parent_settled = False
         try:
             if target is None or getattr(target, "closed", False):
                 raise ScheduleError("target_unavailable")
@@ -425,8 +518,6 @@ class ScheduleRuntime:
                 if audit is not None
                 else None
             )
-            if actor is None and getattr(self.service, "legacy_profiles", None) is not None:
-                actor = await self.call(self.service.legacy_profiles.schedule_actor, captured["id"])
             if audit is not None and execution is None:
                 computer_token = await self.call(
                     audit.resolve, self.store.store_id, "schedule_computer", captured["id"]
@@ -439,6 +530,22 @@ class ScheduleRuntime:
             publisher = manual_publisher if manual else None
             from .publication_scope import PublicationScope, publication_scope
 
+            content = decode(captured["message"])
+            rotation = type(content) is BoardRotation
+            from .history_installation import HistoryInstallation
+
+            if (
+                isinstance(getattr(self.service, "_history", None), HistoryInstallation)
+                if rotation
+                else getattr(target, "atomic_schedule_settlement", False)
+            ):
+                settlement = SchedulePublicationCommit(
+                    self.store,
+                    captured,
+                    self.clock,
+                    deferred=(request, authorize) if deferred else None,
+                    admission=admission if deferred else None,
+                )
             scope = (
                 PublicationScope(
                     execution.access,
@@ -449,15 +556,16 @@ class ScheduleRuntime:
                 if execution is not None
                 else None
             )
-            with publication_scope(actor if publisher is None else publisher, scope):
-                content = decode(captured["message"])
-                if type(content) is BoardRotation:
+            with publication_scope(
+                actor if publisher is None else publisher, scope, schedule=settlement
+            ):
+                if rotation:
                     if not content.sources_eligible:
                         raise ScheduleError("rotation_source")
                     if not content.has_required_occurrences:
                         raise ScheduleError("rotation_minimum")
                     if execution is None and self.native_rotations is not None:
-                        await self.native_rotations.start_scheduled(
+                        parent_settled = await self.native_rotations.start_scheduled(
                             captured,
                             content,
                             admission=admission,
@@ -467,7 +575,7 @@ class ScheduleRuntime:
                     elif self.start_rotation is None:
                         raise ScheduleError("target_unavailable")
                     else:
-                        await self.start_rotation(
+                        parent_settled = await self.start_rotation(
                             captured,
                             content,
                             admission=admission,
@@ -507,11 +615,13 @@ class ScheduleRuntime:
         except LocalApiError:
             outcome = "failed"
         except asyncio.CancelledError:
-            # A persisted claim survives until shutdown drain/restart marks it uncertain.
+            # Only a provider claim can survive without a joint publication.
             raise
         except Exception:
             outcome = "delivery_uncertain"
         finally:
+            if settlement is not None:
+                settlement.retire()
             if outcome in {
                 "blocked",
                 "quiet_hours",
@@ -525,7 +635,13 @@ class ScheduleRuntime:
                 event_attempt.settle("publish_blocked")
             end(event_token)
             SOURCE.reset(activity_token)
-        await self.call(self.store.finish, captured, outcome, self.clock())
+        if settlement is not None:
+            if outcome != "published" or rotation and not parent_settled:
+                # A lost publication reply can follow the joint commit. Only
+                # an unchanged claim may still be marked uncertain.
+                await finish(outcome, if_claimed=True)
+        else:
+            await finish(outcome)
         if not manual and outcome in {
             "quiet_hours",
             "late",
@@ -565,25 +681,42 @@ class ScheduleRuntime:
         self.idle.clear()
         self.manual_task = asyncio.current_task()
         try:
-            entry = {"id": request["id"], "revision": request["revision"]}
-            if connected_access is not None:
-                snapshot = await self.call(self.store.snapshot)
-                entry = next(
-                    (row for row in snapshot["entries"] if row["id"] == request["id"]), None
-                )
-                if entry is None or entry["revision"] != request["revision"]:
+            snapshot = await self.call(self.store.read_snapshot, entry=request["id"])
+            entry = next((row for row in snapshot["entries"] if row["id"] == request["id"]), None)
+            if entry is None or entry["revision"] != request["revision"]:
+                if connected_access is not None:
                     raise ScheduleError("stale_schedules")
-            await self.execute(
-                entry,
-                request=request,
-                authority=admission,
-                manual_access=connected_access,
-                manual_publisher=publisher,
+                # A native retry of a completed operation can only read the
+                # matching original even when the occurrence no longer exists.
+                await self.call(
+                    self.store.claim,
+                    request["id"],
+                    request["revision"],
+                    manual=True,
+                    request=request,
+                    review_only=True,
+                )
+            else:
+                await self.execute(
+                    entry,
+                    request=request,
+                    authority=admission,
+                    manual_access=connected_access,
+                    manual_publisher=publisher,
+                )
+            state = await self.call(
+                self.store.read_snapshot, entries=True, original=request["request_id"]
             )
-            state = await self.call(self.store.snapshot)
             receipt = next(
-                receipt for receipt in state["receipts"] if receipt["id"] == request["request_id"]
+                (
+                    receipt
+                    for receipt in state["receipts"]
+                    if receipt["id"] == request["request_id"]
+                ),
+                None,
             )
+            if receipt is None:
+                raise ScheduleError("stale_schedules")
             return encode(
                 {
                     **public(state),

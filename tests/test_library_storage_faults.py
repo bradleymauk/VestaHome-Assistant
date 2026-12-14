@@ -1,17 +1,12 @@
 """Native SQLite quota failures, never a filled OS volume or production store."""
 
 import sqlite3
-import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
-from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.message import LogicalMessage
-from custom_components.vestahome.domain.values import LOGICAL_VALUES
 from custom_components.vestahome.library_database import LibraryDatabase, LibraryStorageError
-from custom_components.vestahome.library_repository import SqliteLibrary
-from tools.library_storage_probe import seed
+from tools.connected_storage_probe import StorageFixture
 
 
 class ObservedConnection:
@@ -40,20 +35,23 @@ class ObservedConnection:
 
 class StorageFaultTests(unittest.TestCase):
     def setUp(self):
-        directory = tempfile.TemporaryDirectory(prefix="vestahome-library-probe-")
-        self.addCleanup(directory.cleanup)
-        self.path = Path(directory.name) / "library.sqlite3"
-        self.store = SqliteLibrary(self.path)
+        self.fixture = StorageFixture(100, "Flagship", concentrated=True)
+        self.addCleanup(self.fixture.close)
+        self.store = self.fixture.repository
+        self.path = self.store.database._path
 
     def test_native_full_during_overwrite_rolls_back_archive_rank_receipt_and_generation(self):
-        self.store.database.create()
-        longest = max(LOGICAL_VALUES, key=lambda value: (len(value), value))
-        original = self.store.create(
-            "Original", SAVED_CATEGORY_ID, LogicalMessage([[longest] * 22 for _ in range(6)])
+        original = self.fixture.request("get", identity=self.fixture.ids[-1])
+        intent = self.fixture.intent(
+            "overwrite",
+            dict(
+                identity=original["id"],
+                revision=original["revision"],
+                message=LogicalMessage.blank().to_data(),
+            ),
         )
-        args = ("overwrite", original.id, original.revision, LogicalMessage.blank())
-        token = self.store.prepare(*args)
-        generation, codes = self.store.generation, []
+        token = self.fixture.request("prepare", **intent)
+        generation, codes = self.fixture.request("policy")["generation"], []
         connect = self.store.database._connect
 
         def limited(*, readonly):
@@ -65,20 +63,19 @@ class StorageFaultTests(unittest.TestCase):
 
         with patch.object(self.store.database, "_connect", side_effect=limited):
             with self.assertRaisesRegex(LibraryStorageError, "^library_unavailable$"):
-                self.store.execute(token, *args)
+                self.fixture.commit(intent, token)
         self.assertIn(sqlite3.SQLITE_FULL, codes)
         self.store.validate_startup()
-        self.assertEqual(self.store.get(original.id), original)
-        self.assertEqual(self.store.generation, generation)
-        self.assertEqual(self.store.page_items(trashed=True).entries, ())
-        self.assertIsNone(self.store.reconcile(token))
-        result = self.store.execute(token, *args)
-        self.assertEqual(len(result.references), 2)
-        self.assertEqual(self.store.execute(token, *args), result)
-        self.assertEqual(len(self.store.page_items(trashed=True).entries), 1)
+        self.assertEqual(self.fixture.request("get", identity=original["id"]), original)
+        self.assertEqual(self.fixture.request("policy")["generation"], generation)
+        self.assertEqual(self.fixture.request("items", trashed=True)["entries"], [])
+        self.assertIsNone(self.fixture.request("reconcile", token=token["token"]))
+        result = self.fixture.commit(intent, token)
+        self.assertEqual(len(result["references"]), 2)
+        self.assertEqual(self.fixture.commit(intent, token), result)
+        self.assertEqual(len(self.fixture.request("items", trashed=True)["entries"]), 1)
 
     def test_native_full_during_backup_preserves_source_and_unacknowledged_target(self):
-        seed(self.path, 1000)
         before = self.path.read_bytes()
         destination = self.path.with_name("limited.sqlite3")
         codes = []
@@ -93,13 +90,11 @@ class StorageFaultTests(unittest.TestCase):
 
         with patch.object(LibraryDatabase, "_connect", limited):
             with self.assertRaisesRegex(LibraryStorageError, "^library_unavailable$"):
-                self.store.database.backup(destination)
+                self.store.backup(destination)
         self.assertIn(sqlite3.SQLITE_FULL, codes)
         self.assertEqual(self.path.read_bytes(), before)
         self.assertTrue(destination.exists())
         self.store.validate_startup()
         with self.assertRaisesRegex(LibraryStorageError, "backup_already_exists"):
-            self.store.database.backup(destination)
-        recovered = self.path.with_name("verified.sqlite3")
-        self.store.database.backup(recovered)
-        SqliteLibrary(recovered).validate_startup()
+            self.store.backup(destination)
+        self.assertGreater(self.fixture.copy_and_reopen(), 0)

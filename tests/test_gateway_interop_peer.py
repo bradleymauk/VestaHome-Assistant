@@ -3,7 +3,10 @@
 import base64
 import json
 import unittest
+from datetime import UTC, datetime
+from functools import partial
 
+from custom_components.vestahome.connected_library_authority import ServerActor
 from tests.gateway_interop_peer import Peer
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 
@@ -33,25 +36,17 @@ class InteropPeerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(denied["failure"].startswith("GatewayAuthorizationError:"))
 
     async def test_unresumed_client_cannot_read_seeded_private_library(self):
-        request = {
-            "version": 1,
-            "kind": "library-read",
-            "request": "11111111-1111-4111-8111-111111111111",
-            "page": "categories",
-            "after": None,
-            "stamp": None,
-        }
+        setup = await self.peer.command({"op": "connected-setup", "delta_boards": 0})
+        before = await self.peer.fixture.execute(self.peer.library_digest)
+        request = dict(version=2, op="get", identity=setup["hidden"])
         result = await self.peer.command(
             {"op": "exchange", "payload": base64.b64encode(json.dumps(request).encode()).decode()}
         )
         self.assertEqual(result["error"], "unconfirmed")
         self.assertEqual(set(result), {"error", "failure"})
-        self.assertTrue(result["failure"].startswith("ApprovalError:"))
-        saved = await self.peer.command({"op": "inspect"})
-        self.assertEqual(saved["revision"], 1)
-        self.assertEqual(saved["counts"], {"library-read": 1})
-        self.assertTrue(saved["payloadPreserved"])
-        self.assertTrue(saved["capturePreserved"])
+        self.assertTrue(result["failure"].startswith("GatewayAuthorizationError:"))
+        self.assertEqual(self.peer.counts, {"invalid": 1})
+        self.assertEqual(await self.peer.fixture.execute(self.peer.library_digest), before)
 
     async def test_peer_delta_controls_are_bound_to_disposable_connected_fixture(self):
         setup = await self.peer.command({"op": "connected-setup", "delta_boards": 0})
@@ -85,23 +80,36 @@ class InteropPeerTests(unittest.IsolatedAsyncioTestCase):
                 await self.peer.command(value)
         saved = await self.peer.command({"op": "inspect"})
         self.assertEqual(saved["counts"], {})
-        self.assertEqual(saved["name"], "Interop original")
-        self.assertEqual(saved["revision"], 1)
+        self.assertTrue(saved["libraryPreserved"])
         self.assertNotIn("token", self.ready)
 
     async def test_edit_capture_uses_controlled_clock_even_when_time_does_not_advance(self):
-        service = self.peer.library.service
-        original = self.peer.original
-        for name, advance in (("Same clock", False), ("Advanced clock", True)):
-            if advance:
-                self.assertEqual(
-                    await self.peer.command({"op": "advance-library-clock"}), {"advanced": True}
-                )
-            item = await service.async_get(self.peer.identity)
-            args = (item.id, item.revision, name, item.category_id)
-            token = await service.async_prepare("edit", *args)
-            await service.async_execute(token, "edit", *args)
-            saved = await service.async_get(item.id)
-            self.assertEqual(saved.revision, item.revision + 1)
-            self.assertEqual(saved.message, original.message)
-            self.assertEqual(saved.captured_utc == original.captured_utc, not advance)
+        await self.peer.command({"op": "connected-setup", "delta_boards": 0})
+        connected = self.peer.library.connected_library
+        repository = connected.repository
+        execute = self.peer.fixture.execute
+        actor = ServerActor("other", "synthetic-other-user", "synthetic-other-token")
+
+        def read(identity):
+            return repository.query(
+                connected.authority.capture(actor), {"op": "get", "identity": identity}
+            )
+
+        def set_clock(day):
+            repository.now = lambda: datetime(2026, 10, day, tzinfo=UTC)
+
+        await execute(partial(set_clock, 1))
+        created = await self.peer.command({"op": "peer-library-create", "index": 1})
+        identity, revision = created["references"][0]
+        original = await execute(partial(read, identity))
+        for day in (1, 2):
+            await execute(partial(set_clock, day))
+            result = await self.peer.command(
+                dict(op="peer-library-edit", kind="edit", identity=identity, revision=revision)
+            )
+            next_revision = result["references"][0][1]
+            self.assertEqual(int(next_revision), int(revision) + 1)
+            revision = next_revision
+            saved = await execute(partial(read, identity))
+            self.assertEqual(saved["message"], original["message"])
+            self.assertEqual(saved["captured_utc"] == original["captured_utc"], day == 1)

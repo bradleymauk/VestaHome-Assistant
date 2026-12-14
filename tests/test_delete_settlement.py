@@ -24,7 +24,7 @@ class DeleteSettlementTests(ConnectedLibraryFixture, unittest.TestCase):
         def read(catalog):
             first = catalog.records.item(board["id"])
             catalog.connection.execute(
-                "UPDATE items SET revision=revision+1 WHERE id=?", (board["id"],)
+                "UPDATE main.items SET revision=revision+1 WHERE id=?", (board["id"],)
             )
             second = catalog.records.item(board["id"])
             self.assertIs(first.message, second.message)
@@ -46,12 +46,12 @@ class DeleteSettlementTests(ConnectedLibraryFixture, unittest.TestCase):
             bits[0][0] = "A"
             changed = LogicalMessage(bits)
             catalog.connection.execute(
-                "UPDATE items SET payload=? WHERE id=?", (changed.to_json(), board["id"])
+                "UPDATE main.items SET payload=? WHERE id=?", (changed.to_json(), board["id"])
             )
             self.assertEqual(records.item(board["id"]).message, changed)
             for invalid in ('{"version":1,"version":1}', "invalid"):
                 catalog.connection.execute(
-                    "UPDATE items SET payload=? WHERE id=?", (invalid, board["id"])
+                    "UPDATE main.items SET payload=? WHERE id=?", (invalid, board["id"])
                 )
                 with self.assertRaises(LibraryStorageError):
                     records.item(board["id"])
@@ -68,7 +68,7 @@ class DeleteSettlementTests(ConnectedLibraryFixture, unittest.TestCase):
                 bits = [list(row) for row in first.bits]
                 bits[0][index] = "A"
                 catalog.connection.execute(
-                    "UPDATE items SET payload=? WHERE id=?",
+                    "UPDATE main.items SET payload=? WHERE id=?",
                     (LogicalMessage(bits).to_json(), board["id"]),
                 )
                 records.item(board["id"])

@@ -1,21 +1,30 @@
-"""First-release group-role schema using the retained computer-policy CAS store.
+"""First-release group-role authority backed by retained SQLite rows.
 
 Explicit trusted-host composition only: no default path, v1 upgrade or reset.
 Every write requires a live host authority callback immediately before commit.
-The host must serialize/drain work as it does for ComputerPolicyStore; this
-worker boundary never grants management rights to a calling computer.
+The host serializes and drains work. The SQLite transaction supplies the
+compare-and-save boundary even across independently opened owners.
 """
 
 import json
 import unicodedata
+from pathlib import Path
 from types import MappingProxyType
 from uuid import uuid4
 
-from .computer_policy import AUTHORITY_REFRESH_SCOPES, ComputerPolicyStore
+from .computer_policy import AUTHORITY_REFRESH_SCOPES, _io_failure
+from .connected_role_rows import (
+    ROLE_DATABASE,
+    decode_role_rows,
+    open_role_rows,
+    read_role_rows,
+    write_role_rows,
+)
 from .domain.connected_access import ROLES, Principal, group_identity
 from .gateway_approvals import ApprovalError
 from .gateway_authorization import _identity
 from .library_read_timing import policy_stage
+from .refresh_changes import changed
 
 
 def initial():
@@ -51,6 +60,7 @@ def validate(value):
     if type(value) is not dict or set(value) - {
         "client_versions",
         "client_labels",
+        "client_platforms",
         "customizations",
         "customization_operations",
         "auto_approval",
@@ -146,24 +156,30 @@ def validate(value):
             raise ApprovalError()
         if row["approved"]:
             tokens.add(binding)
+    from .connected_client_platform import validate_platforms
+
+    validate_platforms(value)
     if len(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()) > 262144:
         raise ApprovalError()
     return value
 
 
-class ConnectedRoleStore(ComputerPolicyStore):
+class ConnectedRoleStore:
     """Stable group authority and bounded display metadata; presentation grants no access."""
 
     initial = staticmethod(initial)
     validate = staticmethod(validate)
-    marker_bytes = b"computers-v2\n"
+    filename = ROLE_DATABASE
+    marker_bytes = b"roles-sqlite-v1\n"
 
     def __init__(self, path):
-        super().__init__(path)
+        self.path = Path(path)
+        self.marker = self.path.with_suffix(".registered")
         self.execution_epoch = 0
         self._snapshot = None
         self._writing = False
-        self._validated_bytes = None
+        self._observed = False
+        self._validated_rows = None
         self._validated_document = None
         if not self.path.is_absolute():
             raise ApprovalError()
@@ -180,46 +196,32 @@ class ConnectedRoleStore(ComputerPolicyStore):
         """Freshly verified immutable input; callers must resolve authority anew."""
         with policy_stage("role_store"):
             try:
-                value = super().read()
+                with open_role_rows(self.path, self.marker, self.marker_bytes) as connection:
+                    if connection is None:
+                        if self._observed:
+                            raise ApprovalError()
+                        value = _freeze_document(self.initial())
+                    else:
+                        self._observed = True
+                        value = self._decode_rows(read_role_rows(connection))
             except BaseException:
                 self._clear_document_cache()
                 raise
-            if type(value) is dict:
-                value = _freeze_document(value)
             if not self._writing and self._snapshot != value:
-                self._publish_snapshot(value)
+                self._snapshot = value
             return value
 
     def _clear_document_cache(self):
-        self._validated_bytes = self._validated_document = None
+        self._validated_rows = self._validated_document = self._snapshot = None
 
-    def _decode_document(self, data):
-        # The base reader has freshly checked paths, marker and bounded source
-        # bytes. Only identical bytes can reuse pure JSON/schema work; authority
-        # captures and decisions still run. Mutable readers copy at their boundary.
-        if self._validated_document is not None and self._validated_bytes == data:
+    def _decode_rows(self, rows):
+        # A fresh SQLite read owns the row image. Identical rows can reuse only
+        # immutable decoding, never an authorization decision.
+        if self._validated_document is not None and self._validated_rows == rows:
             return self._validated_document
-        self._clear_document_cache()
-        value = super()._decode_document(data)
-        self._validated_document = _freeze_document(value)
-        self._validated_bytes = data
+        self._validated_document = _freeze_document(self.validate(decode_role_rows(rows)))
+        self._validated_rows = rows
         return self._validated_document
-
-    def _publish_snapshot(self, value):
-        def freeze(part):
-            return (
-                MappingProxyType({key: freeze(item) for key, item in part.items()})
-                if type(part) is dict
-                else part
-            )
-
-        self._snapshot = freeze(value)
-
-    def _after_replace(self, value, refresh_scopes):
-        self._clear_document_cache()
-        # Approval watchers can wake before the worker finishes directory sync.
-        self._publish_snapshot(value)
-        super()._after_replace(value, refresh_scopes)
 
     def change(self, expected, mutate, before_commit=None):
         # Synchronous dispatch guards observe revocation before the worker can commit.
@@ -268,9 +270,42 @@ class ConnectedRoleStore(ComputerPolicyStore):
             raise ApprovalError()
         self._writing = True
         self._clear_document_cache()
-        self._snapshot = None
         try:
-            return super().change(expected, mutate, before_commit, refresh_scopes=refresh_scopes)
+            create = expected == 0 and not self._observed
+            with open_role_rows(
+                self.path, self.marker, self.marker_bytes, write=True, create=create
+            ) as connection:
+                if connection is None:
+                    raise ApprovalError()
+                initial = connection.execute("SELECT 1 FROM role_state").fetchone() is None
+                if initial:
+                    if not create or self.marker.exists():
+                        raise ApprovalError()
+                    rows = ((0, 0, 0), (), (), (), (), (), ())
+                    value = self.initial()
+                else:
+                    rows = read_role_rows(connection)
+                    value = _copy_document(self._decode_rows(rows))
+                if value["revision"] != expected:
+                    raise ApprovalError()
+                prior_platforms = value.get("client_platforms", {}).copy()
+                mutate(value)
+                if prior_platforms:
+                    from .connected_client_platform import discard_rebound_platforms
+
+                    discard_rebound_platforms(value, prior_platforms)
+                value["revision"] += 1
+                self.validate(value)
+                write_role_rows(connection, rows, value)
+                before_commit()
+            self._observed = True
+            self._snapshot = _freeze_document(value)
+            if refresh_scopes:
+                changed(self, *refresh_scopes)
+            return value
+        except OSError as error:
+            _io_failure("transaction", error)
+            raise
         finally:
             self._writing = False
             try:

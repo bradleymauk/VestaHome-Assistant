@@ -28,7 +28,7 @@ import {publicationControls} from './publication-controls.js';
 import {installBoardColors} from './board-editor-colors.js';
 import {bindBoardEditorPointer,boardCellAt,boardEditingSurface,routeBoardEditorKey} from './board-editor-input.js';
 import {NotePlayground} from './note-playground.js';
-import {VIRTUAL_NOTE_DISPLAY_NAME,VIRTUAL_NOTE_STARTUP_ENTRY_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,noteBoardIdentity,physicalNoteTargets,readCurrentNote,readNoteSnapshot} from './note-board-settings.js';
+import {VIRTUAL_NOTE_STARTUP_ENTRY_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,noteBoardIdentity,physicalNoteTargets,readCurrentNote,readNoteSnapshot} from './note-board-settings.js';
 import {BOARD_SETTINGS_TEXT} from './settings-text.js';
 import {renderNotePreview} from './board-renderer.js';
 class VestaHomeWorkspace extends VestaHomeView {
@@ -197,7 +197,7 @@ class VestaHomeWorkspace extends VestaHomeView {
         'Check the current board before clearing the original. This will not resend the draft.',
       details:target.name,
       approve:quiet?UI_LABELS.PublishNow:'acknowledge uncertainty',
-      paint:host=>renderNotePreview(host,frame.bits.flat(),this.capabilities.display,target.name),
+      paint:host=>renderNotePreview(host,frame.bits.flat(),this.capabilities.display,boardDisplayName(target,this.hass)),
     });
   }
 
@@ -353,7 +353,7 @@ class VestaHomeWorkspace extends VestaHomeView {
     const scheduled=this.schedulePanel?.scheduledMode;
     this.send.disabled=scheduled?!this.schedulePanel.canSubmitInline(note):!note.canPublish;
     this.send.title=scheduled&&this.schedulePanel.inlinePending(note)?INLINE_SCHEDULE_RECOVERY
-      :(scheduled?UI_LABELS.ScheduleActionTooltip:UI_LABELS.PublishActionTooltip).replace('{0}',note.physicalTarget?.name??VIRTUAL_NOTE_DISPLAY_NAME);
+      :(scheduled?UI_LABELS.ScheduleActionTooltip:UI_LABELS.PublishActionTooltip).replace('{0}',boardDisplayName(note.physicalTarget??noteBoardIdentity(note.snapshot),this.hass));
     this.refresh.title=UI_LABELS.RefreshCurrentBoard;
     this.refresh.setAttribute('aria-label',UI_LABELS.RefreshCurrentBoard);
   }
@@ -370,7 +370,8 @@ class VestaHomeWorkspace extends VestaHomeView {
       virtual:'Virtual Playground is available',connected:'Board is connected'}[state];
   }
   paintCurrentVisual(cells) {
-    if(this.notePlayground?.active)renderNotePreview(this.current,cells,this.capabilities.display,this.notePlayground.physicalTarget?.name??VIRTUAL_NOTE_DISPLAY_NAME);
+    const note=this.notePlayground;
+    if(note?.active)renderNotePreview(this.current,cells,this.capabilities.display,boardDisplayName(note.physicalTarget??noteBoardIdentity(note.snapshot),this.hass));
     else super.paintCurrentVisual(cells);
   }
   switchTransitionSettings(product) {

@@ -20,8 +20,11 @@ const NOT_CONFIRMED=B.boardSettingsWereNotConfirmedRefreshBoard;
 // Decorative identity only, never an outbound draft. Match WPF's explicit overflow marker.
 export function boardIdentityPreview(name,location,glyphs={},product='Flagship'){
   const rows=product==='Note'?NOTE_ROWS:ROWS,columns=product==='Note'?NOTE_COLUMNS:COLUMNS;
-  const bits=Array(rows*columns).fill('Blank'),area=[...`LOCATION: ${location}`.trim().toUpperCase()],title=[...name.trim().toUpperCase()];
-  const areaRows=Math.min(2,Math.max(1,Math.ceil(area.length/columns))),nameRows=Math.min(rows-areaRows,Math.max(1,Math.ceil(title.length/columns)));
+  const bits=Array(rows*columns).fill('Blank'),title=[...name.trim().toUpperCase()];
+  const label=`LOCATION: ${location}`.trim().toUpperCase();
+  const compact=product==='Note'&&title.length>columns&&[...label].length>columns;
+  const area=[...(compact?location.trim().toUpperCase():label)];
+  const areaRows=compact?1:Math.min(2,Math.max(1,Math.ceil(area.length/columns))),nameRows=Math.min(rows-areaRows,Math.max(1,Math.ceil(title.length/columns)));
   const lines=(text,start,count,center)=>{
     const capacity=count*columns,label=text.length>capacity?[...text.slice(0,capacity-3),'.','.','.']:text;
     for(let row=0;row<count;row++){
@@ -29,15 +32,20 @@ export function boardIdentityPreview(name,location,glyphs={},product='Flagship')
       segment.forEach((character,index)=>{bits[offset+index]=glyphs[character]??glyphs['?']??'Blank';});
     }
   };
-  lines(title,Math.floor((rows-areaRows-nameRows)/2),nameRows,true);lines(area,rows-areaRows,areaRows,false);return bits;
+  const wordBreak=title.slice(0,columns+1).lastIndexOf(' ');
+  if(compact&&wordBreak>0&&title.length-wordBreak-1<=columns){
+    lines(title.slice(0,wordBreak),0,1,true);
+    lines(title.slice(wordBreak+1),1,1,true);
+  }else lines(title,Math.floor((rows-areaRows-nameRows)/2),nameRows,true);
+  lines(area,rows-areaRows,areaRows,false);return bits;
 }
 export class BoardSettingsPanel {
   constructor(settings){
-    this.settings=settings;this.workspace=settings.workspace;this.client=new BoardSettingsClient(()=>this.workspace.hass,{management:true});this.native=new BoardNativeActions(this);this.fields=new Map();
+    this.settings=settings;this.workspace=settings.workspace;this.client=new BoardSettingsClient(()=>this.workspace.hass);this.native=new BoardNativeActions(this);this.fields=new Map();
     this.host=settings.q('[data-board-settings]');this.generation=0;this.busy=false;this.snapshot=null;this.inputs=new Map();
     this.note=new NoteBoardSettings(()=>this.workspace.hass,
-      ()=>this.settings.dialog.open&&this.settings.pageName==='boards'&&this.workspace.isConnected,()=>this.syncNoteCard());
-    this.host.innerHTML=`<form><div class="settings-board-tabs" data-board-tabs><button type="button" data-board-kind="physical">Physical</button><button type="button" data-board-kind="virtual">Virtual</button></div><div data-board-recovery></div><div data-board-rows class="settings-board-list"></div><label class="settings-accessible-help">${UI_LABELS.StartupBoard}<select data-preferred tabindex="-1"></select></label><p data-board-missing-default class="muted" hidden></p>
+      ()=>this.settings.dialog.open&&this.settings.pageName==='boards'&&this.workspace.isConnected,()=>this.drawRows({retainEditor:true}));
+    this.host.innerHTML=`<form><div class="library-tab-strip" data-board-tabs><button type="button" data-board-kind="physical">Physical</button><button type="button" data-board-kind="virtual">Virtual</button></div><div data-board-recovery></div><div data-board-rows class="settings-board-list"></div><label class="settings-accessible-help">${UI_LABELS.StartupBoard}<select data-preferred tabindex="-1"></select></label><p data-board-missing-default class="muted" hidden></p>
       <p data-board-error class="error" role="alert"></p><p data-board-status role="status"></p>
       <footer><button type="button" data-board-refresh>${UI_LABELS.DiagnosticsRefresh}</button><button type="button" data-board-cancel>${UI_LABELS.Cancel}</button><button type="submit" data-board-save class="primary">${UI_LABELS.Save}</button></footer></form>`;
     this.q('form').onsubmit=event=>{event.preventDefault();this.save();};
@@ -170,8 +178,8 @@ export class BoardSettingsPanel {
         }
       }
     }
-    const options=[new Option(B.noPreferredBoard,''),...value.boards.filter(board=>board.visible!==false).map(board=>new Option(boardDisplayName(board)+(board.available?'':' · Unavailable'),board.entry_id))];
-    options.push(new Option(VIRTUAL_NOTE_DISPLAY_NAME,VIRTUAL_NOTE_STARTUP_ENTRY_ID));
+    const options=[new Option(B.noPreferredBoard,''),...value.boards.filter(board=>board.visible!==false).map(board=>new Option(this.displayName(board)+(board.available?'':' · Unavailable'),board.entry_id))];
+    options.push(new Option(this.displayName(this.noteIdentity(this.note?.snapshot)),VIRTUAL_NOTE_STARTUP_ENTRY_ID));
     if(value.preferred_entry_id&&value.preferred_entry_id!==VIRTUAL_NOTE_STARTUP_ENTRY_ID&&!value.boards.some(board=>board.entry_id===value.preferred_entry_id))options.push(new Option(B.unavailableBoardNotConfigured,value.preferred_entry_id));
     this.q('[data-preferred]').replaceChildren(...options);this.q('[data-preferred]').value=value.preferred_entry_id??'';
     this.draw();
@@ -183,11 +191,11 @@ export class BoardSettingsPanel {
     const area=this.snapshot?.areas?.find(area=>area.area_id===board?.area_id)?.name||(board?.area_id?B.unavailableArea:'');
     if(board?.product==='Note'){
       const glyphs=this.workspace.capabilities.glyphs||this.workspace.draft?.glyphs||{};
-      const bits=sample?Array(NOTE_ROWS*NOTE_COLUMNS).fill('Blank'):boardIdentityPreview(boardDisplayName(board),area,glyphs,'Note');
+      const bits=sample?Array(NOTE_ROWS*NOTE_COLUMNS).fill('Blank'):boardIdentityPreview(this.displayName(board),area,glyphs,'Note');
       renderNotePreview(visual,bits,this.workspace.capabilities.display);
       return visual;
     }
-    const glyphs=this.workspace.capabilities.glyphs||this.workspace.draft?.glyphs||{},bits=board?boardIdentityPreview(boardDisplayName(board),area,glyphs):Array(132).fill('Blank');
+    const glyphs=this.workspace.capabilities.glyphs||this.workspace.draft?.glyphs||{},bits=board?boardIdentityPreview(this.displayName(board),area,glyphs):Array(132).fill('Blank');
     if(label){const text=[...label.toUpperCase()],start=sample?7+Math.floor((7-text.length)/2):66+Math.floor((22-text.length)/2);text.forEach((character,index)=>{bits[start+index]=glyphs[character]??'Blank';});}
     if(sample)visual.dataset.appearanceSample='true';
     this.workspace.libraryPanel.renderer(visual,bits,this.workspace.capabilities.display);
@@ -209,7 +217,7 @@ export class BoardSettingsPanel {
     for(const row of this.q('[data-board-rows]').children){const selected=row.dataset.boardId===identity;row.dataset.selected=String(selected);row.setAttribute('aria-current',String(selected));}
   }
   closeNoteSettings(){
-    this.note.close();this.syncNoteCard();
+    this.note.close();this.drawRows({retainEditor:true});
   }
   boardCard(id,title){
     const row=document.createElement('section'),identity=document.createElement('div'),name=document.createElement('strong'),actions=document.createElement('div');
@@ -243,26 +251,31 @@ export class BoardSettingsPanel {
     button.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"/></svg>';
     return button;
   }
+  toggleStartupBoard(entryId,available){
+    if(!available||!this.snapshot||this.snapshot.recovery||this.busy||this.client.uncertain)return;
+    const selected=this.q('[data-preferred]');
+    selected.value=selected.value===entryId?'':entryId;
+    this.q('[data-board-status]').textContent='';this.draw();
+  }
   noteCard(){
     const note=this.note?.snapshot;
     if(!note)return null;
-    const {row,identity,actions,action}=this.boardCard(VIRTUAL_NOTE_WORKSPACE_TARGET_ID,VIRTUAL_NOTE_DISPLAY_NAME);
+    const name=this.displayName(this.noteIdentity(note));
+    const {row,identity,actions,action}=this.boardCard(VIRTUAL_NOTE_WORKSPACE_TARGET_ID,name);
     row.dataset.boardKind='virtual';
     if(note.profile?.area_id){const room=boardRoom({area_id:note.profile.area_id},this.workspace.hass);room.classList.add('settings-board-location');identity.append(room);}
-    const visual=document.createElement('div');visual.className='board settings-board-thumbnail';visual.dataset.finish=note.profile?.appearance??'Black';
-    visual.setAttribute('aria-hidden','true');
-    renderNotePreview(visual,note.bits,this.workspace.capabilities.display);
+    const visual=this.thumbnail(note.profile?.appearance??'Black',this.noteIdentity(note));
     this.markHiddenPreview(visual,note.visible);
-    editButton(action(UI_LABELS.LibraryCategoryEdit,()=>this.openNoteEditor(this.note.snapshot)),UI_LABELS.LibraryCategoryEdit+' — '+VIRTUAL_NOTE_DISPLAY_NAME).dataset.noteSetting='edit';
+    editButton(action(UI_LABELS.LibraryCategoryEdit,()=>this.openNoteEditor(this.note.snapshot)),UI_LABELS.LibraryCategoryEdit+' — '+name).dataset.noteSetting='edit';
     this.visibilityButton(action,note.visible,()=>this.changeNotePreference('visible')).dataset.noteSetting='visible';
     const preferred=this.q('[data-preferred]');
-    this.favoriteButton(action,UI_LABELS.StartupBoard,note.visible&&preferred.value===VIRTUAL_NOTE_STARTUP_ENTRY_ID,note.visible,()=>{
-      if(!this.snapshot||this.snapshot.recovery||this.busy||this.client.uncertain||!this.note.snapshot?.visible)return;
-      preferred.value=preferred.value===VIRTUAL_NOTE_STARTUP_ENTRY_ID?'':VIRTUAL_NOTE_STARTUP_ENTRY_ID;
-      this.q('[data-board-status]').textContent='';this.draw();
-    }).dataset.noteSetting='favorite';
+    this.favoriteButton(action,UI_LABELS.StartupBoard,note.visible&&preferred.value===VIRTUAL_NOTE_STARTUP_ENTRY_ID,note.visible,
+      ()=>this.toggleStartupBoard(VIRTUAL_NOTE_STARTUP_ENTRY_ID,this.note.snapshot?.visible)).dataset.noteSetting='favorite';
     row.append(identity,visual,actions);
     return this.retainCard(row,this.noteCardSignature(note));
+  }
+  noteIdentity(note){
+    return {entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,name:VIRTUAL_NOTE_DISPLAY_NAME,virtual:true,product:'Note',area_id:note?.profile?.area_id};
   }
   openNoteEditor(note){
     if(this.editorDialog||this.note.busy||this.note.needsRefresh||this.note.snapshot!==note)return;
@@ -284,59 +297,65 @@ export class BoardSettingsPanel {
       this.q('[data-board-status]').textContent='Note settings could not be confirmed. Refresh to check the current settings.';
   }
   cardSignature(row){return this.renderedCards?.get(row);}
+  displayName(board){return boardDisplayName(board,this.workspace.hass);}
+  syncNativeLabels(){
+    if(!this.snapshot||this.settings.pageName!=='boards')return;
+    for(const option of this.q('[data-preferred]').children){
+      const board=this.snapshot.boards.find(row=>row.entry_id===option.value);
+      const label=board?this.displayName(board)+(board.available?'':' · Unavailable'):
+        option.value===VIRTUAL_NOTE_STARTUP_ENTRY_ID?this.displayName(this.noteIdentity(this.note?.snapshot)):option.textContent;
+      if(option.textContent!==label)option.textContent=label;
+    }
+    this.drawRows({retainEditor:true});
+  }
   noteCardSignature(note){
-    return JSON.stringify([note.visible,note.profile,note.bits,this.q('[data-preferred]').value===VIRTUAL_NOTE_STARTUP_ENTRY_ID]);
+    const area=this.snapshot?.areas?.find(area=>area.area_id===note.profile?.area_id)?.name;
+    return JSON.stringify([note.visible,note.profile,area,this.displayName(this.noteIdentity(note)),this.q('[data-preferred]').value===VIRTUAL_NOTE_STARTUP_ENTRY_ID]);
   }
   retainCard(row,signature){
     (this.renderedCards??=new WeakMap()).set(row,signature);
     return row;
-  }
-  syncNoteCard(){
-    const host=this.q('[data-board-rows]');
-    const old=[...host.children].find(row=>row.dataset.boardId===VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
-    const focused=old?.getRootNode?.().activeElement;
-    if(this.note.busy&&old){this.lock();return;}
-    const note=this.note.snapshot;
-    if(note&&(!old||this.cardSignature(old)!==this.noteCardSignature(note))){
-      const card=this.noteCard();
-      if(old)old.replaceWith(card);
-      else{host.querySelector('[data-no-board-cards]')?.remove();host.append(card);}
-      if(focused===old)card.focus({preventScroll:true});
-      else if(focused&&old?.contains(focused))card.querySelector(`[data-note-setting="${focused.dataset.noteSetting}"]`)?.focus({preventScroll:true});
-    }else if(!note)old?.remove();
-    this.syncBoardKind();
-    this.lock();
   }
   draw(){
     const dismissed=this.editorDialog?.dataset.boardId;
     if(dismissed!==VIRTUAL_NOTE_WORKSPACE_TARGET_ID){
       this.editorDialog?.close();this.editorDialog?.remove();this.editorDialog=null;
     }
+    this.drawRows();
+    this.workspace.initialRoomSetup?.mount(this.q('form'));
+    if(this.editorDialog&&!this.editorDialog.open){dialogChrome(this.editorDialog,'[data-editor-cancel]');this.editorDialog.showModal();(this.snapshot.boards.find(board=>board.entry_id===this.editing)?.virtual?this.fields?.get(this.editing)?.name:this.fields?.get(this.editing)?.origin||this.fields?.get(this.editing)?.name)?.focus();}
+    const preferred=this.q('[data-preferred]').value,missing=this.q('[data-board-missing-default]');missing.hidden=!preferred||preferred===VIRTUAL_NOTE_STARTUP_ENTRY_ID||!this.snapshot||this.snapshot.boards.some(board=>board.entry_id===preferred);missing.textContent=missing.hidden?'':B.startupDefaultUnavailableBoardNotConfigured;
+    if(dismissed&&!this.editorDialog)[...this.q('[data-board-rows]').children].find(row=>row.dataset.boardId===dismissed)?.querySelector('.edit-button')?.focus();
+  }
+  drawRows({retainEditor=false}={}){
     const preferred=this.q('[data-preferred]').value,rows=[],host=this.q('[data-board-rows]');
     const oldRows=new Map([...host.children].map(row=>[row.dataset.boardId,row]));
     const focused=host.getRootNode?.().activeElement,scroll=host.scrollTop;
     if(!(this.selectedBoardId===VIRTUAL_NOTE_WORKSPACE_TARGET_ID&&this.note?.snapshot)&&!this.snapshot?.boards.some(board=>board.entry_id===this.selectedBoardId))this.selectedBoardId=this.snapshot?.boards[0]?.entry_id??null;
     for(const board of this.snapshot?.boards||[]){
       const old=oldRows.get(board.entry_id);
-      const signature=JSON.stringify([board,this.snapshot.version,this.snapshot.areas?.find(area=>area.area_id===board.area_id),
+      const name=this.displayName(board);
+      const signature=JSON.stringify([board,name,this.snapshot.version,this.snapshot.areas?.find(area=>area.area_id===board.area_id),
         this.workspace.hass?.areas?.[board.area_id]?.icon,this.inputs.get(board.entry_id).value,
         preferred===board.entry_id]);
-      if(old&&!this.editing&&old.dataset.editing==='false'&&this.cardSignature(old)===signature){rows.push(old);continue;}
-      const {row,identity,actions,action}=this.boardCard(board.entry_id,boardDisplayName(board));
+      if(old&&(retainEditor&&this.editing===board.entry_id&&old.dataset.editing==='true'
+        ||this.editing!==board.entry_id&&old.dataset.editing==='false'&&this.cardSignature(old)===signature)){rows.push(old);continue;}
+      const {row,identity,actions,action}=this.boardCard(board.entry_id,name);
       row.dataset.boardKind=board.virtual?'virtual':'physical';
       row.dataset.editing=String(this.editing===board.entry_id);
       if(board.area_id){const location=document.createElement('span'),label=document.createElement('span'),icon=document.createElement('ha-icon');location.className='settings-board-location muted';const area=this.snapshot.areas?.find(area=>area.area_id===board.area_id)?.name||B.unavailableArea;icon.setAttribute('icon',this.workspace.hass?.areas?.[board.area_id]?.icon||'mdi:map-marker-outline');icon.setAttribute('aria-hidden','true');label.textContent=area;location.append(icon,label);identity.append(location);}
       const input=this.inputs.get(board.entry_id),visual=this.thumbnail(input.value,board);
       this.markHiddenPreview(visual,board.visible);
-      editButton(action(UI_LABELS.LibraryCategoryEdit,()=>{if(this.busy||this.client.uncertain)return;if(this.editing)this.cancelEditor();this.editing=board.entry_id;this.draw();}),UI_LABELS.LibraryCategoryEdit+' — '+boardDisplayName(board));
+      editButton(action(UI_LABELS.LibraryCategoryEdit,()=>{if(this.busy||this.client.uncertain)return;if(this.editing)this.cancelEditor();this.editing=board.entry_id;this.draw();}),UI_LABELS.LibraryCategoryEdit+' — '+name);
       if(this.snapshot.version===2){
         const visible=board.visible!==false;
         this.visibilityButton(action,visible,()=>{if(!this.canNativeAction())return;const hidden=this.snapshot.boards.filter(row=>row.entry_id===board.entry_id?visible:row.visible===false).map(row=>row.entry_id);return this.save(hidden);});
       }
-      this.favoriteButton(action,UI_LABELS.StartupBoard,preferred===board.entry_id,board.visible!==false,()=>{if(this.busy||this.client.uncertain)return;this.q('[data-preferred]').value=preferred===board.entry_id?'':board.entry_id;this.q('[data-board-status]').textContent='';this.draw();});
+      this.favoriteButton(action,UI_LABELS.StartupBoard,preferred===board.entry_id,board.visible!==false,
+        ()=>this.toggleStartupBoard(board.entry_id,board.visible!==false));
       if(this.snapshot.version===2&&!board.virtual){
         const test=action(T.test,()=>this.testConnection(board,test));test.dataset.boardUnavailable=String(!board.available);test.dataset.buttonFamily='Secondary';test.className='settings-board-test';test.textContent=T.test;
-        const remove=trashButton(action(T.remove,()=>this.native.remove(board)),T.remove+' — '+boardDisplayName(board));actions.insertBefore(remove,actions.firstChild);
+        const remove=trashButton(action(T.remove,()=>this.native.remove(board)),T.remove+' — '+name);actions.insertBefore(remove,actions.firstChild);
       }
       if(!board.virtual||!board.available){const status=document.createElement('span');status.className='settings-board-read-status muted';status.textContent=!board.available?B.unavailable:board.polling?T.automaticReads.replace('{minutes}',String(board.poll_interval_minutes??BOARD_POLL_INTERVAL.initial)):T.manualReads;actions.append(status);}
       row.append(identity,visual,actions);
@@ -345,27 +364,29 @@ export class BoardSettingsPanel {
       }
       rows.push(this.retainCard(row,signature));
     }
-    const existingNote=this.note?.snapshot&&oldRows.get(VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
-    if(existingNote)rows.push(existingNote);
-    else{const note=this.noteCard();if(note)rows.push(note);}
+    const note=this.note?.snapshot,oldNote=oldRows.get(VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
+    if(note)rows.push(oldNote&&(this.note.busy||this.cardSignature(oldNote)===this.noteCardSignature(note))?oldNote:this.noteCard());
     if(!rows.length){
       const empty=oldRows.get(undefined)??document.createElement('p');empty.dataset.noBoardCards='';
       empty.className='muted';empty.textContent=B.noConfiguredBoards;rows.push(empty);
     }
+    const focusedRow=focused?.closest?.('[data-board-id]');
+    const focusAction=focused?.matches?.('[data-board-row-action]')?focused.className:null;
     for(const old of [...host.children])if(!rows.includes(old))old.remove();
     rows.forEach((row,index)=>{
       if(host.children[index]!==row)host.insertBefore(row,host.children[index]??null);
     });
-    if(existingNote)this.syncNoteCard();
     this.selectBoard(this.selectedBoardId);
     this.syncBoardKind();
     if(focused?.isConnected&&host.contains(focused)&&host.getRootNode().activeElement!==focused)focused.focus({preventScroll:true});
+    else if(focusedRow&&oldRows.get(focusedRow.dataset.boardId)===focusedRow&&!focusedRow.isConnected){
+      const replacement=rows.find(row=>row.dataset.boardId===focusedRow.dataset.boardId);
+      const next=focused===focusedRow?replacement:focusAction&&replacement&&
+        [...replacement.querySelectorAll('[data-board-row-action]')].find(button=>button.className===focusAction);
+      next?.focus?.({preventScroll:true});
+    }
     if(scroll!==undefined&&host.scrollTop!==scroll)host.scrollTop=scroll;
-    this.workspace.initialRoomSetup?.mount(this.q('form'));
-    if(this.editorDialog&&!this.editorDialog.open){dialogChrome(this.editorDialog,'[data-editor-cancel]');this.editorDialog.showModal();(this.snapshot.boards.find(board=>board.entry_id===this.editing)?.virtual?this.fields?.get(this.editing)?.name:this.fields?.get(this.editing)?.origin||this.fields?.get(this.editing)?.name)?.focus();}
-    const missing=this.q('[data-board-missing-default]');missing.hidden=!preferred||preferred===VIRTUAL_NOTE_STARTUP_ENTRY_ID||this.snapshot.boards.some(board=>board.entry_id===preferred);missing.textContent=missing.hidden?'':B.startupDefaultUnavailableBoardNotConfigured;
     this.lock();
-    if(dismissed&&!this.editorDialog)[...this.q('[data-board-rows]').children].find(row=>row.dataset.boardId===dismissed)?.querySelector('.edit-button')?.focus();
   }
   createEditor(board,input,noteEditor=null){
     const editor=document.createElement('dialog'),heading=document.createElement('h2'),help=document.createElement('p'),footer=document.createElement('footer'),cancel=document.createElement('button'),save=document.createElement('button'),feedback=document.createElement('p');
@@ -376,9 +397,7 @@ export class BoardSettingsPanel {
     const sharedFields=fields?{...fields,appearance:input}:{name:readonlyName,area:readonlyArea,appearance:input,bit:{value:board.special_bit||'Heart'}};
     const thumbnail=finish=>{
       if(!noteEditor)return this.thumbnail(finish,board.product==='Note'?board:null,finish,true);
-      const preview=document.createElement('div');preview.className='board settings-board-thumbnail';preview.dataset.finish=finish;
-      renderNotePreview(preview,noteEditor.note.bits,this.workspace.capabilities.display,finish);
-      return preview;
+      return this.thumbnail(finish,this.noteIdentity(noteEditor.note));
     };
     const body=boardDetailsEditor({fields:sharedFields,physical:Boolean(fields&&!board.virtual),thumbnail,showSpecialBit:board.product!=='Note',areas:noteEditor?.areas??this.snapshot?.areas??[],hass:this.workspace.hass,
       checkAddress:()=>this.checkAddress(board,fields.origin.value,feedback)});
@@ -458,7 +477,7 @@ export class BoardSettingsPanel {
     workspace.updatePicker?.();
     const targets=visibleConfiguredTargets(capabilities);
     if(workspace.name){
-      const selected=targets.find(board=>board.entry_id===active);
+      const selected=active===VIRTUAL_NOTE_WORKSPACE_TARGET_ID?this.noteIdentity(note?.snapshot):targets.find(board=>board.entry_id===active);
       workspace.name.textContent=selected?boardDisplayName(selected,workspace.hass):B.unavailableBoard;
     }
     const retired=active&&active!==VIRTUAL_NOTE_WORKSPACE_TARGET_ID&&!targets.some(board=>board.entry_id===active);

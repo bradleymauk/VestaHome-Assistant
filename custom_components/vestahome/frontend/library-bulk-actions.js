@@ -7,6 +7,73 @@ export const LIBRARY_BATCH_SIZE=64;
 export const LIBRARY_SELECTION_LIMIT=5000;
 const sameAuthority=(a,b)=>a.collection===b.collection&&a.policyRevision===b.policyRevision;
 export const bulkScope=policy=>({collection:policy.collection,policyRevision:policy.policy_revision,generation:policy.generation});
+export function boardBatchArguments(rows,generation){
+  if(rows.some(row=>typeof row.revision!=='string'||!/^[1-9][0-9]{0,18}$/.test(row.revision)))throw libraryError('stale_revision');
+  return {identities:rows.map(row=>row.id),generation,revisions:rows.map(row=>row.revision)};
+}
+export const isBoardRemovalBatch=command=>['delete_selected','restore_selected','purge_selected'].includes(command);
+
+// Compact lifecycle receipts remove reviewed rows from a complete window.
+// A cross-record change (such as a Rotation prune) uses the verified read path.
+export function projectBoardRemovalWindow({command,args,result,page,categories,rows,category,product}){
+  const delta=result?.delta,deleting=command==='delete_selected',purging=command==='purge_selected';
+  const proof=purging?delta?.removed:delta?.entries;
+  const counter=value=>typeof value==='string'&&/^(0|[1-9][0-9]{0,18})$/.test(value);
+  if(!delta||!Array.isArray(args?.identities)||!Array.isArray(args.revisions)||args.revisions.length!==args.identities.length
+    ||!counter(result.generation)||!counter(page.generation)||result.status!=='committed'
+    ||BigInt(result.generation)!==BigInt(page.generation)+1n||result.references?.length!==0
+    ||result.affected!==String(args.identities.length)||!args.identities.length
+    ||delta.format!==1||delta.collection!==page.collection||delta.policy_revision!==page.revision
+    ||delta.base_generation!==page.generation||delta.generation!==result.generation||delta.category_order!==null
+    ||Object.keys(delta).length!==(purging?8:7)||!Array.isArray(delta.entries)
+    ||purging&&delta.entries.length!==0||!Array.isArray(proof)||proof.length!==args.identities.length
+    ||categories?.generation!==page.generation||categories.next_cursor)return null;
+  const visible=new Map(rows.map(row=>[row.id,row]));
+  const selected=new Map(args.identities.map((id,index)=>[id,args.revisions[index]]));
+  if(selected.size!==args.identities.length)return null;
+  const positions=new Set(),removedByCategory=new Map();
+  const permission=purging?'can_purge':deleting?'can_delete':'can_restore';
+  for(const entry of proof){
+    if(purging&&(!Array.isArray(entry)||entry.length!==2))return null;
+    const id=purging?entry[0]:entry?.id,revision=purging?entry[1]:entry?.revision,prior=visible.get(id);
+    if(!prior||!selected.has(id)||prior.revision!==selected.get(id)||prior[permission]!==true||prior.is_original!==false
+      ||!counter(revision)||BigInt(revision)!==BigInt(prior.revision)+(purging?0n:1n))return null;
+    if(!purging){
+      if(!validLifecycleEntry(entry,prior,deleting,product)||positions.has(entry.position))return null;
+      positions.add(entry.position);
+    }
+    selected.delete(id);
+    removedByCategory.set(prior.category_id,(removedByCategory.get(prior.category_id)??0)+1);
+  }
+  const adjust=(value,change)=>counter(value)&&BigInt(value)+BigInt(change)>=0n?String(BigInt(value)+BigInt(change)):null;
+  const activeChange=purging?0:deleting?-1:1,deletedChange=deleting?1:-1;
+  const entries=categories.entries.map(row=>({
+    ...row,active_count:adjust(row.active_count,activeChange*(removedByCategory.get(row.id)??0)),
+    deleted_count:adjust(row.deleted_count,deletedChange*(removedByCategory.get(row.id)??0)),
+  }));
+  const counts={...categories.counts,active:adjust(categories.counts.active,activeChange*proof.length),
+    deleted:adjust(categories.counts.deleted,deletedChange*proof.length)};
+  if(counts.active===null||counts.deleted===null||entries.some(row=>row.active_count===null||row.deleted_count===null)
+    ||[...removedByCategory.keys()].some(id=>!entries.some(row=>row.id===id)))return null;
+  const removed=new Set(args.identities),remaining=rows.filter(row=>!removed.has(row.id));
+  const countKey=deleting?'active':'deleted';
+  const visibleCount=category?entries.find(row=>row.id===category)?.[countKey+'_count']:counts[countKey];
+  if(String(remaining.length)!==visibleCount)return null;
+  return {rows:remaining,categories:{...categories,entries,counts,generation:result.generation}};
+}
+
+function validLifecycleEntry(entry,prior,deleting,product){
+  if(!Number.isSafeInteger(entry.position)||entry.position<0)return false;
+  if(deleting){
+    const deleted=Date.parse(entry.deleted_utc),captured=Date.parse(prior.captured_utc);
+    return Object.keys(entry).length===4&&typeof entry.deleted_utc==='string'&&Number.isFinite(deleted)
+      &&(!Number.isFinite(captured)||deleted>=captured);
+  }
+  return Object.keys(entry).length===8&&entry.is_original===false&&entry.trashed===false
+    &&entry.device_type===product&&entry.category_id===prior.category_id&&typeof entry.name==='string'
+    &&Boolean(entry.name.trim())&&entry.name.length<=80;
+}
+
 export function bulkFailureText(progress){
   return `${progress.completed} of ${progress.total} selected records have verified committed outcomes. Remaining batches were stopped. ${progress.uncertain?'Check the original outcome before making another change.':'Refresh and review the remaining records before another change.'}`;
 }
@@ -20,7 +87,10 @@ export class VerifiedLibraryBatches{
     const flight=this.inFlight,args=descriptor?.arguments;
     if(!flight||descriptor?.command!==this.command)return false;
     if(Array.isArray(args?.targets))return args.targets.length===flight.batch.length&&args.targets.every((row,index)=>row.identity===flight.batch[index].id&&row.revision===flight.batch[index].revision);
-    return args?.generation===flight.base.generation&&Array.isArray(args.identities)&&args.identities.length===flight.batch.length&&args.identities.every((id,index)=>id===flight.batch[index].id);
+    return args?.generation===flight.base.generation&&Array.isArray(args.identities)&&args.identities.length===flight.batch.length
+      &&args.identities.every((id,index)=>id===flight.batch[index].id)
+      &&(args.revisions===undefined||Array.isArray(args.revisions)&&args.revisions.length===flight.batch.length
+        &&args.revisions.every((revision,index)=>revision===flight.batch[index].revision));
   }
   async run(entries,scope){
     if(this.started||!entries.length||new Set(entries.map(row=>row.id)).size!==entries.length)throw libraryError('invalid_library_request');

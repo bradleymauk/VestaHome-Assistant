@@ -14,18 +14,18 @@ import {appendRecordListFrame} from './record-row.js';
 import {dialogChrome,savedFeedback,clearSavedFeedback,restoreActionFocus,confirmDialogOnEnter,showCapturedReview} from './dialog-chrome.js';
 import {friendlyScheduleTime} from './date-display.js';
 import {authorBadge,appendAuthorPreview,ASSISTANT_AUTHOR} from './author-badge.js';
-import {ConnectedScheduleReader,connectedVirtualNoteCommand,exchangeSchedulePayload,requireScheduleGeneration,validScheduleId,validScheduleLocal,validScheduleRecurrence} from './connected-schedule-reader.js';
+import {ConnectedScheduleReader,connectedScheduleRow,connectedVirtualNoteCommand,exchangeSchedulePayload,requireScheduleGeneration,validScheduleId,validScheduleLocal,validScheduleRecurrence} from './connected-schedule-reader.js';
 import {ConnectedScheduleWriter,ScheduleOriginalCheckpoint,recoverScheduleChange,settleScheduleChange} from './connected-schedule-writer.js';
 import {SharedQuietHoursClient,QUIET_TEXT as Q} from './shared-quiet-hours-client.js';
 import {reviewScheduleQuietHours} from './quiet-schedule-review.js';
 import {observeQuietly} from './quiet-observation.js';
 import {watchRefresh} from './refresh-subscription.js';
-import {installBoardTargetPicker,visibleConfiguredTargets} from './board-identity.js';
+import {boardDisplayName,installBoardTargetPicker,visibleConfiguredTargets} from './board-identity.js';
 import {captureBrowserAuthority,recordReadCurrent,retainRecordPreview,retainRecordSelection,sameBrowserAuthority} from './record-read-scope.js';
 import {BrowserOriginals,browserOriginalActor} from './original-checkpoint.js';
 import {scheduleCalendar} from './schedule-calendar.js';
 import {renderStoredBoardPreview} from './board-renderer.js';
-import {VIRTUAL_NOTE_DISPLAY_NAME,VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_SCHEDULE_STORE_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from './note-board-settings.js';
+import {VIRTUAL_NOTE_DISPLAY_NAME,VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_SCHEDULE_STORE_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,noteBoardIdentity} from './note-board-settings.js';
 import {matchesProjectionValue,reconcileCategoryRows,retainedProjectionRow,revealLibraryRecord} from './library-layout.js';
 
 const recurrenceSelect = `<select data-repeat aria-label="${UI_LABELS.Recurrence}" title="${UI_LABELS.RecurrenceTooltip}"><option value="once">Once</option><option value="daily">Daily</option><option value="weekly">Weekly</option></select>`;
@@ -105,7 +105,7 @@ const invalidNoteSchedule=()=>Object.assign(new Error('Note schedules are unavai
 const pendingScheduleOriginal=()=>Object.assign(new Error('Check the original schedule change before making another change.'),{code:'schedule_action_pending'});
 const manualOutcomes=new Set(['published','blocked','startup_overdue','late','quiet_hours',
   'invalid_local_time','target_unavailable','failed','interrupted','delivery_uncertain','pending']);
-const refusedNoteScheduleChanges=new Set(['stale_schedules','invalid_schedule_request','invalid_note_schedule',
+const refusedNoteScheduleChanges=new Set(['stale_schedules','invalid_schedule_request','invalid_note_schedule','publication_changed',
   'invalid_schedule','invalid_schedule_edit','invalid_schedule_time','schedule_future_required','note_schedule_hidden','note_schedule_conflict']);
 const scheduleAccessLossCodes=new Set(['blocked','unauthorized','connected_unauthorized','connected_policy_changed',
   'stale_policy','stale_collection','schedule_store_changed','schedule_read_retired','note_schedule_hidden']);
@@ -128,19 +128,26 @@ export class ScheduleClient {
   async recoverLocalSchedule(current,reviewed){
     const original=this.pending;
     if(!original||this.connected||!current())throw fail('schedules_unavailable');
-    const valid=()=>current()&&!this.connected&&this.pending===original;
-    const page=await this.request({op:'original',request:original},{current:valid});
-    require(valid()&&page.store_id===original.store_id&&page.operation_id===original.request_id);
-    if(page.original_outcome===null){
-      if(reviewed?.originalMissing!==original.request_id||reviewed.store_id!==page.store_id
-        ||reviewed.generation!==page.generation)return {...page,originalMissing:original.request_id};
-    }else if(original.op==='publish_now'){
-      require(manualOutcomes.has(page.original_outcome));
-      if(page.original_outcome==='pending')throw pendingScheduleOriginal();
-      page.publication_outcome=page.original_outcome;
-    }else require(page.original_outcome==='committed');
+    const hass=this.getHass(),generation=this.generation;
+    const valid=()=>current()&&!this.connected&&this.pending===original
+      &&generation===this.generation&&sameBrowserAuthority(hass,this.getHass());
+    const receipt=await this.request({op:'original',request:original},{current:valid});
+    const outcome=receipt.original_outcome;
+    if(outcome!==null){
+      require(original.op==='publish_now'?manualOutcomes.has(outcome):outcome==='committed');
+      if(outcome==='pending')throw pendingScheduleOriginal();
+    }
+    const page=await this.request({op:'list'},{current:valid});
+    require(valid()&&page.store_id===receipt.store_id
+      &&BigInt(page.generation)>=BigInt(receipt.generation));
+    if(outcome===null&&(reviewed?.originalMissing!==original.request_id
+      ||reviewed.store_id!==page.store_id||reviewed.generation!==page.generation
+      ||receipt.generation!==page.generation))
+      return {...page,originalMissing:original.request_id};
+    if(original.op==='publish_now'&&outcome!==null)page.publication_outcome=outcome;
+    const admitted=this.admitSchedulePage(page);
     this.pending=null;
-    return this.admitNativeSchedulePage(page);
+    return admitted;
   }
   disconnect(){this.generation++;this.reader.clear();this.noteListScope=null;this.nativeScheduleScope=null;}
   async request(payload,{page,current=()=>true}={}){
@@ -149,7 +156,7 @@ export class ScheduleClient {
     const hass=this.getHass();if(this.busy||!hass?.callWS||hass.connection?.connected===false)throw fail('schedules_unavailable');this.busy=true;const generation=this.generation,onLost=()=>this.generation++;hass.connection.addEventListener?.('disconnected',onLost);
     try{const value=await exchangeSchedulePayload(hass,{type:'vestahome/schedules',payload:JSON.stringify(payload)},
       ()=>current()&&generation===this.generation&&sameBrowserAuthority(hass,this.getHass()),
-      {limit:256*1024,error:()=>fail('schedules_unavailable')});
+      {limit:payload.op==='original'?2048:256*1024,error:()=>fail('schedules_unavailable')});
       if(payload.op==='get'){
         require(value.store_id===payload.store_id&&value.generation===payload.generation&&value.entry?.id===payload.id);
         const {message,options}=value.entry;
@@ -163,6 +170,11 @@ export class ScheduleClient {
            validateRotation(message.definition,this.values,'Note');
          }else validateMessage(message,this.values);
         return value.entry;
+      }
+      if(payload.op==='original'){
+        require(object(value)&&value.state==='ready'&&value.store_id===payload.request.store_id
+          &&value.operation_id===payload.request.request_id&&counter(value.generation));
+        return value;
       }
       return schedulePage(value);
     }finally{hass.connection.removeEventListener?.('disconnected',onLost);this.busy=false;}
@@ -182,42 +194,42 @@ export class ScheduleClient {
           ?await this.reader.readVirtualNoteList(read)
           :await this.exchangeNoteSchedule({op:'list'},read.check));
         read.check();
-        return this.admitNoteSchedulePage(page);
+        return this.admitSchedulePage(page);
       }finally{read.check();}
     }
     if(this.connected)return this.reader.readList(read);
     const page=await this.request({op:'list'},{current:read.check});
     read.check();
-    return this.admitNativeSchedulePage(page);
+    return this.admitSchedulePage(page);
   }
-  admitNativeSchedulePage(page){
-    const hass=this.getHass(),prior=this.nativeScheduleScope,generation=this.generation;
-    if(page.state==='ready'&&prior?.generation===generation&&prior.authority(hass))
-      requireScheduleGeneration(page,prior.page);
-    this.nativeScheduleScope={authority:captureBrowserAuthority(hass),generation,page};
+  currentScheduleScope(note){
+    const scope=note?this.noteListScope:this.nativeScheduleScope;
+    return scope?.generation===this.generation&&scope.authority(this.getHass())?scope:null;
+  }
+  admitSchedulePage(page){
+    const prior=this.currentScheduleScope(page.note)?.page;
+    if(page.state==='ready'&&prior&&prior.collection===page.collection)
+      requireScheduleGeneration(page,prior,prior.policy_revision===page.policy_revision);
+    const scope={authority:captureBrowserAuthority(this.getHass()),generation:this.generation,
+      page:{store_id:page.store_id,generation:page.generation,collection:page.collection,policy_revision:page.policy_revision}};
+    if(page.note)this.noteListScope=scope;else this.nativeScheduleScope=scope;
     return page;
   }
   async verifyScheduleDisplay(page,current){
     if(page.connected)return this.reader.verifyDisplayAuthority(page,current);
     const hass=this.getHass(),authority=captureBrowserAuthority(hass);
     if(!current()||hass?.user?.is_admin!==true||hass.connection?.connected===false)return false;
-    if(page.note){
-      const admitted=this.currentNoteSchedulePage();
-      if(!admitted||admitted.store_id!==page.store_id||admitted.collection!==page.collection
-        ||admitted.policy_revision!==page.policy_revision||admitted.generation!==page.generation)return false;
-      const active=()=>current()&&authority(this.getHass())&&this.currentNoteSchedulePage()===admitted;
-      if(page.collection){
-        const policy=await this.reader.policy(hass,this.reader.epoch,active);
-        return active()&&policy.collection===page.collection&&policy.policy_revision===page.policy_revision;
-      }
-      const status=await hass.callWS({type:'vestahome/library',action:'status'});
-      return active()&&usesSharedScheduleExecution(status)!==true&&!this.connected;
+    const scope=this.currentScheduleScope(page.note),admitted=scope?.page;
+    if(!admitted||admitted.store_id!==page.store_id||admitted.collection!==page.collection
+      ||admitted.policy_revision!==page.policy_revision||admitted.generation!==page.generation)return false;
+    const active=()=>current()&&authority(this.getHass())&&this.currentScheduleScope(page.note)===scope;
+    if(page.note&&page.collection){
+      const policy=await this.reader.policy(hass,this.reader.epoch,active);
+      return active()&&policy.collection===page.collection&&policy.policy_revision===page.policy_revision;
     }
-    const prior=this.nativeScheduleScope;
-    if(!prior||prior.generation!==this.generation||!prior.authority(hass)
-      ||prior.page.store_id!==page.store_id||prior.page.generation!==page.generation)return false;
     const status=await hass.callWS({type:'vestahome/library',action:'status'});
-    return current()&&authority(this.getHass())&&usesSharedScheduleExecution(status)===false&&!this.connected&&this.nativeScheduleScope===prior;
+    const useShared=usesSharedScheduleExecution(status);
+    return active()&&!this.connected&&(page.note?useShared!==true:useShared===false);
   }
   async change(payload,{page,current=()=>true}={}){
     require(current());
@@ -232,7 +244,7 @@ export class ScheduleClient {
         require(manualOutcomes.has(result.publication_outcome));
         if(result.publication_outcome==='pending')throw pendingScheduleOriginal();
       }
-      this.pending=null;return this.admitNativeSchedulePage(result);
+      this.pending=null;return this.admitSchedulePage(result);
     }
     catch(error){if(this.pending===original&&['stale_schedules','schedule_missing','schedule_store_changed','schedule_conflict','schedule_future_required','invalid_schedule_request','invalid_schedule','schedule_running','target_unavailable','schedule_limit','invalid_quiet_hours'].includes(error.code))this.pending=null;throw error;}
   }
@@ -244,6 +256,14 @@ export class ScheduleClient {
     if(!entry)throw invalidNoteSchedule();
     const reply=await this.exchangeNoteSchedule({op:'get',id,store_id:VIRTUAL_NOTE_SCHEDULE_STORE_ID,generation:String(page.generation),
       ...(page.collection?{collection:page.collection}:{})},current);
+    if(page.collection&&reply?.entry){
+      const {message,options,...metadata}=connectedScheduleRow(reply.entry,{payload:true,virtualNote:true});
+      if(entry.redacted||reply.collection!==page.collection||reply.generation!==String(page.generation)
+        ||metadata.target_id!==VIRTUAL_NOTE_SCHEDULE_STORE_ID||!object(options)||Object.keys(options).length!==0
+        ||!isNoteBoard(message)||message.version!==1||Object.keys(message).sort().join()!=='frame,kind,product,version'
+        ||!matchesProjectionValue(entry,{...metadata,target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:page.generation}))throw invalidNoteSchedule();
+      return {...entry,message:this.validateNoteFrame(message.frame)};
+    }
     if(reply?.collection!==page.collection||reply.revision!==page.generation||reply.row_id!==id||reply.target_id!==VIRTUAL_NOTE_WORKSPACE_TARGET_ID)throw invalidNoteSchedule();
     this.validateNoteFrame(reply.frame);
     return {...entry,message:reply.frame};
@@ -275,20 +295,48 @@ export class ScheduleClient {
       sendVerified:async()=>{
         const reply=await this.exchangeNoteSchedule(change,admitted);
         const next=this.readNotePage(reply);
-        if(next.collection!==page.collection||next.generation!==page.generation+1||!this.matchesReceipt(reply,original))throw pendingScheduleOriginal();
-        if(fields.op==='create'&&!next.entries.some(row=>row.id===fields.id&&row.state==='active'
-          &&row.target_id===definition.target_id&&row.local===definition.local&&row.repeat===definition.repeat))
+        if(!admitted()||key!==this.noteCheckpointKey||next.collection!==page.collection
+          ||next.policy_revision!==page.policy_revision||next.generation!==page.generation+1
+          ||!this.matchesReceipt(reply,original)||!this.matchesNoteChange(page,next,fields,definition))
           throw pendingScheduleOriginal();
         return next;
       },
-      forget:()=>this.noteOriginals.forget(key,original),
+      forget:()=>{
+        if(!admitted()||key!==this.noteCheckpointKey)throw pendingScheduleOriginal();
+        this.noteOriginals.forget(key,original);
+      },
       forgetRefusal:error=>admitted()&&key===this.noteCheckpointKey&&refusedNoteScheduleChanges.has(error.code),
     });
     require(admitted()&&key===this.noteCheckpointKey);
-    return this.admitNoteSchedulePage(settled);
+    return this.admitSchedulePage(settled);
+  }
+
+  matchesNoteChange(page,next,fields,definition) {
+    const prior=new Set(page.entries.map(row=>row.id));
+    const result=new Map(next.entries.map(row=>[row.id,row]));
+    if(fields.op==='delete')prior.delete(fields.id);
+    else if(fields.op==='delete_selected'){
+      if(!Array.isArray(fields.entries))return false;
+      for(const row of fields.entries)prior.delete(row.id);
+    }
+    else if(fields.op==='create')prior.add(fields.id);
+    if(prior.size!==result.size||[...prior].some(id=>!result.has(id)))return false;
+    if(fields.op==='delete'||fields.op==='delete_selected')return true;
+    const row=result.get(fields.id);
+    if(!row)return false;
+    if(fields.op==='resume')return row.state==='active'&&(!fields.local||row.local===fields.local);
+    if(fields.op==='create'&&row.state!=='active')return false;
+    return row.local===definition?.local&&row.repeat===definition?.repeat;
   }
 
   matchesReceipt(reply,original) {
+    if(reply?.store_id!==undefined&&reply.collection!==undefined){
+      const generation=Number(reply.generation);
+      return reply.store_id===VIRTUAL_NOTE_SCHEDULE_STORE_ID&&reply.collection===original.collection
+        &&reply.operation_id===original.request_id&&reply.outcome==='committed'
+        &&reply.committed_generation===String(original.revision+1)&&Number.isSafeInteger(generation)
+        &&String(generation)===reply.generation&&generation>=original.revision+1;
+    }
     return reply?.receipt?.request_id===original.request_id&&
       reply.receipt.revision===original.revision+1&&reply.revision>=reply.receipt.revision;
   }
@@ -303,34 +351,37 @@ export class ScheduleClient {
       lookup:async()=>{
         const reply=await this.exchangeNoteSchedule({op:'original',store_id:VIRTUAL_NOTE_SCHEDULE_STORE_ID,operation:original.request_id,
           ...(original.collection?{collection:original.collection}:{})},admitted);
-        if(reply.collection!==original.collection)throw pendingScheduleOriginal();
-        return {reply,page:this.readNotePage(reply)};
+        if(reply!==null&&reply.collection!==original.collection)throw pendingScheduleOriginal();
+        const read=this.reader.startList(admitted);
+        const page=this.readNotePage(original.collection
+          ?await this.reader.readVirtualNoteList(read)
+          :await this.exchangeNoteSchedule({op:'list'},read.check));
+        read.check();
+        if(page.collection!==original.collection
+          ||reply?.policy_revision!==undefined&&reply.policy_revision!==page.policy_revision)
+          throw pendingScheduleOriginal();
+        return {reply,page};
       },
-      verified:({reply})=>this.matchesReceipt(reply,original),
-      acknowledged:({reply,page})=>reply.receipt===null&&reviewed?.generation===page.generation
+      verified:({reply,page})=>this.matchesReceipt(reply,original)&&page.generation>=Number(reply.generation??reply.revision),
+      acknowledged:({reply,page})=>this.noteOriginalMissing(reply)&&reviewed?.generation===page.generation
         &&page.generation>=(this.currentNoteSchedulePage()?.generation??0)
         &&reviewed?.originalMissing===original.request_id,
       forget:()=>this.noteOriginals.forget(key,original),
       missing:({reply,page})=>{
-        if(reply.receipt!==null)throw pendingScheduleOriginal();
+        if(!this.noteOriginalMissing(reply))throw pendingScheduleOriginal();
         return {page:{...page,originalMissing:original.request_id}};
       },
     });
     require(admitted()&&key===this.noteCheckpointKey);
-    return this.admitNoteSchedulePage(outcome.page);
+    return this.admitSchedulePage(outcome.page);
   }
 
   currentNoteSchedulePage(){
-    const scope=this.noteListScope;
-    return scope?.generation===this.generation&&scope.authority(this.getHass())?scope.page:null;
+    return this.currentScheduleScope(true)?.page??null;
   }
 
-  admitNoteSchedulePage(page){
-    const prior=this.currentNoteSchedulePage();
-    if(prior?.collection===page.collection)requireScheduleGeneration(page,prior,prior?.policy_revision===page.policy_revision);
-    this.noteListScope={authority:captureBrowserAuthority(this.getHass()),generation:this.generation,
-      page:{store_id:page.store_id,generation:page.generation,collection:page.collection,policy_revision:page.policy_revision}};
-    return page;
+  noteOriginalMissing(reply){
+    return reply===null||reply?.receipt===null;
   }
 
   async exchangeNoteSchedule(command,current) {
@@ -347,6 +398,8 @@ export class ScheduleClient {
   }
 
   readNotePage(reply) {
+    if(reply?.store_id!==undefined&&reply.collection!==undefined)
+      return this.readConnectedNoteProjection(reply);
     if(reply?.target_id!==VIRTUAL_NOTE_WORKSPACE_TARGET_ID||typeof reply.visible!=='boolean'||
       !Number.isSafeInteger(reply.revision)||reply.revision<0||!Array.isArray(reply.entries)||reply.entries.length>400)throw invalidNoteSchedule();
     if(reply.collection!==undefined&&!validScheduleId(reply.collection))throw invalidNoteSchedule();
@@ -372,6 +425,28 @@ export class ScheduleClient {
     return {note:true,state:'ready',store_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,generation:reply.revision,entries,
       ...(reply.collection?{collection:reply.collection,time_zone:reply.time_zone,policy_revision:reply.policy_revision}:{}),
       targets:reply.visible?[{id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,name:VIRTUAL_NOTE_DISPLAY_NAME,appearance:'Black'}]:[]};
+  }
+
+  readConnectedNoteProjection(reply){
+    const generation=Number(reply.generation),ids=new Set();
+    if(reply.state!=='ready'||!validScheduleId(reply.collection)||reply.store_id!==VIRTUAL_NOTE_SCHEDULE_STORE_ID||reply.executor!==reply.store_id
+      ||!Number.isSafeInteger(generation)||generation<0||reply.generation!==String(generation)
+      ||typeof reply.time_zone!=='string'||!reply.time_zone||reply.time_zone.length>80
+      ||!Array.isArray(reply.entries)||reply.entries.length>400||!Array.isArray(reply.targets)||reply.targets.length>1)
+      throw invalidNoteSchedule();
+    const visible=reply.targets.length===1;
+    if(visible&&(reply.targets[0]?.id!==reply.store_id||reply.targets[0]?.product!=='Note'||reply.targets[0]?.special_bit!=='Heart'))
+      throw invalidNoteSchedule();
+    const entries=reply.entries.map(row=>{
+      connectedScheduleRow(row,{virtualNote:true});
+      if(ids.has(row.id)||row.target_id!==reply.store_id||!scheduleStates.has(row.state)
+        ||(row.redacted?row.frame_fingerprint!==undefined:!/^[0-9a-f]{64}$/.test(row.frame_fingerprint)))throw invalidNoteSchedule();
+      ids.add(row.id);
+      return {...row,target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:generation};
+    });
+    return {note:true,state:'ready',store_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,generation,entries,
+      collection:reply.collection,time_zone:reply.time_zone,policy_revision:reply.policy_revision,
+      targets:visible?[{id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,name:VIRTUAL_NOTE_DISPLAY_NAME,appearance:'Black'}]:[]};
   }
 
   validateNoteFrame(frame) {
@@ -996,6 +1071,10 @@ export class SchedulePanel {
       return matches.length===1?matches[0].shared_board??null:null;
     };
     const connectedTarget=portable();
+    const currentBoardSource=()=>note?note.savedBoardSource??null
+      :workspace.savedBoardDraft?.draft===draft&&workspace.savedBoardDraft.revision===draft.revision
+        ?workspace.savedBoardDraft.source:null;
+    const boardSource=currentBoardSource();
     const current=()=>epoch===this.epoch&&generation===this.client.generation&&workspace.isConnected
       &&connection===workspace._hass?.connection&&user===workspace._hass?.user?.id&&workspace.draft===draft
       &&(note?note===workspace.notePlayground&&note.active&&note.generation===noteGeneration&&note.canBrowse
@@ -1010,9 +1089,10 @@ export class SchedulePanel {
         local:local.value,repeat:repeat.value};
       const valid=()=>require(current()&&this.scheduledMode&&draft.revision===revision
         &&(!note||note.canSchedule&&!note.publishing)&&portable()===connectedTarget
+        &&currentBoardSource()===boardSource
         &&local.value===definition.local&&repeat.value===definition.repeat&&!this.inlinePending(note)
         &&(!physical||JSON.stringify(workspace.readTransition())===JSON.stringify(definition.options)));
-      const updated=await this.createCapturedInline(definition,valid,connectedTarget,{note:Boolean(note&&!physical),current});
+      const updated=await this.createCapturedInline(definition,valid,connectedTarget,{note:Boolean(note&&!physical),current,boardSource});
       if(updated&&current()){
         if(this.dialog.open&&Boolean(this.noteMode)===Boolean(note))this.adopt(updated);
         await savedFeedback(workspace.send);
@@ -1027,7 +1107,7 @@ export class SchedulePanel {
       if(current())restoreActionFocus(workspace.shadowRoot,workspace.send,focused);
     }
   }
-  async createCapturedInline(definition,valid,connectedTarget=definition.target_id,{note=false,current=()=>true,savedRotation=null}={}){
+  async createCapturedInline(definition,valid,connectedTarget=definition.target_id,{note=false,current=()=>true,savedRotation=null,boardSource=null}={}){
     valid();const page=await this.client.list({note,current});valid();
     const noteContent=isNoteBoard(definition.message)||isNoteRotation(definition.message);
     if(page.state==='uninitialized'&&!note&&!page.connected)
@@ -1047,7 +1127,8 @@ export class SchedulePanel {
       valid();
     }
     return this.client.change({op:'create',store_id:page.store_id,generation:page.generation,request_id:scheduleId(),
-      id:scheduleId(),definition,...(savedRotation?{savedRotation}:{}),...(page.connected||page.note&&page.collection?{confirmed}:{})},{page,current});
+      id:scheduleId(),definition,...(savedRotation?{savedRotation}:{}),...(page.connected||page.note&&page.collection
+        ?{confirmed,...(boardSource?{source_id:boardSource}:{})}:{})},{page,current});
   }
   async createRotationInline(definition,check,feedback,connectedTarget=definition.target_id,savedRotation=null){
     const workspace=this.workspace;
@@ -1078,13 +1159,14 @@ export class SchedulePanel {
     this.capture={...capture,scope:this.page,connection:this.workspace._hass.connection,epoch:this.epoch};
     const root=this.edit,target=root.querySelector('[data-target]'),boards=nativeScheduleBoards(this.workspace);
     const sameProduct=board=>(board.product==='Note')===isNoteBoard(capture.definition.message);
-    const choices=capture.definition.target_id===VIRTUAL_NOTE_PLAYBACK_TARGET_ID?[noteRotationTarget]
+    const choices=capture.definition.target_id===VIRTUAL_NOTE_PLAYBACK_TARGET_ID?
+      [{...noteRotationTarget,...noteBoardIdentity(this.workspace.notePlayground?.snapshot)}]
       :this.page.connected||this.page.note?(this.page.targets||[]).filter(row=>!this.physicalNoteScheduleEntry
         ||row.id===capture.definition.target_id&&row.product==='Note').map(row=>({
       ...boards.find(board=>board.entry_id===row.id),...row,entry_id:row.id
     })):boards.filter(sameProduct).filter(board=>!this.physicalNoteScheduleEntry||board.entry_id===this.physicalNoteScheduleEntry)
       .map(board=>({...board,id:board.entry_id}));
-    target.replaceChildren(...choices.map(board=>new Option(board.name,board.id)));
+    target.replaceChildren(...choices.map(board=>new Option(boardDisplayName(board,this.workspace.hass),board.id)));
     target.value=capture.definition.target_id;
     this.editBoardPicker?.remove();
     this.editBoardPicker=installBoardTargetPicker(target,this.workspace._hass,{rows:choices,label:UI_LABELS.SharedScheduleTarget});

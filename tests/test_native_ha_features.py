@@ -29,7 +29,11 @@ from custom_components.vestahome.board_settings_host import (
 )
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.native_action_result import CAPTURE
-from custom_components.vestahome.native_projection import read_schedules, schedule_occurrences
+from custom_components.vestahome.native_projection import (
+    next_scheduled_publication,
+    schedule_occurrences,
+)
+from custom_components.vestahome.native_read import NativeRead, calendar_events
 from custom_components.vestahome.publication_events import PublicationEvents
 from tests import test_connected_playground_publication as virtual_fixture
 from tests import test_rotation_runtime as runtime_fixture
@@ -449,9 +453,11 @@ class NativeActionTests(unittest.IsolatedAsyncioTestCase):
             dict(job(), message="PRIVATE CONTENT", options={}),
             dict(job(), id="private", ownership={"private": True}),
         ]
-        self.library.service._schedules = NS(snapshot=lambda: dict(state="ready", entries=entries))
+        self.library.service._schedules = NS(
+            read_active_targets=lambda _targets: dict(state="ready", entries=entries)
+        )
         self.library.service._read = AsyncMock(side_effect=lambda method: method())
-        rows, targets = await read_schedules(self.hass)
+        rows, targets = await NativeRead(self.hass).schedules(active_for={"target"})
         self.assertEqual(len(rows), 1)
         self.assertNotIn("message", rows[0])
         self.assertEqual(targets, {"target": "target"})
@@ -618,7 +624,7 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
         start = datetime(2026, 11, 25, tzinfo=UTC)
         end = start + timedelta(days=1)
         integration, user = object(), object()
-        settings = BoardSettingsHost(None, None)
+        settings = BoardSettingsHost(None)
         transaction = NS(hiding=frozenset(), visibility_generation={})
         settings.management = NS(transaction=transaction)
         hass = NS(data={BOARD_SETTINGS_KEY: settings})
@@ -764,6 +770,8 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(values["connection_status"].native_value, "ready")
         self.assertIs(values["last_observation"].native_value, observed)
         self.assertIsNone(values["last_publication"].native_value)
+        status.board.virtual = True
+        self.assertIs(values["last_publication"].native_value, observed)
         self.assertEqual(values["rotation"].native_value, "running")
         self.assertIs(values["next_publication"].native_value, observed)
         self.assertTrue(
@@ -775,7 +783,7 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
         note = NS(visibility_epoch=1)
         status.note = True
         status.current = lambda: True
-        status.published = observed
+        status.published = None
         status.data = {
             "visible": True,
             "visibility_stamp": (note, 1),
@@ -797,7 +805,7 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(note_values["next_publication"].native_value)
 
     async def test_connection_sensor_updates_card_visibility_without_changing_health(self):
-        settings = BoardSettingsHost(None, None)
+        settings = BoardSettingsHost(None)
         hass = NS(data={BOARD_SETTINGS_KEY: settings})
         settings.management = NS(transaction=NS(hiding=frozenset()))
 
@@ -836,19 +844,12 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
         connection.async_on_remove.call_args.args[0]()
 
 
-class NativeRotationOwnerTests(unittest.IsolatedAsyncioTestCase):
+class NativeRotationOwnerTests(
+    runtime_fixture.RotationRuntimeFixture, unittest.IsolatedAsyncioTestCase
+):
     """Exercise actual SQL run evidence and precommit fences with a fake HA boundary."""
 
-    loop_factory = PollingWorkerLoop
-    asyncSetUp = runtime_fixture.RotationRuntimeTests.asyncSetUp
-    asyncTearDown = runtime_fixture.RotationRuntimeTests.asyncTearDown
-    prepare = runtime_fixture.RotationRuntimeTests.prepare
-    call = runtime_fixture.RotationRuntimeTests.call
-    publish = runtime_fixture.RotationRuntimeTests.publish
-    authorize = runtime_fixture.RotationRuntimeTests.authorize
-
     async def test_real_schedule_store_state_projects_to_calendar_and_next_timestamp(self):
-        from custom_components.vestahome.native_projection import next_publication
         from custom_components.vestahome.schedule_store import ScheduleStore
 
         store = ScheduleStore(self.path.with_name("schedules.sqlite3"))
@@ -864,15 +865,18 @@ class NativeRotationOwnerTests(unittest.IsolatedAsyncioTestCase):
         owner = NS(
             _stop_task=None,
             connected_schedules=None,
-            service=NS(backup_paused=False, _schedules=store, _read=self.call),
+            service=NS(
+                backup_paused=False, _schedules=store, _read=self.call, attribution_store=None
+            ),
         )
         hass = NS(data={"vestahome_library": owner})
-        rows, targets = await read_schedules(hass)
         start = datetime(2026, 11, 25, tzinfo=UTC)
-        events = schedule_occurrences(rows, targets, start, start + timedelta(days=1))
+        events = await calendar_events(hass, "synthetic", start, start + timedelta(days=1))
         self.assertEqual(len(events), 1)
+        rows, targets = await NativeRead(hass).schedules(active_for={"synthetic"})
         self.assertEqual(
-            await next_publication(hass, "synthetic", now=start), start + timedelta(hours=12)
+            next_scheduled_publication(rows, targets, "synthetic", start),
+            start + timedelta(hours=12),
         )
 
     def native_owner(self):
@@ -885,14 +889,11 @@ class NativeRotationOwnerTests(unittest.IsolatedAsyncioTestCase):
         access = NS(check=Mock(), decision=lambda *_: "Allowed")
 
         def transaction(operation, *, access, write=False, before_commit=None):
-            # The disposable legacy store exposes the equivalent documented
-            # fault seam rather than ConnectedRepository's keyword argument.
-            with patch.object(
-                self.library, "_before_commit", lambda _: before_commit() if before_commit else None
-            ):
-                return self.library._transaction(
-                    lambda records: operation(NS(records=records)), write=write
-                )
+            return self.transaction(
+                lambda records: operation(NS(records=records)),
+                write=write,
+                before_commit=before_commit,
+            )
 
         connected = NS(
             authority=NS(capture=lambda _: access), repository=NS(_transaction=transaction)
@@ -981,7 +982,7 @@ class NativeRotationOwnerTests(unittest.IsolatedAsyncioTestCase):
                 "UPDATE rotation_runs SET record=json_set(record,'$.status','invalid-synthetic')"
             )
 
-        await self.call(self.library._transaction, corrupt, write=True)
+        await self.call(self.transaction, corrupt, write=True)
         with self.assertRaisesRegex(LibraryStorageError, "invalid_library_store"):
             await service._read(partial(self.store.active_status, self.run.target))
         self.assertEqual(service.state, "failed")
@@ -1067,13 +1068,20 @@ class NativeRotationOwnerTests(unittest.IsolatedAsyncioTestCase):
                 self.runtime.activity = lambda *args, notices=notifications: notices.append(args)
                 sent = list(self.sent)
                 writes = []
-                transaction = self.library._transaction
+                transaction = self.transaction
 
-                def traced(operation, *, write=False, invoke=transaction, attempts=writes):
+                def traced(
+                    operation,
+                    *,
+                    write=False,
+                    before_commit=None,
+                    invoke=transaction,
+                    attempts=writes,
+                ):
                     attempts.append(write)
-                    return invoke(operation, write=write)
+                    return invoke(operation, write=write, before_commit=before_commit)
 
-                with patch.object(self.library, "_transaction", traced):
+                with patch.object(self, "transaction", traced):
                     result = await self.stop(owner, board, collection)
 
                 self.assertEqual(result["outcome"], "idle")

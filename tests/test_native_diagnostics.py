@@ -44,10 +44,10 @@ class NativeDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
         reports = []
         host = LibraryHost(None, None, report_storage_admission=reports.append)
         host.service.async_start = AsyncMock(
-            side_effect=[LibraryStorageError("library_upgrade_failed"), None]
+            side_effect=[LibraryStorageError("unsupported_library_schema"), None]
         )
         await host.async_start()
-        self.assertEqual(host.error, "library_upgrade_failed")
+        self.assertEqual(host.error, "unsupported_library_schema")
         await host.async_start()
         self.assertIsNone(host.error)
-        self.assertEqual(reports, ["library_upgrade_failed", None])
+        self.assertEqual(reports, ["unsupported_library_schema", None])

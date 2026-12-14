@@ -1,4 +1,4 @@
-"""Read-only bounded-memory semantic admission for the private Library candidate."""
+"""Read-only, bounded-memory semantic admission for an explicit Library layout."""
 
 import json
 import sqlite3
@@ -6,9 +6,8 @@ import time
 
 from .domain.library import _identity
 from .library_database import LibraryDatabase, LibraryMetadata, LibraryStorageError
-from .library_playground import read as read_playground
 from .library_receipts import RECEIPT_WINDOW, decode_result
-from .library_schema import PRODUCT_SCHEMA_VERSION, SCHEMA_VERSION, schema_statements
+from .library_schema import schema_statements
 from .library_validation_receipts import REFERENCE_BATCH, validate_references
 from .setup_work import validation_section
 
@@ -31,8 +30,32 @@ def _rows(connection, sql):
         cursor.close()
 
 
-def validate(records, *, catalog_text=None, catalog_version=None):
-    """Validate one coherent read snapshot; no reset, migration or content writes."""
+def validate(records, *, catalog_text):
+    """Admit the role-bound Library's single installed schema."""
+    from . import connected_board_deletions, connected_board_savers, rotation_history_savers
+    from .connected_library_schema import (
+        OPERATION_PRODUCT_VERSION,
+        connected_statements,
+        validate_connected,
+    )
+    from .library_catalog_schema import catalog_statements
+    from .owned_merge_schema import STATEMENTS, present
+    from .owned_merge_schema import validate as validate_merge
+
+    def extensions(connection, check_deadline):
+        expected = ()
+        if present(connection):
+            with validation_section("merge"):
+                validate_merge(connection)
+            expected += STATEMENTS
+        for extension in (
+            connected_board_savers,
+            connected_board_deletions,
+            rotation_history_savers,
+        ):
+            extension.validate(connection, check_deadline)
+        return expected
+
     connection = records.connection
     deadline = time.monotonic() + VALIDATION_SECONDS
 
@@ -44,90 +67,29 @@ def validate(records, *, catalog_text=None, catalog_version=None):
     try:
         from .library_tag_records import schema_statements as tag_schema
 
-        products = records.products
-        expected = schema_statements(products=products) + tag_schema()
-        version = PRODUCT_SCHEMA_VERSION if products else SCHEMA_VERSION
-        if catalog_text is not None:
-            from .connected_library_schema import (
-                OPERATION_PRODUCT_VERSION,
-            )
-            from .connected_library_schema import (
-                PRODUCT_SCHEMA_VERSION as CONNECTED_PRODUCT_VERSION,
-            )
-            from .library_catalog_schema import CATALOG_SCHEMA_VERSION, catalog_statements
-
-            version = CATALOG_SCHEMA_VERSION if catalog_version is None else catalog_version
-            product_connected = version in (CONNECTED_PRODUCT_VERSION, OPERATION_PRODUCT_VERSION)
-            expected += catalog_statements(
-                version=CATALOG_SCHEMA_VERSION if product_connected else version
-            )
-            if product_connected:
-                from .connected_library_schema import NOTE_OPERATION_TABLE, product_items_statement
-
-                expected = tuple(
-                    product_items_statement()
-                    if statement.startswith("CREATE TABLE items ")
-                    else statement
-                    for statement in expected
-                )
-                if version == CONNECTED_PRODUCT_VERSION:
-                    expected += (NOTE_OPERATION_TABLE,)
-            if version == 7 or product_connected:
-                from .connected_library_schema import connected_statements, scoped_name_index
-
-                expected = tuple(
-                    scoped_name_index()
-                    if statement.startswith("CREATE UNIQUE INDEX active_item_names ")
-                    else statement
-                    for statement in expected
-                ) + connected_statements(operation_product=version == OPERATION_PRODUCT_VERSION)
-        elif catalog_version is not None:
-            raise LibraryStorageError("unsupported_library_schema")
-        else:
-            product_connected = False
-        if version == 7 or product_connected:
-            from .owned_merge_schema import STATEMENTS, present
-            from .owned_merge_schema import validate as validate_merge
-
-            if present(connection):
-                with validation_section("merge"):
-                    validate_merge(connection)
-                expected += STATEMENTS
+        expected = (
+            schema_statements() + catalog_statements() + connected_statements() + tag_schema()
+        )
+        expected += extensions(connection, check_deadline)
         from . import rotation_delivery_feed
 
-        if rotation_delivery_feed.present(connection):
-            rotation_delivery_feed.validate(connection)
-            expected += (rotation_delivery_feed.STATEMENT,)
-        if version == 7 or product_connected:
-            from . import connected_board_savers
-
-            if connected_board_savers.present(connection):
-                connected_board_savers.validate(connection, check_deadline)
-                expected += (connected_board_savers.STATEMENT,)
-            from . import connected_board_deletions, rotation_history_savers
-
-            if connected_board_deletions.present(connection):
-                connected_board_deletions.validate(connection, check_deadline)
-                expected += (connected_board_deletions.STATEMENT,)
-
-            if rotation_history_savers.present(connection):
-                rotation_history_savers.validate(connection, check_deadline)
-                expected += (rotation_history_savers.STATEMENT,)
         with validation_section("base"):
-            result = _validate(records, check_deadline, expected, version)
+            result = _validate(
+                records,
+                check_deadline,
+                expected,
+                OPERATION_PRODUCT_VERSION,
+            )
         from .library_tag_records import validate as validate_tags
 
         validate_tags(records, check_deadline)
-        if catalog_text is not None:
-            from .library_catalog_schema import validate_catalog_records
+        from .library_catalog_schema import validate_catalog_records
 
-            with validation_section("catalog"):
-                validate_catalog_records(records, catalog_text, check_deadline, version=version)
-            if version == 7 or product_connected:
-                from .connected_library_schema import validate_connected
-
-                with validation_section("connected"):
-                    validate_connected(records, check_deadline)
+        with validation_section("catalog"):
+            validate_catalog_records(records, catalog_text, check_deadline)
+        with validation_section("connected"):
+            validate_connected(records, check_deadline)
+            rotation_delivery_feed.validate(connection)
         check_deadline()
         return result
     except ValueError, TypeError, OverflowError, RecursionError, sqlite3.Error:
@@ -153,7 +115,6 @@ def _validate(records, check_deadline, expected, version):
     ).fetchall()
     _require(len(objects) == len(expected) and {row[0] for row in objects} == set(expected))
     LibraryDatabase._metadata(connection, expected_version=version)
-    read_playground(records)
     singleton, collection, generation, rank, count, sequence = connection.execute(
         "SELECT * FROM collection"
     ).fetchone()
@@ -241,8 +202,8 @@ def _validate(records, check_deadline, expected, version):
             for identity, revision in outcome.references:
                 references.append((identity, revision))
                 if len(references) == REFERENCE_BATCH:
-                    validate_references(connection, references, version, check_deadline)
+                    validate_references(connection, references, check_deadline)
                     references.clear()
     if references:
-        validate_references(connection, references, version, check_deadline)
+        validate_references(connection, references, check_deadline)
     return LibraryMetadata(collection, generation)

@@ -9,6 +9,12 @@ from .library_database import LibraryStorageError
 from .library_records import category_metadata_fields, item_metadata_fields
 
 COMMANDS = frozenset({"create", "copy", "overwrite", "move", "move_original", "reorder_categories"})
+ROTATION_ROW_CHANGES = frozenset(
+    {"rotation_save", "rotation_move", "rotation_set_tags", "rotation_delete", "rotation_restore"}
+)
+ROTATION_BATCH_CHANGES = frozenset({"rotation_delete_selected", "rotation_restore_selected"})
+ROTATION_CATEGORY_CHANGES = frozenset({"rotation_add_category", "rotation_update_category"})
+ROTATION_CHANGES = ROTATION_ROW_CHANGES | ROTATION_BATCH_CHANGES | ROTATION_CATEGORY_CHANGES
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -51,13 +57,15 @@ def project_privacy(access, collection, generation, receipt, arguments):
 
 
 def delete_changes_only_target(catalog, identity):
-    return catalog.linked(identity) is None and not _is_rotation_source(catalog, identity)
+    return catalog.linked(identity) is None and not _has_rotation_sources(catalog, (identity,))
 
 
-def _is_rotation_source(catalog, identity):
+def _has_rotation_sources(catalog, identities):
+    placeholders = ",".join("?" for _ in identities)
     return (
         catalog.connection.execute(
-            "SELECT 1 FROM rotation_sources WHERE source_id=? LIMIT 1", (identity,)
+            f"SELECT 1 FROM rotation_sources WHERE source_id IN ({placeholders}) LIMIT 1",
+            tuple(identities),
         ).fetchone()
         is not None
     )
@@ -104,13 +112,16 @@ def capture_board_delete_rotations(catalog, identity):
     return tuple((identity, revision + 1) for identity, revision in rows)
 
 
-def project_board_delete(
+def project_board_row(
     repository, catalog, access, collection, generation, receipt, command, *, rotations=()
 ):
     if len(receipt.references) != 1:
         return None
     try:
-        entry = _entry(repository, catalog, access, command, *receipt.references[0])
+        if command in {"rename", "move", "edit", "set_tags"}:
+            entry = _edited_board(repository, catalog, access, *receipt.references[0])
+        else:
+            entry = _entry(repository, catalog, access, command, *receipt.references[0])
         rotation_rows = _rotation_rows(catalog, access, rotations)
     except LibraryError, LibraryStorageError:
         if command == "delete":
@@ -142,6 +153,23 @@ def project_removals(access, collection, generation, receipt, removals):
         entries=[],
         category_order=None,
         removed=[[row["identity"], str(row["revision"])] for row in removals],
+    )
+
+
+def capture_board_purges(catalog, identities):
+    """Read exact pre-removal metadata for ordinary, uncoupled Deleted Boards."""
+    if any(identity in catalog._ranks for identity in identities):
+        return None
+    metadata = _capture_board_metadata(catalog, identities)
+    if (
+        metadata is None
+        or any(not item["trashed"] for item, _ in metadata.values())
+        or _has_rotation_sources(catalog, identities)
+    ):
+        return None
+    return tuple(
+        {"identity": identity, "revision": metadata[identity][0]["revision"]}
+        for identity in identities
     )
 
 
@@ -186,7 +214,7 @@ def _capture_board_metadata(catalog, identities):
             return None
         if row[11] is None:
             raise LibraryError("category_missing")
-        item = item_metadata_fields(row[:11])
+        item = item_metadata_fields(row[:11], products=catalog.records.products)
         category, _position, active = category_metadata_fields(row[11:17])
         if category.id != item["category_id"]:
             raise LibraryStorageError("invalid_library_store")
@@ -219,17 +247,16 @@ def project_restores(
                 if len(rows) > 1
                 else None
             )
-            with catalog.records.board_detail_read_scope():
-                delta["entries"] = [
-                    _deleted_board(
-                        catalog,
-                        access,
-                        identity,
-                        revision,
-                        position=positions[identity] if positions is not None else None,
-                    )
-                    for identity, revision in rows
-                ]
+            delta["entries"] = [
+                _deleted_board(
+                    catalog,
+                    access,
+                    identity,
+                    revision,
+                    position=positions[identity] if positions is not None else None,
+                )
+                for identity, revision in rows
+            ]
             if rotations:
                 delta["rotations"] = _rotation_rows(catalog, access, rotations)
         elif command == "restore_selected":
@@ -238,21 +265,16 @@ def project_restores(
                 if len(rows) > 1
                 else None
             )
-            # Mutation is complete. Reuse immutable, validated detail values
-            # only while projecting these bounded rows, never across writes.
-            with catalog.records.board_detail_read_scope():
-                delta["entries"] = [
-                    _entry(
-                        repository,
-                        catalog,
-                        access,
-                        command,
-                        identity,
-                        revision,
-                        position=positions[identity] if positions is not None else None,
-                    )
-                    for identity, revision in rows
-                ]
+            delta["entries"] = [
+                _restored_board(
+                    catalog,
+                    access,
+                    identity,
+                    revision,
+                    position=positions[identity] if positions is not None else None,
+                )
+                for identity, revision in rows
+            ]
         else:
             delta["entries"] = [
                 _entry(repository, catalog, access, command, identity, revision)
@@ -264,17 +286,40 @@ def project_restores(
 
 
 def _deleted_board(catalog, access, identity, revision, *, position=None):
-    item = catalog.records.item(identity)
-    if not item.trashed or item.revision != revision:
-        raise LibraryError("stale_revision")
+    item = _lifecycle_board(catalog, access, identity, revision, deleted=True)
     return dict(
         id=identity,
         revision=str(revision),
-        deleted_utc=item.deleted_utc,
+        deleted_utc=item["deleted_utc"],
         position=_position(catalog, access, identity, False, True)
         if position is None
         else position,
     )
+
+
+def _restored_board(catalog, access, identity, revision, *, position=None):
+    item = _lifecycle_board(catalog, access, identity, revision, deleted=False)
+    return dict(
+        id=identity,
+        revision=str(revision),
+        category_id=item["category_id"],
+        name=item["name"],
+        device_type=item["device_type"],
+        is_original=False,
+        trashed=False,
+        position=_position(catalog, access, identity, False, False)
+        if position is None
+        else position,
+    )
+
+
+def _lifecycle_board(catalog, access, identity, revision, *, deleted):
+    resource, item = catalog.records.board_metadata(catalog, identity)
+    if item["is_original"] or item["trashed"] != deleted or item["revision"] != revision:
+        raise LibraryError("stale_revision")
+    if access.decision("View", resource) != "Allowed":
+        raise LibraryError("connected_unauthorized")
+    return item
 
 
 def project_category_edit(
@@ -323,12 +368,15 @@ def project_category_edit(
 
 def retain_peer_change(catalog, token, command, arguments, receipt, *, isolated):
     product = catalog.records.product_scope
-    if product == "Note" and command not in {"move", "rename", "rotation_move", "rotation_save"}:
+    if product == "Note" and command not in ROTATION_CHANGES | {
+        "edit",
+        "move",
+        "rename",
+        "set_tags",
+    }:
         return None
-    if command not in COMMANDS | {
+    if command not in COMMANDS | ROTATION_CHANGES | {
         "add_category",
-        "rotation_save",
-        "rotation_move",
         "rename",
         "edit",
         "set_tags",
@@ -339,13 +387,32 @@ def retain_peer_change(catalog, token, command, arguments, receipt, *, isolated)
     order = tuple(arguments["identities"]) if command == "reorder_categories" else None
     if order is not None and len(order) > 512:
         return None
-    return (receipt.generation, token, tuple(receipt.references), order, command, product)
+    references = tuple(receipt.references)
+    projected = references
+    if command in ROTATION_BATCH_CHANGES:
+        if references or not 1 <= receipt.affected == len(arguments["targets"]) <= 32:
+            return None
+        projected = tuple((row["identity"], row["revision"] + 1) for row in arguments["targets"])
+    elif command in ROTATION_CATEGORY_CHANGES:
+        if references or receipt.affected != 1:
+            return None
+        projected = ((arguments["identity"], arguments.get("revision", 0) + 1),)
+    return (
+        receipt.generation,
+        token,
+        references,
+        order,
+        command,
+        product,
+        projected,
+        receipt.affected,
+    )
 
 
 def move_floors(repository, generation):
     """Report contiguous, committed category-only moves. Gaps break continuity."""
     with repository.peer_changes_lock:
-        commands = {row[0]: row[4:] for row in repository.peer_changes}
+        commands = {row[0]: row[4:6] for row in repository.peer_changes}
     floors = {}
     for kind, command, product in (
         ("boards", "move", "Flagship"),
@@ -359,7 +426,85 @@ def move_floors(repository, generation):
         while commands.get(floor) == (command, product):
             floor -= 1
         floors[kind] = str(floor)
+    for product, kind in (("Flagship", "board_edits"), ("Note", "note_edits")):
+        floor = generation
+        while (
+            (change := commands.get(floor)) is not None
+            and change[1] == product
+            and change[0] in {"edit", "rename", "set_tags"}
+        ):
+            floor -= 1
+        floors[kind] = str(floor)
+    for product, kind in (("Flagship", "rotation_changes"), ("Note", "note_rotation_changes")):
+        floor = generation
+        while (change := commands.get(floor)) is not None and _rotation_change_for(change, product):
+            floor -= 1
+        floors[kind] = str(floor)
     return floors
+
+
+def _rotation_change_for(change, product):
+    command, source_product = change
+    # Category identity is shared by both products. Row metadata is always scoped.
+    return command in ROTATION_CATEGORY_CHANGES or (
+        source_product == product and command in ROTATION_ROW_CHANGES | ROTATION_BATCH_CHANGES
+    )
+
+
+def _verified_peer_change(catalog, stamp, retained):
+    _, token, references, _, _, _, _, affected = retained
+    _, payload = library_receipts.lookup(catalog.records, token)
+    if payload is None:
+        return False
+    receipt = library_receipts.decode_result(payload)
+    return (
+        receipt.generation == stamp
+        and tuple(receipt.references) == references
+        and receipt.affected == affected
+    )
+
+
+def _rotation_peer_delta(catalog, access, request, retained, product):
+    if any(not _rotation_change_for(row[4:6], product) for row in retained.values()):
+        return _decline_peer("product_changed")
+    generation, base = request["generation"], request["base_generation"]
+    rotations, categories = {}, {}
+    try:
+        for stamp in range(base + 1, generation + 1):
+            row = retained[stamp]
+            if not _verified_peer_change(catalog, stamp, row):
+                return _decline_peer("receipt_unavailable")
+            target = categories if row[4] in ROTATION_CATEGORY_CHANGES else rotations
+            target.update(row[6])
+        if not 1 <= len(rotations) + len(categories) <= 32:
+            return _decline_peer("projection_limit")
+        rows = _rotation_rows(catalog, access, rotations.items())
+        folders = []
+        for identity, revision in categories.items():
+            current = catalog.connection.execute(
+                "SELECT name,parent_id,revision FROM rotation_categories WHERE id=?", (identity,)
+            ).fetchone()
+            if current is None or current[2] != revision:
+                return _decline_peer("category_changed")
+            folders.append(
+                dict(id=identity, name=current[0], parent=current[1], revision=str(revision))
+            )
+    except LibraryError, LibraryStorageError:
+        return _decline_peer("projection_unverified")
+    result = dict(
+        format=1,
+        collection=request["collection"],
+        base_generation=str(base),
+        generation=str(generation),
+        policy_revision=str(access.revision),
+        entries=[],
+        category_order=None,
+        rotations=rows,
+        rotation_categories=folders,
+    )
+    if product == "Note":
+        result["product"] = product
+    return result
 
 
 def peer_delta(repository, catalog, access, request):
@@ -376,10 +521,16 @@ def peer_delta(repository, catalog, access, request):
     if len(retained) != generation - base:
         return _decline_peer("untracked_generation")
     product = request.get("product", "Flagship")
+    if request.get("rotation_metadata") and any(
+        row[4:6] != ("rotation_move", product) for row in retained.values()
+    ):
+        return _rotation_peer_delta(catalog, access, request, retained, product)
     if any(row[5] != product for row in retained.values()):
         return _decline_peer("product_changed")
     identities, rotations, categories, category_order = {}, {}, {}, None
     commands = {entry[4] for entry in retained.values()}
+    if commands & (ROTATION_CHANGES - {"rotation_save", "rotation_move"}):
+        return _decline_peer("projection_unverified")
     compact_kind = (
         next(iter(commands))
         if request.get("compact_moves")
@@ -389,12 +540,9 @@ def peer_delta(repository, catalog, access, request):
     )
     try:
         for stamp in range(base + 1, generation + 1):
-            _, token, references, order, command, _ = retained[stamp]
-            _, payload = library_receipts.lookup(catalog.records, token)
-            if payload is None:
-                return _decline_peer("receipt_unavailable")
-            receipt = library_receipts.decode_result(payload)
-            if receipt.generation != stamp or tuple(receipt.references) != references:
+            change = retained[stamp]
+            _, _, references, order, command, _, _, _ = change
+            if not _verified_peer_change(catalog, stamp, change):
                 return _decline_peer("receipt_unavailable")
             target = (
                 rotations
@@ -432,23 +580,28 @@ def peer_delta(repository, catalog, access, request):
             if product == "Note":
                 result["product"] = product
             if compact_kind == "move" and (product == "Note" or "users_only" in request):
-                from .library_catalog_pages import active_category_counts
-
-                result["active_counts"] = active_category_counts(
-                    catalog,
-                    item_visibility(access),
-                    include_originals=product == "Flagship" and not request["users_only"],
-                )
+                result["active_counts"] = _peer_board_counts(catalog, access, request)
             return result
         if len(identities) + len(rotations) + len(categories) > 32:
             return _decline_peer("projection_limit")
         renamed = None
         if commands == {"rename"} and request.get("compact_moves"):
             renamed = _visible_active_board_rows(catalog, access, identities)
-        elif product == "Note" and identities:
+        edits, edit_counts = None, None
+        if (
+            request.get("board_metadata")
+            and commands <= {"edit", "rename", "set_tags"}
+            and renamed is None
+        ):
+            edits = _peer_board_edits(catalog, access, identities)
+            if "users_only" in request:
+                edit_counts = _peer_board_counts(catalog, access, request)
+        elif product == "Note" and identities and renamed is None:
             return _decline_peer("projection_unverified")
         entries = (
-            [] if renamed is not None else _visible_entries(repository, catalog, access, identities)
+            []
+            if renamed is not None or edits is not None
+            else _visible_entries(repository, catalog, access, identities)
         )
         added = []
         for identity, revision in categories.items():
@@ -483,9 +636,44 @@ def peer_delta(repository, catalog, access, request):
         result["rotations"] = rotation_rows
     if renamed is not None:
         result["board_renames"] = renamed
+    if edits is not None:
+        result["board_edits"] = edits
+        if edit_counts is not None:
+            result["active_counts"] = edit_counts
     if product == "Note":
         result["product"] = product
     return result
+
+
+def _peer_board_counts(catalog, access, request):
+    from .library_catalog_pages import active_category_counts
+
+    product = request.get("product", "Flagship")
+    return active_category_counts(
+        catalog,
+        item_visibility(access),
+        include_originals=request.get("users_only") is False
+        and (product == "Flagship" or catalog.note_color_field),
+    )
+
+
+def _peer_board_edits(catalog, access, identities):
+    from .library_tag_records import read_board_tags
+
+    rows = []
+    for summary in _visible_active_board_rows(catalog, access, identities):
+        identity = summary["id"]
+        revision = identities[identity]
+        item = _lifecycle_board(catalog, access, identity, revision, deleted=False)
+        rows.append(
+            summary
+            | dict(
+                captured_utc=item["captured_utc"],
+                position=_position(catalog, access, identity, False, False),
+                tags=list(read_board_tags(catalog.connection, identity).display),
+            )
+        )
+    return rows
 
 
 def _visible_active_board_rows(catalog, access, identities):
@@ -659,6 +847,22 @@ def _entry(repository, catalog, access, command, identity, revision, *, position
     return entry
 
 
+def _edited_board(repository, catalog, access, identity, revision):
+    from .connected_board_savers import read as read_saver
+    from .library_tag_records import read_board_tags
+
+    entry = _lifecycle_board(catalog, access, identity, revision, deleted=False)
+    tags = read_board_tags(catalog.connection, identity)
+    return entry | dict(
+        revision=str(revision),
+        position=_position(catalog, access, identity, False, False),
+        ownership=repository._metadata(catalog, identity),
+        tags=list(tags.display),
+        _last_saver=read_saver(catalog.connection, identity),
+        frame_unchanged=True,
+    )
+
+
 def _board_positions(catalog, access, identities, *, deleted=False):
     """Rank one visible lifecycle collection, filtering targets after ranking."""
     if (
@@ -678,7 +882,10 @@ def _board_positions(catalog, access, identities, *, deleted=False):
             int(deleted),
             *parameters,
             int(deleted),
-            int(not deleted or deleted_originals_visible(access)),
+            int(
+                catalog.records.product_scope != "Note"
+                and (not deleted or deleted_originals_visible(access))
+            ),
             *identities,
         ),
     ).fetchall()
@@ -699,7 +906,9 @@ def _position(catalog, access, identity, original, deleted):
         f"SELECT count(*) FROM items WHERE trashed=? AND ({condition}) AND {ordering}",
         (int(deleted), *parameters, rank, rank, identity),
     ).fetchone()[0]
-    if not deleted or deleted_originals_visible(access):
+    if catalog.records.product_scope != "Note" and (
+        not deleted or deleted_originals_visible(access)
+    ):
         count += connection.execute(
             f"SELECT count(*) FROM catalog_overlays WHERE hidden=? AND purged=0 AND {ordering}",
             (int(deleted), rank, rank, identity),

@@ -109,7 +109,7 @@ class ConnectedPlaygroundExecutionTests(ConnectedLibraryFixture, unittest.Isolat
         rotation, _, _ = await self.rotation()
         collection = (await self.send("alice", "policy"))["collection"]
         baseline = await self.send(
-            "alice",
+            "bob",
             "rotation_deliveries",
             collection=collection,
             after=None,
@@ -143,7 +143,7 @@ class ConnectedPlaygroundExecutionTests(ConnectedLibraryFixture, unittest.Isolat
         original = await rotations.call(rotations.store.original, UUID(prepared["operation"]))
         self.assertEqual([slot.outcome for slot in original.slots], [SlotOutcome.PUBLISHED] * 2)
         deliveries = await self.send(
-            "alice",
+            "bob",
             "rotation_deliveries",
             collection=collection,
             after=baseline["position"],
@@ -237,6 +237,10 @@ class ConnectedPlaygroundExecutionTests(ConnectedLibraryFixture, unittest.Isolat
         ticks = [0]
         rotations.runtime.clock = lambda: ticks[0]
         rotation, _, _ = await self.rotation()
+        collection = (await self.send("bob", "policy"))["collection"]
+        baseline = await self.send(
+            "bob", "rotation_deliveries", collection=collection, after=None, epoch=None, token=None
+        )
         fields = definition(target=self.descriptor.identity)
         fields["message"] = dict(version=1, kind="rotation", definition=to_data(rotation))
         state = await self.worker(self.store.snapshot)
@@ -258,3 +262,14 @@ class ConnectedPlaygroundExecutionTests(ConnectedLibraryFixture, unittest.Isolat
         self.assertEqual((await self.library.service.async_history_metadata())[1], ())
         await rotations.tick()
         self.assertEqual((await self.library.service.async_get_playground()).revision, 2)
+        page = await self.send(
+            "bob",
+            "rotation_deliveries",
+            collection=collection,
+            after=baseline["position"],
+            epoch=baseline["epoch"],
+            token=baseline["token"],
+        )
+        self.assertFalse(page["gap"])
+        self.assertEqual([row["first"] for row in page["deliveries"]], [True, False])
+        self.assertEqual(len({row["run"] for row in page["deliveries"]}), 1)

@@ -112,7 +112,7 @@ function fixture({warning=false,drop=false,committed=true,failure=null,advance=f
       case 'execute':state.executes++;if(drop||state.failure)throw Object.assign(Error('synthetic rejection'),{code:state.failure||'library_unavailable'});if(advance)state.generation=String(BigInt(state.generation)+1n);result=outcome();break;
       case 'reconcile':result=state.committed?outcome():null;break;
       case 'categories':case 'items':case 'page_categories':case 'page_items':result={generation:state.generation,entries:[],next_cursor:null};break;
-      case 'find_name':result={generation:state.generation,ids:[],more:false};break;
+      case 'find_name':result={generation:state.generation,entry:null};break;
       case 'find_original':result=null;break;
       default:assert.fail('Unexpected synthetic owned operation: '+request.op);
     }
@@ -384,7 +384,7 @@ test('Lost replies retain one original and reconnect can only reconcile, never r
   const {client,state,reconnect}=fixture({drop:true});await client.status();
   await assert.rejects(client.mutate('create',{name:'One create',category_id:identity,message:{}}),{code:'library_unavailable'});
   assert.equal(client.pending.phase,'unknown');assert.equal(client.unresolved,true);
-  assert.throws(()=>client.retryOriginal(),{code:'library_action_pending'});
+  assert.equal(typeof client.retryOriginal,'undefined');
   await assert.rejects(client.mutate('create',{}),{code:'library_action_pending'});
   reconnect();await client.status();assert.equal((await client.reconcile()).status,'committed');assert.equal(state.executes,1);
   assert.equal(state.frames.filter(frame=>frame.op==='reconcile').length,1);

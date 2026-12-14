@@ -6,19 +6,17 @@ import logging
 from dataclasses import replace
 
 from .connected_library_authority import ServerActor
-from .connected_library_wire import is_gateway_preview_request
-from .connected_library_wire import is_request as is_connected_library_request
+from .connected_library_wire import permits_gateway_preview, recognize_request
+from .domain.library import LibraryError
 from .gateway_adoption_negotiation import read_request as read_adoption_negotiation
 from .gateway_approvals import ApprovalError
+from .gateway_authorization import GatewayAuthorizationError
 from .gateway_board_provisioning import request as read_credential_request
 from .gateway_client_connection import GatewayClientConnection
 from .gateway_client_frame import read_resume
 from .gateway_exchange import MAX_BYTES, read_document, read_pairing_review_recovery
 from .gateway_identity import CoordinatorIdentity
 from .gateway_ledger import _document
-from .gateway_library_adoption_wire import read_request as read_adoption_request
-from .gateway_library_mutation_wire import read_request as read_mutation_request
-from .gateway_library_request import read_request as read_library_request
 from .gateway_management import GatewayManagement
 from .gateway_management_host import STATE_KEY
 from .gateway_pairing_context import client_context
@@ -31,6 +29,7 @@ from .library_host import LibraryHost
 
 COMMAND = "vestahome/gateway/client"
 _CLIENT_KEY = "vestahome_gateway_client"
+_UNCLASSIFIED = object()
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -153,31 +152,43 @@ async def _wait_for_computer_approval(manager, client, frame, closed):
         remove()
 
 
-async def _dispatch(manager, client, payload, library=None, check_current=None, closed=None):
+async def _dispatch(
+    manager,
+    client,
+    payload,
+    library=None,
+    check_current=None,
+    closed=None,
+    *,
+    connected_frame=_UNCLASSIFIED,
+):
     from .gateway_execution_policy import request as policy_request
     from .gateway_execution_policy import response as policy_response
 
-    if is_connected_library_request(payload):
+    if connected_frame is _UNCLASSIFIED:
+        connected_frame = recognize_request(payload)
+    if connected_frame is not None:
         if (
             type(library) is not LibraryHost
             or library.connected_library is None
             or check_current is None
         ):
             raise ApprovalError()
+        connected = library.connected_library
         grant = client.sessions.admit(client.principal, client._resumed_client, "content")
 
         def connected_current():
             client.check()
             grant.check()
             check_current()
+            if library.connected_library is not connected:
+                raise ApprovalError()
 
         connected_current()
         actor = ServerActor(
             client._resumed_client, client.principal.user_id, client.principal.token_id
         )
-        result = await library.connected_library.request(
-            actor, payload.decode("utf-8"), connected_current
-        )
+        result = await connected.request(actor, connected_frame, connected_current)
         connected_current()
         return result.encode("utf-8")
 
@@ -209,6 +220,7 @@ async def _dispatch(manager, client, payload, library=None, check_current=None, 
             type(library) is not LibraryHost
             or library.shared_settings is None
             or check_current is None
+            or (library.connected_required and library.connected_library is None)
         ):
             raise ApprovalError()
         participant = library.shared_settings
@@ -231,38 +243,11 @@ async def _dispatch(manager, client, payload, library=None, check_current=None, 
     context_request = read_context_request(payload)
     if context_request is not None:
         return await client_context(manager, client.principal, context_request)
-    mutation = read_mutation_request(payload)
     negotiation = read_adoption_negotiation(payload)
     if negotiation is not None:
         if check_current is None:
             raise ApprovalError()
-        configured = type(library) is LibraryHost
-        return await client.negotiate_adoption(
-            library.service if configured else None,
-            library.adoption_receipts if configured else None,
-            negotiation,
-            check_current,
-        )
-    adoption = read_adoption_request(payload)
-    if adoption is not None:
-        if (
-            type(library) is not LibraryHost
-            or library.adoption_receipts is None
-            or check_current is None
-        ):
-            raise ApprovalError()
-        return await client.adopt_library_portable(
-            library.service, library.adoption_receipts, adoption, check_current
-        )
-    if mutation is not None:
-        if type(library) is not LibraryHost or check_current is None:
-            raise ApprovalError()
-        return await client.mutate_library_portable(library.service, mutation, check_current)
-    read = read_library_request(payload)
-    if read is not None:
-        if type(library) is not LibraryHost:
-            raise ApprovalError()
-        return await client.read_library_page(library.service, read)
+        return await client.negotiate_adoption(negotiation, check_current)
     recovery = (
         read_pairing_review_recovery(payload)
         if b"recover-pair-review" in payload or b"recover-unpair-review" in payload
@@ -401,7 +386,10 @@ async def async_client(hass, connection, message, *, bind):
     if len(payload) > MAX_BYTES:
         error("invalid_format")
         return
-    if rotation_preview and not is_gateway_preview_request(payload):
+    connected_frame = recognize_request(payload)
+    if rotation_preview and (
+        connected_frame is None or not permits_gateway_preview(connected_frame)
+    ):
         error("invalid_format")
         return
     manager = hass.data.get(STATE_KEY)
@@ -421,19 +409,16 @@ async def async_client(hass, connection, message, *, bind):
     library = (
         hass.data.get(LIBRARY_KEY)
         if (
-            read_library_request(payload) is not None
-            or read_mutation_request(payload) is not None
-            or read_adoption_request(payload) is not None
-            or read_adoption_negotiation(payload) is not None
+            connected_frame is not None
             or read_settings_request(payload) is not None
             or read_credential_request(payload) is not None
-            or is_connected_library_request(payload)
         )
         else None
     )
-    negotiated_store = library.adoption_receipts if type(library) is LibraryHost else None
-    adoption_frame = (
-        read_adoption_request(payload) is not None or read_adoption_negotiation(payload) is not None
+    connected_owner = (
+        library.connected_library
+        if connected_frame is not None and type(library) is LibraryHost
+        else None
     )
     if holder is not None and (type(holder) is not _Client or holder.manager is not manager):
         if type(holder) is not _Client:
@@ -479,18 +464,24 @@ async def async_client(hass, connection, message, *, bind):
             ):
                 raise ApprovalError()
             holder.client.check()
-            if preview_client is not None and holder.client._resumed_client != preview_client:
-                raise ApprovalError()
-            if (
-                adoption_frame
-                and type(library) is LibraryHost
-                and library.adoption_receipts is not negotiated_store
+            if connected_frame is not None and (
+                connected_owner is None or library.connected_library is not connected_owner
             ):
+                raise ApprovalError()
+            if preview_client is not None and holder.client._resumed_client != preview_client:
                 raise ApprovalError()
 
         check()
         failure_phase = "dispatch"
-        result = await _dispatch(manager, holder.client, payload, library, check, holder.closed)
+        result = await _dispatch(
+            manager,
+            holder.client,
+            payload,
+            library,
+            check,
+            holder.closed,
+            connected_frame=connected_frame,
+        )
         failure_phase = "delivery"
         check()
         connection.send_result(request_id, result.decode("utf-8", errors="strict"))
@@ -502,6 +493,26 @@ async def async_client(hass, connection, message, *, bind):
         from .gateway_request_diagnostics import failure as trace_failure
 
         trace_failure(payload, failure, failure_phase)
+        op = connected_frame.value["op"] if connected_frame is not None else None
+        recoverable_read = (
+            failure_phase == "dispatch"
+            and isinstance(failure, LibraryError)
+            and (
+                (op in ("items", "categories") and failure.code == "stale_page")
+                or (op == "get" and failure.code == "stale_revision")
+            )
+        )
+        if recoverable_read and holder is not None:
+            try:
+                check()
+                client = holder.client
+                client.sessions.admit(client.principal, client._resumed_client, "content").check()
+            except ApprovalError, GatewayAuthorizationError:
+                pass
+            else:
+                # Retrying starts at a newly verified page or revision on this session.
+                error("unconfirmed")
+                return
         if holder is not None and holder.active and current(manager.owner):
             if isinstance(failure, _ComputerApprovalRequired):
                 error("computer_approval_required")

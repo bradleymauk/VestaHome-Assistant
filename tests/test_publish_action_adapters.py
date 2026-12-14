@@ -13,7 +13,12 @@ from uuid import uuid4
 
 from custom_components.vestahome._protocol import publication_payload
 from custom_components.vestahome.connected_rotation_host import ConnectedRotationHost
-from custom_components.vestahome.const import CONF_PRODUCT, DOMAIN, board_poll_interval
+from custom_components.vestahome.const import (
+    CONF_PRODUCT,
+    DOMAIN,
+    PLAYGROUND_UNIQUE_ID,
+    board_poll_interval,
+)
 from custom_components.vestahome.domain.history import NOTE_HISTORY_TARGET
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import (
@@ -33,12 +38,14 @@ from custom_components.vestahome.errors import (
 from custom_components.vestahome.frontend_targets import shared_execution_required
 from custom_components.vestahome.history_capture import PublishHistory
 from custom_components.vestahome.library_host import DATA_KEY as LIBRARY_KEY
+from custom_components.vestahome.note_playground import NotePlayground
 from custom_components.vestahome.publication_scope import ROTATION_SLOT
 from custom_components.vestahome.publish_action_service import publish_from_action
 from custom_components.vestahome.publish_action_settings import PublishActionError, baseline
 from custom_components.vestahome.publish_actions_host import KEY
 from tests.test_animation_player import SocketFreeTestLoop
 from tests.test_connected_playground_publication import presentation_type
+from tests.test_note_playground import MemoryStore, publish_frame
 from tests.test_publish_actions import context, fixture
 from tests.test_schedule_authority import production_body
 
@@ -69,6 +76,7 @@ def coordinator_type(send, read=None):
             NoteMessage=NoteMessage,
             callback=lambda method: method,
             PublishStatus=PublishStatus,
+            PublishHistory=PublishHistory,
             ReadbackStatus=ReadbackStatus,
             OperationBusy=OperationBusy,
             LocalApiError=LocalApiError,
@@ -96,6 +104,36 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
         selected = dict(version=1, registry_id="stable-registry", entity_id="script.visible_name")
         self.host.save("physical", baseline(None), selected, lambda: None)
         self.sends = 0
+
+    async def test_virtual_note_has_its_own_action_and_dispatches_only_after_commit(self):
+        entry = self.hass.config_entries.rows[1]
+        entry.unique_id = PLAYGROUND_UNIQUE_ID
+        selected = dict(version=1, registry_id="stable-registry", entity_id="script.visible_name")
+        self.host.save(NOTE_HISTORY_TARGET, baseline(None), selected, lambda: None)
+        boards = {row["entry_id"]: row for row in self.host.snapshot()["boards"]}
+        self.assertEqual(boards[NOTE_HISTORY_TARGET]["selection"], selected)
+        self.assertIsNone(boards[entry.entry_id]["selection"])
+        store = MemoryStore()
+        owner = NotePlayground(store, action_provider=lambda: self.host)
+        store.reject_save = True
+        with self.assertRaises(OSError):
+            await publish_frame(owner, 0, NoteMessage.blank())
+        self.assertFalse(self.host.dispatcher.tasks)
+        store.reject_save = False
+        await publish_frame(owner, 0, NoteMessage.blank())
+        await asyncio.gather(*self.host.dispatcher.tasks)
+        actor, collection, operation = store.data["receipts"][0]["owner"]
+        original = await owner.publication(
+            {"op": "publish_original", "collection": collection, "operation": operation},
+            actor,
+            AsyncMock(),
+        )
+        self.assertTrue(original["receipt"]["committed"])
+        await publish_frame(owner, 0, NoteMessage.blank())
+        await owner.snapshot()
+        self.assertEqual(len(self.hass.services.calls), 1)
+        data = self.hass.services.calls[0][2]
+        self.assertEqual(data["variables"]["vestahome"]["entry_id"], NOTE_HISTORY_TARGET)
 
     def coordinator(self, send=None, read=None):
         async def successful(*_args, **_options):
@@ -173,6 +211,45 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
             await owner.async_publish(frame)
         self.assertEqual(owner.publish_status, PublishStatus.UNCERTAIN)
         send.assert_awaited_once_with(self.hass, owner._draft, frame)
+
+    async def test_native_publication_applies_quiet_hours_before_either_adapter(self):
+        from custom_components.vestahome.native_publication import publish_native_frame
+
+        for product, codec in (("Flagship", LogicalMessage), ("Note", NoteMessage)):
+            for virtual in (False, True):
+                with self.subTest(product=product, virtual=virtual):
+                    entry = NS(entry_id="test-board")
+                    sends = []
+
+                    async def publish(frame, *, admission, sends=sends):
+                        admission()
+                        sends.append(frame)
+
+                    async def guard(identity, *, override, entry=entry):
+                        self.assertEqual(identity, entry.entry_id)
+                        if not override:
+                            raise LibraryError("quiet_hours")
+                        return lambda: None
+
+                    target = NS(product=product, virtual=virtual, async_publish=publish)
+                    owner = NS(scheduler=NS(publication_guard=guard), connected_rotations=None)
+                    hass = NS(data={LIBRARY_KEY: owner})
+                    frame = codec.blank()
+                    fields = dict(
+                        product=product,
+                        lookup=lambda entry=entry, target=target: (entry, target),
+                        authorize=lambda: None,
+                        actor="admin",
+                    )
+                    with self.assertRaisesRegex(LibraryError, "quiet_hours"):
+                        await publish_native_frame(
+                            hass, entry.entry_id, entry, target, frame, **fields
+                        )
+                    self.assertEqual(sends, [])
+                    await publish_native_frame(
+                        hass, entry.entry_id, entry, target, frame, quiet_override=True, **fields
+                    )
+                    self.assertEqual(sends, [frame])
 
     async def test_browser_can_send_direct_physical_note_and_rechecks_mode_before_dispatch(self):
         state = NS(LOADED=object())
@@ -513,7 +590,7 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
             await publish_from_action(self.hass, self.host, call)
         self.assertEqual(sends, [])
 
-    async def test_rotation_member_metadata_reaches_the_normal_ack_hook(self):
+    async def test_rotation_member_metadata_reaches_the_normal_ack_hook(self, before_confirm=None):
         owner = self.coordinator()
         owner.async_publish = owner._async_publish_captured
         member = uuid4()
@@ -533,12 +610,15 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
         checks = []
         binding = NS(
             coordinator=owner,
-            check_target=lambda host: checks.append(host),
+            native="physical",
+            check_target=lambda host, *, slot: checks.append((host, slot)),
             target_binding=None,
             access=object(),
             scheduled=False,
+            initial_admission=None,
         )
         runtime = object.__new__(ConnectedRotationHost)
+        runtime.connected = NS(library=NS(service=NS()))
         runtime.bindings = {run_id: binding}
         runtime.available_for = lambda _run: {board_id}
 
@@ -546,8 +626,13 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
             return function(*args)
 
         runtime.call = call
-        await runtime.publish(run, slot)
+        delivery = await runtime.publish(run, slot)
         self.assertTrue(checks)
+        self.assertTrue(all(value == (runtime, slot) for value in checks))
+        self.assertEqual(self.hass.services.calls, [])
+        if before_confirm is not None:
+            before_confirm()
+        delivery.confirmed()
         await self.drain(owner)
         metadata = self.hass.services.calls[0][2]["variables"]["vestahome"]
         self.assertEqual(metadata["rotation_id"], str(run_id))

@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 from . import content_backup as bundles
 from .attribution_store import _BOARD_RECORD_ACTIONS, _PURGE_ACTIONS, _ROTATION_RECORD_ACTIONS
+from .connected_library_schema import OPERATION_PRODUCT_VERSION
 from .domain.history import HistoryError
 from .domain.history import identity as history_identity
 from .domain.library import LibraryError, _identity
@@ -77,15 +78,15 @@ class RetentionPlan:
 
 def _library_retention_keys(
     directory,
-    collection,
+    library,
     rows,
     *,
-    adoption=None,
     history=None,
     schedules="",
     actions=_LIBRARY_ACTIONS,
 ):
     """Keep receipt references and require evidence for every record revision."""
+    collection = library.collection_id
     stamps = tuple(row for row in rows if row[0] == collection and row[1] in actions)
     if not stamps:
         return ()
@@ -98,7 +99,10 @@ def _library_retention_keys(
         )
     ) as connection:
         connection.execute("BEGIN")
-        if connection.execute("SELECT collection_id FROM collection").fetchone() != (collection,):
+        if connection.execute("SELECT collection_id,generation FROM collection").fetchone() != (
+            collection,
+            library.generation,
+        ) or connection.execute("PRAGMA user_version").fetchone() != (OPERATION_PRODUCT_VERSION,):
             raise bundles.BackupError("attribution_retention_changed")
         receipts = connection.execute("SELECT nonce,result FROM receipts").fetchall()
         nonces = {nonce for nonce, _ in receipts}
@@ -115,7 +119,6 @@ def _library_retention_keys(
         revisions = {
             table: dict(connection.execute(f"SELECT id,revision FROM {table}"))
             for table in {name for names in _RECORD_TABLES.values() for name in names}
-            if table in tables
         }
         purged = dict(connection.execute("SELECT id,revision FROM markers"))
         # A retained reference to any revision keeps the additional purge class
@@ -126,14 +129,6 @@ def _library_retention_keys(
             merge_operations = _merge_operation_identities(connection)
         else:
             merge_operations = set()
-    if adoption is not None:
-        for _, nonce, _, payload in adoption[1]:
-            nonces.add(nonce)
-            if payload is not None:
-                value = json.loads(payload)
-                protected.update(
-                    row["id"] for field in ("boards", "categories") for row in value[field]
-                )
     operation_references = (
         nonces | protected | merge_operations | purged.keys() | {collection, SCOPE}
     )
@@ -155,8 +150,8 @@ def _library_retention_keys(
     )
 
 
-def _library_organization_keys(directory, collection, rows):
-    return _library_retention_keys(directory, collection, rows, actions=_ORGANIZATION_ACTIONS)
+def _library_organization_keys(directory, library, rows):
+    return _library_retention_keys(directory, library, rows, actions=_ORGANIZATION_ACTIONS)
 
 
 def _expired_operation_stamp(action, subject, references):
@@ -201,12 +196,10 @@ def _history_operation_identities(directory, state):
             raise bundles.BackupError("attribution_retention_changed")
         identities = {state.store_id}
         identities.update(identity for (identity,) in connection.execute("SELECT id FROM entries"))
-        if state.schema_version >= 2:
-            identities.update(
-                identity for (identity,) in connection.execute("SELECT operation_id FROM deletions")
-            )
-        if state.schema_version >= 4:
-            identities.update(_merge_operation_identities(connection))
+        identities.update(
+            identity for (identity,) in connection.execute("SELECT operation_id FROM deletions")
+        )
+        identities.update(_merge_operation_identities(connection))
         return identities
 
 
@@ -287,8 +280,7 @@ def _expired_history_keys(directory, state, rows):
         ) or version != (state.schema_version,):
             raise bundles.BackupError("attribution_retention_changed")
         protected = {identity for (identity,) in connection.execute("SELECT id FROM entries")}
-        if state.schema_version >= 4:
-            protected.update(_merge_references(connection))
+        protected.update(_merge_references(connection))
     eligible = []
     for subject in stamps:
         try:
@@ -317,9 +309,8 @@ def _inspect(directory):
     )
     library_keys = _library_retention_keys(
         directory,
-        snapshot.library.collection_id,
+        snapshot.library,
         rows,
-        adoption=snapshot.adoption,
         history=snapshot.history,
         schedules=snapshot.schedules,
     )
@@ -350,12 +341,16 @@ def _inspect(directory):
     )
 
 
+def _require_installation(directory):
+    if bundles.is_content_archive(directory):
+        raise bundles.BackupError("content_archive_read_only")
+
+
 def plan_retention(directory):
     """Offline dry run; does not create a store, archive or author."""
     bundles._off_loop()
     directory = bundles._path(directory)
-    if (directory / bundles.PENDING).exists():
-        raise bundles.BackupError("content_restore_pending")
+    _require_installation(directory)
     return bundles._safe(lambda: _inspect(directory)[1])
 
 
@@ -377,8 +372,7 @@ def apply_retention(directory, archive, plan, *, confirm=False):
     directory, archive = bundles._path(directory), bundles._path(archive)
 
     def apply():
-        if (directory / bundles.PENDING).exists() or (directory / bundles.PENDING).is_symlink():
-            raise bundles.BackupError("content_restore_pending")
+        _require_installation(directory)
         current, actual = _inspect(directory)
         if plan != actual or bundles.validate_backup(archive) != current:
             raise bundles.BackupError("attribution_retention_changed")
@@ -387,8 +381,8 @@ def apply_retention(directory, archive, plan, *, confirm=False):
         with ExitStack() as stack:
             # Keep all content generations stable while the metadata-only write
             # commits. This also refuses concurrent content/actor transactions.
-            for name in (*bundles.DATABASES, bundles.ADOPTION_DATABASE):
-                if not (directory / name).exists():
+            for name in bundles.BACKUP_DATABASES:
+                if name == bundles.ATTRIBUTION_DATABASE or not (directory / name).exists():
                     continue
                 lock = stack.enter_context(
                     closing(

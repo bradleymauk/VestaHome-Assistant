@@ -26,7 +26,7 @@ from custom_components.vestahome.native_room_observer import (
 from tests import test_connected_library_host as host_fixture
 from tests.test_board_management import native_fixture
 from tests.test_board_save import MemoryJournal
-from tests.test_board_settings import MemoryStore, draft
+from tests.test_board_settings import MemoryStore
 from tests.test_connected_library import ConnectedLibraryFixture
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 
@@ -136,11 +136,22 @@ class NativeRoomObserverTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioT
             return call()
 
         store, journal = MemoryStore(), MemoryJournal()
-        owner = BoardSettingsHost(store, execute)
+        owner = BoardSettingsHost(store)
         transaction = CombinedBoardSave(store, journal, execute, self.native)
         manager = owner.management = BoardManagement(owner, transaction, self.native)
         self.observer.observe = manager.observe_external_rooms
-        await owner.save(draft(), {"board-a"})
+        reviewed = await owner.run_management(lambda: manager.dispatch("read", None, lambda: None))
+        await owner.run_management(
+            lambda: manager.dispatch(
+                "set_startup",
+                {
+                    "preferred_entry_id": "board-a",
+                    "revision": reviewed["revision"],
+                    "baseline": reviewed["baseline"],
+                },
+                lambda: None,
+            )
+        )
         self.assertTrue(journal.value.completed)
         await self.fire()
         self.assertTrue(journal.value.completed)
@@ -186,6 +197,23 @@ class NativeRoomObserverTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioT
         await self.fire("floor")
         self.assertEqual(await self.generation(), generation + 1)
 
+    async def test_device_display_rename_advances_generation_without_rewriting_settings(self):
+        original = self.native.capture()
+        before = await self.generation()
+        self.devices.device.name_by_user = "  Synthetic alias  "
+        await self.fire()
+        self.assertEqual(self.observer.snapshot[3], ((original[0].entry_id, "Synthetic alias"),))
+        self.assertEqual(await self.generation(), before + 1)
+        self.assertEqual(self.native.capture(), original)
+        self.assertEqual(self.devices.writes, [])
+        self.assertEqual(self.entries.writes, [])
+        await self.fire()
+        self.assertEqual(await self.generation(), before + 1)
+        self.devices.device.name_by_user = None
+        await self.fire()
+        self.assertEqual(await self.generation(), before + 2)
+        self.assertEqual(self.observer.snapshot[3], ())
+
     async def test_no_room_and_explicit_entity_override_stay_independent(self):
         generation = await self.generation()
         self.devices.device.area_id = "area-a"
@@ -230,7 +258,7 @@ class NativeRoomObserverTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioT
         await self.fire("area")
         await self.fire("floor")
         self.assertEqual(await self.generation(), generation)
-        self.assertEqual(self.observer.snapshot, ((), None, ()))
+        self.assertEqual(self.observer.snapshot, ((), None, (), ()))
 
     async def test_signal_task_drops_unrelated_caller_attribution(self):
         inherited = contextvars.ContextVar("private-caller-context", default=None)

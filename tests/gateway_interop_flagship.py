@@ -7,8 +7,7 @@ from inspect import isawaitable
 from types import SimpleNamespace
 from uuid import uuid4
 
-from custom_components.vestahome import content_backup
-from custom_components.vestahome.attribution_store import PUBLICATION_ACTOR
+from custom_components.vestahome.attribution_store import PUBLICATION_ACTOR, AttributionStore
 from custom_components.vestahome.board_management import BoardManagement
 from custom_components.vestahome.board_save_journal import BoardSaveJournal
 from custom_components.vestahome.board_save_transaction import CombinedBoardSave
@@ -22,9 +21,14 @@ from custom_components.vestahome.board_settings_store import BoardSettingsStore
 from custom_components.vestahome.connected_role_store import ConnectedRoleStore
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.assistant_playground import assistant_playground_identity
-from custom_components.vestahome.domain.library import LibraryError
+from custom_components.vestahome.domain.publication import PublishStatus
+from custom_components.vestahome.history_capture import PublishHistory
+from custom_components.vestahome.history_installation import HistoryInstallation
 from custom_components.vestahome.library_host import LibraryHost
-from custom_components.vestahome.library_installation import InstallationRepository
+from custom_components.vestahome.library_installation import (
+    InstallationRepository,
+    packaged_catalog,
+)
 from custom_components.vestahome.playground_presentation import AssistantPlaygroundTarget
 from custom_components.vestahome.publication_author import computer_actor
 from custom_components.vestahome.publication_scope import PUBLICATION_SCOPE
@@ -32,11 +36,18 @@ from custom_components.vestahome.schedule_runtime import ScheduleRuntime
 from custom_components.vestahome.schedule_store import ScheduleStore
 from custom_components.vestahome.shared_settings_host import SharedSettingsHost
 from custom_components.vestahome.shared_settings_store import SharedSettingsStore
+from tests.gateway_interop_publication_attribution import saved_publications
 from tests.test_native_board_edit import NativeBoardEditTests
 from tests.test_scheduling import NOW, board, definition, request
 
 
 class FlagshipFixture(NativeBoardEditTests):
+    @staticmethod
+    def catalog_text():
+        return packaged_catalog(release=True)
+
+    open_installation = InstallationRepository
+
     async def close(self):
         while self._cleanups:
             cleanup, args, kwargs = self._cleanups.pop()
@@ -62,18 +73,40 @@ class FlagshipFixture(NativeBoardEditTests):
         self.library.assistant_playground = lambda: virtual
         self.sends = []
         self.saved_deliveries = []
+        await self.open_history(self.directory, initialize=True)
         source, self.source_saver = await self.save_source()
         for native, physical in (("board-a", True), ("virtual-a", False)):
 
-            async def publish(_frame, *, admission, target=native, **_options):
+            async def publish(frame, *, admission, target=native, **_options):
                 admission()
                 self.sends.append(target)
                 scope = PUBLICATION_SCOPE.get()
+                service = self.library.service
+                physical = target == "board-a"
+                history = PublishHistory(
+                    service,
+                    self.physical if physical else self.virtual,
+                    lambda: "Flagship fixture",
+                    "physical" if physical else "playground",
+                )
+                if not physical and scope is not None and scope.original is not None:
+                    current = await service.async_get_playground()
+                    result = await history.async_virtual(
+                        history.prepare(frame), current.revision, admission=admission
+                    )
+                    self.coordinators[target].current_revision = result.revision
+                else:
+                    self.coordinators[target].current_revision += 1
+                    if scope is not None and not scope.scheduled and scope.saver is not None:
+                        state, _ = await service.async_history_metadata()
+                        await service.async_record_history(
+                            history.prepare(frame), PublishStatus.ACKNOWLEDGED, state.revision
+                        )
                 if scope is not None and not scope.scheduled and scope.saver is not None:
                     self.saved_deliveries.append((target, PUBLICATION_ACTOR.get(), scope.saver))
 
             self.coordinators[native] = SimpleNamespace(
-                closed=False, virtual=not physical, async_publish=publish
+                closed=False, virtual=not physical, current_revision=0, async_publish=publish
             )
         self.now = NOW
         self.schedule_path = self.directory / "schedules.sqlite3"
@@ -131,12 +164,30 @@ class FlagshipFixture(NativeBoardEditTests):
         saved = await self.send("bob", "get", identity=identity)
         return identity, (computer_actor("bob"), saved["captured_utc"])
 
-    def publication_attribution(self, target):
+    async def open_history(self, directory, *, initialize=False):
+        service = self.library.service
+        attribution = AttributionStore(directory / "action-attribution.sqlite3")
+        history = HistoryInstallation(directory / "history.sqlite3", attribution=attribution)
+        await self.worker(history.initialize if initialize else history.validate_startup)
+        service.attribution_store = attribution
+        service._history = history
+
+    async def publication_attribution(self, target):
         native = "board-a" if target == self.physical else "virtual-a"
+        proof = await self.worker(
+            partial(
+                saved_publications,
+                self.library.service._history,
+                self.library.service.attribution_store,
+                computer_actor("admin"),
+                self.source_saver,
+            )
+        )
         return {
             "matches": self.saved_deliveries
             == [(native, computer_actor("admin"), self.source_saver)],
             "sends": len(self.sends),
+            "proof": proof,
         }
 
     async def reopen(self):
@@ -155,8 +206,8 @@ class FlagshipFixture(NativeBoardEditTests):
         )
         runtime.startup = False
         store = BoardSettingsStore(self.directory / "visibility-settings")
-        journal = BoardSaveJournal(self.directory / "visibility-journal")
-        owner = BoardSettingsHost(store, self.worker)
+        journal = BoardSaveJournal(store.directory)
+        owner = BoardSettingsHost(store)
         owner.management = BoardManagement(
             owner,
             CombinedBoardSave(
@@ -164,41 +215,32 @@ class FlagshipFixture(NativeBoardEditTests):
                 journal,
                 self.worker,
                 self.hardware,
-                pause_schedules=lambda targets, _admission: runtime.pause_for_visibility(targets),
+                settle_visibility=lambda targets, intent, admission: runtime.pause_for_visibility(
+                    targets, board_settings=(store, intent), admit=admission
+                ),
             ),
             self.hardware,
         )
         self.native_owner = self.hardware.hass.data[DATA_KEY] = owner
         await owner.read()
 
-    async def restore_content(self):
-        archive, restored = (
-            self.directory / "flagship-archive",
-            self.directory / "flagship-restored",
-        )
+    async def reopen_publication(self):
         original = self.library
-        binding = original.board_provisioning.host.current_bindings()
+        bindings = original.board_provisioning.host.current_bindings()
         virtual = original.assistant_playground
         zones = original.shared_settings.zones
         await original.async_stop(None)
-        await self.worker(partial(content_backup.backup, self.directory, archive))
-        identity = await self.worker(partial(content_backup.restore_backup, archive, restored))
-        await self.worker(
-            partial(content_backup.activate_restore, restored, identity, confirm=True)
-        )
-        self.restored = restored
-        self.schedule_path = restored / "schedules.sqlite3"
         self.library = LibraryHost(
-            InstallationRepository(restored / "library.sqlite3"),
+            InstallationRepository(self.directory / "library.sqlite3"),
             self.worker,
             schedules=ScheduleStore(self.schedule_path),
         )
         self.addAsyncCleanup(self.library.async_stop, None)
         await self.library.async_start()
-        self.roles = ConnectedRoleStore(restored / "roles.json")
+        await self.open_history(self.directory)
+        self.roles = ConnectedRoleStore(self.directory / "roles.sqlite3")
         await self.library.async_attach_connected_library(self.roles, lambda: None)
-        await self.review_restored_computer()
-        settings_dir = restored / "shared-settings"
+        settings_dir = self.directory / "shared-settings"
         context = await self.worker(
             partial(SharedSettingsStore.read_context, settings_dir, self.collection)
         )
@@ -212,7 +254,7 @@ class FlagshipFixture(NativeBoardEditTests):
 
         self.library.board_provisioning = SimpleNamespace(
             host=SimpleNamespace(
-                current_bindings=lambda: binding, begin_close=lambda: None, stop=stop
+                current_bindings=lambda: bindings, begin_close=lambda: None, stop=stop
             )
         )
         self.library.assistant_playground = virtual
@@ -220,54 +262,15 @@ class FlagshipFixture(NativeBoardEditTests):
         await self.reopen()
         await self.library.async_attach_connected_schedules(lambda: None)
 
-    async def review_restored_computer(self):
-        saved = await self.worker(self.roles.read)
-        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
-            await self.send("admin", "policy")
-        await self.send(
-            "controller", "computer_restore_review", revision=str(saved["revision"]), confirmed=True
-        )
-        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
-            await self.send("admin", "policy")
-        review = await self.send(
-            "controller", "computer_review", kind="approve", source="admin", target="admin"
-        )
-        await self.send(
-            "controller", "computer_commit", operation=str(uuid4()), review=review, confirmed=True
-        )
-
-    async def resume_restored_content(self):
-        store = self.library.service._schedules
-        current = await self.worker(store.snapshot)
-        with self.assertRaisesRegex(content_backup.BackupError, "content_restore_changed"):
-            await self.worker(
-                partial(
-                    content_backup.resume_restored_schedules,
-                    self.restored,
-                    current["store_id"],
-                    current["generation"] - 1,
-                    confirm=True,
-                )
-            )
-        self.assertEqual(await self.worker(store.snapshot), current)
-        await self.worker(
-            partial(
-                content_backup.resume_restored_schedules,
-                self.restored,
-                current["store_id"],
-                current["generation"],
-                confirm=True,
-            )
-        )
-
     async def show(self, target):
         native = "board-a" if target == self.physical else "virtual-a"
-        state = self.native_owner.state
         manager = self.native_owner.management
-        snapshot = await manager.snapshot(lambda: None)
-        rows = self.hardware.capture()
-        await self.native_owner.run_management(
-            lambda: manager.dispatch(
+
+        async def update():
+            snapshot = await manager.snapshot(lambda: None)
+            state = self.native_owner.state
+            rows = self.hardware.capture()
+            return await manager.dispatch(
                 "save",
                 {
                     "revision": str(state.revision),
@@ -286,7 +289,8 @@ class FlagshipFixture(NativeBoardEditTests):
                 },
                 lambda: None,
             )
-        )
+
+        await self.native_owner.run_management(update)
 
     async def state(self, minutes):
         self.now = NOW + timedelta(minutes=minutes)

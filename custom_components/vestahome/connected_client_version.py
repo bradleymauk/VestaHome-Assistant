@@ -3,6 +3,7 @@
 import re
 import unicodedata
 
+from .connected_client_platform import displayed_platforms, enrollment_key, platform
 from .domain.library import LibraryError
 from .gateway_approvals import ApprovalError
 
@@ -50,37 +51,38 @@ def report(store, access, reported, before_commit, label=None, client_platform=N
         raise ApprovalError()
     current = store.read()
     client = access.actor.client
-    platforms = None
     if client_platform is not None:
-        from .connected_client_platform import ClientPlatformStore, platform
-
         client_platform = platform(client_platform)
-        platform_store = ClientPlatformStore(store)
-        if platform_store.display(current).get(client) != client_platform:
-            platforms = platform_store
+    platform_changed = (
+        client_platform is not None and displayed_platforms(current).get(client) != client_platform
+    )
     if (
         current.get("client_versions", {}).get(client) != reported
         or (label is not None and current.get("client_labels", {}).get(client) != label)
-        or platforms is not None
+        or platform_changed
     ):
 
         def change(value):
             value.setdefault("client_versions", {})[client] = reported
             if label is not None:
                 value.setdefault("client_labels", {})[client] = label
+            if platform_changed:
+                value.setdefault("client_platforms", {})[client] = {
+                    "binding": enrollment_key(client, value["computers"][client]),
+                    "platform": client_platform,
+                }
 
         def commit():
             access.check()
             before_commit()
 
-        def commit_metadata():
-            if platforms is None:
-                commit()
-            else:
-                try:
-                    platforms.record(current, client, client_platform, commit)
-                except ApprovalError, OSError, ValueError:
-                    raise LibraryError("client_platform_unavailable") from None
-
-        current = store.change_presentation(current["revision"], change, commit_metadata)
+        try:
+            current = store.change_presentation(current["revision"], change, commit)
+        except ApprovalError:
+            # Distinguish an intervening authority change from an unconfirmed
+            # metadata write. The client can retry the same values safely.
+            access.check()
+            raise LibraryError("client_platform_unavailable") from None
+    else:
+        access.check()
     return dict(app_version=reported, policy_revision=str(current["revision"]))

@@ -97,17 +97,37 @@ class ConnectedRecords(LibraryRecords):
             "SELECT owner_group,creator_computer,private,lineage FROM item_ownership WHERE id=?",
             (identity,),
         ).fetchone()
+        self._validated_ownership(row)
+        if cache is not None:
+            cache[1][identity] = row
+        return row
+
+    def page_ownership(self, identities):
+        """Read ownership for one already-admitted page in its transaction."""
+        identities = tuple(identities)
+        if not identities:
+            return {}
+        placeholders = ",".join("?" for _ in identities)
+        rows = self.connection.execute(
+            f"SELECT id,owner_group,creator_computer,private,lineage "
+            f"FROM item_ownership WHERE id IN ({placeholders})",
+            identities,
+        )
+        result = {row[0]: self._validated_ownership(row[1:]) for row in rows}
+        if result.keys() != set(identities):
+            raise LibraryStorageError("invalid_library_store")
+        return result
+
+    @staticmethod
+    def _validated_ownership(row):
         if row is None:
             raise LibraryStorageError("invalid_library_store")
         try:
             if type(row[2]) is not int or row[2] not in (0, 1):
                 raise ValueError()
-            Ownership(row[0], row[1], bool(row[2]), row[3])
+            return Ownership(row[0], row[1], bool(row[2]), row[3])
         except ValueError, TypeError:
             raise LibraryStorageError("invalid_library_store") from None
-        if cache is not None:
-            cache[1][identity] = row
-        return row
 
     def assign(self, item, owner, creator, private, lineage=None):
         self.connection.execute(
@@ -126,14 +146,51 @@ class ConnectedRecords(LibraryRecords):
         if identity in catalog._ranks:
             state = catalog.get(identity)
             return Resource("CatalogOriginal", deleted=state.hidden, catalog_asset=identity)
-        item = self.item(identity)
+        return self._item_resource(catalog, identity, self.item(identity).trashed)
+
+    def board_admission(self, catalog, identity):
+        """Read policy facts and exact revision without decoding a saved frame."""
+        resource, detail = self.board_metadata(catalog, identity)
+        return resource, detail["revision"]
+
+    def board_metadata(self, catalog, identity):
+        """Read the authorization resource and metadata from the same exact record."""
+        if identity in catalog._ranks:
+            if self.product_scope == "Note" and not catalog.note_color_field:
+                raise LibraryError("item_missing")
+            state = catalog.get(identity, metadata_only=True)
+            resource = Resource("CatalogOriginal", deleted=state.hidden, catalog_asset=identity)
+            return resource, {
+                "id": identity,
+                "name": catalog.catalog.asset(identity).name,
+                "category_id": state.category_id,
+                "revision": state.revision,
+                "device_type": self.product_scope,
+                "is_original": True,
+                "hidden": state.hidden,
+                "purged": state.purged,
+                "replacement_id": state.replacement_id,
+            }
+        metadata = self.item_metadata(identity)
+        if (
+            metadata["device_type"] != self.product_scope
+            and metadata["category_id"] != self.shared_category
+        ):
+            raise LibraryError("item_missing")
+        metadata.pop("order")
+        metadata["is_original"] = False
+        return self._item_resource(
+            catalog, identity, metadata["trashed"], metadata_only=True
+        ), metadata
+
+    def _item_resource(self, catalog, identity, trashed, *, metadata_only=False):
         owner, _creator, private, _lineage = self.ownership(identity)
-        linked = catalog.linked(identity)
+        linked = catalog.linked(identity, metadata_only=metadata_only)
         return Resource(
             "LibraryItem",
             self.resolve_owner(owner),
             bool(private),
-            item.trashed,
+            trashed,
             linked.original_id if linked else None,
         )
 

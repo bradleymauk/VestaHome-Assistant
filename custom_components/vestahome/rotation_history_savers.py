@@ -1,6 +1,5 @@
 """Capture saver identity for an admitted rotation occurrence."""
 
-from . import connected_board_savers
 from .attribution_store import valid_actor
 from .domain.library import _identity
 from .domain.message import decode_board_frame
@@ -18,18 +17,7 @@ STATEMENT = (
 )
 
 
-def present(connection):
-    return (
-        connection.execute("SELECT 1 FROM sqlite_schema WHERE name=?", (TABLE,)).fetchone()
-        is not None
-    )
-
-
 def validate(connection, check):
-    if connection.execute("SELECT sql FROM sqlite_schema WHERE name=?", (TABLE,)).fetchone() != (
-        STATEMENT,
-    ):
-        raise LibraryStorageError("invalid_library_store")
     for run, occurrence, actor, saved in metadata_rows(
         connection, TABLE, ("run", "occurrence", "actor", "saved_utc")
     ):
@@ -41,44 +29,50 @@ def validate(connection, check):
         _timestamp(saved)
 
 
+def _current_savers(connection, product, identities):
+    if not identities:
+        return {}
+    placeholders = ",".join("?" for _ in identities)
+    # The runtime catalog may be scoped to the other product. Join the base
+    # records and decode each admitted source only once, including repeat slots.
+    rows = connection.execute(
+        "SELECT i.id,i.payload,s.actor,s.saved_utc FROM main.items i "
+        "JOIN main.connected_board_savers s ON s.id=i.id "
+        f"WHERE i.device_type=? AND i.trashed=0 AND i.id IN ({placeholders})",
+        (product, *identities),
+    )
+    return {
+        identity: (decode_board_frame(product, payload), actor, saved)
+        for identity, payload, actor, saved in rows
+    }
+
+
 def capture(records, run, available, captured=None):
     connection = records.connection
-    if captured is None and not connected_board_savers.present(connection):
-        return
-    rows = []
-    for entry in run.definition.entries:
-        if is_blank_source(entry.board_id):
-            continue
-        if entry.board_id not in available:
-            continue
-        identity = str(entry.board_id)
-        if captured is not None:
-            saver = captured.get(str(entry.id))
-        else:
-            saver = connected_board_savers.read(connection, identity)
-            if saver is not None:
-                # Execution reads both products in this transaction. The Library
-                # item view may be scoped to the other product.
-                payload = connection.execute(
-                    "SELECT payload FROM main.items WHERE id=? AND device_type=? AND trashed=0",
-                    (identity, run.definition.product),
-                ).fetchone()
-                if (
-                    payload is None
-                    or decode_board_frame(run.definition.product, payload[0]) != entry.message
-                ):
-                    saver = None
-        if saver is not None:
-            rows.append((str(run.id), str(entry.id), *saver))
+    entries = [
+        entry
+        for entry in run.definition.entries
+        if entry.board_id in available and not is_blank_source(entry.board_id)
+    ]
+    if captured is None:
+        sources = _current_savers(
+            connection, run.definition.product, {str(entry.board_id) for entry in entries}
+        )
+        captured = {}
+        for entry in entries:
+            source = sources.get(str(entry.board_id))
+            if source is not None and source[0] == entry.message:
+                captured[str(entry.id)] = source[1:]
+    rows = [
+        (str(run.id), str(entry.id), *saver)
+        for entry in entries
+        if (saver := captured.get(str(entry.id))) is not None
+    ]
     if rows:
-        if not present(connection):
-            connection.execute(STATEMENT)
         connection.executemany("INSERT INTO rotation_history_savers VALUES(?,?,?,?)", rows)
 
 
 def project(connection, run, slots, profiles):
-    if not present(connection):
-        return [None for _ in slots]
     saved = dict(
         (occurrence, (actor, timestamp))
         for occurrence, actor, timestamp in connection.execute(

@@ -14,7 +14,6 @@ from unittest.mock import patch
 
 from test_history_repository import capture
 
-from custom_components.vestahome import history_backup
 from custom_components.vestahome.domain.history import HistoryError
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.publication import PublishStatus
@@ -25,8 +24,8 @@ from custom_components.vestahome.history_repository import HistoryRepository
 from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.library_host import DATA_KEY, LibraryHost
 from custom_components.vestahome.library_installation import InstallationRepository
-from custom_components.vestahome.library_repository import SqliteLibrary
 from custom_components.vestahome.library_service import LibraryService
+from custom_components.vestahome.virtual_board_current import read_flagship
 from tests.queued_work import assert_queued
 from tests.test_animation_player import SocketFreeTestLoop
 from tests.test_schedule_authority import production_body
@@ -38,15 +37,16 @@ class HistoryServiceTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         directory = TemporaryDirectory(prefix="vestahome-history-worker-")
         self.addCleanup(directory.cleanup)
-        self.path = Path(directory.name) / "library.sqlite3"
+        self.path = Path(directory.name) / "content" / "library.sqlite3"
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.addCleanup(self.pool.shutdown, wait=True)
         self.calls, self.threads = 0, []
-        self.store = SqliteLibrary(self.path)
-        self.history = HistoryRepository(self.path.with_name("history.sqlite3"))
-        await self.run_worker(self.store.database.create)
-        await self.run_worker(self.history.create)
-        self.host = LibraryHost(self.store, self.run_worker, history=self.history)
+        self.store = InstallationRepository(self.path)
+        self.history_owner = HistoryInstallation(self.path.with_name("history.sqlite3"))
+        await self.run_worker(self.store.validate_startup)
+        await self.run_worker(self.history_owner.initialize)
+        self.history = await self.run_worker(lambda: self.history_owner.repository)
+        self.host = LibraryHost(self.store, self.run_worker, history=self.history_owner)
         self.service = self.host.service
         self.addAsyncCleanup(self.service.async_close)
 
@@ -72,7 +72,7 @@ class HistoryServiceTests(unittest.IsolatedAsyncioTestCase):
             while self.service._worker is not None:
                 await asyncio.sleep(0.001)
 
-    def held(self, method="_before_commit", *, failure=None):
+    def held(self, method="_before_commit", *, failure=None, history=None):
         entered, release = threading.Event(), threading.Event()
 
         def block(*_args):
@@ -82,7 +82,7 @@ class HistoryServiceTests(unittest.IsolatedAsyncioTestCase):
             if failure is not None:
                 raise failure
 
-        return entered, release, patch.object(self.history, method, side_effect=block)
+        return entered, release, patch.object(history or self.history, method, side_effect=block)
 
     async def test_host_start_point_reads_and_ack_capture_are_worker_only(self):
         await self.host.async_start()
@@ -196,6 +196,7 @@ class HistoryServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_missing_history_is_not_created_and_library_stays_usable(self):
         self.history._path.unlink()
+        self.history_owner._marker.unlink()
         await self.host.async_start()
         self.assertIsNone(self.host.error)
         self.assertEqual(self.host.history_error, "history_unavailable")
@@ -205,7 +206,7 @@ class HistoryServiceTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(HistoryError, "history_not_admitted"):
             await self.service.async_history_metadata()
         self.assertEqual(self.service.state, "ready")
-        await self.run_worker(self.history.create)
+        await self.run_worker(self.history_owner.initialize)
         await self.host.async_start()
         self.assertIsNone(self.host.history_error)
 
@@ -219,7 +220,8 @@ class HistoryServiceTests(unittest.IsolatedAsyncioTestCase):
         await self.host.async_start()
         self.assertEqual(self.host.history_error, "unsupported_history_schema")
         self.assertEqual(self.history._path.read_bytes(), original)
-        self.assertEqual((await self.service.async_get_playground()).revision, 0)
+        with self.assertRaisesRegex(HistoryError, "unsupported_history_schema"):
+            await self.service.async_get_playground()
         self.assertEqual(self.service.state, "ready")
 
     async def test_optional_history_never_creates_a_path_or_submits_a_worker(self):
@@ -274,45 +276,45 @@ class HistoryServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.service.async_history_get(record.summary.identity, 1), record)
 
     async def test_shutdown_timeout_and_cancelled_waiter_retain_atomic_commit(self):
-        await self.host.async_start()
+        service, history = await self.start_current_publication()
         record = capture(source="playground")
-        entered, release, block = self.held()
+        entered, release, block = self.held(history=history)
         with block:
-            task = asyncio.create_task(self.service.async_publish_with_history(record, 0, 0))
+            task = asyncio.create_task(service.async_publish_with_history(record, 0, 0))
             try:
                 await self.wait_thread(entered)
                 with self.assertRaisesRegex(LibraryStorageError, "library_shutdown_incomplete"):
-                    await self.service.async_close(timeout=0.01)
-                stopping = asyncio.create_task(self.service.async_close())
+                    await service.async_close(timeout=0.01)
+                stopping = asyncio.create_task(service.async_close())
                 await asyncio.sleep(0)
                 stopping.cancel()
                 with self.assertRaises(asyncio.CancelledError):
                     await stopping
                 with self.assertRaisesRegex(LibraryStorageError, "library_closed"):
-                    await self.service.async_history_metadata()
-                self.assertFalse(self.service._worker.done())
+                    await service.async_history_metadata()
+                self.assertFalse(service._worker.done())
             finally:
                 release.set()
                 await task
-                await self.service.async_close()
-        self.assertEqual(self.service.state, "closed")
-        self.assertEqual((await self.run_worker(self.store.get_playground)).revision, 1)
-        self.assertEqual((await self.run_worker(self.history.list_metadata))[1], (record.summary,))
+                await service.async_close()
+        self.assertEqual(service.state, "closed")
+        self.assertEqual((await self.run_worker(lambda: history._run(read_flagship))).revision, 1)
+        self.assertEqual((await self.run_worker(history.list_metadata))[1], (record.summary,))
 
     async def test_lost_atomic_reply_can_be_explicitly_reconciled_on_same_service(self):
-        await self.host.async_start()
+        service, history = await self.start_current_publication()
         record = capture(source="playground")
-        with patch.object(self.history, "_after_commit", side_effect=OSError("private content")):
+        with patch.object(history, "_after_commit", side_effect=OSError("private content")):
             with self.assertRaisesRegex(HistoryError, "history_unavailable"):
-                await self.service.async_publish_with_history(record, 0, 0)
-        self.assertEqual(self.service.state, "ready")
-        self.assertEqual((await self.service.async_publish_with_history(record, 0, 0)).revision, 1)
-        self.assertEqual((await self.service.async_history_metadata())[0].revision, 1)
+                await service.async_publish_with_history(record, 0, 0)
+        self.assertEqual(service.state, "ready")
+        self.assertEqual((await service.async_publish_with_history(record, 0, 0)).revision, 1)
+        self.assertEqual((await service.async_history_metadata())[0].revision, 1)
 
     async def test_cancelled_start_is_retained_and_shared_stop_drains_admission(self):
         await self.service.async_start()
         entered, release = threading.Event(), threading.Event()
-        validate = self.history.validate_startup
+        validate = self.history_owner.validate_startup
 
         def held_start():
             entered.set()
@@ -320,7 +322,7 @@ class HistoryServiceTests(unittest.IsolatedAsyncioTestCase):
                 raise RuntimeError("synthetic release timeout")
             return validate()
 
-        with patch.object(self.history, "validate_startup", side_effect=held_start):
+        with patch.object(self.history_owner, "validate_startup", side_effect=held_start):
             task = asyncio.create_task(self.service.async_start_history())
             try:
                 await self.wait_thread(entered)
@@ -360,60 +362,24 @@ class HistoryServiceTests(unittest.IsolatedAsyncioTestCase):
         finally:
             loop.set_exception_handler(previous)
 
+    async def start_current_publication(self):
+        await self.host.async_start()
+        self.assertIsNone(self.host.history_error)
+        return self.service, self.history
+
     async def test_installation_selector_is_resolved_only_on_worker(self):
-        service = LibraryService(
-            InstallationRepository(self.path), self.run_worker, history=self.history
-        )
-        self.addAsyncCleanup(service.async_close)
-        await service.async_start()
-        await service.async_start_history()
+        service, _ = await self.start_current_publication()
         record = capture(source="playground")
         self.assertEqual((await service.async_publish_with_history(record, 0, 0)).revision, 1)
         self.assertEqual((await service.async_history_metadata())[1], (record.summary,))
 
     async def test_registered_history_owner_admits_and_publishes_on_same_worker(self):
-        history = HistoryInstallation(self.path.with_name("registered.sqlite3"))
-        await self.run_worker(history.initialize)
-        host = LibraryHost(InstallationRepository(self.path), self.run_worker, history=history)
-        self.addAsyncCleanup(host.service.async_close)
+        host = self.host
         await host.async_start()
         self.assertIsNone(host.history_error)
         record = capture(source="playground")
         self.assertEqual((await host.service.async_publish_with_history(record, 0, 0)).revision, 1)
         self.assertEqual(await host.service.async_history_get(record.summary.identity, 1), record)
-
-    async def test_cancelled_backup_keeps_shared_worker_and_shutdown_drains_bundle(self):
-        history = HistoryInstallation(self.path.with_name("registered.sqlite3"))
-        await self.run_worker(history.initialize)
-        host = LibraryHost(InstallationRepository(self.path), self.run_worker, history=history)
-        self.addAsyncCleanup(host.service.async_close)
-        await host.async_start()
-        destination = self.path.with_name("backup")
-        entered, release = threading.Event(), threading.Event()
-
-        def hold(_directory, name):
-            if name == "library.sqlite3":
-                entered.set()
-                if not release.wait(3):
-                    raise RuntimeError("synthetic release timeout")
-
-        with patch.object(history_backup, "_copied", side_effect=hold):
-            task = asyncio.create_task(host.service.async_backup_history(str(destination)))
-            try:
-                await self.wait_thread(entered)
-                task.cancel()
-                with self.assertRaises(asyncio.CancelledError):
-                    await task
-                await assert_queued(self, host.service.async_history_metadata())
-                with self.assertRaisesRegex(LibraryStorageError, "library_shutdown_incomplete"):
-                    await host.service.async_close(timeout=0.01)
-                self.assertFalse(host.service._worker.cancelled())
-            finally:
-                release.set()
-                await host.service.async_close()
-        self.assertEqual(host.service.state, "closed")
-        result = await self.run_worker(lambda: history_backup.validate_backup(destination))
-        self.assertEqual((result.history.revision, result.current.revision), (0, 0))
 
     async def test_wrong_loop_and_unstarted_service_never_submit_history_work(self):
         before = self.calls

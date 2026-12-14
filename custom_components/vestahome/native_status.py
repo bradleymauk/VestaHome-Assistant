@@ -93,8 +93,12 @@ class NativeStatus(DataUpdateCoordinator[StatusProjection]):
     @callback
     def note_publication(self) -> None:
         if self.note and self.current():
-            self.published = datetime.now(UTC)
-            self.push()
+            from .note_playground import STORAGE_KEY
+
+            note = self.hass.data.get(STORAGE_KEY)
+            if note is not None:
+                self.published = note.last_observed_at
+                self.push()
 
     async def _async_update_data(self) -> StatusProjection:
         try:
@@ -138,7 +142,7 @@ class NativeStatus(DataUpdateCoordinator[StatusProjection]):
                             ),
                             "visibility_stamp": stamp,
                             "visible": visible,
-                            "observed": datetime.now(UTC) if visible else None,
+                            "observed": note.last_observed_at if visible else None,
                             "rotation": rotation,
                         }
                         if self.current() and note.visibility_epoch == epoch
@@ -185,23 +189,31 @@ def owner(hass: HomeAssistant, entry: VestaHomeConfigEntry, *, note=False) -> Na
 
 
 def device_info(entry: VestaHomeConfigEntry) -> DeviceInfo:
-    virtual = entry.data.get(CONF_PLAYGROUND) is True
+    if entry.data.get(CONF_PLAYGROUND) is True:
+        from .playground_presentation import playground_device
+
+        return _playground_device_info(playground_device(entry))
     return DeviceInfo(
         identifiers={(DOMAIN, entry.entry_id)},
         name=entry.title,
-        manufacturer="VestaHome" if virtual else "Vestaboard",
-        model="Playground" if virtual else entry.data.get(CONF_PRODUCT, "Flagship"),
+        manufacturer="Vestaboard",
+        model=entry.data.get(CONF_PRODUCT, "Flagship"),
     )
 
 
 def note_device_info() -> DeviceInfo:
-    from .domain.history import NOTE_HISTORY_TARGET
+    from .playground_presentation import playground_note_device
 
+    return _playground_device_info(playground_note_device())
+
+
+def _playground_device_info(descriptor: tuple[str, str, str]) -> DeviceInfo:
+    identity, name, model = descriptor
     return DeviceInfo(
-        identifiers={(DOMAIN, NOTE_HISTORY_TARGET)},
-        name="Playground Assistant Note",
+        identifiers={(DOMAIN, identity)},
+        name=name,
         manufacturer="VestaHome",
-        model="Playground Note",
+        model=model,
         entry_type=DeviceEntryType.SERVICE,
     )
 
@@ -253,11 +265,15 @@ class BoardStatusSensor(CoordinatorEntity[NativeStatus], SensorEntity):
                 return None
             if self.key == "last_observation":
                 return data.get("observed")
+            if self.key == "last_publication":
+                return status.published or data.get("observed")
         if self.key == "connection_status":
             return "ready" if status.board.last_update_success else "unavailable"
         if self.key == "last_observation":
             return status.board.last_observed_at
         if self.key == "last_publication":
+            if getattr(status.board, "virtual", False):
+                return status.board.last_observed_at
             return status.published
         if self.key == "rotation":
             return (status.data or {}).get("rotation")

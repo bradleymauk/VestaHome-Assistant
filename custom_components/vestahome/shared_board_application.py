@@ -211,12 +211,7 @@ async def apply_entry(
     )
     await management.dispatch("save", request, current)
     current()
-    options = {
-        **dict(entry.options),
-        "setup_appearance": proposed.appearance,
-        "special_bit": proposed.special_bit,
-        "shared_location": proposed.location,
-    }
+    options = {**dict(entry.options), "special_bit": proposed.special_bit}
     options[PENDING] = True
     data = {**original_data, CONF_ORIGIN: proposed.endpoint}
     if not metadata_only:

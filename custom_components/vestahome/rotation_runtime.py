@@ -5,12 +5,15 @@ constructor I/O, autonomous restart replay, HA import or default data path.
 """
 
 import asyncio
+import logging
 import time
 from contextlib import asynccontextmanager
 
 from .domain.rotation_execution import RunError, RunStatus, SlotOutcome
 from .rotation_run_records import RotationConflict
 from .target_gate import TargetGate
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class RotationSourceUnavailable(RunError):
@@ -51,10 +54,12 @@ class RotationRuntime:
         monotonic_ticks=lambda: time.monotonic_ns() // 100,
         acknowledged=None,
         activity=None,
+        recovered=None,
     ):
         self.store, self.call, self.publish, self.authorize = store, call, publish, authorize
         self.clock = monotonic_ticks
         self.acknowledged = acknowledged
+        self.recovered = recovered
         self.activity = activity
         self.activity_runs = {}
         self.targets, self.clocks, self.operations = {}, {}, set()
@@ -189,22 +194,76 @@ class RotationRuntime:
         entered_dispatch = False
         try:
             if not await self.authorize(claimed):
-                return await self.call(self.store.settle, run.id, slot.slot, SlotOutcome.BLOCKED)
+                return await self._settle_claim(claimed, SlotOutcome.BLOCKED)
             entered_dispatch = True
-            await self.publish(claimed, slot)
+            confirmed = await self.publish(claimed, slot)
         except RotationSourceUnavailable:
-            return await self.call(self.store.settle, run.id, slot.slot, SlotOutcome.SKIPPED)
+            return await self._settle_claim(claimed, SlotOutcome.SKIPPED)
         except RotationSlotBlocked:
-            return await self.call(self.store.settle, run.id, slot.slot, SlotOutcome.BLOCKED)
-        except BaseException:
+            return await self._settle_claim(claimed, SlotOutcome.BLOCKED)
+        except BaseException as error:
+            if entered_dispatch and (published := await self._confirmed_claim(claimed)) is not None:
+                # The attached virtual transaction can commit before its worker
+                # acknowledgement is lost. Never turn that exact slot uncertain.
+                if isinstance(error, asyncio.CancelledError):
+                    raise
+                if self.recovered is not None:
+                    try:
+                        await self.recovered(published)
+                    except Exception:
+                        _LOGGER.error("Rotation Current refresh failed after original recovery.")
+                await self._notify_delivery(published, None)
+                return published
             outcome = SlotOutcome.UNCERTAIN if entered_dispatch else SlotOutcome.BLOCKED
-            settled = await self.call(self.store.settle, run.id, slot.slot, outcome)
+            settled = await self._settle_claim(claimed, outcome)
             self.notify_activity(settled, str(settled.status))
             raise
-        published = await self.call(self.store.settle, run.id, slot.slot, SlotOutcome.PUBLISHED)
+        return await finish_rotation_work(
+            self._commit_delivery(claimed, confirmed),
+            name="VestaHome Rotation settlement",
+        )
+
+    async def _settle_claim(self, claim, outcome):
+        return await self.call(self.store.settle, claim.id, claim.last.slot, outcome, claim=claim)
+
+    async def _confirmed_claim(self, claim):
+        read = getattr(self.store, "confirmed_claim", None)
+        return await self.call(read, claim) if read is not None else None
+
+    async def _commit_delivery(self, claim, delivery):
+        participant = getattr(delivery, "settlement", None)
+        if participant is not None and participant.virtual:
+            published = await self._confirmed_claim(claim)
+            if published is None:
+                raise RunError()
+        else:
+
+            def settle():
+                if participant is not None:
+                    return self.call(participant.finish_physical)
+                return self._settle_claim(claim, SlotOutcome.PUBLISHED)
+
+            published = await self._confirm_acknowledgement(claim, settle)
+        confirmed = getattr(delivery, "confirmed", delivery)
+        await self._notify_delivery(published, confirmed)
+        return published
+
+    async def _confirm_acknowledgement(self, claim, settle):
+        try:
+            return await settle()
+        except Exception:
+            # Reconcile the exact durable slot before retrying SQL. Only the
+            # acknowledged settlement can be retried, never the provider.
+            return await self._confirmed_claim(claim) or await settle()
+
+    async def _notify_delivery(self, published, confirmed):
+        if confirmed is not None:
+            try:
+                confirmed()
+            except Exception:
+                _LOGGER.error("Rotation delivery notification failed after settlement.")
         if self.acknowledged is not None:
             await self.acknowledged(published, published.last)
-        return published
 
     async def tick(self):
         async with self.operation():

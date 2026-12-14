@@ -47,11 +47,10 @@ def dispatch(owner, payload, *, before_commit=None):
                 raise ValueError()
         elif op == "list" and set(request) == {"op"}:
             pass
-        elif op in ("get", "delete", "upgrade"):
+        elif op in ("get", "delete"):
             expected = {"op", "store_id", "revision"} | {
                 "get": {"identity"},
                 "delete": {"operation_id", "identities", "confirm"},
-                "upgrade": {"confirm"},
             }[op]
             if op == "delete" and "original_only" in request:
                 if request["original_only"] is not True:
@@ -65,15 +64,14 @@ def dispatch(owner, payload, *, before_commit=None):
             else:
                 if type(request["confirm"]) is not bool or not request["confirm"]:
                     raise ValueError()
-                if op == "delete":
-                    identity(request["operation_id"])
-                    items = request["identities"]
-                    if type(items) is not list or not 1 <= len(items) <= 30:
-                        raise ValueError()
-                    for item in items:
-                        identity(item)
-                    if len(set(items)) != len(items):
-                        raise ValueError()
+                identity(request["operation_id"])
+                items = request["identities"]
+                if type(items) is not list or not 1 <= len(items) <= 30:
+                    raise ValueError()
+                for item in items:
+                    identity(item)
+                if len(set(items)) != len(items):
+                    raise ValueError()
             revision = request["revision"]
             if (
                 type(revision) is not str
@@ -91,9 +89,7 @@ def dispatch(owner, payload, *, before_commit=None):
     if op == "initialize":
         owner.initialize(before_create=before_commit)
     receipt = None
-    if op == "upgrade":
-        owner.upgrade(request["store_id"], int(request["revision"]), before_commit=before_commit)
-    elif op == "delete":
+    if op == "delete":
         _, committed, count = owner.delete(
             request["store_id"],
             int(request["revision"]),

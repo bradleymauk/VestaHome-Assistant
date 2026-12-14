@@ -28,7 +28,6 @@ ERRORS = frozenset(
         "history_store_changed",
         "unsupported_history_schema",
         "invalid_history_store",
-        "history_upgrade_required",
         "history_operation_reused",
         "history_original_missing",
         "history_exhausted",

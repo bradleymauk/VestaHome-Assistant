@@ -10,7 +10,6 @@ import re
 from .domain.library import LibraryError, _identity
 from .domain.library_mutations import MAX_RECOVERY_SELECTION
 from .domain.message import LogicalMessage, MessageFormatError
-from .library_database import LibraryStorageError, _off_loop
 from .library_pages import PageCursor
 from .library_receipts import ORDER_IDS, REQUEST_BYTES, OperationToken
 
@@ -62,10 +61,6 @@ def token(value):
         counter(value["sequence"], positive=True),
         _identity(value["nonce"]),
     )
-
-
-def cursor(value):
-    return _cursor(value, ("items", "items-recent", "categories"))
 
 
 def _cursor(value, scopes, *, product=None):
@@ -128,7 +123,13 @@ def connected_mutation(value, read_arguments, *, note=False):
     optional = {"rejections"}
     if op == "execute":
         required |= {"token", "confirmed"}
-        if not note or str(value["command"]).startswith("rotation_"):
+        command = value["command"]
+        if (
+            not note
+            or command
+            in ("rename", "move", "edit", "delete_selected", "restore_selected", "purge_selected")
+            or str(command).startswith("rotation_")
+        ):
             optional.add("delta")
     else:
         optional.add("policy_revision")
@@ -137,10 +138,33 @@ def connected_mutation(value, read_arguments, *, note=False):
     level = value.get("rejections", 0)
     if "rejections" in value and (type(level) is not int or level not in (1, 2)):
         raise LibraryError("invalid_operation")
+    arguments_value = value["arguments"]
+    selection_revisions = None
+    if (
+        command in ("delete_selected", "restore_selected", "purge_selected")
+        and type(arguments_value) is dict
+        and "revisions" in arguments_value
+    ):
+        arguments_value = arguments_value.copy()
+        selection_revisions = arguments_value.pop("revisions")
+        if (
+            type(selection_revisions) is not list
+            or not 1 <= len(selection_revisions) <= MAX_RECOVERY_SELECTION
+        ):
+            raise LibraryError("invalid_library_request")
+        selection_revisions = tuple(
+            counter(revision, positive=True) for revision in selection_revisions
+        )
+    arguments_value = read_arguments(command, arguments_value)
+    if selection_revisions is not None:
+        identities = arguments_value["identities"]
+        if len(identities) != len(selection_revisions) or len(set(identities)) != len(identities):
+            raise LibraryError("invalid_library_request")
+        arguments_value["revisions"] = selection_revisions
     result = dict(
         op=op,
         command=command,
-        arguments=read_arguments(command, value["arguments"]),
+        arguments=arguments_value,
         generation=counter(value["generation"]),
         collection=_identity(value["collection"]),
     )
@@ -298,96 +322,3 @@ def summary_details(entry):
         **({"category_name": entry.category_name} if entry.category_name is not None else {}),
         **({"deleted_utc": entry.deleted_utc} if entry.deleted_utc is not None else {}),
     }
-
-
-def dispatch(repository, payload):
-    """Use only the explicit request allowlist; never arbitrary method dispatch."""
-    _off_loop()
-    request = parse(payload)
-    fields(
-        request,
-        {"op"},
-        {
-            "identity",
-            "name",
-            "limit",
-            "cursor",
-            "category_id",
-            "trashed",
-            "command",
-            "arguments",
-            "token",
-            "include_counts",
-            "include_details",
-            "backwards",
-            "recent",
-        },
-    )
-    op = request["op"]
-    if op in ("prepare", "execute"):
-        fields(request, {"op", "command", "arguments"} | ({"token"} if op == "execute" else set()))
-        command = request["command"]
-        values = arguments(command, request["arguments"])
-        if op == "prepare":
-            reserved = repository.prepare(command, **values)
-            result = {
-                "collection_id": reserved.collection_id,
-                "sequence": str(reserved.sequence),
-                "nonce": reserved.nonce,
-            }
-        else:
-            result = committed(repository.execute(token(request["token"]), command, **values))
-    elif op == "reconcile":
-        fields(request, {"op", "token"})
-        result = committed(repository.reconcile(token(request["token"])))
-    elif op in ("get", "get_category"):
-        fields(request, {"op", "identity"})
-        identity = _identity(request["identity"])
-        if op == "get":
-            result = item(repository.get(identity))
-        else:
-            category = repository.get_category(identity)
-            result = {"id": category.id, "name": category.name, "revision": str(category.revision)}
-    elif op == "find_name":
-        fields(request, {"op", "name"})
-        if type(request["name"]) is not str or len(request["name"]) > 320:
-            raise LibraryError("invalid_library_request")
-        result = item(repository.find_name(request["name"]))
-    elif op in ("page_items", "page_categories"):
-        fields(
-            request,
-            {"op"},
-            {"limit", "cursor"}
-            | (
-                {"category_id", "trashed", "include_details", "backwards", "recent"}
-                if op == "page_items"
-                else {"include_counts"}
-            ),
-        )
-        values = {"limit": request.get("limit", 32), "cursor": cursor(request.get("cursor"))}
-        if op == "page_items":
-            category_id = request.get("category_id")
-            if category_id is not None:
-                _identity(category_id)
-            result = page(
-                repository.page_items(
-                    **values,
-                    category_id=category_id,
-                    trashed=request.get("trashed", False),
-                    include_details=request.get("include_details", False),
-                    backwards=request.get("backwards", False),
-                    recent=request.get("recent", False),
-                )
-            )
-        else:
-            result = page(
-                repository.page_categories(
-                    **values, include_counts=request.get("include_counts", False)
-                )
-            )
-    else:
-        raise LibraryError("invalid_library_request")
-    encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
-    if len(encoded.encode("utf-8")) > REQUEST_BYTES:
-        raise LibraryStorageError("invalid_library_store")
-    return encoded

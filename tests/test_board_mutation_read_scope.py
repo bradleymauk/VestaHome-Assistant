@@ -105,15 +105,18 @@ class BoardMutationReadScopeTests(ConnectedLibraryFixture, unittest.TestCase):
         boards = [self.create(name=f"Target {index}") for index in range(2)]
         args = dict(identities=[row["id"] for row in boards], generation=self.generation())
         prepared, generation = self.prepare("alice", "delete_selected", args)
-        write, retained = LibraryRecords.write_item, []
+        write, retained = LibraryRecords.write_item_lifecycle, []
 
-        def fail(records, item):
+        def fail(records, item, expected_revision):
             retained.append(records)
             if len(retained) == 2:
                 raise LibraryError("invalid_operation")
-            return write(records, item)
+            return write(records, item, expected_revision)
 
-        with patch.object(LibraryRecords, "write_item", fail), self.assertRaises(LibraryError):
+        with (
+            patch.object(LibraryRecords, "write_item_lifecycle", fail),
+            self.assertRaises(LibraryError),
+        ):
             self.request(
                 "alice",
                 "execute",

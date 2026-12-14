@@ -235,6 +235,49 @@ export function validateMessage(message, values, product = 'Flagship') {
   return message.bits.flat();
 }
 
+export function unpackBoardDetailFrame(message, product) {
+  if (!message || !Object.hasOwn(message, 'format')) return message;
+  const rows = product === 'Note' ? NOTE_ROWS : ROWS;
+  const columns = product === 'Note' ? NOTE_COLUMNS : COLUMNS;
+  const count = rows * columns;
+  const {format, palette} = message;
+  const runEncoded = format === 'palette-runs-v1';
+  const encoded = runEncoded ? message.runs : message.cells;
+  const invalid = () => new Error('Invalid logical board palette.');
+  if ((product !== 'Flagship' && product !== 'Note') ||
+      Object.keys(message).length !== 3 || !Object.hasOwn(message, runEncoded ? 'runs' : 'cells') ||
+      (!runEncoded && format !== 'palette-v1') ||
+      !Array.isArray(palette) || palette.length < 1 || palette.length > count ||
+      new Set(palette).size !== palette.length ||
+      typeof encoded !== 'string' || encoded.length > Math.ceil(count / 3) * 4) throw invalid();
+  const packed = atob(encoded);
+  if (btoa(packed) !== encoded) throw invalid();
+  const indices = runEncoded ? expandBoardPaletteRuns(packed, count, invalid) : packed;
+  if (indices.length !== count) throw invalid();
+  let used = 0;
+  const bits = Array.from({length: rows}, (_, row) =>
+    Array.from({length: columns}, (_, column) => {
+      const index = indices.charCodeAt(row * columns + column);
+      if (index > used || index >= palette.length) throw invalid();
+      if (index === used) used++;
+      return palette[index];
+    }));
+  if (used !== palette.length) throw invalid();
+  return {version: 1, rows, columns, bits};
+}
+
+function expandBoardPaletteRuns(packed, count, invalid) {
+  if (!packed.length || packed.length >= count || packed.length % 2) throw invalid();
+  let indices = '';
+  for (let pair = 0; pair < packed.length; pair += 2) {
+    const length = packed.charCodeAt(pair);
+    const index = packed[pair + 1];
+    if (!length || length > count - indices.length || index === packed[pair - 1]) throw invalid();
+    indices += index.repeat(length);
+  }
+  return indices;
+}
+
 export class Draft {
   constructor(glyphs, product='Flagship') {
     if(product!=='Note'&&product!=='Flagship')throw new Error('Invalid board product.');

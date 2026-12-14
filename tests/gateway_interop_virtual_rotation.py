@@ -2,10 +2,6 @@
 
 from uuid import UUID
 
-from custom_components.vestahome.connected_library_product_upgrade import (
-    ProductConnectedLibraryCandidate,
-    copy_product_candidate,
-)
 from custom_components.vestahome.domain.assistant_playground import (
     VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
     assistant_playground_identity,
@@ -18,14 +14,6 @@ from tests.gateway_interop_history import HistoryFixture
 
 
 class VirtualRotationFixture(HistoryFixture):
-    def setUp(self):
-        super().setUp()
-        if self.note:
-            destination = self.directory / "rotation-products.sqlite3"
-            copy_product_candidate(self.directory / "library.sqlite3", destination, self.text)
-            self.repository = ProductConnectedLibraryCandidate(destination, self.text)
-            self.repository.validate_startup()
-
     async def start(self, execute, note):
         self.note = note
         await super().start(execute, note)

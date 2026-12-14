@@ -8,7 +8,9 @@ from functools import partial
 from unittest.mock import patch
 from uuid import uuid4
 
+from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.shared_settings import SharedSettings, SharedSettingsError
+from custom_components.vestahome.gateway_approvals import ApprovalError
 from custom_components.vestahome.gateway_authorization import GatewayAuthorizationError
 from custom_components.vestahome.gateway_client_connection import GatewayClientConnection
 from custom_components.vestahome.gateway_client_host import _dispatch
@@ -65,7 +67,27 @@ class SettingsExchangeTests(unittest.IsolatedAsyncioTestCase):
             replace(self.request.request, operation="resume", epoch="1", revision="1")
         )
         await self.resume()
-        document = profile_state().document()
+        self.library = LibraryHost(
+            InstallationRepository(self.root / "content/library.sqlite3"),
+            self.execute,
+        )
+        self.addAsyncCleanup(self.library.async_stop, None)
+        await self.library.async_start()
+        await self.library.async_attach_existing_connected(lambda: None)
+        self.roles = self.library.connected_library.authority.store
+        group = str(uuid4())
+
+        def enroll(value):
+            value["groups"][group] = "Admin"
+            value["computers"][self.request.client] = dict(
+                user=self.principal.user_id,
+                token=self.principal.token_id,
+                approved=True,
+                group=group,
+            )
+
+        await self.execute(partial(self.roles.change, 1, enroll, lambda: None))
+        document = profile_state(collection=self.library.service._startup_collection).document()
         document.update(coordinator=self.identity.coordinator, history=self.identity.history)
         self.before = SharedSettings(self.payload(document))
         store = SharedSettingsStore(self.root / "shared-settings", self.before.context)
@@ -73,9 +95,6 @@ class SettingsExchangeTests(unittest.IsolatedAsyncioTestCase):
         self.participant = SharedSettingsHost(store, self.execute)
         self.binding = BoardBindings({BOARD: "board-a"}, BOARDS)
         self.gateway = SharedSettingsGateway(self.participant, lambda: self.binding, ZONES)
-        self.library = LibraryHost(
-            InstallationRepository(self.root / "content/library.sqlite3"), self.execute
-        )
         self.library.shared_settings = self.gateway
         self.settings_current = True
 
@@ -135,6 +154,31 @@ class SettingsExchangeTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(SharedSettingsError):
             await self.exchange(self.wire())
 
+    async def test_revoked_role_cannot_receive_original_held_on_worker(self):
+        operation = str(uuid4())
+        updated = next_state(self.before)
+        await self.exchange(self.wire("update", operation, self.before, updated))
+        lookup = self.participant.store.lookup
+
+        def revoke_after_lookup(*args):
+            result = lookup(*args)
+            self.roles.change(
+                2,
+                lambda policy: policy["computers"][self.request.client].update(approved=False),
+                lambda: None,
+            )
+            return result
+
+        with (
+            patch.object(self.participant.store, "lookup", revoke_after_lookup),
+            self.assertRaisesRegex(LibraryError, "connected_unauthorized"),
+        ):
+            await self.exchange(self.wire("lookup", operation))
+        self.assertEqual(await self.execute(self.participant.store.read), updated)
+        self.assertEqual(
+            await self.execute(partial(lookup, operation, self.request.client)), updated
+        )
+
     async def test_late_binding_replacement_suppresses_delivery_without_guessing_mapping(self):
         original = self.participant.store.read
 
@@ -148,6 +192,15 @@ class SettingsExchangeTests(unittest.IsolatedAsyncioTestCase):
             self.assertRaises(SharedSettingsError),
         ):
             await self.exchange(self.wire())
+
+    async def test_missing_required_role_owner_refuses_shared_settings(self):
+        with (
+            patch.object(self.library, "connected_library", None),
+            patch.object(self.participant, "read") as read,
+            self.assertRaises(ApprovalError),
+        ):
+            await self.exchange(self.wire())
+        read.assert_not_called()
 
     async def test_revocation_at_commit_leaves_no_receipt(self):
         operation = str(uuid4())

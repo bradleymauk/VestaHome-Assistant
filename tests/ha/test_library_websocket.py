@@ -14,7 +14,6 @@ from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.library_host import DATA_KEY
-from custom_components.vestahome.library_initialization import InstallationLibrary
 from custom_components.vestahome.library_websocket import COMMAND
 from tests.ha.ws_helpers import connection
 
@@ -34,7 +33,18 @@ async def call(hass, client, responses, *, action="request", payload=None, **out
 
 def decoded(reply):
     assert reply["success"], reply
-    return json.loads(reply["result"]["payload"])
+    return json.loads(reply["result"]["payload"])["result"]
+
+
+async def request(hass, client, responses, op, **values):
+    return decoded(await call(hass, client, responses, payload=dict(version=2, op=op, **values)))
+
+
+async def prepare_creation(hass, client, responses):
+    policy = await request(hass, client, responses, "policy")
+    exact = creation() | dict(collection=policy["collection"], generation=policy["generation"])
+    prepared = await request(hass, client, responses, "prepare", **exact)
+    return exact | dict(token=prepared["token"], confirmed=prepared["confirmation_required"])
 
 
 async def test_browser_admission_denial_is_not_reported_as_storage_failure(hass, library):
@@ -64,11 +74,6 @@ def creation(name="Synthetic private candle"):
 
 @pytest.fixture
 async def library(hass):
-    # Preserve the existing user-only command regression suite as an explicit
-    # legacy installation. Fresh catalog admission has separate tests.
-    await hass.async_add_executor_job(
-        InstallationLibrary(Path(hass.config.path("vestahome", "library.sqlite3"))).validate_startup
-    )
     assert await async_setup(hass, {})
     await hass.async_block_till_done()
     yield hass.data[DATA_KEY]
@@ -89,31 +94,16 @@ async def test_fresh_catalog_status_and_original_review_use_registered_admin_bou
             "shared_execution": False,
         }
 
-        async def connected(op, **values):
-            return decoded(
-                await call(hass, client, responses, payload={"version": 2, "op": op, **values})
-            )["result"]
-
-        page = decoded(
-            await call(hass, client, responses, payload={"version": 2, "op": "items", "limit": 1})
-        )["result"]
+        page = await request(hass, client, responses, "items", limit=32)
+        assert [row["name"] for row in page["entries"]] == ["Color field"]
         assert page["entries"][0]["is_original"]
-        assert page["next_cursor"]["scope"][0] == "catalog-items"
-        review = await connected("find_original", name="Candle")
-        policy = await connected("policy")
-        descriptor = {
-            "command": "replace_original",
-            "collection": policy["collection"],
-            "generation": policy["generation"],
-            "arguments": {
-                "review": review,
-                "message": json.loads(LogicalMessage.blank().to_json()),
-            },
-        }
-        prepared = await connected("prepare", **descriptor)
-        result = await connected("execute", token=prepared["token"], confirmed=True, **descriptor)
-        assert len(result["references"]) == 1
-        assert int(result["generation"]) > int(policy["generation"])
+        protected = await call(
+            hass,
+            client,
+            responses,
+            payload={"version": 2, "op": "find_original", "name": "Color Field"},
+        )
+        assert protected["error"]["code"] == "protected_name"
         denied, replies = connection(hass, admin=False)
         assert (await call(hass, denied, replies, action="status"))["error"][
             "code"
@@ -133,35 +123,16 @@ async def test_registered_once_admin_read_write_without_any_board(hass, library)
         patch("custom_components.vestahome.coordinator.async_publish_message") as send,
     ):
         status = await call(hass, client, responses, action="status")
-        assert status["result"] == {"state": "ready", "error": None, "catalog": False}
-        token = decoded(
-            await call(hass, client, responses, payload={"op": "prepare", **creation()})
-        )
-        assert decoded(
-            await call(hass, client, responses, payload={"op": "reconcile", "token": token})
-        ) == {"status": "pending"}
-        result = decoded(
-            await call(
-                hass, client, responses, payload={"op": "execute", "token": token, **creation()}
-            )
-        )
-        assert result["status"] == "committed"
+        assert status["result"]["connected"] is True
+        original = await prepare_creation(hass, client, responses)
+        token = original["token"]
+        assert await request(hass, client, responses, "reconcile", token=token) is None
+        result = await request(hass, client, responses, "execute", **original)
         assert "Synthetic private candle" not in str(result)
-        assert (
-            decoded(
-                await call(
-                    hass, client, responses, payload={"op": "execute", "token": token, **creation()}
-                )
-            )
-            == result
-        )
-        item = decoded(
-            await call(
-                hass,
-                client,
-                responses,
-                payload={"op": "get", "identity": result["references"][0]["id"]},
-            )
+        assert await request(hass, client, responses, "execute", **original) == result
+        identity, revision = result["references"][0]
+        item = await request(
+            hass, client, responses, "get", identity=identity, expected_revision=revision
         )
         assert item["name"] == "Synthetic private candle"
         assert item["revision"] == "1"
@@ -172,16 +143,16 @@ async def test_registered_once_admin_read_write_without_any_board(hass, library)
 @pytest.mark.parametrize("action", ["status", "retry", "request"])
 async def test_non_admin_cannot_read_retry_reserve_or_write(hass, library, action):
     client, responses = connection(hass, admin=False)
-    with patch.object(library.service, "async_request") as request:
+    with patch.object(library.connected_library, "request") as connected:
         reply = await call(
             hass,
             client,
             responses,
             action=action,
-            payload={"op": "prepare", **creation()} if action == "request" else None,
+            payload={"version": 2, "op": "policy"} if action == "request" else None,
         )
         assert reply["error"]["code"] == "unauthorized"
-        request.assert_not_called()
+        connected.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -196,9 +167,7 @@ async def test_bad_payload_uses_safe_errors_and_does_not_disable_library(
     assert reply["error"]["code"] == "invalid_library_request"
     assert "private-invalid-body" not in str(reply) + caplog.text
     assert library.service.state == "ready"
-    assert (
-        decoded(await call(hass, client, responses, payload={"op": "page_items"}))["entries"] == []
-    )
+    assert (await request(hass, client, responses, "items", users_only=True))["entries"] == []
 
 
 async def test_outer_fields_do_not_enter_ha_schema_error_interpolation(hass, library, caplog):
@@ -207,7 +176,7 @@ async def test_outer_fields_do_not_enter_ha_schema_error_interpolation(hass, lib
         hass,
         client,
         responses,
-        payload={"op": "page_items"},
+        payload={"version": 2, "op": "items"},
         private_unknown="private-unknown-value",
     )
     assert reply["error"]["code"] == "invalid_library_request"
@@ -219,7 +188,8 @@ async def test_lost_commit_reply_retries_admission_and_reconciles_original_only(
     hass, library, caplog
 ):
     client, responses = connection(hass)
-    token = decoded(await call(hass, client, responses, payload={"op": "prepare", **creation()}))
+    original = await prepare_creation(hass, client, responses)
+    token = original["token"]
     repository = await hass.async_add_executor_job(lambda: library.service._repository.repository)
     with patch.object(
         repository,
@@ -227,37 +197,27 @@ async def test_lost_commit_reply_retries_admission_and_reconciles_original_only(
         side_effect=RuntimeError("private database path and content"),
     ):
         reply = await call(
-            hass, client, responses, payload={"op": "execute", "token": token, **creation()}
+            hass, client, responses, payload={"version": 2, "op": "execute", **original}
         )
     assert reply["error"]["code"] == "library_unavailable"
     assert "private database path and content" not in str(reply) + caplog.text
     assert library.service.state == "failed"
     assert (await call(hass, client, responses, action="retry"))["result"]["state"] == "ready"
-    original = decoded(
-        await call(hass, client, responses, payload={"op": "reconcile", "token": token})
-    )
-    assert original["status"] == "committed"
-    assert (
-        decoded(
-            await call(
-                hass, client, responses, payload={"op": "execute", "token": token, **creation()}
-            )
-        )
-        == original
-    )
-    assert (
-        len(decoded(await call(hass, client, responses, payload={"op": "page_items"}))["entries"])
-        == 1
-    )
+    recovered = await request(hass, client, responses, "reconcile", token=token)
+    assert recovered["references"]
+    assert await request(hass, client, responses, "execute", **original) == recovered
+    page = await request(hass, client, responses, "items", users_only=True)
+    assert len(page["entries"]) == 1
 
 
 @pytest.mark.parametrize("change", ["disconnect", "revoke", "replace_owner"])
 async def test_inflight_commit_is_owned_but_private_reply_is_fenced(hass, library, change):
     client, responses = connection(hass)
-    token = decoded(await call(hass, client, responses, payload={"op": "prepare", **creation()}))
+    original = await prepare_creation(hass, client, responses)
+    token = original["token"]
     entered, release = threading.Event(), threading.Event()
 
-    def held(_connection):
+    def held():
         entered.set()
         if not release.wait(5):
             raise RuntimeError("synthetic release timeout")
@@ -265,13 +225,13 @@ async def test_inflight_commit_is_owned_but_private_reply_is_fenced(hass, librar
     responses.clear()
     responses.received.clear()
     repository = await hass.async_add_executor_job(lambda: library.service._repository.repository)
-    with patch.object(repository, "_before_commit", new=held):
+    with patch.object(repository, "_after_commit", new=held):
         client.async_handle(
             {
                 "id": client.last_id + 1,
                 "type": COMMAND,
                 "action": "request",
-                "payload": json.dumps({"op": "execute", "token": token, **creation()}),
+                "payload": json.dumps({"version": 2, "op": "execute", **original}),
             }
         )
         try:
@@ -280,7 +240,12 @@ async def test_inflight_commit_is_owned_but_private_reply_is_fenced(hass, librar
                     await asyncio.sleep(0.001)
             other, other_responses = connection(hass)
             other.async_handle(
-                {"id": 1, "type": COMMAND, "action": "request", "payload": '{"op":"page_items"}'}
+                {
+                    "id": 1,
+                    "type": COMMAND,
+                    "action": "request",
+                    "payload": '{"version":2,"op":"items"}',
+                }
             )
             async with asyncio.timeout(2):
                 while not library.service._work.pending:
@@ -319,12 +284,8 @@ async def test_inflight_commit_is_owned_but_private_reply_is_fenced(hass, librar
         assert "Synthetic private candle" not in str(responses)
     assert "vestahome_library_request" not in client.subscriptions
     other, other_responses = connection(hass)
-    assert (
-        decoded(
-            await call(hass, other, other_responses, payload={"op": "reconcile", "token": token})
-        )["status"]
-        == "committed"
-    )
+    receipt = await request(hass, other, other_responses, "reconcile", token=token)
+    assert receipt["references"]
 
 
 async def test_failed_admission_retry_preserves_existing_invalid_store(hass, caplog):

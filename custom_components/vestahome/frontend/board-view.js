@@ -96,9 +96,8 @@ export class VestaHomeView extends HTMLElement {
       const noteLink=!this.config?.entry_id&&query===VIRTUAL_NOTE_WORKSPACE_TARGET_ID&&!this.noteLinkHandled;
       const canOpenVirtualNote=this.hasAttribute('workspace')&&note?.available&&!note.active;
       const beforeNoteStartup=this.entryId,connection=this._hass.connection,user=this._hass.user;
-      const legacyNote=!requested&&!capabilities.note_startup_migrated;
-      const implicitNote=canOpenVirtualNote&&!this.config?.entry_id&&!query&&(sharedNote||legacyNote)
-        &&await this.startupRecovery.preferredVirtualNote(this._hass,note.values,!sharedNote);
+      const implicitNote=canOpenVirtualNote&&!this.config?.entry_id&&!query&&sharedNote
+        &&await this.startupRecovery.verifyVisibleVirtualNote(this._hass,note.values);
       if(!current())return;
       if(this._hass.connection!==connection||this._hass.user?.id!==user?.id||this._hass.user?.is_admin!==user?.is_admin
         ||this.entryId!==beforeNoteStartup||this.notePlayground!==note

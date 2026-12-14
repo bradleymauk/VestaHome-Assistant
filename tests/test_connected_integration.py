@@ -3,6 +3,7 @@
 import asyncio
 import json
 import unittest
+from contextlib import contextmanager
 from functools import partial
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -13,9 +14,13 @@ from custom_components.vestahome.connected_computer_control import async_status
 from custom_components.vestahome.connected_role_store import ConnectedRoleStore
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.gateway_approvals import ApprovalError
+from custom_components.vestahome.history_installation import HistoryInstallation
 from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.library_host import LibraryHost
-from custom_components.vestahome.library_installation import InstallationRepository
+from custom_components.vestahome.library_installation import (
+    InstallationRepository,
+    packaged_catalog,
+)
 from tests import test_connected_library_host as host_tests
 from tests.test_connected_library import ConnectedLibraryFixture, live
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
@@ -27,31 +32,33 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
     asyncSetUp = host_tests.ConnectedLibraryHostTests.asyncSetUp
     worker = host_tests.ConnectedLibraryHostTests.worker
     send = host_tests.ConnectedLibraryHostTests.send
+    open_installation = InstallationRepository
 
-    async def test_prepared_note_library_admits_only_with_roles_and_restores_under_hold(self):
+    @staticmethod
+    def catalog_text():
+        return packaged_catalog(release=True)
+
+    async def test_prepared_note_library_admits_only_with_roles_and_recovers_after_reopen(self):
         from shutil import copyfile
 
-        from custom_components.vestahome.connected_library_product_upgrade import (
-            ProductConnectedLibraryCandidate,
-            copy_product_candidate,
-        )
         from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
         from tests.test_note_playground import frame_with
 
-        source = self.directory / "library.sqlite3"
         staged = self.directory / "staged-product"
-        restored = self.directory / "restored-product"
-        archive = self.directory / "product-archive"
         legacy = await self.worker(partial(self.create, "alice", "Retained Flagship", False))
 
         def prepare():
             staged.mkdir()
-            copy_product_candidate(source, staged / "library.sqlite3", self.text)
+            self.repository.backup(staged / "library.sqlite3")
 
         await self.worker(prepare)
 
         async def reopen(directory):
-            host = LibraryHost(InstallationRepository(directory / "library.sqlite3"), self.worker)
+            host = LibraryHost(
+                self.open_installation(directory / "library.sqlite3"),
+                self.worker,
+                history=HistoryInstallation(directory / "history.sqlite3"),
+            )
             await host.async_start()
             self.addAsyncCleanup(host.async_stop, None)
             return host
@@ -61,7 +68,7 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
             await host.async_attach_existing_connected(live)
         self.assertTrue(host.connected_required)
         self.assertIsNone(host.connected_library)
-        self.assertFalse((staged / "roles.json").exists())
+        self.assertFalse((staged / "roles.sqlite3").exists())
 
         def copy_roles():
             for member in (self.roles.path, self.roles.marker):
@@ -71,9 +78,10 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         await host.async_stop(None)
         host = await reopen(staged)
         await host.async_attach_existing_connected(live)
-        self.assertIs(type(host.connected_library.repository), ProductConnectedLibraryCandidate)
+        self.assertIs(type(host.connected_library.repository), type(self.repository))
         self.library, self.roles = host, host.connected_library.authority.store
         policy = await self.send("alice", "policy")
+        library_generation = policy["generation"]
         self.assertEqual(
             (await self.send("alice", "get", identity=legacy["id"]))["id"], legacy["id"]
         )
@@ -89,6 +97,7 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
             return json.loads(reply)["result"]
 
         policy = await self.send("alice", "policy")
+        self.assertEqual(policy["generation"], library_generation)
         args = dict(
             command="create",
             generation=policy["generation"],
@@ -108,22 +117,9 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         self.assertIn(committed["references"][0][0], {row["value"] for row in boards})
         await host.async_stop(None)
 
-        def restore():
-            content_backup.backup(staged, archive)
-            identity = content_backup.restore_backup(archive, restored)
-            content_backup.activate_restore(restored, identity, confirm=True)
-
-        await self.worker(restore)
-        self.library = await reopen(restored)
+        self.library = await reopen(staged)
         await self.library.async_attach_existing_connected(live)
         self.roles = self.library.connected_library.authority.store
-        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
-            await note("reconcile", token=token)
-        roles = await self.worker(self.roles.read)
-        await self.send(
-            "controller", "computer_restore_review", revision=str(roles["revision"]), confirmed=True
-        )
-        await self.manage("approve", "alice", "alice")
         self.assertEqual(await note("reconcile", token=token), committed)
         self.assertEqual((await note("categories"))["counts"]["active"], "1")
         with self.assertRaises(LibraryError):
@@ -232,9 +228,9 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
 
     async def reopen_profile_host(self, directory):
         await self.library.async_stop(None)
-        self.roles = ConnectedRoleStore(directory / "roles.json")
+        self.roles = ConnectedRoleStore(directory / "roles.sqlite3")
         self.library = LibraryHost(
-            InstallationRepository(directory / "library.sqlite3"), self.worker
+            self.open_installation(directory / "library.sqlite3"), self.worker
         )
         await self.library.async_start()
         self.addAsyncCleanup(self.library.async_stop, None)
@@ -275,7 +271,7 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         self.assertEqual(await self.send("alice", "customization_get"), after)
         self.assertEqual(after["profile"], draft["profile"])
 
-    async def test_backup_restore_keeps_uncertain_profile_original_and_retired_replay_fence(self):
+    async def test_restart_keeps_uncertain_profile_original_and_retired_replay_fence(self):
         baseline = await self.send("alice", "customization_get")
         initialized = dict(
             operation=str(uuid7()),
@@ -302,23 +298,7 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         original = (await self.worker(self.roles.read))["customization_operations"][
             uncertain["operation"]
         ]
-        target, restored = self.directory / "bundle", self.directory / "restored"
-        await self.worker(partial(content_backup.backup, self.directory, target))
-        identity = await self.worker(partial(content_backup.restore_backup, target, restored))
-        await self.worker(
-            partial(content_backup.activate_restore, restored, identity, confirm=True)
-        )
-        await self.reopen_profile_host(restored)
-        with self.assertRaises(LibraryError):
-            await self.send("alice", "customization_original", operation=uncertain["operation"])
-        role_state = await self.worker(self.roles.read)
-        await self.send(
-            "controller",
-            "computer_restore_review",
-            revision=str(role_state["revision"]),
-            confirmed=True,
-        )
-        await self.manage("approve", "alice", "alice")
+        await self.reopen_profile_host(self.directory)
         self.assertEqual(
             await self.send("alice", "customization_original", operation=uncertain["operation"]),
             original,
@@ -619,8 +599,8 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
                 await self.send(actor, "client_version", **({"app_version": "1.2.3"} | fields))
         self.assertEqual(self.roles.path.read_bytes(), before_rejection)
 
-    async def test_platform_report_reopens_separately_and_legacy_report_preserves_it(self):
-        from custom_components.vestahome.connected_client_platform import ClientPlatformStore
+    async def test_platform_report_reopens_with_client_metadata_and_old_report_preserves_it(self):
+        from custom_components.vestahome.connected_client_platform import displayed_platforms
 
         async def computers():
             status = await self.send("controller", "computer_status")
@@ -644,61 +624,112 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         await self.send("alice", "client_version", app_version="2.0.0")
         self.assertEqual((await computers())["alice"]["platform"], "macOS")
         after = await self.worker(self.roles.read)
-        self.assertEqual(set(before), set(after))
+        self.assertEqual(set(before) | {"client_platforms"}, set(after))
         self.assertEqual(after["computers"], before["computers"])
-        reopened = ClientPlatformStore(ConnectedRoleStore(self.roles.path))
-        self.assertEqual(await self.worker(lambda: reopened.display(after)), {"alice": "macOS"})
-        changed_binding = {**after, "computers": {**after["computers"]}}
-        changed_binding["computers"]["alice"] = {**after["computers"]["alice"], "token": "new"}
-        self.assertEqual(await self.worker(lambda: reopened.display(changed_binding)), {})
+        reopened = ConnectedRoleStore(self.roles.path)
+        self.assertEqual(displayed_platforms(await self.worker(reopened.read)), {"alice": "macOS"})
 
         await self.manage("revoke", "alice", "alice")
         with self.assertRaises(LibraryError):
             await self.send("alice", "client_version", app_version="3.0.0", platform="Windows")
         self.assertEqual((await computers())["alice"]["platform"], "macOS")
 
-    async def test_platform_report_recovers_after_either_file_replace_is_interrupted(self):
-        from os import replace
+    async def test_platform_report_rolls_back_before_commit_and_replays_no_write_after_commit(self):
+        from custom_components.vestahome.connected_role_store import open_role_rows
 
-        from custom_components.vestahome.connected_client_platform import ClientPlatformStore
+        fields = dict(app_version="1.2.3", label="Office", platform="macOS")
+        before = self.roles.path.read_bytes()
+        for committed in (False, True):
 
-        sidecar = ClientPlatformStore(self.roles)
-        for destination, platform in ((sidecar.path, "Windows"), (self.roles.path, "macOS")):
-            before = self.roles.path.read_bytes()
+            @contextmanager
+            def interrupt_role_commit(*args, committed=committed, **kwargs):
+                with open_role_rows(*args, **kwargs) as connection:
+                    yield connection
+                    if kwargs.get("write") and not committed:
+                        raise OSError("synthetic interrupted role transaction")
+                if kwargs.get("write") and committed:
+                    raise OSError("synthetic lost role transaction acknowledgement")
 
-            def interrupt(source, target, destination=destination):
-                if target == destination:
-                    raise OSError("synthetic interrupted replacement")
-                return replace(source, target)
-
-            with patch("custom_components.vestahome.computer_policy.os.replace", interrupt):
-                expected = LibraryError if destination == sidecar.path else LibraryStorageError
-                with self.assertRaises(expected):
-                    await self.send(
-                        "alice", "client_version", app_version="1.2.3", platform=platform
-                    )
-            self.assertEqual(self.roles.path.read_bytes(), before)
-            if destination == self.roles.path:
-                await self.reopen_profile_host(self.directory)
+            with (
+                patch(
+                    "custom_components.vestahome.connected_role_store.open_role_rows",
+                    interrupt_role_commit,
+                ),
+                self.assertRaises(LibraryStorageError),
+            ):
+                await self.send("alice", "client_version", **fields)
+            await self.reopen_profile_host(self.directory)
             rows = (await self.send("controller", "computer_status"))["computers"]
-            self.assertNotIn("platform", next(row for row in rows if row["client"] == "alice"))
-            staged = sidecar.path.read_bytes() if destination == self.roles.path else None
-            await self.send("alice", "client_version", app_version="1.2.3", platform=platform)
-            if staged is not None:
-                self.assertEqual(sidecar.path.read_bytes(), staged)
-            roles = await self.worker(self.roles.read)
-            self.assertEqual(
-                await self.worker(partial(sidecar.display, roles)), {"alice": platform}
+            alice = next(row for row in rows if row["client"] == "alice")
+            if not committed:
+                self.assertEqual(self.roles.path.read_bytes(), before)
+                self.assertNotIn("platform", alice)
+                self.assertNotIn("label", alice)
+                self.assertIsNone(alice["app_version"])
+            else:
+                self.assertEqual({key: alice[key] for key in fields}, fields)
+                retained = self.roles.path.read_bytes()
+                policy = await self.send("alice", "policy")
+                reply = await self.send("alice", "client_version", **fields)
+                self.assertEqual(reply["policy_revision"], policy["policy_revision"])
+                self.assertEqual(self.roles.path.read_bytes(), retained)
+        self.assertFalse(self.roles.path.with_suffix(".client-platform.json").exists())
+
+    async def test_competing_presentation_revision_and_rebinding_leave_platform_client_scoped(self):
+        from custom_components.vestahome.connected_client_platform import (
+            displayed_platforms,
+            enrollment_key,
+        )
+
+        original = self.roles.change_presentation
+        competitor = ConnectedRoleStore(self.roles.path)
+
+        def advance(expected, mutate, fence):
+            def report(value):
+                row = value["computers"]["bob"]
+                value["client_platforms"] = {
+                    "bob": {"platform": "Windows", "binding": enrollment_key("bob", row)}
+                }
+
+            competitor.change_presentation(expected, report, live)
+            return original(expected, mutate, fence)
+
+        with (
+            patch.object(self.roles, "change_presentation", advance),
+            self.assertRaisesRegex(LibraryError, "connected_policy_changed"),
+        ):
+            await self.send("alice", "client_version", app_version="1.2.3", platform="macOS")
+        roles = await self.worker(self.roles.read)
+        self.assertEqual(displayed_platforms(roles), {"bob": "Windows"})
+        self.assertNotIn("alice", roles.get("client_versions", {}))
+
+        def rebind():
+            roles = self.roles.read()
+            self.roles.change(
+                roles["revision"],
+                lambda value: value["computers"]["bob"].update(token="rebound-token"),
+                live,
             )
 
+        await self.worker(rebind)
+        reopened = await self.worker(competitor.read)
+        self.assertEqual(displayed_platforms(reopened), {})
+        self.assertNotIn("client_platforms", reopened)
+        with self.assertRaises(LibraryError):
+            await self.send("bob", "client_version", app_version="1.2.3", platform="Windows")
+
     async def test_controller_can_inspect_restore_hold_without_releasing_or_approving_it(self):
+        await self.send("alice", "client_version", app_version="1.2.3", platform="Windows")
+
         def hold():
             value = self.roles.read()
             self.roles.change(value["revision"], lambda row: row.update(restore_pending=True), live)
 
         await self.worker(hold)
         before = self.roles.path.read_bytes()
-        self.assertTrue((await self.send("controller", "computer_status"))["restore_pending"])
+        held = await self.send("controller", "computer_status")
+        self.assertTrue(held["restore_pending"])
+        self.assertTrue(all("platform" not in row for row in held["computers"]))
         self.assertEqual(before, self.roles.path.read_bytes())
         with self.assertRaises(LibraryError):
             await self.send("controller", "computer_status", role="Admin")
@@ -913,7 +944,7 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         )
         self.assertEqual(repeated, result)
 
-    async def test_failed_revoked_replacement_keeps_policy_and_retires_the_worker(self):
+    async def test_failed_revoked_role_transaction_keeps_policy_and_retires_the_worker(self):
         import errno
         from unittest.mock import patch
 
@@ -925,7 +956,7 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         )
         before = await self.worker(self.roles.path.read_bytes)
         with patch(
-            "custom_components.vestahome.computer_policy.os.replace",
+            "custom_components.vestahome.connected_role_store.write_role_rows",
             side_effect=PermissionError(errno.EACCES, "PRIVATE"),
         ) as replace:
             with self.assertLogs(level="ERROR") as logs:
@@ -940,7 +971,7 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         self.assertEqual(replace.call_count, 1)
         self.assertEqual(before, await self.worker(self.roles.path.read_bytes))
         self.assertEqual(self.library.service.state, "failed")
-        self.assertIn("stage=replace code=13", "".join(logs.output))
+        self.assertIn("Library admission closed", "".join(logs.output))
         self.assertNotIn("PRIVATE", "".join(logs.output))
 
     async def test_replacement_can_recover_records_of_an_already_revoked_lost_computer(self):
@@ -994,32 +1025,22 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         with self.assertRaises(LibraryError):
             await self.send("alice", "policy_watch", revision=revision)
 
-    async def test_coherent_restore_keeps_aliases_content_and_originals_but_no_approval(self):
+    async def test_coherent_backup_keeps_aliases_content_and_originals(self):
         board = await self.worker(partial(self.create, "alice", "Private saved", True))
         await self.manage("link", "alice", "bob")
+        await self.send("alice", "client_version", app_version="1.2.3", platform="Windows")
         before = await self.worker(self.roles.read)
-        target, restored = self.directory / "bundle", self.directory / "restored"
+        target = self.directory / "bundle"
         snapshot = await self.worker(partial(content_backup.backup, self.directory, target))
         self.assertIsNotNone(snapshot.roles)
-        self.assertEqual(json.loads((target / content_backup.COMPLETE).read_bytes())["version"], 5)
-        identity = await self.worker(partial(content_backup.restore_backup, target, restored))
-        await self.worker(
-            partial(content_backup.activate_restore, restored, identity, confirm=True)
-        )
-        roles = ConnectedRoleStore(restored / "roles.json")
+        self.assertEqual(json.loads((target / content_backup.COMPLETE).read_bytes())["version"], 11)
+        roles = ConnectedRoleStore(target / "roles.sqlite3")
         after = await self.worker(roles.read)
-        self.assertEqual(after["aliases"], before["aliases"])
-        self.assertEqual(after["operations"], before["operations"])
-        self.assertTrue(after["restore_pending"])
-        self.assertFalse(after["auto_approve"])
-        self.assertTrue(all(not row["approved"] for row in after["computers"].values()))
-        with self.assertRaises(ApprovalError):
-            await self.worker(partial(roles.resolve, "bob", "user_bob", "token_bob"))
-        # The current live installation's approval and source bytes were untouched.
+        self.assertEqual(after, before)
         self.assertEqual(await self.worker(self.roles.read), before)
         self.assertIsNotNone(await self.send("bob", "get", identity=board["id"]))
 
-    async def test_content_restore_retains_the_physical_publication_original(self):
+    async def test_content_backup_retains_the_physical_publication_original(self):
         from custom_components.vestahome.publication_originals import (
             DATABASE,
             REGISTRATION,
@@ -1042,32 +1063,26 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         )
         source = PublicationOriginals(self.directory)
         await self.worker(partial(source.retain, actor, receipt, first=True))
-        target, restored = self.directory / "bundle", self.directory / "restored"
+        target = self.directory / "bundle"
         await self.worker(partial(content_backup.backup, self.directory, target))
         manifest = json.loads((target / content_backup.COMPLETE).read_bytes())
-        self.assertEqual(manifest["version"], 7)
+        self.assertEqual(manifest["version"], 11)
         self.assertIn(DATABASE, manifest["files"])
         self.assertIn(REGISTRATION, manifest["files"])
-        await self.worker(partial(content_backup.restore_backup, target, restored))
-        copies = PublicationOriginals(restored)
+        copies = PublicationOriginals(target)
         self.assertEqual(
             await self.worker(partial(copies.read, operation)), dict(actor=actor, receipt=receipt)
         )
 
+        manifest["version"] = 6
+        (target / content_backup.COMPLETE).write_bytes(content_backup._encode(manifest))
+        with self.assertRaisesRegex(content_backup.BackupError, "invalid_content_backup"):
+            await self.worker(partial(content_backup.validate_backup, target))
+
         (target / REGISTRATION).unlink()
-        files = tuple(name for name in sorted(manifest["files"]) if name != REGISTRATION)
-        sealed = await self.worker(
-            partial(content_backup._seal, target, files, manifest["id"], lambda: None)
-        )
-        (target / content_backup.COMPLETE).write_bytes(sealed)
-        upgraded = self.directory / "restored-v6"
-        await self.worker(partial(content_backup.restore_backup, target, upgraded))
-        restored_seal = json.loads((upgraded / content_backup.COMPLETE).read_bytes())
-        self.assertEqual(restored_seal["version"], 7)
-        self.assertEqual(
-            await self.worker(partial(PublicationOriginals(upgraded).read, operation)),
-            dict(actor=actor, receipt=receipt),
-        )
+        with self.assertRaisesRegex(LibraryError, "publication_original_unavailable"):
+            await self.worker(copies.admit)
+        self.assertFalse((target / REGISTRATION).exists())
 
         with patch("custom_components.vestahome.publication_originals.MAXIMUM_ORIGINALS", 1):
             with self.assertRaisesRegex(LibraryError, "publication_original_capacity"):
@@ -1082,7 +1097,8 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         source.path.unlink()
         await self.library.async_stop(None)
         self.library = LibraryHost(
-            InstallationRepository(self.directory / "library.sqlite3"), self.worker
+            self.open_installation(self.directory / "library.sqlite3"),
+            self.worker,
         )
         self.addAsyncCleanup(self.library.async_stop, None)
         await self.library.async_start()
@@ -1099,22 +1115,23 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
                 partial(content_backup.backup, self.directory, self.directory / "incomplete")
             )
 
-    async def test_interrupted_restore_has_no_completion_and_missing_roles_fail_whole_bundle(self):
-        target, restored = self.directory / "bundle", self.directory / "restored"
+    async def test_interrupted_backup_has_no_completion_and_missing_roles_fail_whole_bundle(self):
+        target, partial_copy = self.directory / "bundle", self.directory / "partial"
         await self.worker(partial(content_backup.backup, self.directory, target))
 
         def interrupted(_directory, name):
-            if name == "roles.json":
+            if name == "roles.sqlite3":
                 raise OSError()
 
         with (
             patch.object(content_backup, "_phase", interrupted),
             self.assertRaises(content_backup.BackupError),
         ):
-            await self.worker(partial(content_backup.restore_backup, target, restored))
-        self.assertFalse((restored / content_backup.COMPLETE).exists())
-        self.assertTrue((restored / content_backup.PENDING).exists())
-        (target / "roles.json").unlink()
+            await self.worker(partial(content_backup.backup, self.directory, partial_copy))
+        self.assertFalse((partial_copy / content_backup.COMPLETE).exists())
+        with self.assertRaises(content_backup.BackupError):
+            await self.worker(partial(content_backup.validate_backup, partial_copy))
+        (target / "roles.sqlite3").unlink()
         with self.assertRaises(content_backup.BackupError):
             await self.worker(partial(content_backup.validate_backup, target))
 

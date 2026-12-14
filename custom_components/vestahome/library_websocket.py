@@ -58,7 +58,6 @@ _ERRORS = frozenset(
         "library_not_ready",
         "library_closed",
         "library_store_missing",
-        "library_upgrade_failed",
         "invalid_library_store",
         "unsupported_library_schema",
         "library_unavailable",
@@ -198,20 +197,13 @@ async def websocket_library(hass, connection, msg):
             elif action == "storage_diagnostics":
                 result = await owner.service.async_storage_diagnostics()
             else:
-                if getattr(owner, "connected_library", None) is not None:
-                    from .connected_library_browser import request as connected_request
-
-                    payload = await connected_request(
-                        hass, connection, owner, msg.get("payload"), lease
-                    )
-                elif getattr(owner, "connected_required", False):
+                if getattr(owner, "connected_library", None) is None:
                     raise LibraryError("connected_unauthorized")
-                else:
-                    from .publication_author import ASSISTANT_ACTOR
+                from .connected_library_browser import request as connected_request
 
-                    payload = await owner.service.async_request(
-                        msg.get("payload"), actor=ASSISTANT_ACTOR
-                    )
+                payload = await connected_request(
+                    hass, connection, owner, msg.get("payload"), lease
+                )
                 result = {"payload": payload}
         except (LibraryError, LibraryStorageError) as error:
             failure = _code(error.code)

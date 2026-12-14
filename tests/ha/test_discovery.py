@@ -205,6 +205,10 @@ async def test_pending_proof_checks_the_real_signature_and_still_grants_no_crede
         "installation_key",
         "signature",
     }
+    await async_set_discovery_ready(hass, False)
+    await async_set_discovery_ready(hass, True)
+    recovered = await intake.post(pending_request(json.dumps(payload).encode()))
+    assert json.loads(recovered.body)["request"] == str(request)
     key_path = Path(hass.config.path("vestahome-guided-identity")) / "signing-key.der"
     key_path.write_bytes(b"broken")
     assert (await identity.post(signed_request)).status == 503

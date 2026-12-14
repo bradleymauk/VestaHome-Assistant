@@ -14,7 +14,6 @@ from custom_components.vestahome.history_repository import HistoryRepository
 from custom_components.vestahome.library_host import DATA_KEY
 from custom_components.vestahome.note_history_store import NoteHistoryStore
 from custom_components.vestahome.note_playground import NotePlayground
-from tests.note_history_fixture import prepare_offline_candidate
 from tests.test_note_playground import ACTOR
 from tests.test_rotation_publication import RotationPublicationTests
 from tests.test_shared_settings import BOARD
@@ -30,10 +29,11 @@ class HistoryFixture(RotationPublicationTests):
         history = HistoryRepository(self.directory / "history-interop.sqlite3")
         await self.worker(history.create)
         if note:
-            await self.worker(lambda: prepare_offline_candidate(history))
-            self.library.note_playground = NotePlayground(
-                NoteHistoryStore(history, execute=self.worker)
+            adapter = NoteHistoryStore(
+                history, self.library.service._schedules, execute=self.worker
             )
+            await self.worker(adapter.initialize_note_target)
+            self.library.note_playground = NotePlayground(adapter)
         self.library.service._history = history
         self.collection = (await self.send("admin", "policy"))["collection"]
         self.writes = 0

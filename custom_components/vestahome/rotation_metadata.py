@@ -8,11 +8,12 @@ from .domain.library_names import comparison_key, normalize_name
 from .domain.rotations import MINIMUM_OCCURRENCES
 from .domain.saved_rotation import _timestamp, _timestamp_key
 from .library_database import LibraryStorageError
+from .library_tag_records import ROTATION_TAG_PROJECTION
 
 COLUMNS = (
     "r.id,r.category_id,r.revision,r.owner_group,r.private,r.created_utc,r.deleted,"
     "r.creator,r.lineage,r.name_key,json_extract(r.payload,'$.name'),"
-    "json_extract(r.payload,'$.tags'),json_array_length(r.payload,'$.definition.entries'),"
+    f"{ROTATION_TAG_PROJECTION},json_array_length(r.payload,'$.definition.entries'),"
     "json_extract(r.payload,'$.deletedUtc'),"
     "json_extract(r.payload,'$.id'),json_extract(r.payload,'$.categoryId'),"
     "json_extract(r.payload,'$.revision'),json_extract(r.payload,'$.ownerGroupId'),"
@@ -46,7 +47,7 @@ def project(access, row):
             or normalize_name(row[10]) != row[10]
             or comparison_key(row[10]).encode("utf-8") != row[9]
             or row[14:21] != (identity, category, row[2], row[3], row[4], row[5], row[6])
-            or row[21:23] != ("array", "array")
+            or row[21:23] != (None, "array")
             or row[23] not in ("true", "false")
             or row[24] not in ("true", "false")
             or row[25] != "integer"
@@ -94,10 +95,8 @@ def project(access, row):
 
 
 def read(catalog, access, identity, *, product="Flagship"):
-    from .rotation_records import PRODUCT_SQL
-
     row = catalog.connection.execute(
-        "SELECT " + COLUMNS + " FROM rotations r WHERE r.id=? AND " + PRODUCT_SQL + "=?",
+        "SELECT " + COLUMNS + " FROM rotations r WHERE r.id=? AND r.product=?",
         (identity, product),
     ).fetchone()
     if row is None:
@@ -107,22 +106,16 @@ def read(catalog, access, identity, *, product="Flagship"):
 
 def move_checks(catalog, access, identities, *, product="Flagship"):
     """Read only the fields needed to compare captured targets before a write."""
-    from .rotation_records import PRODUCT_SQL
-
     placeholders = ",".join("?" for _ in identities)
     rows = catalog.connection.execute(
-        "SELECT "
-        + COLUMNS
-        + f" FROM rotations r WHERE r.id IN ({placeholders}) AND "
-        + PRODUCT_SQL
-        + "=?",
+        "SELECT " + COLUMNS + f" FROM rotations r WHERE r.id IN ({placeholders}) AND r.product=?",
         (*identities, product),
     )
     by_id = {row[0]: row for row in rows}
     if len(by_id) != len(identities):
         raise LibraryError("unknown_rotation")
-    fields = ("id", "category_id", "revision", "trashed", "can_edit")
+    fields = ("id", "category_id", "revision", "trashed", "can_edit", "can_restore", "can_purge")
     return [
-        {field: summary[field] for field in fields}
+        {field: summary[field] for field in fields if field in summary}
         for summary in (project(access, by_id[identity]) for identity in identities)
     ]

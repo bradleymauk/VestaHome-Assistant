@@ -2,16 +2,18 @@
 
 import traceback
 import unittest
+from functools import partial
 from types import SimpleNamespace
 
 from custom_components.vestahome.computer_host import KEY, Computers
 from custom_components.vestahome.gateway_managed import configuration
 from custom_components.vestahome.gateway_management_host import STATE_KEY
 from custom_components.vestahome.gateway_runtime import RUNTIME_KEY, GatewayRuntime
+from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.library_host import DATA_KEY, LibraryHost
-from custom_components.vestahome.library_initialization import InstallationLibrary
 from custom_components.vestahome.library_installation import InstallationRepository
 from tests import test_gateway_provisioning as fixture
+from tests.library_header_fixture import seed_retired_library_header
 
 
 class ManagedOriginTests(unittest.TestCase):
@@ -36,29 +38,45 @@ class ManagedGatewayTests(unittest.IsolatedAsyncioTestCase):
     capture = fixture.ProvisioningTests.capture
     commit = fixture.ProvisioningTests.commit
     bind = fixture.ProvisioningTests.bind
-    asyncSetUp = fixture.ProvisioningTests.asyncSetUp
+    files = fixture.ProvisioningTests.files
     asyncTearDown = fixture.ProvisioningTests.asyncTearDown
 
-    async def test_unsupported_managed_adoption_keeps_existing_user_library_ready_and_unchanged(
-        self,
-    ):
+    async def asyncSetUp(self):
+        await fixture.ProvisioningTests.asyncSetUp(self)
+        await self.library.async_stop(None)
+        self.config_root = self.root / "managed-current-ha"
+        self.config_root.mkdir()
+        self.directory = self.config_root / "vestahome" / "gateway"
+        self.library = LibraryHost(
+            InstallationRepository(self.directory.parent / "library.sqlite3"), self.execute
+        )
+        self.hass.data[DATA_KEY] = self.library
+        await self.library.async_start()
+        await self.library.async_attach_existing_connected(lambda: None)
+
+    async def test_managed_gateway_keeps_retired_library_unchanged_and_unavailable(self):
         await self.library.async_stop(None)
         path = self.root / "existing-user" / "library.sqlite3"
-        await self.execute(InstallationLibrary(path).validate_startup)
+        await self.execute(
+            partial(
+                seed_retired_library_header,
+                self.library.service._repository.database._path,
+                path,
+                4,
+            )
+        )
         self.library = LibraryHost(InstallationRepository(path), self.execute)
         self.hass.data[DATA_KEY] = self.library
         await self.library.async_start()
         before = await self.execute(path.read_bytes)
         computers = self.hass.data[KEY] = Computers(self.hass, self.library)
-        await computers.load()
+        with self.assertRaisesRegex(LibraryStorageError, "library_not_ready"):
+            await computers.load()
         self.hass.config.internal_url = "http://ha.local:8123/"
         self.assertFalse(await self.runtime.configure(configuration(self.hass)))
-        self.assertEqual(self.library.service.state, "ready")
+        self.assertEqual(self.library.service.state, "failed")
         self.assertEqual(await self.execute(path.read_bytes), before)
         self.assertFalse(self.directory.exists())
-        self.assertIn(
-            "entries", await self.library.service.async_request('{"op":"page_categories"}')
-        )
 
     async def test_fresh_http_managed_setup_reopens_the_same_identity(self):
         computers = self.hass.data[KEY] = Computers(self.hass, self.library)
@@ -98,7 +116,10 @@ class ManagedGatewayTests(unittest.IsolatedAsyncioTestCase):
             self.runtime.configuration.checkpoint_directory,
             self.directory.parent / "gateway-checkpoint",
         )
-        self.assertIsNotNone(self.library.adoption_receipts)
+        self.assertEqual(
+            (await self.execute(lambda: fixture.provisioning_record(self.directory)))[1:],
+            ("VestaHomeAssistant", 1),
+        )
         self.assertTrue(await self.runtime.configure(configuration(self.hass)))
         self.assertEqual(self.hass.data[STATE_KEY].host.coordinator.validated_identity, identity)
 
@@ -107,8 +128,23 @@ class ManagedGatewayTests(unittest.IsolatedAsyncioTestCase):
         await computers.load()
         self.hass.config.external_url = self.identity.origin
         await computers.change(
-            0, lambda value: value.update(restore_pending=True, auto_approve=True)
+            computers.snapshot["revision"],
+            lambda value: value.update(restore_pending=True),
         )
         self.assertFalse(await self.runtime.configure(configuration(self.hass)))
         self.assertNotIn(STATE_KEY, self.hass.data)
         self.assertFalse(self.directory.exists())
+
+    async def test_managed_restart_reuses_sqlite_with_no_content_writes(self):
+        computers = self.hass.data[KEY] = Computers(self.hass, self.library)
+        await computers.load()
+        self.hass.config.external_url = self.identity.origin
+        self.assertTrue(await self.runtime.configure(configuration(self.hass)))
+        await self.runtime.async_stop()
+
+        before = await self.execute(self.files)
+        self.runtime = self.hass.data[RUNTIME_KEY] = GatewayRuntime(self.hass)
+        self.assertTrue(await self.runtime.configure(configuration(self.hass)))
+        self.assertIn(STATE_KEY, self.hass.data)
+        self.assertEqual(self.library.service.state, "ready")
+        self.assertEqual(await self.execute(self.files), before)

@@ -1,21 +1,17 @@
 """Product dispatch and runtime setup for Playground Assistant Note."""
 
-import hashlib
 import logging
-from pathlib import Path
-
-from homeassistant.helpers.storage import Store
 
 from .domain.history import HistoryError, identity
 from .domain.message import NoteMessage, NoteMessageFormatError
 from .library_websocket import _RequestLease
+from .native_publication import capture_native_publication_context, native_virtual_note_publication
 from .note_history_store import open_installed_note
 from .note_playground import STORAGE_KEY, TARGET_ID, NotePlayground
 
 _DATA_KEY = STORAGE_KEY
 _LOGGER = logging.getLogger(__name__)
 _LEASE = "vestahome_note_playground_request"
-_BROWSER_PUBLICATIONS = "287cd023-7560-481b-944d-a3288a4ade46"
 
 
 class UnavailableNoteStore:
@@ -23,32 +19,40 @@ class UnavailableNoteStore:
         raise HistoryError("invalid_note_schedule_ledger")
 
 
-async def setup_note_playground(hass, service):
+async def setup_note_playground(hass, library):
     """Admit restored Note storage before the shared scheduler starts."""
-    legacy_store = Store(hass, 1, _DATA_KEY, private=True)
-    legacy_path = Path(hass.config.path(".storage", _DATA_KEY))
-
-    def legacy_absent():
-        try:
-            legacy_path.lstat()
-        except FileNotFoundError:
-            return True
-        return False
-
-    from .activity import emit
+    from .activity import emit, note_activity_entry, update_note_publication_status
+    from .publication_activity import capture
+    from .publish_actions_host import KEY as ACTIONS_KEY
 
     def activity(kind, **details):
         emit(hass, TARGET_ID, kind, note=True, **details)
 
+    def action_provider():
+        return hass.data.get(ACTIONS_KEY)
+
+    def publication_status():
+        try:
+            if (entry := note_activity_entry(hass)) is not None:
+                update_note_publication_status(hass, entry)
+        except Exception:
+            _LOGGER.warning("Note publication status could not be refreshed.")
+
     try:
         owner = await open_installed_note(
-            service, legacy_store, legacy_absent=legacy_absent, activity=activity
+            library.service,
+            activity=activity,
+            action_provider=action_provider,
+            publication_activity=lambda source: capture(
+                library.service, TARGET_ID, note=True, source=source
+            ),
+            publication_status=publication_status,
         )
     except OSError, ValueError:
         _LOGGER.warning("Playground Assistant Note storage is unavailable.")
         owner = NotePlayground(UnavailableNoteStore())
-    if owner is None:
-        owner = NotePlayground(legacy_store, activity=activity)
+    else:
+        library.history_error = None
     hass.data[_DATA_KEY] = owner
     return owner
 
@@ -69,12 +73,16 @@ async def note_current(hass, connection, msg):
 async def note_send(hass, connection, msg):
     """Compare and commit a Note frame. Keep the original draft on a stale revision."""
     from .computer_host import execution_guard
-    from .frontend_targets import shared_execution_required
-    from .library_host import DATA_KEY
+    from .errors import InvalidTransition
+    from .transition_options import validate_note_transition
 
     try:
+        fields = {"id", "type", "product", "entry_id", "revision", "message", "operation"}
+        options = {
+            key: msg[key] for key in ("strategy", "step_interval_ms", "step_size") if key in msg
+        }
         if (
-            set(msg) != {"id", "type", "product", "entry_id", "revision", "message", "operation"}
+            set(msg) - options.keys() != fields
             or msg["entry_id"] != TARGET_ID
             or type(msg["revision"]) is not int
             or not 0 <= msg["revision"] < 2**53
@@ -82,16 +90,10 @@ async def note_send(hass, connection, msg):
             raise NoteMessageFormatError()
         operation = identity(msg["operation"])
         frame = NoteMessage.from_json(msg["message"])
-    except NoteMessageFormatError, HistoryError:
+        validate_note_transition(**options)
+    except NoteMessageFormatError, HistoryError, InvalidTransition:
         connection.send_error(msg["id"], "invalid_note", "Enter a valid Note frame.")
         return
-    check = execution_guard(hass, connection, "publishing")
-
-    def publish_admission():
-        check()
-        if shared_execution_required(hass.data.get(DATA_KEY)):
-            raise HistoryError("connected_policy_required")
-
     await _note_request(
         hass,
         connection,
@@ -99,7 +101,8 @@ async def note_send(hass, connection, msg):
         operation=operation,
         revision=msg["revision"],
         frame=frame,
-        publish_admission=publish_admission,
+        publish_admission=execution_guard(hass, connection, "publishing"),
+        transition=options,
     )
 
 
@@ -112,6 +115,7 @@ async def _note_request(
     revision=None,
     frame=None,
     publish_admission=None,
+    transition=None,
 ):
     owner, user = hass.data.get(_DATA_KEY), connection.user
     # Current viewers can share an authorized read without taking the
@@ -122,6 +126,7 @@ async def _note_request(
         return
     lease = _RequestLease()
     connection.subscriptions[lease_key] = lease
+    current = None
 
     def admission():
         if (
@@ -134,33 +139,24 @@ async def _note_request(
             raise HistoryError("unauthorized")
         if publish_admission is not None:
             publish_admission()
+        if current is not None:
+            current()
 
     try:
+        if frame is not None:
+            _, _, current = capture_native_publication_context(hass, standalone_only=True)
         admission()
         if operation is None:
             result = await owner.snapshot()
         else:
-
-            async def check():
-                admission()
-
-            actor = hashlib.sha256(f"ha-browser-note:{user.id}".encode()).hexdigest()
-            request = {
-                "op": "publish_original" if frame is None else "publish_execute",
-                "operation": operation,
-                "collection": _BROWSER_PUBLICATIONS,
-                "revision": revision,
-                "frame": frame,
-            }
-            from .activity import CONTEXT
-
-            result = await owner.publication(
-                request,
-                actor,
-                check,
-                publisher=user.id,
-                admission=admission,
-                activity_context=CONTEXT.get(),
+            result = await native_virtual_note_publication(
+                owner,
+                user.id,
+                operation,
+                admission,
+                revision=revision,
+                frame=frame,
+                transition=transition,
             )
         admission()
         connection.send_result(message_id, result)

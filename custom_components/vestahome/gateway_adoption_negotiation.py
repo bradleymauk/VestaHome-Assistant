@@ -6,8 +6,8 @@ from dataclasses import dataclass
 
 from ._adoption_contract import CONTRACT_SHA256, VERSION
 from .domain.library import _identity
-from .gateway_library_response import _fields, _scalars
-from .gateway_pairing_json import _constant, _pairs
+from .gateway_pairing_json import _constant, _pairs, validate_scalars
+from .library_wire import fields
 
 MAX_BYTES = 4096
 
@@ -23,7 +23,7 @@ def _document(data):
     if type(data) is not bytes or not 1 <= len(data) <= MAX_BYTES:
         raise ValueError()
     value = json.loads(data.decode("utf-8"), object_pairs_hook=_pairs, parse_constant=_constant)
-    _scalars(value)
+    validate_scalars(value)
     if type(value.get("version")) is not int or value["version"] != 1:
         raise ValueError()
     return value
@@ -32,7 +32,7 @@ def _document(data):
 def read_request(data):
     try:
         value = _document(data)
-        _fields(value, "version kind request versions contract")
+        fields(value, {"version", "kind", "request", "versions", "contract"})
         if value["kind"] != "library-adoption-negotiate":
             raise ValueError()
         _identity(value["request"])
@@ -61,7 +61,7 @@ def read_response(data, original):
         return None
     try:
         value = _document(data)
-        _fields(value, "version kind request status selected contract")
+        fields(value, {"version", "kind", "request", "status", "selected", "contract"})
         if value["kind"] != "library-adoption-capabilities" or value["request"] != original.request:
             raise ValueError()
         status = value["status"]

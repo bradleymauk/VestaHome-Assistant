@@ -306,7 +306,9 @@ class CatalogMutationTests(CatalogMutationFixture, unittest.TestCase):
 
         def fail(catalog):
             with patch.object(
-                catalog.records, "write_item", side_effect=RuntimeError("synthetic user write")
+                catalog.records,
+                "write_item_metadata",
+                side_effect=RuntimeError("synthetic user write"),
             ):
                 self.commands(catalog).rename(item.id, item.revision, "Detached")
 

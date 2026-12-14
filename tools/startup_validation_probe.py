@@ -9,6 +9,7 @@ from time import perf_counter
 from custom_components.vestahome.domain.saved_rotation import SavedRotation
 from custom_components.vestahome.library_catalog_schema import _immutable_baseline
 from custom_components.vestahome.library_installation import InstallationRepository
+from custom_components.vestahome.library_tag_records import read_rotation_tags
 from tools.delete_latency_probe import Fixture, check_probe_toolchain
 from tools.validate import deny_network
 
@@ -17,17 +18,22 @@ def measure(count):
     fixture = Fixture(count)
     try:
         with closing(fixture.repository.database._connect(readonly=True)) as connection:
-            payloads = [row[0] for row in connection.execute("SELECT payload FROM rotations")]
+            payloads = [
+                (payload, product, read_rotation_tags(connection, identity))
+                for identity, payload, product in connection.execute(
+                    "SELECT id,payload,product FROM rotations"
+                )
+            ]
         samples, codecs = [], []
         for _ in range(5):
             _immutable_baseline.cache_clear()
-            owner = InstallationRepository(fixture.repository.database._path, connected_fresh=True)
+            owner = InstallationRepository.for_catalog_fixture(fixture.repository.database._path)
             started = perf_counter()
             owner.validate_startup()
             samples.append((perf_counter() - started) * 1000)
             started = perf_counter()
-            for payload in payloads:
-                SavedRotation.from_json(payload)
+            for payload, product, tags in payloads:
+                SavedRotation.from_storage_json(payload, product=product, tags=tags)
             codecs.append((perf_counter() - started) * 1000)
         return dict(
             boards=count,

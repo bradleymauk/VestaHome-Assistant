@@ -3,7 +3,7 @@
 [Documentation home](README.md) · [Support](../SUPPORT.md)
 
 These pages describe the intended public-beta policy and data categories.
-The exact release's provider, retention, and removal disclosures will accompany
+The exact release's connection, retention, and removal disclosures will accompany
 its qualified candidate. This is not a completed audit of every current feature.
 
 ## Data in your installation
@@ -20,12 +20,12 @@ content, visible History, and recovery evidence have separate retention purposes
 No universal destruction deadline or VestaHome-provided encryption-at-rest
 guarantee is made by this page.
 
-## Connections and optional providers
+## Network connections
 
-Local board use, connected Windows operation, integration updates, and optional
-configured providers have different network connections. Standalone HA does not
-require the Windows client. The separate AI Composer needs its own provider
-disclosure; AI–Integrated is excluded from the public-beta scope.
+Local board and connected Windows operation use your local network. Downloading
+or updating the integration may involve internet services. Home Assistant and
+other services in your setup have their own privacy policies. Standalone HA does
+not require the Windows client.
 
 The agreed release policy introduces no new usage analytics or automatic
 diagnostic uploads. That is not a blanket all-local/no-telemetry claim about

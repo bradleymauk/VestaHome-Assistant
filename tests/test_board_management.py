@@ -67,6 +67,8 @@ class Devices:
         self.writes = []
 
     def async_get_device_by_identifier(self, identifier, entry_id):
+        if identifier == (DOMAIN, "urn:vestahome:assistant-playground:note:v1"):
+            return getattr(self, "note_device", None)
         assert identifier == (DOMAIN, entry_id)
         return self.device
 
@@ -103,12 +105,12 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         async def execute(call):
             return call()
 
-        self.owner = BoardSettingsHost(self.store, execute)
-        await self.owner.read()
+        self.owner = BoardSettingsHost(self.store)
         self.transaction = CombinedBoardSave(self.store, self.journal, execute, self.native)
         self.manager = self.owner.management = BoardManagement(
             self.owner, self.transaction, self.native
         )
+        await self.owner.read()
 
     async def request(self, action="read", value=None, admission=lambda: None):
         return await self.owner.run_management(
@@ -280,9 +282,20 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         from custom_components.vestahome.domain.board_settings import VIRTUAL_NOTE_STARTUP_ENTRY_ID
 
         target = VIRTUAL_NOTE_STARTUP_ENTRY_ID
-        requested = draft(preferred=target)
+
+        async def choose():
+            reviewed = await self.request()
+            return await self.request(
+                "set_startup",
+                {
+                    "preferred_entry_id": target,
+                    "revision": reviewed["revision"],
+                    "baseline": reviewed["baseline"],
+                },
+            )
+
         with self.assertRaisesRegex(BoardSettingsError, "board_settings_changed"):
-            await self.owner.save(requested, {"board-a"})
+            await choose()
         self.assertIsNone(self.journal.value)
 
         visibility = 0
@@ -295,27 +308,44 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
             return visibility, admission
 
         self.manager.verify_note_startup = verify_note
-        saved = await self.owner.save(requested, {"board-a"})
-        self.assertEqual(saved.preferred, target)
-        self.assertEqual(self.journal.value.after, saved)
+        saved = await choose()
+        self.assertEqual(saved["preferred_entry_id"], target)
+        self.assertEqual(self.journal.value.after.preferred, target)
+        self.assertEqual(self.journal.value.after.profiles, ())
         self.assertEqual((await self.request())["preferred_entry_id"], target)
         self.assertEqual(self.entries.writes, [])
         visibility = None
         self.assertIsNone((await self.request())["preferred_entry_id"])
         visibility = 4
         self.assertIsNone((await self.request())["preferred_entry_id"])
-        selected = await self.owner.save(draft(saved, preferred=target), {"board-a"})
-        self.assertEqual(selected.note_startup_revision, 4)
-        self.assertEqual(selected.revision, saved.revision + 1)
+        selected = await choose()
+        self.assertEqual(self.journal.value.after.note_startup_revision, 4)
+        self.assertEqual(int(selected["revision"]), int(saved["revision"]) + 1)
         self.assertEqual((await self.request())["preferred_entry_id"], target)
 
-    async def test_legacy_read_and_save_use_same_gate_and_journal(self):
-        state = await self.owner.save(draft(), {"board-a"})
-        self.assertEqual(state.preferred, "board-a")
-        self.assertTrue(self.journal.value.completed)
-        self.assertEqual(self.entries.writes, [])
-        self.assertEqual(self.devices.writes, [])
-        self.assertEqual(await self.owner.read(), state)
+    async def test_startup_selects_both_products_without_rewriting_profiles_or_native_rows(self):
+        for product in ("Note", "Flagship"):
+            with self.subTest(product=product):
+                await self.asyncSetUp()
+                self.entries.entry.data = {"product": product}
+                before = await self.request()
+                change = {key: before[key] for key in ("baseline", "revision")}
+                change["preferred_entry_id"] = "board-a"
+                after = await self.request("set_startup", change)
+                self.assertEqual(after["preferred_entry_id"], "board-a")
+                self.assertEqual(after["boards"], before["boards"])
+                self.assertEqual(self.store.load().profiles, ())
+                self.assertEqual(self.journal.value.native_before, self.journal.value.native_after)
+                original = self.journal.value
+                with self.assertRaisesRegex(BoardSettingsError, "board_settings_changed"):
+                    await self.request("set_startup", change)
+                repeated = {key: after[key] for key in ("baseline", "revision")}
+                repeated["preferred_entry_id"] = "board-a"
+                self.assertEqual(await self.request("set_startup", repeated), after)
+                self.assertIs(self.journal.value, original)
+                self.assertEqual(
+                    self.entries.writes + self.devices.writes + self.entries.reloads, []
+                )
 
     async def test_special_bit_edit_is_native_metadata_and_can_return_to_heart(self):
         change = await self.edit()
@@ -435,6 +465,24 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.journal.writes, 0)
         self.assertNotIn("api_key", json.dumps(read))
 
+    async def test_failed_startup_read_leaves_editor_and_preference_writes_unavailable(self):
+        ready = await self.request()
+
+        def corrupt():
+            raise BoardSettingsError("invalid_board_settings")
+
+        self.store.load = corrupt
+        with self.assertRaisesRegex(BoardSettingsError, "invalid_board_settings"):
+            await self.owner.read()
+        self.assertFalse(self.owner.ready)
+        startup = {key: ready[key] for key in ("revision", "baseline")}
+        startup["preferred_entry_id"] = "board-a"
+        with self.assertRaisesRegex(BoardSettingsError, "invalid_board_settings"):
+            await self.request("set_startup", startup)
+        self.assertEqual(self.store.writes, 0)
+        self.assertEqual(self.journal.writes, 0)
+        self.assertEqual(self.entries.writes, [])
+
     async def test_cancelled_request_retains_gate_and_permission_loss_stops_before_native_mutation(
         self,
     ):
@@ -484,10 +532,20 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         stop = asyncio.create_task(self.owner.async_stop())
         await asyncio.sleep(0)
         self.assertTrue(self.owner.closed)
-        release.set()
+        deadline = self.owner._stop_deadline
+        try:
+            stop.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await stop
+            self.assertTrue(self.owner.busy)
+            repeated = asyncio.create_task(self.owner.async_stop())
+            await asyncio.sleep(0)
+            self.assertEqual(self.owner._stop_deadline, deadline)
+        finally:
+            release.set()
         with self.assertRaises(BoardSettingsError):
             await task
-        await stop
+        await repeated
         self.assertIsNotNone(self.journal.value)
         self.assertEqual(self.entries.writes, [])
 
@@ -519,6 +577,7 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
             send_error=lambda *args: replies.append(("error", args)),
         )
         hass = SimpleNamespace(data={DATA_KEY: self.owner})
+        self.owner.management.hass = hass
         await body(hass, client, {"id": 1, "type": "vestahome/board_management", "action": "read"})
         self.assertEqual(replies[0][0], "ok")
         self.assertEqual(client.subscriptions, {})

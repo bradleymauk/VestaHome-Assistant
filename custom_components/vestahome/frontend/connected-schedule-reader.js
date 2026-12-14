@@ -23,7 +23,7 @@ const immutable=value=>{if(value&&typeof value==='object'){Object.values(value).
 export const validScheduleId=id;
 export const validScheduleRecurrence=value=>['once','daily','weekly'].includes(value);
 export function connectedVirtualNoteCommand(command) {
-  const {op,collection,confirmed,...fields}=command;
+  const {op,collection,confirmed,source_id,...fields}=command;
   const scope={collection,product:'Note'};
   if(op==='get')return {...scope,op:'schedule_get',id:fields.id,generation:fields.generation};
   if(op==='original')return {...scope,op:'schedule_original',store_id:fields.store_id,operation:fields.operation};
@@ -32,7 +32,7 @@ export function connectedVirtualNoteCommand(command) {
     return {...scope,...timing,op:'schedule_retime',operation,confirmed};
   }
   if(['create','edit','resume','delete','delete_selected'].includes(op))
-    return {...scope,op:'schedule_change',change:{op,...fields},private:false,confirmed};
+    return {...scope,op:'schedule_change',change:{op,...fields},private:false,confirmed,...(source_id?{source_id}:{})};
   throw fail();
 }
 export const validScheduleLocal=value=>typeof value==='string'&&/^(?!0000)\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(value)&&
@@ -44,15 +44,15 @@ export async function exchangeSchedulePayload(hass,request,current,{limit=131072
       new TextEncoder().encode(reply.payload).length>limit)throw error();
   return JSON.parse(reply.payload);
 }
-export function connectedScheduleRow(row,{payload=false}={}){
+export function connectedScheduleRow(row,{payload=false,virtualNote=false}={}){
   require(object(row)&&id(row.id)&&id(row.series_id)&&Number.isSafeInteger(row.revision)&&row.revision>0&&text(row.target_id,64)&&text(row.zone,80)&&text(row.reason,80,true)&&['active','paused','claimed','missed','uncertain'].includes(row.state)&&validScheduleRecurrence(row.repeat));
   require(validScheduleLocal(row.local));
   for(const key of ['private','redacted','own_group','can_edit','can_cancel','quiet_conflict','quiet_approved'])require(typeof row[key]==='boolean');
   require(!row.redacted||row.private);
-  require(!row.private||row.redacted||row.own_group&&row.creator_computer==='vestahome_assistant'&&row.author==='VestaHome Assistant'&&row.content_kind==='rotation');
+  require(!row.private||row.redacted||row.own_group&&(virtualNote||row.creator_computer==='vestahome_assistant'&&row.author==='VestaHome Assistant'&&row.content_kind==='rotation'));
   require(optional(row.author,100)&&optional(row.creator_computer,128)&&(row.author_accent===null||/^#[0-9a-fA-F]{6}$/.test(row.author_accent)));
   if(row.redacted)require(row.private&&!row.own_group&&!row.can_edit&&row.author===null&&row.author_accent===null&&row.creator_computer===null&&row.reason==='');
-  if(Object.hasOwn(row,'can_retime'))require(!row.can_edit&&!row.own_group&&typeof row.can_retime==='boolean');
+  if(Object.hasOwn(row,'can_retime'))require((virtualNote&&row.can_retime===false||!row.can_edit&&!row.own_group)&&typeof row.can_retime==='boolean');
   if(!payload||row.redacted)require(!Object.hasOwn(row,'message')&&!Object.hasOwn(row,'options'));
   return row;
 }
@@ -88,13 +88,11 @@ export class ConnectedScheduleReader{
     return {hass,epoch,check};
   }
   async list(admitted=()=>true){return this.readList(this.startList(admitted));}
-  async readVirtualNoteList({hass,epoch,check}){
-    const policy=await this.policy(hass,epoch,check);
-    const page=await this.exchange({op:'schedules',collection:policy.collection,product:'Note',timing_edits:1},hass,epoch,check);
-    const after=await this.policy(hass,epoch,check);
-    if(!page||!sameScheduleAuthority(policy,page)||!sameScheduleAuthority(policy,after))
-      throw fail('connected_policy_changed');
-    return page;
+  async readVirtualNoteList(read){
+    return this.readScheduleList(read,{product:'Note'},(page,policy)=>{
+      if(!page||!sameScheduleAuthority(policy,page))throw fail('connected_policy_changed');
+      return ()=>page;
+    });
   }
   async verifyDisplayAuthority(page,admitted){
     const scope=this.scope,hass=this.getHass();
@@ -104,10 +102,20 @@ export class ConnectedScheduleReader{
     const policy=await this.policy(hass,scope.epoch,current);
     return current()&&sameScheduleAuthority(scope.policy,policy);
   }
-  async readList({hass,epoch,check}){
+  async readScheduleList({hass,epoch,check},scope,prepare){
     try{
       const policy=await this.policy(hass,epoch,check);
-      const page=await this.exchange({op:'schedules',collection:policy.collection,timing_edits:1},hass,epoch,check);
+      const page=await this.exchange({op:'schedules',collection:policy.collection,timing_edits:1,...scope},hass,epoch,check);
+      const adopt=prepare(page,policy,{hass,epoch,check});
+      await this.check(policy,hass,epoch,check);
+      return adopt();
+    }finally{
+      // An obsolete failed exchange must not clear the newer projection either.
+      check();
+    }
+  }
+  async readList(read){
+    return this.readScheduleList(read,{},(page,policy,{hass,epoch,check})=>{
       const uninitialized=page?.state==='uninitialized';
       if(uninitialized){
         require(page.collection===policy.collection&&text(page.time_zone,80)&&typeof page.has_existing_data==='boolean'&&typeof page.can_initialize==='boolean'&&(!page.can_initialize||!page.has_existing_data)&&((page.store_id===null&&page.generation===null)||(id(page.store_id)&&counter(page.generation)))&&!Object.hasOwn(page,'entries')&&!Object.hasOwn(page,'executor'));
@@ -117,14 +125,12 @@ export class ConnectedScheduleReader{
         if(page.targets!==undefined){require(Array.isArray(page.targets)&&page.targets.length<=256);const targets=new Set();for(const target of page.targets){require(object(target)&&id(target.id)&&text(target.name,100)&&['Heart','Degree'].includes(target.special_bit)&&(target.product===undefined||target.product==='Note'&&target.special_bit==='Heart')&&!targets.has(target.id));targets.add(target.id);}}
         const ids=new Set();for(const row of page.entries){connectedScheduleRow(row);require(!ids.has(row.id));ids.add(row.id);}
       }
-      await this.check(policy,hass,epoch,check);
-      this.adopt(page,policy,hass,epoch,check);
-      return {...page,...(uninitialized?{entries:[],targets:[]}:{state:'ready'}),
-        connected:true,policy_revision:policy.policy_revision,policy_generation:policy.generation};
-    }finally{
-      // An obsolete failed exchange must not clear the newer projection either.
-      check();
-    }
+      return ()=>{
+        this.adopt(page,policy,hass,epoch,check);
+        return {...page,...(uninitialized?{entries:[],targets:[]}:{state:'ready'}),
+          connected:true,policy_revision:policy.policy_revision,policy_generation:policy.generation};
+      };
+    });
   }
   adopt(page,policy,hass,epoch,check){
     check();

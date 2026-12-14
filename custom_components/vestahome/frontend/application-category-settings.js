@@ -14,7 +14,7 @@ export class ApplicationCategorySettings{
       this.host.append(section);const facade={workspace:settings.workspace,dialog:settings.dialog,q:selector=>section.querySelector(selector)};
       Object.defineProperty(facade,'pageName',{get:()=>settings.pageName==='categories'&&this.selected===name?'categories':''});
       const panel=new Panel(facade),footer=document.createElement('div');footer.dataset.categoryFooter=name;
-      for(const key of ['refresh','error','status','outcome','retry'])footer.append(panel.q('[data-category-'+key+']'));
+      for(const key of ['refresh','error','status','outcome'])footer.append(panel.q('[data-category-'+key+']'));
       section.append(footer);const header=section.querySelector('[data-category-expander]');header.onclick=()=>this.switchTo(this.selected===name?(name==='boards'?'rotations':'boards'):name);
       this.sections.set(name,{panel,section,header,footer,body:section.querySelector('[data-category-body]')});
     }

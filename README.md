@@ -18,15 +18,12 @@ installation package has not been announced.
 - **Playground** — compose and preview a draft before choosing to publish.
 - **Saved Boards** — organize reusable content and edit its name or category.
 - **Rotations** — assemble content, review its order, and set its timing.
-- **Schedule and History** — plan publications and review recorded outcomes.
+- **Schedule and History** — plan publications and review previous publishes.
 - **Home Assistant workflows** — use native actions, events, status, and read-only calendars.
 - **Windows companion** — use a compatible VestaHome client alongside standalone HA.
 
 The frontend is designed for desktop browsers. Hardware and version support
 will be listed in the qualified [compatibility matrix](docs/COMPATIBILITY.md).
-The separate AI Composer requires its own provider information; AI–Integrated
-is excluded from this release. Optional external services may have their own
-requirements or charges.
 
 ## ![See the workspace](docs/assets/headings/see-the-workspace.svg)
 

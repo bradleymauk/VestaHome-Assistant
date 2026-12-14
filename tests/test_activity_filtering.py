@@ -100,15 +100,19 @@ class ActivityFilteringTests(unittest.TestCase):
             ),
         )
         native_status = ModuleType("custom_components.vestahome.native_status")
+        device_namespace = dict(
+            __package__="custom_components.vestahome",
+            DeviceInfo=lambda **fields: fields,
+            DeviceEntryType=NS(SERVICE="service"),
+            CONF_PLAYGROUND=CONF_PLAYGROUND,
+            CONF_PRODUCT=CONF_PRODUCT,
+            DOMAIN=DOMAIN,
+        )
+        production_body(ROOT / "native_status.py", "_playground_device_info", device_namespace)
         native_status.device_info = production_body(
             ROOT / "native_status.py",
             "device_info",
-            dict(
-                DeviceInfo=lambda **fields: fields,
-                CONF_PLAYGROUND=CONF_PLAYGROUND,
-                CONF_PRODUCT=CONF_PRODUCT,
-                DOMAIN=DOMAIN,
-            ),
+            device_namespace,
         )
         cases = (
             ({}, "Flagship"),

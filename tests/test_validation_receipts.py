@@ -12,10 +12,15 @@ from custom_components.vestahome.library_validation_receipts import validate_ref
 from tools.delete_latency_probe import Fixture
 
 
-def point_references(connection, references, version, check):
-    tables = ("categories", "items", "markers", "rotations", "rotation_categories")
-    if version >= 5:
-        tables += ("catalog_overlays",)
+def point_references(connection, references, check):
+    tables = (
+        "categories",
+        "items",
+        "markers",
+        "rotations",
+        "rotation_categories",
+        "catalog_overlays",
+    )
     for identity, revision in references:
         check()
         row = connection.execute(
@@ -48,9 +53,9 @@ class ValidationReceiptTests(unittest.TestCase):
         queries = []
         real = validate_references
 
-        def counted(connection, references, version, check):
+        def counted(connection, references, check):
             queries.append(len(references))
-            return real(connection, references, version, check)
+            return real(connection, references, check)
 
         try:
             with patch.object(library_validation, "validate_references", point_references):
@@ -91,14 +96,14 @@ class ValidationReceiptTests(unittest.TestCase):
             for references in ([("one", 6)], [("missing", 1)]):
                 for implementation in (point_references, validate_references):
                     with self.assertRaises(LibraryStorageError):
-                        implementation(connection, references, 7, lambda: None)
-            validate_references(connection, [("one", 5)], 7, lambda: None)
+                        implementation(connection, references, lambda: None)
+            validate_references(connection, [("one", 5)], lambda: None)
             expected = LibraryStorageError("library_validation_incomplete")
 
             def expired():
                 raise expected
 
             with self.assertRaises(LibraryStorageError) as caught:
-                validate_references(connection, [("one", 5)], 7, expired)
+                validate_references(connection, [("one", 5)], expired)
             self.assertIs(caught.exception, expected)
             self.assertEqual(connection.execute("SELECT count(*) FROM categories").fetchone()[0], 1)

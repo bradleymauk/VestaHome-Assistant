@@ -1,5 +1,6 @@
 """Approved guided credential issuance and exact encrypted receipt recovery."""
 
+import asyncio
 import hashlib
 import json
 import time
@@ -12,7 +13,6 @@ from .gateway_management_host import STATE_KEY as MANAGEMENT_KEY
 from .guided_enrollment import CLAIM_WAIT_SECONDS, GUIDED_TOKEN_PREFIX, EnrollmentRequestError
 from .guided_enrollment import STATE_KEY as ENROLLMENT_KEY
 from .guided_enrollment_crypto import _public, seal_credential, verify_claim
-from .guided_enrollment_delivery_store import EnrollmentDeliveryStore
 
 
 class EnrollmentDelivery:
@@ -48,12 +48,11 @@ class EnrollmentDelivery:
         ):
             raise EnrollmentRequestError("enrollment_not_approved")
         if consent.automatic:
-            standing = policy.get("auto_approval", policy)
+            standing = policy.get("auto_approval", {})
             if (
                 not policy["auto_approve"]
-                or consent.user != standing.get("user" if computers.role_bound else "approver_user")
-                or consent.token
-                != standing.get("token" if computers.role_bound else "approver_token")
+                or consent.user != standing.get("user")
+                or consent.token != standing.get("token")
             ):
                 raise EnrollmentRequestError("enrollment_not_approved")
         manager._pairing()
@@ -76,16 +75,14 @@ class EnrollmentDelivery:
             return await self._deliver(records, pending, recipient, claim, key)
 
     async def _deliver(self, records, pending, recipient, claim, key):
-        hass = self._hass
         user = self._require(records, pending)
         binding = hashlib.sha256(claim).hexdigest()
         operation = str(pending.request.operation)
         client_name = GUIDED_TOKEN_PREFIX + operation
-        store = EnrollmentDeliveryStore(self._installation.directory / "delivery.sqlite3")
-        reservation = await hass.async_add_executor_job(store.reserve, operation, binding)
+        reservation = await records.reserve_delivery(pending, binding)
         self._require(records, pending)
         if reservation.state == "issued":
-            if not any(
+            if reservation.token_id != pending.delivered_token or not any(
                 token.token_type == TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN
                 and token.client_name == client_name
                 and token.id == pending.delivered_token
@@ -93,8 +90,26 @@ class EnrollmentDelivery:
             ):
                 raise EnrollmentRequestError("enrollment_delivery_uncertain")
             return reservation.envelope
-        if reservation.state != "reserved":
+        if reservation.state != "reserved" or any(
+            token.token_type == TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN
+            and token.client_name == client_name
+            for token in user.refresh_tokens.values()
+        ):
             raise EnrollmentRequestError("enrollment_delivery_uncertain")
+
+        worker = asyncio.create_task(
+            self._issue(records, pending, recipient, claim, key, binding, user, client_name)
+        )
+        try:
+            return await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            await worker
+            raise
+
+    async def _issue(self, records, pending, recipient, claim, key, binding, user, client_name):
+        """Drain the reserved issuance through durable settlement before cancelling the caller."""
+        hass = self._hass
+        self._require(records, pending)
         refresh = None
         try:
             refresh = await hass.auth.async_create_refresh_token(
@@ -107,10 +122,8 @@ class EnrollmentDelivery:
             token = hass.auth.async_create_access_token(refresh)
             envelope = seal_credential(key, recipient, claim, token.encode("ascii"))
             body = json.dumps(envelope, separators=(",", ":")).encode("ascii")
-            await hass.async_add_executor_job(store.commit, operation, binding, body)
             self._require(records, pending)
-            delivered = records.record_delivery(pending, refresh.id)
-            await records.flush()
+            delivered = await records.commit_delivery(pending, binding, body, refresh.id)
             self._require(records, delivered)
         except BaseException:
             if refresh is not None:

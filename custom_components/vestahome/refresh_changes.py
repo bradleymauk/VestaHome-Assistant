@@ -16,9 +16,10 @@ SCOPES = frozenset(
         "note_history",
         "note_schedules",
         "note_current",
+        "publication_activity",
     }
 )
-PAIRED_SCOPES = SCOPES - {"computers"}
+PAIRED_SCOPES = SCOPES - {"computers", "publication_activity"}
 _LOGGER = logging.getLogger(__name__)
 
 

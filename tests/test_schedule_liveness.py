@@ -71,8 +71,9 @@ class ScheduleLivenessTests(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=15,
-            check=True,
+            check=False,
         )
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("OK", result.stderr)
 
     def test_signalled_wake_yields_during_activation_running_and_composition(self):
@@ -95,33 +96,38 @@ class ScheduleLivenessTests(unittest.TestCase):
 class ScheduleDiagnosticTests(unittest.IsolatedAsyncioTestCase):
     loop_factory = SocketFreeTestLoop
 
-    async def test_additional_target_uses_the_existing_tick_and_admission(self):
+    async def test_virtual_note_uses_the_existing_tick_and_admission(self):
         from datetime import UTC, datetime
 
         now = datetime(2026, 11, 30, 12, tzinfo=UTC)
         calls = []
         entered, release = asyncio.Event(), asyncio.Event()
 
-        async def dispatch(active, *, started):
+        async def dispatch(active, *, started, review_owned, admission):
+            self.assertIsNone(review_owned)
+            admission()
             self.assertEqual(started, now)
             calls.append(active)
             entered.set()
             await release.wait()
 
-        def snapshot():
+        def snapshot(observed):
+            self.assertEqual(observed, now)
             calls.append("shared snapshot")
             return {"state": "ready", "entries": []}
 
         async def call(method):
             return method()
 
-        service = SimpleNamespace(_call=call, _schedules=SimpleNamespace(snapshot=snapshot))
+        service = SimpleNamespace(_call=call, _schedules=SimpleNamespace(read_due=snapshot))
         runtime = ScheduleRuntime(
             service,
             lambda _: None,
             lambda: "UTC",
             clock=lambda: now,
-            dispatch_additional_target=dispatch,
+            virtual_note_host=SimpleNamespace(
+                note_playground=SimpleNamespace(dispatch_schedules=dispatch), connected_library=None
+            ),
         )
         self.addAsyncCleanup(runtime.close)
         tick = asyncio.create_task(runtime.tick())
@@ -145,7 +151,7 @@ class ScheduleDiagnosticTests(unittest.IsolatedAsyncioTestCase):
                 runtime.wake.set()
                 raise LibraryStorageError("library_busy")
 
-        def snapshot():
+        def snapshot(_now):
             snapshot_read.set()
             return {"state": "ready", "connected": {}, "entries": []}
 
@@ -154,7 +160,7 @@ class ScheduleDiagnosticTests(unittest.IsolatedAsyncioTestCase):
 
         service = SimpleNamespace(
             _call=call,
-            _schedules=SimpleNamespace(snapshot=snapshot),
+            _schedules=SimpleNamespace(read_due=snapshot),
             connected_schedules=SimpleNamespace(reconcile_rotation_sources=reconcile),
         )
         runtime = ScheduleRuntime(service, lambda _: None, lambda: "UTC")

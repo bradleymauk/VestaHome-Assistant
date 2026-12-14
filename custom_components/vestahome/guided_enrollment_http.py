@@ -112,6 +112,8 @@ class PendingEnrollmentView(HomeAssistantView):
                 return await self._admit(records, bytes(payload), request)
             except EnrollmentRequestError as error:
                 return _error(_ERRORS[error.code], error.code)
+            except OSError:
+                return _error(503, "enrollment_unavailable")
         finally:
             self._readers -= 1
 

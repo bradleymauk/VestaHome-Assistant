@@ -271,6 +271,7 @@ async def test_synthetic_library_save_overwrite_recovery_and_undoable_load(
         )
 
     transport = asyncio.Lock()
+    library_versions = set()
 
     async def production_transport(route):
         request = route.request
@@ -278,10 +279,11 @@ async def test_synthetic_library_save_overwrite_recovery_and_undoable_load(
         assert product_review_store.authorizes(request.headers.get("x-vestahome-review"))
         # This boundary owns one disposable synchronous review worker. Serialize
         # its HTTP bridge; it has no HA LibraryWork request-admission queue.
+        command = json.loads(request.post_data)
+        if command["type"] == "vestahome/library" and command["action"] == "request":
+            library_versions.add(json.loads(command["payload"]).get("version"))
         async with transport:
-            result = await asyncio.to_thread(
-                product_review_store.request, json.loads(request.post_data)
-            )
+            result = await asyncio.to_thread(product_review_store.request, command)
         await route.fulfill(status=200, content_type="application/json", body=json.dumps(result))
 
     await page.route(origin + prefix + "**", synthetic_asset)
@@ -346,6 +348,7 @@ async def test_synthetic_library_save_overwrite_recovery_and_undoable_load(
     ).to_be_visible()
     await library.get_by_role("button", name="Close", exact=True).click()
     await verify_schedule_review(page, workspace, current)
+    assert library_versions == {2}
 
 
 async def verify_schedule_review(page, workspace, current):

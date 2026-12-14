@@ -3,6 +3,7 @@
 from contextvars import ContextVar
 from uuid import uuid4
 
+from .domain.history import NOTE_HISTORY_TARGET
 from .publish_action_dispatch import ROTATION_ACTION_METADATA, ActionDispatcher, PublicationIdentity
 from .publish_action_settings import (
     OPTION,
@@ -31,21 +32,40 @@ class PublishActionsHost:
         return list(self.hass.config_entries.async_entries(DOMAIN))
 
     def entry(self, entry_id):
+        if entry_id == NOTE_HISTORY_TARGET:
+            from .activity import note_activity_entry
+
+            return note_activity_entry(self.hass)
         return next(
             (entry for entry in self.configured_entries() if entry.entry_id == entry_id), None
         )
 
-    def snapshot(self):
-        from .playground_presentation import board_display_name
+    @staticmethod
+    def option_keys(entry_id):
+        return (
+            (f"{OPTION}_note", f"{OUTCOME}_note")
+            if entry_id == NOTE_HISTORY_TARGET
+            else (OPTION, OUTCOME)
+        )
 
-        configured = {entry.entry_id for entry in self.configured_entries()}
+    def snapshot(self):
+        from .playground_presentation import board_display_name, playground_note_device
+
+        targets = [
+            (entry.entry_id, entry, board_display_name(self.hass, entry))
+            for entry in self.configured_entries()
+        ]
+        if (note_entry := self.entry(NOTE_HISTORY_TARGET)) is not None:
+            targets.append((NOTE_HISTORY_TARGET, note_entry, playground_note_device()[1]))
+        configured = {identity for identity, _, _ in targets}
         self.volatile_outcomes = {
             key: value for key, value in self.volatile_outcomes.items() if key in configured
         }
         catalog = discover(self.registry, self.hass.states)
         boards = []
-        for entry in self.configured_entries():
-            value = selection(entry.options.get(OPTION))
+        for identity, entry, name in targets:
+            option, outcome = self.option_keys(identity)
+            value = selection(entry.options.get(option))
             available = False
             if value is not None:
                 try:
@@ -53,7 +73,7 @@ class PublishActionsHost:
                     available = True
                 except PublishActionError:
                     pass
-            result = self.volatile_outcomes.get(entry.entry_id, entry.options.get(OUTCOME))
+            result = self.volatile_outcomes.get(identity, entry.options.get(outcome))
             status = result.get("status") if type(result) is dict else "idle"
             if (
                 status == "pending"
@@ -62,8 +82,8 @@ class PublishActionsHost:
                 status = "uncertain"
             boards.append(
                 dict(
-                    entry_id=entry.entry_id,
-                    name=board_display_name(self.hass, entry)[:256],
+                    entry_id=identity,
+                    name=name[:256],
                     baseline=baseline(value),
                     selection=value,
                     available=available,
@@ -82,7 +102,8 @@ class PublishActionsHost:
         entry = self.entry(entry_id)
         if entry is None:
             raise PublishActionError("publish_action_board_unavailable")
-        current = entry.options.get(OPTION)
+        option, _ = self.option_keys(entry_id)
+        current = entry.options.get(option)
         if type(expected) is not str or expected != baseline(current):
             raise PublishActionError("stale_publish_action")
         selected = selection(value)
@@ -95,18 +116,18 @@ class PublishActionsHost:
         if (
             self.entry(entry_id) is not entry
             or self.dispatcher.closed
-            or entry.options.get(OPTION) != current
+            or entry.options.get(option) != current
         ):
             raise PublishActionError("stale_publish_action")
         options = dict(entry.options)
         if selected is None:
-            options.pop(OPTION, None)
+            options.pop(option, None)
         else:
-            options[OPTION] = selected
+            options[option] = selected
         self.hass.config_entries.async_update_entry(entry, options=options)
         return self.snapshot()
 
-    def capture(self, entry_id, publication_id=None):
+    def capture(self, entry_id, publication_id=None, *, publisher=None):
         from .attribution_store import PUBLICATION_ACTOR
         from .publication_author import ASSISTANT_ACTOR
 
@@ -114,7 +135,7 @@ class PublishActionsHost:
         if entry is None:
             return None
         try:
-            selected = selection(entry.options.get(OPTION))
+            selected = selection(entry.options.get(self.option_keys(entry_id)[0]))
         except PublishActionError:
             selected = {"invalid": True}
         if selected is not None and selected.get("entity_id", "").startswith("automation."):
@@ -123,7 +144,7 @@ class PublishActionsHost:
         rotation = ROTATION_ACTION_METADATA.get()
         identity = PublicationIdentity(
             entry_id,
-            PUBLICATION_ACTOR.get() or ASSISTANT_ACTOR,
+            publisher or PUBLICATION_ACTOR.get() or ASSISTANT_ACTOR,
             publication_id or str(uuid4()),
             *(rotation or (None, None, None)),
             physical_board_id=entry.data.get("board_id"),
@@ -153,14 +174,15 @@ class PublishActionsHost:
         entry = self.entry(identity.board_id)
         if entry is None:
             return
-        previous = self.volatile_outcomes.get(entry.entry_id, entry.options.get(OUTCOME))
+        _, outcome = self.option_keys(identity.board_id)
+        previous = self.volatile_outcomes.get(identity.board_id, entry.options.get(outcome))
         if status not in ("pending", "capacity") and (
             type(previous) is not dict or previous.get("publication_id") != identity.publication_id
         ):
             return
         options = dict(entry.options)
-        options[OUTCOME] = dict(version=1, publication_id=identity.publication_id, status=status)
-        self.volatile_outcomes[entry.entry_id] = options[OUTCOME]
+        options[outcome] = dict(version=1, publication_id=identity.publication_id, status=status)
+        self.volatile_outcomes[identity.board_id] = options[outcome]
         from .activity import emit, publication_source
 
         kind = {
@@ -173,24 +195,25 @@ class PublishActionsHost:
             details = _ACTIVITY_REQUEST.get() or {}
             emit(
                 self.hass,
-                entry.entry_id,
+                identity.board_id,
                 kind,
                 source=publication_source(),
                 context=details.get("run_context", details.get("context")),
                 script_entity_id=details.get("entity_id"),
                 script_name=details.get("name"),
+                note=identity.board_id == NOTE_HISTORY_TARGET,
             )
         try:
             self.hass.config_entries.async_update_entry(entry, options=options)
         except Exception:
             # Native persistence failure is separate from physical delivery.
-            self.volatile_outcomes[entry.entry_id] = {**options[OUTCOME], "status": "uncertain"}
+            self.volatile_outcomes[identity.board_id] = {**options[outcome], "status": "uncertain"}
 
     async def invoke(self, identity, selected, context):
         entry = self.entry(identity.board_id)
         if (
             entry is None
-            or selection(entry.options.get(OPTION)) != selected
+            or selection(entry.options.get(self.option_keys(identity.board_id)[0])) != selected
             or self.dispatcher.closed
         ):
             raise PublishActionError("publish_action_changed")

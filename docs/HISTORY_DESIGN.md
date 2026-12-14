@@ -46,14 +46,9 @@ content must not become a successful Publish History record. Observations have
 their own typed source, not a synthetic acknowledgement. Refresh/readback must
 not duplicate an accepted send. Passive monitoring still does not write History.
 
-Fresh initialization now creates schema three. Existing schemas one/two are
-admitted unchanged and can still publish/read; observed capture requires the
-explicit Cancel-first Upgrade History action. One transaction rebuilds only the
-History entries constraint and, where necessary, the v1 state/deletion tables,
-preserving UUID, content and v2 deletion receipts. It advances revision once.
-The guarded recovery header admits all three known versions. Startup never
-migrates. Old versions cannot open schema three; approved rollback requires a
-coherent prior backup, not editing its version number.
+Fresh installed History creates typed schema eight. Installed admission and
+guarded hot-journal recovery require that schema. An unsupported History file
+stays untouched. The History dialog and authenticated command have no upgrade action.
 
 ## Explicit-path storage candidate
 
@@ -65,8 +60,13 @@ They contain no endpoint, key or protocol character codes. History remains
 private message content and must be included in future backup/privacy handling.
 
 history_repository.py is a synchronous worker-only fresh-file SQLite owner with
-its own application identity and schemas one/two/three, separate from Library schemas four
-and five. It is not a second copy of Saved content. Explicit creation reserves a
+its own application identity, separate from the Library. It creates and admits
+only schema eight, including in offline fixtures. Historical imports use the
+same entries and retention rules as live capture and recover through their
+original import receipts. Flagship Current, History and publication originals
+settle through the current transaction, with the Library attached read-only
+for its exact identity and generation check. Retired-header refusal is verified
+without constructing or promoting an old schema. Explicit creation reserves a
 missing file privately; semantic startup admission never initializes,
 resets, extends or migrates an existing file. Unknown headers/versions, extra
 schema objects, invalid bounded fields/messages or inconsistent sequence/count
@@ -95,19 +95,7 @@ reconciliation rule, not an indefinite durable operation receipt or remote API.
 
 ## Confirmed History management (HA-003)
 
-Schema two introduced the deletion contract retained by schema three.
-Existing schema-one stores stay
-readable and publishable without any startup write or migration. The admin dialog
-offers a separate Cancel-first Upgrade History confirmation. Its worker-owned
-transaction preserves the UUID, registration marker, entries and payloads, changes
-only History's schema and advances its revision once. It validates every retained
-payload first. Older integration versions cannot open the upgraded schema; restoring the
-previous version requires a separately approved coherent backup/rollback, not
-downgrading this file. Upgrade retries against the already upgraded same UUID
-are no-ops. No live upgrade is performed by development tests.
-
-Schema one retains its strict contiguous-publication admission. Schema two admits
-bounded sequence gaps created by deletion and uses a canonical SHA-256 digest of
+Current History admits bounded sequence gaps created by deletion and uses a canonical SHA-256 digest of
 revision, metadata rows and deletion receipts to detect missing/tampered rows or
 inconsistent state. This detects corruption, not an attacker able to rewrite the
 whole database and its digest. Metadata listing still never reads board payloads;
@@ -130,7 +118,7 @@ captures with their old revisions cannot resurrect entries. Receipts and their
 integrity digest are included by native backup, with no new backup path.
 
 The component retains a frozen unresolved deletion across modal close and
-connection changes, but not page reload. It blocks new deletion/upgrade while
+connection changes, but not page reload. It blocks new deletion while
 uncertain. The explicit Check original deletion action sends the reviewed
 operation with `original_only: true`. A missing receipt leaves History and
 the pending review intact. Authorization can be
@@ -180,21 +168,19 @@ acceptance, which remains pending. No passive observed-history capture is added.
    HA backup policy or restore workflow. Synthetic process-exit/rollback tests are not
    hardware power-loss or installed HA proof. CI/deployment remains deferred.
 
-## Atomic virtual-publication candidate
+## Atomic virtual publication
 
-history_publication.py adds a worker-only operation for explicitly injected,
-admitted History and schema-four/five Library owners in the same private local
-directory. History is the main database; Library is attached using mode=rw, never
-created. Both must be regular files. Library receives full semantic startup
-admission, followed by an in-transaction schema/collection/generation recheck.
-History still pins its admitted store identity. Its exact main schema admits only
-state/entries and schema-two deletion receipts, so the Current owner's SQL resolves exclusively
-to the attached Library. No Library schema or saved-item generation changes.
+`history_publication.py` admits the current Library schema and its bound native
+controller authority on the retained worker. History owns both virtual Current
+frames. Flagship attaches the verified Library read-only and rechecks the exact
+schema, collection and generation inside the transaction. Note attaches the
+Schedule partition when it has to settle occurrences with Current and History.
+Both adapters use the same transaction owner for capture and attribution.
 
-Before BEGIN IMMEDIATE, both databases must report DELETE journal mode and both
-connections' synchronous setting is EXTRA. WAL/other journal policies are rejected,
-not silently retuned. One SQLite commit then updates Current, appends/prunes
-History and advances its revision, or rolls all of them back. The design relies on
+The participants use DELETE journaling. Writable participants use
+EXTRA synchronization. An unsupported journal mode aborts admission. One
+SQLite commit updates Current, appends or prunes History, advances its revision,
+and settles the attached original when supplied. The design relies on
 SQLite's attached-file rollback/super-journal guarantees and the underlying local
 filesystem obeying SQLite's locking, sync and deletion assumptions. Primary
 sources reviewed 2026-10-18: [ATTACH](https://www.sqlite.org/lang_attach.html) and
@@ -208,12 +194,13 @@ captures alone do not invalidate an otherwise exact retained virtual retry.
 No automatic replay or physical POST is introduced. Failure before commit rolls
 back both files; failure after commit can be reconciled with that same capture.
 
-Synthetic tests run against both Library formats: success/reopen, full-retention
-rollback, stale revisions, exact/reused captures, newer-Current fencing, lost
-reply, real locks on either database, WAL rejection, changed admission identity,
-missing/foreign/replaced files and event-loop rejection. Installed backup/restore
-and actual HA/browser acceptance remain separate gates. Actual process-exit
-recovery is covered below.
+Fresh Library tests cover reopen, full-retention rollback, stale revisions,
+exact and reused captures, newer-Current fencing, lost replies, real locks on
+either database, WAL rejection, changed admission identity, missing, foreign or
+replaced files, and event-loop rejection. Rejection tests verify that schema-4
+and schema-6 Library files cannot enter publication. Installed backup/restore
+and HA/browser acceptance have separate gates. Actual process-exit recovery is
+covered below.
 
 ## Shared worker and shutdown ownership
 
@@ -288,57 +275,15 @@ History revision, Current and unchanged Library generation are checked together.
 These are nineteen deterministic process exits, not injected failures inside
 SQLite's commit algorithm, filesystem fault injection or power-loss evidence.
 
-## Verified Library/History backup candidate
+## History backup and restore
 
-This earlier pair-only API remains for compatibility. Operational content backup
-and offline restore now use [CONTENT_BACKUP.md](CONTENT_BACKUP.md) across Library,
-Templates, History and Schedules, including registration and schedule holds.
-Do not use the pair candidate as an installation rollback bundle.
-
-history_backup.py creates an explicit private bundle using the same serialized
-worker; there is no browser command, default backup path, automatic schedule or
-restore/install operation. It requires a registered History owner and one admitted
-Library format. Both source databases must use DELETE journals. WAL is rejected
-without retuning: independent WAL snapshots do not implement this product's
-cross-file publication boundary.
-
-Library's read transaction first holds its validated snapshot and Current. A nested
-History read transaction then holds its identity/revision, complete retained
-payloads and metadata. Both read locks remain through both native copies and full
-copy validation, preventing an atomic virtual publisher (including an external
-connection) from committing between the copies. Conflicting locks fail boundedly;
-there is no send or mutation retry. This deliberately prioritizes a coherent pair
-over concurrent writes during backup. The underlying mechanism is SQLite's
-[native backup API](https://www.sqlite.org/backup.html), reviewed 2026-10-18.
-
-The destination must be an explicitly supplied absolute local directory, created
-exclusively without recursive parent creation. Existing destinations are never
-overwritten. The bundle contains fixed library.sqlite3, history.sqlite3 and
-history.sqlite3.registered files, reserved privately; the registration binds the
-original History UUID. After full semantic admission confirms both identities,
-revisions and Current against the held snapshots, complete.json is written and
-fsynced last. Its exact bounded canonical bytes contain a format version and
-SHA-256 digests of those three files. Digests detect corruption/mixing, not
-malicious replacement by someone able to rewrite the whole bundle.
-
-validate_backup requires the exact four regular files, checks the completion
-record/digests before and after full Library/registered-History admission, and
-returns a repr-redacted typed receipt. It never replaces a live store. Catalog
-admission requires the compatible packaged catalog, as for an ordinary Library.
-Partial output remains for explicit handling but is not reported as complete.
-The copy budget is an integer 1–60 seconds (default 30), checked at copy boundaries
-and native progress callbacks; existing semantic validation retains its own
-bounded scans. This is not a hard filesystem-I/O deadline or proof of directory
-entry/power-loss durability. No keys, endpoints or messages enter completion data,
-errors or repr, but the database files remain private message content.
-
-Synthetic cases cover both Library formats, Saved/Current/History round trips,
-existing/partial destinations, completion/registration/data corruption, time
-budget, WAL rejection and an actual external publisher blocked between copies.
-Six child exits after each copy or completed verification distinguish incomplete
-bundles from fully verified pairs. A caller-cancellation/shutdown test proves the
-shared worker retains and drains the backup. These are offline backend tests, not
-HA backup inclusion, deployed restore safety or hardware power-loss evidence.
+History participates in the [coherent content bundle](CONTENT_BACKUP.md) with
+Library, Current, Schedule, and retained originals. The retained Library worker
+holds the participating SQLite read snapshots through copying and verification.
+A caller that cancels the read still leaves the worker responsible for draining
+the operation. Restoration validates the entire bundle and keeps execution on
+hold until the operator reviews it. The former Library/History pair-only API has
+been retired.
 
 ## Publish ownership and authenticated History surface
 

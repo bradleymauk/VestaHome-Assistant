@@ -10,12 +10,11 @@ from unittest.mock import patch
 from uuid import UUID
 
 from custom_components.vestahome import (
-    computer_policy,
+    connected_role_rows,
     connected_role_store,
     library_catalog_records,
     library_read_timing,
 )
-from custom_components.vestahome.computer_policy import ComputerPolicyStore
 from custom_components.vestahome.connected_library_authority import (
     AccessContext,
     ConnectedAuthority,
@@ -64,7 +63,8 @@ class PolicyProfile(Profile):
                 (library_catalog_records, "baseline", "catalog.baseline"),
                 (ConnectedLibraryRepository, "_query", "query"),
                 (library_read_timing, "encode_with", "response.encode"),
-                (computer_policy, "_plain", "role.filesystem_checks"),
+                (connected_role_rows, "_check_path", "role.filesystem_checks"),
+                (connected_role_store, "read_role_rows", "role.row_snapshot"),
                 (connected_role_store, "_copy_document", "role.copy"),
             ):
                 stack.enter_context(
@@ -153,11 +153,13 @@ def main():
         if options.reference_group_parser:
             stack.enter_context(reference_group_parser())
         if options.uncached:
-            stack.enter_context(
-                patch.object(
-                    ConnectedRoleStore, "_decode_document", ComputerPolicyStore._decode_document
-                )
-            )
+            decode = ConnectedRoleStore._decode_rows
+
+            def uncached_rows(store, rows):
+                store._validated_rows = None
+                return decode(store, rows)
+
+            stack.enter_context(patch.object(ConnectedRoleStore, "_decode_rows", uncached_rows))
         if options.copy_authority:
             immutable_read = ConnectedRoleStore.read_authority
 

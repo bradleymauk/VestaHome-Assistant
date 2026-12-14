@@ -3,10 +3,16 @@
 import json
 from functools import partial
 
+from .connected_target_presentation import display_name
 from .connected_target_presentation import row as presentation_row
-from .domain.assistant_playground import assistant_playground_identity
+from .domain.assistant_playground import (
+    VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
+    assistant_playground_identity,
+)
+from .domain.history import NOTE_HISTORY_TARGET
 from .domain.library import LibraryError
 from .execution_targets import publication_visible
+from .room_catalog import room_catalog
 
 
 async def read(host, access, request, admission, *, include_note=False):
@@ -63,7 +69,7 @@ async def read(host, access, request, admission, *, include_note=False):
         targets.append(
             dict(
                 id=identity,
-                name=profile["name"],
+                name=display_name(snapshot, native, profile["name"]),
                 special_bit=profile["special_bit"],
                 **({"product": "Note"} if product == "Note" else {}),
                 **(presentation_row(snapshot, native, "physical") if snapshot is not None else {}),
@@ -87,7 +93,7 @@ async def read(host, access, request, admission, *, include_note=False):
         targets.append(
             dict(
                 id=virtual.identity,
-                name=virtual.name,
+                name=display_name(snapshot, virtual.native, virtual.name),
                 special_bit=virtual.special_bit,
                 **(
                     presentation_row(snapshot, virtual.native, "playground")
@@ -99,6 +105,29 @@ async def read(host, access, request, admission, *, include_note=False):
                     if format_number == 2 and not publication_visible(library, virtual.native)
                     else {}
                 ),
+            )
+        )
+    note = getattr(library, "note_playground", None) if format_number == 2 else None
+    note_presentation = await note.target_presentation() if note is not None else None
+    note_epoch, area, room = None, None, None
+    if note_presentation is not None:
+        identity = VIRTUAL_NOTE_PLAYBACK_TARGET_ID
+        if identity in physical or any(row["id"] == identity for row in targets):
+            raise LibraryError("publication_target_unavailable")
+        note_epoch, visible, profile = note_presentation
+        area = profile.get("area_id")
+        room = _note_room(library, request["collection"], area)
+        targets.append(
+            dict(
+                id=identity,
+                name=display_name(snapshot, NOTE_HISTORY_TARGET, "Playground Assistant Note"),
+                product="Note",
+                special_bit="Heart",
+                kind="playground",
+                location=room["name"] if room else "",
+                appearance=profile.get("appearance", "Black"),
+                visible=visible,
+                **({"location_icon": room["icon"]} if room and room["icon"] else {}),
             )
         )
     if len(targets) > 256:
@@ -116,6 +145,14 @@ async def read(host, access, request, admission, *, include_note=False):
         or library.board_provisioning is not participant
         or participant.host.current_bindings() is not binding
         or host.publications.resolve is not resolve
+        or format_number == 2
+        and getattr(library, "note_playground", None) is not note
+        or note is not None
+        and note_presentation is not None
+        and (
+            note.target_presentation_epoch != note_epoch
+            or _note_room(library, request["collection"], area) != room
+        )
         or any(
             resolve(native) is not coordinator or coordinator.closed
             for native, coordinator in captured
@@ -138,3 +175,9 @@ async def read(host, access, request, admission, *, include_note=False):
     if format_number == 2 and len(json.dumps(result, ensure_ascii=False).encode()) > 262144:
         raise LibraryError("publication_capacity")
     return result
+
+
+def _note_room(library, collection, area):
+    loader = getattr(library, "connected_board_settings", None)
+    rooms = room_catalog(loader.rooms(), collection)["rooms"] if loader and area else ()
+    return next((row for row in rooms if row["id"] == area), None)

@@ -11,22 +11,70 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
+from uuid import uuid4
 
 from test_note_schedule_failures import synthetic_clock
 from test_scheduling import NOW, definition, request
 
 from custom_components.vestahome import content_backup
+from custom_components.vestahome.domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
+from custom_components.vestahome.domain.connected_scheduling import approved, signature
 from custom_components.vestahome.domain.library import LibraryError
+from custom_components.vestahome.domain.message import NoteMessage
+from custom_components.vestahome.domain.publication_content import encode
 from custom_components.vestahome.domain.scheduling import (
+    LIMIT,
     ScheduleError,
+    due_slots,
     next_local,
     recurrence_settlement,
 )
-from custom_components.vestahome.library_repository import SqliteLibrary
+from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.library_service import LibraryService
 from custom_components.vestahome.schedule_runtime import ScheduleRuntime
 from custom_components.vestahome.schedule_store import ScheduleStore
+from custom_components.vestahome.schedule_wire import dispatch
 from tests.test_animation_player import SocketFreeTestLoop
+
+
+class ScheduleApprovalCompatibilityTests(unittest.TestCase):
+    def test_canonical_virtual_note_rows_keep_existing_quiet_hours_approvals(self):
+        # These digests were produced by Schedule schema 11 for Note's former
+        # history target and bare frame. They remain valid on canonical rows.
+        historical = {
+            "once": "8c7d553f9821ec213cb8ee019cd04b64797b64b760887b4e882da99c4c7c0618",
+            "daily": "206ddd1faa4b67005a6b04f34b038cd7dce7c285b5cb57c407d58f89b575b500",
+            "weekly": "f44b4ebd5e8b2a5a427c79bd7775d3bb5e9f79c927898b362fa569e4e256e9d6",
+        }
+        frame = NoteMessage.blank()
+        canonical = {
+            "target_id": VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
+            "local": "2026-10-19T12:01",
+            "message": encode(frame),
+            "options": {},
+            "zone": "UTC",
+        }
+        changed = frame.to_data()
+        changed["bits"][0][0] = "Heart"
+        for repeat, fingerprint in historical.items():
+            with self.subTest(repeat=repeat):
+                row = canonical | {
+                    "repeat": repeat,
+                    "ownership": {"approval": {"definition": fingerprint}},
+                }
+                self.assertEqual(signature(row), fingerprint)
+                self.assertTrue(approved(row))
+                self.assertFalse(
+                    approved(row | {"message": encode(NoteMessage.from_data(changed))})
+                )
+
+        physical = canonical | {
+            "target_id": "00000000-0000-0000-0000-000000000861",
+            "repeat": "daily",
+        }
+        self.assertEqual(
+            signature(physical), "e86cd6252e3e8b82e3976cf023cfc5ff014da96a18ef474c3b862076ee2831d4"
+        )
 
 
 class ScheduleHardeningTests(unittest.TestCase):
@@ -45,6 +93,63 @@ class ScheduleHardeningTests(unittest.TestCase):
         )
         self.store.mutate(value, NOW, "UTC")
         return value
+
+    def test_fresh_schema_enforces_one_occurrence_identity_across_targets(self):
+        request = self.create()
+        before = self.store.snapshot()
+        with closing(sqlite3.connect(self.store.path, autocommit=True)) as connection:
+            with self.assertRaises(sqlite3.IntegrityError):
+                connection.execute(
+                    """INSERT INTO schedule_occurrences
+                         SELECT id,position,?,local_time,occurrence_state,content_kind,definition_id,payload,digest
+                         FROM schedule_occurrences WHERE id=?""",
+                    (VIRTUAL_NOTE_PLAYBACK_TARGET_ID, request["id"]),
+                )
+        self.assertEqual(self.store.snapshot(), before)
+
+    def test_retired_schedule_schema_is_refused_without_rewriting(self):
+        self.create()
+        with closing(sqlite3.connect(self.store.path, autocommit=True)) as connection:
+            connection.execute("PRAGMA user_version=10")
+        data, registration = self.store.path.read_bytes(), self.store.marker.read_bytes()
+        with self.assertRaisesRegex(ScheduleError, "invalid_schedule_store"):
+            ScheduleStore(self.store.path).initialize()
+        self.assertEqual(self.store.path.read_bytes(), data)
+        self.assertEqual(self.store.marker.read_bytes(), registration)
+
+    def test_metadata_lists_and_original_lookup_do_not_select_definition_payloads(self):
+        created = self.create()
+        connect = self.store._connect
+
+        def authorize(action, table, column, _schema, _source):
+            if (
+                action == sqlite3.SQLITE_READ
+                and table == "schedule_definitions"
+                and column == "payload"
+            ):
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        def scoped(**options):
+            connection = connect(**options)
+            connection.set_authorizer(authorize)
+            return connection
+
+        with patch.object(self.store, "_connect", side_effect=scoped):
+            page = self.store.read_entries_metadata()
+            original = self.store.read_snapshot(original=created["request_id"])
+            self.assertEqual([row["id"] for row in page["entries"]], [created["id"]])
+            self.assertEqual(original["receipts"][0]["outcome"], "committed")
+            with self.assertRaisesRegex(ScheduleError, "schedules_unavailable"):
+                self.store.read_snapshot(entry=created["id"])
+        self.assertIn("message", self.store.read_snapshot(entry=created["id"])["entries"][0])
+
+    def test_definition_length_drift_breaks_the_list_manifest(self):
+        self.create()
+        with closing(sqlite3.connect(self.store.path, autocommit=True)) as connection:
+            connection.execute("UPDATE schedule_definitions SET payload_size=payload_size+1")
+        with self.assertRaisesRegex(ScheduleError, "invalid_schedule_store"):
+            self.store.read_entries_metadata()
 
     def test_invalid_singleton_refuses_reads_claims_and_mutations_without_repair(self):
         descriptor = self.create()
@@ -76,9 +181,245 @@ class ScheduleHardeningTests(unittest.TestCase):
             connection.execute("ROLLBACK")
         self.assertEqual(self.store.path.read_bytes(), original)
 
+    def test_claim_updates_only_its_occurrence_and_detects_a_missing_manifest_row(self):
+        first = self.create()
+        second = request(
+            self.store.snapshot(),
+            id="00000000-0000-0000-0000-000000000862",
+            definition=definition(local="2026-10-19T12:02"),
+        )
+        self.store.mutate(second, NOW, "UTC")
+        changes, decoded = [], []
+        load = json.loads
+
+        def track(payload, **kwargs):
+            result = load(payload, **kwargs)
+            if "id" in result:
+                decoded.append(result["id"])
+            return result
+
+        with (
+            patch.object(
+                self.store,
+                "_before_commit",
+                side_effect=lambda connection: changes.append(connection.total_changes),
+            ),
+            patch("custom_components.vestahome.schedule_store.json.loads", side_effect=track),
+        ):
+            self.store.claim(first["id"], 1)
+        self.assertEqual(changes, [2])
+        self.assertEqual(decoded, [first["id"], first["id"]])
+        with closing(sqlite3.connect(self.store.path, autocommit=True)) as connection:
+            connection.execute(
+                "DELETE FROM schedule_occurrences WHERE id=?",
+                (second["id"],),
+            )
+        with self.assertRaisesRegex(ScheduleError, "invalid_schedule_store"):
+            self.store.snapshot()
+        with self.assertRaisesRegex(ScheduleError, "invalid_schedule_store"):
+            self.store.read_snapshot(entry=first["id"])
+
+    def test_indexed_due_candidates_keep_ledger_order_and_future_claims(self):
+        first = self.create()
+        future = request(
+            self.store.snapshot(),
+            id="00000000-0000-0000-0000-000000000862",
+            definition=definition(local="2026-10-22T12:01")
+            | {"message": encode(NoteMessage.blank())},
+        )
+        self.store.mutate(future, NOW, "UTC")
+        later = request(
+            self.store.snapshot(),
+            id="00000000-0000-0000-0000-000000000863",
+            definition=definition(local="2026-10-23T12:01"),
+        )
+        self.store.mutate(later, NOW, "UTC")
+        now = datetime(2026, 10, 19, 12, 1, tzinfo=UTC)
+        self.assertEqual([row["id"] for row in self.store.read_due(now)["entries"]], [first["id"]])
+        self.store.claim(future["id"], 1)
+        candidates = ScheduleStore(self.store.path).read_due(now)["entries"]
+        self.assertEqual(
+            [(row["id"], row["state"]) for row in candidates],
+            [(first["id"], "active"), (future["id"], "claimed")],
+        )
+        self.assertEqual(
+            due_slots(candidates, now, lambda row: row["target_id"]),
+            due_slots(self.store.snapshot()["entries"], now, lambda row: row["target_id"]),
+        )
+
+    def test_due_index_drift_cannot_hide_an_occurrence_from_admission(self):
+        occurrence = self.create()
+        with closing(sqlite3.connect(self.store.path, autocommit=True)) as connection:
+            connection.execute(
+                "UPDATE schedule_occurrences SET local_time='2026-12-31T00:00' WHERE id=?",
+                (occurrence["id"],),
+            )
+        damaged = self.store.path.read_bytes()
+        with self.assertRaisesRegex(ScheduleError, "invalid_schedule_store"):
+            self.store.read_due(NOW)
+        self.assertEqual(self.store.path.read_bytes(), damaged)
+
+    def test_occurrences_share_an_immutable_definition_until_the_last_reference_is_removed(self):
+        first = self.create()
+        second = request(
+            self.store.snapshot(),
+            id=str(uuid4()),
+            definition=definition(local="2026-10-19T12:02", repeat="daily"),
+        )
+        self.store.mutate(second, NOW, "UTC")
+
+        def raw_definitions():
+            with closing(self.store._connect(readonly=True)) as connection:
+                return connection.execute("SELECT id,payload FROM schedule_definitions").fetchall()
+
+        original = raw_definitions()
+        self.assertEqual(len(original), 1)
+        claim, _ = self.store.claim(first["id"], 1)
+        self.store.finish(claim, "published", datetime(2026, 10, 19, 12, 1, tzinfo=UTC))
+        self.assertEqual(raw_definitions(), original)
+        for occurrence in (first["id"], second["id"]):
+            self.store.mutate(
+                request(self.store.snapshot(), "delete", id=occurrence, confirm=True), NOW, "UTC"
+            )
+            self.assertEqual(raw_definitions(), original if occurrence == first["id"] else [])
+
+    def test_manual_claim_and_completion_keep_unrelated_rows_and_original_order(self):
+        first = self.create(repeat="once")
+        future = request(
+            self.store.snapshot(),
+            id=str(uuid4()),
+            definition=definition(local="2026-10-22T12:01"),
+        )
+        self.store.mutate(future, NOW, "UTC")
+        state = self.store.snapshot()
+        oldest = state["receipts"][0]["id"]
+
+        def fill(value):
+            value["receipts"].extend(
+                {"id": str(uuid4()), "fingerprint": "0" * 64, "outcome": "committed"}
+                for _ in range(256 - len(value["receipts"]))
+            )
+
+        self.store._run(fill, write=True)
+        manual = request(
+            state,
+            "publish_now",
+            id=first["id"],
+            revision=1,
+            override_quiet=False,
+            confirm=True,
+        )
+        decoded = []
+        load = json.loads
+
+        def track(payload, **kwargs):
+            row = load(payload, **kwargs)
+            if "id" in row and "object_pairs_hook" in kwargs:
+                decoded.append(row["id"])
+            return row
+
+        def untouched():
+            with closing(self.store._connect(readonly=True)) as connection:
+                return connection.execute(
+                    "SELECT position,digest FROM schedule_occurrences WHERE id=?",
+                    (future["id"],),
+                ).fetchone()
+
+        before = untouched()
+        with patch("custom_components.vestahome.schedule_store.json.loads", side_effect=track):
+            captured, _ = self.store.claim(first["id"], 1, manual=True, request=manual)
+            self.assertEqual(decoded, [first["id"]])
+            decoded.clear()
+            self.store.finish(captured, "published", datetime(2026, 10, 19, 12, 1, tzinfo=UTC))
+            self.assertEqual(decoded, [first["id"], manual["request_id"]])
+        reopened = ScheduleStore(self.store.path)
+        state = reopened.snapshot()
+        self.assertEqual(len(state["receipts"]), 256)
+        self.assertNotIn(oldest, {row["id"] for row in state["receipts"]})
+        self.assertEqual(state["receipts"][-1]["outcome"], "published")
+        self.assertEqual(state["receipts"][-1]["id"], manual["request_id"])
+        self.assertIsNone(reopened.claim(first["id"], 1, manual=True, request=manual)[0])
+        reopened.mutate(request(state, "quiet", quiet=state["quiet"]), NOW, "UTC")
+        self.assertEqual(untouched(), before)
+
+    def test_completion_retains_the_latest_missed_occurrences_at_capacity(self):
+        descriptor = self.create(repeat="once")
+        missed = [str(uuid4()) for _ in range(LIMIT)]
+
+        def fill(value):
+            source = value["entries"][0]
+            value["entries"].extend(
+                {
+                    **source,
+                    "id": key,
+                    "local": "2026-10-18T12:00" if index == 0 else "2026-10-19T12:00",
+                    "state": "missed",
+                    "reason": "late",
+                }
+                for index, key in enumerate(missed)
+            )
+
+        self.store._run(fill, write=True)
+        captured, _ = self.store.claim(descriptor["id"], 1)
+        self.store.finish(captured, "delivery_uncertain", NOW)
+        rows = ScheduleStore(self.store.path).snapshot()["entries"]
+        self.assertEqual([row["id"] for row in rows], [descriptor["id"], *missed[1:]])
+        self.assertEqual(rows[0]["state"], "uncertain")
+
+    def test_scoped_reads_decode_only_selected_payloads_and_preserve_wire_outcomes(self):
+        first = self.create()
+        state = self.store.snapshot()
+        second = request(
+            state,
+            id="00000000-0000-0000-0000-000000000862",
+            definition=definition(local="2026-10-19T12:02"),
+        )
+        self.store.mutate(second, NOW, "UTC")
+        state = self.store.snapshot()
+        decoded = []
+        load = json.loads
+
+        def track(payload, **kwargs):
+            row = load(payload, **kwargs)
+            if "id" in row and ("revision" in row or "fingerprint" in row):
+                decoded.append(row["id"])
+            return row
+
+        with patch("custom_components.vestahome.schedule_store.json.loads", side_effect=track):
+            point = {
+                "op": "get",
+                "store_id": state["store_id"],
+                "generation": str(state["generation"]),
+                "id": first["id"],
+            }
+            response = load(dispatch(self.store, json.dumps(point), "UTC"))
+            self.assertEqual(response["entry"], state["entries"][0])
+            self.assertEqual(decoded, [first["id"]])
+            decoded.clear()
+            receipt = self.store.read_snapshot(original=second["request_id"])
+            self.assertEqual(receipt["receipts"], [state["receipts"][1]])
+            self.assertEqual(receipt["entries"], [])
+            self.assertEqual(decoded, [second["request_id"]])
+            decoded.clear()
+            listed = self.store.read_snapshot(entries=True)
+            self.assertEqual(listed["entries"], state["entries"])
+            self.assertEqual(listed["receipts"], [])
+            self.assertEqual(decoded, [first["id"], second["id"]])
+
+        with closing(sqlite3.connect(self.store.path, autocommit=True)) as connection:
+            connection.execute(
+                "UPDATE schedule_originals SET payload='{}' WHERE id=?",
+                (second["request_id"],),
+            )
+        with self.assertRaisesRegex(ScheduleError, "invalid_schedule_store"):
+            self.store.read_snapshot(original=second["request_id"])
+
     def test_corrupt_singleton_cannot_be_sealed_into_a_four_store_backup(self):
-        library = SqliteLibrary(self.root / "library.sqlite3")
-        library.database.create()
+        from tests.test_content_backup import current_installation
+
+        installation = current_installation(self.root)
+        installation._create_catalog()
+        content_backup.backup(self.root, self.root / "before-corruption")
         with closing(sqlite3.connect(self.store.path, autocommit=True)) as connection:
             connection.execute("PRAGMA ignore_check_constraints=ON")
             connection.execute("UPDATE state SET singleton=2")
@@ -161,9 +502,8 @@ class ScheduleHardeningRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.addCleanup(self.pool.shutdown, wait=True)
         self.store = ScheduleStore(root / "schedules.sqlite3")
-        self.library = SqliteLibrary(root / "library.sqlite3")
+        self.library = InstallationRepository(root / "content" / "library.sqlite3")
         await self.worker(self.store.initialize)
-        await self.worker(self.library.database.create)
         self.service = LibraryService(self.library, self.worker, schedules=self.store)
         self.addAsyncCleanup(self.service.async_close)
         await self.service.async_start()

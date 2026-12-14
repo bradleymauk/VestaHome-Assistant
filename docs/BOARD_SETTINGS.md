@@ -2,22 +2,48 @@
 
 HA-003 / SPEC-006 provides a combined board editor with explicit Save/Cancel,
 native names/Areas/automatic reads, Black/White appearance and one startup
-default. This is local HA configuration authority, not
-cross-application synchronization. Parent SETTINGS_SYNC_INVENTORY.md owns intended
-shared/local scope; TODO.md owns status and remaining gates.
+default. HA owns these settings when a paired client reads or changes them.
+The parent SETTINGS_SYNC_INVENTORY.md defines shared and local scope.
+Repository Issues track remaining work and installed acceptance.
 
 ## Persistence and identity
 
 Physical names cannot claim `Playground`, ignoring case and surrounding
 whitespace, during initial setup or combined Settings Save. The permanent
-virtual board retains that name and may still change appearance/location.
+Playground boards retain their built-in names and can still change appearance
+and room.
 Existing data is not automatically renamed.
 
 `domain/board_settings.py` owns immutable preference generations and exact-set
 validation. Config-entry references are HA-local identities, not discovered
-hardware serials or the future portable sync identity. Virtual Playground
-preferences remain local. Connected-board identity mapping and preferred-board
-schema/vectors are required before BACK-054 can deliver these settings to WPF.
+hardware serials or portable target IDs. The catalog projects those portable
+IDs and approved presentation into WPF. HA retains the native registry
+assignments. Board Settings schema 4 (optimized) keeps explicit appearance and
+visibility in one target relation for both products and delivery types. The
+virtual Note keeps its reserved portable identity. Its row binds Current and
+Schedule revisions. Native settings intents and virtual Note favorite and
+visibility outcomes use one digest-verified originals table. Exact original
+lookup checks its actor, collection, operation, and reviewed revision.
+The store retains up to 4,096 target settings originals and refuses a new
+receipt atomically when capacity is exhausted.
+
+## Paired virtual boards
+
+The paired target catalog presents Playground Assistant and Playground Assistant
+Note as virtual boards. Settings and the Windows picker use that catalog for
+identity, room, appearance, and visibility. Both products read their frames
+separately. [Shared target activation and Current](ARCHITECTURE.md#shared-target-activation-and-current)
+describes how HA serves those reads.
+
+Paired administrators use the same visibility review, commit and original
+lookup for both products. Hide pauses affected schedules and invalidates board
+selection. Show leaves those schedules paused until an explicit Resume. The
+virtual Flagship uses a native Board Settings save intent. The virtual Note
+settles visibility, schedule pauses, and the original in one transaction.
+Both adapters serialize through the Board
+Management owner, which also owns browser workspace reads and virtual Note
+preference edits. The HA Playground config entry provisions both service
+devices with stable, separate device identifiers and the same registry path.
 
 ## Combined editor Save and recovery
 
@@ -70,7 +96,10 @@ projects Area and polling into HA's native owners before entities attach, then
 removes only those initialization markers. A deleted Area prevents projection.
 The immutable setup appearance is a fallback until an explicit journaled edit
 overrides it; opening Settings never writes that fallback into the journal.
-Subsequent edits continue to use the combined recoverable Save below. There is
+Subsequent edits continue to use the combined recoverable Save below. Paired
+application writes appearance to the same SQLite owner and leaves the original
+config-entry seed intact. Native Areas remain registry assignments. The shared
+proposal retains its portable room label and original proof. There is
 no notification subscription field or HA notification channel.
 
 The owner selected one combined Save with a durable recovery journal on
@@ -89,16 +118,15 @@ credentials, endpoint addresses, config-entry data/options and board content
 are not admitted. Identity/device replacement and unrelated intermediate edits
 are conflicts, not permission to overwrite another owner's changes.
 
-`board_save_journal.py` owns a separate private `journal.json` format in an
-explicitly supplied transaction directory. HA setup supplies
-`vestahome-board-transactions`, separate from `vestahome-board-settings`.
-Back up both directories with the native HA configuration and registries;
-Library/content bundles do not include them. First browsing creates nothing.
-Prepare precedes every native effect. Replacement is bounded to 1 MiB, uses
-an exclusively owned temporary file, flushes before replacement, and flushes
-the directory on POSIX. Existing damaged, future, duplicate-member, missing or
-reparse-backed documents fail closed; there is no implicit migration or reset
-of the existing v1 appearance document.
+`board_settings_store.py` owns the private `vestahome/board-settings/settings.sqlite3`
+database. Board Settings schema 2 (optimized) stores typed preferences, native board
+rows, the virtual Note target and its exact originals, and the bounded,
+digest-checked native save intent. A coherent content backup includes this store.
+HA registry and config entry data remain in native HA backups. Fresh Note
+setup initializes its settings and binds Current and the Schedule partition
+atomically. Settings browsing performs no writes. Durable prepare precedes
+each native effect. A missing bound store, invalid store, or incompatible
+format fails closed. Fresh setup uses the current formats directly.
 
 `board_save_transaction.py` retains one operation across caller cancellation,
 closes admission before shutdown drain, and supplies no waiting queue. Partial
@@ -138,25 +166,19 @@ Reviewed HA 2026.10.1 native ownership sources on 2026-10-22:
 and [native configuration commands](https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/components/config/config_entries.py).
 These sources establish adapter design inputs, not installed-runtime acceptance.
 
-`board_settings_store.py` owns one private `vestahome-board-settings/settings.json`
-document beneath HA's configured directory, separate from the Library directory,
-schemas and four-store content backup. Include this separate configuration
-directory in host backup/restore; content bundles alone do not contain it. No
-credential, origin, message, board name, animation or polling preference enters
-the document. There is no additional encryption claim.
+Settings writes compare the exact expected state inside the SQLite writer
+transaction and update only changed Board rows. A Hide attaches the prepared
+settings database to the Schedule writer. The hidden state, cleared startup
+favorite and affected Schedule pauses then commit together. HA-owned native
+metadata and its delayed persistence remain outside this transaction. An
+interrupted native Save still requires explicit recovery of the retained intent.
+The connected admission read uses the target and state index to load only
+active affected occurrences. At commit it rechecks their revisions and the
+administrator lease. Retrying a confirmed pause leaves the Schedule generation
+and its stored row manifest alone.
 
-First browsing creates nothing. The first explicit changed Save exclusively
-creates the private directory, flushes an owned temporary file and replaces the
-document atomically; POSIX also flushes the directory. Only a failed first save's
-own still-empty staging directory may be removed. Existing malformed, future,
-duplicate-member, oversized, missing-in-existing-directory, inaccessible or
-reparse-backed data never becomes an empty/default store and is not repaired or
-renamed. Changed-on-disk state is checked against the expected generation before
-saving. This is a single-HA-process owner, not cross-process coordination or a
-guarantee against privileged path replacement/power loss.
-
-The private document admits at most 1,024 retained appearance records within a
-256-KiB input bound. Settings metadata reuses the existing 256-configured-board
+The database admits at most 1,024 retained appearance records. Settings requests
+retain the existing 256-KiB input bound and 256-configured-board
 admission bound. These are explicit defensive bounds, not a Library capacity cap;
 records are never silently truncated, purged or evicted.
 
@@ -176,16 +198,20 @@ neither the frontend nor backend automatically resends the draft. Shutdown close
 admission before waiting under one shared 60-second deadline; the retained owner
 survives timeout/caller cancellation. No file or configuration is reset on unload.
 
-The admin-only `vestahome/board_settings` command admits exactly `read` or `save`;
-Save carries one bounded strict JSON string so duplicate fields can still be
-rejected after HA framing. Lease, current user/admin, owner, shutdown and complete
-configured-board membership are checked at dispatch. Replies recheck authority,
-and disconnected clients receive no attempted private result. Errors are fixed,
-redacted codes/text. No endpoint, key, network scan, provider, publish, schedule,
-configuration reload or native polling option is changed by a legacy
-appearance/default-only Save. It uses the combined journal with unchanged native
-before/after images. The full command admits only `read`, `save`, `finish` and
-`keep_current` under the same retained host/lease and strict-JSON rules.
+The administrator-only `vestahome/board_management` command serves the editor,
+workspace refresh, and startup star. Mutations carry bounded strict JSON so
+duplicate fields are rejected after HA framing. The retained host checks the
+lease, current administrator, owner, and shutdown state before write and reply.
+Startup reads and edits use the same retained Board Management owner. The
+fresh SQLite database uses schema 1. The version-2 settings image remains the
+request and recovery representation. Explicit Save writes the actor and operation
+into the retained intent when the request carries them. Unsupported on-disk
+formats are preserved for an operator rather than imported automatically.
+The startup star submits `set_startup` with the reviewed baseline, settings
+revision, and selected target. The shared journal records only the changed
+startup preference and preserves native rows, visibility, and stored appearances.
+Checking an uncertain star operation reads the current settings and leaves a
+pending journal available for explicit Board Settings recovery.
 
 ## Presentation
 
@@ -200,8 +226,8 @@ Assistant Note. The Settings star changes the draft. Explicit Save commits
 the complete generation through the combined journal. Hiding the virtual Note
 retires that startup selection together with the visibility change. Showing it
 again or restarting HA leaves the default cleared until an administrator
-chooses it again. Existing installations can still open a legacy visible Note
-favorite until the shared startup setting is changed.
+chooses it again. Startup uses the shared preference and verifies a selected
+virtual Note is still visible before opening it.
 
 A confirmed Settings read or Save updates both products in the same picker.
 If the active Board is retired, selection considers the available Note and
@@ -303,8 +329,9 @@ reconfigure projects the preceding receipt before replacing it and repeats
 entry/flow/endpoint admission after that await. No new board I/O is introduced.
 
 Full-editor/legacy-settings saves capture the admitted WebSocket user in their
-retained task. The version-two board-save journal includes that actor and a random
-operation ID before native effects; old journals remain version one and unknown.
+retained task. The board-save journal records that actor and a random operation
+ID before native effects. Internal operations without attribution store empty
+actor and operation fields.
 Changed native/appearance/preferred settings project together into private SQLite
 before the journal completes. Projection failure leaves explicit recovery with
 the original actor. Recovery by another administrator never transfers authorship.

@@ -33,7 +33,9 @@ export async function boardListFixture(document,{size=32,view='saved'}={}){
     const selected=value.pageEntries.slice(0,count),base=value.pageScope.generation;generation=String(BigInt(base)+1n);serverRows=structuredClone(value.pageEntries.slice(count));
     if(deleted){
       assert.equal(await value.applyBoardLifecycleDelta(selected,'restore_selected',{generation,affected:String(count),references:[],delta:{
-        format:1,...value.pageScope.authority,base_generation:base,generation,category_order:null,entries:selected.map(row=>({...row,revision:'2',trashed:false})),
+        format:1,...value.pageScope.authority,base_generation:base,generation,category_order:null,
+        entries:selected.map((row,position)=>({id:row.id,revision:'2',category_id:row.category_id,name:row.name,
+          device_type:'Flagship',is_original:false,trashed:false,position})),
       }},()=>{}),true);
     }else{
       value.itemNext={collection_id:'collection',generation:base,identity:rows.at(-1).id};

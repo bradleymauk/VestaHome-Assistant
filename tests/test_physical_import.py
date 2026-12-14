@@ -70,9 +70,8 @@ class PhysicalImportFixture(ConnectedLibraryFixture):
             self.library, self.hardware
         )
         native_store = BoardSettingsStore(self.directory / "native-settings")
-        self.native_journal = BoardSaveJournal(self.directory / "native-save")
-        native_owner = BoardSettingsHost(native_store, self.worker)
-        await native_owner.read()
+        self.native_journal = BoardSaveJournal(native_store.directory)
+        native_owner = BoardSettingsHost(native_store)
         transaction = CombinedBoardSave(
             native_store, self.native_journal, self.worker, self.hardware
         )
@@ -83,6 +82,7 @@ class PhysicalImportFixture(ConnectedLibraryFixture):
             self.entries.entry.data = {"playground": True}
             self.entries.entry.options = {}
             self.coordinators["board-a"].virtual = True
+        await native_owner.read()
         await self.initialize()
         self.collection = (await self.send("alice", "policy"))["collection"]
         self.source = dict(
@@ -233,7 +233,7 @@ class PhysicalImportTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCas
         )
         publications = self.library.connected_library.publications
         publications.permits.clear()
-        original = publications._read_original
+        original = publications.read_original
 
         async def hold_current():
             current_captured.set()
@@ -247,7 +247,7 @@ class PhysicalImportTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCas
             return receipt
 
         coordinator.async_request_refresh = AsyncMock(side_effect=hold_current)
-        with patch.object(publications, "_read_original", hold_original):
+        with patch.object(publications, "read_original", hold_original):
             tasks = [
                 asyncio.create_task(
                     self.send("alice", "target_current", collection=self.collection, target=target)

@@ -11,7 +11,7 @@ from unittest.mock import patch
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.library_mutations import LibraryMutations
-from custom_components.vestahome.domain.message import LogicalMessage
+from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
 from tools.frontend_review import ReviewHandler
 from tools.review_boards import ReviewBoards
 from tools.review_library import ReviewLibrary
@@ -60,9 +60,8 @@ class OwnedReviewLibraryTests(unittest.TestCase):
 
         from custom_components.vestahome.domain import rotation_json
         from custom_components.vestahome.domain.rotations import BoardRotation, RotationEntry
-        from tests.test_connected_library import CANDLE
 
-        with ReviewLibrary(owned_library=True) as review:
+        with ReviewLibrary(shared_targets=True) as review:
 
             def send(op, **fields):
                 result = review.request(
@@ -76,10 +75,13 @@ class OwnedReviewLibraryTests(unittest.TestCase):
 
             collection = send("policy")["collection"]
             target = send("schedules", collection=collection)["targets"][0]["id"]
+            source = next(
+                row for row in send("items", limit=32)["entries"] if row["name"] == "HA saved board"
+            )
             definition = rotation_json.to_data(
                 BoardRotation(
                     tuple(
-                        RotationEntry(uuid4(), UUID(CANDLE), LogicalMessage.blank())
+                        RotationEntry(uuid4(), UUID(source["id"]), LogicalMessage.blank())
                         for _ in range(2)
                     )
                 )
@@ -110,7 +112,7 @@ class OwnedReviewLibraryTests(unittest.TestCase):
             self.assertEqual([row["kind"] for row in history["entries"]], ["rotation"])
 
     def test_uninitialized_review_uses_the_real_confirmed_fresh_activation_path(self):
-        with ReviewLibrary(owned_library=True, uninitialized_schedules=True) as review:
+        with ReviewLibrary(shared_targets=True, uninitialized_schedules=True) as review:
 
             def send(op, **fields):
                 reply = review.request(
@@ -146,7 +148,7 @@ class OwnedReviewLibraryTests(unittest.TestCase):
         from datetime import UTC, datetime, timedelta
         from uuid import uuid4
 
-        with ReviewLibrary(owned_library=True) as review:
+        with ReviewLibrary(shared_targets=True) as review:
 
             def send(op, **fields):
                 reply = review.request(
@@ -205,7 +207,7 @@ class OwnedReviewLibraryTests(unittest.TestCase):
             self.assertEqual(current["simulated_sends"], 0)
 
     def test_owned_preview_shows_private_saved_records_and_redacts_private_schedules(self):
-        with ReviewLibrary(owned_library=True) as review:
+        with ReviewLibrary(shared_targets=True) as review:
             status = review.request(dict(type="vestahome/library", action="status"))
             self.assertTrue(status["connected"])
             current = review.request(dict(type="vestahome/current", entry_id="demo-living"))
@@ -247,7 +249,7 @@ class OwnedReviewLibraryTests(unittest.TestCase):
             )
             self.assertTrue(saved_private["ownership"]["private"])
             self.assertIsNone(send("find_original", name="Independent copy"))
-            self.assertTrue(send("find_original", name="Candle")["original_id"])
+            self.assertIsNone(send("find_original", name="Candle"))
             with self.assertRaises(LibraryError):
                 send("find_original", name="Color Field")
             source = next(row for row in page["entries"] if row["name"] == "Alex public board")
@@ -272,20 +274,32 @@ class OwnedReviewLibraryTests(unittest.TestCase):
             self.assertFalse(copied["ownership"]["private"])
             self.assertNotEqual(copied["id"], source["id"])
             self.assertEqual(send("reconcile", token=prepared["token"]), result)
-            for _ in range(2):
-                policy = send("policy")
-                replacement = dict(
-                    command="replace_original",
-                    arguments=dict(
-                        review=send("find_original", name="Candle"),
-                        message=json.loads(LogicalMessage.blank().to_json()),
-                    ),
-                    collection=policy["collection"],
-                    generation=policy["generation"],
-                )
-                prepared = send("prepare", **replacement)
-                self.assertTrue(prepared["confirmation_required"])
-                send("execute", **replacement, token=prepared["token"], confirmed=True)
+
+            note_policy = send("policy")
+            frame = NoteMessage.blank().to_data()
+            change = dict(
+                product="Note",
+                command="create",
+                collection=note_policy["collection"],
+                generation=note_policy["generation"],
+                arguments=dict(
+                    name=copied["name"], category_id=SAVED_CATEGORY_ID, message=frame, private=True
+                ),
+            )
+            with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                send("prepare", **change)
+            change["arguments"]["private"] = False
+            reserve = send("prepare", **change)
+            original = send("execute", **change, token=reserve["token"], confirmed=False)
+            self.assertEqual(send("reconcile", product="Note", token=reserve["token"]), original)
+            note_id, revision = original["references"][0]
+            saved_note = send("get", product="Note", identity=note_id, expected_revision=revision)
+            self.assertEqual(saved_note["message"], frame)
+            self.assertFalse(saved_note["ownership"]["private"])
+            self.assertEqual(send("find_name", name=copied["name"])["ids"], [copied["id"]])
+            self.assertEqual(
+                send("find_name", product="Note", name=copied["name"])["ids"], [note_id]
+            )
             self.assertEqual(review._runtime.sends, 0)
 
 
@@ -325,7 +339,7 @@ class ReviewLibraryTests(unittest.TestCase):
                 boards.api("DELETE", path, {})
                 self.assertNotIn(flow["flow_id"], boards.details)
 
-    def test_profile_preview_uses_product_store_in_disposable_directory(self):
+    def test_profile_preview_uses_fixed_product_identity(self):
         self.assertEqual(
             self.review.request({"type": "vestahome/profile", "action": "read"}),
             {"name": "VestaHome Assistant"},
@@ -369,29 +383,27 @@ class ReviewLibraryTests(unittest.TestCase):
         self.assertEqual(saved["boards"][0]["area_id"], "demo-office")
         self.assertEqual(saved["boards"][0]["appearance"], "White")
         self.assertEqual(self.review.request(read), saved)
-        legacy = self.review.request({"type": "vestahome/board_settings", "action": "read"})
-        self.assertEqual(legacy["boards"][0]["name"], "Synthetic Office")
         current = self.review.request({"type": "vestahome/current", "entry_id": "demo-living"})
         self.assertEqual(current["simulated_sends"], 0)
 
-    def test_board_settings_use_product_atomic_store_without_publication(self):
-        read = {"type": "vestahome/board_settings", "action": "read"}
+    def test_startup_setting_uses_the_board_save_journal_without_publication(self):
+        read = {"type": "vestahome/board_management", "action": "read"}
         before = self.review.request(read)
-        self.assertIsNone(before["boards"][0]["appearance"])
         saved = self.review.request(
             {
-                "type": "vestahome/board_settings",
-                "action": "save",
+                "type": "vestahome/board_management",
+                "action": "set_startup",
                 "settings": json.dumps(
                     {
                         "revision": before["revision"],
+                        "baseline": before["baseline"],
                         "preferred_entry_id": "demo-living",
-                        "appearances": [{"entry_id": "demo-living", "appearance": "White"}],
                     }
                 ),
             }
         )
-        self.assertEqual(saved["boards"][0]["appearance"], "White")
+        self.assertEqual(saved["preferred_entry_id"], "demo-living")
+        self.assertEqual(saved["boards"], before["boards"])
         self.assertEqual(self.review.request(read), saved)
         current = self.review.request({"type": "vestahome/current", "entry_id": "demo-living"})
         self.assertEqual(current["simulated_sends"], 0)
@@ -400,19 +412,19 @@ class ReviewLibraryTests(unittest.TestCase):
         reference = self.mutate("add_category", name="Settings synthetic")["references"][0]
         self.mutate(
             "rename_category",
-            identity=reference["id"],
-            revision=reference["revision"],
+            identity=reference[0],
+            revision=reference[1],
             name="Settings renamed",
         )
-        page = self.call("page_categories", include_counts=True, limit=64)
+        page = self.call("categories", limit=64)
         self.assertIsNone(page["next_cursor"])
-        category = next(row for row in page["entries"] if row["id"] == reference["id"])
+        category = next(row for row in page["entries"] if row["id"] == reference[0])
         self.assertEqual((category["name"], category["active_count"]), ("Settings renamed", "0"))
         identities = [row["id"] for row in page["entries"]]
         identities.remove(category["id"])
         identities.insert(0, category["id"])
         self.mutate("reorder_categories", identities=identities, generation=page["generation"])
-        reordered = self.call("page_categories", include_counts=True, limit=64)
+        reordered = self.call("categories", limit=64)
         self.assertEqual(reordered["entries"][0]["id"], category["id"])
         self.assertEqual(reordered["entries"][-1]["id"], SAVED_CATEGORY_ID)
         current = self.call("get_category", identity=category["id"])
@@ -423,9 +435,7 @@ class ReviewLibraryTests(unittest.TestCase):
             generation=reordered["generation"],
             disposition="keep",
         )
-        self.assertNotIn(
-            category["id"], [row["id"] for row in self.call("page_categories")["entries"]]
-        )
+        self.assertNotIn(category["id"], [row["id"] for row in self.call("categories")["entries"]])
         observed = self.review.request({"type": "vestahome/current", "entry_id": "demo-living"})
         self.assertEqual(observed["simulated_sends"], 0)
 
@@ -453,86 +463,57 @@ class ReviewLibraryTests(unittest.TestCase):
         self.review.request({key: value for key, value in command.items() if key not in expected})
         self.assertEqual(self.review.request(current)["playground_transition"], {})
 
-    def test_mixed_recovery_review_uses_same_production_atomic_command(self):
-        def templates(**values):
-            return json.loads(
-                self.review.request({"type": "vestahome/templates", "payload": json.dumps(values)})[
-                    "payload"
-                ]
+    def test_standalone_schedule_and_current_survive_library_cutover(self):
+        from datetime import UTC, datetime, timedelta
+        from uuid import uuid4
+
+        def schedule(**values):
+            result = self.review.request(
+                {"type": "vestahome/schedules", "payload": json.dumps(values)}
             )
+            return json.loads(result["payload"])
 
-        item = self.create("Synthetic mixed review")
-        self.mutate("delete", identity=item["id"], revision=item["revision"])
-        state = templates(op="initialize")
-        templates(
-            op="hide",
+        self.assertEqual(self.call("computer_status")["computers"], [])
+        self.assertEqual(schedule(op="list")["state"], "uninitialized")
+        state = schedule(op="initialize", confirm=True)
+        bits = [["Blue"] * 22 for _ in range(6)]
+        message = json.loads(LogicalMessage(bits).to_json())
+        command = dict(
+            op="create",
+            id=str(uuid4()),
+            request_id=str(uuid4()),
             store_id=state["store_id"],
-            generation="0",
-            request_id="00000000-0000-4000-8000-000000000456",
-            identities=["warm-welcome"],
+            generation=state["generation"],
+            definition=dict(
+                target_id="demo-living",
+                local=(datetime.now(UTC) + timedelta(days=7)).strftime("%Y-%m-%dT%H:%M"),
+                repeat="weekly",
+                message=message,
+                options={},
+            ),
         )
-        arguments = dict(
-            command="restore",
-            board_ids=[item["id"]],
-            generation=self.call("page_items", trashed=True)["generation"],
+        scheduled = schedule(**command)
+        self.assertEqual(schedule(op="original", request=command)["original_outcome"], "committed")
+        row = schedule(
+            op="get",
             store_id=state["store_id"],
-            template_generation="1",
-            template_ids=["warm-welcome"],
-            confirm=False,
+            generation=scheduled["generation"],
+            id=command["id"],
         )
-        token = templates(op="mixed_prepare", arguments=arguments)
-        result = templates(op="mixed_execute", token=token, arguments=arguments)
-        self.assertEqual(result["affected"], "2")
-        self.assertEqual(templates(op="mixed_reconcile", token=token, arguments=arguments), result)
-        self.assertFalse(self.call("get", identity=item["id"])["trashed"])
-        self.assertFalse(templates(op="status")["entries"][0]["hidden"])
-
-    def test_global_bundled_registry_restore_leaves_user_saved_deletions_untouched(self):
-        def templates(**values):
-            return json.loads(
-                self.review.request({"type": "vestahome/templates", "payload": json.dumps(values)})[
-                    "payload"
-                ]
-            )
-
-        item = self.create("User save stays Deleted")
-        self.mutate("delete", identity=item["id"], revision=item["revision"])
-        original = self.call("find_original", name="Candle")
-        self.mutate(
-            "hide_original",
-            identity=original["original_id"],
-            revision=original["overlay_revision"],
-            generation=original["generation"],
+        self.assertEqual(row["entry"]["message"], message)
+        before = self.review.request({"type": "vestahome/current", "entry_id": "demo-living"})
+        self.assertEqual(before["simulated_sends"], 0)
+        self.review.request(
+            {"type": "vestahome/send", "entry_id": "demo-living", "message": json.dumps(message)}
         )
-        state = templates(op="initialize")
-        templates(
-            op="hide",
-            store_id=state["store_id"],
-            generation="0",
-            request_id="00000000-0000-4000-8000-000000000789",
-            identities=["warm-welcome"],
-        )
-        snapshot = self.call("deleted_originals")
-        self.assertEqual([row["id"] for row in snapshot["entries"]], [original["original_id"]])
-        arguments = dict(
-            command="restore",
-            board_ids=[row["id"] for row in snapshot["entries"]],
-            generation=snapshot["generation"],
-            store_id=state["store_id"],
-            template_generation="1",
-            template_ids=["warm-welcome"],
-            confirm=False,
-        )
-        token = templates(op="mixed_prepare", arguments=arguments)
-        result = templates(op="mixed_execute", arguments=arguments, token=token)
-        self.assertEqual(result["affected"], "2")
-        self.assertEqual(templates(op="mixed_reconcile", arguments=arguments, token=token), result)
-        self.assertEqual(self.call("deleted_originals")["entries"], [])
-        self.assertTrue(self.call("get", identity=item["id"])["trashed"])
-        self.assertFalse(templates(op="status")["entries"][0]["hidden"])
+        after = self.review.request({"type": "vestahome/current", "entry_id": "demo-living"})
+        self.assertEqual(after["simulated_sends"], 1)
+        self.assertEqual(after["current"], message)
+        self.assertEqual(after["history_status"], "saved")
+        self.assertEqual(schedule(op="list")["entries"], scheduled["entries"])
 
     def test_templates_review_uses_production_wire_store_without_changing_boards(self):
-        before = self.call("page_items", users_only=True)
+        before = self.call("items", users_only=True)
 
         def request(**values):
             return json.loads(
@@ -551,25 +532,31 @@ class ReviewLibraryTests(unittest.TestCase):
             identities=["warm-welcome"],
         )
         self.assertTrue(request(op="status")["entries"][0]["hidden"])
-        self.assertEqual(self.call("page_items", users_only=True), before)
+        self.assertEqual(self.call("items", users_only=True), before)
 
     def call(self, op, **values):
         envelope = self.review.request(
             {
                 "type": "vestahome/library",
                 "action": "request",
-                "payload": json.dumps({"op": op, **values}),
+                "payload": json.dumps({"version": 2, "op": op, **values}),
             }
         )
-        return json.loads(envelope["payload"])
+        return json.loads(envelope["payload"])["result"]
 
     def mutate(self, command, **values):
-        token = self.call("prepare", command=command, arguments=values)
-        result = self.call("execute", token=token, command=command, arguments=values)
-        self.assertEqual(self.call("reconcile", token=token), result)
-        self.assertEqual(
-            self.call("execute", token=token, command=command, arguments=values), result
+        policy = self.call("policy")
+        exact = dict(
+            command=command,
+            arguments=values,
+            collection=policy["collection"],
+            generation=policy["generation"],
         )
+        prepared = self.call("prepare", **exact)
+        commit = dict(token=prepared["token"], confirmed=prepared["confirmation_required"], **exact)
+        result = self.call("execute", **commit)
+        self.assertEqual(self.call("reconcile", token=prepared["token"]), result)
+        self.assertEqual(self.call("execute", **commit), result)
         return result
 
     def create(self, name):
@@ -579,33 +566,41 @@ class ReviewLibraryTests(unittest.TestCase):
             category_id=SAVED_CATEGORY_ID,
             message=json.loads(LogicalMessage.blank().to_json()),
         )
-        return self.call("get", identity=result["references"][0]["id"])
+        return self.call("get", identity=result["references"][0][0])
 
-    def test_created_author_is_projected_from_real_attribution_on_get_and_metadata_pages(self):
-        self.assertIsNone(self.call("find_name", name="Synthetic author"))
+    def test_exact_board_read_projects_last_saver_and_list_keeps_metadata_bounded(self):
+        self.assertEqual(self.call("find_name", name="Synthetic author")["ids"], [])
         created = self.create("Synthetic author")
-        self.assertEqual(created["author"], "VestaHome Assistant")
-        page = self.call("page_items", users_only=True, include_details=True)
-        self.assertEqual(page["entries"][0]["author"], "VestaHome Assistant")
+        self.assertEqual(created["last_saver"]["name"], "VestaHome Assistant")
+        page = self.call("items", users_only=True, include_details=True)
+        self.assertEqual(page["entries"][0]["id"], created["id"])
         self.assertNotIn("message", page["entries"][0])
 
     def test_shipped_catalog_and_user_projection_use_the_product_repository(self):
         self.assertEqual(
             self.review.request({"type": "vestahome/library", "action": "status"}),
-            {"state": "ready", "error": None, "catalog": True},
+            {
+                "state": "ready",
+                "error": None,
+                "catalog": True,
+                "connected": True,
+                "shared_execution": False,
+            },
         )
-        categories = self.call("page_categories", include_counts=True)
+        categories = self.call("categories")
         self.assertGreater(int(categories["counts"]["active"]), 0)
-        self.assertIn("Birthday", [entry["name"] for entry in categories["entries"]])
-        self.assertEqual(
-            self.call("page_items", users_only=True, include_details=True)["entries"], []
-        )
+        self.assertIsNone(self.call("find_original", name="Candle"))
+        with self.assertRaisesRegex(LibraryError, "unsupported_connected_library"):
+            self.review.request(
+                dict(type="vestahome/library", action="request", payload='{"op":"page_items"}')
+            )
+        self.assertEqual(self.call("items", users_only=True, include_details=True)["entries"], [])
         with self.assertRaisesRegex(LibraryError, "invalid_library_request"):
             self.review.request({"type": "vestahome/send", "action": "status"})
 
     def test_saved_rows_edit_metadata_delete_and_restore_keep_identity_and_payload(self):
         item = self.create("Synthetic first")
-        category = self.mutate("add_category", name="Synthetic category")["references"][0]["id"]
+        category = self.mutate("add_category", name="Synthetic category")["references"][0][0]
         timestamp = "2026-10-19T14:00:00Z"
         with patch.object(LibraryMutations, "_timestamp", return_value=timestamp):
             self.mutate(
@@ -615,7 +610,7 @@ class ReviewLibraryTests(unittest.TestCase):
                 name="Edited first",
                 category_id=category,
             )
-        saved = self.call("page_items", users_only=True, include_details=True)["entries"][0]
+        saved = self.call("items", users_only=True, include_details=True)["entries"][0]
         self.assertEqual(
             (saved["id"], saved["name"], saved["category_name"]),
             (item["id"], "Edited first", "Synthetic category"),
@@ -633,14 +628,14 @@ class ReviewLibraryTests(unittest.TestCase):
 
     def test_bulk_selection_uses_actual_atomic_receipts_and_collision_rules(self):
         first, second = self.create("Synthetic one"), self.create("Synthetic two")
-        page = self.call("page_items", users_only=True)
+        page = self.call("items", users_only=True)
         identities = [first["id"], second["id"]]
         result = self.mutate(
             "delete_selected", identities=identities, generation=page["generation"]
         )
-        self.assertEqual(result["affected"], "2")
+        self.assertEqual(result["affected"], 2)
         self.create("Synthetic one")
-        deleted = self.call("page_items", trashed=True)
+        deleted = self.call("items", trashed=True)
         self.mutate("restore_selected", identities=identities, generation=deleted["generation"])
         self.assertEqual(
             self.call("get", identity=first["id"])["name"], "Synthetic one (restored 1)"
@@ -674,7 +669,7 @@ class ReviewLibraryTests(unittest.TestCase):
                 )
         finally:
             self.review._slots.release()
-        self.assertGreater(len(self.call("page_categories")["entries"]), 0)
+        self.assertGreater(len(self.call("categories")["entries"]), 0)
 
 
 class ReviewHttpAdmissionTests(unittest.TestCase):

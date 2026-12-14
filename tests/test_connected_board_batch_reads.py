@@ -4,7 +4,6 @@ import json
 import unittest
 from unittest.mock import patch
 
-from custom_components.vestahome import connected_board_detail_page as pages
 from custom_components.vestahome.connected_library_commands import ConnectedCommands
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.library_records import LibraryRecords
@@ -17,37 +16,46 @@ class BoardBatchReadTests(unittest.TestCase):
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
 
-    def test_normal_reply_serializes_once_without_changing_wire_bytes(self):
+    def test_normal_reply_preserves_exact_ascii_wire_bytes(self):
         identities = self.fixture.seed_details()
-        encode = pages.encode_page
-        captured = []
-
-        def capture(result, requested, maximum):
-            captured.append(
-                dict(generation=result["generation"], entries=result["entries"], remaining_ids=[])
-            )
-            with patch.object(json, "dumps", wraps=json.dumps) as serialize:
-                raw = encode(result, requested, maximum)
-            self.assertEqual(serialize.call_count, 1)
-            return raw
-
-        with patch.object(pages, "encode_page", capture):
-            raw = self.fixture.raw_details(identities)
+        raw = self.fixture.raw_details(identities)
+        result = json.loads(raw)["result"]
+        self.assertEqual([entry["id"] for entry in result["entries"]], identities)
+        self.assertEqual(result["remaining_ids"], [])
         self.assertEqual(
             raw,
-            json.dumps(
-                dict(version=2, result=captured[0]), ensure_ascii=True, separators=(",", ":")
-            ),
+            json.dumps(dict(version=2, result=result), ensure_ascii=True, separators=(",", ":")),
         )
+
+    def test_byte_limited_page_does_not_hydrate_its_suffix(self):
+        identities = self.fixture.seed_details(worst=True)
+        hydrate = LibraryRecords.item
+        reads = []
+
+        def read(records, identity):
+            reads.append(identity)
+            return hydrate(records, identity)
+
+        with patch.object(LibraryRecords, "item", read):
+            first = json.loads(self.fixture.raw_details(identities))["result"]
+        count = len(first["entries"])
+        self.assertGreater(len(first["remaining_ids"]), 1)
+        self.assertEqual(reads, identities[: count + 1])
+        self.assertEqual(first["remaining_ids"], identities[count:])
 
     def test_each_member_still_authorizes_and_scope_is_released_after_success_or_denial(self):
         identities = self.fixture.seed_details()
         query, require = self.fixture.repository._query, ConnectedCommands.require
-        decisions, retained = [], []
+        decisions, retained, payload_reads = [], [], []
+        item = LibraryRecords.item
 
         def count(context, action, resource):
             decisions.append(action)
             return require(context, action, resource)
+
+        def read_item(records, identity):
+            payload_reads.append(identity)
+            return item(records, identity)
 
         def scoped(catalog, access, request):
             if request["op"] != "get_boards":
@@ -61,12 +69,15 @@ class BoardBatchReadTests(unittest.TestCase):
         with (
             patch.object(self.fixture.repository, "_query", scoped),
             patch.object(ConnectedCommands, "require", count),
+            patch.object(LibraryRecords, "item", read_item),
         ):
             self.fixture.raw_details(identities)
             self.assertEqual(decisions, ["View"] * 64)
             foreign = self.fixture.create("bob", "Denied private", True)
+            payload_reads.clear()
             with self.assertRaises(LibraryError):
                 self.fixture.raw_details(identities[:63] + [foreign["id"]])
+            self.assertEqual(payload_reads, [])
         self.assertEqual(retained, [None, None])
 
     def test_new_transaction_observes_updated_revision_and_privacy(self):

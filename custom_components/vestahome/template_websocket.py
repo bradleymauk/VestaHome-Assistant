@@ -5,6 +5,7 @@ import asyncio
 import probatio
 from homeassistant.components import websocket_api
 
+from .connected_mixed_recovery import templates_request
 from .domain.library import LibraryError
 from .library_database import LibraryStorageError
 from .library_host import DATA_KEY
@@ -40,6 +41,10 @@ ERRORS = frozenset(
         "operation_expired",
         "stale_generation",
         "stale_revision",
+        "connected_unauthorized",
+        "connected_policy_changed",
+        "connected_confirmation_required",
+        "invalid_lifecycle",
         "invalid_recovery_selection",
         "invalid_deleted_selection",
         "item_missing",
@@ -72,7 +77,7 @@ async def websocket_templates(hass, connection, msg):
     try:
         result, failure = None, None
         try:
-            result = await owner.service.async_templates_request(msg["payload"])
+            result = await templates_request(hass, connection, owner, lease, msg["payload"])
         except (LibraryError, LibraryStorageError) as error:
             failure = error.code if error.code in ERRORS else "templates_unavailable"
         except asyncio.CancelledError:

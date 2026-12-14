@@ -12,16 +12,7 @@ from custom_components.vestahome.gateway_adoption_negotiation import (
     read_request,
     read_response,
 )
-from custom_components.vestahome.gateway_library_adoption_wire import MAX_BOARDS, MAX_CATEGORIES
-from custom_components.vestahome.gateway_library_adoption_wire import MAX_BYTES as OP_BYTES
-from custom_components.vestahome.library_adoption_receipts import (
-    FILENAME,
-    MAX_OPERATIONS,
-    MAX_RECEIPT_BYTES,
-    AdoptionReceiptStore,
-)
 from tests import test_gateway_client_host as fixture
-from tools import check_gateway_library_adoption as operation_vectors
 from tools import import_adoption_contracts as pins
 
 
@@ -36,22 +27,12 @@ def offer(**changes):
 
 
 class NegotiationCodecTests(unittest.TestCase):
-    def test_pinned_operation_vectors_match_independent_codec(self):
-        data = (
-            pins.ROOT / "contracts/spec/test-vectors/home-assistant-library-adoption-v1.json"
-        ).read_bytes()
-        self.assertEqual(operation_vectors.check_document(data), 133)
-
     def test_pinned_shared_vectors_and_descriptor_match_independent_implementation(self):
         pins.import_or_check()
         data = (pins.ROOT / "contracts" / pins.DESCRIPTOR).read_bytes()
         descriptor = pins.descriptor(data)
         self.assertEqual(hashlib.sha256(data).hexdigest(), CONTRACT_SHA256)
-        self.assertEqual(descriptor["limits"]["maximumRequestBytes"], OP_BYTES)
-        self.assertEqual(descriptor["limits"]["maximumCategories"], MAX_CATEGORIES)
-        self.assertEqual(descriptor["limits"]["maximumBoards"], MAX_BOARDS)
-        self.assertEqual(descriptor["limits"]["maximumReceipts"], MAX_OPERATIONS)
-        self.assertEqual(descriptor["limits"]["maximumReceiptBytes"], MAX_RECEIPT_BYTES)
+        self.assertEqual(descriptor["wire"]["requestKind"], "library-adoption")
         corpus = json.loads(
             (
                 pins.ROOT
@@ -128,49 +109,24 @@ class NegotiationHostTests(unittest.IsolatedAsyncioTestCase):
     capture = fixture.ClientTransportTests.capture
     commit = fixture.ClientTransportTests.commit
     bind = fixture.ClientTransportTests.bind
+    reconnect_library = fixture.ClientTransportTests.reconnect_library
     client_bind = fixture.ClientTransportTests.client_bind
     send = fixture.ClientTransportTests.send
     prepare_resume = fixture.ClientTransportTests.prepare_resume
     attach_library = fixture.ClientTransportTests.attach_library
-    library_request = fixture.ClientTransportTests.library_request
+    library_result = fixture.ClientTransportTests.library_result
     asyncSetUp = fixture.ClientTransportTests.asyncSetUp
     asyncTearDown = fixture.ClientTransportTests.asyncTearDown
 
-    async def configure(self):
-        library = await self.attach_library()
-        store = AdoptionReceiptStore(self.root / "library" / FILENAME)
-        library.adoption_receipts = store
+    async def test_retired_negotiation_refuses_without_disabling_current_reads(self):
+        await self.attach_library()
         await self.send(await self.prepare_resume())
-        return library, store
-
-    async def test_supported_negotiation_retains_exact_owners_but_creates_no_receipt(self):
-        library, store = await self.configure()
-        self.assertFalse(store.path.exists())
-        response = json.loads((await self.send(offer()))[1])
-        self.assertEqual(response["status"], "supported")
-        holder = next(iter(self.manager.clients))
-        self.assertEqual(holder.client._adoption, (library.service, store))
-        self.assertFalse(store.path.exists())
-        self.assertFalse(store.marker.exists())
-
-    async def test_unconfigured_or_mismatched_peer_refuses_without_disabling_reads(self):
-        library, store = await self.configure()
-        for request, status in (
-            (offer(contract="0" * 64), "incompatible"),
-            (offer(versions=[2]), "incompatible"),
-            (offer(), "unsupported"),
-        ):
-            with self.subTest(status=status):
-                if status == "unsupported":
-                    library.adoption_receipts = None
+        for request in (offer(contract="0" * 64), offer(versions=[2]), offer()):
+            with self.subTest(request=request):
                 response = json.loads((await self.send(request))[1])
-                self.assertEqual(response["status"], status)
+                self.assertEqual(response["status"], "unsupported")
                 self.assertIsNone(response["selected"])
-                self.assertIsNone(next(iter(self.manager.clients)).client._adoption)
-                self.assertEqual(
-                    json.loads((await self.send(self.library_request()))[1])["kind"], "categories"
-                )
-                self.assertFalse(store.path.exists())
+                self.assertTrue((await self.library_result("categories"))["entries"])
 
     async def test_unresumed_client_cannot_negotiate(self):
         await self.attach_library()
@@ -178,33 +134,32 @@ class NegotiationHostTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result), 3)
         self.assertEqual(result[1], "unconfirmed")
 
-    async def test_changed_receipt_owner_requires_explicit_renegotiation(self):
-        library, store = await self.configure()
-        await self.send(offer())
-        client = next(iter(self.manager.clients)).client
-        library.adoption_receipts = AdoptionReceiptStore(store.path)
-        self.assertNotEqual(client._adoption, (library.service, library.adoption_receipts))
-        await self.send(offer())
-        self.assertEqual(client._adoption, (library.service, library.adoption_receipts))
-
-    async def test_no_negotiation_or_replaced_owner_never_invokes_adoption_worker(self):
-        from custom_components.vestahome.gateway_approvals import ApprovalError
-        from custom_components.vestahome.gateway_library_adoption_wire import (
-            read_request as read_adoption,
+    async def test_v1_adoption_request_never_reaches_the_worker(self):
+        library = await self.attach_library()
+        resume = await self.prepare_resume()
+        await self.send(resume)
+        self.assertEqual(json.loads((await self.send(offer()))[1])["status"], "unsupported")
+        vectors = json.loads(
+            (
+                pins.ROOT / "contracts/spec/test-vectors/home-assistant-library-adoption-v1.json"
+            ).read_bytes()
         )
-        from tests.test_gateway_library_adoption_wire import request
-
-        library, store = await self.configure()
-        client = next(iter(self.manager.clients)).client
-        original = read_adoption(json.dumps(request()).encode())
-        for negotiate in (False, True):
-            if negotiate:
-                await self.send(offer())
-            target = store if not negotiate else AdoptionReceiptStore(store.path)
-            with patch.object(library.service, "async_gateway_adoption") as worker:
-                with self.assertRaises(ApprovalError):
-                    await client.adopt_library_portable(
-                        library.service, target, original, lambda: None
-                    )
-                worker.assert_not_called()
-        self.assertFalse(store.path.exists())
+        operation_cases = {
+            case["name"]: case["request"]
+            for case in vectors["cases"]
+            if case["name"] in {"prepare", "execute", "reconcile"}
+            and case["accepted"]
+            and case["response"] is None
+        }
+        self.assertEqual(set(operation_cases), {"prepare", "execute", "reconcile"})
+        with patch.object(
+            library.connected_library,
+            "request",
+            side_effect=AssertionError("Retired adoption frame reached the Library worker"),
+        ) as worker:
+            for phase, payload in operation_cases.items():
+                with self.subTest(phase=phase):
+                    self.assertEqual((await self.send(raw=payload))[1], "unconfirmed")
+                    await self.reconnect_library(resume)
+            worker.assert_not_called()
+        self.assertTrue((await self.library_result("categories"))["entries"])

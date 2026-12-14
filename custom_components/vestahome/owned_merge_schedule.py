@@ -10,7 +10,7 @@ from .domain.scheduling import LIMIT, definition, instant, local_time, zone
 from .owned_merge_schedule_records import admit, apply, lookup, resolve
 
 
-async def request(host, captured, admission, fence, *, legacy=False):
+async def request(host, captured, admission, fence):
     access, value = captured.access, captured.request
     rotation = value["op"].startswith("merge_metadata_")
     if rotation:
@@ -85,7 +85,7 @@ async def request(host, captured, admission, fence, *, legacy=False):
         if row.get("connected", {}).get("collection") != value["collection"]:
             raise LibraryError("merge_schedule_unavailable")
         if value["op"] == "merge_resolve":
-            return resolve(row, access, value, legacy=legacy)
+            return resolve(row, access, value)
         if value["op"] != "merge_apply":
             return lookup(admit(row, access, value, create=False), access, value)
 

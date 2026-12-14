@@ -1,7 +1,6 @@
 """Product-specific schedule admission behind the shared schedule endpoint."""
 
 import hashlib
-import json
 from datetime import UTC, datetime
 
 from .domain.assistant_playground import VIRTUAL_NOTE_SCHEDULE_STORE_ID
@@ -12,9 +11,94 @@ from .schedule_wire import validate_request
 _MUTATIONS = ("create", "edit", "resume", "delete", "delete_selected")
 
 
-async def note_schedule_request(owner, request, timezone, admission, *, user_id=None):
-    result = await execute_note_schedule(owner, request, timezone, admission, actor_id=user_id)
-    return json.dumps(result, separators=(",", ":"))
+def connected_note_snapshot(result, operation):
+    """Map the typed Note ledger to the connected Schedule projection."""
+    generation = result["revision"]
+    if operation == "schedule_original":
+        receipt = result["receipt"]
+        if receipt is None:
+            return None
+        return dict(
+            store_id=VIRTUAL_NOTE_SCHEDULE_STORE_ID,
+            operation_id=receipt["request_id"],
+            outcome="committed",
+            committed_generation=str(receipt["revision"]),
+            generation=str(generation),
+        )
+    entries = []
+    reasons = (
+        ("clock_gap", "invalid_local_time"),
+        ("schedule_conflict", "schedule_conflict"),
+        ("quiet_blocked", "quiet_hours"),
+    )
+    for row in result["entries"]:
+        reason = next((label for field, label in reasons if row.get(field)), "")
+        editable = result["visible"] and row["state"] != "missed"
+        entries.append(
+            {
+                key: row[key]
+                for key in (
+                    "id",
+                    "local",
+                    "repeat",
+                    "zone",
+                    "state",
+                    "private",
+                    "redacted",
+                    "own_group",
+                    "can_cancel",
+                )
+            }
+            | ({"frame_fingerprint": row["frame_fingerprint"]} if not row["redacted"] else {})
+            | dict(
+                target_id=VIRTUAL_NOTE_SCHEDULE_STORE_ID,
+                series_id=row.get("series") or row["id"],
+                revision=max(1, generation),
+                reason=reason,
+                can_edit=editable and row["can_edit"],
+                can_retime=editable and row["can_retime"],
+                quiet_conflict=row.get("quiet_conflict", False),
+                quiet_approved=row.get("quiet_approved", False),
+                author=None,
+                author_accent=None,
+                creator_computer=None,
+            )
+        )
+    if operation == "schedule_get":
+        return {
+            "generation": str(generation),
+            "entry": entries[0]
+            | {
+                "message": {
+                    "version": 1,
+                    "kind": "board",
+                    "product": "Note",
+                    "frame": result["frame"],
+                },
+                "options": {},
+            },
+        }
+    target = dict(
+        id=VIRTUAL_NOTE_SCHEDULE_STORE_ID,
+        name="Playground Assistant Note",
+        special_bit="Heart",
+        product="Note",
+    )
+    projection = dict(
+        state="ready",
+        store_id=VIRTUAL_NOTE_SCHEDULE_STORE_ID,
+        generation=str(generation),
+        executor=VIRTUAL_NOTE_SCHEDULE_STORE_ID,
+        targets=[target] if result["visible"] else [],
+        entries=entries,
+    )
+    if (receipt := result.get("receipt")) is not None:
+        projection.update(
+            operation_id=receipt["request_id"],
+            outcome="committed",
+            committed_generation=str(receipt["revision"]),
+        )
+    return projection
 
 
 def virtual_note_schedule_command(request, *, policy_revision):
@@ -70,6 +154,7 @@ async def execute_note_schedule(
     private=None,
     confirmed=False,
     quiet=None,
+    board_saver=None,
 ):
     """Use the same typed scheduling operation and receipt checks on both carriers."""
     if type(request) is not dict or request.get("product") != "Note":
@@ -110,9 +195,9 @@ async def execute_note_schedule(
     if op == "list":
         result = await owner.schedules() if access is None else await owner.schedules(access, quiet)
     elif op == "get":
-        result = await owner.schedule_preview(generation, command["id"], access)
+        result = await owner.schedule_preview(generation, command["id"], access, quiet)
     elif op == "original":
-        result = await owner.schedule_original(actor, request_id, access, quiet)
+        result = await owner.schedule_original(actor, request_id)
     else:
         result = await owner.change_schedule(
             generation,
@@ -131,6 +216,7 @@ async def execute_note_schedule(
             private=private,
             quiet=quiet,
             confirmed=confirmed,
+            board_saver=board_saver,
         )
     admission()
     return result

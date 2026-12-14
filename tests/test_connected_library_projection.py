@@ -1,7 +1,10 @@
 """Presentation pages/counts obey the existing role kernel before pagination."""
 
 import unittest
+from datetime import UTC, datetime
+from unittest.mock import patch
 
+from custom_components.vestahome import library_catalog_pages
 from custom_components.vestahome.domain.connected_access import Resource, evaluate
 from tests.test_connected_library import ConnectedLibraryFixture
 
@@ -119,6 +122,43 @@ class ConnectedLibraryProjectionTests(ConnectedLibraryFixture, unittest.TestCase
                         int(categories["counts"]["saved_deleted" if deleted else "saved_active"]),
                         saved,
                     )
+
+    def test_deleted_recent_metadata_carries_rank_order_without_payload(self):
+        first = self.create("alice", "Older rank")
+        second = self.create("alice", "Newer rank")
+        for day, board in enumerate((second, first), start=1):
+            with patch.object(
+                self.repository, "now", return_value=datetime(2026, 1, day, tzinfo=UTC)
+            ):
+                self.execute("alice", "delete", self.item_arguments(board))
+        recent = self.request("alice", "items", presentation=True, trashed=True, recent=True)
+        ranked = self.request("alice", "items", presentation=True, trashed=True)
+        self.assertEqual([row["id"] for row in recent["entries"]], [first["id"], second["id"]])
+        proved = sorted(recent["entries"], key=lambda row: (-int(row["catalog_rank"]), row["id"]))
+        self.assertEqual([row["id"] for row in proved], [row["id"] for row in ranked["entries"]])
+        self.assertTrue(all("message" not in row for row in proved))
+
+    def test_category_page_reads_bundled_counts_once(self):
+        calls = []
+        categories = library_catalog_pages.categories
+
+        def traced(catalog, **options):
+            catalog.connection.set_trace_callback(calls.append)
+            try:
+                return categories(catalog, **options)
+            finally:
+                catalog.connection.set_trace_callback(None)
+
+        with patch.object(library_catalog_pages, "categories", side_effect=traced):
+            page = self.request("owner", "categories", presentation=True)
+        self.assertGreater(len(page["entries"]), 1)
+        self.assertEqual(
+            sum("count(*) FROM catalog_overlays WHERE purged=0" in sql for sql in calls),
+            1,
+        )
+        self.assertEqual(
+            sum(int(row["active_count"]) for row in page["entries"]), int(page["counts"]["active"])
+        )
 
     def test_presentation_flag_is_strict_and_full_snapshot_remains_explicit(self):
         item = self.create("bob", "Hidden from HA", True)

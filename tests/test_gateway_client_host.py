@@ -7,20 +7,28 @@ import unittest
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
+from uuid import uuid4
 
 from custom_components.vestahome import gateway_client_host
+from custom_components.vestahome.connected_library_wire import parse
+from custom_components.vestahome.connected_role_store import ConnectedRoleStore
+from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
+from custom_components.vestahome.domain.library import LibraryError
+from custom_components.vestahome.domain.message import LogicalMessage
+from custom_components.vestahome.gateway_approvals import ApprovalError
 from custom_components.vestahome.gateway_authorization import GatewayAuthorizationError
 from custom_components.vestahome.gateway_client_frame import read_resume
 from custom_components.vestahome.gateway_client_host import COMMAND, async_client
 from custom_components.vestahome.gateway_exchange import MAX_BYTES, read_document
 from custom_components.vestahome.gateway_ledger import _document
-from custom_components.vestahome.gateway_library_request import read_request
 from custom_components.vestahome.gateway_management import GatewayManagement
 from custom_components.vestahome.gateway_management_host import STATE_KEY, retire_management
 from custom_components.vestahome.gateway_principal import HaPrincipal
 from custom_components.vestahome.gateway_unpair_store import UnpairReviewStore
+from custom_components.vestahome.library_catalog_repository import CatalogRepository
 from custom_components.vestahome.library_host import DATA_KEY as LIBRARY_KEY
 from custom_components.vestahome.library_host import LibraryHost
 from custom_components.vestahome.library_installation import InstallationRepository
@@ -88,9 +96,17 @@ class ClientTransportTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_revoked_computer_can_retry_only_its_exact_saved_context(self):
         request = await self.prepare_resume()
-        row = dict(user=self.principal.user_id, token=self.principal.token_id, approved=False)
+        row = dict(
+            user=self.principal.user_id, token=self.principal.token_id, approved=False, group="g"
+        )
         self.manager.computers = SimpleNamespace(
-            snapshot=dict(version=1, restore_pending=False, computers={"client-a": row})
+            snapshot=dict(
+                version=2,
+                restore_pending=False,
+                computers={"client-a": row},
+                groups={"g": "User"},
+                aliases={},
+            )
         )
         logger = "custom_components.vestahome.gateway_client_host"
         with self.assertLogs(logger, level="WARNING") as captured:
@@ -127,7 +143,9 @@ class ClientTransportTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_approval_watch_wakes_on_reapproval_without_resuming(self):
         request = await self.prepare_resume()
-        row = dict(user=self.principal.user_id, token=self.principal.token_id, approved=False)
+        row = dict(
+            user=self.principal.user_id, token=self.principal.token_id, approved=False, group="g"
+        )
         attached = asyncio.Event()
         listeners = set()
 
@@ -137,7 +155,13 @@ class ClientTransportTests(unittest.IsolatedAsyncioTestCase):
             return lambda: listeners.remove(listener)
 
         self.manager.computers = SimpleNamespace(
-            snapshot=dict(version=1, restore_pending=False, computers={"client-a": row}),
+            snapshot=dict(
+                version=2,
+                restore_pending=False,
+                computers={"client-a": row},
+                groups={"g": "User"},
+                aliases={},
+            ),
             library=SimpleNamespace(refresh_changes=SimpleNamespace(add=add, closed=False)),
         )
         self.assertEqual(
@@ -274,123 +298,292 @@ class ClientTransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(read_result(data, "client-a", "challenge-a"))
 
     async def attach_library(self):
-        library = LibraryHost(
-            InstallationRepository(self.root / "library" / "library.sqlite3"), self.execute
-        )
+        path = self.root / "library" / "library.sqlite3"
+        library = LibraryHost(InstallationRepository(path), self.execute)
         self.hass.data[LIBRARY_KEY] = library
-        self.addAsyncCleanup(library.service.async_close)
+        self.addAsyncCleanup(library.async_stop, None)
         await library.async_start()
-        self.assertEqual(library.service.state, "ready")
+        roles = ConnectedRoleStore(path.with_name("roles.sqlite3"))
+        group = str(uuid4())
+
+        def seed():
+            def register(value):
+                value["groups"][group] = "Owner"
+                value["computers"]["client-a"] = {
+                    "user": self.principal.user_id,
+                    "token": self.principal.token_id,
+                    "group": group,
+                    "approved": True,
+                }
+
+            roles.change(roles.read()["revision"], register, lambda: None)
+
+        await self.execute(seed)
+        await library.async_attach_connected_library(roles, lambda: None)
         return library
 
-    def library_request(self, stamp=None, page="categories", after=None):
-        return {
-            "version": 1,
-            "kind": "library-read",
-            "request": "11111111-1111-4111-8111-111111111111",
-            "page": page,
-            "after": after,
-            "stamp": stamp,
-        }
+    async def library_result(self, op, **fields):
+        response = await self.send({"version": 2, "op": op, **fields})
+        self.assertEqual(len(response), 2, response)
+        return json.loads(response[1])["result"]
 
-    async def test_resumed_connection_reads_real_portable_sql_pages_and_pins_stamp(self):
+    async def test_resumed_connection_reads_current_pages_with_verified_generations(self):
         await self.attach_library()
         await self.send(await self.prepare_resume())
         holder = next(iter(self.manager.clients))
         principal = holder.client.principal
-        first = json.loads((await self.send(self.library_request()))[1])
-        self.assertEqual(first["kind"], "categories")
-        self.assertEqual(first["stamp"]["history"], self.identity.history)
-        second = json.loads((await self.send(self.library_request(first["stamp"], "boards")))[1])
-        self.assertEqual(second["stamp"], first["stamp"])
-        self.assertTrue(second["entries"])
+        policy = await self.library_result("policy")
+        categories = await self.library_result("categories")
+        items = await self.library_result("items")
+        self.assertTrue(categories["entries"])
+        self.assertTrue(items["entries"])
+        self.assertEqual(categories["generation"], policy["generation"])
+        self.assertEqual(items["generation"], policy["generation"])
         self.assertIs(holder.client.principal, principal)
-        repeated = json.loads((await self.send(self.library_request(first["stamp"])))[1])
-        self.assertEqual(repeated["stamp"], first["stamp"])
         self.assertEqual(len(self.manager.clients), 1)
 
-    async def mutation_fixture(self):
-        from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
-        from custom_components.vestahome.domain.message import LogicalMessage
+    async def test_combined_page_and_exact_preview_use_read_only_sql_and_reject_stale_reads(self):
+        library, rename = await self.mutation_fixture()
+        repository = library.connected_library.repository
+        identity = rename["arguments"]["identity"]
+        original = repository.database._path.read_bytes()
+        with patch.object(
+            repository.database, "_connect", wraps=repository.database._connect
+        ) as opened:
+            page = await self.library_result(
+                "items", presentation=True, include_categories=True, limit=1
+            )
+            self.assertEqual(opened.call_count, 1)
+            self.assertEqual(opened.call_args.kwargs, {"readonly": True})
+            opened.reset_mock()
+            row = await self.library_result("get", identity=identity, expected_revision="1")
+            self.assertEqual(opened.call_count, 1)
+            self.assertEqual(opened.call_args.kwargs, {"readonly": True})
+        self.assertEqual(row["name"], "Synthetic original")
+        self.assertEqual(row["message"], LogicalMessage.blank().to_data())
+        self.assertEqual(page["generation"], page["category_page"]["generation"])
+        self.assertIsNotNone(page["next_cursor"])
+        self.assertEqual(repository.database._path.read_bytes(), original)
+
+        await self.send(rename)
+        holder = next(iter(self.manager.clients))
+        stale = await self.send(
+            dict(version=2, op="items", presentation=True, limit=1, cursor=page["next_cursor"])
+        )
+        self.assertEqual(stale[1], "unconfirmed")
+        reply = await self.send(dict(version=2, op="get", identity=identity, expected_revision="1"))
+        self.assertEqual(reply[1], "unconfirmed")
+        self.assertEqual(self.manager.clients, {holder})
+        self.assertEqual((await self.library_result("get", identity=identity))["revision"], "2")
+
+        request = library.connected_library.request
+
+        async def retire_after_read(*args):
+            try:
+                return await request(*args)
+            except LibraryError:
+                self.sessions.retire()
+                raise
+
+        with patch.object(library.connected_library, "request", retire_after_read):
+            await self.send(dict(version=2, op="get", identity=identity, expected_revision="1"))
+        self.assertEqual(self.manager.clients, set())
+
+    async def test_retired_library_requests_cannot_reach_read_or_write_workers(self):
+        library = await self.attach_library()
+        resume = await self.prepare_resume()
+        await self.send(resume)
+        create = await self.prepare_mutation(
+            "create",
+            dict(
+                name="Retained board",
+                category_id=SAVED_CATEGORY_ID,
+                message=LogicalMessage.blank().to_data(),
+            ),
+        )
+        outcome = json.loads((await self.send(create))[1])["result"]
+        request_id = str(uuid4())
+        retired = (
+            dict(
+                version=1,
+                kind="library-read",
+                request=request_id,
+                page="categories",
+                after=None,
+                stamp=None,
+            ),
+            dict(
+                version=1,
+                kind="library-mutation",
+                request=request_id,
+                phase="prepare",
+                token=None,
+                proposal=dict(
+                    stamp=dict(
+                        version=1,
+                        coordinator="coordinator-a",
+                        history="history-a",
+                        collection=str(uuid4()),
+                        generation="7",
+                    ),
+                    command="rename",
+                    identity=str(uuid4()),
+                    revision="3",
+                    name="Synthetic",
+                    category=None,
+                ),
+            ),
+        )
+        with patch.object(
+            library.connected_library,
+            "request",
+            side_effect=AssertionError("Retired Library frame reached the worker"),
+        ) as worker:
+            for frame in retired:
+                with self.subTest(kind=frame["kind"]):
+                    self.assertEqual((await self.send(frame))[1], "unconfirmed")
+                    await self.reconnect_library(resume)
+            worker.assert_not_called()
+        self.assertEqual(await self.library_result("reconcile", token=create["token"]), outcome)
+        identity, revision = outcome["references"][0]
+        detail = await self.library_result("get", identity=identity, expected_revision=revision)
+        self.assertEqual((detail["name"], detail["revision"]), ("Retained board", "1"))
+        self.assertEqual((await self.library_result("policy"))["generation"], outcome["generation"])
+
+    async def reconnect_library(self, resume):
+        self.assertEqual(self.manager.clients, set())
+        self.connection = SimpleNamespace(**(vars(self.connection) | {"subscriptions": {}}))
+        response = await self.send(resume)
+        self.assertEqual(len(response), 2, response)
+
+    async def prepare_mutation(self, command, arguments, **scope):
+        policy = await self.library_result("policy")
+        request = dict(
+            version=2,
+            collection=policy["collection"],
+            command=command,
+            arguments=arguments,
+            generation=policy["generation"],
+            **scope,
+        )
+        prepared = await self.library_result(
+            "prepare", **{k: v for k, v in request.items() if k != "version"}
+        )
+        return dict(request, op="execute", token=prepared["token"], confirmed=False, rejections=2)
+
+    async def test_cancel_after_commit_recovers_exact_original_on_a_new_connection(self):
+        from custom_components.vestahome.domain.message import NoteMessage
 
         library = await self.attach_library()
-        service = library.service
-        token = await service.async_prepare(
-            "create", "Synthetic original", SAVED_CATEGORY_ID, LogicalMessage.blank()
-        )
-        saved = await service.async_execute(
-            token, "create", "Synthetic original", SAVED_CATEGORY_ID, LogicalMessage.blank()
-        )
+        resume = await self.prepare_resume()
+        await self.send(resume)
+        repository = library.connected_library.repository
+        for product, frame in (("Flagship", LogicalMessage.blank()), ("Note", NoteMessage.blank())):
+            with self.subTest(product=product):
+                scope = {"product": "Note"} if product == "Note" else {}
+                create = await self.prepare_mutation(
+                    "create",
+                    dict(
+                        name="Original",
+                        category_id=SAVED_CATEGORY_ID,
+                        message=frame.to_data(),
+                    ),
+                    **scope,
+                )
+                created = json.loads((await self.send(create))[1])["result"]
+                identity = created["references"][0][0]
+                request = await self.prepare_mutation(
+                    "rename", dict(identity=identity, revision="1", name="Committed"), **scope
+                )
+                committed, release = Event(), Event()
+
+                def hold_reply(committed=committed, release=release):
+                    committed.set()
+                    if not release.wait(10):
+                        raise AssertionError("Synthetic reply was not released")
+
+                with patch.object(repository, "_after_commit", hold_reply):
+                    before = len(self.responses)
+                    task = asyncio.create_task(self.send(request))
+                    try:
+                        async with asyncio.timeout(5):
+                            while not committed.is_set():
+                                await asyncio.sleep(0.001)
+                        task.cancel()
+                        with self.assertRaises(asyncio.CancelledError):
+                            await task
+                        self.assertIsNotNone(library.service._worker)
+                    finally:
+                        release.set()
+                        await asyncio.gather(task, return_exceptions=True)
+                        async with asyncio.timeout(5):
+                            while library.service._worker is not None:
+                                await asyncio.sleep(0.001)
+
+                self.assertEqual(len(self.responses), before)
+                self.connection = SimpleNamespace(**(vars(self.connection) | {"subscriptions": {}}))
+                await self.send(resume)
+                later = await self.prepare_mutation(
+                    "rename", dict(identity=identity, revision="2", name="Later edit"), **scope
+                )
+                await self.send(later)
+                original = await self.library_result("reconcile", token=request["token"], **scope)
+                self.assertEqual(original["references"], [[identity, "2"]])
+                detail = await self.library_result("get", identity=identity, **scope)
+                self.assertEqual((detail["name"], detail["revision"]), ("Later edit", "3"))
+
+    async def mutation_fixture(self):
+        library = await self.attach_library()
         await self.send(await self.prepare_resume())
-        page = json.loads((await self.send(self.library_request()))[1])
-        request = {
-            "version": 1,
-            "kind": "library-mutation",
-            "request": "33333333-3333-4333-8333-333333333333",
-            "phase": "prepare",
-            "proposal": {
-                "stamp": page["stamp"],
-                "command": "rename",
-                "identity": saved.references[0][0],
-                "revision": "1",
-                "name": "Synthetic renamed",
-                "category": None,
-            },
-            "token": None,
-        }
+        create = await self.prepare_mutation(
+            "create",
+            dict(
+                name="Synthetic original",
+                category_id=SAVED_CATEGORY_ID,
+                message=json.loads(LogicalMessage.blank().to_json()),
+                private=False,
+            ),
+        )
+        created = json.loads((await self.send(create))[1])["result"]
+        request = await self.prepare_mutation(
+            "rename",
+            dict(identity=created["references"][0][0], revision="1", name="Synthetic renamed"),
+        )
         return library, request
 
-    async def test_typed_mutations_use_real_sql_and_reconcile_original_without_replay(self):
-        from custom_components.vestahome.gateway_library_mutation_wire import (
-            read_request,
-            read_response,
+    async def read_saved(self, library, request):
+        identity = request["arguments"]["identity"]
+        selected = await self.execute(lambda: library.service._repository.repository)
+        return await self.execute(
+            lambda: CatalogRepository._transaction(
+                selected, lambda catalog: catalog.records.item(identity)
+            )
         )
 
+    async def test_current_mutation_reconciles_exact_original_without_replay(self):
         library, request = await self.mutation_fixture()
-        prepared = json.loads((await self.send(request))[1])
-        self.assertEqual(prepared["status"], "prepared")
-        self.assertIsNotNone(
-            read_response(json.dumps(prepared).encode(), read_request(json.dumps(request).encode()))
-        )
-        request.update(phase="execute", token=prepared["token"])
-        result = json.loads((await self.send(request))[1])
-        self.assertEqual(result["status"], "committed")
-        self.assertEqual(result["result"]["revision"], "2")
-        self.assertEqual(
-            (await library.service.async_get(request["proposal"]["identity"])).name,
-            "Synthetic renamed",
-        )
-        self.assertEqual(json.loads((await self.send(request))[1]), result)
-        request["phase"] = "reconcile"
-        lookup = json.loads((await self.send(request))[1])
-        self.assertEqual(lookup["result"], result["result"])
+        result = json.loads((await self.send(request))[1])["result"]
+        self.assertEqual(result["references"], [[request["arguments"]["identity"], "2"]])
+        self.assertEqual((await self.read_saved(library, request)).name, "Synthetic renamed")
+        self.assertEqual(json.loads((await self.send(request))[1])["result"], result)
+        self.assertEqual(await self.library_result("reconcile", token=request["token"]), result)
 
-    async def test_typed_conflict_and_mismatched_receipt_are_fixed_private_safe_failures(self):
+    async def test_stale_preparation_returns_fixed_conflict_without_private_details(self):
         library, request = await self.mutation_fixture()
-        prepared = json.loads((await self.send(request))[1])
-        token = await library.service.async_prepare(
-            "rename", request["proposal"]["identity"], 1, "Concurrent"
+        concurrent = await self.prepare_mutation(
+            "rename", request["arguments"] | {"name": "Concurrent"}
         )
-        await library.service.async_execute(
-            token, "rename", request["proposal"]["identity"], 1, "Concurrent"
-        )
-        request.update(phase="execute", token=prepared["token"])
-        result = json.loads((await self.send(request))[1])
-        self.assertEqual(
-            (result["status"], result["code"], result["result"]), ("failed", "conflict", None)
-        )
-        request["proposal"]["name"] = "Different proposal"
-        result = json.loads((await self.send(request))[1])
-        self.assertEqual(result["code"], "invalid")
-        self.assertNotIn("Concurrent", json.dumps(result))
-        self.assertEqual(library.service.state, "ready")
+        await self.send(concurrent)
+        outcome = json.loads((await self.send(request))[1])["result"]
+        self.assertEqual(outcome["rejection"], "stale_generation")
+        self.assertEqual(outcome["token"], request["token"])
+        self.assertNotIn("Concurrent", json.dumps(outcome))
+        self.assertEqual((await self.read_saved(library, request)).name, "Concurrent")
 
     async def test_library_replacement_before_mutation_commit_rolls_back_and_suppresses_delivery(
         self,
     ):
         library, request = await self.mutation_fixture()
-        prepared = json.loads((await self.send(request))[1])
-        request.update(phase="execute", token=prepared["token"])
         self.entered.clear()
         self.release.clear()
         before = len(self.responses)
@@ -402,15 +595,11 @@ class ClientTransportTests(unittest.IsolatedAsyncioTestCase):
             self.release.set()
             await task
         self.assertFalse(any(len(value) == 2 for value in self.responses[before:]))
-        self.assertEqual(
-            (await library.service.async_get(request["proposal"]["identity"])).revision, 1
-        )
+        self.assertEqual((await self.read_saved(library, request)).revision, 1)
         self.assertEqual(library.service.state, "ready")
 
     async def test_library_shutdown_before_mutation_commit_retires_worker_permit(self):
         library, request = await self.mutation_fixture()
-        prepared = json.loads((await self.send(request))[1])
-        request.update(phase="execute", token=prepared["token"])
         self.entered.clear()
         self.release.clear()
         task = asyncio.create_task(self.send(request))
@@ -421,25 +610,19 @@ class ClientTransportTests(unittest.IsolatedAsyncioTestCase):
             self.release.set()
             await task
         self.assertEqual(library.service._gateway_fences, set())
-        item = await self.execute(
-            lambda: library.service._repository.repository.get(request["proposal"]["identity"])
-        )
-        self.assertEqual(item.revision, 1)
+        self.assertEqual((await self.read_saved(library, request)).revision, 1)
 
-    async def test_typed_mutation_without_same_socket_resume_never_invokes_worker(self):
-        from unittest.mock import patch
-
+    async def test_current_mutation_without_same_socket_resume_never_invokes_worker(self):
         library, request = await self.mutation_fixture()
         next(iter(self.manager.clients)).close()
-        with patch.object(library.service, "async_gateway_mutation") as worker:
-            response = await self.send(request)
-            self.assertEqual(response[1], "unconfirmed")
+        with patch.object(library.connected_library, "request") as worker:
+            self.assertEqual((await self.send(request))[1], "unconfirmed")
             worker.assert_not_called()
 
-    async def test_cancelled_typed_mutation_retains_sql_and_rolls_back_without_late_delivery(self):
+    async def test_cancelled_current_mutation_retains_sql_and_rolls_back_without_late_delivery(
+        self,
+    ):
         library, request = await self.mutation_fixture()
-        prepared = json.loads((await self.send(request))[1])
-        request.update(phase="execute", token=prepared["token"])
         self.entered.clear()
         self.release.clear()
         before = len(self.responses)
@@ -457,85 +640,84 @@ class ClientTransportTests(unittest.IsolatedAsyncioTestCase):
                 while library.service._worker is not None:
                     await asyncio.sleep(0.001)
         self.assertFalse(any(len(value) == 2 for value in self.responses[before:]))
-        self.assertEqual(
-            (await library.service.async_get(request["proposal"]["identity"])).revision, 1
-        )
+        self.assertEqual((await self.read_saved(library, request)).revision, 1)
 
-    async def test_library_read_without_resume_never_invokes_worker(self):
+    async def test_current_library_read_without_resume_never_invokes_worker(self):
         library = await self.attach_library()
-        from unittest.mock import patch
-
-        with patch.object(library.service, "async_gateway_portable_read") as read:
-            result = await self.send(self.library_request())
+        with patch.object(library.connected_library, "request") as worker:
+            result = await self.send(dict(version=2, op="categories"))
         self.assertEqual(result[1], "unconfirmed")
-        read.assert_not_called()
+        worker.assert_not_called()
         self.assertEqual(self.manager.clients, set())
-
-    async def test_library_stamp_mismatch_closes_connection_without_empty_success(self):
-        await self.attach_library()
-        await self.send(await self.prepare_resume())
-        first = json.loads((await self.send(self.library_request()))[1])
-        stamp = first["stamp"] | {"generation": str(int(first["stamp"]["generation"]) + 1)}
-        result = await self.send(self.library_request(stamp, "boards"))
-        self.assertEqual(result[1], "unconfirmed")
-        self.assertEqual(self.manager.clients, set())
-        self.assertEqual(self.sessions._sessions, {})
 
     async def test_library_revocation_during_retained_worker_suppresses_private_reply(self):
-        await self.attach_library()
-        await self.send(await self.prepare_resume())
-        self.entered.clear()
-        self.release.clear()
-        before = len(self.responses)
-        task = asyncio.create_task(self.send(self.library_request()))
-        try:
-            await asyncio.wait_for(self.entered.wait(), 5)
-            self.auth.revoke_token(self.token.id)
-        finally:
-            self.release.set()
-            await task
-        self.assertFalse(any(len(value) == 2 for value in self.responses[before:]))
-        self.assertEqual(self.manager.clients, set())
+        await self.verify_pending_read_retired(lambda: self.auth.revoke_token(self.token.id))
 
     async def test_replaced_library_owner_cannot_deliver_a_late_page(self):
+        await self.verify_pending_read_retired(lambda: self.hass.data.pop(LIBRARY_KEY))
+
+    async def test_cancelled_library_page_drains_retained_worker_without_delivering(self):
+        library = await self.attach_library()
+        resume = await self.prepare_resume()
+        await self.send(resume)
+        self.entered.clear()
+        self.release.clear()
+        before = len(self.responses)
+        task = asyncio.create_task(self.send(dict(version=2, op="categories")))
+        try:
+            await asyncio.wait_for(self.entered.wait(), 5)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            self.assertIsNotNone(library.service._worker)
+        finally:
+            self.release.set()
+            await asyncio.gather(task, return_exceptions=True)
+            async with asyncio.timeout(5):
+                while library.service._worker is not None:
+                    await asyncio.sleep(0.001)
+        self.assertEqual(len(self.responses), before)
+        self.connection = SimpleNamespace(**(vars(self.connection) | {"subscriptions": {}}))
+        await self.send(resume)
+        self.assertTrue((await self.library_result("categories"))["entries"])
+
+    async def verify_pending_read_retired(self, retire):
         await self.attach_library()
         await self.send(await self.prepare_resume())
         self.entered.clear()
         self.release.clear()
         before = len(self.responses)
-        task = asyncio.create_task(self.send(self.library_request()))
+        task = asyncio.create_task(self.send(dict(version=2, op="categories")))
         try:
             await asyncio.wait_for(self.entered.wait(), 5)
-            self.hass.data.pop(LIBRARY_KEY)
+            retire()
         finally:
             self.release.set()
             await task
         self.assertFalse(any(len(value) == 2 for value in self.responses[before:]))
         self.assertEqual(self.manager.clients, set())
 
-    def test_library_request_rejects_mutations_duplicates_malformed_and_unpinned_cursors(self):
-        value = self.library_request()
-        self.assertIsNotNone(read_request(json.dumps(value).encode()))
+    def test_current_library_parser_rejects_malformed_frames_and_unknown_fields(self):
+        value = {"version": 2, "op": "items", "limit": 1}
+        self.assertEqual(parse(json.dumps(value))["limit"], 1)
         for changed in (
             value | {"version": True},
             value | {"extra": 0},
-            value | {"page": "delete"},
-            value | {"request": "00000000-0000-0000-0000-000000000000"},
-            value | {"page": "boards"},
-            value | {"stamp": {}},
-            value | {"after": "11111111-1111-4111-8111-111111111111"},
-            value | {"request": "\ud800"},
+            value | {"op": "delete"},
+            value | {"limit": True},
+            value | {"cursor": {}},
+            value | {"category_id": "\ud800"},
         ):
-            self.assertIsNone(read_request(json.dumps(changed).encode()))
+            with self.subTest(request=changed), self.assertRaises(ValueError):
+                parse(json.dumps(changed))
         for raw in (
-            b"\xff",
-            b"[]",
-            b'{"x":NaN}',
-            b"[" * 10000,
-            b" " * 4097,
-            json.dumps(value).encode().replace(b'"version":', b'"version":1,"version":'),
+            "[]",
+            '{"version":2,"op":"items","limit":NaN}',
+            "[" * 10000,
+            json.dumps(value).replace('"version":', '"version":2,"version":'),
         ):
-            self.assertIsNone(read_request(raw))
+            with self.assertRaises(ValueError):
+                parse(raw)
 
     async def test_default_no_provider_is_fixed_unavailable_and_creates_nothing(self):
         self.hass.data.pop(STATE_KEY)
@@ -716,13 +898,13 @@ class ClientTransportTests(unittest.IsolatedAsyncioTestCase):
         entered, release = asyncio.Event(), asyncio.Event()
         dispatch = gateway_client_host._dispatch
 
-        async def hold_preview(manager, client, payload, library, current, closed):
+        async def hold_preview(manager, client, payload, library, current, closed, **options):
             if json.loads(payload).get("op") == preview["op"]:
                 current()
                 entered.set()
                 await release.wait()
                 return b'{"version":2,"result":{}}'
-            return await dispatch(manager, client, payload, library, current, closed)
+            return await dispatch(manager, client, payload, library, current, closed, **options)
 
         with patch.object(gateway_client_host, "_dispatch", hold_preview):
             task = asyncio.create_task(self.send(preview, request_id=2, rotation_preview=True))
@@ -731,10 +913,10 @@ class ClientTransportTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(
                     (await self.send(preview, request_id=3, rotation_preview=True))[1], "busy"
                 )
-                prepared = json.loads((await self.send(mutation, request_id=4))[1])
-                execution = dict(mutation, phase="execute", token=prepared["token"])
-                committed = json.loads((await self.send(execution, request_id=5))[1])
-                self.assertEqual(committed["status"], "committed")
+                committed = json.loads((await self.send(mutation, request_id=4))[1])["result"]
+                self.assertEqual(
+                    committed["references"], [[mutation["arguments"]["identity"], "2"]]
+                )
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -804,7 +986,7 @@ class ClientTransportTests(unittest.IsolatedAsyncioTestCase):
     async def test_denied_unpair_survives_restart_and_cannot_be_restored(self):
         await self.commit()
         await self.coordinator.activate()
-        store = UnpairReviewStore(self.root / "unpair-review.json", self.execute)
+        store = UnpairReviewStore(self.ledger, self.execute)
         self.manager.unpair_store = store
         submission = json.loads(self.payload)
         submission["operationId"] = "remove-a"
@@ -813,12 +995,29 @@ class ClientTransportTests(unittest.IsolatedAsyncioTestCase):
         query = {key: value for key, value in submission.items() if key != "request"}
         query.update(kind="reconcile-request", challenge="fresh-lookup")
         self.assertEqual(json.loads((await self.send(query))[1])["status"], "unknown")
-        await self.manager.reject(self.reviewer, self.manager.pending.identity)
+        # Before commit, retain the review and publish no denial.
+        with (
+            patch.object(store, "_commit", side_effect=OSError("before commit")),
+            self.assertRaises(ApprovalError),
+        ):
+            await self.manager.reject(self.reviewer, self.manager.pending.identity)
+        self.assertIsNotNone(await store.async_load())
+        self.assertEqual(json.loads((await self.send(query))[1])["status"], "unknown")
+        commit = store._commit
+
+        def lose_reply(connection):
+            commit(connection)
+            raise OSError("after commit")
+
+        with patch.object(store, "_commit", side_effect=lose_reply):
+            result = await self.manager.reject(self.reviewer, self.manager.pending.identity)
+        self.assertEqual(result, {"state": "rejected", "pending": None})
+        self.assertIsNone(await store.async_load())
         self.assertEqual(json.loads((await self.send(query))[1])["status"], "denied")
         for transport in tuple(self.manager.clients):
             transport.close()
         self.manager = self.hass.data[STATE_KEY] = GatewayManagement(self.manager.sessions)
-        self.manager.unpair_store = UnpairReviewStore(store.path, self.execute)
+        self.manager.unpair_store = UnpairReviewStore(self.ledger, self.execute)
         self.token.created_at = datetime.now(UTC)
         await self.manager.restore_pending_unpair(self.hass, lambda owner: owner is self.owner)
         self.assertIsNone(self.manager.pending)
@@ -835,7 +1034,7 @@ class ClientTransportTests(unittest.IsolatedAsyncioTestCase):
     async def test_unpair_staging_cannot_remove_registration_without_browser_approval(self):
         await self.commit()
         await self.coordinator.activate()
-        store = UnpairReviewStore(self.root / "unpair-review.json", self.execute)
+        store = UnpairReviewStore(self.ledger, self.execute)
         self.manager.unpair_store = store
         notifications = []
         self.manager.notify_unpair = notifications.append
@@ -858,12 +1057,13 @@ class ClientTransportTests(unittest.IsolatedAsyncioTestCase):
         for transport in tuple(self.manager.clients):
             transport.close()
         self.manager = self.hass.data[STATE_KEY] = GatewayManagement(self.manager.sessions)
-        self.manager.unpair_store = UnpairReviewStore(store.path, self.execute)
+        self.manager.unpair_store = UnpairReviewStore(self.ledger, self.execute)
         self.manager.notify_unpair = notifications.append
         self.token.created_at = datetime.now(UTC)
         await self.manager.restore_pending_unpair(self.hass, lambda owner: owner is self.owner)
         pending = self.manager.pending
         self.assertNotEqual(pending.identity, original)
+        self.assertEqual(pending.submission, read_document(json.dumps(submission).encode()))
         self.assertIsNone(self.manager.status(self.reviewer)["pending"]["confirmation"])
         self.assertEqual(notifications, [True, False, True])
         reviewed = await self.manager.review(

@@ -2,8 +2,7 @@
 
 import json
 
-from .publication_author import PREFIX
-from .user_profiles import ASSISTANT_NAME
+from .publication_author import ASSISTANT_NAME, PREFIX
 
 
 def present(

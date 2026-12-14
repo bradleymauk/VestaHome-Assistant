@@ -3,12 +3,20 @@
 import json
 import unittest
 from functools import partial
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 from custom_components.vestahome.connected_library_wire import parse
-from custom_components.vestahome.domain.assistant_playground import assistant_playground_identity
+from custom_components.vestahome.domain.assistant_playground import (
+    VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
+    assistant_playground_identity,
+)
+from custom_components.vestahome.domain.history import NOTE_HISTORY_TARGET, HistoryError
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.gateway_shared_settings import BoardBindings
+from custom_components.vestahome.history_installation import HistoryInstallation
+from custom_components.vestahome.note_playground import NotePlayground
 from custom_components.vestahome.playground_presentation import AssistantPlaygroundTarget
 from tests import test_connected_publication as publication_tests
 from tests.test_connected_library import ConnectedLibraryFixture, live
@@ -29,7 +37,8 @@ class ConnectedTargetsTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         identity = assistant_playground_identity(self.value["coordinator"])
         virtual = AssistantPlaygroundTarget(identity, "native_virtual", "Degree")
         self.library.assistant_playground = lambda: virtual
-        before = await self.worker(self.library.service._repository.get_playground)
+        self.library.service._history = HistoryInstallation(self.directory / "history.sqlite3")
+        before = await self.library.service.async_get_playground()
         generation = (await self.send("alice", "policy"))["generation"]
         result = await self.catalog()
         self.assertEqual(result["format"], 1)
@@ -45,7 +54,7 @@ class ConnectedTargetsTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
             ),
         )
         self.assertEqual((await self.send("alice", "policy"))["generation"], generation)
-        self.assertEqual(await self.worker(self.library.service._repository.get_playground), before)
+        self.assertEqual(await self.library.service.async_get_playground(), before)
         self.assertEqual(self.sends, [])
         self.assertEqual(self.host.permits, {})
         self.assertEqual(json.dumps(result).count("native_virtual"), 0)
@@ -119,21 +128,33 @@ class ConnectedTargetsTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         identity = assistant_playground_identity(self.value["coordinator"])
         virtual = AssistantPlaygroundTarget(identity, "native_virtual", "Degree")
         self.library.assistant_playground = lambda: virtual
+        self.library.note_playground = SimpleNamespace(
+            target_presentation=AsyncMock(return_value=(7, True, {})),
+            target_presentation_epoch=7,
+        )
         self.library.target_presentation = lambda: {
-            "synthetic": ("physical", "Native room", "mdi:sofa"),
-            "native_virtual": ("playground", "Office"),
+            "synthetic": ("physical", "Native room", "mdi:sofa", None, "Front hall"),
+            "native_virtual": ("playground", "Office", None, "White", "Flagship virtual"),
+            NOTE_HISTORY_TARGET: ("playground", "", None, None, "Note virtual"),
         }
         current = await self.catalog(format=2)
         self.assertEqual(current["format"], 2)
         rows = {row["id"]: row for row in current["targets"]}
         self.assertEqual(rows[identity]["kind"], "playground")
         self.assertEqual(rows[identity]["location"], "Office")
+        self.assertEqual(rows[identity]["appearance"], "White")
         self.assertEqual(rows[BOARD]["location"], "Native room")
         self.assertEqual(rows[BOARD]["location_icon"], "mdi:sofa")
+        self.assertEqual(rows[BOARD]["name"], "Front hall")
+        self.assertEqual(rows[identity]["name"], "Flagship virtual")
+        self.assertEqual(rows[VIRTUAL_NOTE_PLAYBACK_TARGET_ID]["name"], "Note virtual")
         self.assertNotIn("location_icon", rows[identity])
         legacy = await self.catalog()
         self.assertEqual(legacy["format"], 1)
         self.assertEqual(set(legacy["targets"][0]), {"id", "name", "special_bit"})
+        self.assertEqual(
+            {row["name"] for row in legacy["targets"]}, {"Synthetic board", virtual.name}
+        )
         self.assertEqual(self.sends, [])
 
     async def test_missing_or_changed_native_presentation_never_returns_guessed_metadata(self):
@@ -144,7 +165,9 @@ class ConnectedTargetsTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         def changed():
             nonlocal calls
             calls += 1
-            return {"synthetic": ("physical", "Before" if calls == 1 else "After")}
+            return {
+                "synthetic": ("physical", "Office", None, None, "Before" if calls == 1 else "After")
+            }
 
         self.library.target_presentation = changed
         with self.assertRaises(LibraryError):
@@ -152,6 +175,29 @@ class ConnectedTargetsTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         self.library.target_presentation = lambda: {"synthetic": ("playground", "Office")}
         with self.assertRaises(LibraryError):
             await self.catalog(format=2)
+
+    async def test_unavailable_note_storage_does_not_block_verified_flagship_targets(self):
+        class UnavailableStore:
+            async def async_load(self):
+                raise HistoryError("invalid_note_schedule_ledger")
+
+        identity = assistant_playground_identity(self.value["coordinator"])
+        self.library.assistant_playground = lambda: AssistantPlaygroundTarget(
+            identity, "native_virtual", "Degree"
+        )
+        self.library.target_presentation = lambda: {
+            "synthetic": ("physical", "Native room"),
+            "native_virtual": ("playground", "Office"),
+        }
+        self.library.note_playground = NotePlayground(UnavailableStore())
+
+        self.assertEqual(
+            {row["id"] for row in (await self.catalog(format=2))["targets"]},
+            {
+                BOARD,
+                identity,
+            },
+        )
 
     async def test_target_presentation_format_is_exact_and_does_not_extend_other_operations(self):
         for value in (1, 3, True, "2", None):

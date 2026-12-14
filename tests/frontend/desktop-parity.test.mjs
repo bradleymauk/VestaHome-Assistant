@@ -53,10 +53,14 @@ test('A cancelled collision is validation, not a storage retry, while unresolved
   assert.equal(retry.hidden,false);assert.equal(outcome.hidden,false);
 });
 
-test('Compact actions share 36 px geometry and Library tabs have their own contrasting surface',()=>{
+test('Compact actions share 36 px geometry and Vestaboards tabs reuse the Library tab surface',()=>{
   assert.match(styles,/\.saved-board-actions button,\.history-actions button,\.settings-category-actions button\{[^}]*height:36px;min-height:36px;max-height:36px/);
   const layout=readFileSync(new URL('../../custom_components/vestahome/frontend/library-layout.js',import.meta.url),'utf8');
-  assert.match(layout,/library-tabs>\[data-view\]\[aria-pressed="true"\][^}]*border-bottom-color:var\(--vh-text-accent/);
+  const settings=readFileSync(new URL('../../custom_components/vestahome/frontend/board-settings-panel.js',import.meta.url),'utf8');
+  const library=readFileSync(new URL('../../custom_components/vestahome/frontend/library-panel.js',import.meta.url),'utf8');
+  assert.match(settings,/class="library-tab-strip" data-board-tabs/);
+  assert.match(library,/tabStrip\.classList\.add\('library-tab-strip'\)/);
+  assert.match(styles,/\.library-tab-strip>\[role="tab"\]:is\([^)]*aria-selected="true"[^)]*\)[^}]*border-bottom-color:var\(--vh-text-accent/);
   assert.match(layout,/data-library-layout\]\{[^}]*background:var\(--vh-surface-card\)/);
 });
 

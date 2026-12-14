@@ -108,12 +108,12 @@ export class ConnectedScheduleWriter{
       await reader.check(scope.policy,hass,scope.epoch);
       require(reader.scope===scope&&this.originals.key===key&&!this.pending);
       // Retain before dispatch, including a policy failure after a successful commit.
-      const {confirmed=false,savedRotation,...command}=change;
+      const {confirmed=false,savedRotation,source_id,...command}=change;
       const rotation=change.op!=='resume'&&(command.definition?.message?.kind==='rotation'||row?.content_kind==='rotation');
       const request=change.op==='retime'
         ? {op:'schedule_retime',collection:scope.page.collection,store_id:change.store_id,generation:change.generation,id:row.id,revision:String(row.revision),operation:change.request_id,policy_revision:scope.policy.policy_revision,target_id:change.definition.target_id,local:change.definition.local,repeat:change.definition.repeat,confirmed}
         : {op:rotation?'schedule_rotation_change':'schedule_change',collection:scope.page.collection,change:command,private:rotation,confirmed,
-          ...(savedRotation?{saved_rotation:savedRotation}:{})};
+          ...(savedRotation?{saved_rotation:savedRotation}:{}),...(source_id?{source_id}:{})};
       const original={connected:true,collection:scope.page.collection,store_id:scope.page.store_id,operation:change.request_id};
       await settleScheduleChange({
         retain:()=>this.originals.retain(key,original),

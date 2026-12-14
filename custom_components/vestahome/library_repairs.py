@@ -7,9 +7,7 @@ from .const import DOMAIN
 
 _STORAGE_ISSUE = "library_storage_admission"
 _ROLES_ISSUE = "library_role_admission"
-_ACTIONABLE = frozenset(
-    {"invalid_library_store", "library_upgrade_failed", "unsupported_library_schema"}
-)
+_ACTIONABLE = frozenset({"invalid_library_store", "unsupported_library_schema"})
 
 
 @callback

@@ -33,13 +33,15 @@ class ConnectedHashtagTests(ConnectedLibraryFixture, unittest.TestCase):
                 "alice", "library_metadata", collection=collection, generation=generation
             )
         self.assertEqual(connect.call_count, 1)
-        active = batch["active_board_tags"]
+        self.assertEqual(batch["format"], 2)
+        self.assertNotIn("active_board_tags", batch)
+        self.assertNotIn("deleted_board_tags", batch)
+        query = dict(collection=collection, tags=[], match_all=True, trashed=False, limit=64)
+        active = self.request("alice", "metadata_items", **query, cursor=None)
         self.assertEqual(active["generation"], generation)
         self.assertEqual(len(active["items"]), 64)
-        self.assertEqual(
-            [row["id"] for row in batch["deleted_board_tags"]["items"]], [deleted["id"]]
-        )
-        query = dict(collection=collection, tags=[], match_all=True, trashed=False, limit=64)
+        trash = self.request("alice", "metadata_items", **(query | {"trashed": True}), cursor=None)
+        self.assertEqual([row["id"] for row in trash["items"]], [deleted["id"]])
         tail = self.request("alice", "metadata_items", **query, cursor=active["next"])
         identities = {row["id"] for row in active["items"] + tail["items"]}
         self.assertEqual(identities, visible)

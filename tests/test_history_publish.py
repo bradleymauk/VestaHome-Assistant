@@ -16,7 +16,6 @@ from custom_components.vestahome.history_capture import PublishHistory
 from custom_components.vestahome.history_installation import HistoryInstallation
 from custom_components.vestahome.library_host import LibraryHost
 from custom_components.vestahome.library_installation import InstallationRepository
-from custom_components.vestahome.library_repository import SqliteLibrary
 from tests.queued_work import assert_queued
 from tests.test_animation_player import SocketFreeTestLoop
 
@@ -29,10 +28,9 @@ class HistoryPublishTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(directory.cleanup)
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.addCleanup(self.pool.shutdown, wait=True)
-        path = Path(directory.name)
-        self.library = SqliteLibrary(path / "library.sqlite3")
+        path = Path(directory.name) / "content"
+        self.library = InstallationRepository(path / "library.sqlite3")
         self.history = HistoryInstallation(path / "history.sqlite3")
-        await self.worker(self.library.database.create)
         self.host = LibraryHost(self.library, self.worker, history=self.history)
         self.service = self.host.service
         self.addAsyncCleanup(self.service.async_close)
@@ -123,24 +121,6 @@ class HistoryPublishTests(unittest.IsolatedAsyncioTestCase):
         page = await self.request({"op": "list"})
         self.assertEqual(len(page["entries"]), 1)
 
-    async def test_first_owned_virtual_capture_needs_no_pairing_and_commits_current_with_history(
-        self,
-    ):
-        directory = self.library.database._path.parent / "owned"
-        installation = InstallationRepository(directory / "library.sqlite3", connected_fresh=True)
-        history = HistoryInstallation(directory / "history.sqlite3")
-        host = LibraryHost(installation, self.worker, history=history)
-        self.addAsyncCleanup(host.service.async_close)
-        await host.async_start()
-        publisher = PublishHistory(
-            host.service, "virtual", lambda: "Synthetic Playground", "playground"
-        )
-        self.addAsyncCleanup(publisher.async_close)
-        current = await publisher.async_virtual(publisher.prepare(self.message), 0)
-        self.assertEqual((current.revision, publisher.status), (1, "saved"))
-        metadata, entries = await host.service.async_history_metadata()
-        self.assertEqual((metadata.revision, len(entries)), (1, 1))
-
     async def test_missing_history_blocks_virtual_current_without_empty_fallback(self):
         await self.initialize()
         await self.worker(self.history._store._path.unlink)
@@ -149,7 +129,8 @@ class HistoryPublishTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(HistoryError):
             await publisher.async_virtual(publisher.prepare(self.message), 0)
         self.assertEqual(publisher.status, "failed")
-        self.assertEqual((await self.service.async_get_playground()).revision, 0)
+        with self.assertRaises(HistoryError):
+            await self.service.async_get_playground()
         self.assertFalse(self.history._store._path.exists())
 
     async def test_physical_ack_captures_submission_and_admission_label_not_later_edits(self):

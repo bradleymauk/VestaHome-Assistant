@@ -1,39 +1,41 @@
-"""Transaction-local schema-six overlay primitives, not runtime command admission.
+"""Transaction-local catalog overlay reads and writes.
 
 The owner must validate startup, serialize one same-thread transaction, roll back
 on failure, advance generation once when changed and acknowledge only after COMMIT.
-These primitives are used by the private catalog command candidate, never an HA
-entry point; runtime registration remains a separate admission gate.
+The connected Library owns command admission.
 """
 
 from dataclasses import replace
 from datetime import UTC, datetime
 
+from .connected_library_schema import OPERATION_PRODUCT_VERSION
 from .domain._library_names import SAVED_CATEGORY_ID
 from .domain.catalog_library import CatalogOverlay
 from .domain.library import LibraryError, _identity
 from .domain.library_names import comparison_key, mutable_board_identity
-from .library_catalog_schema import CATALOG_ID, CATALOG_SCHEMA_VERSION, asset_row, baseline
+from .library_catalog_schema import CATALOG_ID, asset_row, baseline
 from .library_database import LibraryDatabase, LibraryStorageError, _off_loop
 
 
 class CatalogRecords:
     """Point reads and metadata writes over the caller's owned transaction."""
 
-    def __init__(
-        self, records, text, *, now=lambda: datetime.now(UTC), schema_version=CATALOG_SCHEMA_VERSION
-    ):
+    def __init__(self, records, text, *, now=lambda: datetime.now(UTC)):
         _off_loop()
         self.records, self.connection = records, records.connection
         self.now = now
         if not self.connection.in_transaction:
             raise LibraryStorageError("catalog_transaction_required")
         metadata = LibraryDatabase._metadata(
-            self.connection, integrity=False, expected_version=schema_version
+            self.connection, integrity=False, expected_version=OPERATION_PRODUCT_VERSION
         )
         if records.generation != metadata.generation:
             raise LibraryError("stale_generation")
         self.catalog, digest = baseline(text)
+        self.note_color_field = "Note" in self.catalog.products
+        self.has_mutable_originals = any(
+            asset.preset_key != "FullColorSolid" for asset in self.catalog.assets
+        )
         expected = (1, CATALOG_ID, self.catalog.revision, digest)
         if self.connection.execute(
             "SELECT * FROM catalog_state WHERE length(catalog_id)<=80 AND length(manifest_sha256)=32 LIMIT 2"
@@ -53,7 +55,7 @@ class CatalogRecords:
         if type(self.records.generation) is not int or self.records.generation != current:
             raise LibraryError("stale_generation")
 
-    def get(self, identity):
+    def get(self, identity, *, metadata_only=False):
         """Decode one overlay while returning its original content only from package data."""
         self.guard()
         _identity(identity)
@@ -85,8 +87,13 @@ class CatalogRecords:
             if not hidden and not active:
                 raise ValueError()
             if linked is not None:
-                item = self.records.item(_identity(linked))
-                if not hidden or comparison_key(item.name) != comparison_key(asset.name):
+                linked = _identity(linked)
+                name = (
+                    self.records.item_metadata(linked)["name"]
+                    if metadata_only
+                    else self.records.item(linked).name
+                )
+                if not hidden or comparison_key(name) != comparison_key(asset.name):
                     raise ValueError()
             return CatalogOverlay(
                 identity, revision, bool(hidden), bool(purged), linked, category, rank
@@ -110,7 +117,7 @@ class CatalogRecords:
             raise LibraryError("stale_revision")
         return state
 
-    def linked(self, identity):
+    def linked(self, identity, *, metadata_only=False):
         """Probe the unique replacement association without scanning user payloads."""
         self.guard()
         _identity(identity)
@@ -120,7 +127,29 @@ class CatalogRecords:
         ).fetchone()
         if row is not None and row[0] is None:
             raise LibraryStorageError("invalid_library_store")
-        return self.get(row[0]) if row is not None else None
+        return self.get(row[0], metadata_only=metadata_only) if row is not None else None
+
+    def page_links(self, identities):
+        """Read replacement links for a bounded metadata page without opening frames."""
+        self.guard()
+        identities = tuple(identities)
+        if not identities:
+            return {}
+        placeholders = ",".join("?" for _ in identities)
+        rows = self.connection.execute(
+            "SELECT replacement_id, CASE WHEN length(id)=36 THEN id END "
+            f"FROM catalog_overlays WHERE replacement_id IN ({placeholders})",
+            identities,
+        )
+        links = {}
+        for replacement, original in rows:
+            if original is None or replacement in links:
+                raise LibraryStorageError("invalid_library_store")
+            state = self.get(original, metadata_only=True)
+            if state.replacement_id != replacement:
+                raise LibraryStorageError("invalid_library_store")
+            links[replacement] = state.original_id
+        return links
 
     def update(self, state, **changes):
         """Write one fenced overlay; commit and generation belong to the caller."""

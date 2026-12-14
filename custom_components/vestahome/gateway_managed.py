@@ -6,8 +6,13 @@ from uuid import uuid4
 from .computer_host import KEY
 from .gateway_approvals import ApprovalError, protected_root
 from .gateway_commit_fence import CommitFence
-from .gateway_provisioning_store import ProvisionTarget, inspect, library_collection, provision
-from .library_adoption_receipts import FILENAME, AdoptionReceiptStore
+from .gateway_provisioning_store import (
+    ProvisionTarget,
+    inspect,
+    library_collection,
+    provision,
+    run_provisioning,
+)
 from .library_host import DATA_KEY
 
 
@@ -33,13 +38,7 @@ async def prepare(runtime, configuration, revision):
         raise ApprovalError()
     if computers.snapshot["restore_pending"]:
         raise ApprovalError()
-    # Managed adoption requires a catalog participant. Refuse this feature
-    # before worker dispatch rather than poisoning an otherwise valid legacy
-    # Library with an unsupported cross-store snapshot or creating partial files.
-    if not library.service.catalog_supported:
-        raise ApprovalError()
     directory = Path(runtime.hass.config.path("vestahome", "gateway"))
-    receipts = AdoptionReceiptStore(library.service._repository.database._path.parent / FILENAME)
 
     def check():
         if (
@@ -52,24 +51,24 @@ async def prepare(runtime, configuration, revision):
     fence = CommitFence(check)
 
     def create_if_new():
+        repository = library.service._repository
         target = ProvisionTarget(
             directory,
             configuration.checkpoint_directory,
             configuration.origin,
-            library_collection(library.service._repository),
+            library_collection(repository),
         )
-        state = inspect(target, receipts)
+        state = inspect(target)
         if state["state"] == "fresh":
             from .shared_settings_store import SharedSettingsStore
 
             native_context = SharedSettingsStore.read_context(
-                library.service._repository.database._path.parent / "shared-settings",
+                repository.database._path.parent / "shared-settings",
                 target.collection,
             )
             return provision(
                 target,
-                library.service._repository,
-                receipts,
+                repository,
                 str(uuid4()),
                 "VestaHomeAssistant",
                 fence,
@@ -80,7 +79,7 @@ async def prepare(runtime, configuration, revision):
         return state
 
     try:
-        await library.service._call(create_if_new)
+        await library.service._call(lambda: run_provisioning(create_if_new))
         check()
     finally:
         fence.retire()
@@ -91,5 +90,3 @@ async def activate(runtime, revision):
     await provider.coordinator.activate()
     if not runtime._current(revision):
         raise ApprovalError()
-    library = runtime.hass.data.get(DATA_KEY)
-    await library.adoption.enable(lambda: provider.coordinator.capture_read(provider.owner).check())

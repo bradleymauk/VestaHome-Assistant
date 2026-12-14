@@ -7,16 +7,26 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from functools import partial
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
-from custom_components.vestahome.attribution_store import PUBLICATION_ACTOR
-from custom_components.vestahome.domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
+from custom_components.vestahome.attribution_store import (
+    PUBLICATION_ACTOR,
+    AttributionStore,
+)
+from custom_components.vestahome.domain.assistant_playground import (
+    VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
+)
 from custom_components.vestahome.domain.library import LibraryError
+from custom_components.vestahome.domain.message import NoteMessage
+from custom_components.vestahome.domain.publication_content import encode
 from custom_components.vestahome.domain.shared_settings import SharedSettings
 from custom_components.vestahome.gateway_shared_settings import BoardBindings
 from custom_components.vestahome.history_capture import PublishHistory
+from custom_components.vestahome.history_installation import HistoryInstallation
 from custom_components.vestahome.library_host import LibraryHost
 from custom_components.vestahome.library_installation import InstallationRepository
+from custom_components.vestahome.note_history_store import NoteHistoryStore
 from custom_components.vestahome.note_playground import TARGET_ID, NotePlayground
 from custom_components.vestahome.publication_author import computer_actor
 from custom_components.vestahome.shared_settings_host import SharedSettingsHost
@@ -40,7 +50,8 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.addCleanup(self.pool.shutdown, wait=True)
         self.library = LibraryHost(
-            InstallationRepository(self.repository.database._path), self.worker
+            InstallationRepository.for_catalog_fixture(self.repository.database._path),
+            self.worker,
         )
         await self.library.async_start()
         await self.library.async_attach_connected_library(self.roles, live)
@@ -128,7 +139,16 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         self.library.note_playground = NotePlayground(storage)
         target = dict(collection=self.collection, product="Note", target=TARGET_ID)
         identity = dict(**target, operation=str(uuid4()))
-        self.assertFalse((await self.send("alice", "target_current", **target))["favorite"])
+        for operation in ("target_current", "target_observed"):
+            current = await self.send(
+                "alice",
+                operation,
+                collection=self.collection,
+                target=VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
+            )
+            self.assertEqual(set(current), {"format", "collection", "target", "message", "note"})
+            self.assertEqual(current["target"], VIRTUAL_NOTE_PLAYBACK_TARGET_ID)
+            self.assertFalse(current["note"]["favorite"])
         for actor in ("alice", "owner"):
             for op, fields in (
                 ("board_settings_update", dict(revision="0", favorite=True)),
@@ -141,11 +161,24 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
                     await self.send(actor, op, **identity, **fields)
         with self.assertRaisesRegex(LibraryError, "connected_policy_changed"):
             await self.send(
-                "admin", "board_settings_update", **identity, revision="0", favorite=True
+                "admin",
+                "board_settings_update",
+                **identity,
+                revision="0",
+                favorite=True,
             )
         self.assertIsNone(storage.data)
 
-    async def test_controller_recovers_its_note_preference_via_the_device_management_rule(self):
+    async def test_controller_recovers_its_note_preference_via_the_device_management_rule(
+        self,
+    ):
+        self.enterContext(
+            patch.object(
+                self.host,
+                "request",
+                side_effect=AssertionError("Settings reached publication"),
+            )
+        )
         test = self
 
         class TransactionalStore(MemoryStore):
@@ -155,22 +188,34 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
 
         self.library.note_playground = NotePlayground(TransactionalStore())
         identity = dict(
-            collection=self.collection, product="Note", target=TARGET_ID, operation=str(uuid4())
+            collection=self.collection,
+            product="Note",
+            target=TARGET_ID,
+            operation=str(uuid4()),
         )
         applied = await self.send(
-            "controller", "board_settings_update", **identity, revision="0", favorite=True
+            "controller",
+            "board_settings_update",
+            **identity,
+            revision="0",
+            favorite=True,
         )
         self.assertTrue(applied["favorite"])
         self.assertTrue(applied["receipt"]["committed"])
         self.assertEqual(
-            applied, await self.send("controller", "board_settings_original", **identity)
+            applied,
+            await self.send("controller", "board_settings_original", **identity),
         )
         separate_actor = await self.send("admin", "board_settings_original", **identity)
         self.assertIsNone(separate_actor["receipt"])
 
         admin_change = identity | {"operation": str(uuid4())}
         saved = await self.send(
-            "admin", "board_settings_update", **admin_change, revision="1", favorite=False
+            "admin",
+            "board_settings_update",
+            **admin_change,
+            revision="1",
+            favorite=False,
         )
 
         def demote():
@@ -184,7 +229,11 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
             await self.send("admin", "board_settings_original", **identity)
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
             await self.send(
-                "admin", "board_settings_update", **admin_change, revision="2", favorite=True
+                "admin",
+                "board_settings_update",
+                **admin_change,
+                revision="2",
+                favorite=True,
             )
 
     async def prepare(self, actor="alice", **values):
@@ -208,10 +257,176 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
 
     async def original(self, receipt, actor="alice"):
         return await self.send(
-            actor, "publish_original", operation=receipt["operation"], permit=receipt["permit"]
+            actor,
+            "publish_original",
+            operation=receipt["operation"],
+            permit=receipt["permit"],
         )
 
-    async def test_author_is_captured_before_source_deletion_independently_of_publisher(self):
+    async def test_physical_flagship_settles_history_attribution_and_original_together(
+        self,
+    ):
+        await self.verify_physical_settlement("Flagship")
+
+    async def test_physical_note_settles_history_attribution_and_original_together(
+        self,
+    ):
+        await self.verify_physical_settlement("Note")
+
+    async def verify_physical_settlement(self, product):
+        from tests.test_publish_action_adapters import coordinator_type
+
+        if product == "Note":
+            current = self.library.shared_settings.host
+            value = json.loads(json.dumps(self.value))
+            value["boards"][0]["device_type"] = product
+            value["preferred"] = None
+            await current.stop()
+            settings = SharedSettings(json.dumps(value).encode())
+            store = SharedSettingsStore(self.directory / "physical-note-settings", settings.context)
+            await self.worker(partial(store.initialize, settings, BOARDS, ZONES))
+            self.library.shared_settings = SimpleNamespace(
+                host=SharedSettingsHost(store, self.worker)
+            )
+        installation = self.library.service._history = HistoryInstallation(
+            self.directory / "history.sqlite3"
+        )
+        await self.worker(installation.initialize)
+        history = await self.worker(lambda: installation.repository)
+        attribution = self.library.service.attribution_store = AttributionStore(
+            self.directory / "attribution.sqlite3"
+        )
+        await self.worker(attribution.initialize)
+        send = AsyncMock()
+        bus = Mock()
+        coordinator = coordinator_type(send)(
+            SimpleNamespace(data={}, bus=bus),
+            SimpleNamespace(entry_id="synthetic", title="Synthetic", data={"product": product}),
+            object(),
+            history_owner=self.library,
+        )
+        coordinator._schedule_refresh = lambda: None
+        coordinator._async_readback = AsyncMock()
+        coordinator._library_owner = None
+        self.target = coordinator
+        frame = encode(NoteMessage.blank()) if product == "Note" else self.message
+
+        def save_source():
+            if product == "Flagship":
+                return self.create_source_for_attribution()
+            from custom_components.vestahome.domain._library_names import (
+                SAVED_CATEGORY_ID,
+            )
+
+            context = self.request("alice", "policy")
+            draft = dict(
+                product=product,
+                collection=context["collection"],
+                generation=context["generation"],
+                command="create",
+                arguments=dict(
+                    name="Saved Note source",
+                    category_id=SAVED_CATEGORY_ID,
+                    message=NoteMessage.blank().to_data(),
+                    private=False,
+                ),
+            )
+            review = self.request("alice", "prepare", **draft)
+            saved = self.request(
+                "alice",
+                "execute",
+                **draft,
+                token=review["token"],
+                confirmed=review["confirmation_required"],
+            )
+            return self.request("alice", "get", product=product, identity=saved["references"][0][0])
+
+        async def prepare(**source):
+            return await self.send(
+                "bob",
+                "publish_prepare",
+                operation=str(uuid4()),
+                target=BOARD,
+                message=frame,
+                options={},
+                **source,
+            )
+
+        source = await self.worker(save_source)
+        stable = await prepare(source_id=source["id"])
+        journal_type = type(self.host.originals)
+        retain = journal_type.retain
+        retained = []
+
+        def count_retention(journal, actor, receipt, *, first):
+            retained.append(first)
+            return retain(journal, actor, receipt, first=first)
+
+        with patch.object(journal_type, "retain", count_retention):
+            settled = await self.execute(stable, "bob")
+            self.assertEqual(settled["state"], "published")
+        self.assertEqual(retained, [True])
+
+        def publishes():
+            return [
+                call
+                for call in bus.async_fire.call_args_list
+                if call.args[0] == "vestahome_published"
+            ]
+
+        self.assertEqual(len(publishes()), 1)
+        unknown = await prepare()
+        with patch.object(history, "_before_commit", side_effect=OSError("rollback")):
+            self.assertEqual((await self.execute(unknown, "bob"))["state"], "uncertain")
+        metadata, rows = await self.worker(history.list_metadata)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((await self.original(unknown, "bob"))["state"], "uncertain")
+        self.assertEqual(len(publishes()), 1)
+        self.assertEqual(
+            await self.worker(
+                partial(attribution.resolve, metadata.store_id, "publish", rows[0].identity)
+            ),
+            computer_actor("bob"),
+        )
+        self.assertEqual(
+            await self.worker(
+                partial(
+                    attribution.resolve,
+                    metadata.store_id,
+                    "history_saver",
+                    rows[0].identity + ":" + source["captured_utc"],
+                )
+            ),
+            computer_actor("alice"),
+        )
+        lost = await prepare()
+        with patch.object(history, "_after_commit", side_effect=OSError("lost worker reply")):
+            self.assertEqual((await self.execute(lost, "bob"))["state"], "uncertain")
+        await self.host.close()
+        self.library.connected_library.publications = type(self.host)(
+            self.library.connected_library, self.host.resolve
+        )
+        original = await self.original(lost, "bob")
+        self.assertEqual(original["state"], "published")
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            await self.original(lost, "alice")
+        self.assertEqual(await self.execute(lost, "bob"), original)
+        self.assertEqual((await self.original(unknown, "bob"))["state"], "uncertain")
+        _, settled_rows = await self.worker(history.list_metadata)
+        self.assertEqual(len(settled_rows), 2)
+        lost_identity = next(row.identity for row in settled_rows if row != rows[0])
+        self.assertEqual(
+            await self.worker(
+                partial(attribution.resolve, metadata.store_id, "publish", lost_identity)
+            ),
+            computer_actor("bob"),
+        )
+        self.assertEqual(send.await_count, 3)
+        await coordinator._history.async_close()
+
+    async def test_author_is_captured_before_source_deletion_independently_of_publisher(
+        self,
+    ):
         source = await self.worker(partial(self.create_source_for_attribution))
         prepared = await self.send(
             "bob",
@@ -271,7 +486,11 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         store = HistoryRepository(self.directory / "attributed-history.sqlite3")
         store.create()
         attribution = AttributionStore(self.directory / "history-attribution.sqlite3")
-        history(lambda: store.append(capture, PublishStatus.ACKNOWLEDGED, 0), attribution, capture)
+        history(
+            lambda: store.append(capture, PublishStatus.ACKNOWLEDGED, 0),
+            attribution,
+            capture,
+        )
         return json.loads(
             _history_request(
                 store,
@@ -285,13 +504,16 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
             )
         )["entries"][0]
 
-    async def test_prepare_has_no_side_effect_and_execute_preserves_original_publisher(self):
+    async def test_prepare_has_no_side_effect_and_execute_preserves_original_publisher(
+        self,
+    ):
         first = await self.prepare(strategy="row", step_size=2)
         self.assertEqual(self.sends, [])
         result = await self.execute(first)
         self.assertEqual(result["state"], "published")
         self.assertEqual(
-            self.sends[0][1:], ({"strategy": "row", "step_size": 2}, computer_actor("alice"))
+            self.sends[0][1:],
+            ({"strategy": "row", "step_size": 2}, computer_actor("alice")),
         )
         self.assertEqual(self.captures[0].actor_id, computer_actor("alice"))
         self.assertIsNone(PUBLICATION_ACTOR.get())
@@ -357,14 +579,30 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
     async def test_virtual_note_requires_the_same_quiet_review_and_recovers_its_atomic_original(
         self,
     ):
-        test = self
+        from custom_components.vestahome.activity import CONTEXT, SOURCE
 
-        class TransactionalStore(MemoryStore):
-            async def async_save_with_history(self, data, captures, *, before_commit):
-                await test.worker(before_commit)
-                await self.async_save(data)
+        committed = asyncio.Event()
+        release = asyncio.Event()
+        writes = []
+        activity = []
 
-        self.library.note_playground = NotePlayground(TransactionalStore())
+        history = HistoryInstallation(self.directory / "history.sqlite3")
+        await self.worker(history.initialize)
+        storage = NoteHistoryStore(
+            await self.worker(lambda: history.repository), execute=self.worker
+        )
+        save = storage.async_save_with_history
+
+        async def hold_reply(data, captures, **options):
+            await save(data, captures, **options)
+            writes.append(captures)
+            committed.set()
+            await release.wait()
+
+        storage.async_save_with_history = hold_reply
+        self.library.note_playground = NotePlayground(
+            storage, activity=lambda kind, **details: activity.append((kind, details))
+        )
         value = json.loads(json.dumps(self.value))
         value["quiet_hours"]["enabled"] = True
         for day in value["quiet_hours"]["days"]:
@@ -372,38 +610,86 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         policy = SharedSettings(json.dumps(value).encode())
         self.library.shared_settings.host.read = lambda _admission: asyncio.sleep(0, result=policy)
         frame = frame_with("A").to_data()
+        transition = {
+            "strategy": "reverse-column",
+            "step_interval_ms": 45,
+            "step_size": 4,
+        }
         operation = str(uuid4())
         prepare = dict(
             operation=operation,
             target=VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
             note_revision="0",
             message=dict(version=1, kind="board", product="Note", frame=frame),
-            options={},
+            options=transition,
         )
         with self.assertRaisesRegex(LibraryError, "quiet_hours_active"):
             await self.send("alice", "publish_prepare", **prepare)
         receipt = await self.send("admin", "publish_prepare", **prepare)
         self.assertTrue(receipt["quiet_blocked"])
-        request = dict(
-            operation=operation,
-            product="Note",
-            target=TARGET_ID,
-            revision="0",
-            frame=frame,
-            permit=receipt["permit"],
+        blocked = await self.send(
+            "admin", "publish_prepare", **(prepare | {"operation": str(uuid4())})
         )
-        with self.assertRaisesRegex(LibraryError, "publication_confirmation_required"):
-            await self.send("admin", "publish_execute", **request, confirmed=False)
-        with self.assertRaisesRegex(LibraryError, "publication_changed"):
-            await self.send("alice", "publish_execute", **request, confirmed=True)
-        applied = await self.send("admin", "publish_execute", **request, confirmed=True)
-        self.assertTrue(applied["receipt"]["committed"])
-        original = await self.send(
-            "admin", "publish_original", operation=operation, product="Note", target=TARGET_ID
+        self.assertEqual((await self.execute(blocked, "admin"))["state"], "blocked")
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            await self.execute(receipt, "alice", confirmed=True)
+        context = object()
+        context_token, source_token = CONTEXT.set(context), SOURCE.set("script")
+        try:
+            execution = asyncio.create_task(self.execute(receipt, "admin", confirmed=True))
+        finally:
+            SOURCE.reset(source_token)
+            CONTEXT.reset(context_token)
+        try:
+            await asyncio.wait_for(committed.wait(), 5)
+            execution.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await execution
+            retained = self.host.permits[receipt["permit"]]["task"]
+            self.assertFalse(retained.done())
+        finally:
+            release.set()
+        await retained
+        await self.host.close()
+        self.library.connected_library.publications = type(self.host)(
+            self.library.connected_library, self.host.resolve
         )
-        self.assertEqual(original, applied)
-        with self.assertRaisesRegex(LibraryError, "publication_changed"):
-            await self.send("admin", "publish_execute", **request, confirmed=True)
+        observed = await self.send(
+            "admin",
+            "target_observed",
+            collection=self.collection,
+            target=VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
+        )
+        self.assertEqual(observed["message"], frame)
+        self.assertEqual(observed["note"]["revision"], 1)
+        self.assertEqual(observed["note"]["rotation_transition"], transition)
+        original = await self.original(receipt, "admin")
+        self.assertEqual(original, receipt | {"state": "published"})
+        self.assertEqual(await self.execute(receipt, "admin", confirmed=True), original)
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            await self.original(receipt | {"permit": str(uuid4())}, "admin")
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            await self.original(receipt, "alice")
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(len(writes[0]), 1)
+        self.assertEqual(activity, [("published", {"source": "script", "context": context})])
+
+        await self.library.note_playground.set_preferences(1, visible=False)
+        current = {"collection": self.collection, "target": VIRTUAL_NOTE_PLAYBACK_TARGET_ID}
+        with self.assertRaisesRegex(LibraryError, "publication_target_unavailable"):
+            await self.send("admin", "target_current", **current)
+        recovery = current | {"operation": operation, "permit": receipt["permit"]}
+        hidden = await self.send("admin", "target_current", **recovery)
+        self.assertEqual(hidden["message"], NoteMessage.blank().to_data())
+        self.assertEqual(hidden["note"], {"revision": 2, "favorite": False, "visible": False})
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            await self.send("alice", "target_current", **recovery)
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            await self.send("admin", "target_current", **(recovery | {"permit": str(uuid4())}))
+        with self.assertRaisesRegex(LibraryError, "connected_library_changed"):
+            await self.send("admin", "target_current", **(recovery | {"collection": str(uuid4())}))
+        with self.assertRaisesRegex(LibraryError, "publication_target_unavailable"):
+            await self.send("admin", "target_current", **(recovery | {"operation": str(uuid4())}))
 
     async def test_policy_and_binding_changes_fence_provider_admission(self):
         for change in ("settings", "binding", "backup", "role"):
@@ -423,6 +709,23 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
                 self.before_send = before
                 self.assertEqual((await self.execute(receipt))["state"], "blocked")
                 self.library.service.backup_paused = False
+        self.assertEqual(self.sends, [])
+
+    async def test_reopened_native_board_does_not_reuse_reviewed_visibility(self):
+        visibility_epoch = 0
+        scheduler = SimpleNamespace(
+            target_visible=lambda _native: True,
+            target_visibility_stamp=lambda _native: visibility_epoch,
+        )
+        with patch.object(self.library, "scheduler", scheduler):
+            receipt = await self.prepare()
+
+            async def hide_and_show():
+                nonlocal visibility_epoch
+                visibility_epoch += 2
+
+            self.before_send = hide_and_show
+            self.assertEqual((await self.execute(receipt))["state"], "blocked")
         self.assertEqual(self.sends, [])
 
     async def test_quiet_hours_requires_admin_review_and_rechecks_time(self):

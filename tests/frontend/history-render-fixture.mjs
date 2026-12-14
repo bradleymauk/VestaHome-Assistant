@@ -21,7 +21,7 @@ export function historyRenderFixture(document,size=30){
     renderer:(element,cells,...args)=>{paints++;renderBoard(element,cells,...args);}});
   panel.q=selector=>{if(selector==='[data-entries]')return host;if(!nodes.has(selector)){const node=document.createElement('div');nodes.set(selector,node);dialog.append(node);}return nodes.get(selector);};
   const clear=panel.clear.bind(panel);panel.clear=()=>{clears++;clear();};
-  const page={schema_version:5,initialized:true,store_id:historyRenderId(100),collection:historyRenderId(101),revision:'1',entries:Array.from({length:size},(_,i)=>({id:historyRenderId(i+1),identity:historyRenderId(i+1),kind:'board',target_id:'synthetic',target_name:'Synthetic board '+i,source:'playground',author:'Codex',author_accent:'#3B82F6',published_utc:'2026-11-20T12:00:00Z'}))};
+  const page={schema_version:5,initialized:true,store_id:historyRenderId(100),collection:historyRenderId(101),snapshot:'a'.repeat(64),revision:'1',entries:Array.from({length:size},(_,i)=>({id:historyRenderId(i+1),identity:historyRenderId(i+1),kind:'board',target_id:'synthetic',target_name:'Synthetic board '+i,source:'playground',author:'Codex',author_accent:'#3B82F6',published_utc:'2026-11-20T12:00:00Z'}))};
   panel.adopt(page);panel.controls();
   const adopt=change=>{const next=structuredClone(panel.scope);next.revision=String(BigInt(next.revision)+1n);change?.(next);panel.adopt(next,{retain:true});panel.controls();return next;};
   return {panel,host,root,page,reads,writes,hoverReads,adopt,stats:()=>({created,paints,clears}),cleanup:()=>{document.createElement=create;}};

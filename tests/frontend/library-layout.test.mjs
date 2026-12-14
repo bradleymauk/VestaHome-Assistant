@@ -377,8 +377,9 @@ function categoryDropFixture(original=true,usersOnly=false) {
   library.open=true;library.querySelectorAll=()=>[];library.contains=()=>true;library.querySelector=selector=>{if(!nodes.has(selector))nodes.set(selector,node());return nodes.get(selector);};
   source.dataset.item=item.id;source.hasAttribute=key=>key==='data-item';source.closest=()=>source;add.closest=()=>add;add.hasAttribute=key=>key==='data-add-category';add.getBoundingClientRect=()=>({x:0,y:0,width:100,height:44});
   const edit=node();edit.querySelector=library.querySelector;
-  Object.assign(value,{library,edit,view:'boards',epoch:1,librarySession:2,workspace:{isConnected:true},working:false,railReady:true,savedId:'saved',pageScope:{category_id:'category',generation:'3',users_only:usersOnly},categoryPage:{generation:'3',entries:[]},pageEntries:[item],cancelLibraryHover(){},show:dialog=>{dialog.open=true;},mutation:(...args)=>writes.push(args)});
-  value.client={unresolved:false,get:async(id,op)=>{reads.push({id,op});return {...item};},page:async(op,args)=>{reads.push({op,args});return {generation:'3'};}};
+  const authority={collection:'collection',policy_revision:'2'};
+  Object.assign(value,{library,edit,view:'boards',epoch:1,librarySession:2,workspace:{isConnected:true},working:false,railReady:true,savedId:'saved',pageScope:{category_id:'category',generation:'3',users_only:usersOnly,authority},categoryPage:{generation:'3',entries:[]},pageEntries:[item],cancelLibraryHover(){},getCarouselMutations:()=>({canAccept:()=>true}),show:dialog=>{dialog.open=true;},mutation:(...args)=>writes.push(args)});
+  value.client={owned:true,unresolved:false,get:async(id,op)=>{reads.push({id,op});return {...item};},page:async(op,args)=>{reads.push({op,args});return {generation:'3'};}};
   let pending;value.run=(_dialog,operation)=>(pending=operation(()=>{}));value.installLibraryDrag();
   const dataTransfer={types:[],clearData(){this.types=[];},setData(type){this.types.push(type);}};
   const start=()=>library.listeners.get('dragstart')({target:source,dataTransfer,preventDefault(){assert.fail('Valid board drag');}});
@@ -395,11 +396,12 @@ test('Actual original and saved-board drops admit the new-category editor withou
 });
 
 test('Detached, revised, reclassified and generation-changed dragged items cannot open category review',async()=>{
-  for(const mode of ['detached','revision','category','generation']){
+  for(const mode of ['detached','revision','category','generation','authority']){
     const f=categoryDropFixture();f.start();
     if(mode==='detached')f.source.isConnected=false;
-    f.value.client.get=async()=>{if(mode==='generation')f.value.pageScope={...f.value.pageScope,generation:'4'};return {...f.item,...(mode==='revision'?{revision:'2'}:mode==='category'?{category_id:'other'}:{})};};
-    await assert.rejects(f.drop(),{code:mode==='detached'?'library_session_changed':mode==='generation'?'stale_generation':'stale_revision'});assert.equal(f.value.edit.open,false);assert.deepEqual(f.writes,[]);
+    f.value.client.get=async()=>{const scope=f.value.pageScope;if(mode==='generation')f.value.pageScope={...scope,generation:'4'};if(mode==='authority')f.value.pageScope={...scope,authority:{...scope.authority,policy_revision:'3'}};return {...f.item,...(mode==='revision'?{revision:'2'}:mode==='category'?{category_id:'other'}:{})};};
+    const code={detached:'library_session_changed',generation:'stale_generation',authority:'connected_unauthorized'}[mode]??'stale_revision';
+    await assert.rejects(f.drop(),{code});assert.equal(f.value.edit.open,false);assert.deepEqual(f.writes,[]);
   }
 });
 test('Permanent Graphics clearing renders a blank preview without changing the editor or invoking storage',()=>{

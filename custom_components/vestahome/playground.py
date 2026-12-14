@@ -64,12 +64,20 @@ class PlaygroundCoordinator(PresentationSource):
         return self._history.status if self._history else "idle"
 
     @property
+    def atomic_schedule_settlement(self):
+        return self._history is not None
+
+    @property
     def closed(self) -> bool:
         return self._closing
 
     @property
     def data(self):
         return self._snapshot.message if self._snapshot is not None else None
+
+    @property
+    def current_revision(self):
+        return self._snapshot.revision if self._snapshot is not None else None
 
     @property
     def visual_transition(self):
@@ -124,7 +132,7 @@ class PlaygroundCoordinator(PresentationSource):
             from .publication_events import dispatched, published
 
             dispatched(self)
-            from .publication_scope import PUBLICATION_SCOPE
+            from .publication_scope import PUBLICATION_SCOPE, ROTATION_DELIVERY
 
             if self._history and capture is not None:
                 snapshot = await self._history.async_virtual(
@@ -140,18 +148,29 @@ class PlaygroundCoordinator(PresentationSource):
                 snapshot = await self._owner.service.async_publish_playground(
                     message, self._snapshot.revision
                 )
+
+            def committed():
+                published(
+                    self,
+                    activity=getattr(self._owner.service, "publication_activity", None) is None,
+                )
+                if actions is not None:
+                    try:
+                        actions.acknowledged(action_capture)
+                    except Exception:
+                        _LOGGER.error(
+                            "Publish action admission failed; Playground publication is unchanged."
+                        )
+
             try:
                 self._accept(snapshot, options)
             finally:
-                published(self)
+                delivery = ROTATION_DELIVERY.get()
+                if delivery is None:
+                    committed()
+                else:
+                    delivery.defer(committed)
             self.publish_status = PublishStatus.ACKNOWLEDGED
-            if actions is not None:
-                try:
-                    actions.acknowledged(action_capture)
-                except Exception:
-                    _LOGGER.error(
-                        "Publish action admission failed; Playground publication is unchanged."
-                    )
             return True
         except Exception as error:
             from .publication_events import current

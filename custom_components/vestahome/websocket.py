@@ -167,11 +167,6 @@ def websocket_capabilities(hass, connection, msg):
                 else {}
             ),
             **(
-                {"note_startup_migrated": True}
-                if admitted and getattr(settings.state, "note_startup_migrated", False)
-                else {}
-            ),
-            **(
                 {"has_hidden_boards": True}
                 if admitted
                 and any(not settings.state.is_visible(entry.entry_id) for entry in entries)

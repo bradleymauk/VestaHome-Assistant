@@ -105,6 +105,13 @@ class SavedRotation:
         return not self.deleted and self.definition.has_content
 
     def to_json(self) -> str:
+        return self._encode()
+
+    def to_storage_json(self, *, limit: int = MAX_CHARACTERS) -> str:
+        """Serialize SQLite fields while retaining the complete envelope size limit."""
+        return self._encode(include_tags=False, limit=limit)
+
+    def _encode(self, *, include_tags: bool = True, limit: int = MAX_CHARACTERS) -> str:
         text = json.dumps(
             dict(
                 version=1,
@@ -112,7 +119,7 @@ class SavedRotation:
                 name=self.name,
                 categoryId=self.category_id,
                 definition=rotation_json.to_data(self.definition),
-                tags=list(self.tags.display),
+                **({"tags": list(self.tags.display)} if include_tags else {}),
                 isPrivate=self.private,
                 ownerGroupId=self.owner_group,
                 revision=self.revision,
@@ -123,7 +130,8 @@ class SavedRotation:
             ensure_ascii=True,
             separators=(",", ":"),
         )
-        if len(text) > MAX_CHARACTERS:
+        tag_length = 0 if include_tags else len(',"tags":') + len(self.tags.to_json())
+        if len(text) + tag_length > limit:
             raise SavedRotationError()
         return text
 
@@ -134,13 +142,19 @@ class SavedRotation:
         )
 
     @classmethod
-    def from_stored_json(cls, text: object) -> Self:
-        """Decode the persisted product discriminator without granting read authority."""
-        return cls.from_json(text, product=None)
+    def from_storage_json(cls, text: object, *, product: str, tags: HashtagSet) -> Self:
+        """Decode a stored envelope and admit tags from its authoritative rows."""
+        return _decode_saved_rotation(
+            cls, text, lambda value: rotation_json.from_data(value, product=product), tags=tags
+        )
 
 
 def _decode_saved_rotation[T: SavedRotation](
-    record_type: type[T], text: object, decode_definition: Callable[[object], BoardRotation]
+    record_type: type[T],
+    text: object,
+    decode_definition: Callable[[object], BoardRotation],
+    *,
+    tags: HashtagSet | None = None,
 ) -> T:
     try:
         value = rotation_json.fields(
@@ -151,7 +165,7 @@ def _decode_saved_rotation[T: SavedRotation](
                 "name",
                 "categoryId",
                 "definition",
-                "tags",
+                *(("tags",) if tags is None else ()),
                 "isPrivate",
                 "ownerGroupId",
                 "revision",
@@ -167,7 +181,7 @@ def _decode_saved_rotation[T: SavedRotation](
             cast(str, value["name"]),
             decode_definition(value["definition"]),
             cast(str, value["categoryId"]),
-            HashtagSet(value["tags"]),
+            HashtagSet(value["tags"]) if tags is None else tags,
             cast(bool, value["isPrivate"]),
             cast(str | None, value["ownerGroupId"]),
             cast(int, value["revision"]),
@@ -196,10 +210,16 @@ class SavedRotationDecoder:
 
     def from_json(self, text: object) -> SavedRotation:
         if self._disabled:
-            if self._product is None:
-                return SavedRotation.from_stored_json(text)
             return SavedRotation.from_json(text, product=self._product)
         return _decode_saved_rotation(SavedRotation, text, self._definition)
+
+    def from_storage_json(self, text: object, *, tags: HashtagSet) -> SavedRotation:
+        return _decode_saved_rotation(
+            SavedRotation, text, self._definition if not self._disabled else self._decode, tags=tags
+        )
+
+    def _decode(self, value: object) -> BoardRotation:
+        return rotation_json.from_data(value, product=self._product)
 
     def _definition(self, value: object) -> BoardRotation:
         # This private seam only receives the built-in JSON graph from the strict

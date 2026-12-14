@@ -1,6 +1,7 @@
 """Real temporary SQLite and injected providers; sockets/HA are never used."""
 
 import asyncio
+import json
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -11,6 +12,10 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
+from custom_components.vestahome.connected_library_authority import ConnectedAuthority, ServerActor
+from custom_components.vestahome.connected_library_repository import ConnectedLibraryRepository
+from custom_components.vestahome.connected_library_wire import dispatch
+from custom_components.vestahome.connected_role_store import ConnectedRoleStore
 from custom_components.vestahome.domain import rotation_run_json
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.message import LogicalMessage
@@ -26,8 +31,8 @@ from custom_components.vestahome.domain.rotations import (
     RotationEntry,
     RotationTiming,
 )
-from custom_components.vestahome.library_database import LibraryDatabase, LibraryStorageError
-from custom_components.vestahome.library_repository import SqliteLibrary
+from custom_components.vestahome.library_database import LibraryStorageError
+from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.rotation_run_records import (
     RETAINED_TERMINAL_PAYLOADS,
     RotationConflict,
@@ -35,11 +40,193 @@ from custom_components.vestahome.rotation_run_records import (
     RotationRuns,
 )
 from custom_components.vestahome.rotation_runtime import RotationRuntime, RotationSourceUnavailable
+from tests.test_connected_library import Fence, live
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 
 
-class RotationRuntimeTests(unittest.IsolatedAsyncioTestCase):
-    async def test_post_claim_authority_failure_settles_blocked_before_provider_dispatch(self):
+class RotationRuntimeFixture:
+    """Share installed-schema storage setup across runtime and native HA tests."""
+
+    loop_factory = PollingWorkerLoop
+
+    async def asyncSetUp(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.executor = self.enterContext(ThreadPoolExecutor(max_workers=1))
+        self.path = directory / "content" / "library.sqlite3"
+        self.ticks, self.sent = 0, []
+        await self.call(self.prepare)
+        self.runtime = RotationRuntime(
+            self.store, self.call, self.publish, self.authorize, monotonic_ticks=lambda: self.ticks
+        )
+        self.run = RunRecord(
+            uuid4(),
+            uuid4(),
+            "computer:synthetic",
+            uuid4(),
+            "Synthetic rotation",
+            BoardRotation(
+                tuple(
+                    RotationEntry(uuid4(), UUID(row.id), LogicalMessage.blank())
+                    for row in self.items
+                ),
+                RotationTiming(5, 25),
+            ),
+            datetime(2026, 10, 31, tzinfo=UTC),
+        )
+
+    def prepare(self):
+        installation = InstallationRepository(self.path)
+        installation.validate_startup()
+        self.library = installation.repository
+        self.authority = ConnectedAuthority(
+            ConnectedRoleStore(self.path.with_name("roles.sqlite3"))
+        )
+        self.actor = ServerActor(None, "runtime-admin", "runtime-browser", True)
+        self.items = tuple(
+            self.change(
+                "create",
+                {
+                    "name": name,
+                    "category_id": SAVED_CATEGORY_ID,
+                    "message": LogicalMessage.blank().to_data(),
+                },
+            )
+            for name in ("One", "Two", "Three")
+        )
+        self.store = RotationRuns(
+            self.transaction,
+            lambda records, _run: {
+                UUID(row[0])
+                for row in records.connection.execute("SELECT id FROM items WHERE trashed=0")
+            },
+        )
+
+    def transaction(self, operation, *, write=False, repository=None, before_commit=None):
+        return (repository or self.library)._native_rotation_transaction(
+            lambda catalog: operation(catalog.records),
+            write=write,
+            admission=live,
+            before_commit=before_commit,
+        )
+
+    def change(self, command, arguments):
+        def send(request):
+            return json.loads(
+                dispatch(self.library, self.authority, self.actor, json.dumps(request), Fence())
+            )["result"]
+
+        policy = send({"version": 2, "op": "policy"})
+        intent = {
+            "version": 2,
+            "collection": policy["collection"],
+            "generation": policy["generation"],
+            "command": command,
+            "arguments": arguments,
+        }
+        token = send(intent | {"op": "prepare"})["token"]
+        ((identity, _revision),) = send(
+            intent | {"op": "execute", "token": token, "confirmed": True}
+        )["references"]
+        return self.transaction(lambda records: records.item(identity), write=False)
+
+    def delete(self, identity, revision):
+        return self.change("delete", {"identity": identity, "revision": str(revision)})
+
+    def restore(self, identity, revision):
+        return self.change("restore", {"identity": identity, "revision": str(revision)})
+
+    async def call(self, method, *args, **kwargs):
+        future = self.executor.submit(partial(method, *args, **kwargs))
+        async with asyncio.timeout(5):
+            while not future.done():
+                await asyncio.sleep(0.001)
+        return future.result()
+
+    async def authorize(self, _run):
+        return True
+
+    async def publish(self, run, slot):
+        self.sent.append(
+            (run.publisher, slot.slot, run.definition.entries[slot.entry_index].board_id)
+        )
+
+    async def asyncTearDown(self):
+        await self.runtime.close()
+
+
+class RotationRuntimeTests(RotationRuntimeFixture, unittest.IsolatedAsyncioTestCase):
+    async def test_cancel_after_ack_drains_settlement_before_releasing_target(self):
+        entered, release = asyncio.Event(), asyncio.Event()
+        events = []
+
+        async def publish(run, slot):
+            await self.publish(run, slot)
+            return lambda: events.append(run.id)
+
+        async def call(method, *args, **kwargs):
+            if method == self.store.settle:
+                entered.set()
+                await release.wait()
+            return await self.call(method, *args, **kwargs)
+
+        self.runtime.publish, self.runtime.call = publish, call
+        request = asyncio.create_task(self.runtime.start(self.run))
+        try:
+            await asyncio.wait_for(entered.wait(), 5)
+            request.cancel()
+            await asyncio.sleep(0)
+            self.assertFalse(request.done())
+            self.assertTrue(self.runtime.gate(self.run.target).locked())
+            self.assertEqual(events, [])
+        finally:
+            release.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await request
+        recovered = await self.runtime.start(self.run)
+        self.assertEqual(recovered.last.outcome, SlotOutcome.PUBLISHED)
+        self.assertEqual(events, [self.run.id])
+        self.assertEqual(len(self.sent), 1)
+
+    async def test_lost_settlement_reply_recovers_exact_delivery_before_notifying(self):
+        events, attempts, original_checks = [], [], []
+
+        async def publish(run, slot):
+            await self.publish(run, slot)
+            return lambda: events.append(run.id)
+
+        async def call(method, *args, **kwargs):
+            result = await self.call(method, *args, **kwargs)
+            if method == self.store.settle:
+                attempts.append(result.last.outcome)
+                if len(attempts) == 1:
+                    self.assertEqual(events, [])
+                    raise TimeoutError("Synthetic lost SQLite worker reply.")
+            elif method == self.store.confirmed_claim:
+                original_checks.append((result.id, result.last.slot))
+            return result
+
+        self.runtime.publish, self.runtime.call = publish, call
+        delivered = await self.runtime.start(self.run)
+        recovered = await self.runtime.start(self.run)
+        self.assertEqual(delivered, recovered)
+        self.assertEqual(delivered.last.outcome, SlotOutcome.PUBLISHED)
+        self.assertEqual(delivered.publisher, self.run.publisher)
+        self.assertEqual(attempts, [SlotOutcome.PUBLISHED])
+        self.assertEqual(original_checks, [(delivered.id, delivered.last.slot)])
+        self.assertEqual(events, [self.run.id])
+        self.assertEqual(len(self.sent), 1)
+        rows = await self.call(
+            self.transaction,
+            lambda records: records.connection.execute(
+                "SELECT run FROM rotation_delivery_feed WHERE sequence > 0"
+            ).fetchall(),
+            write=False,
+        )
+        self.assertEqual(rows, [(str(self.run.id),)])
+
+    async def test_post_claim_authority_failure_settles_blocked_before_provider_dispatch(
+        self,
+    ):
         async def authorize(run):
             if run.last is not None and run.last.outcome == SlotOutcome.CLAIMED:
                 raise RuntimeError("Synthetic authority loss.")
@@ -114,80 +301,16 @@ class RotationRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sent, [])
         await self.call(self.library.validate_startup)
 
-    loop_factory = PollingWorkerLoop
-
-    async def asyncSetUp(self):
-        self.directory = tempfile.TemporaryDirectory()
-        self.executor = ThreadPoolExecutor(max_workers=1)
-        self.path = Path(self.directory.name) / "synthetic.sqlite3"
-        self.ticks, self.sent = 0, []
-        await self.call(self.prepare)
-        self.runtime = RotationRuntime(
-            self.store, self.call, self.publish, self.authorize, monotonic_ticks=lambda: self.ticks
-        )
-        self.run = RunRecord(
-            uuid4(),
-            uuid4(),
-            "computer:synthetic",
-            uuid4(),
-            "Synthetic rotation",
-            BoardRotation(
-                tuple(
-                    RotationEntry(uuid4(), UUID(row.id), LogicalMessage.blank())
-                    for row in self.items
-                ),
-                RotationTiming(5, 25),
-            ),
-            datetime(2026, 10, 31, tzinfo=UTC),
-        )
-
-    def prepare(self):
-        LibraryDatabase(self.path).create()
-        self.library = SqliteLibrary(self.path)
-        self.items = tuple(
-            self.library.create(name, SAVED_CATEGORY_ID, LogicalMessage.blank())
-            for name in ("One", "Two", "Three")
-        )
-        self.store = RotationRuns(
-            self.library._transaction,
-            lambda records, _run: {
-                UUID(row[0])
-                for row in records.connection.execute("SELECT id FROM items WHERE trashed=0")
-            },
-        )
-
-    async def call(self, method, *args, **kwargs):
-        future = self.executor.submit(partial(method, *args, **kwargs))
-        async with asyncio.timeout(5):
-            while not future.done():
-                await asyncio.sleep(0.001)
-        return future.result()
-
-    async def authorize(self, _run):
-        return True
-
-    async def publish(self, run, slot):
-        self.sent.append(
-            (run.publisher, slot.slot, run.definition.entries[slot.entry_index].board_id)
-        )
-
-    async def asyncTearDown(self):
-        try:
-            await self.runtime.close()
-        finally:
-            self.executor.shutdown(wait=True)
-            self.directory.cleanup()
-
     async def test_claims_skip_elapsed_slots_and_restore_cannot_reenroll_a_source(self):
         await self.runtime.start(self.run)
         await self.runtime.start(self.run)
         self.assertEqual(len(self.sent), 1)
         self.ticks = 5 * TICKS_PER_MINUTE
         await self.runtime.tick()
-        deleted = await self.call(self.library.delete, self.items[1].id, self.items[1].revision)
+        deleted = await self.call(self.delete, self.items[1].id, self.items[1].revision)
         self.ticks = 10 * TICKS_PER_MINUTE
         await self.runtime.tick()
-        await self.call(self.library.restore, deleted.id, deleted.revision)
+        await self.call(self.restore, deleted.id, deleted.revision)
         self.ticks = 20 * TICKS_PER_MINUTE
         await self.runtime.tick()
         self.assertEqual(len(self.sent), 4)
@@ -219,9 +342,9 @@ class RotationRuntimeTests(unittest.IsolatedAsyncioTestCase):
             await self.call(self.store.end, completed.id, RunStatus.COMPLETED)
         active = replace(self.run, definition=BoardRotation(self.run.definition.entries[:2]))
         await self.call(self.store.admit, active)
-        await self.call(self.library.delete, self.items[1].id, self.items[1].revision)
+        await self.call(self.delete, self.items[1].id, self.items[1].revision)
         count = await self.call(
-            lambda: self.library._transaction(
+            lambda: self.transaction(
                 lambda records: records.connection.execute(
                     "SELECT COUNT(*) FROM rotation_runs"
                 ).fetchone()[0],
@@ -250,7 +373,7 @@ class RotationRuntimeTests(unittest.IsolatedAsyncioTestCase):
         start = asyncio.create_task(self.runtime.start(run))
         try:
             await asyncio.wait_for(entered.wait(), 5)
-            deleted = await self.call(self.library.delete, self.items[1].id, self.items[1].revision)
+            deleted = await self.call(self.delete, self.items[1].id, self.items[1].revision)
             self.assertEqual(
                 (await self.call(self.store.original, run.id)).last.outcome, SlotOutcome.CLAIMED
             )
@@ -259,7 +382,7 @@ class RotationRuntimeTests(unittest.IsolatedAsyncioTestCase):
         result = await start
         self.assertEqual(result.status, RunStatus.INTERRUPTED)
         self.assertEqual(result.last.outcome, SlotOutcome.PUBLISHED)
-        await self.call(self.library.restore, deleted.id, deleted.revision)
+        await self.call(self.restore, deleted.id, deleted.revision)
         self.ticks = 5 * TICKS_PER_MINUTE
         await self.runtime.tick()
         self.assertEqual(len(self.sent), 1)
@@ -270,7 +393,7 @@ class RotationRuntimeTests(unittest.IsolatedAsyncioTestCase):
         run = replace(self.run, definition=BoardRotation(self.run.definition.entries[:2]))
 
         async def publish(_run, _slot):
-            await self.call(self.library.delete, self.items[1].id, self.items[1].revision)
+            await self.call(self.delete, self.items[1].id, self.items[1].revision)
             raise RunError()
 
         self.runtime.publish = publish
@@ -501,10 +624,12 @@ class RotationRuntimeTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RotationOriginalArchived):
             await self.call(self.store.admit, oldest)
         backup = self.path.with_name("backup.sqlite3")
-        await self.call(self.library.database.backup, backup)
-        recovered = SqliteLibrary(backup)
+        await self.call(self.library.backup, backup)
+        recovered = ConnectedLibraryRepository(backup, self.library.text)
         await self.call(recovered.validate_startup)
-        restored = RotationRuns(recovered._transaction, self.store.available)
+        restored = RotationRuns(
+            partial(self.transaction, repository=recovered), self.store.available
+        )
         runtime = RotationRuntime(restored, self.call, self.publish, self.authorize)
         try:
             await runtime.initialize()
@@ -531,20 +656,26 @@ class RotationRuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_scalar_projection_corruption_is_rejected_at_startup(self):
         await self.runtime.start(self.run)
         await self.call(
-            self.library._transaction,
+            self.transaction,
             lambda records: records.connection.execute(
                 "UPDATE rotation_runs SET target=?", (str(uuid4()),)
             ),
             write=True,
         )
-        with self.assertRaises(LibraryStorageError):
-            await self.call(self.library.validate_startup)
+        reopened = ConnectedLibraryRepository(self.path, self.library.text)
+        with self.assertRaisesRegex(LibraryStorageError, "invalid_library_store"):
+            await self.call(reopened.validate_startup)
+        with self.assertRaisesRegex(LibraryStorageError, "catalog_startup_required"):
+            await self.call(
+                self.transaction, lambda _records: None, write=False, repository=reopened
+            )
         # Restore only this fixture's deliberately corrupted scalar projection
         # so normal owned shutdown can still validate and drain the test store.
         await self.call(
-            self.library._transaction,
+            self.transaction,
             lambda records: records.connection.execute(
                 "UPDATE rotation_runs SET target=?", (str(self.run.target),)
             ),
             write=True,
         )
+        await self.call(reopened.validate_startup)

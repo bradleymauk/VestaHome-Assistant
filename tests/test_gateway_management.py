@@ -241,7 +241,6 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
 
         self.manager.computers = SimpleNamespace(
             snapshot={"revision": 4, "restore_pending": False, "auto_approve": False},
-            role_bound=True,
             standing_consent=standing,
         )
         await capture_guided_standing_consent(self.hass, records, proved)

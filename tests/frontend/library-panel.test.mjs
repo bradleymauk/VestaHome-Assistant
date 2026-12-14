@@ -2,7 +2,7 @@ import {LibraryClient} from '../../custom_components/vestahome/frontend/library-
 import {installLibrarySurfaceActions} from '../../custom_components/vestahome/frontend/library-surface-actions.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {LibraryPanel,libraryOrder,moveLibraryIdentity,insertLibraryIdentity,libraryThumbnails,LIBRARY_THUMBNAILS,libraryCategoryRows,libraryItemCommand,libraryTrashed,LIBRARY_RECOVERY_LIMIT} from '../../custom_components/vestahome/frontend/library-panel.js';
+import {LibraryPanel,libraryOrder,moveLibraryIdentity,insertLibraryIdentity,libraryThumbnails,LIBRARY_THUMBNAILS,libraryCategoryRows,libraryItemCommand,libraryTrashed} from '../../custom_components/vestahome/frontend/library-panel.js';
 import {recordSelection} from '../../custom_components/vestahome/frontend/record-navigation.js';
 import {navigationRoot} from './library-test-dom.mjs';
 import {LibraryCategoryRail} from '../../custom_components/vestahome/frontend/library-category-rail.js';
@@ -140,7 +140,7 @@ test('Note Library shows empty compatible tabs and returns to the Flagship read 
 }));
 
 test('Deleted selection follows Ctrl toggle and Shift ranges in visible order, never off-page identities',()=>{
-  const entries=['a','b','c','d'].map(id=>({id}));assert.equal(LIBRARY_RECOVERY_LIMIT,64);
+  const entries=['a','b','c','d'].map(id=>({id}));
   assert.deepEqual(recordSelection(entries,['off-page'],'b'),{identities:['b'],anchor:'b'});
   assert.deepEqual(recordSelection(entries,['a','b'],'b',{toggle:true}),{identities:['a'],anchor:'b'});
   assert.deepEqual(recordSelection(entries,['d'],'a',{range:true,anchor:'c'}),{identities:['a','b','c'],anchor:'c'});
@@ -719,7 +719,8 @@ test('Moving an original to a new category submits one generation-fenced atomic 
   const value=panel(),events=[],select={options:[],insertBefore(option){this.options.push(option);},value:''};value.library.querySelector=()=>select;value.savedId='saved';
   const input={value:'  sAvEd  '},error={textContent:''};input.setAttribute=(name,value)=>input[name]=value;input.removeAttribute=name=>delete input[name];
   value.editTarget={id:'original',revision:'2',is_original:true};value.editGeneration='7';value.editMode='new-category';value.edit={dataset:{},querySelector:selector=>selector==='[data-error]'?error:input,close:()=>events.push('close')};value.names={normalize:value=>value,key:value=>value.trim().toUpperCase()};value.run=async(_dialog,op)=>op(()=>{});
-  value.mutation=async(command,args)=>{events.push({command,args});return {references:[{id:'category',revision:'1'},{id:'original',revision:'3'}]};};value.categories=value.items=async()=>{};value.client.get=async()=>({id:'category',name:'Events'});
+  value.client.owned=true;value.editAuthority={collection:'collection',policy_revision:'1'};value.pageScope={generation:'7',authority:{...value.editAuthority}};
+  value.mutation=async(command,args,_valid,options)=>{assert.equal(options.expectedGeneration,'7');assert.equal(options.expectedCollection,'collection');assert.equal(options.expectedPolicyRevision,'1');options.checkCurrent();events.push({command,args});return {references:[{id:'category',revision:'1'},{id:'original',revision:'3'}]};};value.categories=value.items=async()=>{};value.client.get=async()=>({id:'category',name:'Events'});
   const prior=globalThis.Option;globalThis.Option=class{constructor(text,value){this.text=text;this.value=value;}};
   try {
     assert.equal(value.refreshCategoryNameFeedback(value.edit,input,select),true);
@@ -729,6 +730,10 @@ test('Moving an original to a new category submits one generation-fenced atomic 
     input.value='Events';
     assert.equal(value.refreshCategoryNameFeedback(value.edit,input,select),false);
     assert.equal(error.textContent,'');
+    value.pageScope.authority.policy_revision='2';
+    await assert.rejects(value.submitEdit(),{code:'connected_unauthorized'});
+    assert.deepEqual(events,[]);
+    value.pageScope.authority.policy_revision='1';
     await value.submitEdit();
   }finally{if(prior===undefined)delete globalThis.Option;else globalThis.Option=prior;}
   assert.deepEqual(events,[{command:'move_graphic_to_new_category',args:{identity:'original',revision:'2',generation:'7',name:'Events'}},'close']);assert.equal(select.value,'category');

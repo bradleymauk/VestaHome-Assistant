@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {catalogBoardName,catalogCategoryName} from '../../custom_components/vestahome/frontend/catalog-display-text.js';
 import {libraryCategoryRows} from '../../custom_components/vestahome/frontend/library-category-rail.js';
-const catalog=JSON.parse(readFileSync(new URL('../../custom_components/vestahome/graphic-catalog-v1.json',import.meta.url),'utf8'));
+const catalog=JSON.parse(readFileSync(new URL('../../contracts/spec/graphic-catalog-v1.json',import.meta.url),'utf8'));
 
 test('catalog display resources cover every identity without altering logical names or user rows',()=>{
   for(const asset of catalog.assets){

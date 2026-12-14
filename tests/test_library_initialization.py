@@ -8,10 +8,12 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
-from custom_components.vestahome.domain.message import LogicalMessage
-from custom_components.vestahome.library_database import LibraryDatabase, LibraryStorageError
-from custom_components.vestahome.library_initialization import InstallationLibrary
+from custom_components.vestahome.library_database import LibraryStorageError
+from custom_components.vestahome.library_installation import InstallationRepository
+
+
+def current_installation(path):
+    return InstallationRepository(path)
 
 
 class InitializationTests(unittest.TestCase):
@@ -19,14 +21,15 @@ class InitializationTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / "vestahome" / "library.sqlite3"
-        self.store = InstallationLibrary(self.path)
+        self.store = current_installation(self.path)
 
-    def test_fresh_directory_creates_once_and_reopen_preserves_collection_and_content(self):
+    def test_fresh_directory_creates_once_and_reopen_preserves_collection_and_roles(self):
         metadata = self.store.validate_startup()
-        item = self.store.create("Synthetic candle", SAVED_CATEGORY_ID, LogicalMessage.blank())
-        reopened = InstallationLibrary(self.path)
+        role_path = self.path.with_name("roles.sqlite3")
+        original_roles = role_path.read_bytes()
+        reopened = current_installation(self.path)
         self.assertEqual(reopened.validate_startup().collection_id, metadata.collection_id)
-        self.assertEqual(reopened.get(item.id), item)
+        self.assertEqual(role_path.read_bytes(), original_roles)
         if os.name == "posix":
             self.assertEqual(self.path.parent.stat().st_mode & 0o777, 0o700)
             self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
@@ -37,7 +40,7 @@ class InitializationTests(unittest.TestCase):
             with self.assertRaisesRegex(LibraryStorageError, "library_store_missing"):
                 self.store.validate_startup()
             self.assertFalse(self.path.exists())
-        LibraryDatabase(self.path).create()
+        self.store._create_catalog()
         self.path.unlink()
         with self.assertRaisesRegex(LibraryStorageError, "library_store_missing"):
             self.store.validate_startup()
@@ -45,7 +48,7 @@ class InitializationTests(unittest.TestCase):
 
     def test_interrupted_first_initialization_retains_directory_and_partial_bytes(self):
         with patch.object(
-            self.store.database, "create", side_effect=LibraryStorageError("library_unavailable")
+            self.store, "_create_catalog", side_effect=LibraryStorageError("library_unavailable")
         ):
             with self.assertRaises(LibraryStorageError):
                 self.store.validate_startup()
@@ -67,7 +70,7 @@ class InitializationTests(unittest.TestCase):
             self.store.validate_startup()
         self.assertEqual(self.path.read_bytes(), before)
         self.path.unlink()
-        LibraryDatabase(self.path).create()
+        self.store._create_catalog()
         with closing(sqlite3.connect(self.path)) as connection:
             connection.execute("PRAGMA user_version=999")
         before = self.path.read_bytes()
@@ -76,7 +79,7 @@ class InitializationTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), before)
 
     def test_directory_and_file_type_checks_reject_redirects_without_sql(self):
-        with patch.object(self.store.database, "create", side_effect=AssertionError("created")):
+        with patch.object(self.store, "_create_catalog", side_effect=AssertionError("created")):
             with patch.object(Path, "mkdir", side_effect=FileExistsError):
                 with patch.object(Path, "lstat", return_value=os.stat_result((0o120777,) * 10)):
                     with self.assertRaisesRegex(LibraryStorageError, "invalid_library_store"):

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {TemplateClient,MixedRecoveryClient,mixedRecoveryArguments} from '../../custom_components/vestahome/frontend/template-client.js';
 
 const id='00000000-0000-4000-8000-000000000001',other='00000000-0000-4000-8000-000000000002';
-const args=()=>({command:'restore',board_ids:[id],generation:'7',store_id:other,template_generation:'2',template_ids:['warm-welcome'],confirm:false});
+const args=()=>({command:'restore',board_ids:[id],generation:'7',store_id:other,template_generation:'2',template_ids:['warm-welcome'],confirm:false,product:'Flagship'});
 const token=()=>({collection_id:other,sequence:'9',nonce:id});
 const committed=()=>({status:'committed',generation:'8',references:[],affected:'2'});
 function fixture(respond){
@@ -14,7 +14,7 @@ function fixture(respond){
 test('Mixed request admission is exact, bounded and frozen before preparation',async()=>{
   const value=args(),frozen=mixedRecoveryArguments(value);value.board_ids.push(other);assert.deepEqual(frozen.board_ids,[id]);assert.ok(Object.isFrozen(frozen.template_ids));
   for(const edit of [value=>value.generation=7,value=>value.generation='01',value=>value.generation=String(2n**63n-1n),value=>value.confirm=0,value=>value.confirm=true,value=>value.command='delete',value=>value.board_ids=[],value=>value.board_ids=[id,id],value=>value.board_ids=[id,...Array.from({length:63},(_,i)=>`${String(i+1).padStart(8,'0')}-0000-4000-8000-000000000001`)],value=>value.template_ids=['unknown'],value=>value.template_ids=['warm-welcome','warm-welcome'],value=>value.template_ids=[],value=>value.source='private']){const bad=args();edit(bad);assert.throws(()=>mixedRecoveryArguments(bad));}
-  const {client,calls}=fixture(request=>request.op==='mixed_prepare'?token():committed());const input=args();const operation=client.mutate(input);input.board_ids[0]=other;await operation;assert.deepEqual(calls[1].arguments.board_ids,[id]);assert.equal(client.unresolved,false);
+  const {client,calls}=fixture(request=>request.op==='mixed_prepare'?token():committed());const input={...args(),product:'Note'};const operation=client.mutate(input);input.board_ids[0]=other;input.product='Flagship';await operation;assert.deepEqual(calls[1].arguments.board_ids,[id]);assert.equal(calls[1].arguments.product,'Note');assert.equal(client.unresolved,false);
 });
 
 test('Lost execute reply retains the original token; reconciliation never starts a new action',async()=>{

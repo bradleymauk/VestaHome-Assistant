@@ -81,6 +81,92 @@ class RotationPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncio
         await self.physical_note()
         await self.check_interrupted_physical_schedule(encode(NoteMessage.blank()))
 
+    async def test_flagship_schedule_recovers_the_atomic_acknowledged_occurrence(self):
+        from tests.test_scheduling import board
+
+        await self.check_physical_schedule_commit("Flagship", board(), "_after_commit")
+
+    async def test_note_schedule_failed_commit_leaves_the_exact_occurrence_uncertain(self):
+        from custom_components.vestahome.domain.message import NoteMessage
+        from custom_components.vestahome.domain.publication_content import encode
+
+        await self.physical_note()
+        await self.check_physical_schedule_commit(
+            "Note", encode(NoteMessage.blank()), "_before_commit"
+        )
+
+    async def check_physical_schedule_commit(self, product, frame, fault):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, Mock, patch
+
+        from custom_components.vestahome.history_installation import HistoryInstallation
+        from custom_components.vestahome.history_repository import HistoryRepository
+        from custom_components.vestahome.schedule_store import ScheduleStore
+        from tests.test_publish_action_adapters import coordinator_type
+        from tests.test_scheduling import definition, request
+
+        history = HistoryInstallation(self.directory / "scheduled-physical-history.sqlite3")
+        self.library.service._history = history
+        await self.worker(history.initialize)
+        send, bus = AsyncMock(), Mock()
+        target = coordinator_type(send)(
+            SimpleNamespace(data={}, bus=bus),
+            SimpleNamespace(entry_id="synthetic", title="Synthetic", data={"product": product}),
+            object(),
+            history_owner=self.library,
+        )
+        target._schedule_refresh = lambda: None
+        target._async_readback = AsyncMock()
+        target._library_owner = None
+        self.target = target
+        self.addAsyncCleanup(target._history.async_close)
+
+        identity = str(uuid4())
+        snapshot = await self.worker(self.library.service._schedules.snapshot)
+        created = await self.api(
+            "alice",
+            "schedule_change",
+            private=False,
+            confirmed=False,
+            change=request(
+                snapshot, id=identity, definition=definition(target=BOARD) | {"message": frame}
+            ),
+        )
+        publish = request(
+            created,
+            "publish_now",
+            id=identity,
+            revision=created["entries"][0]["revision"],
+            override_quiet=False,
+            confirm=True,
+        )
+        with patch.object(HistoryRepository, fault, side_effect=OSError):
+            await self.api(
+                "alice", "schedule_change", change=publish, private=False, confirmed=False
+            )
+        committed = fault == "_after_commit"
+        reopened = ScheduleStore(self.library.service._schedules.path)
+        self.library.service._schedules = reopened
+        original = await self.api(
+            "alice",
+            "schedule_original",
+            store_id=publish["store_id"],
+            operation=publish["request_id"],
+        )
+        self.assertEqual(original["outcome"], "published" if committed else "delivery_uncertain")
+        self.assertEqual(
+            len((await self.library.service.async_history_metadata())[1]), int(committed)
+        )
+        self.assertEqual(
+            [row["state"] for row in (await self.worker(reopened.snapshot))["entries"]],
+            [] if committed else ["uncertain"],
+        )
+        await self.library.scheduler.tick()
+        self.assertEqual(send.await_count, 1)
+        self.assertFalse(
+            any(call.args[0] == "vestahome_published" for call in bus.async_fire.call_args_list)
+        )
+
     async def check_interrupted_physical_schedule(self, frame):
         from datetime import timedelta
         from unittest.mock import patch
@@ -166,9 +252,22 @@ class RotationPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncio
         self.assertEqual(history["record"]["last_savers"], [source["last_saver"]])
 
     async def test_confirmed_rotation_delivery_feed_is_idempotent_and_separate_from_history(self):
-        baseline = await self.api(
-            "alice", "rotation_deliveries", after=None, epoch=None, token=None
-        )
+        from contextlib import closing
+        from sqlite3 import connect
+
+        # The first poll on a fresh installation must work while another
+        # connection reserves the writer. The poll changes no database bytes.
+        path = self.repository.database._path
+        before = path.read_bytes()
+        with closing(connect(path)) as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            baseline = await self.api(
+                "alice", "rotation_deliveries", after=None, epoch=None, token=None
+            )
+            writer.rollback()
+        self.assertEqual(baseline["position"], 0)
+        self.assertEqual(baseline["epoch"], baseline["token"])
+        self.assertEqual(path.read_bytes(), before)
         prepared = await self.prepare_rotation()
         await self.execute_rotation(prepared)
         await self.execute_rotation(prepared)
@@ -361,15 +460,10 @@ class RotationPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncio
     async def run_native_saved_note_actions(self, *, delete_after=None):
         import json
         import sys
-        from functools import partial
         from types import SimpleNamespace as NS
         from unittest.mock import patch
 
         from custom_components.vestahome import native_actions
-        from custom_components.vestahome.connected_library_product_upgrade import (
-            ProductConnectedLibraryCandidate,
-            copy_product_candidate,
-        )
         from custom_components.vestahome.connected_publication import ConnectedPublication
         from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
         from custom_components.vestahome.domain.message import NoteMessage
@@ -378,14 +472,6 @@ class RotationPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncio
 
         await self.physical_note()
         connected = self.library.connected_library
-        destination = self.directory / "automation-products.sqlite3"
-        await self.worker(
-            partial(
-                copy_product_candidate, connected.repository.database._path, destination, self.text
-            )
-        )
-        connected.repository = ProductConnectedLibraryCandidate(destination, self.text)
-        await self.worker(connected.repository.validate_startup)
         self.library.target_presentation = lambda: None
         resolve = self.library.connected_rotations.publications.context.resolve
         connected.publications = ConnectedPublication(connected, resolve, clock=lambda: self.now)
@@ -544,12 +630,19 @@ class RotationPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncio
 
     async def test_physical_note_rotation_uses_native_target_and_retains_original_and_history(self):
         from dataclasses import replace
+        from unittest.mock import patch
 
         from custom_components.vestahome.domain.message import NoteMessage
         from custom_components.vestahome.domain.rotations import RotationTransition
+        from custom_components.vestahome.history_installation import HistoryInstallation
         from tests.test_connected_rotation_host import TICKS_PER_MINUTE
 
         definition = await self.physical_note()
+        history = self.library.service._history = HistoryInstallation(
+            self.directory / "history.sqlite3"
+        )
+        await self.worker(history.initialize)
+        records = await self.worker(lambda: history.repository)
         strategies = ("column", "reverse-column")
         definition = replace(
             definition,
@@ -571,7 +664,8 @@ class RotationPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncio
             definition=to_data(definition),
         )
         self.assertEqual(self.sends, [])
-        self.assertTrue((await self.execute_rotation(prepared))["first_acknowledged"])
+        with patch.object(records, "_after_commit", side_effect=OSError("lost worker reply")):
+            self.assertTrue((await self.execute_rotation(prepared))["first_acknowledged"])
         self.assertEqual(self.sends, [NoteMessage.blank()])
         ticks[0] = 5 * TICKS_PER_MINUTE
         self.uncertain = True
@@ -957,6 +1051,8 @@ class RotationDeliveryRetentionTests(unittest.TestCase):
         from custom_components.vestahome import rotation_delivery_feed as feed
 
         with closing(connect(":memory:")) as database:
+            database.execute(feed.STATEMENT)
+            feed.seed(database)
             feed.append(database, SimpleNamespace(id=uuid4(), name="Synthetic rotation", slots=()))
             baseline = feed.read(database, {"after": None})
             query = dict(
@@ -965,7 +1061,8 @@ class RotationDeliveryRetentionTests(unittest.TestCase):
             statements = []
             database.set_trace_callback(statements.append)
             self.assertEqual(feed.read(database, query), baseline)
-            self.assertEqual(len([sql for sql in statements if sql.startswith("SELECT")]), 3)
+            self.assertEqual(len(statements), 2)
+            self.assertTrue(all(sql.startswith("SELECT") for sql in statements))
             for override in (
                 {"token": str(uuid4())},
                 {"epoch": str(uuid4())},
@@ -981,6 +1078,8 @@ class RotationDeliveryRetentionTests(unittest.TestCase):
         from custom_components.vestahome import rotation_delivery_feed as feed
 
         with closing(connect(":memory:")) as database:
+            database.execute(feed.STATEMENT)
+            feed.seed(database)
             baseline = feed.read(database, {"after": None})
             run = SimpleNamespace(id=uuid4(), name="Synthetic rotation", slots=())
             for _ in range(feed.WINDOW + 2):

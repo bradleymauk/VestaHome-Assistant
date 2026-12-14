@@ -82,7 +82,7 @@ export const ROTATION_LABELS=Object.freeze({
   OverwriteRotationHeading:SHARED_UI_LABELS.RotationOverwriteHeading,
   RotationName:SHARED_UI_LABELS.RotationName,
   RotationNameRequired:'Enter a name containing 1–80 UTF-16 units after trimming.',
-  RotationNameAmbiguous:'More than one accessible rotation uses this name. Choose a different name.',
+  RotationNameUnavailable:'This Rotation name is unavailable. Choose a different name.',
   RotationScheduleTitle:'Schedule rotation',
   RestoreRotation:'restore rotation',
   PurgeRotation:'delete permanently',

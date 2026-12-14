@@ -32,17 +32,15 @@ class ContentPathTests(unittest.TestCase):
                     with self.assertRaisesRegex(backup.BackupError, "invalid_content_backup"):
                         backup._regular(child)
 
-    def test_manifest_and_restore_markers_refuse_reparse_before_reading(self):
-        for name in (backup.COMPLETE, backup.PENDING, backup.ACTIVATED):
-            with self.subTest(name=name):
-                info = SimpleNamespace(st_mode=stat.S_IFREG, st_file_attributes=0x400)
-                child = SimpleNamespace(
-                    lstat=lambda info=info: info,
-                    open=Mock(side_effect=AssertionError("Reparse payload opened")),
-                )
-                with self.assertRaisesRegex(backup.BackupError, "invalid_content_backup"):
-                    backup._small(child, 4096)
-                child.open.assert_not_called()
+    def test_manifest_refuses_reparse_before_reading(self):
+        info = SimpleNamespace(st_mode=stat.S_IFREG, st_file_attributes=0x400)
+        child = SimpleNamespace(
+            lstat=lambda: info,
+            open=Mock(side_effect=AssertionError("Reparse payload opened")),
+        )
+        with self.assertRaisesRegex(backup.BackupError, "invalid_content_backup"):
+            backup._small(child, 4096)
+        child.open.assert_not_called()
 
     def test_reparse_store_is_refused_before_sqlite_admission_or_output_creation(self):
         with TemporaryDirectory(prefix="vestahome-content-path-") as directory:
@@ -67,10 +65,10 @@ class ContentPathTests(unittest.TestCase):
             self.assertFalse(output.exists())
             self.assertEqual(child.read_bytes(), b"Synthetic placeholder, never a database")
 
-    def test_every_participating_store_registration_and_schedule_hold_refuses_reparse(self):
+    def test_every_participating_store_and_registration_refuses_reparse(self):
         with TemporaryDirectory(prefix="vestahome-content-presence-") as directory:
             root = Path(directory)
-            names = (*backup.BACKUP_DATABASES, *backup.MARKERS.values(), backup.RESTORE_HOLD)
+            names = (*backup.BACKUP_DATABASES, *backup.MARKERS.values())
             for name in names:
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_bytes(b"Synthetic metadata only")

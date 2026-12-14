@@ -6,6 +6,7 @@ import {categoryDeleteReview} from '../../custom_components/vestahome/frontend/c
 import {RotationNavigation} from '../../custom_components/vestahome/frontend/rotation-navigation.js';
 import {RotationEditor} from '../../custom_components/vestahome/frontend/rotation-editor.js';
 import {LibraryNames} from '../../custom_components/vestahome/frontend/library-names.js';
+import {readPresentedRotations} from '../../custom_components/vestahome/frontend/rotation-metadata.js';
 
 const root='11111111-1111-4111-8111-111111111111',folder='22222222-2222-4222-8222-222222222222',collection='33333333-3333-4333-8333-333333333333',item='44444444-4444-4444-8444-444444444444';
 
@@ -20,7 +21,11 @@ async function fixture(action){return withRecordDom(async document=>{
   const calls=[],state={generation:'5',revision:'7',canManage:true,categories:[{id:root,name:'Rotations',parent:null,revision:'1'},{id:folder,name:'Weather',parent:root,revision:'2'}],items:[]};
   const client={owned:true,busy:false,unresolved:false,status:async()=>({state:'ready'}),ownedPolicy:async()=>({collection,generation:state.generation,policy_revision:state.revision,manage_categories:state.canManage}),
     page:async()=>({generation:state.generation,entries:[{id:'board-folder',revision:'1',name:'Boards category',active_count:'0'}],next_cursor:null}),
-    transport:async(type,args)=>{calls.push({type,args});return {format:1,generation:state.generation,entries:args.op==='rotation_categories'?state.categories:state.items,next:null};},
+    readRequest:async(args,check)=>{check();calls.push({type:'request',args});const page=entries=>({format:1,generation:state.generation,entries,next:null});
+      const count=identity=>state.items.filter(row=>row.category_id===identity).length;
+      if(args.op==='rotation_category_counts')return page(state.categories.map(row=>({...row,active_count:count(row.id)})));
+      if(args.op==='rotation_category_review')return {collection,generation:state.generation,policy_revision:state.revision,category:state.categories.find(row=>row.id===args.category_id),rotations:count(args.category_id)};
+      return {...page(state.items),categories:page(state.categories),observation_policy_revision:state.revision};},
     mutate:async(command,args,options)=>{calls.push({command,args,options});return {status:'committed',references:[]};}};
   const library={client,working:false,savedId:'saved',names:new LibraryNames({maximumUtf16Units:80,trimCodePoints:[32],ordinalUpperPairs:Array.from({length:26},(_,i)=>[97+i,65+i])}),buttons(){},recordResult(){}};
   const settings={workspace:{shadowRoot,isConnected:true,hass:{connection:{}},libraryPanel:library},dialog,pageName:'categories',q:selector=>selector==='[data-category-settings]'?host:null};
@@ -45,7 +50,7 @@ for(const section of ['boards','rotations']){
     let enter,release;const entered=new Promise(resolve=>enter=resolve),held=new Promise(resolve=>release=resolve);
     panel[key]=async valid=>{const page=await original(valid);enter();await held;return page;};
     const work=section==='boards'?app.open():app.switchTo('rotations');
-    try{await entered;assert.equal(library.working,true);assert.equal(panel.q('[data-category-status]').textContent,'');}
+    try{await entered;assert.equal(panel.busy,true);assert.equal(library.working,false);assert.equal(panel.q('[data-category-status]').textContent,'');}
     finally{release();await work;}
     assert.equal(library.working,false);assert.equal(panel.q('[data-category-status]').textContent,'');
   }));
@@ -79,7 +84,7 @@ test('Rotation empty removal rereads active counts and skips confirmation',()=>f
 }));
 
 test('Rotation nonempty deletion reviews fresh counts; cancel never writes',()=>fixture(async({app,rotations,calls,state})=>{
-  await app.switchTo('rotations');state.items=[{id:item,category_id:folder}];let reviewed;
+  await app.switchTo('rotations');state.generation='6';state.items=[{id:item,category_id:folder}];let reviewed;
   rotations.confirmRemoval=async entry=>{reviewed=entry;return null;};await rotations.beginRemove(rotations.page.entries.find(row=>row.id===folder));
   assert.equal(reviewed.active_count,1);assert.equal(calls.filter(call=>call.command).length,0);
 }));
@@ -93,7 +98,7 @@ test('Stale revision and mixed authority/generation stop category deletion befor
 test('Unknown rotation mutation retains the shared receipt and never adopts success or retries',()=>fixture(async({app,rotations,client,calls})=>{
   await app.switchTo('rotations');rotations.create.showModal();rotations.create.querySelector('input').value='Name';
   client.mutate=async()=>{client.unresolved=true;client.pending={descriptor:{command:'rotation_add_category'},phase:'unknown'};return {status:'unknown'};};
-  await rotations.add();assert.equal(rotations.create.open,true);assert.equal(client.pending.phase,'unknown');assert.equal(rotations.q('[data-category-outcome]').hidden,false);assert.equal(rotations.q('[data-category-retry]').hidden,true);assert.equal(rotations.q('[data-category-status]').textContent,'');
+  await rotations.add();assert.equal(rotations.create.open,true);assert.equal(client.pending.phase,'unknown');assert.equal(rotations.q('[data-category-outcome]').hidden,false);assert.equal(rotations.q('[data-category-status]').textContent,'');
   const before=calls.length;await rotations.add();assert.equal(calls.length,before);
 }));
 
@@ -101,6 +106,23 @@ test('Closing while a category read waits retires rows and prevents later adopti
   let resolve;const gate=new Promise(done=>resolve=done);client.ownedPolicy=()=>gate;
   const opening=app.switchTo('rotations');app.close();resolve({collection,generation:'5',policy_revision:'7'});await opening;
   assert.equal(rotations.page,null);assert.equal(rotations.q('[data-category-rows]').children.length,0);
+}));
+
+test('Settings reads indexed category counts without owning Library selection or requesting item pages',()=>fixture(async({app,rotations,state,client,calls,document,library})=>{
+  state.items=[{id:item,category_id:folder}];
+  const [categories,items]=await readPresentedRotations(client,()=>{},await client.ownedPolicy());
+  const navigation=new RotationNavigation(document.createElement('nav'),document.createElement('select'),()=>assert.fail('Settings selected a Library category'));
+  navigation.update(categories.entries,items.entries,{collection,generation:'5',policyRevision:'7'});
+  navigation.selected=folder;
+  library.rotation={navigation};
+  await app.switchTo('rotations');
+  assert.deepEqual(calls.filter(call=>call.type==='request').map(call=>call.args.op),['rotation_items','rotation_category_counts']);
+  assert.equal(rotations.page.entries.find(row=>row.id===folder).active_count,1);
+  assert.equal(navigation.selected,folder);
+  const owner={};library.workOwner=owner;library.working=true;
+  await rotations.open();app.close();
+  assert.equal(library.workOwner,owner);assert.equal(library.working,true);
+  assert.equal(navigation.selected,folder);
 }));
 
 test('Board deletion uses fresh counts, reviewed disposition and no inline removal panel',()=>fixture(async({app,boards,client,calls,state})=>{

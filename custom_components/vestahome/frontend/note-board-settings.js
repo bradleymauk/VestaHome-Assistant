@@ -65,7 +65,7 @@ export class NoteBoardSettings {
       if(this.pending)await this.pending.catch(()=>{});
       if(!this.current(owner))return;
       const reply = snapshot === undefined
-        ? await hass.callWS({type:'vestahome/board_settings',product:'Note',action:'read'})
+        ? (await hass.callWS({type:'vestahome/board_management',action:'read_workspace'})).note
         : snapshot;
       if (this.current(owner)) this.snapshot = readNoteSnapshot(reply,values);
     } catch {
@@ -127,8 +127,8 @@ async function writeReviewedNoteSettings(getHass,previous,change,values) {
   const profile=change.profile??previous.profile;
   const changed=visible!==previous.visible||favorite!==previous.favorite||!sameNoteProfile(profile,previous.profile);
   const reply=await hass.callWS({
-    type:'vestahome/board_settings',product:'Note',action:'save',
-    settings:{revision:previous.revision,...change},
+    type:'vestahome/board_management',action:'save',
+    settings:JSON.stringify({target:VIRTUAL_NOTE_PLAYBACK_TARGET_ID,revision:previous.revision,...change}),
   });
   const snapshot=readNoteSnapshot(reply,values);
   if(!authority(getHass())||hass.connection?.connected===false||!snapshot||

@@ -10,9 +10,7 @@ from .setup_timing import _write
 _CURRENT = ContextVar("vestahome_setup_work", default=None)
 _SECTIONS = frozenset(
     (
-        "restore_gate",
         "library_path",
-        "schema_upgrade",
         "repository_selection",
         "manifest",
         "library_snapshot",

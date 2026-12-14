@@ -1,16 +1,20 @@
 """Virtual identity and paired naming never mutate local Current or hardware profiles."""
 
 import ast
+import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
 from uuid import UUID
 
+from custom_components.vestahome.board_native import register_playground_device
 from custom_components.vestahome.board_settings_host import board_visible
 from custom_components.vestahome.const import CONF_PLAYGROUND, CONF_PRODUCT
 from custom_components.vestahome.domain.assistant_playground import (
     assistant_playground_identity,
 )
+from custom_components.vestahome.domain.history import NOTE_HISTORY_TARGET
 from custom_components.vestahome.domain.shared_settings import SharedSettingsError
 from custom_components.vestahome.gateway_approvals import ApprovalError
 from custom_components.vestahome.gateway_management_host import STATE_KEY
@@ -21,6 +25,27 @@ from custom_components.vestahome.playground_presentation import (
 )
 from custom_components.vestahome.playground_room_setup import required as room_setup_required
 from custom_components.vestahome.workspace_status import workspace_status
+
+
+class PlaygroundProvisioningTests(unittest.TestCase):
+    def test_both_virtual_devices_use_one_config_entry_and_service_registration(self):
+        registry = Mock()
+        registry_api = SimpleNamespace(
+            async_get=lambda _hass: registry,
+            DeviceEntryType=SimpleNamespace(SERVICE="service"),
+        )
+        entry = SimpleNamespace(entry_id="playground-entry", title="Playground")
+        with patch.dict(
+            sys.modules, {"homeassistant.helpers": SimpleNamespace(device_registry=registry_api)}
+        ):
+            register_playground_device(object(), entry)
+        self.assertEqual(registry.async_get_or_create.call_count, 2)
+        flagship, note = (call.kwargs for call in registry.async_get_or_create.call_args_list)
+        self.assertEqual(flagship["identifiers"], {("vestahome", entry.entry_id)})
+        self.assertEqual(note["identifiers"], {("vestahome", NOTE_HISTORY_TARGET)})
+        for row in (flagship, note):
+            self.assertEqual(row["config_entry_id"], entry.entry_id)
+            self.assertEqual(row["entry_type"], "service")
 
 
 def fixture():
@@ -157,40 +182,6 @@ class AssistantPlaygroundTests(unittest.TestCase):
         lease.check = lambda: None
         virtual.options["special_bit"] = "unknown"
         self.assertIsNone(assistant_playground_target(hass, resolve))
-
-    def test_settings_adapter_uses_actual_shared_presentation_without_changing_identity(self):
-        # Execute the product adapter body; only native HA setup/enumeration is
-        # substituted. The actual naming/identity logic remains under test.
-        hass, virtual, _, manager, *_ = fixture()
-        loaded = object()
-        virtual.state = loaded
-        path = Path(__file__).parents[1] / "custom_components/vestahome/board_settings_websocket.py"
-        function = next(
-            node
-            for node in ast.parse(path.read_text(encoding="utf-8")).body
-            if isinstance(node, ast.FunctionDef) and node.name == "configured_boards"
-        )
-        namespace = dict(
-            DOMAIN="vestahome",
-            MAX_BOARDS=256,
-            identity=lambda value: value,
-            ConfigEntryState=SimpleNamespace(LOADED=loaded),
-            CONF_PLAYGROUND=CONF_PLAYGROUND,
-            CONF_PRODUCT=CONF_PRODUCT,
-            board_display_name=board_display_name,
-            setup_appearance=lambda entry: "Black",
-        )
-        # setup_appearance's import is the native seam; retain every statement
-        # in the product mapping itself.
-        function.body = [node for node in function.body if not isinstance(node, ast.ImportFrom)]
-        exec(compile(ast.Module(body=[function], type_ignores=[]), "adapter", "exec"), namespace)
-        hass.config_entries.async_entries = lambda domain: [virtual]
-        result = namespace["configured_boards"](hass)
-        self.assertEqual(result[0]["name"], "Playground Assistant")
-        self.assertEqual(result[0]["entry_id"], virtual.entry_id)
-        self.assertTrue(result[0]["virtual"])
-        manager.computers.snapshot["computers"].clear()
-        self.assertEqual(namespace["configured_boards"](hass)[0]["name"], "Playground Assistant")
 
     def test_capabilities_adapter_renames_without_advertising_connected_virtual_support(self):
         hass, virtual, physical, *_ = fixture()

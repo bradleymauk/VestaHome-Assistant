@@ -36,7 +36,7 @@ test('Owned board overwrite uses one writer review and preserves the captured re
   const controls={'[data-library-name]':{value:'Saved title'},'[data-category]':{value:'other-category'}};
   const panel=Object.assign(Object.create(LibraryPanel.prototype),{
     save:{querySelector:key=>controls[key]},capture:{message},names:{normalize:value=>value},
-    client:{owned:true,find:async()=>existing,get:async()=>({name:'Original category'})},
+    client:{owned:true,find:async()=>existing,get:async()=>assert.fail('Connected overwrite needs no category read.')},
     checkCapture(){calls.push('check');},run:(_dialog,action)=>action(()=>{}),
     ownedUi:{confirmOverwrite:(...values)=>{calls.push(values);return true;}},
     mutation:async(command,args,_valid,options)=>{calls.push({command,args});assert.equal(await options.review({arguments:args}),true);},saved(){calls.push('saved');},
@@ -45,7 +45,8 @@ test('Owned board overwrite uses one writer review and preserves the captured re
   await panel.saveDraft();
   assert.deepEqual(calls.find(value=>typeof value==='object'),{command:'overwrite',args:{identity:'reviewed',revision:'7',message}});
   assert.deepEqual(calls.find(Array.isArray),['Saved title',existing.message,message]);
-  assert.equal(panel.target.category_name,'Original category');assert.equal(calls.at(-1),'saved');
+  assert.equal(panel.target.id,existing.id);assert.equal(panel.target.revision,existing.revision);
+  assert.equal(calls.at(-1),'saved');
 });
 
 test('Save review keeps labeled before/after previews, primary confirmation and bounded scrolling',()=>{

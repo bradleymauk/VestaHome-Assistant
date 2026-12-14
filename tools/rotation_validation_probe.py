@@ -20,7 +20,7 @@ def point_rows(records, check):
     connection = records.connection
     for (identity,) in connection.execute("SELECT id FROM rotations"):
         check()
-        value = rotation_records.read(records, identity)
+        value = rotation_records.read(records, identity, product=None)
         name_key = connection.execute(
             "SELECT name_key FROM rotations WHERE id=?", (identity,)
         ).fetchone()[0]
@@ -33,17 +33,9 @@ def point_rows(records, check):
                 "SELECT entry_id,source_id FROM rotation_sources WHERE rotation_id=?", (identity,)
             )
         )
-        tags = set(
-            connection.execute(
-                "SELECT tag_key,display FROM rotation_tag_keys WHERE rotation_id=?", (identity,)
-            )
-        )
-        if (
-            name_key != comparison_key(value.name).encode("utf-8")
-            or sources
-            != {(str(entry.id), str(entry.board_id)) for entry in value.definition.entries}
-            or tags != {(tag.key, tag.display) for tag in value.tags.tags}
-        ):
+        if name_key != comparison_key(value.name).encode("utf-8") or sources != {
+            (str(entry.id), str(entry.board_id)) for entry in value.definition.entries
+        }:
             raise LibraryStorageError("invalid_library_store")
 
 
@@ -72,8 +64,8 @@ def measure(count):
             for mode in order:
                 _immutable_baseline.cache_clear()
                 selects = 0
-                owner = InstallationRepository(
-                    fixture.repository.database._path, connected_fresh=True
+                owner = InstallationRepository.for_catalog_fixture(
+                    fixture.repository.database._path
                 )
                 with (
                     patch.object(

@@ -39,13 +39,13 @@ class BoardBatchAttributionTests(unittest.TestCase):
             for identity in identities
         ]
 
-    def test_mixed_attribution_and_order_match_scalar_reads_with_two_table_checks(self):
+    def test_mixed_attribution_and_order_match_scalar_reads_with_two_bounded_queries(self):
         identities = self.mixed_details()
         expected = self.scalar_details(identities)
         before = self.fixture.repository.database._path.read_bytes()
         with (
-            patch.object(savers, "present", wraps=savers.present) as saver_table,
-            patch.object(deletions, "present", wraps=deletions.present) as deletion_table,
+            patch.object(savers, "read_many", wraps=savers.read_many) as saver_batch,
+            patch.object(deletions, "read_many", wraps=deletions.read_many) as deletion_batch,
             patch.object(savers, "read", side_effect=AssertionError("Scalar saver read in batch")),
             patch.object(
                 deletions, "read", side_effect=AssertionError("Scalar deleter read in batch")
@@ -54,8 +54,8 @@ class BoardBatchAttributionTests(unittest.TestCase):
             result = json.loads(self.fixture.raw_details(identities))["result"]
         self.assertEqual(result["entries"], expected)
         self.assertEqual(result["remaining_ids"], [])
-        self.assertEqual(saver_table.call_count, 1)
-        self.assertEqual(deletion_table.call_count, 1)
+        saver_batch.assert_called_once()
+        deletion_batch.assert_called_once()
         rows = result["entries"]
         self.assertEqual(rows[0]["last_saver"]["name"], "Codex")
         self.assertEqual(rows[0]["deleted_by"], dict(name="Moderator", accent="#22AA55"))
@@ -101,10 +101,12 @@ class BoardBatchAttributionTests(unittest.TestCase):
         self.assertNotIn("deleted_by", result[2])
         self.assertEqual(result[2]["last_saver"]["name"], "Codex")
 
-    def test_original_only_batch_never_checks_saved_attribution_tables(self):
+    def test_original_only_batch_has_no_attribution_query(self):
         with (
-            patch.object(savers, "present", side_effect=AssertionError("Saver table checked")),
-            patch.object(deletions, "present", side_effect=AssertionError("Deleter table checked")),
+            patch.object(savers, "read_many", wraps=savers.read_many) as saver_batch,
+            patch.object(deletions, "read_many", wraps=deletions.read_many) as deletion_batch,
         ):
             result = json.loads(self.fixture.raw_details([CANDLE]))["result"]
         self.assertEqual([row["id"] for row in result["entries"]], [CANDLE])
+        for lookup in (saver_batch, deletion_batch):
+            self.assertTrue(all(not args[1] for args, _ in lookup.call_args_list))

@@ -71,6 +71,7 @@ for(const kind of ['boards','rotations'])for(const stale of [false,true])test(`S
   const reads=f.state.requests.filter(row=>row.op===(kind==='boards'?'get_boards':'rotation_metadata_batch'));
   assert.deepEqual(reads.map(row=>row.identities.length),kind==='boards'?[16,16,16,16,9]:[20,20,20,13]);
   assert.ok(reads.every(row=>row.generation===source.scope.generation));
+  if(kind==='boards')assert.ok(reads.every(row=>row.metadata_only===true&&!Object.hasOwn(row,'frame_format')));
   assert.equal(f.state.executions,stale?0:73);
   assert.equal(Boolean(result),!stale);
 }));
@@ -604,7 +605,7 @@ test('Deleted Board multi-select can queue one reviewed batch during a Saved mov
       f.owner.selectDeletedItem(entries[0]);
       const key=arrow(choices[0],'ArrowDown',true);f.owner.handleLibraryKey(key);
       assert.equal(key.defaultPrevented,true);assert.equal(choices[1].focused,true);
-      f.owner.openBulkDeleted(false,true);
+      f.owner.openBulkPurge();
       const dialog=f.owner.workspace.shadowRoot.querySelector('dialog');
       assert.deepEqual(dialog.querySelector('[data-purge-names]').children.map(row=>row.textContent),['one','two']);
       dialog.querySelector('footer').children[1].click();assert.deepEqual(captured,[]);

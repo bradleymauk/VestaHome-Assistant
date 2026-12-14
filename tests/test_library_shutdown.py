@@ -127,11 +127,10 @@ class LibraryShutdownTests(unittest.IsolatedAsyncioTestCase):
         owner.scheduler = SimpleNamespace(
             begin_close=lambda: (), wait_closed=lambda tasks: append("schedule")
         )
-        owner.adoption = SimpleNamespace(disable=lambda: None, drain=lambda: append("adoption"))
         with patch("custom_components.vestahome.library_host._LOGGER.error") as logged:
             await owner.async_stop(None)
             await owner.async_stop(None)
-        self.assertEqual(calls, ["board", "publication", "schedule", "adoption"])
+        self.assertEqual(calls, ["board", "publication", "schedule"])
         self.assertEqual(owner.service.state, "closed")
         logged.assert_called_once()
 
@@ -264,7 +263,7 @@ class LibraryShutdownTests(unittest.IsolatedAsyncioTestCase):
                 await stop
             self.assertEqual(owner.service.state, "closing")
             with self.assertRaisesRegex(LibraryStorageError, "library_closed"):
-                await owner.service.async_page_items()
+                await owner.service._read(lambda: None)
             self.assertFalse(owner._stop_task.cancelled())
         finally:
             release.set()

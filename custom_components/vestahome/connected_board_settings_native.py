@@ -32,7 +32,13 @@ async def attach(hass, library):
             raise LibraryError("shared_settings_unavailable")
         native = owner.management.native
         icons = {area.id: area.icon for area in native.area_registry.async_list_areas()}
-        return capture_presentation(native, icons)
+        appearances = dict(owner.state.profiles)
+        return capture_presentation(
+            native,
+            icons,
+            appearance_for=lambda entry: appearances.get(entry) or native.appearance(entry),
+            read_display_names=native.display_name_overrides,
+        )
 
     library.target_presentation = target_presentation
     zone = getattr(hass.config, "time_zone", None)

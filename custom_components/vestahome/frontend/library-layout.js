@@ -266,9 +266,7 @@ export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=f
     .library-thumbnail-status [data-board-status="pending"]{color:var(--vh-text-secondary);}
     .desktop-library>p:empty,.desktop-library>.library-hover:empty{display:none}
     .desktop-library>.outcome{margin-top:0}
-    .desktop-library .library-tabs,.desktop-library>.tabs{justify-content:start;min-height:44px;background:var(--vh-surface-card);border:1px solid var(--divider-color);border-radius:24px;gap:0;padding:0 12px;}
-    .desktop-library .library-tabs>[data-view],.desktop-library .library-tabs>[data-rotation-tab],.desktop-library .library-tabs>[data-advanced-tab]{border:0;border-radius:0;color:var(--vh-text-primary);border-bottom:3px solid transparent;}
-    .desktop-library .library-tabs>[data-view][aria-pressed="true"],.desktop-library .library-tabs>[data-rotation-tab][aria-pressed="true"],.desktop-library .library-tabs>[data-advanced-tab][aria-pressed="true"]{outline:none;background:var(--vh-surface-inset);border-bottom-color:var(--vh-text-accent);}
+    .desktop-library>.tabs{justify-content:start;min-height:44px;background:var(--vh-surface-card);border:1px solid var(--divider-color);border-radius:24px;gap:0;padding:0 12px;}
     .desktop-library [data-view="deleted"]{margin-left:auto}
     .desktop-library [data-library-layout]{display:grid;grid-template-columns:var(--library-rail,170px) 6px minmax(0,1fr);gap:8px;flex:1;min-height:0;overflow:hidden;margin-top:0}
     .desktop-library [data-library-layout].flat{padding:20px;}

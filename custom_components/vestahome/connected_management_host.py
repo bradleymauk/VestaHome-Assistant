@@ -65,11 +65,11 @@ class ConnectedManagement:
                 access.check()
                 store = host.authority.store
                 if op == "computer_status":
-                    from .connected_client_platform import ClientPlatformStore
+                    from .connected_client_platform import displayed_platforms
                     from .connected_customization import headings
 
                     value = store.read()
-                    platforms = ClientPlatformStore(store).display(value)
+                    platforms = displayed_platforms(value)
                     visible = {
                         client: row
                         for client, row in value["computers"].items()

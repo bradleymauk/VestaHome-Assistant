@@ -121,22 +121,25 @@ test('Category drag uses the same complete permutation and rejects a stale drag 
   await value.reorder({id:'b'},null,{target:'a',after:false,generation:'3'});assert.deepEqual(calls[0].identities,['b','a','saved']);
   await value.reorder({id:'b'},null,{target:'a',after:false,generation:'2'});assert.equal(calls.length,1);
 });
-test('Unconfirmed category actions block fresh mutations and never auto replay; only explicit original outcome/retry is available',async()=>{
-  const {value}=fixture();let calls=0,reconciles=0,retries=0;
+test('Unconfirmed category actions block fresh mutations and allow only original lookup',async()=>{
+  const {value}=fixture();let calls=0,reconciles=0;
   value.client.mutate=async()=>{calls++;value.client.unresolved=true;value.client.pending={descriptor:{command:'rename_category'},phase:'unknown'};throw Error('synthetic private SQL/endpoint/key');};
   await value.rename({id:'a',revision:'1'},'Test');assert.equal(calls,1);assert.doesNotMatch(value.q('[data-category-error]').textContent,/private SQL/);
   await value.rename({id:'a',revision:'1'},'Again');assert.equal(calls,1);
-  value.client.reconcile=async()=>{reconciles++;value.client.pending.phase='prepared';return {status:'pending'};};
-  await value.outcome(false);assert.equal(reconciles,1);assert.equal(retries,0);
-  value.client.retryOriginal=async()=>{retries++;value.client.unresolved=false;return {status:'committed',references:[]};};
-  await value.outcome(true);assert.equal(retries,1);assert.equal(calls,1);
+  value.client.reconcile=async()=>{reconciles++;return {status:'pending'};};
+  await value.outcome();assert.equal(reconciles,1);assert.equal(value.client.pending.phase,'unknown');
+  assert.match(value.q('[data-category-status]').textContent,/Review the current Library/);
+  value.client.reconcile=async()=>{reconciles++;value.client.unresolved=false;return {status:'committed',references:[]};};
+  await value.outcome();assert.equal(reconciles,2);assert.equal(calls,1);
 });
-test('Closing/navigating/disconnecting fences late category replies but retains the in-flight shared owner',async()=>{
+test('Closing, navigating or disconnecting retires Settings reads independently of the Library',async()=>{
   for(const change of ['close','connection','page']){
     const {value}=fixture(),wait=deferred();let adopted=0;value.client.page=()=>wait.promise;value.draw=()=>adopted++;
-    const reading=value.open();await Promise.resolve();await Promise.resolve();assert.equal(value.library.working,true);
+    const reading=value.open();await Promise.resolve();await Promise.resolve();assert.equal(value.busy,true);assert.equal(value.library.working,false);
+    const owner={};value.library.workOwner=owner;value.library.working=true;
     if(change==='close'){value.close();value.settings.dialog.open=false;}else if(change==='connection')value.workspace.hass={connection:{}};else value.settings.pageName='general';
-    wait.resolve({generation:'4',entries:[],next_cursor:null});await reading;assert.equal(adopted,0);assert.equal(value.library.working,false);assert.equal(value.busy,false);
+    wait.resolve({generation:'4',entries:[],next_cursor:null});await reading;assert.equal(adopted,0);
+    assert.equal(value.library.workOwner,owner);assert.equal(value.library.working,true);assert.equal(value.busy,false);
   }
 });
 test('Category actions share Library busy/unresolved admission rather than creating another client or queue',async()=>{

@@ -5,16 +5,16 @@ from .domain.hashtags import HashtagSet, can_edit, can_view
 from .domain.library import LibraryError
 from .library_database import LibraryStorageError
 from .library_records import category_metadata_fields, item_metadata_fields
+from .library_tag_records import BOARD_TAG_PROJECTION
 
 COLUMNS = (
     "i.id,i.name,i.category_id,i.captured_utc,i.rank,i.revision,i.trashed,"
-    "i.deleted_utc,i.device_type,i.deleted_category_name,i.name_key,t.payload,"
+    f"i.deleted_utc,i.device_type,i.deleted_category_name,i.name_key,{BOARD_TAG_PROJECTION},"
     "o.owner_group,o.creator_computer,o.private,o.lineage,"
     "c.id,c.name,c.revision,c.position,c.active,c.name_key"
 )
 JOINS = (
-    " FROM items i JOIN item_ownership o ON o.id=i.id "
-    "LEFT JOIN item_tags t ON t.id=i.id LEFT JOIN categories c ON c.id=i.category_id "
+    " FROM items i JOIN item_ownership o ON o.id=i.id LEFT JOIN categories c ON c.id=i.category_id "
 )
 
 
@@ -31,7 +31,7 @@ def project(access, row):
             original.private,
             original.lineage,
         )
-        tags = HashtagSet() if row[11] is None else HashtagSet.from_json(row[11])
+        tags = HashtagSet.from_json(row[11])
     except ValueError, TypeError:
         raise LibraryStorageError("invalid_library_store") from None
     if not can_view(access.principal, ownership, deleted=item["trashed"]):

@@ -1,5 +1,6 @@
-"""Real role-bound schema-seven transactions using disposable synthetic stores."""
+"""Real role-bound schema-17 transactions using disposable synthetic stores."""
 
+import base64
 import json
 import sqlite3
 import tempfile
@@ -10,23 +11,21 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from custom_components.vestahome.connected_library_authority import ConnectedAuthority, ServerActor
-from custom_components.vestahome.connected_library_product_upgrade import (
-    ProductConnectedLibraryCandidate,
-    copy_product_candidate,
-)
 from custom_components.vestahome.connected_library_repository import ConnectedLibraryRepository
 from custom_components.vestahome.connected_library_wire import HistoryRequest, dispatch
 from custom_components.vestahome.connected_role_store import ConnectedRoleStore
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.connected_access import COLOR_FIELD
+from custom_components.vestahome.domain.hashtags import HashtagSet
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.library_mutations import LibraryMutations
 from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
 from custom_components.vestahome.domain.saved_rotation import ROOT_ID as ROTATION_ROOT
-from custom_components.vestahome.library_catalog_repository import CatalogRepository
+from custom_components.vestahome.library_catalog_records import CatalogRecords
 from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.library_installation import InstallationRepository
-from custom_components.vestahome.library_service import _dispatch
+from custom_components.vestahome.library_records import LibraryRecords
+from custom_components.vestahome.library_tag_records import write as write_tags
 
 ROOT = Path(__file__).resolve().parents[1]
 CANDLE = "b34fa6e0-4d76-4fcb-9f82-51dad74b0002"
@@ -42,6 +41,19 @@ class Fence:
 
 
 class ConnectedLibraryFixture:
+    @staticmethod
+    def catalog_text():
+        return (ROOT / "contracts/spec/graphic-catalog-v1.json").read_text(encoding="utf-8")
+
+    @staticmethod
+    def open_installation(path):
+        return InstallationRepository.for_catalog_fixture(path)
+
+    def create_repository(self, path, text):
+        repository = ConnectedLibraryRepository(path, text)
+        repository.create_fresh()
+        return repository
+
     def execute_with_delta(self, actor, command, arguments, *, confirmed=False):
         prepared, generation = self.prepare(actor, command, arguments)
         return self.request(
@@ -59,13 +71,10 @@ class ConnectedLibraryFixture:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.directory = Path(temporary.name)
-        self.text = (ROOT / "custom_components/vestahome/graphic-catalog-v1.json").read_text(
-            encoding="utf-8"
-        )
-        self.repository = ConnectedLibraryRepository(self.directory / "library.sqlite3", self.text)
-        self.repository.create_fresh()
+        self.text = self.catalog_text()
+        self.repository = self.create_repository(self.directory / "library.sqlite3", self.text)
         self.repository.validate_startup()
-        self.roles = ConnectedRoleStore(self.directory / "roles.json")
+        self.roles = ConnectedRoleStore(self.directory / "roles.sqlite3")
         self.actors = {}
 
         # Library tests start from one complete authority image. Enrollment,
@@ -131,11 +140,86 @@ class ConnectedLibraryFixture:
 
 
 class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
+    def test_board_page_permissions_read_links_in_one_query_without_frames(self):
+        review = self.request("owner", "review_original", identity=CANDLE)
+        replacement = self.execute(
+            "owner",
+            "replace_original",
+            {"review": review, "message": self.message},
+            confirmed=True,
+        )["references"][0][0]
+        private = self.create(name="Private Flagship", private=True)["id"]
+        policy = self.request("alice", "policy")
+        command = dict(
+            collection=policy["collection"],
+            generation=policy["generation"],
+            command="create",
+            product="Note",
+            arguments=dict(
+                name="Private Note",
+                category_id=SAVED_CATEGORY_ID,
+                message=NoteMessage.blank().to_data(),
+                private=True,
+            ),
+        )
+        token = self.request("alice", "prepare", **command)["token"]
+        note = self.request("alice", "execute", **command, token=token, confirmed=False)[
+            "references"
+        ][0][0]
+
+        for product, key, options in (
+            ("Flagship", private, {"presentation": True, "users_only": True}),
+            ("Note", note, {"product": "Note", "include_details": True}),
+        ):
+            with self.subTest(product=product):
+                rows = self._permission_page("alice", options)
+                self.assertTrue(rows[key]["can_delete"])
+                self.assertTrue(rows[key]["can_rename"])
+                self.assertTrue(rows[key]["can_recategorize"])
+                self.assertFalse(rows[key]["can_restore"])
+                self.assertNotIn(key, self._permission_page("bob", options))
+                exact = {"product": "Note"} if product == "Note" else {"presentation": True}
+                self._check_exact_board_read(key, rows[key]["revision"], exact)
+                if product == "Flagship":
+                    self.assertFalse(rows[replacement]["can_delete"])
+
+    def _check_exact_board_read(self, identity, revision, options):
+        current = self.request(
+            "alice", "get", identity=identity, expected_revision=revision, **options
+        )
+        self.assertEqual(current["revision"], revision)
+        self.assertIn("message", current)
+        wrong = str(int(revision) + 1)
+        with patch.object(LibraryRecords, "item", side_effect=AssertionError("Payload read")):
+            with self.assertRaisesRegex(LibraryError, "stale_revision"):
+                self.request("alice", "get", identity=identity, expected_revision=wrong, **options)
+            with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                self.request("bob", "get", identity=identity, expected_revision=wrong, **options)
+
+    def _permission_page(self, actor, options):
+        queries = []
+        read_links = CatalogRecords.page_links
+
+        def trace_links(catalog, identities):
+            catalog.connection.set_trace_callback(queries.append)
+            try:
+                return read_links(catalog, identities)
+            finally:
+                catalog.connection.set_trace_callback(None)
+
+        with (
+            patch.object(CatalogRecords, "page_links", trace_links),
+            patch.object(LibraryRecords, "item", side_effect=AssertionError("Payload read")),
+        ):
+            rows = self.request(actor, "items", include_permissions=True, **options)["entries"]
+        self.assertEqual(
+            sum("FROM catalog_overlays WHERE replacement_id IN" in sql for sql in queries),
+            bool(rows),
+        )
+        self.assertTrue(all("message" not in row for row in rows))
+        return {row["id"]: row for row in rows}
+
     def test_private_board_permissions_and_original_recovery_match_across_products(self):
-        mixed = self.directory / "permission-parity.sqlite3"
-        copy_product_candidate(self.directory / "library.sqlite3", mixed, self.text)
-        self.repository = ProductConnectedLibraryCandidate(mixed, self.text)
-        self.repository.validate_startup()
 
         def wire(product):
             return {"product": "Note"} if product == "Note" else {}
@@ -190,6 +274,30 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
                 for actor in ("bob", "owner", "admin"):
                     with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
                         self.request(actor, "reconcile", token=request["token"], **wire(product))
+                for command in ("delete_selected", "restore_selected"):
+                    with patch.object(
+                        LibraryRecords, "item", side_effect=AssertionError("Board frame opened")
+                    ):
+                        lifecycle = prepare(
+                            product,
+                            command,
+                            dict(
+                                identities=[identity],
+                                generation=self.generation(),
+                                revisions=[revision],
+                            ),
+                        )
+                    result = self.request("alice", "execute", **lifecycle, delta=1)
+                    (entry,) = result["delta"]["entries"]
+                    self.assertEqual(entry["id"], identity)
+                    self.assertNotIn("message", entry)
+                    revision = entry["revision"]
+                    self.assertEqual(
+                        self.request(
+                            "alice", "reconcile", token=lifecycle["token"], **wire(product)
+                        ),
+                        {key: value for key, value in result.items() if key != "delta"},
+                    )
                 access[product] = [
                     read_result(actor, product, identity)
                     for actor in ("alice", "bob", "owner", "admin", "controller")
@@ -197,7 +305,7 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
                 self.assertTrue(access[product][0] is True and access[product][-1] is True)
                 self.assertNotIn(True, access[product][1:-1])
                 with self.assertRaisesRegex(LibraryError, "stale_revision"):
-                    prepare(product, "rename", dict(identity=identity, revision="2", name="Stale"))
+                    prepare(product, "rename", dict(identity=identity, revision="1", name="Stale"))
                 held[product] = (
                     identity,
                     prepare(
@@ -222,9 +330,25 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
 
     def test_visible_board_window_is_generation_bound_and_keeps_view_authority(self):
         board = self.create(private=True)
+        self.execute("alice", "set_tags", self.item_arguments(board) | {"tags": ["VisibleTag"]})
         arguments = {"identities": [board["id"]], "generation": self.generation()}
         window = self.request("alice", "get_boards", presentation=True, **arguments)
         self.assertEqual([entry["id"] for entry in window["entries"]], [board["id"]])
+        self.assertEqual(window["entries"][0]["tags"], ["VisibleTag"])
+        packed = self.request(
+            "alice", "get_boards", presentation=True, frame_format="palette-v1", **arguments
+        )["entries"][0]["message"]
+        plain = window["entries"][0]["message"]
+        self.assertEqual(packed["format"], "palette-v1")
+        self.assertEqual(
+            [
+                packed["palette"][index]
+                for index in base64.b64decode(packed["cells"], validate=True)
+            ],
+            [value for row in plain["bits"] for value in row],
+        )
+        with self.assertRaisesRegex(LibraryError, "invalid_operation"):
+            self.request("alice", "get_boards", frame_format="unknown", **arguments)
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
             self.request("bob", "get_boards", presentation=True, **arguments)
         self.create(name="Advances generation")
@@ -233,6 +357,33 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         )
         with self.assertRaisesRegex(LibraryError, "stale_generation"):
             self.request("alice", "get_boards", **arguments)
+
+    def test_board_metadata_batch_proves_view_and_move_without_frames(self):
+        own = self.create(private=True)
+        peer = self.create("bob", "Peer public metadata")
+        request = dict(
+            identities=[own["id"], peer["id"], CANDLE],
+            generation=self.generation(),
+            metadata_only=True,
+        )
+        with patch(
+            "custom_components.vestahome.library_records.decode_board_frame",
+            side_effect=AssertionError("Metadata could not decode a stored frame"),
+        ):
+            result = self.request("alice", "get_boards", **request)
+            prepared, _generation = self.prepare(
+                "alice",
+                "move",
+                self.item_arguments(own) | {"category_id": SAVED_CATEGORY_ID},
+            )
+            self.assertIn("token", prepared)
+            with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                self.request("bob", "get_boards", **request)
+        self.assertEqual([row["id"] for row in result["entries"]], request["identities"])
+        self.assertEqual([row["can_move"] for row in result["entries"]], [True, False, False])
+        self.assertTrue(all("message" not in row for row in result["entries"]))
+        with self.assertRaisesRegex(LibraryError, "invalid_operation"):
+            self.request("alice", "get_boards", frame_format="palette-v1", **request)
 
     def test_history_admission_is_the_same_for_both_products(self):
         collection = self.request("alice", "policy")["collection"]
@@ -367,14 +518,9 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         )
 
     def test_note_peer_moves_are_receipt_backed_and_product_and_visibility_scoped(self):
-        origin = self.directory / "library.sqlite3"
-        destination = self.directory / "note-peer.sqlite3"
         category = self.execute("alice", "add_category", {"name": "Peer Note destination"})[
             "references"
         ][0][0]
-        copy_product_candidate(origin, destination, self.text)
-        self.repository = ProductConnectedLibraryCandidate(destination, self.text)
-        self.repository.validate_startup()
 
         def note(actor, op, **fields):
             raw = json.dumps(dict(version=2, product="Note", op=op, **fields))
@@ -462,15 +608,37 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertIsNone(
             note("bob", "library_peer_delta", **(updates | {"base_generation": base}))["delta"]
         )
+        edit_base = self.generation()
+        for identity, name in (
+            (identities[0], "Edited Note in Saved"),
+            (identities[-1], "Private edit"),
+        ):
+            change(
+                "edit",
+                dict(identity=identity, revision="3", name=name, category_id=SAVED_CATEGORY_ID),
+            )
+        edits = note(
+            "bob",
+            "library_peer_delta",
+            **(updates | {"base_generation": edit_base, "generation": self.generation()}),
+            board_metadata=True,
+            users_only=True,
+        )["delta"]
+        self.assertEqual(edits["entries"], [])
+        (edit,) = edits["board_edits"]
+        self.assertEqual(
+            (edit["id"], edit["revision"], edit["name"], edit["category_id"]),
+            (identities[0], "4", "Edited Note in Saved", SAVED_CATEGORY_ID),
+        )
+        self.assertEqual(edits["active_counts"]["entries"][category], "71")
+        self.assertEqual(edits["active_counts"]["entries"][SAVED_CATEGORY_ID], "1")
+        self.assertNotIn(identities[-1], str(edits))
+        self.assertNotIn("message", str(edits))
         with self.repository.peer_changes_lock:
             self.repository.peer_changes.clear()
         self.assertIsNone(note("bob", "library_peer_delta", **updates)["delta"])
 
     def test_note_rotation_save_and_original_use_the_shared_product_scope(self):
-        destination = self.directory / "rotation-library.sqlite3"
-        copy_product_candidate(self.directory / "library.sqlite3", destination, self.text)
-        self.repository = ProductConnectedLibraryCandidate(destination, self.text)
-        self.repository.validate_startup()
 
         def prepare(command, arguments):
             request = dict(
@@ -510,7 +678,7 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         )
         receipt = self.request("alice", "execute", **save)
         self.assertEqual(receipt["references"], [[identity, "1"]])
-        self.repository = ProductConnectedLibraryCandidate(destination, self.text)
+        self.repository = ConnectedLibraryRepository(self.repository.database._path, self.text)
         self.repository.validate_startup()
         self.assertEqual(
             self.request("alice", "reconcile", product="Note", token=save["token"]), receipt
@@ -590,11 +758,6 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
             item = self.create("alice", f"Paging Flagship {index:02}")
             if index % 2:
                 self.execute("alice", "delete", self.item_arguments(item))
-        source = self.directory / "library.sqlite3"
-        destination = self.directory / "paged-library.sqlite3"
-        copy_product_candidate(source, destination, self.text)
-        self.repository = ProductConnectedLibraryCandidate(destination, self.text)
-        self.repository.validate_startup()
 
         def note(op, **fields):
             payload = json.dumps(dict(version=2, product="Note", op=op, **fields))
@@ -612,6 +775,25 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
             )
             token = note("prepare", **request)["token"]
             return note("execute", **request, token=token, confirmed=True)
+
+        def page_with_one_ownership_batch(read):
+            statements = []
+            connect = self.repository.database._connect
+
+            def trace_connection(**options):
+                connection = connect(**options)
+                connection.set_trace_callback(statements.append)
+                return connection
+
+            with patch.object(self.repository.database, "_connect", trace_connection):
+                page = read()
+            batch = [sql for sql in statements if sql.startswith("SELECT id,owner_group,")]
+            self.assertEqual(len(batch), 1)
+            self.assertTrue(all(row["id"] in batch[0] for row in page["entries"]))
+            self.assertFalse(
+                any(sql.startswith("SELECT owner_group,creator_computer,") for sql in statements)
+            )
+            return page
 
         expected = {False: set(), True: set()}
         for index in range(70):
@@ -650,7 +832,9 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
             self.assertNotIn("category_page", second)
             with self.assertRaisesRegex(LibraryError, "invalid_page"):
                 note("items", **options, cursor=first["next_cursor"], include_categories=True)
-            permitted = note("items", **options, include_permissions=True)
+            permitted = page_with_one_ownership_batch(
+                lambda options=options: note("items", **options, include_permissions=True)
+            )
             self.assertEqual(permitted["policy_revision"], first["policy_revision"])
             for row in permitted["entries"]:
                 self.assertFalse(row["is_original"])
@@ -674,8 +858,10 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
                     self.assertNotIn("message", row)
             self.assertEqual(len(set(found)), 35)
             self.assertEqual(set(found), expected[deleted])
-            flagship = self.request(
-                "alice", "items", trashed=deleted, category_id=SAVED_CATEGORY_ID
+            flagship = page_with_one_ownership_batch(
+                lambda deleted=deleted: self.request(
+                    "alice", "items", trashed=deleted, category_id=SAVED_CATEGORY_ID
+                )
             )
             self.assertFalse(expected[deleted] & {row["id"] for row in flagship["entries"]})
 
@@ -689,17 +875,12 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         )
 
     def test_note_write_receipts_are_bound_to_product_and_original_operation(self):
-        source = self.directory / "library.sqlite3"
-        destination = self.directory / "product-library.sqlite3"
         flagship = self.prepare(
             "alice",
             "create",
             dict(name="Pending Flagship", category_id=SAVED_CATEGORY_ID, message=self.message),
         )[0]["token"]
         flagship_row = self.create("alice", "Flagship outside the batch")["id"]
-        copy_product_candidate(source, destination, self.text)
-        self.repository = ProductConnectedLibraryCandidate(destination, self.text)
-        self.repository.validate_startup()
         signals = []
         self.repository._refresh_notify = signals.append
 
@@ -731,8 +912,16 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
             committed = note(
                 "execute", **args, token=token, confirmed=prepared["confirmation_required"]
             )
-            self.assertEqual(note("execute", **args, token=token, confirmed=False), committed)
+            self.repository = ConnectedLibraryRepository(self.repository.database._path, self.text)
+            self.repository.validate_startup()
+            self.repository._refresh_notify = signals.append
             self.assertEqual(note("reconcile", token=token), committed)
+            identity, revision = committed["references"][0]
+            self.assertEqual(
+                note("get", identity=identity, expected_revision=revision)["message"],
+                sample["frame"],
+            )
+            self.assertEqual(note("execute", **args, token=token, confirmed=False), committed)
             with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
                 note("reconcile", actor="bob", token=token)
         self.assertEqual(note("categories")["counts"]["active"], "3")
@@ -765,6 +954,38 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
             if row["id"] == own["id"]
         )
         self.assertTrue(item["private"])
+        destination_category = self.execute("admin", "add_category", {"name": "Note destination"})[
+            "references"
+        ][0][0]
+        policy = self.request("alice", "policy")
+        edit = dict(
+            command="edit",
+            generation=policy["generation"],
+            collection=policy["collection"],
+            arguments=self.item_arguments(item)
+            | {"name": "Renamed Note", "category_id": destination_category},
+        )
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            note("prepare", actor="bob", **edit)
+        prepared = note("prepare", **edit)
+        original_item = note("get", identity=item["id"])
+        with patch.object(LibraryRecords, "item", side_effect=AssertionError("Board frame opened")):
+            edited = note("execute", **edit, token=prepared["token"], confirmed=False, delta=1)
+        (entry,) = edited["delta"]["entries"]
+        self.assertEqual(edited["references"], [[item["id"], entry["revision"]]])
+        self.assertEqual(
+            (entry["name"], entry["category_id"]), ("Renamed Note", destination_category)
+        )
+        self.assertTrue(entry["frame_unchanged"])
+        self.assertNotIn("message", entry)
+        self.assertEqual(entry["ownership"], original_item["ownership"])
+        self.assertEqual(note("items")["entries"][entry["position"]]["id"], item["id"])
+        self.assertEqual(
+            note("reconcile", token=prepared["token"]),
+            {key: value for key, value in edited.items() if key != "delta"},
+        )
+        item = note("get", identity=item["id"], expected_revision=entry["revision"])
+        self.assertEqual(item["message"], original_item["message"])
         for command, deleted in (("delete", True), ("restore", False)):
             policy = self.request("alice", "policy")
             args = dict(
@@ -782,7 +1003,7 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
             ):
                 with self.assertRaises(LibraryStorageError):
                     note("execute", **execute)
-            self.repository = ProductConnectedLibraryCandidate(destination, self.text)
+            self.repository = ConnectedLibraryRepository(self.repository.database._path, self.text)
             self.repository.validate_startup()
             receipt = note("reconcile", token=prepared["token"])
             self.assertEqual(note("execute", **execute), receipt)
@@ -830,6 +1051,23 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
             self.request("alice", "find_name", name=original["name"])["ids"], [same_name_flagship]
         )
         policy = self.request("alice", "policy")
+        for product, expected in (("Note", original["id"]), ("Flagship", same_name_flagship)):
+            with self.subTest(product=product):
+                lookup = dict(name=original["name"], include_detail=True)
+                if product == "Note":
+                    lookup["product"] = product
+                found = self.request("alice", "find_name", **lookup)
+                self.assertEqual(found["generation"], policy["generation"])
+                point = self.request(
+                    "alice",
+                    "get",
+                    identity=expected,
+                    **({"product": "Note"} if product == "Note" else {}),
+                )
+                self.assertEqual(found["entry"], point)
+                with patch.object(self.repository, "_board_detail", side_effect=AssertionError):
+                    self.assertIsNone(self.request("bob", "find_name", **lookup)["entry"])
+
         overwrite = dict(
             command="overwrite",
             generation=policy["generation"],
@@ -918,7 +1156,7 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
                         confirmed=prepared["confirmation_required"],
                     )
             source = self.repository.database._path
-            self.repository = ProductConnectedLibraryCandidate(source, self.text)
+            self.repository = ConnectedLibraryRepository(source, self.text)
             self.repository.validate_startup()
             receipt = note("reconcile", actor="owner", token=prepared["token"])
             updated, revision = receipt["references"][0]
@@ -936,8 +1174,6 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
             self.assertEqual(actual_lineage == lineage, command == "set_tags")
 
     def test_legacy_wire_reads_and_writes_are_flagship_scoped_in_a_mixed_library(self):
-        source = self.directory / "library.sqlite3"
-        destination = self.directory / "product-library.sqlite3"
         outcome = self.execute("alice", "add_category", {"name": "Mixed boards"})
         category_id = outcome["references"][0][0]
         outcome = self.execute(
@@ -953,10 +1189,6 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
                 dispatch(self.repository, self.authority, self.actors[actor], payload, Fence())
             )["result"]
 
-        with self.assertRaisesRegex(LibraryError, "unsupported_connected_library"):
-            note_request("items")
-        copy_product_candidate(source, destination, self.text)
-        self.repository = ProductConnectedLibraryCandidate(destination, self.text)
         with closing(self.repository.database._connect(readonly=False)) as connection:
             connection.execute("BEGIN IMMEDIATE")
             generation = connection.execute("SELECT generation FROM collection").fetchone()[0]
@@ -969,6 +1201,7 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
             next_note = commands.create("Another Note", category_id, NoteMessage.blank())
             owner, creator, _, _ = records.ownership(flagship_id)
             records.assign(next_note, owner, creator, True)
+            write_tags(records, next_note.id, HashtagSet(["NoteTag"]))
             archived = commands.create("Archived Note", category_id, NoteMessage.blank())
             records.assign(archived, owner, creator, False)
             commands.delete(archived.id, archived.revision)
@@ -1001,10 +1234,41 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertEqual(note_request("get", identity=note.id)["device_type"], "Note")
         generation = self.generation()
         details = note_request(
-            "get_boards", identities=[next_note.id, note.id], generation=generation
+            "get_boards",
+            identities=[next_note.id, note.id],
+            generation=generation,
+            frame_format="palette-v1",
         )
         self.assertEqual([row["id"] for row in details["entries"]], [next_note.id, note.id])
+        self.assertEqual([row["tags"] for row in details["entries"]], [["NoteTag"], []])
+        for item in details["entries"]:
+            packed = item["message"]
+            plain = note_request("get", identity=item["id"])["message"]
+            self.assertEqual(packed["format"], "palette-v1")
+            self.assertEqual(
+                [
+                    packed["palette"][index]
+                    for index in base64.b64decode(packed["cells"], validate=True)
+                ],
+                [value for row in plain["bits"] for value in row],
+            )
         self.assertEqual(details["remaining_ids"], [])
+        with patch(
+            "custom_components.vestahome.library_records.decode_board_frame",
+            side_effect=AssertionError("Note metadata could not decode a stored frame"),
+        ):
+            metadata = note_request(
+                "get_boards",
+                identities=[next_note.id, note.id],
+                generation=generation,
+                metadata_only=True,
+            )
+        self.assertEqual([row["id"] for row in metadata["entries"]], [next_note.id, note.id])
+        self.assertTrue(
+            all(
+                row["device_type"] == "Note" and "message" not in row for row in metadata["entries"]
+            )
+        )
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
             note_request(
                 "get_boards", actor="bob", identities=[note.id, next_note.id], generation=generation
@@ -1070,7 +1334,7 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
                 (note.revision + 1, 1),
             )
 
-    def test_product_copy_preserves_flagship_ownership_and_receipts_across_failed_attempt(self):
+    def test_current_backup_preserves_flagship_ownership_and_receipts(self):
         source = self.directory / "library.sqlite3"
         destination = self.directory / "product-library.sqlite3"
         args = dict(
@@ -1096,24 +1360,15 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         pending, _ = self.prepare("alice", "create", args | {"name": "Pending board"})
         before = source.read_bytes()
 
-        def interrupt():
-            raise RuntimeError("synthetic interruption")
-
-        with self.assertRaisesRegex(RuntimeError, "synthetic interruption"):
-            copy_product_candidate(source, destination, self.text, _before_commit=interrupt)
-        self.assertFalse(destination.exists())
-        self.assertEqual(source.read_bytes(), before)
-
-        self.assertEqual(copy_product_candidate(source, destination, self.text), destination)
-        with self.assertRaisesRegex(LibraryStorageError, "library_already_exists"):
-            copy_product_candidate(source, destination, self.text)
+        self.assertEqual(self.repository.backup(destination).generation, int(self.generation()))
+        with self.assertRaisesRegex(LibraryStorageError, "backup_already_exists"):
+            self.repository.backup(destination)
         self.assertEqual(source.read_bytes(), before)
         prior_generation = self.generation()
         with closing(sqlite3.connect(source)) as old, closing(sqlite3.connect(destination)) as new:
             for table in (
                 "items",
                 "item_ownership",
-                "connected_operations",
                 "receipts",
                 "catalog_overlays",
                 "connected_board_savers",
@@ -1123,9 +1378,16 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
                     new.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall(),
                     table,
                 )
-        self.repository = ProductConnectedLibraryCandidate(destination, self.text)
+            operations = old.execute(
+                "SELECT * FROM connected_operations ORDER BY sequence"
+            ).fetchall()
+            self.assertEqual(
+                operations,
+                new.execute("SELECT * FROM connected_operations ORDER BY sequence").fetchall(),
+            )
+        self.repository = ConnectedLibraryRepository(destination, self.text)
         self.repository.validate_startup()
-        self.assertEqual(int(self.generation()), int(prior_generation) + 1)
+        self.assertEqual(self.generation(), prior_generation)
         self.assertEqual(self.request("alice", "get", identity=item_id), original)
         self.assertEqual(self.request("alice", "reconcile", token=prepared["token"]), outcome)
         self.assertIsNone(self.request("alice", "reconcile", token=pending["token"]))
@@ -1148,6 +1410,7 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
     def test_saved_board_batch_soft_delete_projects_55_compact_rows_and_preserves_survivor(self):
         survivor = self.create(name="Keep me")
         boards = [self.create(name=f"Delete test {index}") for index in range(55)]
+        before = self.request("alice", "categories")["counts"]
         args = {"identities": [board["id"] for board in boards], "generation": self.generation()}
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
             self.prepare("bob", "delete_selected", args)
@@ -1164,12 +1427,15 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
             [int(row["revision"]) for row in rows], [int(row["revision"]) + 1 for row in boards]
         )
         self.assertFalse(self.request("alice", "get", identity=survivor["id"])["trashed"])
+        deleted = self.request("alice", "categories")["counts"]
+        self.assertEqual(int(deleted["saved_active"]), int(before["saved_active"]) - 55)
+        self.assertEqual(int(deleted["saved_deleted"]), int(before["saved_deleted"]) + 55)
 
     def test_oversized_board_restore_delta_keeps_the_committed_receipt(self):
         board = self.create()
         self.execute("alice", "delete", self.item_arguments(board))
         args = {"identities": [board["id"]], "generation": self.generation()}
-        with patch("custom_components.vestahome.connected_library_wire.MAX_BYTES", 512):
+        with patch("custom_components.vestahome.connected_library_wire.MAX_BYTES", 256):
             result = self.execute_with_delta("alice", "restore_selected", args)
         self.assertNotIn("delta", result)
         self.assertEqual(result["affected"], 1)
@@ -1201,6 +1467,7 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
             board = self.create(name=name)
             deleted = self.execute("alice", "delete", self.item_arguments(board))
             targets.append(deleted["references"][0])
+        before = self.request("alice", "categories")["counts"]
         args = {"identities": [row[0] for row in targets], "generation": self.generation()}
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
             self.prepare("bob", "restore_selected", args)
@@ -1213,6 +1480,9 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
             [int(row["revision"]) for row in rows], [int(row[1]) + 1 for row in targets]
         )
         self.assertTrue(all(not row["trashed"] for row in rows))
+        restored = self.request("alice", "categories")["counts"]
+        self.assertEqual(int(restored["saved_active"]), int(before["saved_active"]) + 2)
+        self.assertEqual(int(restored["saved_deleted"]), int(before["saved_deleted"]) - 2)
 
     def test_board_purge_batch_projects_the_saved_removal_revisions(self):
         removed = []
@@ -1342,13 +1612,20 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
 
     def test_fresh_store_admission_and_legacy_paths_fail_closed_without_migration(self):
         before = self.repository.database._path.read_bytes()
-        with self.assertRaises(LibraryStorageError):
-            CatalogRepository(self.repository.database._path, self.text).validate_startup()
-        with self.assertRaisesRegex(LibraryError, "unsupported_connected_library"):
-            _dispatch(self.repository, json.dumps(dict(op="categories")))
         with self.assertRaises(LibraryError):
-            self.repository.get(CANDLE)
-        installation = InstallationRepository(self.repository.database._path)
+            dispatch(
+                self.repository,
+                self.authority,
+                self.actors["alice"],
+                '{"op":"categories"}',
+                Fence(),
+            )
+        with self.assertRaises(LibraryError):
+            self.repository.query(None, {"op": "get", "identity": CANDLE})
+        self.assertFalse(hasattr(self.repository, "get"))
+        self.assertFalse(hasattr(self.repository, "page_items"))
+        self.assertFalse(hasattr(self.repository, "page_categories"))
+        installation = InstallationRepository.for_catalog_fixture(self.repository.database._path)
         installation.validate_startup()
         self.assertIs(type(installation.repository), ConnectedLibraryRepository)
         self.assertEqual(self.repository.database._path.read_bytes(), before)
@@ -1756,6 +2033,9 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         )
         found = self.request("alice", "find_name", name="Retained title")
         self.assertEqual(set(found["ids"]), {alice["id"], bob["id"]})
+        with patch.object(self.repository, "_board_detail", side_effect=AssertionError):
+            with self.assertRaisesRegex(LibraryError, "duplicate_name"):
+                self.request("alice", "find_name", name="Retained title", include_detail=True)
         self.execute("bob", "rename", self.item_arguments(bob) | {"name": "Retained title"})
         with self.assertRaisesRegex(LibraryError, "duplicate_name"):
             self.create("alice", "Retained title")

@@ -49,6 +49,15 @@ class EnrollmentRequest:
     app_version: str | None = None
 
     @classmethod
+    def from_metadata(cls, operation, label, key, display, app_version):
+        request = dict(version=1, operation=operation, label=label, client_key=key)
+        if display is not None:
+            request["profile"] = dict(zip(("name", "accent", "preview"), display, strict=True))
+        if app_version is not None:
+            request["app_version"] = app_version
+        return cls.read(json.dumps(request).encode())
+
+    @classmethod
     def read(cls, payload):
         """Admit the exact candidate shape without treating a key as proof."""
         try:
@@ -125,14 +134,6 @@ class EnrollmentConsent:
             raise ValueError("Invalid enrollment consent.")
         return cls(**value)
 
-    def as_data(self):
-        return dict(
-            user=self.user,
-            token=self.token,
-            policy_revision=self.policy_revision,
-            automatic=self.automatic,
-        )
-
 
 @dataclass(frozen=True, slots=True, repr=False)
 class PendingEnrollment:
@@ -153,93 +154,61 @@ class PendingEnrollments:
         self._clock = clock
         self._records = {}
         self._store, self._notify = store, notify
-        self._saved = []
+        self._saved = {}
         self._save_lock = asyncio.Lock()
         self._decision_waiters = {}
 
     async def restore(self):
         if self._store is None:
             return
-        rows = await self._store.async_load()
-        if rows is None:
-            return
-        if type(rows) is not list or len(rows) > MAX_PENDING:
-            raise ValueError("Invalid enrollment storage.")
-        restored = {}
-        request_ids = set()
-        for row in rows:
-            if type(row) is not dict or not {"id", "request"} <= set(row) <= {
-                "id",
-                "request",
-                "consent",
-                "delivered_token",
-            }:
-                raise ValueError("Invalid enrollment storage.")
-            request = EnrollmentRequest.read(json.dumps(row["request"]).encode())
-            identity = _canonical_uuid(row["id"])
-            if request.operation in restored or identity in request_ids:
-                raise ValueError("Duplicate enrollment storage record.")
-            consent = EnrollmentConsent.read(row["consent"]) if "consent" in row else None
-            delivered = row.get("delivered_token")
-            if "delivered_token" in row and (
-                consent is None
-                or type(delivered) is not str
-                or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", delivered) is None
-            ):
-                raise ValueError("Invalid enrollment delivery binding.")
-            restored[request.operation] = PendingEnrollment(
-                identity, request, None, proved=True, consent=consent, delivered_token=delivered
-            )
-            request_ids.add(identity)
-        self._records, self._saved = restored, rows
+        restored = await self._store.async_load()
+        self._records = restored
+        self._saved = self._durable_rows()
         if self._notify is not None:
             self._notify(bool(self.reviewable()))
+
+    def _durable_rows(self):
+        return {
+            operation: replace(record, delivered_token=None)
+            for operation, record in self._records.items()
+            if record.proved and not record.denied and not record.completed
+        }
 
     async def flush(self):
         """Retain proved requests and approval references; never persist a credential."""
         if self._store is None:
             return
         async with self._save_lock:
-            rows = []
-            for record in self._records.values():
-                if not record.proved or record.denied or record.completed:
-                    continue
-                request = record.request
-                value = {
-                    "version": 1,
-                    "operation": str(request.operation),
-                    "label": request.label,
-                    "client_key": base64.urlsafe_b64encode(request.client_key)
-                    .rstrip(b"=")
-                    .decode(),
-                }
-                if request.profile is not None:
-                    value["profile"] = dict(
-                        zip(("name", "accent", "preview"), request.profile, strict=True)
-                    )
-                if request.app_version is not None:
-                    value["app_version"] = request.app_version
-                rows.append(
-                    {
-                        "id": str(record.request_id),
-                        "request": value,
-                        **(
-                            {"consent": record.consent.as_data()}
-                            if record.consent is not None
-                            else {}
-                        ),
-                        **(
-                            {"delivered_token": record.delivered_token}
-                            if record.delivered_token is not None
-                            else {}
-                        ),
-                    }
-                )
-            if rows != self._saved:
-                await self._store.async_save(rows)
+            rows = self._durable_rows()
+            if rows == self._saved:
+                return
+
+            async def commit():
+                await self._store.async_save(self._saved, rows)
                 self._saved = rows
                 if self._notify is not None:
                     self._notify(bool(self.reviewable()))
+
+            worker = asyncio.create_task(commit())
+            try:
+                await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                await worker
+                raise
+
+    async def reserve_delivery(self, pending, binding):
+        if self._store is None:
+            raise OSError("Guided enrollment storage unavailable.")
+        await self.flush()
+        if not self.current(pending):
+            raise EnrollmentRequestError("enrollment_not_approved")
+        return await self._store.async_reserve(pending, binding)
+
+    async def commit_delivery(self, pending, binding, envelope, token_id):
+        if self._store is None:
+            raise OSError("Guided enrollment storage unavailable.")
+        await self._store.async_commit(pending, binding, envelope, token_id)
+        return self.record_delivery(pending, token_id)
 
     def begin(self, payload):
         """Idempotently admit one exact operation without extending its lifetime."""
@@ -382,8 +351,7 @@ class PendingEnrollments:
             not self.current(record)
             or record.consent is None
             or record.delivered_token is not None
-            or type(token_id) is not str
-            or not token_id
+            or not delivery_token_id(token_id)
         ):
             raise EnrollmentRequestError("enrollment_delivery_uncertain")
         delivered = replace(record, delivered_token=token_id)
@@ -471,6 +439,10 @@ def _canonical_uuid(value):
     if parsed.version != 4 or str(parsed) != value:
         raise ValueError()
     return parsed
+
+
+def delivery_token_id(value):
+    return type(value) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value) is not None
 
 
 def client_proof_message(operation, request_id, client_key):

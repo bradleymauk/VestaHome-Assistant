@@ -238,9 +238,10 @@ async def capture_guided_standing_consent(hass, records, pending):
             return
         manager._pairing()
         reviewer.check_owner(manager.owner)
-        consent = policy.get("auto_approval", policy)
-        user = consent["user"] if computers.role_bound else consent["approver_user"]
-        token = consent["token"] if computers.role_bound else consent["approver_token"]
+        consent = policy.get("auto_approval")
+        if consent is None:
+            return
+        user, token = consent["user"], consent["token"]
         records.approve(
             str(pending.request_id),
             EnrollmentConsent(user, token, policy["revision"], automatic=True),

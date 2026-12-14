@@ -8,7 +8,6 @@ from time import monotonic
 from uuid import uuid4
 
 from .const import DOMAIN
-from .domain.library import LibraryError
 from .gateway_approvals import ApprovalError
 from .gateway_commit_fence import CommitFence
 from .gateway_provisioning_store import (
@@ -17,17 +16,10 @@ from .gateway_provisioning_store import (
     library_collection,
     provision,
     reconcile,
+    run_provisioning,
 )
 from .gateway_reviewer import HaReviewer
-from .library_adoption_receipts import FILENAME, AdoptionReceiptStore
 from .library_host import DATA_KEY, LibraryHost
-
-
-def _safe(call):
-    try:
-        return call()
-    except Exception:
-        raise LibraryError("gateway_provisioning_unavailable") from None
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -72,7 +64,7 @@ class ProvisioningOwner:
     async def _target(self, library):
         config = self.runtime.configuration
         collection = await library.service._call(
-            lambda: _safe(lambda: library_collection(library.service._repository))
+            lambda: run_provisioning(lambda: library_collection(library.service._repository))
         )
         return ProvisionTarget(
             Path(self.runtime.hass.config.path(DOMAIN, "gateway")),
@@ -109,16 +101,15 @@ class ProvisioningOwner:
             if generation != self._generation:
                 raise ApprovalError()
             service = library.service
-            receipts = AdoptionReceiptStore(service._repository.database._path.parent / FILENAME)
             if action == "status":
                 return await service._call(
-                    lambda: _safe(lambda: inspect(target, receipts, operation))
+                    lambda: run_provisioning(lambda: inspect(target, operation))
                 )
             if action == "review":
                 self._review = None
                 if self.runtime._provider is not None:
                     raise ApprovalError()
-                state = await service._call(lambda: _safe(lambda: inspect(target, receipts)))
+                state = await service._call(lambda: run_provisioning(lambda: inspect(target)))
                 self._check(principal, library)
                 if generation != self._generation or state["state"] != "fresh":
                     raise ApprovalError()
@@ -160,13 +151,11 @@ class ProvisioningOwner:
                 raise ApprovalError()
             if self.runtime._provider is not None:
                 raise ApprovalError()
-            return await self._write(
-                principal, library, target, receipts, action, operation, generation
-            )
+            return await self._write(principal, library, target, action, operation, generation)
         except Exception:
             return None
 
-    async def _write(self, principal, library, target, receipts, action, operation, generation):
+    async def _write(self, principal, library, target, action, operation, generation):
         def check():
             self._check(principal, library)
             if generation != self._generation:
@@ -175,7 +164,6 @@ class ProvisioningOwner:
         check()
         service = library.service
         service._admit()
-        service._adoption_receipts = receipts
         actor = principal.user_id
         fence = self._fence = CommitFence(check, deadline=principal.commit_deadline())
         try:
@@ -188,18 +176,15 @@ class ProvisioningOwner:
                         lambda: provision(
                             target,
                             service._repository,
-                            receipts,
                             operation,
                             actor,
                             fence,
                         )
                     )
                     if action == "confirm"
-                    else (
-                        lambda: reconcile(target, service._repository, receipts, operation, fence)
-                    )
+                    else (lambda: reconcile(target, service._repository, operation, fence))
                 )
-                return await service._call(lambda: _safe(call))
+                return await service._call(lambda: run_provisioning(call))
         finally:
             self._fence = None
 

@@ -46,9 +46,7 @@ delta and retain refresh fallback; the probe does not run a frontend refresh.
 
 The November 20 follow-through also includes an owned real-page index comparison:
 `python -B -W error tools/benchmark_library_indexes.py --sizes 100 1000 2500`.
-It compares rotation category/lifecycle keys and expression versus stored UTC
-sort keys, with early/later cursors, timestamp ties and actual bundled tombstones
-in the combined Deleted query. Every candidate preserves exact metadata/order.
+Every candidate preserves exact metadata/order.
 Only internally allocated synthetic databases are changed; no production schema,
 journal or durability setting is modified. Parent validation document
 PERFORMANCE_FOLLOWTHROUGH_2026-11-20.md records the decision and evidence.

@@ -15,11 +15,11 @@ export class WorkspaceStartupRecovery{
     try{return await this.read(owner,hass);}
     finally{if(this.initialRead===owner)this.initialRead=null;}
   }
-  async preferredVirtualNote(hass, values, requireLegacyFavorite=true){
+  async verifyVisibleVirtualNote(hass, values){
     const owner={};this.initialRead=owner;
     try{
       const note=readNoteSnapshot(await this.read(owner,hass,readCurrentNote),values);
-      return note?.visible===true&&(!requireLegacyFavorite||note.favorite===true);
+      return note?.visible===true;
     }catch{return false;}
     finally{if(this.initialRead===owner)this.initialRead=null;}
   }

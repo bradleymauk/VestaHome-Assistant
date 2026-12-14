@@ -4,10 +4,10 @@ import hashlib
 from uuid import NAMESPACE_URL, uuid5
 
 from .connected_role_store import canonical
-from .user_profiles import ASSISTANT_NAME
 
 PREFIX = "vhc_"
 ASSISTANT_ACTOR = "vestahome_assistant"
+ASSISTANT_NAME = "VestaHome Assistant"
 
 
 def assistant_group(collection):

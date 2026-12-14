@@ -6,7 +6,6 @@ from unittest.mock import patch
 
 from custom_components.vestahome import library_validation_items
 from custom_components.vestahome.connected_library_records import ConnectedRecords
-from custom_components.vestahome.domain.hashtags import HashtagSet
 from custom_components.vestahome.library_database import LibraryStorageError
 from tools.base_validation_probe import point_validation
 from tools.delete_latency_probe import Fixture
@@ -40,11 +39,11 @@ class ValidationItemScanTests(unittest.TestCase):
                 (),
             ),
             (
-                "INSERT INTO item_tags(id,payload) SELECT id,? FROM items LIMIT 1 ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
-                (HashtagSet(["Synthetic"]).to_json(),),
+                "INSERT INTO item_tag_keys SELECT id,'wrong-key','Synthetic',0 FROM items LIMIT 1",
+                (),
             ),
             (
-                "UPDATE item_tags SET payload='{' WHERE id=(SELECT id FROM item_tags LIMIT 1)",
+                "INSERT INTO item_tag_keys SELECT id,'synthetic','Synthetic',5 FROM items LIMIT 1",
                 (),
             ),
         )
@@ -53,6 +52,7 @@ class ValidationItemScanTests(unittest.TestCase):
             try:
                 with closing(fixture.repository.database._connect(readonly=False)) as connection:
                     connection.execute("PRAGMA foreign_keys=OFF")
+                    connection.execute("PRAGMA ignore_check_constraints=ON")
                     connection.execute(sql, parameters)
                 for mode in ("point", "scan"):
                     with self.subTest(mode=mode, mutation=mutations.index((sql, parameters))):

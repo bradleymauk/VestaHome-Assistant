@@ -455,10 +455,14 @@ test('a device registry rename updates the board label without changing its iden
   assert.equal(view.name.textContent,'Board by the door');
   assert.equal(view.entryId,'entry-a');
   assert.equal(board.name,'Registered name');
-  assert.equal(boardDisplayName({...board,virtual:true},view.hass),'Playground Assistant');
+  for(const product of ['Flagship','Note'])for(const virtual of [false,true])
+    assert.equal(boardDisplayName({...board,virtual,product},view.hass),'Board by the door');
   assert.equal(boardDisplayName({...board,entry_id:'other-entry'},view.hass),'Registered name');
+  for(const invalid of ['x'.repeat(101),'😀'.repeat(51),'bad\u000bnative name'])
+    assert.equal(boardDisplayName(board,{devices:{device:{...device,name_by_user:invalid}}}),'Registered name');
   view.hass={connection,devices:{device:{...device,name_by_user:null}}};
   assert.equal(view.name.textContent,'Registered name');
+  assert.equal(boardDisplayName({...board,virtual:true},view.hass),'Playground Assistant');
 });
 function workspace(){
   const w=Object.create(Workspace.prototype);w.draft=new Draft({A:'A',R:'R',' ':'Blank'});w.capabilities={display:{}};w.shadowRoot={querySelector:()=>null};

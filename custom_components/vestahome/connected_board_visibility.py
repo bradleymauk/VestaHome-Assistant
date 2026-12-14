@@ -2,16 +2,37 @@
 
 from contextlib import nullcontext
 
+from .domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
 from .domain.board_save import BoardSaveIntent
 from .domain.board_settings import BoardSettingsError
 from .domain.library import LibraryError
 from .execution_targets import capture
-from .physical_import import native_owner
+from .physical_import import digest, native_owner
 
 
 async def request_visibility(editor, access, request, admission, fence, register_check):
     library = editor.library
     shared, _rooms = await editor.state(access, request, admission)
+    owner, owner_current = native_owner(editor.native, admission)
+    if request["target"] == VIRTUAL_NOTE_PLAYBACK_TARGET_ID:
+
+        async def run_note():
+            try:
+                return await request_note_visibility(
+                    editor, access, request, owner, owner_current, fence, register_check
+                ), None
+            except LibraryError as error:
+                return None, error
+
+        try:
+            reply, error = await owner.run_management(
+                run_note, owner_current, affects_native_state=False
+            )
+        except BoardSettingsError as error:
+            raise LibraryError(error.code) from None
+        if error is not None:
+            raise error
+        return reply
     participant = library.board_provisioning
     resolve = library.connected_library.publications.resolve
     if participant is None or resolve is None:
@@ -22,7 +43,6 @@ async def request_visibility(editor, access, request, admission, fence, register
     profile = next((row for row in document.get("boards", ()) if row["board"] == identity), None)
     product = profile.get("device_type", "Flagship") if profile is not None else "Flagship"
     target = capture(library, document, binding, identity, resolve, product=product)
-    owner, owner_current = native_owner(editor.native, admission)
     manager = owner.management
     actor, operation = access.actor.digest.hex(), request["operation"]
     action = request["op"].removeprefix("native_board_edit_visibility_")
@@ -108,6 +128,52 @@ async def request_visibility(editor, access, request, admission, fence, register
         return await owner.run_management(run, current)
     except BoardSettingsError as error:
         raise LibraryError(error.code) from None
+
+
+async def request_note_visibility(editor, access, request, owner, admission, fence, register_check):
+    """Use the shared wire review and original lookup with the Note preference owner."""
+    library = editor.library
+    note = library.note_playground
+    if note is None:
+        raise LibraryError("publication_target_unavailable")
+
+    def note_current():
+        if library.note_playground is not note:
+            raise LibraryError("publication_target_unavailable")
+
+    def current():
+        admission()
+        note_current()
+
+    register_check(note_current)
+    operation, target = request["operation"], request["target"]
+    original = (access.actor.digest.hex(), request["collection"], operation)
+    action = request["op"].removeprefix("native_board_edit_visibility_")
+    revision, visible, retained = await note.review_visibility(original, current)
+    baseline = digest([*original, target, revision, visible])
+    reply = {"operation": operation, "target": target, "visible": visible}
+    if action == "original":
+        return reply | (
+            {"outcome": "committed", "visible": retained}
+            if retained is not None
+            else {"outcome": "missing", "baseline": baseline}
+        )
+    if action == "review":
+        return reply | {"outcome": "review", "baseline": baseline}
+    if retained is not None or request["baseline"] != baseline or request["visible"] == visible:
+        raise BoardSettingsError("board_settings_changed")
+    await library.connected_library._call(access.check)
+    result = await owner.management.commit_note_visibility(
+        note,
+        revision,
+        request["visible"],
+        current,
+        visibility_original=original,
+        before_commit=fence.claim,
+    )
+    if not result["committed"]:
+        raise BoardSettingsError("board_settings_changed")
+    return reply | {"outcome": "committed", "visible": result["visible"]}
 
 
 def proposed_settings(state, rows, native, identity, visible):

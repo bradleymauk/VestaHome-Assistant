@@ -1,7 +1,7 @@
 # Isolated Library storage evidence
 
-Synthetic candidate evidence, not HA Green hardware validation, an installed
-Library, a release SLA or power-loss certification. TODO.md owns current status.
+These results cover isolated SQLite and wire requests. Installed HA, hardware,
+and power-loss qualification have their own gates. Repository Issues own current status.
 The owning design remains [LIBRARY_DESIGN.md](LIBRARY_DESIGN.md).
 
 ## Reproduce
@@ -14,16 +14,24 @@ Use the pinned CPython/locked tools from README, from the repository root:
 .\artifacts\tooling\python-3.14.8\python.exe -B -W error tools/validate_frontend.py
 ```
 
-On Linux use the pinned `python`. Foundation includes abrupt-process tests and
-small probe-policy/correctness cases. The separate required scale gate runs all
-1k/2k/2.5k sizes in both Windows/Linux foundation CI lanes, using existing pinned
-tools. It repeats toolchain/lint checks and forbids socket/DNS activity. No size
-is optional. The harness creates/cleans only owned TemporaryDirectory stores;
-there is no CLI production-path input. Crash children inherit only Windows runtime
-environment fields where needed and owned TEMP/TMP, use isolated/no-site Python,
-install the socket ban and accept only the disposable probe directory namespace.
-Reports contain counts/timing/allocation/size metrics, never paths, names, tokens
-or board payloads. No HA configuration or credentials are selected.
+On Linux use the pinned `python`. The separate required scale gate runs twelve
+cases on Windows and Linux. At 1,000, 2,000 and 2,500 user Boards it exercises
+Saved and Deleted browsing and concentrated category ordering for both Flagship
+and Note. Each case creates an owned Library schema 18 (optimized) store with the packaged Color Field.
+The gate forbids socket and DNS activity and emits counts, timings, allocations
+and database sizes. It accepts only internally generated temporary paths.
+
+The browsing workload checks all 32 user categories, a full receipt window,
+bounded forward and reverse pages in recent order, and the exact typed frame and operation
+receipt from a verified backup. The ordering workload submits real authorized
+browser prepare and execute commands. It rejects partial, duplicate, foreign
+and stale permutations, then proves exact ordering, same-token replay, and
+an unchanged generation for a no-op. Startup, point reads and full walks retain
+their existing time and allocation limits.
+
+Foundation tests cover abrupt process exit, backup recovery and SQLite full
+conditions on the same schema. The remaining results on this page describe
+historical prerelease layouts and their previous workload shapes.
 
 On 2026-10-20 the owner clarified a recurring testing maximum of about 2500 rows,
 superseding the earlier 5000-row workload policy. Current sizes are 1k/2k/2.5k;

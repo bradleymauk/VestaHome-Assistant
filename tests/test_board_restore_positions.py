@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from custom_components.vestahome import connected_library_delta as delta
+from custom_components.vestahome.connected_library_records import ConnectedRecords
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.library_records import LibraryRecords
@@ -35,7 +36,7 @@ class BoardRestorePositionTests(ConnectedLibraryFixture, unittest.TestCase):
 
         def tie(catalog):
             catalog.connection.execute(
-                "UPDATE items SET rank=1000 WHERE id IN (?,?)", (own["id"], peer["id"])
+                "UPDATE main.items SET rank=1000 WHERE id IN (?,?)", (own["id"], peer["id"])
             )
             catalog.records.changed = True
 
@@ -116,42 +117,57 @@ class BoardRestorePositionTests(ConnectedLibraryFixture, unittest.TestCase):
         for row in outcome["delta"]["entries"]:
             self.assertEqual(row["position"], visible.index(row["id"]))
 
-    def test_detail_reuse_has_separate_admission_and_projection_scopes(self):
+    def test_restore_admission_has_separate_scopes_and_projection_needs_no_frames(self):
         boards = [self.create(name=f"Detail {index}") for index in range(4)]
         ids = [row["id"] for row in boards]
         self.execute("alice", "delete_selected", dict(identities=ids, generation=self.generation()))
-        item, category = LibraryRecords.item, LibraryRecords.category_state
-        misses, categories, states, scopes = [], [], [], []
+        item = LibraryRecords.item
+        admit = ConnectedRecords.board_admission
+        reads, admissions = [], []
 
         def read(records, identity):
-            if records._detail_read_cache is not None:
-                misses.append(identity)
-                states.append(records)
-                if not any(scope is records._detail_read_cache for scope in scopes):
-                    scopes.append(records._detail_read_cache)
+            scope = records._detail_read_cache
+            if scope is not None:
+                reads.append((records, identity, scope))
             return item(records, identity)
 
-        def read_category(records, identity):
-            if records._detail_read_cache is not None:
-                categories.append(identity)
-            return category(records, identity)
+        def read_admission(records, catalog, identity):
+            admissions.append((records, identity, records._detail_read_cache))
+            return admit(records, catalog, identity)
 
         with (
             patch.object(LibraryRecords, "item", read),
-            patch.object(LibraryRecords, "category_state", read_category),
+            patch.object(ConnectedRecords, "board_admission", read_admission),
         ):
             result = self.execute_with_delta(
                 "alice", "restore_selected", dict(identities=ids, generation=self.generation())
             )
-        # Prepare admission, Execute admission and post-mutation projection
-        # decode independently. No decoded value crosses these phase boundaries.
-        self.assertEqual(misses, ids * 3)
-        self.assertEqual(len(scopes), 3)
-        self.assertEqual([list(scope[0]) for scope in scopes], [ids] * 3)
-        self.assertEqual(len(categories), 3)
-        self.assertTrue(states)
-        self.assertTrue(all(records._detail_read_cache is None for records in states))
-        self.assertTrue(all(not row["trashed"] for row in result["delta"]["entries"]))
+        self.assertEqual([identity for _, identity, _ in admissions], ids * 2)
+        prepare_scope, execute_scope = admissions[0][2], admissions[len(ids)][2]
+        self.assertIsNotNone(prepare_scope)
+        self.assertIsNotNone(execute_scope)
+        self.assertIsNot(prepare_scope, execute_scope)
+        self.assertTrue(all(scope is prepare_scope for _, _, scope in admissions[: len(ids)]))
+        self.assertTrue(all(scope is execute_scope for _, _, scope in admissions[len(ids) :]))
+        self.assertEqual(reads, [], "Projection must not open a detail cache or read any frames.")
+        self.assertTrue(
+            all(records._detail_read_cache is None for records, _, _ in admissions + reads)
+        )
+        for row in result["delta"]["entries"]:
+            self.assertFalse(row["trashed"])
+            self.assertEqual(
+                set(row),
+                {
+                    "id",
+                    "revision",
+                    "category_id",
+                    "name",
+                    "device_type",
+                    "is_original",
+                    "trashed",
+                    "position",
+                },
+            )
 
     def test_failed_projection_releases_read_scope_and_retains_committed_original(self):
         board = self.create()
@@ -160,12 +176,12 @@ class BoardRestorePositionTests(ConnectedLibraryFixture, unittest.TestCase):
         prepared, generation = self.prepare("alice", "restore_selected", args)
         scopes = []
 
-        def fail(repository, catalog, *arguments, **options):
-            self.assertIsNotNone(catalog.records._detail_read_cache)
+        def fail(catalog, *arguments, **options):
+            self.assertIsNone(catalog.records._detail_read_cache)
             scopes.append(catalog.records)
             raise LibraryStorageError("invalid_library_store")
 
-        with patch.object(delta, "_entry", side_effect=fail):
+        with patch.object(delta, "_restored_board", side_effect=fail):
             outcome = self.request(
                 "alice",
                 "execute",
@@ -214,7 +230,7 @@ class BoardRestorePositionTests(ConnectedLibraryFixture, unittest.TestCase):
         args = dict(identities=[board["id"]], generation=self.generation())
         prepared, generation = self.prepare("alice", "restore_selected", args)
         before = self.repository.database._path.read_bytes()
-        entry = delta._entry
+        entry = delta._restored_board
 
         def revoke(*arguments, **options):
             result = entry(*arguments, **options)
@@ -222,7 +238,7 @@ class BoardRestorePositionTests(ConnectedLibraryFixture, unittest.TestCase):
             self.roles.set_approval(value["revision"], "alice", False, before_commit=lambda: None)
             return result
 
-        with patch.object(delta, "_entry", side_effect=revoke):
+        with patch.object(delta, "_restored_board", side_effect=revoke):
             with self.assertRaises(LibraryError):
                 self.request(
                     "alice",

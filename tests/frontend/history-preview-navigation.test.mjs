@@ -92,7 +92,7 @@ for(const mode of ['first-page','closing-policy'])test('Retired rotation History
 }));
 
 test('A rotation entry in an unsupported History scope cannot enter the preview adapter',()=>withRecordDom(async document=>{
-  const f=historyRenderFixture(document,2);f.panel.scope.schema_version=3;f.page.entries[0].kind='rotation';f.panel.rotationHistory={show(){assert.fail('Legacy scope entered rotation reader');}};
+  const f=historyRenderFixture(document,2);delete f.panel.scope.snapshot;f.page.entries[0].kind='rotation';f.panel.rotationHistory={show(){assert.fail('Native scope entered rotation reader');}};
   try{await f.panel.select(f.page.entries[0]);assert.equal(f.panel.scope,null);assert.match(f.panel.q('[data-notice]').textContent,/History unavailable/);}finally{f.cleanup();}
 }));
 

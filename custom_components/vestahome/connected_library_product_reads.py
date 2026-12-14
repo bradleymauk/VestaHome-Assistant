@@ -1,8 +1,10 @@
 """Typed Note payloads over the common connected Library operations."""
 
-from . import library_pages
+from dataclasses import replace
+
+from . import library_catalog_pages, library_catalog_wire, library_pages
 from . import library_wire as wire
-from .connected_library_projection import board_lifecycle_permissions, item_visibility
+from .connected_library_projection import item_visibility, project_board_page_permissions
 from .domain.library import LibraryError
 from .domain.message import NoteMessage
 
@@ -19,6 +21,7 @@ MUTATIONS = {
         "delete_selected",
         "restore_selected",
         "purge_selected",
+        "reorder_items",
     )
 }
 
@@ -57,29 +60,39 @@ def read_page(catalog, access, request):
     }
     include_permissions = options.pop("include_permissions", False)
     categories = op == "categories"
-    page = library_pages.page(
-        catalog.records,
-        categories=categories,
-        include_counts=categories,
-        visibility=item_visibility(access),
-        **options,
-    )
-    result = wire.page(page) | {"product": "Note", "policy_revision": str(access.revision)}
-    if include_permissions:
-        for entry in result["entries"]:
-            identity = entry["id"]
-            owner, _, private, _ = catalog.records.ownership(identity)
-            linked = catalog.linked(identity)
-            entry.update(
-                is_original=False,
-                private=bool(private),
-                **board_lifecycle_permissions(
-                    access,
-                    identity,
-                    deleted=options["trashed"],
-                    ownership={"owner_group": owner, "private": bool(private)},
-                    linked=linked.original_id if linked else None,
-                    edit=True,
-                ),
+    visibility = item_visibility(access)
+    if options.pop("include_originals", False):
+        if not catalog.note_color_field:
+            raise LibraryError("unsupported_connected_library")
+        options.pop("product")
+        if (cursor := options.get("cursor")) is not None:
+            options["cursor"] = replace(cursor, scope=cursor.scope[:-1])
+        if categories:
+            page = library_catalog_pages.categories(
+                catalog, include_counts=True, visibility=visibility, **options
             )
+        else:
+            page = library_catalog_pages.items(catalog, visibility=visibility, **options)
+        cursors = {"next_cursor": _note_cursor(page.next_cursor)}
+        if not categories:
+            cursors["previous_cursor"] = _note_cursor(page.previous_cursor)
+        result = (wire.page(page) if categories else library_catalog_wire.page(page)) | cursors
+    else:
+        page = library_pages.page(
+            catalog.records,
+            categories=categories,
+            include_counts=categories,
+            visibility=visibility,
+            **options,
+        )
+        result = wire.page(page)
+    result |= {"product": "Note", "policy_revision": str(access.revision)}
+    if include_permissions:
+        project_board_page_permissions(
+            catalog, access, result["entries"], deleted=options["trashed"], note=True
+        )
     return result
+
+
+def _note_cursor(cursor):
+    return wire.page_cursor(replace(cursor, scope=(*cursor.scope, "Note"))) if cursor else None

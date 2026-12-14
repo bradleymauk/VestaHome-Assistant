@@ -2,9 +2,11 @@
 
 import asyncio
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import ANY, AsyncMock, patch
+from unittest.mock import ANY, AsyncMock, Mock, patch
 from uuid import uuid4
 
 from custom_components.vestahome.board_management import BoardManagement
@@ -14,9 +16,13 @@ from custom_components.vestahome.board_settings_host import (
     BoardSettingsHost,
     board_visible,
 )
+from custom_components.vestahome.domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.shared_settings import SharedSettingsError
+from custom_components.vestahome.history_repository import HistoryRepository
 from custom_components.vestahome.native_board_edit import OPTION, NativeBoardEdit
+from custom_components.vestahome.note_history_store import NoteHistoryStore
+from custom_components.vestahome.note_playground import NotePlayground
 from custom_components.vestahome.shared_board_application import PENDING
 from tests.test_board_save import MemoryJournal
 from tests.test_board_settings import MemoryStore
@@ -31,15 +37,15 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
             return call()
 
         self.native_store, self.native_journal = MemoryStore(), MemoryJournal()
-        self.native_owner = BoardSettingsHost(self.native_store, execute)
-        await self.native_owner.read()
+        self.native_owner = BoardSettingsHost(self.native_store)
         transaction = CombinedBoardSave(
             self.native_store, self.native_journal, execute, self.hardware
         )
-        self.native_owner.management = BoardManagement(
-            self.native_owner, transaction, self.hardware
-        )
         self.hardware.hass.data = {DATA_KEY: self.native_owner}
+        self.native_owner.management = BoardManagement(
+            self.native_owner, transaction, self.hardware, hass=self.hardware.hass
+        )
+        await self.native_owner.read()
         self.library.native_board_edit = NativeBoardEdit(self.library, self.hardware)
 
         async def unload(target):
@@ -109,7 +115,7 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
         await self.setup_edit()
         manager = self.native_owner.management
         manager.transaction.execute = self.worker
-        manager.transaction.pause_schedules = AsyncMock()
+        manager.transaction.settle_visibility = AsyncMock(side_effect=self.settle_visibility)
         target = self.page["snapshot"]["boards"][0]["board"]
         scope = dict(collection=self.collection, target=target, operation=str(uuid4()))
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
@@ -123,7 +129,7 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
             visible=False,
         )
         self.assertEqual((result["outcome"], result["visible"]), ("committed", False))
-        self.assertEqual(manager.transaction.pause_schedules.await_args.args[0], {"board-a"})
+        self.assertEqual(manager.transaction.settle_visibility.await_args.args[0], {"board-a"})
         original = await self.send("admin", "native_board_edit_visibility_original", **scope)
         self.assertEqual(original, result)
         self.assertFalse(self.native_store.state.is_visible("board-a"))
@@ -146,7 +152,123 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
             visible=True,
         )
         self.assertEqual((shown["outcome"], shown["visible"]), ("committed", True))
-        manager.transaction.pause_schedules.assert_awaited_once()
+        manager.transaction.settle_visibility.assert_awaited_once()
+
+    async def settle_visibility(self, _targets, intent, admission):
+        admission()
+        self.native_store.save(intent.before, intent.after)
+
+    async def test_paired_virtual_note_visibility_retains_original_after_show_and_reopen(self):
+        await self.setup_edit()
+        private_root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        path = private_root / "history.sqlite"
+        history = HistoryRepository(path)
+        await self.worker(history.create)
+
+        async def reopen():
+            repository = HistoryRepository(path)
+            await self.worker(repository.validate_startup)
+            self.library.note_playground = NotePlayground(
+                NoteHistoryStore(repository, execute=self.worker)
+            )
+
+        await reopen()
+        physical_native = self.hardware.capture()[0].entry_id
+        self.library.target_presentation = lambda: {physical_native: ("physical", "Living room")}
+
+        async def note_row():
+            catalog = await self.send("admin", "targets", collection=self.collection, format=2)
+            return next(
+                row for row in catalog["targets"] if row["id"] == VIRTUAL_NOTE_PLAYBACK_TARGET_ID
+            )
+
+        self.assertEqual((await note_row())["product"], "Note")
+        self.assertEqual((await note_row())["kind"], "playground")
+        self.assertTrue((await note_row())["visible"])
+        note = self.library.note_playground
+        snapshot_captured, release_catalog = asyncio.Event(), asyncio.Event()
+        capture = note.target_presentation
+
+        async def held_catalog():
+            metadata = await capture()
+            snapshot_captured.set()
+            await release_catalog.wait()
+            return metadata
+
+        with patch.object(note, "target_presentation", held_catalog):
+            pending = asyncio.create_task(note_row())
+            try:
+                await asyncio.wait_for(snapshot_captured.wait(), timeout=5)
+                profile = {"appearance": "White", "area_id": None}
+                self.assertTrue((await note.set_preferences(0, profile=profile))["committed"])
+            finally:
+                release_catalog.set()
+            with self.assertRaisesRegex(LibraryError, "publication_target_unavailable"):
+                await pending
+        self.assertEqual((await note_row())["appearance"], "White")
+        scope = dict(
+            collection=self.collection,
+            target=VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
+            operation=str(uuid4()),
+        )
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            await self.send("alice", "native_board_edit_visibility_review", **scope)
+        review = await self.send("admin", "native_board_edit_visibility_review", **scope)
+        notify = Mock()
+        with patch.dict(
+            sys.modules,
+            {"homeassistant.helpers.dispatcher": SimpleNamespace(async_dispatcher_send=notify)},
+        ):
+            hide = await self.send(
+                "admin",
+                "native_board_edit_visibility_commit",
+                **scope,
+                baseline=review["baseline"],
+                visible=False,
+            )
+            self.assertFalse(hide["visible"])
+            self.assertFalse((await note_row())["visible"])
+            for operation in ("target_current", "target_observed"):
+                with self.assertRaisesRegex(LibraryError, "publication_target_unavailable"):
+                    await self.send(
+                        "admin",
+                        operation,
+                        collection=self.collection,
+                        target=VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
+                    )
+            hidden_operation = dict(scope)
+            await reopen()
+            self.assertEqual(
+                await self.send("admin", "native_board_edit_visibility_original", **scope), hide
+            )
+            scope["operation"] = str(uuid4())
+            with self.assertRaisesRegex(LibraryError, "board_settings_changed"):
+                await self.send(
+                    "admin",
+                    "native_board_edit_visibility_commit",
+                    **scope,
+                    baseline=review["baseline"],
+                    visible=True,
+                )
+            review = await self.send("admin", "native_board_edit_visibility_review", **scope)
+            shown = await self.send(
+                "admin",
+                "native_board_edit_visibility_commit",
+                **scope,
+                baseline=review["baseline"],
+                visible=True,
+            )
+            self.assertTrue(shown["visible"])
+            self.assertTrue((await note_row())["visible"])
+        await reopen()
+        self.assertEqual(
+            await self.send("admin", "native_board_edit_visibility_original", **hidden_operation),
+            hide,
+        )
+        snapshot = await self.library.note_playground.snapshot()
+        self.assertTrue(snapshot["visible"])
+        self.assertFalse(snapshot["favorite"])
+        self.assertEqual(snapshot["revision"], 3)
 
     async def test_selected_room_assigns_native_device_and_canonical_shared_label(self):
         await self.setup_edit()
@@ -161,7 +283,7 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
     async def test_paired_hide_revocation_at_prepare_keeps_board_visible(self):
         await self.setup_edit()
         manager = self.native_owner.management
-        pause = manager.transaction.pause_schedules = AsyncMock()
+        pause = manager.transaction.settle_visibility = AsyncMock()
         target = self.page["snapshot"]["boards"][0]["board"]
         scope = dict(collection=self.collection, target=target, operation=str(uuid4()))
         review = await self.send("admin", "native_board_edit_visibility_review", **scope)
@@ -201,7 +323,7 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
         self.assertEqual(installed["profile"]["device_type"], "Note")
         transaction = self.native_owner.management.transaction
         transaction.execute = self.worker
-        transaction.pause_schedules = AsyncMock()
+        transaction.settle_visibility = AsyncMock(side_effect=self.settle_visibility)
         target = installed["target"]
         scope = dict(collection=self.collection, target=target)
         for visible in (False, True):
@@ -220,7 +342,7 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
                 self.assertEqual((result["outcome"], result["visible"]), ("committed", visible))
                 self.assertEqual(self.native_store.state, committed)
                 self.assertEqual(board_visible(self.hardware.hass, "created-board"), visible)
-        transaction.pause_schedules.assert_awaited_once_with({"created-board"}, ANY)
+        transaction.settle_visibility.assert_awaited_once_with({"created-board"}, ANY, ANY)
 
     def use_live_rooms(self):
         self.library.connected_board_settings.rooms = lambda: dict(

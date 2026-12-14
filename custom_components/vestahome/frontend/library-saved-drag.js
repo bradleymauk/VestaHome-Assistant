@@ -265,15 +265,18 @@ export class LibrarySavedDrag{
       }
       return;
     }
-    if(source.kind==='boards'&&this.client.owned&&source.entries.length>1){
+    if(source.kind==='boards'&&this.client.owned){
       // Prove every captured row before the first write, with the same bounded
       // generation-scoped read used by other owned Board operations.
       for(let offset=0;offset<source.entries.length;offset+=16){
         check();
         const entries=source.entries.slice(offset,offset+16);
-        const fresh=await this.client.boardDetails(entries,generation,check);
+        const fresh=await this.client.boardDetails(entries,generation,check,{metadataOnly:true});
         check();
-        for(const [index,entry] of entries.entries())this.verifyRow(source.kind,entry,fresh[index]);
+        for(const [index,entry] of entries.entries()){
+          this.verifyRow(source.kind,entry,fresh[index]);
+          if(!fresh[index].can_move)throw changed();
+        }
       }
       return;
     }

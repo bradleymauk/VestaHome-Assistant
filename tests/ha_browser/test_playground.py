@@ -13,7 +13,6 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.vestahome.const import CONF_PLAYGROUND, PLAYGROUND_UNIQUE_ID
 from custom_components.vestahome.domain.message import LogicalMessage
-from custom_components.vestahome.history_repository import SCHEMA_V1, HistoryRepository
 from custom_components.vestahome.note_playground import STORAGE_KEY, TARGET_ID
 from tests.ha_browser.library_ui import dismiss_tooltip
 
@@ -331,52 +330,22 @@ async def test_history_lost_committed_reply_checks_exact_original_without_redele
     )
 
 
-def legacy_history_fixture(path):
-    """Explicit disposable-HA fixture only; never a runtime downgrade/repair path."""
-    repository = HistoryRepository(path)
-    state = repository.validate_startup()
-    assert state.revision == 0 and repository.list_metadata()[1] == ()
-    with closing(sqlite3.connect(path, autocommit=True)) as connection:
-        connection.execute("BEGIN IMMEDIATE")
-        connection.execute("DROP TABLE state")
-        connection.execute("DROP TABLE deletions")
-        connection.execute("DROP TABLE entries")
-        connection.execute(SCHEMA_V1[1])
-        connection.execute(SCHEMA_V1[0])
-        connection.execute("INSERT INTO state VALUES(1,?,0)", (state.store_id,))
-        connection.execute("PRAGMA user_version=1")
-        connection.execute("COMMIT")
-    assert HistoryRepository(path).validate_startup().schema_version == 1
-    return path.read_bytes()
-
-
-async def test_legacy_history_upgrade_is_explicit_cancel_first_and_preserves_identity(
-    virtual_workspace, hass
-):
+async def test_history_dialog_rejects_retired_schema_without_changing_it(virtual_workspace, hass):
     workspace, _ = virtual_workspace
-    # hass.config is the existing isolated temporary installation fixture, not
-    # a path discovered on the owner's machine or a running production store.
     path = Path(hass.config.path("vestahome", "history.sqlite3"))
-    before = await hass.async_add_executor_job(legacy_history_fixture, path)
+
+    def mark_retired_version():
+        with closing(sqlite3.connect(path, autocommit=True)) as connection:
+            connection.execute("PRAGMA user_version=1")
+        return path.read_bytes()
+
+    before = await hass.async_add_executor_job(mark_retired_version)
     await workspace.locator("[data-open-manage]").click()
     history = workspace.locator("[data-publish-history]")
-    await expect(history.locator("[data-upgrade]")).to_be_visible()
-    identity = await workspace.evaluate("element=>element.historyPanel.scope.store_id")
-    await history.locator("[data-upgrade]").click()
-    confirmation = workspace.locator('dialog[aria-labelledby="history-initialize-title"]')
-    await expect(confirmation.locator("[data-cancel]")).to_be_focused()
-    await confirmation.locator("[data-cancel]").click()
+    await expect(history.locator("[data-notice]")).to_contain_text("History unavailable")
+    await expect(history.locator("[data-upgrade]")).to_have_count(0)
+    await expect(history.get_by_role("option")).to_have_count(0)
     assert await hass.async_add_executor_job(path.read_bytes) == before
-    await history.locator("[data-upgrade]").click()
-    await confirmation.locator("[data-confirm]").click()
-    await expect(history.locator("[data-upgrade]")).not_to_be_visible()
-    await expect(history.locator("[data-notice]")).to_be_empty()
-    assert await workspace.evaluate(
-        "element=>({id:element.historyPanel.scope.store_id,revision:element.historyPanel.scope.revision,schema:element.historyPanel.scope.schema_version})"
-    ) == {"id": identity, "revision": "1", "schema": 3}
-    await workspace.locator(".manage-panel > .dialog-titlebar [data-dialog-dismiss]").click()
-    await workspace.locator("[data-open-manage]").click()
-    await expect(history.locator("[data-upgrade]")).not_to_be_visible()
 
 
 async def test_virtual_current_acceptance_supersession_and_reduced_motion(

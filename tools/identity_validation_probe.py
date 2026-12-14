@@ -53,8 +53,8 @@ def measure(count):
                 with ExitStack() as stack:
                     for module in aliases:
                         stack.enter_context(patch.object(module, "_identity", tracked))
-                    owner = InstallationRepository(
-                        fixture.repository.database._path, connected_fresh=True
+                    owner = InstallationRepository.for_catalog_fixture(
+                        fixture.repository.database._path
                     )
                     started = perf_counter()
                     actual = owner.validate_startup()

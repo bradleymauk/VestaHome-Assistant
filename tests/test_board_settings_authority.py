@@ -8,12 +8,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from custom_components.vestahome.board_management import BoardManagement
+from custom_components.vestahome.board_save_transaction import CombinedBoardSave
 from custom_components.vestahome.board_settings_host import (
     DATA_KEY,
     ERRORS,
     BoardSettingsHost,
-    settings_snapshot,
 )
+from custom_components.vestahome.domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
 from custom_components.vestahome.domain.board_settings import BoardSettingsError, parse_request
 from custom_components.vestahome.note_playground import (
     STORAGE_KEY,
@@ -21,7 +23,9 @@ from custom_components.vestahome.note_playground import (
     NotePlayground,
 )
 from tests.test_animation_player import SocketFreeTestLoop
-from tests.test_board_settings import MemoryStore, draft
+from tests.test_board_management import native_fixture
+from tests.test_board_save import MemoryJournal
+from tests.test_board_settings import MemoryStore
 from tests.test_note_playground import MemoryStore as NoteStore
 from tests.test_schedule_authority import production_body
 
@@ -35,12 +39,14 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
         async def execute(call):
             return call()
 
-        self.owner = BoardSettingsHost(self.store, execute)
-        await self.owner.read()
-        self.boards = [
-            {"entry_id": "board-a", "name": "Synthetic", "virtual": False, "available": True}
-        ]
+        self.owner = BoardSettingsHost(self.store)
+        self.native, self.entries, _ = native_fixture()
+        self.transaction = CombinedBoardSave(self.store, MemoryJournal(), execute, self.native)
         self.hass = SimpleNamespace(data={DATA_KEY: self.owner})
+        self.owner.management = BoardManagement(
+            self.owner, self.transaction, self.native, hass=self.hass
+        )
+        await self.owner.read()
         self.replies = []
         self.client = SimpleNamespace(
             user=SimpleNamespace(is_admin=True),
@@ -57,34 +63,50 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
             LEASE="lease",
             BoardSettingsError=BoardSettingsError,
             parse_request=parse_request,
-            settings_snapshot=settings_snapshot,
-            configured_boards=lambda _: self.boards,
         )
         namespace["_Lease"] = production_body(path, "_Lease", namespace)
         namespace["_error"] = production_body(path, "_error", namespace)
-        self.adapter = production_body(path, "websocket_board_settings", namespace)
+        self.management_adapter = production_body(
+            path.with_name("board_management_websocket.py"), "websocket_board_management", namespace
+        )
 
-    def message(self):
+    def virtual_message(self, **changes):
         return {
             "id": 1,
-            "type": "vestahome/board_settings",
+            "type": "vestahome/board_management",
             "action": "save",
-            "settings": json.dumps(draft()),
+            "settings": json.dumps({"target": VIRTUAL_NOTE_PLAYBACK_TARGET_ID, **changes}),
+        }
+
+    def attach_virtual_note(self):
+        note = NotePlayground(NoteStore())
+        self.hass.data[STORAGE_KEY] = note
+        return note
+
+    async def message(self):
+        reviewed = await self.owner.management.snapshot(lambda: None)
+        return {
+            "id": 1,
+            "type": "vestahome/board_management",
+            "action": "set_startup",
+            "settings": json.dumps(
+                {
+                    "baseline": reviewed["baseline"],
+                    "revision": reviewed["revision"],
+                    "preferred_entry_id": "board-a",
+                }
+            ),
         }
 
     async def test_note_settings_reuse_the_authority_lease(self):
-        note = NotePlayground(NoteStore())
-        self.hass.data[STORAGE_KEY] = note
-        message = self.message() | {
-            "product": "Note",
-            "settings": {"revision": 0, "visible": False},
-        }
+        note = self.attach_virtual_note()
+        message = self.virtual_message(revision=0, visible=False)
         dispatch = Mock()
         with patch.dict(
             sys.modules,
             {"homeassistant.helpers.dispatcher": SimpleNamespace(async_dispatcher_send=dispatch)},
         ):
-            await self.adapter(self.hass, self.client, message)
+            await self.management_adapter(self.hass, self.client, message)
         dispatch.assert_called_once_with(self.hass, VISIBILITY_SIGNAL)
         self.assertEqual(self.replies[0][0], "result")
         self.assertFalse((await note.snapshot())["visible"])
@@ -99,12 +121,23 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
 
         note.set_preferences = gate
         task = asyncio.create_task(
-            self.adapter(
-                self.hass, self.client, message | {"settings": {"revision": 1, "visible": True}}
+            self.management_adapter(
+                self.hass, self.client, self.virtual_message(revision=1, visible=True)
             )
         )
         async with asyncio.timeout(2):
             await entered.wait()
+        another_client = SimpleNamespace(
+            user=self.client.user,
+            subscriptions={},
+            send_error=self.client.send_error,
+        )
+        await self.management_adapter(
+            self.hass,
+            another_client,
+            {"id": 1, "type": "vestahome/board_management", "action": "read"},
+        )
+        self.assertEqual(self.replies[-1][1][1], "settings_busy")
         self.client.user.is_admin = False
         release.set()
         await task
@@ -112,14 +145,13 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((await note.snapshot())["visible"])
 
     async def test_virtual_note_settings_rejects_noncanonical_preference_types(self):
-        note = NotePlayground(NoteStore())
-        self.hass.data[STORAGE_KEY] = note
+        note = self.attach_virtual_note()
         for settings in ({"revision": True, "visible": False}, {"revision": 0, "visible": 0}):
             with self.subTest(settings=settings):
-                await self.adapter(
+                await self.management_adapter(
                     self.hass,
                     self.client,
-                    self.message() | {"product": "Note", "settings": settings},
+                    self.virtual_message(**settings),
                 )
                 self.assertEqual(self.replies[-1][1][1], "invalid_board_settings")
         self.assertTrue((await note.snapshot())["visible"])
@@ -128,16 +160,17 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
         for mode in ("disconnect", "revoke", "user", "owner", "shutdown", "boards"):
             with self.subTest(mode=mode):
                 await self.asyncSetUp()
+                message = await self.message()
                 entered, release = asyncio.Event(), asyncio.Event()
-                original = self.owner.save
+                original = self.owner.management.dispatch
 
                 async def gate(*args, entered=entered, release=release, original=original):
                     entered.set()
                     await release.wait()
                     return await original(*args)
 
-                self.owner.save = gate
-                task = asyncio.create_task(self.adapter(self.hass, self.client, self.message()))
+                self.owner.management.dispatch = gate
+                task = asyncio.create_task(self.management_adapter(self.hass, self.client, message))
                 async with asyncio.timeout(2):
                     await entered.wait()
                 if mode == "disconnect":
@@ -151,7 +184,7 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
                 elif mode == "shutdown":
                     self.owner.closed = True
                 else:
-                    self.boards.append({**self.boards[0], "entry_id": "board-b"})
+                    self.entries.entry.title = "Changed at the native owner"
                 release.set()
                 await task
                 self.assertEqual(self.store.writes, 0)
@@ -161,13 +194,18 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
     async def test_disconnect_after_admission_can_commit_but_never_sends_private_reply(self):
         entered, release = asyncio.Event(), asyncio.Event()
 
-        async def held(call):
+        original = self.transaction._finish
+
+        async def held(intent, admission):
+            result = await original(intent, admission)
             entered.set()
             await release.wait()
-            return call()
+            return result
 
-        self.owner.execute = held
-        task = asyncio.create_task(self.adapter(self.hass, self.client, self.message()))
+        self.transaction._finish = held
+        task = asyncio.create_task(
+            self.management_adapter(self.hass, self.client, await self.message())
+        )
         async with asyncio.timeout(2):
             await entered.wait()
         self.client.subscriptions["lease"]()
@@ -177,11 +215,12 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.replies, [])
 
     async def test_unknown_fields_and_duplicate_json_are_redacted_before_write(self):
+        request = await self.message()
         for message in (
-            self.message() | {"api_key": "synthetic-secret"},
-            self.message() | {"settings": '{"revision":"0","revision":"1"}'},
+            request | {"api_key": "synthetic-secret"},
+            request | {"settings": '{"revision":"0","revision":"1"}'},
         ):
-            await self.adapter(self.hass, self.client, message)
+            await self.management_adapter(self.hass, self.client, message)
         self.assertEqual(self.store.writes, 0)
         self.assertNotIn("synthetic-secret", str(self.replies))
         self.assertTrue(all(kind == "error" for kind, _ in self.replies))

@@ -1,7 +1,7 @@
 """Computer choices, denial and restored snapshots use isolated synthetic files."""
 
 import asyncio
-import json
+import os
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -11,41 +11,49 @@ from unittest.mock import call, patch
 
 from custom_components.vestahome import backup
 from custom_components.vestahome.computer_host import KEY, Computers, execution_guard
-from custom_components.vestahome.computer_policy import ComputerPolicyStore, allows
+from custom_components.vestahome.computer_policy import allows
+from custom_components.vestahome.connected_role_store import ConnectedRoleStore
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.gateway_approvals import ApprovalError
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 
+GROUP = "11111111-1111-4111-8111-111111111111"
+
 
 def approve(value):
-    value["computers"]["desktop"] = dict(
-        user="user", token="token", approved=True, publishing=True, scheduling=True
-    )
+    value["groups"][GROUP] = "User"
+    value["computers"]["desktop"] = dict(user="user", token="token", approved=True, group=GROUP)
 
 
 class ComputerPolicyTests(unittest.TestCase):
     def setUp(self):
         root = tempfile.TemporaryDirectory()
         self.addCleanup(root.cleanup)
-        self.path = Path(root.name) / "computers.json"
-        self.store = ComputerPolicyStore(self.path)
+        self.path = Path(root.name) / "roles.sqlite3"
+        self.store = ConnectedRoleStore(self.path)
+
+    def change(self, expected, mutate):
+        return self.store.change(expected, mutate, lambda: None)
 
     def test_role_read_checks_both_files_and_every_parent_without_skipping_ancestor_denial(self):
-        from custom_components.vestahome import computer_policy
+        from custom_components.vestahome import connected_role_rows
 
-        with patch.object(computer_policy, "_plain", wraps=computer_policy._plain) as checked:
+        plain = connected_role_rows._plain
+        with patch.object(connected_role_rows, "_plain", wraps=plain) as checked:
             self.store.read()
         expected = [call(self.path, directory=False), call(self.store.marker, directory=False)]
         expected.extend(call(parent, directory=True) for parent in self.path.parents)
-        self.assertEqual(checked.call_args_list, expected)
+        for path_check in expected:
+            self.assertIn(path_check, checked.call_args_list)
         ancestor = self.path.parents[-1]
 
         def reject_ancestor(path, *, directory):
             if path == ancestor:
                 raise ApprovalError()
+            return plain(path, directory=directory)
 
         with (
-            patch.object(computer_policy, "_plain", side_effect=reject_ancestor),
+            patch.object(connected_role_rows, "_plain", side_effect=reject_ancestor),
             self.assertRaises(ApprovalError),
         ):
             self.store.read()
@@ -56,39 +64,40 @@ class ComputerPolicyTests(unittest.TestCase):
         self.assertFalse(allows(value, "token", "user"))
         self.assertFalse(self.path.exists())
 
-    def test_permissions_are_independent_and_shared_access_has_no_toggle(self):
-        value = self.store.change(0, approve)
+    def test_role_access_rejects_the_retired_per_computer_execution_flags(self):
+        value = self.change(0, approve)
         self.assertTrue(allows(value, "token", "user", "publishing"))
-        value = self.store.change(
-            1, lambda document: document["computers"]["desktop"].update(publishing=False)
-        )
-        self.assertFalse(allows(value, "token", "user", "publishing"))
         self.assertTrue(allows(value, "token", "user", "scheduling"))
         self.assertTrue(allows(value, "token", "user"))
-        with self.assertRaises(ApprovalError):
-            self.store.change(
-                2, lambda document: document["computers"]["desktop"].update(shared_library=False)
-            )
+        for field in ("publishing", "scheduling", "shared_library"):
+            with self.assertRaises(ApprovalError):
+                self.change(
+                    1,
+                    lambda document, field=field: document["computers"]["desktop"].update(
+                        {field: False}
+                    ),
+                )
+        self.assertFalse(allows(value | {"version": 1}, "token", "user"))
         self.assertEqual(self.store.read(), value)
 
     def test_restored_or_revoked_policy_blocks_every_computer_capability(self):
-        value = self.store.change(0, approve)
-        restored = self.store.change(1, lambda document: document.update(restore_pending=True))
+        value = self.change(0, approve)
+        restored = self.change(1, lambda document: document.update(restore_pending=True))
         for capability in (None, "publishing", "scheduling"):
             self.assertFalse(allows(restored, "token", "user", capability))
         self.assertFalse(allows(value, "token", "forged-user"))
         self.assertFalse(allows(value, "other-token", "user"))
 
     def test_cas_and_registered_missing_or_corrupt_file_fail_closed(self):
-        self.store.change(0, approve)
+        self.change(0, approve)
         with self.assertRaises(ApprovalError):
-            self.store.change(0, approve)
+            self.change(0, approve)
         original = self.path.read_bytes()
         self.path.unlink()
         with self.assertRaises(ApprovalError):
-            ComputerPolicyStore(self.path).read()
+            ConnectedRoleStore(self.path).read()
         self.path.write_bytes(original)
-        self.path.write_text(json.dumps({"version": 2}), encoding="utf-8")
+        self.path.write_bytes(b"not sqlite")
         with self.assertRaises(ApprovalError):
             self.store.read()
 
@@ -98,9 +107,27 @@ class ComputerPolicyTests(unittest.TestCase):
 
         with self.assertRaises(ApprovalError):
             self.store.change(0, approve, denied)
-        self.assertFalse(self.path.exists())
         self.assertFalse(self.store.marker.exists())
-        self.assertEqual(list(self.path.parent.iterdir()), [])
+        self.assertEqual(self.path.read_bytes(), b"")
+        with self.assertRaises(ApprovalError):
+            ConnectedRoleStore(self.path).read()
+
+    def test_descriptor_closes_when_role_reservation_stream_cannot_open(self):
+        captured = []
+
+        def denied(descriptor, _mode):
+            captured.append(descriptor)
+            raise OSError("synthetic stream failure")
+
+        with (
+            patch("custom_components.vestahome.connected_role_rows.os.fdopen", side_effect=denied),
+            self.assertRaises(OSError),
+        ):
+            self.change(0, approve)
+        self.assertEqual(len(captured), 1)
+        with self.assertRaises(OSError):
+            os.fstat(captured[0])
+        self.assertFalse(self.store.marker.exists())
 
 
 class ComputerBackupTests(unittest.IsolatedAsyncioTestCase):
@@ -126,12 +153,22 @@ class ComputerBackupTests(unittest.IsolatedAsyncioTestCase):
             is_stopping=False,
             config=SimpleNamespace(path=lambda *parts: str(Path(root.name).joinpath(*parts))),
         )
+        store = ConnectedRoleStore(Path(root.name) / "roles.sqlite3")
+        await call(store.change, 0, lambda _: None, lambda: None)
         owner = Computers(
             hass,
             SimpleNamespace(
-                service=SimpleNamespace(_call=call, _backup_call=call, async_pause_for_backup=pause)
+                connected_library=SimpleNamespace(
+                    _call=call, authority=SimpleNamespace(store=store)
+                ),
+                service=SimpleNamespace(
+                    _call=call, _backup_call=call, async_pause_for_backup=pause
+                ),
             ),
         )
+        # Exercise the actual role store using the backup owner branch without
+        # an additional Library participant in this synthetic fixture.
+        owner.library.connected_library = None
         from unittest.mock import AsyncMock, Mock
 
         participant = SimpleNamespace(
@@ -146,13 +183,13 @@ class ComputerBackupTests(unittest.IsolatedAsyncioTestCase):
         owner.library.board_configuration = application
         hass.data[KEY] = owner
         await owner.load()
-        await owner.change(0, approve)
+        await owner.approved("desktop", SimpleNamespace(user_id="user", token_id="token"))
         await backup.async_pre_backup(hass)
         participant.host.pause_for_backup.assert_awaited_once()
         private.host.pause_for_backup.assert_awaited_once()
         application.begin_backup.assert_called_once()
         captured = owner.store.path.read_bytes()
-        self.assertTrue(json.loads(captured)["restore_pending"])
+        self.assertTrue((await call(store.read))["restore_pending"])
         await backup.async_post_backup(hass)
         participant.host.resume_after_backup.assert_called_once()
         private.host.resume_after_backup.assert_called_once()

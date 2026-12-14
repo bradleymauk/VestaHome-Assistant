@@ -1,47 +1,38 @@
-# Coherent content backup and offline restore (HA-003)
+# Coherent content backup and verification (HA-003)
 
-`content_backup.py` owns content/attribution/adoption bundles, staged restore and offline
-activation. This supersedes the two-store History backup as the operational
-content boundary. TODO.md owns status and installation/release evidence.
+`content_backup.py` owns sealed content and attribution exports. A fresh installation
+creates its own registered stores. Product startup rejects a sealed export as an
+active data directory.
 
-For an existing schema-five catalog, use the separate explicit
-[catalog upgrade and exact-generation rollback](CATALOG_UPGRADE.md) before current
-startup or a new coherent content backup. That operation creates its own
-verified Library backup and changes no other content store. Ordinary content
-backup/restore does not migrate an older catalog.
+Backup and validation require the installed Library
+schema and packaged Color Field catalog. They open existing stores and fail
+if the source directory disappears during admission.
+Fresh Library schema 18 (optimized) pairing creates the gateway identity, ledger,
+and checkpoint.
+The Library database retains paired owned-merge outcomes alongside their content.
+Backup, validation, cancellation and abrupt-exit tests use the installed schema and
+catalog. When History has never been initialized, backup verifies the same blank
+Current shown by a fresh installation.
 
 ## Consistency and bundle
 
-Participants are library.sqlite3 (legacy schema four or current catalog schema six),
-history.sqlite3 (versions one/two/three), templates.sqlite3 and schedules.sqlite3.
-Version-two bundles also include optional action-attribution.sqlite3 and its
-registration, user-profiles.json (current names and legacy references), and
-native-removals.json (retained native deletion receipts). Actor IDs are preserved;
-restoration neither creates HA users nor assigns their actions to the operator.
-Version-one four-store bundles remain valid. Backing up absent attribution files
-does not initialize them. These private bundles contain names; protect them like
+Core participants are library.sqlite3, roles.sqlite3, history.sqlite3,
+templates.sqlite3, and schedules.sqlite3. The canonical
+board-settings/settings.sqlite3 accompanies them once initialized. It preserves
+typed profiles, startup selection, and retained settings originals. Bundles
+also include optional action-attribution.sqlite3 and its registration.
+Attribution schema 2 (optimized) keeps native deletion originals in typed rows
+alongside attribution. Exports preserve the actor IDs associated with each original.
+Backing up absent attribution files does not initialize them. These private bundles contain names; protect them like
 the rest of the installation data. They contain no native config-entry keys.
 
-Version-three bundles add the optional candidate `adoption-receipts.sqlite3` and
-`adoption-receipts.registered` participant. The manifest explicitly records all
-six database slots, including uninitialized optional stores. Versions one/two
-without adoption remain readable and do not create a receipt store. A configured
-or previously used adoption participant is required by service-owned backup even
-if both files disappear; the offline `backup --require-adoption` option expresses
-that independent expectation without configuration discovery. The earlier
-unshipped `adoption.sqlite3`/`adoption.registered` prototype names are refused,
-not silently omitted or renamed. Candidate adoption now requires the canonical
-basename; neither backup nor startup performs a filename/schema migration.
-
-Read-only adoption admission checks the collection and generation against the
-catalog in one attached transaction, schema/integrity, at most 256 contiguous
-originals, nonces/fingerprints, bounded complete result fields and live or retired
-record references. The receipt high-water must equal its greatest committed
-result generation and cannot exceed the Library generation. Pending originals
-stay pending and later edits do not replace original outcomes. A receipt snapshot
-is not authorization, an original proposal or proof that a coherently rolled-back
-history is current. Parent behavior belongs to
-`spec/home-assistant-library-adoption.md` in VestaHome.
+The manifest records every supported database slot. Backup refuses a source
+containing files from the retired adoption participant, the retired
+`user-profiles.json` attribution sidecar, or the retired `native-removals.json`
+file. It preserves those source files for
+explicit operator handling. The current workflow
+preserves merge originals in the Library transaction and uses the approved
+computer's live authority for original lookup.
 History and scheduling registration files travel with their databases; Library
 and Templates have no separate marker. Optional never-initialized stores remain
 absent and are explicitly recorded as uninitialized. A missing registered file,
@@ -56,12 +47,12 @@ browser command accepts paths. Backup failure does not disable healthy Library.
 
 Existing guarded native journal recovery runs before locking. All present
 databases then retain simultaneous DELETE-mode read snapshots through native
-SQLite copies, full production admission and sealing. Library/History publication
-and Library/Templates recovery cannot commit between copies.
-Adoption receipt read locks are held too: Prepare changes its original ledger
-without advancing Library generation, so guarding only content databases is
-insufficient. Pending and committed originals, fingerprint/token metadata and
-original result bytes are copied unchanged. Source identities,
+SQLite copies, full production admission and sealing. Library/History publication,
+Library/Templates recovery, and virtual Note settings and Schedule changes cannot
+commit between copies.
+The Library snapshot fingerprints pending edit receipts and retained merge
+outcomes, including merge resolutions that leave the Library generation
+unchanged. Source identities,
 modification stamps, registrations and absent/present participation are rechecked.
 WAL/other journal modes are refused, not retuned. A retained schedule claim is a
 valid snapshot: provider acknowledgement and schedule finalization are separate
@@ -70,15 +61,21 @@ operations. Backup never invents delivery evidence.
 The destination must be a new absolute local directory with existing parents.
 Existing destinations, symlink/reparse ancestors and nonregular files are refused.
 Reparse child files are also refused, including Windows reparse points whose
-mode still appears regular. This applies to databases, registrations, seals,
-restore markers and the schedule hold. Each affected child is rejected before
+mode still appears regular. This applies to databases, registrations, and
+seals. Each affected child is rejected before
 its contents are opened or hashed; unsafe store paths fail participation checks
 before SQLite admission or destination creation.
 These metadata checks are not an atomic no-follow open or protection against a
 privileged concurrent path replacement; the stopped-host/local-path boundary
 still applies. Synthetic metadata regressions do not prove native OS behavior.
 Files are reserved privately/exclusively. Canonical content-backup.json is written
-last with a UUID, participation, sizes and SHA-256 hashes. Validation requires the
+last with a UUID, participation, sizes and SHA-256 hashes. New bundles use
+backup schema 11 (optimized) regardless of optional participants. Backup
+schema 10 (legacy) cannot represent the Board Settings participant.
+A publication-originals
+database requires its registration for backup and startup. Earlier
+manifest versions and unregistered publication databases fail admission.
+Validation requires the
 exact file set, rejects extra sidecars and checks the seal before/after semantic
 admission. Duplicate/noncanonical manifest JSON fails exact canonical comparison.
 Incomplete output is preserved, never accepted as complete.
@@ -92,133 +89,37 @@ protection against an administrator rewriting data and its seal. Official SQLite
 references rechecked 2026-10-19: [backup](https://www.sqlite.org/backup.html) and
 [locking/recovery](https://www.sqlite.org/lockingv3.html).
 
-## Offline restore and rollback procedure
-
-These functions and their offline operator entry point are not live HA restore
-commands. No automatic directory
-swap, in-place overwrite, journal repair, Samba copy or restart is performed.
-
-1. `validate_backup(bundle)` admits the complete source before producing output.
-2. Stop HA and close old clients. `restore_backup(bundle, new_directory)` reserves
-   `.content-restore-pending` before copying. It verifies the restored files
-   against the original seal, fully admits the stores and rechecks the source.
-   Failure preserves the original directory and an unusable pending target.
-3. Review target/package compatibility and returned bundle UUID. Separate
-   `activate_restore(directory, bundle_uuid, confirm=True)` revalidates the whole
-   target, then atomically renames pending to `.content-restore-activated`.
-   Product startup refuses pending targets, including after interruption.
-   Exact activation retry is idempotent until ordinary content edits begin.
-4. Only a separately authorized stopped-host installation may select this entire
-   directory. Never merge individual files. Preserve the former directory and
-   compatible package as the rollback generation; switching back also requires
-   shutdown and closed clients. Do not reuse old pending requests, cursors,
-   observations or sessions. Restored identities/receipts remain unchanged and
-   must be admitted by the new host. Data rollback does not undo physical sends.
-   Windows protected adoption history is separate from this server bundle; its
-   restored/uncertain originals require a fresh Resume and explicit original
-   outcome lookup/verification. Neither restore nor activation sends adoption,
-   resets an original, infers rollback from missing/pending evidence or grants
-   permission to retry it.
-5. Restored scheduling acquires a durable `.schedules-restore-hold`. Automatic
-   and manual schedule claims refuse execution, including future jobs. Other
-   content use and schedule review/edit/delete remain available. Startup can
-   reconcile orphan claims as interrupted/uncertain without publishing.
-6. Review delivery uncertainty, jobs, overdue work, target identities, zone and
-   quiet policy. Stop HA again. Explicit
-   `resume_restored_schedules(directory, store_id, generation, confirm=True)`
-   requires the exact current schedule fence and no retained claim. Generation
-   commits before hold removal; a failure retains the hold and requires fresh
-   review. Entries/receipts are preserved and no send occurs. The next runtime
-   starts normally: overdue work is missed, not replayed. Manual publication
-   remains an independent explicit action. Never delete hold/registration files
-   manually. Backing up a held installation preserves that hold.
 
 ## Privacy and acceptance
 
 These databases contain private boards, History and captured schedule messages.
+Board Settings can include device addresses in its retained native save intent.
 Protect bundles like original data. They exclude keys, HA configuration/.storage,
-endpoints, browser preferences and unsaved drafts. They do not replace an approved
-full HA backup for code/configuration rollback. Review package and config-entry
-identity separately; never silently rebind restored schedules to another board.
+browser preferences and unsaved drafts. Home Assistant owns its separate full-host
+backup workflow.
 
 ### Playground Assistant Note
 
-For the registered Note installation, use the coherent content backup.
-History contains Current, preferences and publication originals. Schedule
-schema 4 stores both products' occurrences and receipts together and
-preserves the store-bound Note Schedule originals. Restore the matching History and
-Schedule stores together. Startup upgrades a bound Schedule schema 2 or 3
-with its matching History in one transaction. A schema 3 upgrade preserves
-the logical generation and receipt records. A legacy
-Note file is migrated when both storage participants are registered and
-available. The retained file is recovery evidence once those stores own the
-Note state.
-History schema 6 keeps Note attribution on the History entry. Upgrading
-schema 5 preserves the History revision and publisher association, and a
-stopped backup of either schema retains that attribution.
+Use the coherent content backup for both virtual boards. History schema 10 (optimized)
+contains their Current frames and operational History. Board Settings schema 4 (optimized)
+owns one preference row per configured target and virtual Note settings originals.
+Schedule schema 11 (optimized) stores both products' definitions, occurrences,
+and store-bound originals in separate typed tables. Definitions retain immutable content.
+Occurrences retain timing and the exact Quiet Hours fingerprint when approved.
+Occurrence IDs are unique across targets. Fresh installs create schema 11
+(optimized) directly. An earlier Schedule database is refused
+without rewriting it.
+Virtual Note recovery validates the shared ledger manifest and decodes only
+the requested actor-bound receipt. Schedule projections use a separate read.
+Backup admission verifies that History, Board Settings, and Schedule refer to
+the same installation. A normal restart reopens those registered stores, keeps
+hidden-target pauses in place, and resolves pending originals by their exact
+identity. **Resume** remains explicit and uses the currently reviewed occurrence.
 
-For an installation still using the legacy Note file, use the separate Note
-backup for `.storage/vestahome.note_playground`. With Core stopped and paired clients closed, run these commands from
-the HA configuration directory. Use new, private destination paths in an
-existing directory. Keep the original pairing for any pending WPF checkpoint.
-Use a local destination filesystem that supports hard links. The tool
-verifies the output before publishing it. If the process stops during the
-write, a sibling `.note-incomplete-*` directory can remain. Treat it as
-incomplete and retry using an unused destination.
-
-The Note backup retains the saved color and Home Assistant room assignment
-with the frame and original publication receipts.
-
-```sh
-cd -P /config
-config_root="$(pwd -P)"
-python3 -B -W error -m custom_components.vestahome.content_admin backup-note \
-  --source "$config_root/.storage/vestahome.note_playground" --destination /backup/note.json \
-  --host-stopped --clients-closed
-python3 -B -W error -m custom_components.vestahome.content_admin restore-note \
-  --source /backup/note.json --destination /backup/note-staged.json \
-  --host-stopped --clients-closed
-```
-
-After a successful stage, keep the current Note Store as a private rollback
-copy and put the staged file at `.storage/vestahome.note_playground` while
-Core is still stopped. Retain the Store's ownership and private permissions.
-Resolve any outstanding paired Note publication before replacing the Store.
-Restart, review the frame and schedules, and explicitly Resume each schedule
-that should run. Staging preserves existing paused and missed occurrences and
-pauses active ones. Installed backup and restore remain to be qualified.
-The paired offline rehearsal uses both recovery tools on disposable stores
-and verifies original-outcome recovery through the existing gateway before
-resuming a staged schedule.
-
-The startup owner backs up and validates the connected Library and its roles
-before each registered upgrade. Schema seven advances through nine to ten.
-Schema ten stores the product with each operation and preserves its original
-receipt. Fresh setup starts at schema ten. Note schedule rows and originals
-live in the Schedule store. Startup removes the old empty schedule field from
-the bound History state without changing the Schedule ledger.
-Keep the automatic recovery directory and its sealed content bundle. See the
-[startup upgrade and offline rollback workflow](CATALOG_UPGRADE.md#connected-note-library-startup-upgrades-back-121).
-Restoring a bundle holds computer authorization until controller review and
-fresh per-computer approval.
-
-For the typed Note candidate, use the sealed content bundle. History SQLite
-owns the Note frame and publication receipts. ScheduleStore owns its
-occurrences. Startup on the Note branch admits the existing registered stores
-as a pair and refuses mismatched bindings. Sealing and activation validate that
-binding. Offline schedule review shows separate Note active, paused, and missed
-counts when the ledger contains a Note partition. The restored schedule hold survives
-restart and blocks Note dispatch. Releasing that hold leaves hidden-target
-pauses in place until the operator explicitly resumes the Note schedule.
-Existing installations with the legacy Note snapshot still use the HA-managed
-Store described above.
-
-Synthetic tests use production owners in private temporary roots, both Library
-formats, optional first-use combinations, original receipts, Current, claims,
-real locks, cancellation/drain and abrupt child-process exits. Installed Linux/HA
-filesystem/permissions, operator acceptance, stopped-directory selection, backup
-inclusion and rollback acceptance remain required separately. No live installation
-or restore is authorized by these code-only tests.
+Synthetic tests use production owners in private temporary roots for both board
+products, optional first-use combinations, original receipts, Current, claims,
+locks, cancellation, and abrupt child-process exits. Installed HA filesystem,
+permissions, and host backup coverage require separate qualification.
 
 ## Offline operator entry point
 
@@ -229,32 +130,13 @@ separate maintenance model or browser API. From the compatible package root:
 python -B -W error -m custom_components.vestahome.content_admin --help
 ```
 
-Commands are `backup`, `validate`, `restore`, `activate`, `review-schedules` and
-`resume-schedules`, plus the separate `inspect-catalog`, `upgrade-catalog` and
-`rollback-catalog` workflow linked above. All paths must be supplied explicitly; there is no HA config,
+Commands are `backup`, `validate`, `review-attribution`, and
+`retain-attribution`. All paths must be supplied explicitly; there is no HA config,
 key, home-directory or default data-path discovery. Inspect each command's help
-for required arguments. Every operation against an installation/staged directory
+for required arguments. Every operation against an installation
 requires both `--host-stopped` and `--clients-closed`. These are the operator's
 declarations, NOT process detection, a stop command, or permission to stop HA.
-`validate --bundle` and `inspect-catalog --database` are read-only and need no
-such flags. Catalog changes additionally require exact collection/generation
-pins, a named backup and `--confirm`; they never start through ordinary setup.
-
-For a known adoption-enabled installation, include `--require-adoption` on
-`backup`. The default discovers only canonical content participation, never HA
-configuration. Without an independent expectation, wholly missing optional files
-cannot reveal whether that participant existed before. A sealed version-three
-bundle always rejects missing or mixed receipt/Library files, including before a
-restore target is created.
-
-Activation additionally needs `--bundle-id` from the staging result and
-`--confirm`. Schedule review returns only store identity, canonical generation,
-execution-hold status and state counts, never targets, dates or message content.
-Use the product UI to review the actual jobs/targets/uncertainties before stopping
-again. Resumption requires `--store-id`, the exact `--generation` from the current
-review and `--confirm`. It does not publish. A stale generation or retained claim
-is refused. An operation error is not proof of rollback: preserve the exact
-descriptor and inspect the resulting markers/state before taking another action.
+`validate --bundle` is read-only and needs no such flags.
 
 Each command emits one small JSON result and exits 0 on success or 2 on refusal.
 Invalid arguments and unexpected OS/owner failures use constant error codes,
@@ -271,12 +153,9 @@ root, hashes its exact inputs, and launches isolated, site-disabled, socket-deni
 children against that copy. Business/storage imports resolve to those copied
 product files, not a substitute UI or test persistence model.
 
-It initializes synthetic production stores, captures/publishes/saves one board,
-backs up all four stores, advances all four originals, restores the earlier
-point, refuses unconfirmed activation, activates with schedule execution held,
-rejects stale schedule review, explicitly releases the reviewed hold and reopens
-both restored and later original data. The immutable input bundle is verified
-again. The temporary root is removed on exit; the report retains only hashes,
+It initializes synthetic production stores, captures and saves a board, exports
+the stores, advances the live fixture, and verifies both the earlier sealed export
+and the later original data. The temporary root is removed on exit; the report retains only hashes,
 safe identities/counters and check outcomes, not board text or machine paths.
 
 This is a **working-tree rehearsal, not an installable package or installed HA
@@ -286,7 +165,8 @@ Do not label the dirty working tree with HEAD's commit ID or bypass that guard.
 
 ## Attribution retention (BACK-078)
 
-HA's actor store admits up to 20,000 entries. Each entry describes an action
+Attribution review and apply require the installed Library schema and a matching
+sealed archive. HA's actor store admits up to 20,000 entries. Each entry describes an action
 or record revision, so this bound is independent of the number of Boards.
 
 The exact-key review covers retired scopes and eligible category, ordering and
@@ -295,9 +175,9 @@ move stamps. The review reports counts for three additional removal groups.
 History entries and retained import associations. `purged_library` covers
 allowlisted purge nonces outside the retained receipt windows, and known display
 revisions backed by a permanent-deletion marker with no surviving record or
-retained Library, merge or adoption reference. `expired_operations` covers
+retained Library or merge reference. `expired_operations` covers
 allowlisted Library operation UUIDs outside retained reservations and receipts,
-with no matching content, History, schedule, import or adoption identity.
+with no matching content, History, schedule or merge identity.
 Record-revision stamps are outside this operation rule. Retained History entries,
 recoverable authorship, scheduler and native configuration evidence stay
 protected. Unknown action and revision evidence in the current scopes needs
@@ -324,8 +204,6 @@ the final review succeeds. Keep the Terminal & SSH app running.
 
 Run the following in that same remote shell. `cd -P` uses the canonical
 configuration directory and the timestamp gives the new backup its own path.
-For installations with adoption enabled, append `--require-adoption` to
-the `backup` command.
 
 ```sh
 cd -P /config
@@ -367,14 +245,13 @@ After successful verification, run `ha core start`. Check Saved and Deleted
 Boards and Rotations, History and Scheduled, then confirm VestaHome Assistant
 debug logging is enabled. Reopen paired clients after HA Library readiness.
 Any pending change still uses original-outcome lookup. If recovery is needed,
-keep the post-cleanup directory and the verified pre-cleanup bundle. Follow
-the [staged restore procedure](#offline-restore-and-rollback-procedure)
-using the whole bundle and review the separate scheduling hold.
+keep the post-cleanup directory and the verified pre-cleanup bundle for inspection.
 
-Adoption participation is included in this archive fingerprint and its read lock
-is retained during the metadata-only write. A new pending adoption original
-invalidates an older plan/archive even when Library generation stays unchanged.
-Attribution retention never prunes adoption receipts.
+Apply holds read locks on all content databases included in the archive while
+it removes the reviewed attribution rows. A new Library reservation or merge original,
+or a change to a publication’s retained outcome, invalidates an older archive
+even when Library generation stays unchanged. Maintenance preserves all
+original-outcome evidence.
 
 The plan protects current Library, History and schedule attribution, including
 creator, saver and deletion stamps, native board receipts and schedule creator
@@ -402,16 +279,16 @@ device-registry state. The separate full-editor settings and recovery journal
 still belong in a whole-HA backup. Native deletion receipts are metadata/cleanup
 instructions only; replay cannot send a board or enable an API.
 
-### Physical publication originals
+### Publication originals
 
-After the first connected single-board physical publication is reserved, the connected content
-directory holds both the publication originals database and its registration
-marker. Backups include and verify both files together. A missing database with
-a surviving registration blocks physical publication and original lookup.
-Unrelated Library reads remain available. At startup an intact, unregistered database is validated
-before the marker is created. A sealed version 6 backup can still be restored
-and is sealed as version 7 once its publication database is registered.
+The first permit reservation or virtual Note publication initializes Publication
+Originals schema 2 (optimized) and its
+registration marker. Backups include and verify both files together. A missing
+database or registration blocks publication and original lookup through this
+ledger. Other Library reads remain available. Startup and restore leave incomplete
+participants untouched for explicit recovery.
 
-The ledger keeps original outcomes so an old operation cannot be sent again.
-At 100,000 originals it refuses new reservations while existing outcomes
-remain available for lookup.
+The ledger keeps digest-verified original outcomes so an old operation cannot
+be sent again. Permit-bound and revision-bound outcomes retain their distinct
+scope checks. At 100,000 originals it refuses new receipts while existing
+outcomes remain available for lookup.

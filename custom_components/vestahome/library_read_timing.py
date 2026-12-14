@@ -182,6 +182,9 @@ _OPERATIONS = frozenset(
         "library_peer_delta",
         "rotation_metadata",
         "rotation_metadata_batch",
+        "rotation_find_name",
+        "rotation_category_review",
+        "rotation_category_counts",
         "metadata_capabilities",
         "metadata_get",
         "metadata_items",
@@ -223,14 +226,10 @@ def _debug(template, *values):
         pass
 
 
-async def scheduled_read(schedule, call, payload, *, read, ready):
+async def scheduled_read(schedule, call, value, *, read, ready):
     """Retain scheduling, admission, cancellation and actual worker ownership."""
     if not _LOGGER.isEnabledFor(logging.DEBUG):
         return await schedule(call, read=read, ready=ready)
-    try:
-        value = json.loads(payload)
-    except ValueError, TypeError:
-        value = None
     op = value.get("op") if type(value) is dict else None
     if read and type(op) is str and op in _OPERATIONS:
         label = f"Library read {op}"

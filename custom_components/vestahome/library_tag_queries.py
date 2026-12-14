@@ -2,7 +2,7 @@
 
 from . import library_item_metadata as metadata
 from . import library_wire as wire
-from .domain.hashtags import HashtagSet
+from .domain.hashtags import MAXIMUM_TAGS, HashtagSet
 from .domain.library import LibraryError, _identity
 from .library_database import LibraryStorageError
 from .library_metadata_pages import PAGE_BYTES, bounded_page, check_cursor, query_scope
@@ -66,26 +66,20 @@ def download_metadata(catalog, access, collection):
     """Capture fixed first pages under one admitted Library read transaction."""
     from .rotation_queries import query as rotation_query
 
-    # Five pages leave room for separators, cursors and the gateway envelope.
+    # Board tags arrive with exact Board details. Leave room for the gateway envelope.
     page_bytes = 32 * 1024
     page = dict(collection=collection, limit=64, cursor=None)
     items = dict(page, tags=HashtagSet([]), match_all=True)
-
-    def boards(trashed):
-        request = dict(items, op="metadata_items", trashed=trashed)
-        return query(catalog, access, request, page_bytes=page_bytes)
 
     def rotations(trashed):
         request = dict(items, op="rotation_items", trashed=trashed)
         return rotation_query(catalog, access, request, page_bytes=page_bytes)
 
     return dict(
-        format=1,
+        format=2,
         capabilities=query(
             catalog, access, dict(op="metadata_capabilities", collection=collection)
         ),
-        active_board_tags=boards(False),
-        deleted_board_tags=boards(True),
         rotation_categories=rotation_query(
             catalog, access, dict(page, op="rotation_categories"), page_bytes=page_bytes
         ),
@@ -109,7 +103,7 @@ def query(catalog, access, request, *, page_bytes=PAGE_BYTES):
             format=2,
             hashtags=1,
             rotations=1,
-            maximum_tags=5,
+            maximum_tags=MAXIMUM_TAGS,
             maximum_characters=64,
             normalization="unicode16-full-nonturkic-nfc-v1",
         )

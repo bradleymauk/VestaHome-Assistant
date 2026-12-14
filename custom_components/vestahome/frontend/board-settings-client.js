@@ -42,11 +42,11 @@ export function boardManagementSnapshot(value){
   return Object.freeze({...base,version:2,boards:Object.freeze(value.boards.map(native)),areas:Object.freeze(areas),baseline:value.baseline,recovery});
 }
 export class BoardSettingsClient {
-  constructor(getHass,{management=false}={}){this.getHass=getHass;this.management=management;this.generation=0;this.busy=false;this.uncertain=false;}
+  constructor(getHass){this.getHass=getHass;this.generation=0;this.busy=false;this.uncertain=false;}
   invalidate(){this.generation++;}
   async request(action,settings){
     const reading=action==='read'||action==='read_workspace';
-    if(this.busy||(action==='save'&&this.uncertain))throw failure('settings_busy');
+    if(this.busy||(action==='save'||action==='set_startup')&&this.uncertain)throw failure('settings_busy');
     const hass=this.getHass(),connection=hass?.connection,generation=++this.generation;
     const actor=hass?.user?.id,admin=hass?.user?.is_admin;
     const current=()=>{
@@ -55,13 +55,11 @@ export class BoardSettingsClient {
         &&actor===latest?.user?.id&&admin===latest?.user?.is_admin;
     };
     if(!connection)throw failure('settings_unavailable');
-    if(this.management&&(!actor||admin!==true))throw failure('unauthorized');
-    const command={type:this.management?'vestahome/board_management':'vestahome/board_settings',action,...(!reading?{settings:JSON.stringify(settings)}:{})};
+    if(!actor||admin!==true)throw failure('unauthorized');
+    const command={type:'vestahome/board_management',action,...(!reading?{settings:JSON.stringify(settings)}:{})};
     this.busy=true;if(!reading)this.uncertain=true;
-    let replied=false;
     try{
       const reply=await hass.callWS(command);
-      replied=true;
       if(!current())throw failure('board_settings_changed');
       if(action==='read_workspace'){
         if(!exact(reply,['boards','note']))throw failure('invalid_board_settings');
@@ -69,14 +67,14 @@ export class BoardSettingsClient {
         this.uncertain=Boolean(boards.recovery);
         return {boards,note:reply.note};
       }
-      const admitted=(this.management?boardManagementSnapshot:boardSettingsSnapshot)(reply);this.uncertain=Boolean(admitted.recovery);return admitted;
+      const admitted=boardManagementSnapshot(reply);this.uncertain=Boolean(admitted.recovery);return admitted;
     }catch(error){
-      if(!this.management&&action==='save'&&!replied&&['invalid_board_settings','stale_board_settings','board_settings_changed','board_settings_limit','unauthorized','settings_closed','settings_busy'].includes(error?.code)&&current())this.uncertain=false;
       throw failure(typeof error?.code==='string'?error.code:'settings_unavailable');
     }finally{this.busy=false;}
   }
   read(){return this.request('read');}
   readWorkspace(){return this.request('read_workspace');}
   save(settings){return this.request('save',settings);}
+  setStartup(before,target){return this.request('set_startup',{revision:before.revision,baseline:before.baseline,preferred_entry_id:target});}
   recover(baseline,keepCurrent=false){return this.request(keepCurrent?'keep_current':'finish',{baseline,confirm:true});}
 }

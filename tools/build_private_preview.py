@@ -96,7 +96,6 @@ MODULES = (
     "library-continuous-boards.js",
     "library-drag.js",
     "library-recovery.js",
-    "library-recovery-panel.js",
     "library-category-rail.js",
     "library-selection-continuation.js",
     "library-surface-actions.js",

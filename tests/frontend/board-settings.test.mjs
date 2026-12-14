@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {VIRTUAL_NOTE_WORKSPACE_TARGET_ID,NoteBoardSettings} from '../../custom_components/vestahome/frontend/note-board-settings.js';
+import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,NoteBoardSettings} from '../../custom_components/vestahome/frontend/note-board-settings.js';
 
 test('Note settings require the current authorized revision and never replay an uncertain preference',async()=>{
   const frame={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))};
@@ -10,9 +10,8 @@ test('Note settings require the current authorized revision and never replay an 
   let hass={connection:{},user:{id:'admin',is_admin:true},callWS:async request=>{
     calls.push(request);
     if(mode==='hold')return new Promise(resolve=>{held=resolve;});
-    assert.equal(request.type,'vestahome/board_settings');
-    assert.equal(request.product,'Note');
-    if(request.action==='read')return state(1,true,true);
+    assert.equal(request.type,'vestahome/board_management');
+    if(request.action==='read_workspace')return {note:state(1,true,true)};
     if(mode==='stale')return {...state(2,true,true),committed:false};
     if(mode==='lost')throw new Error('lost reply');
     return {...state(3,false,false),committed:true};
@@ -32,13 +31,14 @@ test('Note settings require the current authorized revision and never replay an 
   assert.equal(await settings.change('visible'),undefined);
   assert.deepEqual(calls.slice(1),[
     ...[false,false,true].map((visible,index)=>({
-      type:'vestahome/board_settings',product:'Note',action:'save',settings:{revision:index+1,visible},
+      type:'vestahome/board_management',action:'save',
+      settings:JSON.stringify({target:VIRTUAL_NOTE_PLAYBACK_TARGET_ID,revision:index+1,visible}),
     })),
   ]);
   mode='hold';
   const read=settings.refresh(new Set(['Blank']));
   hass={...hass,connection:{}};
-  held(state(4,true,false));
+  held({note:state(4,true,false)});
   await read;
   assert.equal(settings.snapshot,null);
   active=false;
@@ -67,6 +67,7 @@ test('Settings overlays the crossed-out eye only for confirmed hidden previews',
 
 const row=(id='board-a',appearance='Black')=>({entry_id:id,name:'Synthetic '+id,virtual:false,available:true,appearance});
 const snapshot=(extra={})=>({version:1,revision:'0',preferred_entry_id:null,boards:[row()],...extra});
+const managementSnapshot=(extra={})=>({version:2,revision:'0',preferred_entry_id:null,boards:[{...row(),device_id:null,area_id:null,polling:false}],areas:[],baseline:'0'.repeat(64),recovery:null,...extra});
 test('Physical Note settings retain their product and reject Degree',()=>{
   const note={...row(),product:'Note'};
   assert.equal(boardSettingsSnapshot(snapshot({boards:[note]})).boards[0].product,'Note');
@@ -80,7 +81,7 @@ test('Management replies retire on the same socket after administrator demotion 
   for(const user of [{id:'first',is_admin:false},{id:'second',is_admin:true}]){
     const wait=deferred(),connection={};
     let hass={connection,user:{id:'first',is_admin:true},callWS:()=>wait.promise};
-    const client=new BoardSettingsClient(()=>hass,{management:true});
+    const client=new BoardSettingsClient(()=>hass);
     const pending=client.read();
     hass={...hass,user};
     wait.resolve({version:2,revision:'0',preferred_entry_id:null,boards:[],areas:[],baseline:'0'.repeat(64),recovery:null});
@@ -103,28 +104,28 @@ test('Board-settings replies strictly admit bounded metadata, exact revisions, a
 });
 
 test('Save captures one immutable JSON draft, refuses concurrent work, and never replays after lost reply',async()=>{
-  const wait=deferred(),calls=[],hass={connection:{},callWS:async command=>{calls.push(command);return wait.promise;}},client=new BoardSettingsClient(()=>hass),value=draft();
+  const wait=deferred(),calls=[],hass={connection:{},user:{id:'admin',is_admin:true},callWS:async command=>{calls.push(command);return wait.promise;}},client=new BoardSettingsClient(()=>hass),value=draft();
   const pending=client.save(value);value.appearances[0].appearance='Black';
   assert.equal(JSON.parse(calls[0].settings).appearances[0].appearance,'White');
   await assert.rejects(client.save(draft()));assert.equal(calls.length,1);
   wait.reject(new Error('synthetic private endpoint'));await assert.rejects(pending,/not confirmed/);
   assert.equal(client.uncertain,true);await assert.rejects(client.save(draft()));assert.equal(calls.length,1);
-  hass.callWS=async()=>snapshot({revision:'1'});await client.read();assert.equal(client.uncertain,false);
+  hass.callWS=async()=>managementSnapshot({revision:'1'});await client.read();assert.equal(client.uncertain,false);
 });
 
 test('Malformed success replies and replaced connections cannot falsely clear an unconfirmed Save',async()=>{
   for(const mode of ['invalid','connection','closed']){
-    const wait=deferred();let hass={connection:{},callWS:()=>wait.promise};const client=new BoardSettingsClient(()=>hass),pending=client.save(draft());
-    if(mode==='connection')hass={connection:{}};if(mode==='closed')client.invalidate();
-    wait.resolve(mode==='invalid'?snapshot({api_key:'synthetic'}):snapshot({revision:'1'}));await assert.rejects(pending);
+    const wait=deferred();let hass={connection:{},user:{id:'admin',is_admin:true},callWS:()=>wait.promise};const client=new BoardSettingsClient(()=>hass),pending=client.save(draft());
+    if(mode==='connection')hass={...hass,connection:{}};if(mode==='closed')client.invalidate();
+    wait.resolve(mode==='invalid'?managementSnapshot({api_key:'synthetic'}):managementSnapshot({revision:'1'}));await assert.rejects(pending);
     assert.equal(client.uncertain,true);await assert.rejects(client.save(draft()));
   }
 });
 
-test('Known before-write refusals are redacted and read-only refresh never writes',async()=>{
-  const calls=[],hass={connection:{},callWS:async command=>{calls.push(command);if(command.action==='save')throw {code:'stale_board_settings',message:'synthetic private detail'};return snapshot();}};
+test('Save refusals are redacted and read-only refresh never writes',async()=>{
+  const calls=[],hass={connection:{},user:{id:'admin',is_admin:true},callWS:async command=>{calls.push(command);if(command.action==='save')throw {code:'stale_board_settings',message:'synthetic private detail'};return managementSnapshot();}};
   const client=new BoardSettingsClient(()=>hass);await assert.rejects(client.save(draft()),error=>error.code==='stale_board_settings'&&!error.message.includes('private'));
-  assert.equal(client.uncertain,false);await client.read();assert.deepEqual(calls.map(command=>command.action),['save','read']);
+  assert.equal(client.uncertain,true);await client.read();assert.equal(client.uncertain,false);assert.deepEqual(calls.map(command=>command.action),['save','read']);
   hass.callWS=async()=>{throw {code:'private-key-value'};};await assert.rejects(client.read(),error=>error.code==='settings_unavailable');
 });
 
@@ -167,6 +168,28 @@ test('Boards render names as text, keep each appearance, and retain unavailable 
   assert.equal(value.inputs.get('board-a').value,'White');assert.equal(value.inputs.get('board-b').value,'Black');
   assert.equal(nodes.get('[data-preferred]').value,'removed-board');assert.equal(nodes.get('[data-board-rows]').children[0].children[0].children[0].textContent,'<img src=synthetic>');
   assert.equal(value.workspace.entryId,'board-a');assert.deepEqual(value.workspace.draft,before);
+}));
+
+test('Registry aliases refresh both products in Settings without changing the saved draft',()=>dom(()=>{
+  const {value,nodes}=fixture();
+  value.client={uncertain:false};
+  value.note={snapshot:{visible:true,profile:{appearance:'Black'}}};
+  const boards=[row('board-a'),{...row('physical-note'),product:'Note'},row('untouched')];
+  value.adopt(boardSettingsSnapshot(snapshot({boards,preferred_entry_id:'board-a'})));
+  const rows=nodes.get('[data-board-rows]'),preferred=nodes.get('[data-preferred]'),untouched=rows.children[2];
+  assert.equal(value.dirty(),false);
+  const ids=['board-a','physical-note',VIRTUAL_NOTE_WORKSPACE_TARGET_ID];
+  value.workspace.hass.devices=Object.fromEntries(ids.map((entry,index)=>[
+    entry,{identifiers:[['vestahome',entry]],name_by_user:'Native '+index},
+  ]));
+  value.syncNativeLabels();
+  assert.deepEqual(rows.children.map(card=>card.children[0].children[0].textContent),
+    ['Native 0','Native 1','Synthetic untouched','Native 2']);
+  assert.equal(rows.children[2],untouched);
+  assert.equal(preferred.children.find(option=>option.value==='board-a').textContent,'Native 0');
+  assert.equal(preferred.value,'board-a');
+  assert.equal(value.snapshot.boards[0].name,boards[0].name);
+  assert.equal(value.dirty(),false);
 }));
 
 test('Note uses the shared startup draft and keeps the reviewed visibility writer',()=>dom(async()=>{
@@ -290,7 +313,7 @@ test('Note settings select the authorized card after reads and retire delayed fo
     const hold=deferred();
     let active=true,focused=0;
     let hass={connection:{},user:{id:'admin',is_admin:true},callWS:request=>{
-      assert.deepEqual(request,{type:'vestahome/board_settings',product:'Note',action:'read'});
+      assert.deepEqual(request,{type:'vestahome/board_management',action:'read_workspace'});
       return hold.promise;
     }};
     const view={activeElement:{}};
@@ -310,7 +333,7 @@ test('Note settings select the authorized card after reads and retire delayed fo
     if(action==='move focus')view.activeElement={};
     if(action==='replace connection')hass={...hass,connection:{}};
     if(action==='demote')hass={...hass,user:{...hass.user,is_admin:false}};
-    hold.resolve({target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:1,visible:true,favorite:false,frame});
+    hold.resolve({note:{target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:1,visible:true,favorite:false,frame}});
     assert.equal(await navigation,action==='stay',action);
     assert.deepEqual(selected,action==='stay'?[VIRTUAL_NOTE_WORKSPACE_TARGET_ID]:[],action);
     assert.equal(focused,action==='stay'?1:0,action);

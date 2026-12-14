@@ -37,7 +37,6 @@ class LibraryHost:
         history=None,
         templates=None,
         schedules=None,
-        adoption_receipts=None,
         report_storage_admission: Callable[[str | None], None] | None = None,
     ):
         self._executor = executor
@@ -48,16 +47,8 @@ class LibraryHost:
             history=history,
             templates=templates,
             schedules=schedules,
-            adoption_receipts=adoption_receipts,
         )
         self.scheduler = None
-        # Normal setup remains disabled. Explicit admin enablement admits an
-        # existing canonical store; disabled receipts remain owned for backup.
-        self.adoption_receipts = adoption_receipts
-        from .library_adoption_host import AdoptionControl
-
-        self.adoption = AdoptionControl(self)
-        self.profiles = None
         # Explicit existing-participant composition only; startup never invents
         # portable board assignments or initializes a missing settings store.
         self.shared_settings = None
@@ -73,7 +64,6 @@ class LibraryHost:
         self.error = None
         self.history_error = None
         self._stop_task = None
-        self._started = False
         from .refresh_changes import RefreshChanges
 
         self.refresh_changes = RefreshChanges(self)
@@ -94,14 +84,12 @@ class LibraryHost:
 
         check()
         fence = CommitFence(check)
-        registration = CommitFence(check)
         try:
             repository, authority = await self.service._call(
-                partial(attach, self.service, store, fence.claim, registration.claim)
+                partial(attach, self.service, store, fence.claim)
             )
         finally:
             fence.retire()
-            registration.retire()
         check()
         self.connected_library = ConnectedLibraryHost(self, repository, authority)
 
@@ -115,33 +103,34 @@ class LibraryHost:
             if type(repository) is InstallationRepository:
                 repository = repository.repository
             if not is_connected_repository(repository):
-                return None
-            return ConnectedRoleStore(repository.database._path.with_name("roles.json"))
+                raise LibraryError("unsupported_library_schema")
+            return ConnectedRoleStore(
+                repository.database._path.with_name(ConnectedRoleStore.filename)
+            )
 
         admission()
+        self.connected_required = True
         store = await self.service._call(select)
         admission()
-        self.connected_required = store is not None
-        if store is not None:
-            await self.async_attach_connected_library(store, admission)
+        await self.async_attach_connected_library(store, admission)
 
-            # Fresh installations use the same catalog and role formats as
-            # paired ones. Execution is still native until it is provisioned.
-            def unprovisioned():
-                for name in ("shared-settings", "board-provisioning"):
-                    try:
-                        store.path.with_name(name).lstat()
-                    except FileNotFoundError:
-                        continue
-                    return False
-                return True
+        # Fresh installations use the same catalog and role formats as
+        # paired ones. Execution is still native until it is provisioned.
+        def unprovisioned():
+            for name in ("shared-settings", "board-provisioning"):
+                try:
+                    store.path.with_name(name).lstat()
+                except FileNotFoundError:
+                    continue
+                return False
+            return True
 
-            try:
-                absent = await self.connected_library._call(unprovisioned)
-            except OSError:
-                absent = False
-            admission()
-            self.native_execution_unprovisioned = absent
+        try:
+            absent = await self.connected_library._call(unprovisioned)
+        except OSError:
+            absent = False
+        admission()
+        self.native_execution_unprovisioned = absent
 
     async def ensure_connected_execution(self, admission):
         """Compose current participants on the existing timer, never a fixture-only path."""
@@ -233,9 +222,6 @@ class LibraryHost:
         """A Library admission failure must not disable unrelated board features."""
         from .setup_diagnostics import library_setup_stage as setup_stage
 
-        if self._started:
-            self.adoption.disable()
-        self._started = True
         try:
             setup_stage("library_start")
             await self.service.async_start()
@@ -285,9 +271,7 @@ async def async_setup_library(hass):
 
     if DATA_KEY in hass.data:
         return hass.data[DATA_KEY]
-    repository = InstallationRepository(
-        hass.config.path(DOMAIN, "library.sqlite3"), connected_fresh=True, upgrade_on_start=True
-    )
+    repository = InstallationRepository(hass.config.path(DOMAIN, "library.sqlite3"))
     attribution = AttributionStore(hass.config.path(DOMAIN, "action-attribution.sqlite3"))
     owner = LibraryHost(
         repository,
@@ -300,14 +284,15 @@ async def async_setup_library(hass):
         report_storage_admission=lambda error: report_storage_admission(hass, error),
     )
     hass.data[DATA_KEY] = owner
-    from .user_profiles import UserProfiles
-
-    owner.profiles = UserProfiles(hass.config.path(DOMAIN, "user-profiles.json"))
-    owner.service.legacy_profiles = owner.profiles
+    owner.connected_required = True
     owner.service.attribution_store = attribution
-    from .native_removals import FILENAME, NativeRemovals
+    from .native_removals import NativeRemovals
+    from .publication_activity import PublicationActivityDelivery
 
-    owner.native_removals = NativeRemovals(hass.config.path(DOMAIN, FILENAME))
+    owner.native_removals = NativeRemovals(attribution)
+    owner.service.publication_activity = PublicationActivityDelivery(
+        hass, lambda: owner.service._history_owner().repository, owner.service._call
+    )
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, owner.async_stop)
     await owner.async_start()
     if owner.error is None:
@@ -330,12 +315,11 @@ async def async_setup_library(hass):
         try:
             setup_stage("library_removals")
             await owner.service._call(
-                lambda: owner.native_removals.recover(
-                    owner.service.attribution_store, owner.service._schedules
-                )
+                lambda: owner.native_removals.recover(owner.service._schedules)
             )
         except Exception:
             # Original receipts remain for retry; never print private metadata.
-            owner.profile_error = "profile_unavailable"
             _LOGGER.error("Native removal metadata recovery is incomplete.")
+    owner.refresh_changes.add(owner.service.publication_activity.wake)
+    owner.service.publication_activity.wake()
     return owner

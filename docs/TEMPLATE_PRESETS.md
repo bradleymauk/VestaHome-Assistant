@@ -45,17 +45,13 @@ Lost replies retain one original request ID/descriptor. Explicit Check original
 outcome resends only that descriptor. Matching receipts return their original
 generation without another mutation; evicted receipts remain stale, not replayable.
 
-Delete hides the starter and selects the next available one. Deleted has a named
-Templates recovery group with per-row restore/permanent delete and restore all
-templates through the shared Restore all bundled review. Purge has a named
+Delete hides the starter and selects the next available one. Purge has a named
 Cancel-first confirmation and cannot restore a
 purged starter through the Library. Cancel, preview and restoration cannot
 change the Playground. The named template group now shares the exact Deleted
 selection set with current-page boards. A mixed Restore/Delete selected review
 uses [one cross-store transaction](MIXED_LIBRARY_RECOVERY.md), not two standalone
-actions. Template-only batches retain the original template receipt. Restore all
-bundled now reviews both fixed registries globally, excluding user-saved Deleted
-rows, without creating an uninitialized template store. Full WPF parity and
+actions. Template-only batches retain the original template receipt. Full WPF parity and
 installation/backup acceptance are not implied.
 
 The main Library worker owns all template SQL and rendering, without a second

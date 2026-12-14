@@ -127,18 +127,20 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--physical-board", action="store_true")
     parser.add_argument("--connected-computers", action="store_true")
-    parser.add_argument("--owned-library", action="store_true")
+    parser.add_argument(
+        "--shared-targets", "--owned-library", dest="shared_targets", action="store_true"
+    )
     parser.add_argument("--uninitialized-schedules", action="store_true")
     options = parser.parse_args()
-    if options.uninitialized_schedules and not options.owned_library:
-        parser.error("Uninitialized schedule review requires --owned-library.")
+    if options.uninitialized_schedules and not options.shared_targets:
+        parser.error("Uninitialized schedule review requires --shared-targets.")
     if not 1024 <= options.port <= 65535:
         parser.error("Use a local port between 1024 and 65535.")
     with (
         ReviewLibrary(
             physical_board=options.physical_board,
             connected_computers=options.connected_computers,
-            owned_library=options.owned_library,
+            shared_targets=options.shared_targets,
             uninitialized_schedules=options.uninitialized_schedules,
         ) as library,
         ThreadingHTTPServer(("127.0.0.1", options.port), ReviewHandler) as server,

@@ -21,7 +21,6 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     from .activity_websocket import websocket_activity_settings
     from .board_management_websocket import websocket_board_management
     from .board_settings_host import async_setup_board_settings
-    from .board_settings_websocket import websocket_board_settings
     from .computer_host import KEY as COMPUTER_KEY
     from .computer_host import Computers
     from .computer_websocket import websocket_computers
@@ -34,7 +33,6 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     from .gateway_provisioning_websocket import websocket_gateway_provision
     from .gateway_runtime import async_setup_gateway
     from .history_websocket import websocket_history
-    from .library_adoption_websocket import setup_adoption_control
     from .library_host import async_setup_library
     from .library_websocket import websocket_library
     from .note_playground_websocket import setup_note_playground
@@ -75,12 +73,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     websocket_api.async_register_command(hass, websocket_observe)
     websocket_api.async_register_command(hass, websocket_observe_ack)
     connection_state = begin_setup(hass)
-    setup_adoption_control(hass)
     setup_gateway_management(hass)
     async_schedule_discovery(hass)
     await async_set_discovery_ready(hass, False)
     websocket_api.async_register_command(hass, websocket_send)
-    websocket_api.async_register_command(hass, websocket_board_settings)
     websocket_api.async_register_command(hass, websocket_board_management)
     websocket_api.async_register_command(hass, websocket_playground_room_setup)
     websocket_api.async_register_command(hass, websocket_get)
@@ -99,7 +95,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async_schedule_frontend(hass)
     setup_stage("library")
     library = await async_setup_library(hass)
-    library.note_playground = await setup_note_playground(hass, library.service)
+    library.note_playground = await setup_note_playground(hass, library)
     setup_schedules(hass, library)
     computers = hass.data[COMPUTER_KEY] = Computers(hass, library)
     library.service.computers = computers
@@ -298,7 +294,6 @@ async def async_remove_entry(hass: HomeAssistant, entry: VestaHomeConfigEntry) -
             owner.native_removals.remove,
             entry.entry_id,
             stamp,
-            owner.service.attribution_store,
             owner.service._schedules,
         )
     )

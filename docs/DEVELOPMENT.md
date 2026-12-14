@@ -55,9 +55,7 @@ cannot select a live path or credential. Platform timing uses fixed import,
 forward, callback and entity-added labels; no board identity is logged.
 
 For measured cold startup and retained-rotation codec comparisons, run the pinned
-Python with `-B -W error -m tools.startup_validation_probe`. Five samples use only
-internally owned disposable 400/2,500-board stores with 200/1,250 rotations and
-clear the immutable bundled-catalog cache before each startup. No production path
+Python with `-B -W error -m tools.startup_validation_probe`. No production path
 or credential is accepted. See docs/STARTUP_CONTENTION_2026-11-24.md.
 
 For the isolated unchanged-attribution startup/contention comparison, run the
@@ -178,8 +176,7 @@ case-insensitive Library board name blank is reserved for new writes, while
 retained conflicting data stays readable and can be explicitly renamed away.
 Category, rotation and physical-device names retain their existing rules.
 
-The stable bundled Color Field identity is ineligible for rotations across save,
-publish, schedule and merge services. Roles, display names and captured pixels
+Roles, display names and captured pixels
 cannot bypass that source rule; a normal saved board with its own identity remains
 eligible. Imports validate incoming and canonical source IDs and retain Held
 receipts without mutating the incoming content. Retained definitions/originals
@@ -202,8 +199,7 @@ by the shared client transport. Installed acceptance remains separate.
 
 Board and saved-rotation metadata reads project metadata without constructing
 logical board messages. Full content reads, mutations and startup still validate
-complete payloads. Only the immutable bundled baseline is reused; mutable state
-and access decisions remain transaction-local. Repository Issues own validation and
+complete payloads. Repository Issues own validation and
 the remaining native-test admission/installed acceptance gates.
 
 Current-format local rotation schedules merge automatically from an admitted
@@ -280,8 +276,7 @@ privacy and archive lineage; group-scoped names; and guarded v2 browser/client
 operations on the normal retained worker. Core and Python share strict ownership
 metadata vectors. Read-only clients may receive private data, while server writes
 enforce current role and ownership. Everyone can view Quiet Hours; only Admin or
-the HA controller can edit them. HA startup uses a verified backup before upgrading
-a connected schema-seven Library. Fresh setup exclusively creates schema-nine
+the HA controller can edit them. Fresh setup exclusively creates Library schema 18 (optimized)
 content and empty role authority in a new directory. Existing connected stores require their
 canonical policy. Reviewed enrollment creates a User group and reconnect preserves
 its role. The HA
@@ -310,37 +305,24 @@ automatic global preference application and schedule handoff remain separate.
 See the shared-settings boundary in
 [the architecture](ARCHITECTURE.md).
 
-The existing candidate client carrier can route typed saved-board mutations only
-through an explicitly resumed approved content session and the retained Library
-worker. Windows binds protected operation history to that same connection;
-neither loading history nor setup replays edits. The production provider remains
-unconfigured by default; optional trusted local configuration is described below.
-See the authority and activation boundaries in
-[the architecture](ARCHITECTURE.md); the legacy candidate carrier described
-here is distinct from the role-bound v2 UI and does not waive
-installed interoperability, terminal-recovery policy or release validation.
+The role-bound Library v2 carrier runs saved-board reads and mutations for
+resumed, approved paired sessions on the retained Library worker. After a lost
+reply, the same approved computer resumes and reads the exact original receipt.
+An edit committed after that receipt remains current. See the authority and
+activation boundaries in [the architecture](ARCHITECTURE.md).
+A stale page cursor or exact preview revision can be refreshed on the same
+resumed connection when its content grant is still current.
 
 The [2026-10-30 architecture/lifetime review](REVIEW-2026-10-30.md)
 records traced boundaries, the confirmed BACK-110 shutdown follow-up and focused
 frontend consolidation work. Repository Issues own the active backlog; TODO is
 an index and historical archive.
 
-Whole-selection saved-copy adoption also has an opt-in backend. It requires an
-explicit bounded receipt participant, a live content Resume and the same retained
-transaction fence. Normal setup leaves that participant disabled. Its
-original-outcome lookup never executes adoption, and receipts never age out.
-See [candidate adoption storage](ARCHITECTURE.md#candidate-adoption-storage).
-Version-three coherent backup/restore now preserves its originals with content;
-the candidate negotiates a separately pinned version/digest on each resumed
-connection before any adoption exchange. Ordinary contract/resource pins remain
-unchanged. Windows owns explicit history/review lifetimes and drains them before
-connection replacement. The admin-only `vestahome/library/adoption` command now
-offers explicit process-local status/enable/disable of an existing canonical
-receipt set, with fresh normal-browser administrator checks and retained shutdown
-drain. It never creates or repairs receipts. Gateway configuration publishes only
-a suspended provider; explicit activation/Resume, confirmation/recovery UI and
-installed acceptance remain required.
-The offline harness is not installed HA validation.
+The role-bound paired Library uses owned merge on schema 18 (optimized). Backup and
+attribution maintenance include its exact original outcomes in the Library
+snapshot, even when an operation leaves the content generation unchanged.
+The pinned v1 adoption codec remains historical interoperability evidence.
+The gateway returns an authenticated refusal to that negotiation.
 
 ### Managed Sharing and optional external checkpoint
 
@@ -371,9 +353,8 @@ future or inconsistent stores are unavailable and never created or repaired.
 Use only `gateway: {enabled: false}` to disable the connection provider. Omitting
 `gateway` selects the managed setup above. Shared Library itself stays inherent.
 No token or client-supplied path participates in this configuration. This external mode does
-not activate authority, Resume clients or enable adoption. Existing browser
-checkpoint inspection/confirmation, client Resume and adoption enablement remain
-explicit. Reload/stop retire the provider and drain actual work before path reuse.
+not activate authority or Resume clients. Browser checkpoint confirmation and client
+Resume remain explicit. Reload/stop retire the provider and drain actual work before path reuse.
 Configuration applies at domain setup/startup; no YAML reload service or UI editor
 is added. Board-entry lifecycle does not own this process-wide runtime. This source-tested
 configuration does not establish installed HA acceptance.
@@ -381,18 +362,37 @@ configuration does not establish installed HA acceptance.
 The backend-only `vestahome/gateway/provision` command now supplies explicit
 first-use review/confirmation for wholly absent stores, using that trusted
 configuration and a fresh normal-browser administrator. It creates an empty
-identity/ledger, independently seeded checkpoint and adoption receipts, with an
+identity/ledger and an independently seeded checkpoint, with an
 original-operation record before creation and completion last. Existing/partial
 state is never reset. Original status and explicitly confirmed completion recovery
-do not recreate missing stores. Setup, activation, pairing approval, Resume and
-adoption enablement remain separate; the UX bundle is deferred. See the pinned
-`spec/home-assistant-library-adoption.md` for exact fields and recovery rules.
+do not recreate missing stores. Setup, activation, pairing approval and Resume
+remain separate.
 
-Existing catalog schema-five stores have an explicit offline
-[upgrade with verified backup and guarded rollback](CATALOG_UPGRADE.md).
-Startup never migrates them automatically; existing schema-four user-only stores
-retain their separate owner. The maintenance commands require named offline files
-and operator confirmation, not a live HA connection or credentials.
+Installation, the retained Library backup worker, and the offline operator
+require Library schema 18 (optimized). The paired interop peer uses the installed catalog.
+Fresh creation installs schema 18 (optimized) and its scoped indexes directly.
+Storage, startup corruption, and catalog transaction fault tests use the
+installed schema 18 (optimized). Header refusal tests check that retired headers are
+preserved. Catalog wire tests use the installed role-bound v2 commands for
+variants, replacement, and original-outcome recovery. The current gateway
+tests also verify that retired Library read, mutation, and adoption frames
+cannot enter its worker. Historical pinned vectors remain authenticated.
+Saved edits, Board
+lifecycle changes, forward and backward windows, and concurrent, expired, and
+restored Library receipts run against the installed schema in the current tests.
+Current socket
+tests cover page cancellation, read-only SQLite previews, and original recovery
+for Note and Flagship. Installed HA uses the role-bound Library gateway
+and returns an authenticated refusal to older adoption probes.
+Managed gateway startup opens Library schema 18 (optimized) and the private schema-1
+SQLite provisioning journal. Backup, validation and restore use the current
+[content bundle contract](CONTENT_BACKUP.md).
+
+The installed Library crash tests submit browser commands for Note
+and Flagship. The child process interrupts real SQLite commits on disposable
+paths. Reopen checks cover hot-journal recovery, exact originals and verified
+SQLite backup. The virtual Current and History crash coverage uses the current
+History owner.
 
 Windows connection setup now tests a constant authenticated connection descriptor
 through `vestahome/connection/check` after HA token authentication. A fresh dedicated
@@ -402,15 +402,10 @@ pairing identity or write grant and does not enable synchronization. See the par
 `spec/home-assistant-connection-check.md` and the architecture boundary. Isolated
 HA dispatch/TLS and installed interoperability acceptance remain pending.
 
-The unregistered Library-read seam requires approved content permission and a
-validated current coordinator before admitting data. Its host-only bridge now
-uses the retained Library worker and one read-only SQL transaction for logical
-content, collection/generation and installed catalog binding. Independent stamp
-parsers pin one collection generation; no Library endpoint or cache is enabled.
-Internal Python handoff bytes are not a frozen cross-platform page API.
-See parent spec/home-assistant-library-read.md and docs/ARCHITECTURE.md. Its
-explicit checker is `tools/check_gateway_snapshot_stamp.py --vectors
-<explicit-file> --sha256 <exact-lowercase-SHA256>`; no imported lock changes.
+The installed Library requires approved content permission and a current
+coordinator. Collection and generation bind the role-aware v2 pages and exact
+preview reads. Cursor scope and authority changes are tested through the real
+gateway and SQLite on disposable paths.
 
 Settings Boards uses one recoverable Save for native names, Areas, automatic
 reads, appearance, and the startup default. Visible physical Notes and
@@ -428,19 +423,18 @@ Setup offers a no-key virtual Playground or a physical board. Playground Publish
 updates a persistent local Current board; it never sends to hardware. Its editor
 and virtual status remain distinct from observed physical state. Permanent
 Save/Library UI and cancellable virtual Current interpolation are implemented.
-Fresh installations now create a catalog-backed Library; existing user-only
-stores remain unchanged and usable, without automatic migration. The client/panel
-uses the admitted owner's explicit capability. Isolated installed checks remain
+Fresh installations create a catalog-backed Library. Startup refuses retired
+Library schemas and preserves their files. The client and panel use the
+admitted owner's capabilities. Isolated installed checks remain
 required before a live pilot. Publish History now has runtime capture and an admin
 browse/preview/undoable Playground transfer UI, with explicit first-use initialization;
 confirmed single/bulk History deletion and Ctrl/Shift selection are also implemented.
-Existing History stores require a separate explicit upgrade to enable deletion;
-startup never migrates or resets them. Current and Saved remain independent.
+Installed History creates the current typed schema with deletion support and
+refuses older files without migrating or resetting them.
 Actual isolated HA/browser acceptance is still pending. Standalone durable
 scheduling now includes recurrence, management, quiet hours and restart-safe
 claims; see [scheduling boundaries](SCHEDULING.md). History also captures
-changed actively viewed physical boards, with an explicit upgrade for older
-stores. Physical setup now offers board details/hostname discovery and either
+changed actively viewed physical boards. Physical setup now offers board details/hostname discovery and either
 an existing key or explicit emailed-token enablement with new-key backup before
 read verification and Save. No HA notifications are sent. Listener-driven periodic/manual refresh and
 shutdown coordination are implemented for physical targets.
@@ -497,22 +491,13 @@ The independent inspection checker is `tools/check_gateway_pairing_context.py
 --vectors <explicit-file> --sha256 <exact-lowercase-SHA256>`. It changes no imported
 contracts or locks; actual HA/WSS and production checkpoint decisions remain gates.
 
-The retained client Library-read candidate is checked independently with
-`tools/check_gateway_library_request.py --vectors <explicit-file> --sha256
-<exact-lowercase-SHA256>`. It does not import contracts or update locks. The
-foundation suite exercises actual temporary SQL behind fake authenticated client
-dispatch, including revocation, owner replacement and exact stamp pinning. These
-checks do not establish installed HA/WSS interoperability or enable a default
-pairing/checkpoint provider.
-
-The offline adoption request/response candidate has an independent checker:
-`tools/check_gateway_library_adoption.py --vectors <explicit-parent-file>
---sha256 <exact-lowercase-SHA256>`, using the pinned Python runtime with `-B -W error`.
-Pass the parent's `spec/test-vectors/home-assistant-library-adoption-v1.json`
-and hash its exact current bytes. Run pinned source checks and socket-blocked
-`test_gateway_library*` tests as well. This does not import or lock the candidate,
-enable adoption or execute the deferred Linux harness. The parent adoption spec
-and architecture document the remaining gates.
+The foundation suite checks the installed Library dispatcher and temporary
+SQLite with synthetic authenticated clients. It covers v2 page and preview
+lifetimes, authority revocation, owner replacement, and recovery of originals.
+The gateway returns a correlated unsupported reply to an authenticated legacy
+adoption probe. The adoption operation frames themselves are refused before
+worker dispatch. The pinned adoption contracts and the negotiation codec
+remain covered by the contract-import check and refusal tests.
 
 BACK-055 confirmed discovery now has a credential-free product-presence HTTP view
 and independent strict decoder. It exposes only constant product/version metadata,
@@ -575,10 +560,10 @@ independently expected restore-checkpoint comparison. It has no installed identi
 adapter or independent checkpoint persistence provider; mutable ledger/checkpoint
 composition remains gated. See [identity ownership](ARCHITECTURE.md#offline-persistent-coordinatorhistory-owner-back-055).
 
-The internal [content backup/restore boundary](CONTENT_BACKUP.md) covers
-Library, Templates, History and Schedules coherently. Restore stages a new offline
-directory, requires exact-bundle activation and keeps schedule execution held for
-separate review. This is not a live HA backup command or installation approval.
+The internal [content backup boundary](CONTENT_BACKUP.md) covers Library,
+Templates, History and Schedule together with their registered participants.
+The content bundle is a sealed export for offline verification and attribution
+retention review. A sealed export cannot start as an active Library.
 The package-owned offline `content_admin` module exposes the maintenance workflow
 with explicit stopped-host/client declarations and metadata-only output. A
 disposable copied-product rehearsal and its report are documented there; they do
@@ -634,7 +619,8 @@ native Home Assistant validation have separate coverage.
 
 Library/storage changes additionally require the network-free synthetic scale gate:
 `python -B -W error tools/validate_library_storage.py`. It uses owned temporary
-1k/2k/2.5k stores, not HA or board access, and runs in both foundation CI lanes.
+1k/2k/2.5k Library schema 18 (optimized) stores for each product and runs in the Windows and Linux
+scale lanes. The gate uses the current browser protocol and packaged Color Field.
 See [storage validation](LIBRARY_STORAGE_VALIDATION.md) for measurements,
 abrupt-process recovery evidence, limits and remaining admission work.
 Domain setup owns one private Library service independently of board entries;

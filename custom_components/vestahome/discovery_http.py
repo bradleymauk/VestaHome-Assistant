@@ -13,6 +13,7 @@ from .guided_enrollment_http import (
     EnrollmentProofView,
     PendingEnrollmentView,
 )
+from .guided_enrollment_store import EnrollmentStore
 from .guided_gateway_http import GuidedGatewayView
 from .library_host import DATA_KEY as LIBRARY_KEY
 
@@ -45,7 +46,6 @@ async def async_set_discovery_ready(hass, ready):
     if ready != state["ready"]:
         if ready:
             from homeassistant.components import persistent_notification
-            from homeassistant.helpers.storage import Store
 
             notification_id = "vestahome_pair_request"
 
@@ -65,7 +65,11 @@ async def async_set_discovery_ready(hass, ready):
                     persistent_notification.async_dismiss(hass, notification_id)
 
             records = PendingEnrollments(
-                store=Store(hass, 1, "vestahome.pair_requests", private=True), notify=notify
+                store=EnrollmentStore(
+                    hass.config.path("vestahome-guided-requests", "requests.sqlite3"),
+                    hass.async_add_executor_job,
+                ),
+                notify=notify,
             )
             await records.restore()
             hass.data[ENROLLMENT_KEY] = records

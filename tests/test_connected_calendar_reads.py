@@ -69,9 +69,17 @@ class ConnectedCalendarReadTests(ConnectedLibraryFixture, unittest.IsolatedAsync
             "state": "active",
         }
         ledger = before | {
-            "note_entries": [occurrence | {"id": board, "ownership": {"private": True}}],
+            "note_entries": [
+                occurrence
+                | {
+                    "id": board,
+                    "target_id": VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
+                    "message": encode(NoteMessage.blank()),
+                    "options": {},
+                    "ownership": {"private": True},
+                }
+            ],
             "entries": [
-                *before["entries"],
                 occurrence
                 | {
                     "id": rotation,
@@ -82,14 +90,17 @@ class ConnectedCalendarReadTests(ConnectedLibraryFixture, unittest.IsolatedAsync
         }
         note = NS(visibility_epoch=0)
 
-        async def metadata():
-            return note.visibility_epoch == 0, note.visibility_epoch, []
+        async def visibility():
+            return note.visibility_epoch == 0, note.visibility_epoch
 
-        note.native_schedule_metadata = metadata
+        note.native_schedule_visibility = visibility
         hass = NS(data={"vestahome_library": self.library, STORAGE_KEY: note})
         start = datetime(2026, 11, 25, tzinfo=UTC)
         end = start + timedelta(days=1)
-        with patch.object(self.store, "snapshot", return_value=ledger):
+        with (
+            patch.object(self.store, "read_active_virtual_note", return_value=ledger) as scoped,
+            patch.object(self.store, "snapshot", side_effect=AssertionError("full Schedule read")),
+        ):
             rows = await calendar_events(hass, NOTE_HISTORY_TARGET, start, end)
             self.assertEqual(
                 {
@@ -100,6 +111,7 @@ class ConnectedCalendarReadTests(ConnectedLibraryFixture, unittest.IsolatedAsync
             )
             physical = await calendar_events(hass, "synthetic", start, end)
             self.assertEqual(len(physical), 1)
+            scoped.assert_called_once_with()
 
             original = self.library.service._read
 
@@ -115,6 +127,78 @@ class ConnectedCalendarReadTests(ConnectedLibraryFixture, unittest.IsolatedAsync
         self.assertEqual(await self.worker(self.store.snapshot), before)
         self.assertEqual(self.sends, [])
 
+    async def test_virtual_note_calendar_reads_target_rows_from_shared_sqlite(self):
+        from custom_components.vestahome.domain.assistant_playground import (
+            VIRTUAL_NOTE_SCHEDULE_STORE_ID,
+        )
+        from custom_components.vestahome.domain.rotation_sources import BLANK_SOURCE_ID
+        from custom_components.vestahome.domain.rotations import BoardRotation, RotationEntry
+        from custom_components.vestahome.history_installation import HistoryInstallation
+        from custom_components.vestahome.note_history_store import open_installed_note
+
+        self.library.service._history = HistoryInstallation(
+            self.directory / "calendar-history.sqlite3"
+        )
+        note = self.library.note_playground = await open_installed_note(self.library.service)
+        start = (datetime.now(UTC) + timedelta(days=2)).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        board, rotation = str(uuid4()), str(uuid4())
+        await self.seed((start + timedelta(hours=10)).strftime("%Y-%m-%dT%H:%M"))
+        await self.send(
+            "alice",
+            "schedule_change",
+            product="Note",
+            private=False,
+            confirmed=False,
+            change={
+                "op": "create",
+                "store_id": VIRTUAL_NOTE_SCHEDULE_STORE_ID,
+                "generation": "0",
+                "request_id": str(uuid4()),
+                "id": board,
+                "definition": {
+                    "target_id": VIRTUAL_NOTE_SCHEDULE_STORE_ID,
+                    "local": (start + timedelta(hours=11)).strftime("%Y-%m-%dT%H:%M"),
+                    "repeat": "once",
+                    "message": NoteMessage.blank().to_data(),
+                    "options": {},
+                },
+            },
+        )
+        state = await self.worker(self.store.snapshot)
+        content = BoardRotation(
+            tuple(RotationEntry(uuid4(), BLANK_SOURCE_ID, NoteMessage.blank()) for _ in range(2))
+        )
+        fields = definition(
+            target=VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
+            local=(start + timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M"),
+        ) | {"message": encode(content)}
+        await self.send(
+            "alice",
+            "schedule_rotation_change",
+            change=request(state, id=rotation, definition=fields),
+            private=True,
+            confirmed=False,
+        )
+        before = self.store.path.read_bytes()
+        hass = NS(data={"vestahome_library": self.library, STORAGE_KEY: note})
+        end = start + timedelta(days=1)
+        with patch.object(self.store, "snapshot", side_effect=AssertionError("full Schedule read")):
+            rows = await calendar_events(hass, NOTE_HISTORY_TARGET, start, end)
+            self.assertEqual(
+                {
+                    (row["uid"].split(":", 1)[0], row["private"], row["publication_type"])
+                    for row in rows
+                },
+                {(board, False, "board"), (rotation, True, None)},
+            )
+            self.assertEqual(len(await calendar_events(hass, "synthetic", start, end)), 1)
+        self.assertEqual(self.store.path.read_bytes(), before)
+        await note.set_preferences((await note.snapshot())["revision"], visible=False)
+        self.assertEqual(await calendar_events(hass, NOTE_HISTORY_TARGET, start, end), [])
+        self.assertEqual(self.sends, [])
+
     async def verify_calendar_privacy_and_attribution(self):
         await self.send(
             "alice",
@@ -128,7 +212,14 @@ class ConnectedCalendarReadTests(ConnectedLibraryFixture, unittest.IsolatedAsync
         roles = self.roles.path.read_bytes()
         hass = NS(data={"vestahome_library": self.library})
         start = datetime(2026, 11, 25, tzinfo=UTC)
-        result = await calendar_events(hass, "synthetic", start, start + timedelta(days=1))
+        with (
+            patch.object(self.store, "snapshot", side_effect=AssertionError("full schedule read")),
+            patch.object(
+                self.store, "read_active_targets", wraps=self.store.read_active_targets
+            ) as read,
+        ):
+            result = await calendar_events(hass, "synthetic", start, start + timedelta(days=1))
+            read.assert_called_once_with({BOARD: "synthetic"})
         self.assertEqual(len(result), 2)
         self.assertTrue(result[0]["uid"].startswith(public + ":"))
         self.assertEqual(result[0]["start"], start + timedelta(hours=12))

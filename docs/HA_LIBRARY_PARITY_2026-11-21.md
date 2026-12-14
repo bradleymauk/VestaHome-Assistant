@@ -22,8 +22,7 @@ status. This evidence is offline source/synthetic qualification only.
   The dedicated importer follows the existing reviewed-working-tree transition
   import pattern. The ordinary contract gate now checks its authenticated snapshot
   and generated inert JS module too. No runtime cross-checkout reference exists.
-- Visible single, bulk, original and bundled lifecycle action captions use the
-  already pinned `RestoreMessage`, `restore`. Scope remains descriptive in
+- Scope remains descriptive in
   headings/tooltips. Historical imported aliases and unrelated AppText pins stay
   unchanged; they no longer drive these action captions. The AI template-master
   reset remains product-specific.

@@ -18,7 +18,7 @@ from custom_components.vestahome import async_remove_entry
 from custom_components.vestahome.board_settings_host import DATA_KEY as SETTINGS_KEY
 from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.native_attribution import OPTION, SCOPE
-from custom_components.vestahome.user_profiles import ASSISTANT_NAME, ProfileError
+from custom_components.vestahome.publication_author import ASSISTANT_NAME
 from tests.ha.native_attribution_helpers import DATA, DOMAIN, requesting
 from tests.ha.native_attribution_helpers import native as native
 from tests.ha.test_board_management import draft
@@ -42,13 +42,6 @@ async def test_create_reload_and_worker_reopen_retain_original_actor(native, vir
     await native.reopen_library()
     assert await native.rows() == before
     owner = native.owner
-    assert await owner.service._call(owner.profiles.request, native.creator.id, "read") == {
-        "name": ASSISTANT_NAME
-    }
-    with pytest.raises(ProfileError):
-        await native.hass.async_add_executor_job(
-            owner.profiles.request, native.creator.id, "save", "Renamed creator"
-        )
     assert await owner.service._call(owner.connected_library.history_author, before[0][3]) == {
         "name": ASSISTANT_NAME,
         "accent": None,
@@ -152,14 +145,14 @@ async def test_removal_metadata_fault_recovers_original_receipt_after_worker_reo
         "entries"
     ]
     receipts = await native.hass.async_add_executor_job(native.owner.native_removals.snapshot)
-    stamp = receipts["entries"][entry.entry_id]
-    assert stamp["actor"] == native.reviewer.id
+    ((entry_id, operation, actor),) = receipts
+    assert (entry_id, actor) == (entry.entry_id, native.reviewer.id)
     with requesting(native.creator):
         await native.reopen_library()
     assert (
         SCOPE,
         "delete_board",
-        entry.entry_id + ":" + stamp["operation"],
+        entry.entry_id + ":" + operation,
         native.reviewer.id,
     ) in await native.rows()
     assert DATA["api_key"] not in caplog.text

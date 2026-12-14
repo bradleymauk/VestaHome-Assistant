@@ -5,6 +5,7 @@ import json
 import pstats
 import sys
 from contextlib import closing
+from functools import partial
 from statistics import median
 from time import perf_counter
 from unittest.mock import patch
@@ -14,8 +15,16 @@ from custom_components.vestahome import rotation_validation
 from custom_components.vestahome.domain.saved_rotation import SavedRotation, SavedRotationDecoder
 from custom_components.vestahome.library_catalog_schema import _immutable_baseline
 from custom_components.vestahome.library_installation import InstallationRepository
+from custom_components.vestahome.library_tag_records import read_rotation_tags
 from tools.delete_latency_probe import Fixture, check_probe_toolchain
 from tools.validate import deny_network
+
+
+class PointDecoder:
+    """Decode stored envelopes without the bounded definition reuse."""
+
+    def __init__(self, *, product="Flagship"):
+        self.from_storage_json = partial(SavedRotation.from_storage_json, product=product)
 
 
 def measure(count, unique):
@@ -40,20 +49,23 @@ def measure(count, unique):
                     )
                 connection.execute("COMMIT")
         with closing(fixture.repository.database._connect(readonly=True)) as connection:
-            payloads = [row[0] for row in connection.execute("SELECT payload FROM rotations")]
+            payloads = [
+                (payload, read_rotation_tags(connection, identity))
+                for identity, payload in connection.execute("SELECT id,payload FROM rotations")
+            ]
         samples = {mode: [] for mode in ("before", "after")}
         codecs = {mode: [] for mode in samples}
         metadata = None
         for repeat in range(6):
             for mode in ("before", "after") if repeat % 2 == 0 else ("after", "before"):
                 _immutable_baseline.cache_clear()
-                owner = InstallationRepository(
-                    fixture.repository.database._path, connected_fresh=True
+                owner = InstallationRepository.for_catalog_fixture(
+                    fixture.repository.database._path
                 )
                 with patch.object(
                     rotation_validation,
                     "SavedRotationDecoder",
-                    (lambda: SavedRotation) if mode == "before" else SavedRotationDecoder,
+                    PointDecoder if mode == "before" else SavedRotationDecoder,
                 ):
                     started = perf_counter()
                     result = owner.validate_startup()
@@ -63,9 +75,9 @@ def measure(count, unique):
                     raise AssertionError("Startup metadata changed.")
                 started = perf_counter()
                 for offset in range(0, len(payloads), 64):
-                    decoder = SavedRotation if mode == "before" else SavedRotationDecoder()
-                    for payload in payloads[offset : offset + 64]:
-                        decoder.from_json(payload)
+                    decoder = PointDecoder() if mode == "before" else SavedRotationDecoder()
+                    for payload, tags in payloads[offset : offset + 64]:
+                        decoder.from_storage_json(payload, tags=tags)
                 codecs[mode].append((perf_counter() - started) * 1000)
         return dict(
             boards=count,
@@ -88,8 +100,8 @@ def main():
         try:
             profile = cProfile.Profile()
             profile.runcall(
-                InstallationRepository(
-                    fixture.repository.database._path, connected_fresh=True
+                InstallationRepository.for_catalog_fixture(
+                    fixture.repository.database._path
                 ).validate_startup
             )
             pstats.Stats(profile).strip_dirs().sort_stats("cumtime").print_stats(30)

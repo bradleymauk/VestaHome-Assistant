@@ -28,6 +28,10 @@ retires Settings and its pending replies even when the socket stays connected.
 The Vestaboard Settings loader lets the board-management read settle before
 starting the Note read because both requests use one server lease. A failed
 board-management read can still leave Note Settings available.
+Vestaboards Physical and Virtual tabs use the Library tab strip. The virtual
+Note Settings card and editor render the configured board identity and room in
+a decorative 3 × 15 preview, independent of the published message.
+
 If a Flagship edit is pending, Note recovery refreshes only Note settings and
 retains the Flagship draft. Board management read failures retain a known,
 sanitized code and give recovery guidance for that failure. The authenticated
@@ -73,9 +77,7 @@ One Board presentation owner drives preparation, admission, and publication
 for catalog and typed Board windows. The adapters supply their queries and
 surface bindings. The owner keeps incoming metadata staged until the page,
 category rail, and authority checks pass. It then adopts the view state and
-reconciles rows. A retired window cannot paint or settle a newer view. The
-catalog adapter can stage Rotation and bundled-original metadata before
-publication. Original-outcome review still uses its exact retained receipt.
+reconciles rows. A retired window cannot paint or settle a newer view. Original-outcome review still uses its exact retained receipt.
 
 Direct physical Note Rotation Publish Now uses the native Rotation runtime and
 the same captured draft as Schedule. Quiet Hours requires explicit approval for
@@ -85,9 +87,7 @@ and recovery never dispatches the captured Rotation again. A start still in prog
 
 Saved and Deleted share the splitter, scroll
 panes, category rail, row templates, and keyboard handler. The active
-product supplies its client and query options. Flagship catalog projections
-also supply bundled originals and the Rotation blank where applicable.
-A newer collection generation can trigger a metadata retry within the current
+product supplies its client and query options. A newer collection generation can trigger a metadata retry within the current
 view. Reconciliation
 keeps unchanged rows in place and reuses an admitted preview only for the
 same identity and revision under the current authority. The Note frame uses
@@ -346,20 +346,14 @@ from its editor. With the offline connected candidate, the Library reads
 Note categories, counts, and previews and can save a draft, move a Note to
 Deleted, and restore it. Returning to Flagship restores the Flagship view.
 
-The offline SQLite Library candidate can opt in to product-aware rows in a
-fresh store. It uses the existing receipt and lifecycle transactions and binds
-paging and counts to the requested product. It is exercised with disposable
-Note samples. The connected Library protocol and existing store formats do
-not select this candidate.
-
-A separate offline connected Library upgrade verifies a schema-seven source
-read-only, upgrades a temporary native copy, and publishes a schema-nine
-file only after validation. It preserves connected ownership, receipts
-and saved attribution. It advances the copied collection generation once
-to retire earlier paging and review state. Installed admission continues
-to use schema seven. On the offline candidate, version-two transactions see
-only Flagship boards and ownership. The database prevents legacy bulk
-writes from crossing that boundary. Version-three Note requests admit
+The connected Library creates schema 18 (optimized) with product-aware rows.
+Rotation Category Settings uses paged category counts from SQLite. Delete and
+drop review read an exact category and either its visible count or the selected
+Rotation's metadata under the displayed collection, policy and generation.
+Neither review needs a Rotation item-page drain. The shared
+receipt and lifecycle transactions bind paging and counts to the requested
+product. Requests without an explicit product see Flagship boards and ownership.
+The database enforces product boundaries for bulk writes as well. Note requests admit
 item pages, category counts, exact board detail, and the Save, Delete and
 Restore lifecycle. Those requests use the same role checks, product-bound
 cursors, and prepare, execute, and reconcile flow. The original receipt is
@@ -382,8 +376,7 @@ Flagship use the shared list and point operations with collection, store,
 revision, and product checks. The mixed browser History observes both products
 through the same connection subscription.
 
-All thirty bundled board captions and seven category captions use authenticated
-shared AppText through catalog-display-text. Stable original IDs select labels;
+Stable original IDs select labels;
 category mapping also requires the unchanged logical name. Renamed categories,
 user boards and unknown identities retain their names. The exact text allowlist
 and reviewed Playground snapshot/hash are updated together. Logical names,
@@ -990,8 +983,7 @@ reviewed current-page rows. It ignores the move destination, rechecks each Delet
 permission and context, and calls the ordinary recoverable delete queue. It has
 no permanent-delete, authentication, receipt, artificial-delay or protocol bypass.
 
-Visible lifecycle Restore actions use the already pinned `RestoreMessage`
-caption, `restore`, for single, bulk, bundled and original actions. Descriptive
+Descriptive
 scope remains in headings/tooltips; older imported aliases retain their historic
 pins but do not drive the action caption. The separate AI template-master reset
 keeps its descriptive label.
@@ -1050,8 +1042,7 @@ each verified receipt delta and fresh policy proof immediately, retaining counts
 survivor rows, category, focus and scroll. While another eligible move waits,
 page and thumbnail settlement is deferred. The final move (or stale-successor
 drain) reads one affected page and only missing visible thumbnails, then checks
-the closing collection/generation/policy proof before publishing. All-category
-rank changes and bundled overlays retain isolated settlement. Navigation/session
+the closing collection/generation/policy proof before publishing. Navigation/session
 retirement discards deferred presentation; unknown originals still hold writes.
 Malformed or stale projections retain the ordinary full-read fallback. The queue
 holds only gestures during both Prepare and Execute for its own active item;
@@ -1143,9 +1134,7 @@ paint two initially; their admitted layout/resize callback fills the real window
 Two-entry rotations stay eager without a resize observer. Composer, History,
 Schedule and review carousels retain their existing eager presentation.
 
-Scroll/focus/resize synchronously prepare newly exposed previews. Rendering a
-new definition refreshes visible pixels even when an occurrence ID survives;
-offscreen cells are released while captions and bundled badges remain. Container
+Scroll/focus/resize synchronously prepare newly exposed previews. Container
 and occurrence nodes remain keyed so focus and both scroll axes survive normal
 rendering. Resize observers and coalesced animation-frame callbacks are disposed
 on row/page replacement, payload-window removal, authority failure and clear;
@@ -1262,9 +1251,8 @@ the editor and any open dialogs. The draft is retained; reconnection never
 replays an action. Note and Flagship both observe the HA transport directly.
 
 The browser stores the Playground Assistant Note startup selection through the
-same Board Settings transaction as configured Boards. A legacy visible Note
-favorite can still start the workspace until a shared startup preference is
-changed. Choosing, clearing or replacing the shared selection retires that fallback.
+same Board Settings transaction as configured Boards. Workspace startup uses
+that shared preference and checks the selected virtual Note's visibility.
 Hiding the virtual Note retires its startup default even after Show or restart.
 The hide commits its visibility revision with the Note and schedules. Board
 Settings compares the saved startup selection to that revision, leaving existing
@@ -1458,14 +1446,12 @@ Board and Rotation category navigation has no hover titles. Same-session reads
 retain the last admitted category counts and Rotation composer geometry, including
 empty Board categories, while controls remain busy. Fresh authority/generation
 checks still precede adoption; denial or failed reads retire the old projection.
-Bundled V marks use the WPF tooltip text, "bundled".
 The live board and dashboard card each use one action slot. It refreshes the
 board when the session is ready and reconnects when the session is unavailable.
 A stale board reading on a ready session can still be refreshed from that slot.
 Workspace Save and any open save confirmation pause while the Home Assistant
 connection is down. The draft and any pending save outcome are retained.
-Library card names, bundled marks, and privacy and sync status badges use the
-shared themed title tooltip. Hovering a badge takes over from the card title.
+Hovering a badge takes over from the card title.
 
 Category activation selects and previews the first freshly verified Board without
 loading it into the editable Playground or changing a Rotation draft. Empty
@@ -1481,8 +1467,7 @@ operation recovery must never be replaced with an automatic resend.
 
 Saved/user board carousel thumbnails show their recorded author badge with the
 record's captured date formatted without time. Reuse the existing author/date
-tooltip and attribution rules; do not infer missing authors. Bundled originals
-retain their bundled identity. HA has no client synchronization badge because it
+tooltip and attribution rules; do not infer missing authors. HA has no client synchronization badge because it
 reads the canonical Library. Its controller still omits private records entirely;
 a missing private badge is not permission to expose private names or previews.
 
@@ -1704,17 +1689,11 @@ The browser likewise serializes requests and validates only the latest source.
 No draft, parser payload or arbitrary upstream error code enters persistence or
 diagnostics. Synthetic review changes only the transport/executor boundary.
 
-Shared rotation carousels use the existing bundledMark renderer for canonical
-package identities. The identities-only projection is checked against the admitted
-graphic-catalog-v1.json; it grants no access, provenance or publish permission.
 It covers drafts, browse, Deleted and History without adding wire fields or
 fetching private source payloads for decorations. Drag images remove those badges
 and retain the existing board-only preview.
 
-Boards follows the current WPF GraphicsLibraryView and BoardCarouselTileView:
-readable 210 by 70 logical previews, fixed bundled marks, single-line category
-labels with full-name tooltips, aligned Secondary counts and a centered Add
-category button. Only the scrolling rail owns a scrollbar gutter. Native details
+Only the scrolling rail owns a scrollbar gutter. Native details
 content joins its parent's flex layout so its footer really centers and anchors.
 The ordinary Boards footer has Delete and Use in Playground at the right, with
 no extra Save a copy action. The owner's subsequent cross-platform refresh rule
@@ -2000,7 +1979,7 @@ Below 700 pixels, schedule summaries and action rows stack without squeezing the
 name/date or introducing horizontal scrolling; the same layout serves standalone
 and connected Schedule rows.
 
-The `--owned-library` review now explicitly composes real connected scheduling
+The `--shared-targets` review explicitly composes real connected scheduling
 with disposable synthetic role/settings/binding participants and future entries.
 It never starts an unattended scheduler or contacts a board. Normal product setup
 does not infer these participants from the review fixture.
@@ -2152,8 +2131,7 @@ routine success copy does not change receipt verification or recovery ownership.
 Saved/Deleted board and rotation rows and History share appendRecordListFrame:
 author/name/date choice, metadata slot and sibling actions. The common style
 reserves a 150-pixel metadata slot and a 46-pixel icon, shared gap and 138-pixel
-action slot, even when actions are natively hidden. The bundled-original marker
-stays with identity metadata. Inline editors expand as before. History's metadata
+action slot, even when actions are natively hidden. Inline editors expand as before. History's metadata
 slot contains its decorative target cue because History has no Library category.
 Owners still decide eligibility, confirmation, command dispatch and recovery.
 
@@ -2218,9 +2196,7 @@ installed/browser acceptance remains separate.
 
 Filled adjacent action buttons paint their unfocused border with their own fill;
 compact row actions remain 36px and standard/footer actions 44px. Focus and
-intentional selection/error signals remain separate. Deleted name/category and
-bundled badge share one hover/focus target, with the recovery buttons outside it
-and the extra 50px separation retained. Alignment paths fit WPF's 22px logical
+intentional selection/error signals remain separate. Alignment paths fit WPF's 22px logical
 bounds with a fixed 1.4px rounded stroke rather than a padded icon canvas.
 Schedule/History uses the Library pill-container, inset selection and underline.
 Settings Categories omits the built-in Saved identity from rendered rows only;
@@ -2301,8 +2277,7 @@ and uncertain category outcomes use the existing receipt recovery owner.
 Only the category modal's submit label changes to `add`; launchers retain
 `add category`. No imported/generated labels or contract locks are rewritten.
 
-Restore all bundled sits in the left footer group, selection commands on the
-right. Library trash actions use 46px width in footers and compact rows; row
+Library trash actions use 46px width in footers and compact rows; row
 height is independent. The rail Add category retains 10px bottom space, and
 Save Board leaves 20px between its category controls and action row. Other
 previously approved action-row heights/insets and carousel/category treatments
@@ -2513,8 +2488,7 @@ Library category creation and move-to-new-category share the compact 420px
 "Add Library category" surface, matching WPF's title, unlabelled name field
 (with an accessible Category name), and cancel/add category actions. The move
 continues to use its existing atomic operation; opening/cancelling does not
-create an empty category. The Library browser has a rounded inset surface and
-bundled originals carry a lower-left V marker on their thumbnail. User saves
+create an empty category. User saves
 do not receive the marker.
 
 Saved and Deleted place their empty feedback in the center of the inset
@@ -2559,8 +2533,7 @@ and mixed template/board recovery retain their applicable generic terminology;
 no storage/wire names, protocol messages, user content or deferred features are renamed.
 Board-only bulk deletion in History and Deleted uses `Delete selected boards`
 for action tooltips/accessible names and `Delete selected boards?` for its
-confirmation heading, matching WPF. Descriptions still distinguish permanent
-History removal, user-board purge and bundled-original retention. Mixed
+confirmation heading, matching WPF. Mixed
 template/board recovery keeps generic item wording.
 History's footer delete icon starts hidden and appears only for multiple selected
 boards in a deletion-capable store, matching WPF. Empty History and a single
@@ -2787,10 +2760,11 @@ picker also offers a preconfigured VestaHome board card. The board is mapped via
 its integration device identifier, so renaming the entity does not change the
 configuration. The entity contains connection status and a visibility flag. Board pixels
 remain on the authenticated Current stream and out of entity history.
-The workspace picker, card heading, and card editor show the device's custom HA
-name when present. Removing it restores the registered board name. Device name
-changes update these labels through Home Assistant's live device registry state
-without rewriting the registration or reselecting the board. Connection and
+The workspace picker, Settings cards, and dashboard labels show the bounded
+custom HA device name for either product and for physical and virtual targets.
+Removing it restores the configured or default name. Live registry updates keep
+the selected target and open Settings draft. Editable names and native Save
+payloads keep the registered value. Connection and
 Refresh remain independently named diagnostic entities.
 
 The workspace's **Add to HA dashboard** action opens a guided handoff for the
@@ -2958,9 +2932,7 @@ replacement and keeps catalog/user page types and continuation scopes distinct.
 Legacy responses without the field remain user-only.
 
 On a catalog installation, Saved requests the explicit user-only projection for
-its item pages and category counts. A fresh Saved list is empty; an active saved
-replacement is a saved item, while restoring its bundled original removes that
-archived replacement from Saved. Originals remain in Graphics and recoverable
+its item pages and category counts. Originals remain in Graphics and recoverable
 originals remain in Deleted. Filtering occurs in SQL before paging, never by
 discarding originals from a received combined page. All configured categories and
 protected Saved retain their identities/order, with user-only counters on Saved.
@@ -2968,17 +2940,13 @@ The client rejects originals in projected item responses and keeps the new curso
 scopes separate. Tab switches refresh counts when the projection changes even if
 generation is unchanged. Context/inline-edit admission retains the captured item
 projection; pickers and complete mixed-order requests keep their own read scopes.
-Category removal still applies to the entire category, not only the current tab;
-its confirmation explicitly includes bundled graphics and saved boards. An empty
+An empty
 Saved filter must not silently admit empty-only removal of a graphics-filled group.
 Legacy installations send no new flag. No content is changed by tab navigation.
 
 Catalog-enabled pages identify immutable originals versus user saves. The same
 four-visible-thumbnail limit, independent selection read and generation fence
-apply to mixed pages. Save checks reserved bundled names across categories first,
-shows the actual captured original/current-replacement board, and requires
-explicit Overwrite before submitting the exact review plus captured draft.
-Repeated overwrite retains the prior replacement in Deleted. Generic create or
+apply to mixed pages. Repeated overwrite retains the prior replacement in Deleted. Generic create or
 user overwrite cannot bypass that confirmation. Lost replies retain the same
 operation token and captured content for explicit reconciliation/retry.
 
@@ -3022,9 +2990,7 @@ Library offers a user-only Graphics thumbnail carousel, Saved/Deleted lists,
 a category rail/filter with lifecycle counts and one detailed rendered Preview. Item/category pages are 32
 summaries; First/Next controls (plus Previous in Saved/Deleted) visit larger collections without list-all or append
 caches. Graphics displays a four-item window within that page, with explicit
-Previous/Next thumbnails controls and a page-relative position label. It is
-another view of the same user identities, not a shipped bundled catalog.
-The picker retains protected Saved and at most the current page plus one selected
+Previous/Next thumbnails controls and a page-relative position label. The picker retains protected Saved and at most the current page plus one selected
 category. Saved/Deleted do not prefetch board contents. Graphics loads only the
 visible window sequentially through the existing client/service admission, then
 checks the collection generation before rendering any thumbnail. At most four
@@ -3160,11 +3126,8 @@ The disconnected review adapter now demonstrates the same user drag gestures in
 Graphics: item/category ordering, existing-category drops and a Cancel-first
 new-category naming dialog. Keyboard movement controls remain available. Its
 small in-memory model reuses the insertion helper but is not the SQL owner or
-an oracle for permanent receipts/rollback. All demo records still vanish on reload;
-no bundled catalog or permanent storage is implied by these visual interactions.
+an oracle for permanent receipts/rollback.
 
-Bundled catalog first-use/host admission and installed checks remain follow-ups
-(see LIBRARY_CATALOG_ADMISSION.md); neither UI branch claims complete Windows parity.
 No Library invalidation stream or automatic background refresh is added: stale
 pages/revisions require explicit Refresh/First. No search/mobile/sync/scheduling
 execution/History/AI feature is added. Isolated browser tests cover persistence
@@ -3849,7 +3812,7 @@ The batch action opens a named, Cancel-focused review of exactly the selected
 saved user IDs. Confirmation sends one frozen `delete_selected` descriptor with
 its exact generation. Both legacy and catalog owners validate the full active
 user selection before writing, then archive all or none in one existing receipted
-transaction. Bundled original IDs cannot enter this operation. Linked overlay
+transaction. Linked overlay
 revision changes share that transaction, but original visibility/associations
 are not implicitly restored or detached. No schema or content-cap change occurs.
 
@@ -3881,8 +3844,7 @@ Sibling action buttons capture their own row, including an unselected row, and
 revalidate revision/type/category/Deleted lifecycle plus the page generation and
 session before acting. Purged originals cannot acquire a review. Single-row
 actions hide during multiple selection and lock while busy or outcome-uncertain.
-There is no Deleted Load action. Duplicate single-item footer actions are hidden;
-reviewed selected/all-bundled actions stay in the footer.
+There is no Deleted Load action.
 
 User restoration uses the existing collision-safe restore directly and reports
 the resulting current name. Original restoration always opens the named,
@@ -3902,9 +3864,7 @@ browser cases remain separate from pending native rendering/focus evidence.
 Multiple Deleted selection also exposes a trash action before Restore all selected,
 matching WPF's action order. It opens an exact named current-page review, focuses
 Cancel and warns that saved contents cannot be recovered. Nothing is removed until
-explicit confirmation. The frozen 1–64-ID/generation request is atomic; bundled
-originals lose their Deleted overlay, not their installed package/reserved name.
-Active replacements and unselected items remain unchanged. There is no purge-all
+explicit confirmation. Active replacements and unselected items remain unchanged. There is no purge-all
 or cross-page implicit selection. Confirmed purges remove only matching entries
 from the five-deletion undo stack; stale IDs still cannot resurrect payloads.
 Receipt reconciliation reports its original affected count without reading purged
@@ -3936,10 +3896,7 @@ current metadata page. Pressed state and a selection-count/instruction status ar
 explicit. Changing page, category, tab, connection or closing Library discards the
 selection; there is no hidden cross-page selection. More than one selection hides
 single-item Restore/Purge/Load and shows WPF's shared `restore all selected` label.
-The catalog-only `restore all bundled` action takes a separate fixed-original
-metadata snapshot across all categories, not just the visible filter/page. It does
-not appear unless that snapshot contains a recoverable bundled original at the
-current item-page generation. User deletions alone never expose it. Refreshing
+User deletions alone never expose it. Refreshing
 invalidates the previous snapshot before reads; failed, stale or detached reads
 cannot retain its availability. Legacy user-only stores do not issue this query.
 Opening the action obtains a fresh exact snapshot for confirmation; availability
@@ -4006,10 +3963,6 @@ The memory-only static demo is unchanged. Offline DOM tests do not
 prove native tooltip/focus/rendering; the authored installed browser case still
 requires separate execution.
 
-Authored installed catalog regressions now include native range Home/End/arrow
-keys, unchanged slider node/focus, random/solid occupancy and retained color,
-zero backend requests during gestures, cancellation/session retention, exact
-generated-board load/undo/redo/save/rename/reload, and unchanged bundled defaults.
 Mixed original/user carousel ordering, cross-category moves and confirmed new
 categories are checked across reloads. Existing cases cover overwrite/original
 recovery and category inline editing. These cases require the reviewed isolated
@@ -4028,8 +3981,8 @@ The authenticated History dialog puts the target's initial bit at the left of
 the row, followed by publisher and name/date. It uses metadata-only rows with
 sibling Delete/use in playground actions, extended Ctrl/Shift selection, a count,
 Cancel-first single/bulk deletion confirmation and post-deletion adjacent focus.
-Only one selected entry may transfer to the draft. Schema-one stores offer a
-separate explicit upgrade; startup never upgrades them. Uncertain deletion keeps
+Only one selected entry may transfer to the draft. Installed History requires
+the current typed schema. Uncertain deletion keeps
 the frozen original request across modal close/reconnect and offers Check original
 deletion, not automatic retry or a new token. HISTORY_DESIGN.md owns the storage
 and receipt bounds. This surface is not mounted by the disconnected static demo.
@@ -4194,9 +4147,7 @@ are loaded. The server erases its temporary stores when stopped.
 ### Owned Library reads and prepared writes
 
 Explicit connected host status selects presentation-filtered version-two Library
-reads. Existing Boards/Saved/Deleted layouts, counts, cursors and bundled variants
-use those reads; HA does not create a computer identity or display private rows.
-Private or incomplete ownership is rejected before a row reaches the UI. The
+reads. Private or incomplete ownership is rejected before a row reaches the UI. The
 same connection cannot silently return to legacy reads. Normal save, copy, edit,
 delete, restore, category and drag actions use the separate v2 writer; unversioned
 legacy mutation requests remain refused. HA creates public system-owned records.
@@ -4216,11 +4167,11 @@ While the Library is open, a scoped one-second metadata check defers during
 foreground work and clears rows, counts, previews and hover content after changed
 generation or failed access. Closing cancels the timer; late replies cannot
 populate a closed/replaced view. The timer does not issue board reads or replay
-mutations. Connected schedule/private-edit UX remains separate. Add
-`--owned-library` to the local review command to use the real schema-seven host,
-controller adapter and prepared writer with synthetic public/private peer records.
-Private records remain absent. That mode provides no current-board provider or
-publication; the normal Library/editor components remain active.
+mutations. Both review modes use the production connected Library host,
+controller adapter and prepared writer. Standalone review supplies a virtual
+target through the native Current and Schedule owners. The `--shared-targets`
+option adds synthetic public and private peer records and a fake physical
+publication target. Current readback for that target reports unavailable.
 
 ## Inline-preview and Library lifecycle follow-through (BACK-068 / BACK-111)
 
@@ -4387,9 +4338,7 @@ size, foreground, selection and contrast remain owned by the Home Assistant them
 Deleted rotation badges use the existing action-attribution owner, matching the
 deleted record's exact collection, ID and revision. Missing historical evidence
 stays unknown; creator metadata is never substituted. Native recovery flags
-reflect existing Restore/Purge policy while can_edit remains false. Native
-bundled originals offer Restore and disable policy-denied permanent deletion,
-including mixed bulk selections. Portable desktop metadata is unchanged.
+reflect existing Restore/Purge policy while can_edit remains false. Portable desktop metadata is unchanged.
 
 The Library tab wording is pinned to Rotations in both central text owners,
 per the parent spec/board-rotations.md. The main board composer and Rotations
@@ -4480,8 +4429,7 @@ drafts keep the same 140px carousel and arrows, with WPF's centered empty guidan
 inside the drop area. Adding/removing the first/last occurrence preserves carousel
 and preview-caption positions. Transition controls appear only for a selected
 occurrence. Source carousels share the Boards left/right insets. The target preview
-fills the selector width with board proportions retained. Bundled marks have one
-symmetric SVG frame using the HA primary theme, without a second wrapper border.
+fills the selector width with board proportions retained.
 
 The existing transition details/selection owner presents its list in a manual
 top-layer popover, above carousels and modal scroll clipping. The menu uses WPF's

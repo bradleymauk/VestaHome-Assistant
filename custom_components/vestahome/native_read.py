@@ -32,6 +32,7 @@ class NativeRead:
         if self.owner is None:
             raise ValueError("Native metadata is unavailable.")
         self.service = self.owner.service
+        self.schedule_store = getattr(self.service, "_schedules", None)
         self.connected = self.owner.connected_schedules
         self.library = getattr(self.owner, "connected_library", None)
         self.rotations = getattr(self.owner, "connected_rotations", None)
@@ -56,6 +57,7 @@ class NativeRead:
             self.hass.data.get(self.key) is not self.owner
             or self.owner._stop_task is not None
             or self.owner.service is not self.service
+            or getattr(self.service, "_schedules", None) is not self.schedule_store
             or self.service.backup_paused
             or self.owner.connected_schedules is not self.connected
             or getattr(self.owner, "connected_library", None) is not self.library
@@ -69,7 +71,9 @@ class NativeRead:
         ):
             raise NativeScopeChanged("Native metadata ownership changed.")
 
-    async def schedules(self, projection=None, *, calendar=False, note_rows=None):
+    async def schedules(
+        self, projection=None, *, calendar=False, virtual_note=False, active_for=()
+    ):
         self.check()
 
         def project():
@@ -81,7 +85,17 @@ class NativeRead:
                 access = self.library.authority.capture(
                     ServerActor(None, ASSISTANT_ACTOR, ASSISTANT_ACTOR, True)
                 )
-            state = self.service._schedules.snapshot()
+            store = self.schedule_store
+            targets = self.targets
+            if virtual_note:
+                state = store.read_active_virtual_note()
+            else:
+                targets = (
+                    {key: native for key, native in targets.items() if native in active_for}
+                    if self.connected is not None
+                    else {native: native for native in active_for}
+                )
+                state = store.read_active_targets(targets)
             if state["state"] == "uninitialized":
                 rows = []
             elif state["state"] != "ready":
@@ -95,12 +109,8 @@ class NativeRead:
                     raise LibraryError("native_metadata_unavailable")
                 author = self._schedule_author(access, state) if calendar else None
                 rows = []
-                for row in state["entries"]:
-                    if (
-                        note_rows is not None
-                        and row["target_id"] != VIRTUAL_NOTE_PLAYBACK_TARGET_ID
-                    ):
-                        continue
+                entries = state["entries"] + (state.get("note_entries", []) if virtual_note else [])
+                for row in entries:
                     owner = row.get("ownership", {})
                     private = owner.get("private", False)
                     if private and not calendar:
@@ -118,26 +128,8 @@ class NativeRead:
                                 else "board"
                             )
                     rows.append(result)
-            targets = (
-                self.targets
-                if self.connected is not None
-                else {row["target_id"]: row["target_id"] for row in rows}
-            )
-            if note_rows is not None:
-                native_target = VIRTUAL_NOTE_PLAYBACK_TARGET_ID
-                author = self._schedule_author(access, state)
-                for row in state.get("note_entries", note_rows):
-                    owner = row.get("ownership", {})
-                    rows.append(
-                        {key: row[key] for key in ("id", "local", "zone", "repeat", "state")}
-                        | {
-                            "target_id": native_target,
-                            "private": owner.get("private", False),
-                            "author": author(row, owner),
-                            "publication_type": "board",
-                        }
-                    )
-                targets = {native_target: NOTE_HISTORY_TARGET}
+            if virtual_note:
+                targets = {VIRTUAL_NOTE_PLAYBACK_TARGET_ID: NOTE_HISTORY_TARGET}
             try:
                 result = projection(rows, targets) if projection is not None else (rows, targets)
             except ValueError, OverflowError:
@@ -162,9 +154,9 @@ class NativeRead:
         note = self.hass.data.get(STORAGE_KEY)
         if note is None:
             raise NativeScopeChanged("Virtual Note owner is unavailable.")
-        visible, epoch, fallback = await note.native_schedule_metadata()
+        visible, epoch = await note.native_schedule_visibility()
         rows, targets = (
-            await self.schedules(calendar=True, note_rows=fallback) if visible else ([], {})
+            await self.schedules(calendar=True, virtual_note=True) if visible else ([], {})
         )
         self.check()
         if self.hass.data.get(STORAGE_KEY) is not note or note.visibility_epoch != epoch:
@@ -173,8 +165,7 @@ class NativeRead:
 
     def _schedule_author(self, access, state):
         from .connected_role_store import canonical
-        from .publication_author import ASSISTANT_ACTOR, PREFIX
-        from .user_profiles import ASSISTANT_NAME
+        from .publication_author import ASSISTANT_ACTOR, ASSISTANT_NAME, PREFIX
 
         if access is not None:
             roles = self.library.authority.store.read()
@@ -253,6 +244,7 @@ class NativeRead:
         scope = (
             self.owner,
             self.service,
+            self.schedule_store,
             self.connected,
             self.library,
             self.rotations,
@@ -281,11 +273,8 @@ class NativeRead:
                 entries = frozenset(wave.entries)
                 now = datetime.now(UTC)
                 return await self.schedules(
-                    lambda rows, targets: next_scheduled_publications(
-                        rows,
-                        {key: native for key, native in targets.items() if native in entries},
-                        now,
-                    )
+                    lambda rows, targets: next_scheduled_publications(rows, targets, now),
+                    active_for=entries,
                 )
 
             task = wave.task = self.hass.async_create_background_task(
@@ -317,8 +306,7 @@ async def calendar_events(hass, entry_id, start, end):
         _, _, rows, targets = await read.note_schedules()
         return schedule_occurrences(rows, targets, start, end)
     return await read.schedules(
-        lambda rows, targets: schedule_occurrences(
-            rows, {key: value for key, value in targets.items() if value == entry_id}, start, end
-        ),
+        lambda rows, targets: schedule_occurrences(rows, targets, start, end),
         calendar=True,
+        active_for=frozenset({entry_id}),
     )

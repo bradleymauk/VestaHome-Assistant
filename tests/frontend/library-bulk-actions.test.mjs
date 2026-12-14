@@ -127,12 +127,87 @@ test('Category-wide board selection collects metadata across pages and preserves
   }
 }));
 
+function captureBoardDialog(document,f,view){
+  const {api,capture,recovery}=f,purge=api.purge;
+  purge.open=false;
+  for(const [tag,key]of [['h2',null],['p',null],['button','submit'],['button','close'],['ul','recoveryItems']]){
+    const node=document.createElement(tag);
+    if(key)node.dataset[key]='';
+    purge.append(node);
+  }
+  Object.assign(api,{view,pageEntries:structuredClone(capture.entries),
+    [view+'Selection']:new Set(capture.entries.map(row=>row.id)),
+    pageScope:{generation:capture.generation,category_id:capture.filters.category_id,
+      authority:{collection:capture.scope.collection,policy_revision:capture.scope.policyRevision}},
+    run:(_dialog,action)=>action(()=>{}),show(dialog){dialog.open=true;},
+    hasRestoreConflict:(...args)=>recovery.hasRestoreConflict(...args)});
+  return purge;
+}
+
 test('One immutable 200-board review authorizes the exact sequential batches',()=>withRecordDom(async document=>{
-  const f=await bulkBoardFixture(200),purge=f.api.purge;
-  for(const [tag,key]of [['h2',null],['p',null],['button','submit'],['button','close'],['ul','recoveryItems']]){const node=document.createElement(tag);if(key)node.dataset[key]='';purge.append(node);}
-  Object.assign(f.api,{view:'saved',pageEntries:f.capture.entries,savedSelection:new Set(f.capture.entries.map(row=>row.id)),pageScope:{generation:'1',category_id:f.capture.filters.category_id,authority:{collection:f.capture.scope.collection,policy_revision:'1'}},async run(_dialog,action){await action(()=>{});},show(dialog){dialog.open=true;}});
+  const f=await bulkBoardFixture(200),purge=captureBoardDialog(document,f,'saved');
+  f.client.get=()=>assert.fail('Deletion review is metadata-only');
   await f.recovery.openSavedDeletion();assert.equal(f.state.executes,0);assert.equal(f.recovery.bulkCapture.entries.length,200);assert.equal(purge.querySelector('[data-recovery-items]').children.length,200);
+  assert.equal(purge.querySelector('[data-close]').focused,true);
+  f.api.pageEntries[0].name='Renamed externally';
+  assert.equal(f.recovery.bulkCapture.entries[0].name,f.capture.entries[0].name);
+  assert.ok(Object.isFrozen(f.recovery.bulkCapture.entries[0]));
   f.api.savedSelection.clear();await f.recovery.deleteBulkSelection();assert.equal(f.state.executes,4);assert.equal(f.visible.size,1);assert.equal(purge.open,false);
+}));
+
+test('Deleted Board purge reviews only exact saved rows and sends once after confirmation',()=>withRecordDom(async document=>{
+  const f=await bulkBoardFixture(2,{action:'purge'}),purge=captureBoardDialog(document,f,'deleted');
+  const original={...f.state.entries.at(-1),name:'Color Field',is_original:true};
+  f.api.pageEntries.push(original);
+  f.api.deletedSelection.add(original.id);
+  f.client.get=()=>assert.fail('Purge review is metadata-only');
+  await f.recovery.openBulkDeleted(true);
+  assert.equal(f.state.executes,0);
+  assert.equal(purge.querySelector('[data-close]').focused,true);
+  assert.deepEqual(purge.querySelector('[data-recovery-items]').children.map(node=>node.textContent),
+    f.capture.entries.map(row=>row.name));
+  await f.recovery.restoreBulkSelection();
+  await f.recovery.deleteBulkSelection();
+  assert.equal(f.state.executes,0);
+  f.api.deletedSelection.clear();
+  await f.recovery.purgeBulkSelection();
+  await f.recovery.purgeBulkSelection();
+  assert.equal(f.state.executes,1);
+  const write=f.state.frames.find(row=>row.op==='execute');
+  assert.deepEqual(write.arguments.identities,f.capture.entries.map(row=>row.id));
+  assert.deepEqual(write.arguments.revisions,f.capture.entries.map(row=>row.revision));
+  assert.equal(purge.open,false);
+}));
+
+test('Deleted Board restore uses the retained writer and rejects stale selected revisions',()=>withRecordDom(async document=>{
+  const f=await bulkBoardFixture(2,{action:'restore'}),purge=captureBoardDialog(document,f,'deleted');
+  f.state.entries[0].revision='2';
+  await assert.rejects(f.recovery.openBulkDeleted(false),{code:'stale_revision'});
+  assert.equal(f.state.executes,0);
+  assert.equal(purge.open,false);
+  f.api.pageEntries[0].revision='2';
+  await f.recovery.openBulkDeleted(false);
+  assert.equal(purge.open,false);
+  assert.equal(f.state.executes,1);
+  assert.deepEqual(f.state.frames.find(row=>row.op==='execute').arguments.revisions,['2','1']);
+}));
+
+test('Saved Board bulk review rejects unavailable authority or stale and invalid selections',()=>withRecordDom(async document=>{
+  for(const mode of ['unavailable','unresolved','off-page','original','stale']){
+    const f=await bulkBoardFixture(2),purge=captureBoardDialog(document,f,'saved');
+    if(mode==='unavailable')f.client.owned=false;
+    if(mode==='unresolved')f.client.pending={phase:'unknown'};
+    if(mode==='off-page')f.api.savedSelection.add('missing');
+    if(mode==='original')f.api.pageEntries[0].is_original=true;
+    if(mode==='stale'){
+      delete f.api.pageScope.authority;
+      f.state.generation++;
+    }
+    if(mode==='unavailable'||mode==='unresolved')await f.recovery.openSavedDeletion();
+    else await assert.rejects(f.recovery.openSavedDeletion(),{code:mode==='stale'?'stale_generation':'invalid_saved_selection'});
+    assert.equal(purge.open,false);
+    assert.equal(f.state.executes,0);
+  }
 }));
 
 for(const command of ['delete','purge'])test(`200 rotation ${command} confirms once and keeps the surviving row`,()=>withRecordDom(async document=>{

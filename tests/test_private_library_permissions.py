@@ -3,10 +3,6 @@
 import unittest
 from uuid import uuid4
 
-from custom_components.vestahome.connected_library_product_upgrade import (
-    ProductConnectedLibraryCandidate,
-    copy_product_candidate,
-)
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
@@ -18,13 +14,6 @@ from tests.test_connected_library import ConnectedLibraryFixture
 
 
 class PrivateLibraryPermissionsTests(ConnectedLibraryFixture, unittest.TestCase):
-    def setUp(self):
-        super().setUp()
-        mixed = self.directory / "private-library.sqlite3"
-        copy_product_candidate(self.repository.database._path, mixed, self.text)
-        self.repository = ProductConnectedLibraryCandidate(mixed, self.text)
-        self.repository.validate_startup()
-
     def private_request(self, product, command, fields):
         product_scope = {"product": "Note"} if product == "Note" else {}
         return dict(
@@ -110,12 +99,55 @@ class PrivateLibraryPermissionsTests(ConnectedLibraryFixture, unittest.TestCase)
                     ):
                         fields = dict(identity=identity, revision=revision, **extras)
                         if command == "purge_selected":
-                            fields = {"identities": [identity], "generation": self.generation()}
+                            fields = dict(
+                                identities=[identity],
+                                generation=self.generation(),
+                                revisions=[revision],
+                            )
                         result = self.check_private_command(actor, product, command, fields)
                         if command != "purge_selected":
                             revision = next(
                                 rev for key, rev in result["references"] if key == identity
                             )
+
+    def test_board_batch_rejects_a_changed_revision_and_binds_original_for_both_products(self):
+        for product, frame in (("Flagship", self.message), ("Note", NoteMessage.blank().to_data())):
+            with self.subTest(product=product):
+                rows = [
+                    self.commit_private(
+                        "alice",
+                        product,
+                        "create",
+                        dict(
+                            name=f"{product} reviewed {index}",
+                            category_id=SAVED_CATEGORY_ID,
+                            message=frame,
+                            private=True,
+                        ),
+                    )["references"][0]
+                    for index in range(2)
+                ]
+                generation = self.generation()
+                fields = dict(
+                    identities=[row[0] for row in rows],
+                    generation=generation,
+                    revisions=[row[1] for row in rows],
+                )
+                changed = fields | {"revisions": [rows[0][1], str(int(rows[1][1]) + 1)]}
+                rejected = self.private_request(product, "delete_selected", changed)
+                with self.assertRaisesRegex(LibraryError, "stale_revision"):
+                    self.request("alice", "prepare", **rejected)
+                self.assertEqual(self.generation(), generation)
+                request = self.private_request(product, "delete_selected", fields)
+                approval = self.request("alice", "prepare", **request)
+                token = approval["token"]
+                with self.assertRaisesRegex(LibraryError, "operation_mismatch"):
+                    self.request("alice", "execute", **rejected, token=token, confirmed=False)
+                self.assertEqual(self.generation(), generation)
+                result = self.request("alice", "execute", **request, token=token, confirmed=False)
+                self.assertEqual(result["affected"], 2)
+                scope = {"product": "Note"} if product == "Note" else {}
+                self.assertEqual(self.request("alice", "reconcile", token=token, **scope), result)
 
     def test_private_rotation_commands_for_both_products_and_authorized_actors(self):
         destination = str(uuid4())

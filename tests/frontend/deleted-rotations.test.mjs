@@ -35,7 +35,7 @@ for(const bulk of [false,true])test(`Verified Saved rotation ${bulk?'bulk':'sing
   await initialize();await view.selectSection('rotations');
   const target=view.filtered()[0],editor=owner.rotation;
   const stored=state.entries.find(row=>row.id===target.id);stored.ownership={private:false};
-  client.validateRotationSource=async identity=>assert.equal(identity,stored.definition.entries[0].board);
+  client.validateRotationSources=async identities=>assert.ok(identities.every(id=>id===stored.definition.entries[0].board));
   const draft=structuredClone(stored.definition.entries);draft.reverse();const before=JSON.stringify(draft);
   Object.assign(editor,{epoch:1,saved:target,entries:draft,cleanDraft:JSON.stringify({entries:stored.definition.entries}),navigation:{selected:''},savedSelect:{value:target.id},browser:{retirePreview(){},host:{querySelector(){return null;}}},draftSnapshot:()=>JSON.stringify({entries:draft}),sync(){}});
   editor.owner=owner;editor.draftRefresh=new RotationDraftRefresh(editor);
@@ -58,7 +58,7 @@ test('Deletion detachment never adopts another identity or revision and leaves s
   assert.equal(detachDeletedRotationDraft(editor,[{id:source.id,revision:'1'}]),false);
   assert.equal(editor.saved.revision,'2');
   assert.equal(detachDeletedRotationDraft(editor,[{id:source.id,revision:'2'}]),true);
-  client.validateRotationSource=async()=>{throw Object.assign(Error('synthetic'),{code:'connected_unauthorized'});};
+  client.validateRotationSources=async()=>{throw Object.assign(Error('synthetic'),{code:'connected_unauthorized'});};
   const refresh=new RotationDraftRefresh(editor),capture={epoch:1,content:JSON.stringify({entries:editor.entries}),saved:null,category:''};
   await assert.rejects(refresh.validate(capture,await client.ownedPolicy(),()=>{}),{code:'connected_unauthorized'});
 }));
@@ -235,11 +235,17 @@ for(const changedTarget of [false,true])test(`Deleted rotation purge revalidates
   changed.revision=String(BigInt(changed.revision)+1n);
   if(!changedTarget)changed.category_id=folder;
   state.generation++;
+  const reads=state.requests.length;
   view.review.querySelector('footer').children.at(-1).click();await pending;
   assert.equal(state.executions,changedTarget?0:1);
   assert.equal(state.entries.some(row=>row.id===reviewed.id),changedTarget);
   assert.ok(state.entries.some(row=>row.id===moved.id));
-  if(!changedTarget)assert.equal(owner.library.querySelector('[data-error]').textContent,'');
+  if(!changedTarget){
+    assert.equal(owner.library.querySelector('[data-error]').textContent,'');
+    const requests=state.requests.slice(reads);
+    assert.deepEqual(requests.filter(row=>row.op==='rotation_metadata_batch').map(row=>row.identities),[[reviewed.id]]);
+    assert.equal(requests.some(row=>row.op==='rotation_items'),false);
+  }
 },3));
 
 for(const mode of ['omit-delta','bad-delta']){

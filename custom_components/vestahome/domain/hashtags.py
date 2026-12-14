@@ -15,6 +15,7 @@ _FOLDING = json.loads((_ROOT / "hashtag-casefold-v1.json").read_text(encoding="u
 _STARTS = tuple(pair[0] for pair in _CHARACTERS["letterNumberRanges"])
 _ENDS = tuple(pair[1] for pair in _CHARACTERS["letterNumberRanges"])
 _WHITE = "".join(chr(number) for number in _CHARACTERS["whitespace"])
+MAXIMUM_TAGS = 5
 
 
 class HashtagError(ValueError):
@@ -66,7 +67,7 @@ class HashtagSet:
         for value in values:
             tag = Hashtag(value)
             unique.setdefault(tag.key, tag)
-            if len(unique) > 5:
+            if len(unique) > MAXIMUM_TAGS:
                 raise HashtagError()
         object.__setattr__(
             self,

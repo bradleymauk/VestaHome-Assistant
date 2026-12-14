@@ -6,8 +6,8 @@ by preparing this package. The upstream closed-WebSocket heartbeat issue remains
 an open deployment gate; browser/device/hardware evidence is incomplete.
 
 For current owned Library review without installation, use the pinned runtime:
-`-B -W error tools/frontend_review.py --port 8790 --physical-board --owned-library`.
-It serves the production Library/editor over schema-seven storage and the normal
+`-B -W error tools/frontend_review.py --port 8790 --physical-board --shared-targets`.
+It serves the production Library/editor over the current Library schema and the normal
 controller adapter. Public/private peer records and all edits are disposable;
 private records stay hidden. There is no current-board provider or publication
 in this mode. Stopping the server removes its temporary files. This does not
@@ -226,14 +226,13 @@ rather than repairing, resetting or migrating live storage.
 Record each result against the package identity:
 
 1. Add Playground without a physical connection. Open the administrator sidebar
-   workspace and confirm the bundled category/catalog display, including Candle.
-2. Load a graphic into the editor. Change its content and save a uniquely named
+   workspace and create and save a disposable test board.
+2. Load the saved test board into the editor. Change its content and save a uniquely named
    test board; verify name, category and complete preview after closing/reopening
    Library. Loading/editing must not implicitly Publish or change Current.
 3. Save with an existing name across categories; inspect the existing preview,
    cancel first, then explicitly overwrite. Check that the previous saved version
-   is recoverable in Deleted. Original graphics retain their distinct replacement
-   and restore-original confirmation behavior.
+   is recoverable in Deleted.
 4. Rename and move a saved item, reorder the carousel, drag between categories and
    cancel/confirm drag-to-new-category. Verify names, counts and ordering after
    browser reload. Test category context menus and keyboard alternatives.
@@ -270,12 +269,10 @@ Samba. Restoring code alone does not undo Library changes: any data rollback use
 the approved HA backup/restore procedure with its own downtime authorization.
 Do not delete the integration-private data folder as part of ordinary removal.
 
-The content-specific staged restore/activation procedure is owned by
-[CONTENT_BACKUP.md](CONTENT_BACKUP.md). It includes all four stores, their
-registrations and a separate restored-schedule execution hold. It does not
-replace a full HA/configuration backup or authorize live path selection. Before
-installation testing, rehearse that procedure on disposable storage with the
-selected package; never restore only Library/History or merge individual files.
+[Content Backup](CONTENT_BACKUP.md) documents sealed export and validation for
+the application stores. Before installation testing, rehearse the export on
+disposable storage using the selected package. The full HA/configuration backup
+remains a separate procedure.
 The `content_admin` operator module is included with runtime files. Its stop/
 closed-client flags are declarations, not HA stop detection or authorization.
 The repository's copied-product rehearsal produces only a non-installable source

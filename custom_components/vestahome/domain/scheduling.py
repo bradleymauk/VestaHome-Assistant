@@ -1,11 +1,14 @@
 """Standalone HA clock/recurrence policies; no HA, provider, SQL or native codes."""
 
+import json
+import re
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .library import LibraryError
 from .publication_content import decode
 from .rotations import BoardRotation
+from .saved_rotation import _timestamp
 
 LIMIT = 100
 REPEAT = ("once", "daily", "weekly")
@@ -19,6 +22,23 @@ def collision_priority(entry):
 
 class ScheduleError(LibraryError):
     """Content-free schedule refusal; never includes a board or endpoint."""
+
+
+def definition_payload(fields):
+    """Canonical content identity independent of timing, options ordering, and row metadata."""
+    return json.dumps(fields, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def validate_schedule_saver(saver):
+    """Validate the frozen saver evidence carried by a scheduled frame."""
+    if (
+        type(saver) not in (tuple, list)
+        or len(saver) != 2
+        or type(saver[0]) is not str
+        or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", saver[0]) is None
+    ):
+        raise ScheduleError("invalid_schedule_store")
+    _timestamp(saver[1])
 
 
 def zone(name):
@@ -52,6 +72,19 @@ def instant(local, timezone):
     return value.astimezone(UTC)
 
 
+def validate_timing(value):
+    target = value["target_id"]
+    if (
+        type(target) is not str
+        or not 1 <= len(target) <= 64
+        or any(not (c.isascii() and (c.isalnum() or c in "_-")) for c in target)
+    ):
+        raise ScheduleError("invalid_schedule")
+    local_time(value["local"])
+    if value["repeat"] not in REPEAT:
+        raise ScheduleError("invalid_schedule")
+
+
 def definition(
     value, *, allow_empty=False, allow_pruned=False, allow_ineligible=False, note_board=False
 ):
@@ -63,16 +96,8 @@ def definition(
         "options",
     }:
         raise ScheduleError("invalid_schedule")
+    validate_timing(value)
     target = value["target_id"]
-    if (
-        type(target) is not str
-        or not 1 <= len(target) <= 64
-        or any(not (c.isascii() and (c.isalnum() or c in "_-")) for c in target)
-    ):
-        raise ScheduleError("invalid_schedule")
-    local_time(value["local"])
-    if value["repeat"] not in REPEAT:
-        raise ScheduleError("invalid_schedule")
     from ..errors import InvalidTransition
     from ..transition_options import validate_note_transition, validate_transition
     from .assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
@@ -300,6 +325,13 @@ def is_quiet(policy, when, timezone):
         or previous["enabled"]
         and previous["end"] < previous["start"]
         and clock < previous["end"]
+    )
+
+
+def dispatch_is_quiet(policy, now, timezone, *, due=None):
+    """Check the delivery clock and, for scheduled work, the original due clock."""
+    return policy is not None and (
+        is_quiet(policy, now, timezone) or due is not None and is_quiet(policy, due, timezone)
     )
 
 

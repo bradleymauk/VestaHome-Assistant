@@ -13,7 +13,6 @@ from .domain.library import LibraryError
 from .domain.library_names import LibraryNameError
 from .domain.message import LogicalMessage
 from .domain.publication import PublishStatus
-from .history_backup import backup as backup_history
 from .history_installation import HistoryInstallation
 from .history_publication import publish_playground as publish_with_history
 from .library_catalog_repository import CatalogRepository
@@ -26,14 +25,12 @@ from .library_work import LibraryWork
 _LOGGER = logging.getLogger(__name__)
 _STORAGE_FAILURE_CODES = frozenset(
     {
-        "adoption_receipts_unavailable",
         "attribution_unavailable",
         "catalog_candidate_requires_fresh_transaction",
         "catalog_maintenance_unavailable",
         "catalog_startup_required",
         "catalog_transaction_required",
-        "content_restore_pending",
-        "library_upgrade_failed",
+        "content_archive_read_only",
         "invalid_owned_merge_extension",
         "library_busy",
         "library_not_ready",
@@ -88,50 +85,61 @@ class _Outcome:
     history: bool = False
 
 
-def _dispatch(repository, payload):
-    if isinstance(repository, InstallationRepository):
-        repository = repository.repository
-    from .connected_library_repository import is_connected_repository
-
-    if is_connected_repository(repository):
-        raise LibraryError("unsupported_connected_library")
-    if isinstance(repository, CatalogRepository):
-        from .library_catalog_wire import dispatch
-    else:
-        from .library_wire import dispatch
-    return dispatch(repository, payload)
-
-
-def _publish_with_history(repository, history, record, current_revision, history_revision):
-    if isinstance(repository, InstallationRepository):
-        repository = repository.repository
-    if isinstance(history, HistoryInstallation):
-        history = history.repository
-    from .connected_library_repository import is_connected_repository
-    from .native_playground_storage import access
-
-    current = access(repository) if is_connected_repository(repository) else None
+def _publish_with_history(
+    repository, history, record, current_revision, history_revision, attribution, schedule, activity
+):
+    owner, authority = _playground_owner(repository, history)
     return publish_with_history(
-        history, repository, record, current_revision, history_revision, access=current
+        history.repository,
+        owner,
+        record,
+        current_revision,
+        history_revision,
+        access=authority,
+        attribution=attribution,
+        schedule=schedule,
+        activity=activity,
     )
 
 
-def _backup_history(repository, history, destination, timeout):
-    if isinstance(repository, InstallationRepository):
-        repository = repository.repository
-    return backup_history(history, repository, destination, timeout=timeout)
+def _playground_owner(repository, history):
+    from .connected_library_repository import is_connected_repository
+    from .native_playground_authority import access
+
+    owner = repository.repository if isinstance(repository, InstallationRepository) else repository
+    if not is_connected_repository(owner):
+        raise LibraryError("unsupported_connected_library")
+    if not isinstance(history, HistoryInstallation):
+        raise HistoryError("history_not_configured")
+    return owner, access(owner)
+
+
+def _get_playground(repository, history):
+    _, authority = _playground_owner(repository, history)
+    current = history.get_playground()
+    authority.check()
+    return current
+
+
+def _publish_playground_current(repository, history, message, revision, rotation=None):
+    from .history_publication import publish_current
+
+    owner, authority = _playground_owner(repository, history)
+    return publish_current(
+        history,
+        message,
+        revision,
+        owner.now,
+        before_commit=authority.check,
+        rotation=rotation,
+    )
 
 
 def _start_repository(repository):
-    # A partial or not-yet-approved offline restore must never become first use.
-    from .setup_work import validation_section
+    from .content_backup import is_content_archive
 
-    with validation_section("restore_gate"):
-        from .content_backup import PENDING
-
-        marker = repository.database._path.parent / PENDING
-        if marker.exists() or marker.is_symlink():
-            raise LibraryStorageError("content_restore_pending")
+    if is_content_archive(repository.database._path.parent):
+        raise LibraryStorageError("content_archive_read_only")
     return repository.validate_startup()
 
 
@@ -143,11 +151,8 @@ def _backup_content(
     destination,
     timeout,
     attribution=None,
-    profiles=None,
-    adoption=None,
 ):
     from .content_backup import BackupError, backup
-    from .library_adoption_receipts import FILENAME, AdoptionReceiptStore
     from .schedule_store import ScheduleStore
     from .template_store import TemplateStore
 
@@ -163,16 +168,9 @@ def _backup_content(
         or (
             attribution is not None and attribution.path != directory / "action-attribution.sqlite3"
         )
-        or (profiles is not None and profiles.path != directory / "user-profiles.json")
-        or (
-            adoption is not None
-            and (
-                type(adoption) is not AdoptionReceiptStore or adoption.path != directory / FILENAME
-            )
-        )
     ):
         raise BackupError("invalid_content_backup_owners")
-    return backup(directory, destination, timeout=timeout, require_adoption=adoption is not None)
+    return backup(directory, destination, timeout=timeout)
 
 
 def _history_request(
@@ -275,14 +273,12 @@ class LibraryService:
         history=None,
         templates=None,
         schedules=None,
-        adoption_receipts=None,
     ):
         self._repository, self._executor = repository, executor
         self._startup_collection = None
         self._history = history
         self._templates = templates
         self._schedules = schedules
-        self._adoption_receipts = adoption_receipts
         self.attribution_store = None
         self._loop = None
         self._worker = None
@@ -297,7 +293,6 @@ class LibraryService:
         self._publication_tasks = set()
         self._history_tasks = set()
         self._gateway_fences = set()
-        self._adoption_fences = set()
         self.backup_paused = False
 
     @property
@@ -362,47 +357,6 @@ class LibraryService:
     def _retire_gateway_fences(self):
         for fence in self._gateway_fences:
             fence.retire()
-
-    def watch_adoption_commit(self, fence):
-        """Retain adoption-specific revocation without closing ordinary edit grants."""
-        remove = self.watch_gateway_commit(fence)
-        self._adoption_fences.add(fence)
-
-        def cleanup():
-            self._adoption_fences.discard(fence)
-            remove()
-
-        return cleanup
-
-    def retire_adoption_commits(self):
-        """Disable fences immediately; an already claimed COMMIT remains uncertain."""
-        self._on_loop()
-        for fence in self._adoption_fences:
-            fence.retire()
-
-    async def async_validate_adoption(self, store):
-        """Read-only admission through the retained worker; never initialize receipts."""
-        from .library_adoption_receipts import FILENAME, AdoptionReceiptStore
-        from .library_adoption_snapshot import snapshot
-
-        self._admit()
-        if type(store) is not AdoptionReceiptStore or store.path != (
-            self._repository.database._path.parent / FILENAME
-        ):
-            raise LibraryError("adoption_unavailable")
-        # Preserve the independent expectation for backup even if validation,
-        # delivery or later disable fails and both participant files disappear.
-        self._adoption_receipts = store
-
-        def validate():
-            try:
-                snapshot(self._repository, store)
-            except Exception:
-                # An unavailable optional participant must not poison ordinary
-                # Library reads/edits or disclose filesystem/SQL metadata.
-                raise LibraryError("adoption_unavailable") from None
-
-        await self._wait(self._launch(validate))
 
     def _check_shutdown(self):
         if self._shutdown_tasks is not None and asyncio.current_task() not in self._shutdown_tasks:
@@ -488,6 +442,8 @@ class LibraryService:
         if outcome is None:
             self._state = "closing"
         elif self._state == "starting":
+            if outcome.failure is None:
+                self._startup_collection = outcome.value.collection_id
             self._state = "ready" if outcome.failure is None else "failed"
         elif outcome.failure is not None and outcome.storage and self._state == "ready":
             self._state = "failed"
@@ -548,8 +504,7 @@ class LibraryService:
         if self._worker is not None:
             raise LibraryStorageError("library_busy")
         self._state = "starting"
-        metadata = await self._wait(self._launch(partial(_start_repository, self._repository)))
-        self._startup_collection = metadata.collection_id
+        await self._wait(self._launch(partial(_start_repository, self._repository)))
 
     async def _call(self, method, *args, **kwargs):
         return await self._typed_call(method, args, kwargs, read=False)
@@ -598,125 +553,24 @@ class LibraryService:
             raise LibraryStorageError("library_not_ready")
         self.backup_paused = True
         self._retire_gateway_fences()
-        self.retire_adoption_commits()
         if self._worker is not None:
             await self._wait(self._worker)
 
-    async def async_request(self, payload, *, actor=None):
-        """Parse/hash/dispatch/serialize a bounded UI request on the same worker."""
-        from .library_receipts import REQUEST_BYTES
-
-        self._admit()
-        if type(payload) is not str or not 1 <= len(payload) <= REQUEST_BYTES:
-            raise LibraryError("invalid_library_request")
-        from .attribution_requests import request
-
-        call = partial(_dispatch, self._repository, payload)
-        return await self._wait(
-            self._launch(
-                partial(
-                    request, call, self.attribution_store, actor, payload, library=self._repository
-                )
-            )
-        )
-
-    async def async_prepare(self, command, *args, **kwargs):
-        """Reserve a request-bound token; no implicit new-action retries."""
-        return await self._call(self._repository.prepare, command, *args, **kwargs)
-
-    async def async_gateway_read(self, identity, request, expected=None):
-        """Host-only read via the existing single retained worker, never new authority.
-
-        Only an authorized LibraryReadSession should compose this with delivery.
-        Cancellation retains the worker; ordinary reads/writes share its busy gate.
-        """
-        from .gateway_library_reader import read_snapshot, validate_inputs
-
-        self._admit()
-        validate_inputs(identity, request, expected)
-        return await self._wait(
-            self._launch(
-                partial(read_snapshot, self._repository, identity, request, expected), read=True
-            )
-        )
-
-    async def async_gateway_portable_read(self, identity, request, expected=None):
-        """Portable response through the same retained owner, without new grants."""
-        from .gateway_library_portable import read_portable, validate_portable_inputs
-
-        self._admit()
-        validate_portable_inputs(identity, request, expected)
-        return await self._wait(
-            self._launch(
-                partial(read_portable, self._repository, identity, request, expected), read=True
-            )
-        )
-
-    async def async_gateway_mutation(self, identity, binding, request, phase, token, fence):
-        """Explicit writer composition only, sharing the single retained SQL worker."""
-        from .gateway_library_mutations import mutate, validate_inputs
-
-        self._admit()
-        validate_inputs(identity, binding, request, phase, token, fence)
-        return await self._wait(
-            self._launch(
-                partial(mutate, self._repository, identity, binding, request, phase, token, fence)
-            )
-        )
-
-    async def async_gateway_adoption(self, identity, binding, store, envelope, fence):
-        """Opt-in adoption shares the retained SQL worker and shutdown boundary."""
-        from .gateway_library_adoption import adopt, validate_inputs
-        from .library_adoption_receipts import AdoptionReceiptStore
-
-        self._admit()
-        validate_inputs(identity, binding, envelope, fence)
-        if type(store) is not AdoptionReceiptStore or (
-            self._adoption_receipts is not None and self._adoption_receipts.path != store.path
-        ):
-            raise LibraryError("invalid_library_adoption")
-        # Retain explicit candidate composition so backup cannot silently downgrade
-        # to a legacy bundle if both receipt files later disappear.
-        self._adoption_receipts = store
-        return await self._wait(
-            self._launch(
-                partial(adopt, self._repository, store, identity, binding, envelope, fence)
-            )
-        )
-
-    async def async_execute(self, token, command, *args, **kwargs):
-        """Execute/replay one token; cancellation is not evidence of rollback."""
-        return await self._call(self._repository.execute, token, command, *args, **kwargs)
-
-    async def async_reconcile(self, token):
-        """Retrieve an original receipt after detached/unknown acknowledgement."""
-        return await self._read(self._repository.reconcile, token)
-
-    async def async_get(self, identity):
-        """Retrieve one immutable complete item off-loop."""
-        return await self._read(self._repository.get, identity)
-
-    async def async_page_items(self, *, category_id=None, trashed=False, limit=32, cursor=None):
-        """Retrieve one bounded immutable metadata page off-loop."""
-        return await self._read(
-            self._repository.page_items,
-            category_id=category_id,
-            trashed=trashed,
-            limit=limit,
-            cursor=cursor,
-        )
-
-    async def async_page_categories(self, *, limit=32, cursor=None):
-        """Retrieve a bounded category metadata page off-loop."""
-        return await self._read(self._repository.page_categories, limit=limit, cursor=cursor)
-
     async def async_get_playground(self):
         """Read one durable virtual board without any provider operation."""
-        return await self._read(self._repository.get_playground)
+        return await self._read(partial(_get_playground, self._repository, self._history))
 
     async def async_publish_playground(self, message, revision):
         """Commit one revision-checked virtual Current update, never a device send."""
-        return await self._call(self._repository.publish_playground, message, revision)
+        from .publication_scope import ROTATION_DELIVERY
+
+        delivery = ROTATION_DELIVERY.get()
+        return await self._call(
+            partial(_publish_playground_current, self._repository, self._history),
+            message,
+            revision,
+            delivery.settlement if delivery is not None else None,
+        )
 
     def _history_owner(self):
         if self._history is None:
@@ -740,7 +594,7 @@ class LibraryService:
             if type(repository) is InstallationRepository:
                 repository = repository.repository
             from .connected_library_repository import is_connected_repository
-            from .native_playground_storage import access
+            from .native_playground_authority import access
 
             if is_connected_repository(repository):
                 access(repository).check()
@@ -785,23 +639,34 @@ class LibraryService:
                     dispatch,
                     self._templates,
                     payload,
-                    library=self._repository,
-                    attribution=self.attribution_store,
                 )
             )
         )
 
-    async def async_record_history(self, record, status, revision):
+    async def async_record_history(
+        self,
+        record,
+        status,
+        revision,
+        *,
+        original=None,
+        schedule=None,
+        activity=(),
+    ):
         """Internal acknowledged-capture admission; never sends or retries a board."""
+        if schedule is not None and schedule.store is not self._schedules:
+            raise HistoryError("invalid_history_publication")
         record, status, revision = _freeze(record), _freeze(status), _freeze(revision)
-        from .attribution_requests import history
-
         return await self._call(
             partial(
-                history,
-                partial(self._history_owner().append, record, status, revision),
-                self.attribution_store,
+                self._history_owner().append,
                 record,
+                status,
+                revision,
+                original=original,
+                attribution=self.attribution_store,
+                schedule=schedule,
+                activity=activity,
             )
         )
 
@@ -813,11 +678,11 @@ class LibraryService:
 
         if self._schedules is None or type(payload) is not str or len(payload) > 16384:
             raise LibraryError("schedules_unavailable")
-        from .attribution_requests import request
+        from .attribution_requests import schedule
 
         return await self._call(
             partial(
-                request,
+                schedule,
                 partial(
                     dispatch,
                     self._schedules,
@@ -829,7 +694,6 @@ class LibraryService:
                 self.attribution_store,
                 actor,
                 payload,
-                schedule=True,
                 computer=computer,
             )
         )
@@ -838,36 +702,36 @@ class LibraryService:
         """Only the successful-read owner calls this; not a browser append command."""
         return await self._call(self._history_owner().observe, record, revision)
 
-    async def async_publish_with_history(self, record, current_revision, history_revision):
+    async def async_publish_with_history(
+        self,
+        record,
+        current_revision,
+        history_revision,
+        *,
+        schedule=None,
+        activity=(),
+    ):
         """Retain one atomic virtual Current/History commit through cancellation."""
+        if schedule is not None and schedule.store is not self._schedules:
+            raise HistoryError("invalid_history_publication")
         record, current_revision, history_revision = (
             _freeze(record),
             _freeze(current_revision),
             _freeze(history_revision),
         )
         history = self._history_owner()
-        from .attribution_requests import history as attributed_history
-
         return await self._call(
             partial(
-                attributed_history,
-                partial(
-                    _publish_with_history,
-                    self._repository,
-                    history,
-                    record,
-                    current_revision,
-                    history_revision,
-                ),
-                self.attribution_store,
+                _publish_with_history,
+                self._repository,
+                history,
                 record,
+                current_revision,
+                history_revision,
+                self.attribution_store,
+                schedule,
+                activity,
             ),
-        )
-
-    async def async_backup_history(self, destination, *, timeout=30):
-        """Create an explicit private verified pair on the same retained worker."""
-        return await self._call(
-            partial(_backup_history, self._repository, self._history_owner()), destination, timeout
         )
 
     async def async_backup_content(self, destination, *, timeout=30):
@@ -880,8 +744,6 @@ class LibraryService:
                 self._templates,
                 self._schedules,
                 attribution=self.attribution_store,
-                profiles=getattr(self, "legacy_profiles", None),
-                adoption=self._adoption_receipts,
             ),
             destination,
             timeout,

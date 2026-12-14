@@ -5,7 +5,9 @@ import {RotationEditor} from '../../custom_components/vestahome/frontend/rotatio
 import {LibraryPanel} from '../../custom_components/vestahome/frontend/library-panel.js';
 
 const id=n=>n.toString(16).padStart(8,'0')+'-1111-4111-8111-111111111111';
-const flush=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
+const flush=async()=>{for(let i=0;i<24;i++)await Promise.resolve();};
+const authority={collection:id(8),generation:'3',policy_revision:'2'};
+const existing={id:id(3),revision:'4',name:'Existing',category_id:id(1),kind:'rotation',trashed:false,can_edit:true,private:false};
 function node(tag){
   return {tag,dataset:{},children:[],value:'',textContent:'',isConnected:false,attributes:{},classList:{add(){}},
     append(...children){for(const child of children){child.parent=this;this.children.push(child);}},replaceChildren(...children){this.children=[];this.append(...children);},
@@ -14,16 +16,20 @@ function node(tag){
     querySelectorAll(selector){return this.children.flatMap(child=>[...(selector==='[data-close]'&&Object.hasOwn(child.dataset||{},'close')?[child]:[]),...(child.querySelectorAll?.(selector)||[])]);},
     querySelector(selector){if(selector==='.primary')return this.children.find(child=>child.dataset?.buttonFamily==='Primary');return null;}};
 }
-async function fixture(action,{items=[],saved=null}={}){
+async function fixture(action,{match=null,original=null}={}){
   const previousDocument=globalThis.document,previousOption=globalThis.Option;globalThis.document={createElement:node};globalThis.Option=class{constructor(text,value){this.text=text;this.value=value;this.dataset={};}};
   try{
-    const dialogs=[],calls=[],fields=new Map([['[data-rotation-name]',{value:'Draft title'}],['[data-rotation-category]',{value:id(1)}]]),editor={entries:[{},{}],saved,host:{querySelector:selector=>fields.get(selector)},
-      owner:{names:{normalize(value){const name=value.trim();if(!name||name.length>80)throw Error('invalid');return name;},key:value=>value.trim().toUpperCase()},client:{async mutate(command,args){calls.push({command,args});return {status:'committed',references:[{id:args.identity,revision:'9'}]};}}},
+    const dialogs=[],calls=[],requests=[],fields=new Map([['[data-rotation-name]',{value:'Draft title'}],['[data-rotation-category]',{value:id(1)}]]),editor={entries:[{},{}],saved:original,host:{querySelector:selector=>fields.get(selector)},
+      owner:{names:{normalize(value){const name=value.trim();if(!name||name.length>80)throw Error('invalid');return name;},key:value=>value.trim().toUpperCase()},client:{async ownedPolicy(){return authority;},async mutate(command,args){calls.push({command,args});return {status:'committed',references:[{id:args.identity,revision:'9'}]};}}},
       definition:()=>({entries:[{id:'captured'}]}),draftSnapshot:()=> 'captured-draft',markDraftClean(){this.cleaned=true;},
-      async request(op){return {format:1,generation:'3',entries:op==='rotation_categories'?[{id:id(1),name:'Rotations',parent:null},{id:id(2),name:'Other',parent:id(1)}]:items,next:null};}};
+      async request(op,args,policy){requests.push({op,args,policy});
+        if(op==='rotation_categories')return {format:1,generation:'3',entries:[{id:id(1),name:'Rotations',parent:null},{id:id(2),name:'Other',parent:id(1)}],next:null};
+        if(op==='rotation_metadata')return original;
+        if(op==='rotation_find_name')return {generation:'3',policy_revision:'2',blocked:false,entry:match};
+        assert.fail('Unexpected Save read '+op);}};
     const review=new RotationDraftReview(editor);review.show=(dialog,focus)=>{dialogs.push(dialog);dialog.open=true;focus?.focus();};
     const form=()=>{const dialog=dialogs[0];return {dialog,name:dialog.children[1].children[0],category:dialog.children[2].children[0],error:dialog.children[3],cancel:dialog.children[4].children[0],save:dialog.children[4].children[1]};};
-    await action({review,editor,calls,dialogs,fields,form});
+    await action({review,editor,calls,requests,dialogs,fields,form});
   }finally{if(previousDocument===undefined)delete globalThis.document;else globalThis.document=previousDocument;if(previousOption===undefined)delete globalThis.Option;else globalThis.Option=previousOption;}
 }
 
@@ -48,27 +54,70 @@ test('Enter in the name field submits once while composition and key repeat do n
   let prevented=false;key({key:'Enter',target:controls.name,preventDefault(){prevented=true;}});assert.equal(await pending,true);assert.equal(prevented,true);assert.equal(calls.length,1);
 }));
 
-test('A collision keeps the save form input on cancel and overwrites the captured identity/category only on approval',()=>fixture(async({review,form,calls})=>{
-  const pending=review.save(()=>{});await flush();const controls=form();controls.name.value=' existing ';controls.category.value=id(2);let approve=false;review.overwrite=async()=>approve?'overwrite':'cancel';
+test('A collision keeps the save form input on cancel and overwrites the captured identity/category only on approval',()=>fixture(async({review,form,calls,requests})=>{
+  const pending=review.save(()=>{});await flush();const controls=form();controls.name.value=' existing ';controls.category.value=id(2);let approve=false;
+  review.readReviewedDefinition=async()=>({entries:[]});review.decision=async()=>approve?'overwrite':'cancel';
   await controls.save.onclick();assert.deepEqual(calls,[]);assert.equal(controls.dialog.open,true);assert.equal(controls.name.value,' existing ');assert.equal(controls.category.value,id(2));approve=true;await controls.save.onclick();assert.equal(await pending,true);assert.equal(calls[0].args.identity,id(3));assert.equal(calls[0].args.revision,'4');assert.equal(calls[0].args.category_id,id(1));assert.equal(calls[0].args.name,'Existing');
-},{items:[{id:id(3),revision:'4',name:'Existing',category_id:id(1),ownership:{owner_group:null}}]}));
+  assert.deepEqual(requests.map(row=>row.op),['rotation_categories','rotation_find_name','rotation_find_name','rotation_find_name']);
+},{match:existing}));
 
 test('A same-name record in another ownership namespace is not an overwrite candidate',()=>fixture(async({review,form,calls})=>{
-  review.overwrite=()=>assert.fail('Foreign namespace opened overwrite');const pending=review.save(()=>{});await flush();const controls=form();controls.name.value='Existing';await controls.save.onclick();assert.equal(await pending,true);assert.notEqual(calls[0].args.identity,id(3));assert.equal(calls[0].args.revision,'0');
-},{items:[{id:id(3),revision:'4',name:'Existing',category_id:id(1),ownership:{owner_group:id(10)}}]}));
+  review.decision=()=>assert.fail('Foreign namespace opened overwrite');const pending=review.save(()=>{});await flush();const controls=form();controls.name.value='Existing';await controls.save.onclick();assert.equal(await pending,true);assert.notEqual(calls[0].args.identity,id(3));assert.equal(calls[0].args.revision,'0');
+}));
+
+test('An unavailable name stays in the dialog without revealing a record or sending a write',()=>fixture(async({review,editor,form,calls})=>{
+  const request=editor.request;
+  editor.request=(op,...args)=>op==='rotation_find_name'
+    ?{generation:'3',policy_revision:'2',blocked:true,entry:null}:request.call(editor,op,...args);
+  review.readReviewedDefinition=()=>assert.fail('A blocked name cannot read a preview');
+  const pending=review.save(()=>{});await flush();const controls=form();controls.name.value='Unavailable';
+  await controls.save.onclick();
+  assert.match(controls.error.textContent,/name is unavailable/i);assert.equal(controls.name.value,'Unavailable');
+  assert.equal(controls.name.focused,true);assert.equal(controls.dialog.open,true);assert.deepEqual(calls,[]);
+  controls.cancel.onclick();assert.equal(await pending,false);
+}));
+
+test('A replacement revision that changes during confirmation cannot dispatch a save',()=>fixture(async({review,editor,form,calls,requests})=>{
+  const request=editor.request;let confirmed=false;
+  editor.request=async(op,...args)=>{
+    const reply=await request.call(editor,op,...args);
+    return op==='rotation_find_name'&&confirmed?{...reply,entry:{...reply.entry,revision:'5'}}:reply;
+  };
+  review.readReviewedDefinition=async()=>({entries:[]});
+  review.decision=async()=>{confirmed=true;return 'overwrite';};
+  const pending=review.save(()=>{}),rejection=assert.rejects(pending,/Library changed/);
+  await flush();const controls=form();controls.name.value='Existing';await controls.save.onclick();await rejection;
+  assert.equal(requests.filter(row=>row.op==='rotation_find_name').length,2);
+  assert.deepEqual(calls,[]);assert.equal(editor.cleaned,undefined);
+},{match:existing}));
+
+test('Note overwrite uses one exact preview for confirmation and archive verification',()=>fixture(async({review,editor,form})=>{
+  editor.note=true;editor.product='Note';let previews=0,writes=0;
+  const definition={frequency_minutes:5,duration_minutes:20,entries:[{id:id(4),board:id(7),message:{bits:[[1]]}}]};
+  editor.definition=()=>definition;
+  review.readReviewedDefinition=async(row)=>{assert.equal(row.revision,'4');previews++;return {...definition,duration_minutes:10};};
+  review.decision=async()=> 'overwrite';
+  editor.owner.client.mutate=async(_command,args,proof)=>{
+    writes++;assert.equal(args.id,undefined);assert.equal(args.identity,existing.id);assert.equal(args.private,true);
+    assert.equal(proof.expectedArchive,true);assert.equal(proof.expectedGeneration,'3');
+    return {status:'committed',references:[{id:args.identity,revision:'5'}]};
+  };
+  const pending=review.save(()=>{});await flush();const controls=form();controls.name.value='Existing';await controls.save.onclick();
+  assert.equal(await pending,true);assert.equal(previews,1);assert.equal(writes,1);
+},{match:{...existing,private:true}}));
 
 test('Collision preview is a current authorized point read and stale replacements never open approval',async()=>{
   const message={version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))},definition={version:1,frequency_minutes:5,duration_minutes:20,entries:[1,2].map(index=>({id:id(index),board:id(3),message,transition:null}))};
   for(const change of [null,{revision:'5'},{trashed:true},{can_edit:false},{id:id(9)}]){
-    let preview;const editor={owner:{workspace:{values:new Set(['Blank'])}},async request(op,args){assert.equal(op,'rotation_get');assert.deepEqual(args,{identity:id(3)});return {id:id(3),revision:'4',can_edit:true,trashed:false,definition,...change};}},review=new RotationDraftReview(editor);
-    review.decision=async(title,help,choices,captured)=>{preview=captured;return 'overwrite';};const pending=review.overwrite({id:id(3),revision:'4',name:'Existing'},()=>{});
-    if(change){await assert.rejects(pending,/changed/);assert.equal(preview,undefined);}else{assert.equal(await pending,'overwrite');assert.equal(preview,definition);}
+    const editor={owner:{workspace:{values:new Set(['Blank'])}},async request(op,args){assert.equal(op,'rotation_get');assert.deepEqual(args,{identity:id(3),preview_revision:'4',policy_revision:'2'});return {policy_revision:'2',entry:{id:id(3),revision:'4',can_edit:true,trashed:false,definition,...change}};}},review=new RotationDraftReview(editor);
+    const pending=review.readReviewedDefinition(existing,{collection:authority.collection,policyRevision:'2'},()=>{});
+    if(change)await assert.rejects(pending,/changed/);else assert.equal(await pending,definition);
   }
 });
 
 test('Renaming an edited record without a collision preserves its identity and exact revision',()=>fixture(async({review,form,calls})=>{
   const pending=review.save(()=>{});await flush();const controls=form();controls.name.value='Renamed';await controls.save.onclick();assert.equal(await pending,true);assert.equal(calls[0].args.identity,id(3));assert.equal(calls[0].args.revision,'4');assert.equal(calls[0].args.private,true);
-},{saved:{id:id(3),revision:'4'},items:[{id:id(3),revision:'4',name:'Existing',category_id:id(1),private:true,ownership:{owner_group:id(10)}}]}));
+},{original:{...existing,private:true}}));
 
 test('A noncommitted result cannot mark the draft clean or complete save-before-navigation',()=>fixture(async({review,form,editor})=>{
   editor.owner.client.mutate=async()=>({status:'review_required'});const pending=review.save(()=>{});await flush();const controls=form();controls.name.value='Attempt';await controls.save.onclick();assert.equal(await pending,false);assert.equal(editor.cleaned,undefined);assert.equal(editor.saved,null);
@@ -79,7 +128,7 @@ test('Uncertain writes reject the save, preserve the draft and never report it c
 }));
 
 test('A verified rotation save still completes when the optional projection read fails',()=>fixture(async({review,form,calls,editor})=>{
-  editor.applySavedRotationDelta=async()=>{throw Error('synthetic projection failure');};
+  editor.applyRotationSaveReceipt=async()=>{throw Error('synthetic projection failure');};
   const pending=review.save(()=>{},{refresh:true});await flush();
   const controls=form();controls.name.value='Committed';await controls.save.onclick();
   assert.deepEqual(await pending,{projected:false});
@@ -93,7 +142,7 @@ test('Retired authority and changed drafts cannot submit a save',async()=>{
   });
 });
 
-test('Save reuses complete navigation metadata only under matching live authority and generation',()=>fixture(async({review,editor,form,calls})=>{
+test('Save reuses current category rail and reads only categories when its generation changes',()=>fixture(async({review,editor,form,calls})=>{
   const owned={collection:id(8),policy_revision:'2',generation:'3'};
   const category={id:id(1),name:'Rotations',parent:null};
   const existing={id:id(3),revision:'4',name:'Existing',category_id:category.id};
@@ -102,7 +151,7 @@ test('Save reuses complete navigation metadata only under matching live authorit
   let policy={...owned};
   editor.owner.client.ownedPolicy=async()=>{calls.push('policy');return policy;};
   const request=editor.request;
-  editor.request=(op,args)=>{calls.push(op);return request.call(editor,op,args);};
+  editor.request=async(op,args,scope)=>{calls.push(op);return {...await request.call(editor,op,args,scope),generation:policy.generation};};
   for(const generation of ['3','4']){
     calls.length=0;
     policy={...owned,generation};
@@ -111,7 +160,7 @@ test('Save reuses complete navigation metadata only under matching live authorit
     assert.ok(controls.open);
     controls.oncancel({preventDefault(){}});
     assert.equal(await pending,false);
-    assert.deepEqual(calls,generation==='3'?['policy']:['policy','rotation_categories','rotation_items']);
+    assert.deepEqual(calls,generation==='3'?['policy']:['policy','rotation_categories','policy']);
   }
   policy={...owned,policy_revision:'3'};
   calls.length=0;
@@ -125,8 +174,8 @@ test('A commit notification before the overwrite receipt cannot release Library 
   editor.owner.client.mutate=(_command,args)=>new Promise(resolve=>{
     settle=()=>resolve({status:'committed',references:[{id:args.identity,revision:'5'}]});
   });
-  editor.applySavedRotationDelta=async()=>{assert.equal(ownsLibrary,true);projected=true;return true;};
-  review.overwrite=async()=>'overwrite';
+  editor.applyRotationSaveReceipt=async()=>{assert.equal(ownsLibrary,true);projected=true;return true;};
+  review.readReviewedDefinition=async()=>({entries:[]});review.decision=async()=>'overwrite';
   const pending=review.save(()=>{assert.equal(ownsLibrary,true);},{refresh:true});
   void pending.then(()=>{ownsLibrary=false;});
   await flush();
@@ -145,7 +194,7 @@ test('A commit notification before the overwrite receipt cannot release Library 
   assert.deepEqual(await pending,{projected:true});
   assert.equal(projected,true);
   assert.equal(editor.committingSaveDialog,null);
-},{items:[{id:id(3),revision:'4',name:'Existing',category_id:id(1),ownership:{owner_group:null}}]}));
+},{match:existing}));
 
 test('An overwrite with a verified archive advances the retained board page without refreshing it',async()=>{
   const collection=id(1),identity=id(2),archive=id(3),category=id(4),policy_revision='4';
@@ -155,8 +204,7 @@ test('An overwrite with a verified archive advances the retained board page with
   const deleted={...active,id:archive,revision:'1',trashed:true};
   const result={generation:'6',references:[{id:identity,revision:'2'},{id:archive,revision:'1'}],
     delta:{format:1,collection,policy_revision,base_generation:'5',generation:'6',entries:[],category_order:null,rotations:[active,deleted]}};
-  const context={categories:{entries:[]},items:{generation:'5',entries:[{...active,revision:'1'}]},
-    categoryScope:{expectedCollection:collection,expectedPolicyRevision:policy_revision},
+  const context={categories:{entries:[],generation:'5',collection,policyRevision:policy_revision},
     args:{identity,name:active.name,category_id:category}};
   for(const mismatch of [false,true]){
     const anchor={collection_id:collection,generation:'5',scope:['catalog-items',null,false],identity:id(7)};
@@ -164,9 +212,10 @@ test('An overwrite with a verified archive advances the retained board page with
     const owner={view:'boards',pageScope:scope,categoryPage:{generation:'5'},pageEntries:boardRows,
       itemPageAnchor:anchor,rotationBlank:{generation:'5'},
       client:{catalog:true,async ownedPolicy(){return {collection,policy_revision,generation:mismatch?'7':'6'};}}};
-    let rows;const editor={owner,saved:{revision:'2'},rotationsNav:{open:false},navigation:{update(_categories,value){rows=value;}},
+    let rows;const editor={owner,saved:{revision:'2'},rotationsNav:{open:false},navigation:{loaded:true,generation:'5',collection,
+      policyRevision:policy_revision,items:[{...active,revision:'1'}],update(_categories,value){rows=value;}},
       applyCategoryOrder(){},markDraftClean(){},render(){}};
-    assert.equal(await RotationEditor.prototype.applySavedRotationDelta.call(editor,result,context,()=>{}),!mismatch);
+    assert.equal(await RotationEditor.prototype.applyRotationSaveReceipt.call(editor,result,context,()=>{}),!mismatch);
     assert.equal(owner.pageEntries,boardRows);
     assert.equal(owner.itemPageAnchor.generation,mismatch?'5':'6');
     assert.equal(owner.categoryPage.generation,mismatch?'5':'6');

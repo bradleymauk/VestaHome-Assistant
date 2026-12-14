@@ -1,72 +1,71 @@
-"""Schema definitions for the role-bound Library and its product extension."""
+"""Schema definitions for the role-bound Library."""
 
 from .domain.connected_access import COLOR_FIELD, group_identity
 from .domain.connected_ownership import Ownership
-from .library_catalog_schema import initialize_catalog_candidate
-from .library_database import LibraryStorageError
+from .library_catalog_schema import require_fresh_catalog_transaction, seed_catalog
+from .library_database import APPLICATION_ID, LibraryStorageError, _identity
+from .library_recent import time_key
 from .library_records import _timestamp
+from .library_schema import create_schema, schema_statements
 from .library_validation_pages import metadata_rows
 
-SCHEMA_VERSION = 7
-PRODUCT_SCHEMA_VERSION = 9
-OPERATION_PRODUCT_VERSION = 10
+OPERATION_PRODUCT_VERSION = 18
 OPERATION_PRODUCT_COLUMN = (
     "product TEXT NOT NULL DEFAULT 'Flagship' CHECK(product IN ('Flagship','Note'))"
 )
-NOTE_OPERATION_TABLE = (
-    "CREATE TABLE note_library_operations (sequence INTEGER PRIMARY KEY "
-    "REFERENCES connected_operations(sequence) ON DELETE CASCADE) STRICT"
+PRODUCT_BROWSE_INDEXES = (
+    "CREATE INDEX product_item_order ON items(device_type,trashed,rank DESC,id)",
+    "CREATE INDEX product_category_order ON items(device_type,trashed,category_id,rank DESC,id)",
+    f"CREATE INDEX product_saved_recent ON items(device_type,{time_key('captured_utc')} DESC,id) WHERE trashed=0",
+    f"CREATE INDEX product_deleted_recent ON items(device_type,{time_key('deleted_utc')} DESC,id) WHERE trashed=1",
 )
 
 
-def product_items_statement():
-    """Match SQLite's canonical spelling after the checked table rename."""
-    from .library_schema import schema_statements
-
-    return next(
-        statement.replace("CREATE TABLE items ", 'CREATE TABLE "items" ', 1)
-        for statement in schema_statements(products=True)
-        if statement.startswith("CREATE TABLE items ")
+def connected_statements():
+    from . import (
+        connected_board_deletions,
+        connected_board_savers,
+        rotation_delivery_feed,
+        rotation_history_savers,
     )
 
-
-def scoped_name_index():
-    # Uniqueness is checked in the owning IMMEDIATE transaction over stable
-    # ownership. A global unique index cannot represent lossless link collisions.
-    return "CREATE INDEX active_item_names ON items(device_type,name_key) WHERE trashed=0"
-
-
-def connected_statements(*, operation_product=False):
     return (
-        "CREATE TABLE item_ownership (id TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE, "
-        "owner_group TEXT,creator_computer TEXT,private INTEGER NOT NULL CHECK(private IN (0,1)),"
-        "lineage TEXT NOT NULL,CHECK((owner_group IS NULL AND creator_computer IS NULL AND private=0) "
-        "OR (owner_group IS NOT NULL AND creator_computer IS NOT NULL))) STRICT",
-        "CREATE INDEX ownership_groups ON item_ownership(owner_group,private,id)",
-        "CREATE INDEX ownership_lineage ON item_ownership(lineage,id)",
-        "CREATE TABLE connected_operations (sequence INTEGER PRIMARY KEY REFERENCES receipts(sequence) ON DELETE CASCADE,"
-        "actor BLOB NOT NULL CHECK(length(actor)=32),policy_revision INTEGER NOT NULL CHECK(policy_revision>=0),"
-        "generation INTEGER NOT NULL CHECK(generation>=0),warning INTEGER NOT NULL CHECK(warning IN (0,1))"
-        + (", " + OPERATION_PRODUCT_COLUMN if operation_product else "")
-        + ") STRICT",
+        (
+            "CREATE TABLE item_ownership (id TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE, "
+            "owner_group TEXT,creator_computer TEXT,private INTEGER NOT NULL CHECK(private IN (0,1)),"
+            "lineage TEXT NOT NULL,CHECK((owner_group IS NULL AND creator_computer IS NULL AND private=0) "
+            "OR (owner_group IS NOT NULL AND creator_computer IS NOT NULL))) STRICT",
+            "CREATE INDEX ownership_groups ON item_ownership(owner_group,private,id)",
+            "CREATE INDEX ownership_lineage ON item_ownership(lineage,id)",
+            "CREATE TABLE connected_operations (sequence INTEGER PRIMARY KEY REFERENCES receipts(sequence) ON DELETE CASCADE,"
+            "actor BLOB NOT NULL CHECK(length(actor)=32),policy_revision INTEGER NOT NULL CHECK(policy_revision>=0),"
+            "generation INTEGER NOT NULL CHECK(generation>=0),warning INTEGER NOT NULL CHECK(warning IN (0,1))"
+            + ", "
+            + OPERATION_PRODUCT_COLUMN
+            + ") STRICT",
+        )
+        + PRODUCT_BROWSE_INDEXES
+        + (
+            connected_board_savers.STATEMENT,
+            connected_board_deletions.STATEMENT,
+            rotation_history_savers.STATEMENT,
+            rotation_delivery_feed.STATEMENT,
+        )
     )
 
 
-def initialize(connection, text, collection_id, *, products=False, operation_product=False):
+def initialize(connection, text, collection_id):
     """Only an empty, explicitly owned transaction; caller owns rollback/commit."""
-    initialize_catalog_candidate(connection, text, collection_id, products=products)
-    connection.execute("DROP INDEX active_item_names")
-    connection.execute(scoped_name_index())
-    for statement in connected_statements(operation_product=operation_product):
+    from .rotation_delivery_feed import seed
+
+    require_fresh_catalog_transaction(connection)
+    create_schema(connection, _identity(collection_id), schema_statements())
+    seed_catalog(connection, text)
+    for statement in connected_statements():
         connection.execute(statement)
-    if products and not operation_product:
-        connection.execute(NOTE_OPERATION_TABLE)
-    version = (
-        OPERATION_PRODUCT_VERSION
-        if operation_product
-        else (PRODUCT_SCHEMA_VERSION if products else SCHEMA_VERSION)
-    )
-    connection.execute(f"PRAGMA user_version={version}")
+    seed(connection)
+    connection.execute(f"PRAGMA application_id={APPLICATION_ID}")
+    connection.execute(f"PRAGMA user_version={OPERATION_PRODUCT_VERSION}")
 
 
 def validate_connected(records, check_deadline):

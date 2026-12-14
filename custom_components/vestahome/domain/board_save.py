@@ -165,26 +165,17 @@ class BoardSaveIntent:
 
     @classmethod
     def from_document(cls, value):
-        if type(value) is not dict or set(value) not in (
-            {
-                "before",
-                "after",
-                "native_before",
-                "native_after",
-                "completed",
-            },
-            {
-                "before",
-                "after",
-                "native_before",
-                "native_after",
-                "completed",
-                "actor_id",
-                "operation_id",
-            },
-        ):
+        if type(value) is not dict or set(value) != {
+            "before",
+            "after",
+            "native_before",
+            "native_after",
+            "completed",
+            "actor_id",
+            "operation_id",
+        }:
             raise BoardSettingsError("invalid_board_settings")
-        actor, operation = value.get("actor_id"), value.get("operation_id")
+        actor, operation = value["actor_id"], value["operation_id"]
         if (actor is None) != (operation is None):
             raise BoardSettingsError("invalid_board_settings")
         if actor is not None:
@@ -211,8 +202,36 @@ class BoardSaveIntent:
         ):
             raise BoardSettingsError("invalid_board_settings")
         keys = {row.entry_id for row in old}
-        # Reuse the admitted metadata edit contract, including retained removed references.
-        expected = before.edit(
+        preference_only = (
+            old == new and before.profiles == after.profiles and before.hidden == after.hidden
+        )
+        if (
+            preference_only
+            and before.preferred == VIRTUAL_NOTE_STARTUP_ENTRY_ID
+            and after.preferred is None
+        ):
+            expected = before.clear_hidden_note_startup()
+        elif (
+            preference_only
+            and after.preferred is not None
+            and (before.preferred, before.note_startup_revision)
+            != (after.preferred, after.note_startup_revision)
+        ):
+            expected = before.select_startup(
+                str(before.revision),
+                after.preferred,
+                available=keys,
+                note_revision=after.note_startup_revision,
+            )
+        else:
+            expected = cls._full_edit(before, after, keys)
+        if expected != after:
+            raise BoardSettingsError("invalid_board_settings")
+        return cls(before, after, old, new, value["completed"], actor, operation)
+
+    @staticmethod
+    def _full_edit(before, after, keys):
+        return before.edit(
             {
                 "revision": str(before.revision),
                 "appearances": [
@@ -225,12 +244,8 @@ class BoardSaveIntent:
             keys,
             hidden_entry_ids=list(after.hidden),
             virtual_note_admitted=after.preferred == VIRTUAL_NOTE_STARTUP_ENTRY_ID,
-            mark_startup_preference=after.note_startup_migrated,
             note_startup_revision=after.note_startup_revision,
         )
-        if expected != after:
-            raise BoardSettingsError("invalid_board_settings")
-        return cls(before, after, old, new, value["completed"], actor, operation)
 
     def document(self):
         return {
@@ -239,11 +254,8 @@ class BoardSaveIntent:
             "native_before": [row.document() for row in self.native_before],
             "native_after": [row.document() for row in self.native_after],
             "completed": self.completed,
-            **(
-                {"actor_id": self.actor_id, "operation_id": self.operation_id}
-                if self.actor_id is not None or self.operation_id is not None
-                else {}
-            ),
+            "actor_id": self.actor_id,
+            "operation_id": self.operation_id,
         }
 
     def accepts(self, state, current):

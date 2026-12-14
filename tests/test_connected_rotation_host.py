@@ -40,12 +40,22 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         return definition, access, item
 
     async def test_actual_owner_runs_and_uses_the_existing_scheduler_clock(self):
+        from unittest.mock import patch
+
+        from custom_components.vestahome.history_installation import HistoryInstallation
+
+        history = self.library.service._history = HistoryInstallation(
+            self.directory / "history.sqlite3"
+        )
+        await self.worker(history.initialize)
+        records = await self.worker(lambda: history.repository)
         rotations = self.library.connected_rotations
         ticks = [0]
         rotations.clock = lambda: self.now
         rotations.runtime.clock = lambda: ticks[0]
         definition, access, _ = await self.rotation(private=True)
-        run = await rotations.start(access, BOARD, definition, "Synthetic", str(uuid4()), live)
+        with patch.object(records, "_after_commit", side_effect=OSError("lost worker reply")):
+            run = await rotations.start(access, BOARD, definition, "Synthetic", str(uuid4()), live)
         self.assertEqual(run.last.outcome, SlotOutcome.PUBLISHED)
         self.assertEqual(len(self.sends), 1)
         ticks[0] = 5 * TICKS_PER_MINUTE
@@ -53,6 +63,84 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         self.assertEqual(len(self.sends), 2)
         current = await rotations.call(rotations.store.original, run.id)
         self.assertEqual([slot.slot for slot in current.slots], [0, 1])
+
+    async def test_virtual_flagship_recovers_atomic_current_slot_and_activity(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from custom_components.vestahome.domain.assistant_playground import (
+            assistant_playground_identity,
+        )
+        from custom_components.vestahome.domain.rotation_execution import RunError
+        from custom_components.vestahome.history_installation import HistoryInstallation
+        from custom_components.vestahome.playground_presentation import AssistantPlaygroundTarget
+        from custom_components.vestahome.publication_activity import PublicationActivity
+        from tests.test_connected_playground_publication import playground_type
+
+        history = HistoryInstallation(self.directory / "history.sqlite3")
+        service = self.library.service
+        service._history = history
+        await self.worker(history.initialize)
+        records = await self.worker(lambda: history.repository)
+        target = playground_type()(self.library, target_id="virtual", name=lambda: "Playground")
+        await target.async_start()
+        self.addAsyncCleanup(target.async_shutdown)
+        coordinator = self.library.shared_settings.host.store.context[0]
+        descriptor = AssistantPlaygroundTarget(
+            assistant_playground_identity(coordinator), "virtual", "Heart"
+        )
+        self.library.assistant_playground = lambda: descriptor
+        rotations = self.library.connected_rotations
+        rotations.resolve = lambda native: target if native == "virtual" else None
+        ticks = [0]
+        rotations.runtime.clock = lambda: ticks[0]
+
+        def activity(identity, *, note, source):
+            return PublicationActivity(str(uuid4()), identity, note, source, "2026-10-19T12:00:00Z")
+
+        service.publication_activity = SimpleNamespace(capture=activity)
+        self.addCleanup(delattr, service, "publication_activity")
+        definition, access, _ = await self.rotation()
+        operation = str(uuid4())
+        with patch.object(records, "_after_commit", side_effect=OSError("lost worker reply")):
+            first = await rotations.start(
+                access, descriptor.identity, definition, "Virtual Rotation", operation, live
+            )
+        self.assertEqual(first.last.outcome, SlotOutcome.PUBLISHED)
+        self.assertEqual((await service.async_get_playground()).revision, 1)
+        self.assertEqual(target._snapshot.revision, 1)
+
+        def events(connection, _state):
+            return connection.execute(
+                "SELECT entry_id,note,source FROM publication_activity ORDER BY sequence"
+            ).fetchall()
+
+        reopened = HistoryInstallation(records._path)
+        await self.worker(reopened.validate_startup)
+        self.assertEqual(
+            await self.worker(lambda: reopened.repository._run(events)),
+            [("virtual", 0, "rotation")],
+        )
+        ticks[0] = 5 * TICKS_PER_MINUTE
+        await rotations.tick()
+        self.assertEqual((await service.async_get_playground()).revision, 2)
+
+        ticks[0] = 10 * TICKS_PER_MINUTE
+        with (
+            patch.object(records, "_before_commit", side_effect=OSError("rollback")),
+            self.assertRaises(RunError),
+        ):
+            await rotations.tick()
+        original = await rotations.call(rotations.store.original, first.id)
+        self.assertEqual(
+            [slot.outcome for slot in original.slots],
+            [SlotOutcome.PUBLISHED, SlotOutcome.PUBLISHED, SlotOutcome.UNCERTAIN],
+        )
+        self.assertEqual((await service.async_get_playground()).revision, 2)
+        self.assertEqual(
+            await self.worker(lambda: reopened.repository._run(events)),
+            [("virtual", 0, "rotation")] * 2,
+        )
 
     def note_rotation(self):
         from custom_components.vestahome.domain.rotation_sources import BLANK_SOURCE_ID
@@ -74,12 +162,37 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         return owner, definition
 
     async def test_note_rotates_on_the_same_clock_and_recovers_verified_original(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
         from custom_components.vestahome.domain.assistant_playground import (
             VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
         )
         from custom_components.vestahome.domain.rotation_json import to_data
+        from custom_components.vestahome.history_installation import HistoryInstallation
+        from custom_components.vestahome.note_history_store import NoteHistoryStore
+        from custom_components.vestahome.publish_action_dispatch import ROTATION_ACTION_METADATA
 
         owner, definition = self.note_rotation()
+        installation = self.library.service._history = HistoryInstallation(
+            self.directory / "history.sqlite3"
+        )
+        await self.worker(installation.initialize)
+        history = await self.worker(lambda: installation.repository)
+        owner._store = NoteHistoryStore(history, self.store, execute=self.worker)
+        await self.worker(owner._store.initialize_note_target)
+        slots = []
+        events = []
+
+        def record_activity(kind, **_):
+            if kind == "rotation_member":
+                events.append(kind)
+
+        owner._activity = record_activity
+        owner._action_provider = lambda: SimpleNamespace(
+            capture=lambda *_args, **_kwargs: ROTATION_ACTION_METADATA.get(),
+            acknowledged=slots.append,
+        )
         wave = RotationTransition("column", step_interval_ms=45, step_size=4)
         definition = replace(
             definition,
@@ -101,15 +214,48 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
             name="Note rotation",
             definition=to_data(definition),
         )
-        executed = await self.send(
-            "alice",
-            "rotation_publish_execute",
-            collection=collection,
-            operation=operation,
-            permit=prepared["permit"],
-            confirmed=False,
-        )
-        self.assertTrue(executed["first_acknowledged"])
+
+        def checked_settlement(connection):
+            self.assertFalse(slots)
+            self.assertFalse(events)
+            self.assertEqual(
+                connection.execute(
+                    "SELECT revision FROM board_settings.target_preferences "
+                    "WHERE target_id='vestahome-virtual-note'"
+                ).fetchone(),
+                (1,),
+            )
+            row = connection.execute(
+                "SELECT json_extract(record,'$.slots[0].outcome') "
+                "FROM publication_rotation.rotation_runs WHERE id=?",
+                (operation,),
+            ).fetchone()
+            self.assertEqual(row, ("published",))
+
+        failures = []
+        publish = rotations.runtime.publish
+
+        async def recorded_publish(*args):
+            try:
+                return await publish(*args)
+            except Exception as error:
+                failures.append(error)
+                raise
+
+        with (
+            patch.object(history, "_before_commit", checked_settlement),
+            patch.object(rotations.runtime, "publish", recorded_publish),
+        ):
+            executed = await self.send(
+                "alice",
+                "rotation_publish_execute",
+                collection=collection,
+                operation=operation,
+                permit=prepared["permit"],
+                confirmed=False,
+            )
+        self.assertTrue(executed["first_acknowledged"], failures)
+        self.assertEqual(len(events), 1)
         snapshot = await owner.snapshot()
         self.assertEqual(snapshot["revision"], 1)
         self.assertEqual(
@@ -120,19 +266,25 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
             "alice",
             "target_current",
             collection=collection,
-            product="Note",
-            target=snapshot["target_id"],
+            target=VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
         )
-        self.assertEqual(paired["rotation_transition"], snapshot["rotation_transition"])
+        self.assertEqual(paired["note"]["rotation_transition"], snapshot["rotation_transition"])
         ticks[0] = 5 * TICKS_PER_MINUTE
         await rotations.tick()
         original = await self.send(
             "alice", "rotation_publish_original", collection=collection, operation=operation
         )
         self.assertEqual(original["acknowledged_slots"], 2)
+        self.assertEqual(len(events), 2)
+        self.assertEqual(
+            slots,
+            [(operation, str(entry.id), index) for index, entry in enumerate(definition.entries)],
+        )
         snapshot = await owner.snapshot()
         self.assertEqual(snapshot["revision"], 2)
         self.assertEqual(snapshot["rotation_transition"], {})
+        _, board_history = await self.worker(history.list_metadata)
+        self.assertFalse(board_history)
         history = await self.send(
             "controller", "rotation_history_mixed", collection=collection, product="Note"
         )
@@ -174,12 +326,10 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
 
     async def verify_paired_note_rotation_history(self, collection, operation, revision):
         from custom_components.vestahome.history_repository import HistoryRepository
-        from tests.note_history_fixture import prepare_offline_candidate
 
         def prepare():
             history = HistoryRepository(self.directory / "note-rotation-history.sqlite3")
             history.create()
-            prepare_offline_candidate(history)
             self.library.service._history = history
 
         await self.worker(prepare)
@@ -206,14 +356,24 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
 
     async def test_note_scheduled_rotation_uses_the_shared_claim_and_target(self):
         from datetime import timedelta
+        from unittest.mock import patch
 
         from custom_components.vestahome.domain.assistant_playground import (
             VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
         )
         from custom_components.vestahome.domain.publication_content import encode
+        from custom_components.vestahome.history_installation import HistoryInstallation
+        from custom_components.vestahome.note_history_store import NoteHistoryStore
         from tests.test_scheduling import definition, request
 
         owner, rotation = self.note_rotation()
+        installation = self.library.service._history = HistoryInstallation(
+            self.directory / "history.sqlite3"
+        )
+        await self.worker(installation.initialize)
+        history = await self.worker(lambda: installation.repository)
+        owner._store = NoteHistoryStore(history, self.store, execute=self.worker)
+        await self.worker(owner._store.initialize_note_target)
         self.library.connected_rotations.clock = lambda: self.now
         snapshot = await self.worker(self.store.snapshot)
         fields = definition(target=VIRTUAL_NOTE_PLAYBACK_TARGET_ID) | {"message": encode(rotation)}
@@ -224,7 +384,23 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         self.assertEqual(result["entries"][0]["id"], change["id"])
         await self.library.scheduler.tick()
         self.now += timedelta(minutes=1)
-        await self.library.scheduler.tick()
+
+        def check_atomic_parent(connection):
+            self.assertIsNone(
+                connection.execute(
+                    "SELECT occurrence_state FROM note_ledger.schedule_occurrences WHERE id=?",
+                    (change["id"],),
+                ).fetchone()
+            )
+            slots = connection.execute(
+                "SELECT json_extract(record,'$.slots[0].outcome') "
+                "FROM publication_rotation.rotation_runs"
+            ).fetchall()
+            self.assertEqual(slots, [("published",)])
+
+        with patch.object(history, "_before_commit", side_effect=check_atomic_parent) as commit:
+            await self.library.scheduler.tick()
+        commit.assert_called_once()
         self.assertEqual((await owner.snapshot())["revision"], 1)
         await self.library.scheduler.tick()
         self.assertEqual((await owner.snapshot())["revision"], 1)
@@ -233,6 +409,105 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         original = await self.send("alice", "schedule_original", **args)
         self.assertEqual(original["outcome"], "committed")
         self.assertEqual((await owner.snapshot())["revision"], 1)
+
+    async def test_running_note_rotation_settles_after_due_board_without_replay(self):
+        from datetime import UTC, datetime, timedelta
+
+        from custom_components.vestahome.domain.assistant_playground import (
+            VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
+        )
+        from custom_components.vestahome.history_installation import HistoryInstallation
+        from custom_components.vestahome.note_history_store import NoteHistoryStore
+        from custom_components.vestahome.note_playground import NotePlayground
+        from tests.test_note_playground import frame_with
+
+        owner, rotation = self.note_rotation()
+        path = self.directory / "history.sqlite3"
+        installation = self.library.service._history = HistoryInstallation(path)
+        await self.worker(installation.initialize)
+        history = await self.worker(lambda: installation.repository)
+        owner._store = NoteHistoryStore(history, self.store, execute=self.worker)
+        await self.worker(owner._store.initialize_note_target)
+        scheduler = self.library.scheduler
+        scheduler.virtual_note_host = self.library
+        self.now = (datetime.now(UTC) + timedelta(days=1)).replace(
+            hour=12, minute=0, second=0, microsecond=0
+        )
+        events = []
+
+        def activity(kind, **_):
+            events.append(kind)
+
+        owner._activity = activity
+        target = VIRTUAL_NOTE_PLAYBACK_TARGET_ID
+        due = self.now + timedelta(minutes=5)
+        frame = frame_with("A")
+        queued = await self.send(
+            "alice",
+            "schedule_change",
+            product="Note",
+            change=dict(
+                op="create",
+                store_id=target,
+                generation=str((await owner.schedules())["revision"]),
+                request_id=str(uuid4()),
+                id=str(uuid4()),
+                definition=dict(
+                    target_id=target,
+                    local=due.strftime("%Y-%m-%dT%H:%M"),
+                    repeat="once",
+                    message=frame.to_data(),
+                    options={},
+                ),
+            ),
+            private=False,
+            confirmed=False,
+        )
+        self.assertEqual(len(queued["entries"]), 1)
+        rotations = self.library.connected_rotations
+        ticks = [0]
+        rotations.clock = lambda: self.now
+        rotations.runtime.clock = lambda: ticks[0]
+        access = await self.worker(
+            partial(self.library.connected_library.authority.capture, self.actors["alice"])
+        )
+        run = await rotations.start(access, target, rotation, "Note rotation", str(uuid4()), live)
+        self.assertEqual(run.last.outcome, SlotOutcome.PUBLISHED)
+        await scheduler.tick()
+        _, before_due_revision = await owner.read()
+
+        self.now = due
+        ticks[0] = 5 * TICKS_PER_MINUTE
+        await scheduler.tick()
+        expected = ["rotation_started", "rotation_member", "published", "rotation_member"]
+        self.assertEqual(events, expected)
+        final_frame = (NoteMessage.blank(), before_due_revision + 2)
+        self.assertEqual(await owner.read(), final_frame)
+        self.assertEqual((await owner.schedules())["entries"], [])
+        state, (board,) = await self.worker(history.list_metadata)
+        captured = await self.worker(partial(history.get, board.identity, state.revision))
+        self.assertEqual(captured.message, frame)
+        reopened = self.library.service._history = HistoryInstallation(path)
+        await self.worker(reopened.validate_startup)
+        history = await self.worker(lambda: reopened.repository)
+        owner = self.library.note_playground = NotePlayground(
+            NoteHistoryStore(history, self.store, execute=self.worker), activity=activity
+        )
+        await scheduler.tick()
+        self.assertEqual(await owner.read(), final_frame)
+        self.assertEqual(
+            [event for event in events if event in ("published", "rotation_member")],
+            ["rotation_member", "published", "rotation_member"],
+        )
+        reopened_state, reopened_records = await self.worker(history.list_metadata)
+        self.assertEqual(
+            (reopened_state.revision, tuple(reopened_records)), (state.revision, (board,))
+        )
+        original = await rotations.call(rotations.store.original, run.id)
+        self.assertEqual(
+            [slot.slot for slot in original.slots if slot.outcome == SlotOutcome.PUBLISHED], [0, 1]
+        )
+        self.assertFalse(self.sends)
 
     async def test_note_scheduled_rotation_resume_requires_visible_target(self):
         from custom_components.vestahome.domain.assistant_playground import (

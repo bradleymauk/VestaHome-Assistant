@@ -13,18 +13,7 @@ STATEMENT = (
 )
 
 
-def present(connection):
-    return (
-        connection.execute("SELECT 1 FROM sqlite_schema WHERE name=?", (TABLE,)).fetchone()
-        is not None
-    )
-
-
 def validate(connection, check):
-    if connection.execute("SELECT sql FROM sqlite_schema WHERE name=?", (TABLE,)).fetchone() != (
-        STATEMENT,
-    ):
-        raise LibraryStorageError("invalid_library_store")
     for identity, actor in metadata_rows(connection, TABLE, ("id", "actor")):
         check()
         _identity(identity)
@@ -33,18 +22,15 @@ def validate(connection, check):
 
 
 def read(connection, identity):
-    if present(connection):
-        row = connection.execute(
-            "SELECT actor FROM connected_board_deletions WHERE id=?", (identity,)
-        ).fetchone()
-        if row:
-            return row[0]
-    return None
+    row = connection.execute(
+        "SELECT actor FROM connected_board_deletions WHERE id=?", (identity,)
+    ).fetchone()
+    return row[0] if row else None
 
 
 def read_many(connection, identities):
     """Read deletion evidence only for authorized Deleted members of this batch."""
-    if not identities or not present(connection):
+    if not identities:
         return {}
     placeholders = ",".join("?" for _ in identities)
     return dict(
@@ -58,10 +44,9 @@ def read_many(connection, identities):
 def record(connection, identities, actor):
     if not identities:
         return
-    if not present(connection):
-        connection.execute(STATEMENT)
     deleter = ASSISTANT_ACTOR if actor.controller else computer_actor(actor.client)
     connection.executemany(
-        "INSERT INTO connected_board_deletions VALUES(?,?) ON CONFLICT(id) DO UPDATE SET actor=excluded.actor",
+        "INSERT INTO connected_board_deletions VALUES(?,?) ON CONFLICT(id) DO UPDATE "
+        "SET actor=excluded.actor WHERE actor IS NOT excluded.actor",
         ((identity, deleter) for identity in identities),
     )

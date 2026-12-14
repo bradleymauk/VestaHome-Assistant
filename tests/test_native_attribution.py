@@ -3,9 +3,11 @@
 import ast
 import asyncio
 import json
+import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from contextvars import ContextVar
 from dataclasses import replace
 from pathlib import Path
@@ -28,7 +30,7 @@ from custom_components.vestahome.domain.configuration import (
     normalize_setup_origin,
 )
 from custom_components.vestahome.errors import LocalApiError
-from custom_components.vestahome.native_removals import FILENAME, NativeRemovals
+from custom_components.vestahome.native_removals import NativeRemovals
 from tests.storage_failure_evidence import storage_failure_evidence
 from tests.test_animation_player import SocketFreeTestLoop
 from tests.test_board_save import NativeOwner, intent
@@ -105,7 +107,7 @@ class NativeAttributionTests(unittest.IsolatedAsyncioTestCase):
         from custom_components.vestahome import async_remove_entry
         from custom_components.vestahome.library_host import DATA_KEY
 
-        removals = NativeRemovals(self.root / FILENAME)
+        removals = NativeRemovals(self.audit)
         self.library.native_removals = removals
         cleaned = []
         schedules = SimpleNamespace(remove_target=cleaned.append)
@@ -122,15 +124,15 @@ class NativeAttributionTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(OSError):
                 await async_remove_entry(hass, entry)
         self.assertEqual(cleaned, ["removed-board"])
-        stamp = (await self.execute(removals.snapshot))["entries"][entry.entry_id]
-        self.assertEqual(stamp["actor"], "deleting-admin")
+        ((entry_id, operation, actor),) = await self.execute(removals.snapshot)
+        self.assertEqual((entry_id, actor), (entry.entry_id, "deleting-admin"))
         self.assertEqual(
             await self.execute(
                 removals.prepare, entry.entry_id, native.receipt("different-user", "delete_board")
             ),
-            stamp,
+            (operation, actor),
         )
-        await self.execute(NativeRemovals(removals.path).recover, self.audit, schedules)
+        await self.execute(NativeRemovals(AttributionStore(self.audit.path)).recover, schedules)
         rows = await self.execute(self.audit.snapshot)
         self.assertEqual(
             rows,
@@ -138,7 +140,7 @@ class NativeAttributionTests(unittest.IsolatedAsyncioTestCase):
                 (
                     native.SCOPE,
                     "delete_board",
-                    entry.entry_id + ":" + stamp["operation"],
+                    entry.entry_id + ":" + operation,
                     "deleting-admin",
                 ),
             ),
@@ -147,36 +149,36 @@ class NativeAttributionTests(unittest.IsolatedAsyncioTestCase):
     async def test_removal_recovery_preserves_all_receipts_and_cleans_every_target_on_metadata_error(
         self,
     ):
-        removals = NativeRemovals(self.root / FILENAME)
+        removals = NativeRemovals(self.audit)
         for identity in ("first", "second"):
             await self.execute(removals.prepare, identity, native.receipt("admin", "delete_board"))
-        original = removals.path.read_bytes()
+        original = self.audit.path.read_bytes()
         cleaned = []
         with patch.object(self.audit, "record", side_effect=OSError("private failure")):
             with self.assertRaises(BoardSettingsError):
-                await self.execute(
-                    removals.recover, self.audit, SimpleNamespace(remove_target=cleaned.append)
-                )
+                await self.execute(removals.recover, SimpleNamespace(remove_target=cleaned.append))
         self.assertEqual(cleaned, ["first", "second"])
-        self.assertEqual(removals.path.read_bytes(), original)
+        self.assertEqual(self.audit.path.read_bytes(), original)
 
-    async def test_future_removal_receipts_fail_closed_without_cleanup_or_reset(self):
-        removals = NativeRemovals(self.root / FILENAME)
-        raw = b'{"version":2,"entries":{}}'
-        removals.path.write_bytes(raw)
+    async def test_foreign_attribution_header_blocks_removal_recovery_without_reset(self):
+        removals = NativeRemovals(self.audit)
+        await self.execute(
+            removals.prepare, "removed-board", native.receipt("admin", "delete_board")
+        )
+        with closing(sqlite3.connect(self.audit.path, autocommit=True)) as connection:
+            connection.execute("PRAGMA user_version=1")
+        raw = self.audit.path.read_bytes()
         cleaned = []
         with self.assertRaises(BoardSettingsError):
-            await self.execute(
-                removals.recover, self.audit, SimpleNamespace(remove_target=cleaned.append)
-            )
+            await self.execute(removals.recover, SimpleNamespace(remove_target=cleaned.append))
         self.assertEqual(cleaned, [])
-        self.assertEqual(removals.path.read_bytes(), raw)
+        self.assertEqual(self.audit.path.read_bytes(), raw)
 
     @storage_failure_evidence
     async def test_native_save_failure_retains_original_actor_for_explicit_restart_recovery(self):
         value = replace(intent(), actor_id="original-user", operation_id=str(uuid4()))
         store = BoardSettingsStore(self.root / "settings")
-        journal = BoardSaveJournal(self.root / "journal")
+        journal = BoardSaveJournal(store.directory)
         adapter = NativeOwner(value)
         record = AsyncMock(side_effect=OSError("private synthetic disk failure"))
         transaction = CombinedBoardSave(store, journal, self.execute, adapter, record)
@@ -185,7 +187,7 @@ class NativeAttributionTests(unittest.IsolatedAsyncioTestCase):
         pending = await self.execute(journal.load)
         self.assertFalse(pending.completed)
         self.assertEqual(pending.actor_id, "original-user")
-        self.assertEqual(json.loads(journal.path.read_text())["version"], 2)
+        self.assertEqual(journal.path, store.path)
         self.assertEqual(adapter.rows, value.native_after)
         transaction = CombinedBoardSave(
             store,
@@ -212,7 +214,7 @@ class NativeAttributionTests(unittest.IsolatedAsyncioTestCase):
     ):
         value = replace(intent(), actor_id="original-user", operation_id=str(uuid4()))
         store = BoardSettingsStore(self.root / "settings")
-        journal = BoardSaveJournal(self.root / "journal")
+        journal = BoardSaveJournal(store.directory)
         adapter = NativeOwner(value)
         transaction = CombinedBoardSave(
             store, journal, self.execute, adapter, lambda saved: native.record_save(None, saved)
@@ -222,7 +224,7 @@ class NativeAttributionTests(unittest.IsolatedAsyncioTestCase):
         def fail_completion(expected, proposed):
             if proposed is not None and proposed.completed:
                 with patch(
-                    "custom_components.vestahome.board_save_journal.os.replace",
+                    "custom_components.vestahome.board_settings_store.BoardSettingsStore._before_commit",
                     side_effect=OSError(22, "synthetic private filesystem failure"),
                 ):
                     return replace_journal(expected, proposed)

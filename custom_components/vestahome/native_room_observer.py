@@ -18,7 +18,7 @@ def native_snapshot(native, rooms, collection, entities=()):
     """Capture actual device assignments and override references on the HA loop."""
     boards = tuple(sorted(native.capture(), key=lambda row: row.entry_id))
     if not boards:
-        return (), None, ()
+        return (), None, (), ()
     catalog = room_catalog(rooms, collection)
     room_ids = {row["id"] for row in catalog["rooms"]}
     if any(row.area_id is not None and row.area_id not in room_ids for row in boards):
@@ -41,7 +41,8 @@ def native_snapshot(native, rooms, collection, entities=()):
         ):
             raise LibraryError("shared_board_registry_changed")
         overrides.append(row)
-    return boards, catalog["revision"], tuple(sorted(overrides))
+    names = tuple(sorted(native.display_name_overrides(boards).items()))
+    return boards, catalog["revision"], tuple(sorted(overrides)), names
 
 
 class NativeRoomObserver:

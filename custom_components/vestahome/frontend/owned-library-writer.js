@@ -69,13 +69,14 @@ export class OwnedLibraryWriter {
     try{return await this.#mutate(command,args,options);}
     finally{this.#writing=false;}
   }
-  async #mutate(command,args,{expectedGeneration,expectedCollection,expectedPolicyRevision,removalDelta=false,requestDelta=false,checkCurrent=null,savedMove=false,expectedArchive,review=null}){
+  async #mutate(command,input,{expectedGeneration,expectedCollection,expectedPolicyRevision,removalDelta=false,requestDelta=false,checkCurrent=null,savedMove=false,expectedArchive,review=null}){
     requestDelta ||= removalDelta;
     if(expectedGeneration!==undefined&&!count(expectedGeneration))throw this.error('invalid_library_request');
     if(expectedCollection!==undefined&&!id(expectedCollection)||expectedPolicyRevision!==undefined&&!count(expectedPolicyRevision))throw this.error('invalid_library_request');
     const moveLane=savedMove&&['move','rotation_move'].includes(command);
     const transport=payload=>moveLane?this.client.savedMoveTransport(payload):this.client.transport('request',payload);
-    const generation=this.client.generation,descriptor=freeze(JSON.parse(JSON.stringify({command,arguments:args}))),policy=await this.client.ownedPolicy(false,null,'write-policy',moveLane);this.current(generation);
+    const generation=this.client.generation,descriptor=freeze(JSON.parse(JSON.stringify({command,arguments:input})));
+    const args=descriptor.arguments,policy=await this.client.ownedPolicy(false,null,'write-policy',moveLane);this.current(generation);
     // The panel owns view retirement; the writer owns transport and reservation checks.
     checkCurrent?.();
     if(this.client.unresolved)throw this.error('library_action_pending');
@@ -83,9 +84,8 @@ export class OwnedLibraryWriter {
     // particular, an empty-category shortcut cannot adopt newly added content.
     if(expectedGeneration!==undefined&&expectedGeneration!==policy.generation)throw this.error('stale_generation');
     if(expectedCollection!==undefined&&expectedCollection!==policy.collection||expectedPolicyRevision!==undefined&&expectedPolicyRevision!==policy.policy_revision)throw this.error('library_session_changed');
-    const move=descriptor.arguments;
     const matchingFence=expectedGeneration===policy.generation&&expectedCollection===policy.collection&&expectedPolicyRevision===policy.policy_revision;
-    const validMove=object(move)&&id(move.identity)&&count(move.revision)&&move.revision!=='0'&&id(move.category_id);
+    const validMove=object(args)&&id(args.identity)&&count(args.revision)&&args.revision!=='0'&&id(args.category_id);
     const boundedMove=savedMove&&['move','rotation_move'].includes(command)&&typeof checkCurrent==='function'&&matchingFence&&validMove;
     if(this.client.product==='Note'&&command==='rotation_save'&&args.revision!=='0'&&typeof expectedArchive!=='boolean')
       throw this.error('invalid_library_request');

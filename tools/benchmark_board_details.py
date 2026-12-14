@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from custom_components.vestahome import connected_board_detail_page as pages  # noqa: E402
-from custom_components.vestahome.gateway_library_response import MAX_BYTES  # noqa: E402
+from custom_components.vestahome.connected_library_wire import MAX_BYTES  # noqa: E402
 from tests import test_connected_board_batches as fixtures  # noqa: E402
 from tests.test_connected_board_batch_categories import distribute_categories  # noqa: E402
 from tools.validate import check_toolchain, deny_network  # noqa: E402

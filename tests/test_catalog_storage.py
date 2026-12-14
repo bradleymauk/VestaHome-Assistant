@@ -1,4 +1,4 @@
-"""Opt-in catalog SQL foundation in temporary files; never runtime/HA migration."""
+"""Catalog transaction faults with the installed schema and disposable data."""
 
 import hashlib
 import sqlite3
@@ -10,20 +10,23 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID
 
+from custom_components.vestahome.connected_library_repository import ConnectedLibraryRepository
+from custom_components.vestahome.connected_library_schema import (
+    OPERATION_PRODUCT_VERSION,
+    initialize,
+)
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.library_mutations import LibraryMutations
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.library_catalog_records import CatalogRecords
-from custom_components.vestahome.library_catalog_schema import initialize_catalog_candidate
+from custom_components.vestahome.library_catalog_repository import CatalogRepository
 from custom_components.vestahome.library_database import (
     LibraryDatabase,
     LibraryStorageError,
     _reserve,
 )
 from custom_components.vestahome.library_records import LibraryRecords
-from custom_components.vestahome.library_repository import SqliteLibrary
-from custom_components.vestahome.library_validation import validate
 
 ROOT = Path(__file__).resolve().parents[1]
 CANDLE = "b34fa6e0-4d76-4fcb-9f82-51dad74b0002"
@@ -34,51 +37,37 @@ class CatalogStorageFixture:
         self.directory = tempfile.TemporaryDirectory(prefix="vestahome-catalog-probe-")
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
-        self.text = (ROOT / "custom_components/vestahome/graphic-catalog-v1.json").read_text(
-            encoding="utf-8"
-        )
+        self.text = (ROOT / "contracts/spec/graphic-catalog-v1.json").read_text(encoding="utf-8")
         self.index = 0
+        self.owners = {}
 
     def fresh(self):
         self.index += 1
         path = self.root / f"catalog{self.index}.sqlite3"
-        _reserve(path)
-        database = LibraryDatabase(path)
-        with closing(database._connect(readonly=False)) as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            try:
-                initialize_catalog_candidate(connection, self.text, str(UUID(int=1000)))
-                validate(LibraryRecords(connection, 0), catalog_text=self.text)
-                connection.execute("COMMIT")
-            except BaseException:
-                connection.execute("ROLLBACK")
-                raise
+        owner = ConnectedLibraryRepository(path, self.text)
+        owner.create_fresh()
+        owner.validate_startup()
+        self.owners[path] = owner
         return path
 
     def transact(self, path, operation, *, write=True):
-        with closing(LibraryDatabase(path)._connect(readonly=not write)) as connection:
-            connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
-            try:
-                metadata = LibraryDatabase._metadata(connection, expected_version=6)
-                records = LibraryRecords(connection, metadata.generation)
-                result = operation(CatalogRecords(records, self.text))
-                if records.changed:
-                    connection.execute("UPDATE collection SET generation=generation+1")
-                connection.execute("COMMIT")
-                return result
-            except BaseException:
-                if connection.in_transaction:
-                    connection.execute("ROLLBACK")
-                raise
+        def run(catalog):
+            result = operation(catalog)
+            if write and catalog.records.changed:
+                # These fault fixtures enter beneath role admission. Treat new
+                # synthetic rows as controller-owned before validating on reopen.
+                catalog.connection.execute(
+                    "INSERT INTO item_ownership "
+                    "SELECT i.id,NULL,NULL,0,i.id FROM items i "
+                    "LEFT JOIN item_ownership o ON o.id=i.id WHERE o.id IS NULL"
+                )
+            return result
+
+        return CatalogRepository._transaction(self.owners[path], run, write=write)
 
     def inspect(self, path, text=None):
-        with closing(LibraryDatabase(path)._connect(readonly=True)) as connection:
-            connection.execute("BEGIN")
-            metadata = LibraryDatabase._metadata(connection, expected_version=6)
-            return validate(
-                LibraryRecords(connection, metadata.generation),
-                catalog_text=self.text if text is None else text,
-            )
+        owner = ConnectedLibraryRepository(path, self.text if text is None else text)
+        return owner.validate_startup()
 
     def corrupt(self, path, sql, values=()):
         with closing(sqlite3.connect(path, autocommit=True)) as connection:
@@ -86,12 +75,27 @@ class CatalogStorageFixture:
 
 
 class CatalogStorageTests(CatalogStorageFixture, unittest.TestCase):
+    def test_retired_header_and_missing_rotation_recent_index_fail_closed(self):
+        for defect, expected in (
+            ("PRAGMA user_version=17", "unsupported_library_schema"),
+            ("DROP INDEX rotation_category_recent", "invalid_library_store"),
+        ):
+            with self.subTest(defect=defect):
+                path = self.fresh()
+                self.corrupt(path, defect)
+                before = path.read_bytes()
+                with self.assertRaisesRegex(LibraryStorageError, expected):
+                    self.inspect(path)
+                self.assertEqual(path.read_bytes(), before)
+
     def test_fresh_registry_and_overlays_reopen_without_stored_original_payloads(self):
         path = self.fresh()
         self.assertEqual(self.inspect(path).generation, 0)
         before = path.read_bytes()
         with closing(LibraryDatabase(path)._connect(readonly=True)) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (6,))
+            self.assertEqual(
+                connection.execute("PRAGMA user_version").fetchone(), (OPERATION_PRODUCT_VERSION,)
+            )
             self.assertEqual(
                 connection.execute("SELECT count(*) FROM catalog_assets").fetchone(), (30,)
             )
@@ -168,33 +172,22 @@ class CatalogStorageTests(CatalogStorageFixture, unittest.TestCase):
         self.transact(path, lambda catalog: catalog.hide_original(CANDLE, hidden.revision, 1))
         self.assertEqual(path.read_bytes(), before)
 
-    def test_existing_schema_four_and_default_runtime_are_not_upgraded_or_enabled(self):
-        path = self.root / "existing.sqlite3"
-        LibraryDatabase(path).create()
-        store = SqliteLibrary(path)
-        store.create("Preserved", SAVED_CATEGORY_ID, LogicalMessage.blank())
+    def test_catalog_seed_refuses_an_existing_catalog_without_writing(self):
+        path = self.fresh()
         before = path.read_bytes()
         with closing(LibraryDatabase(path)._connect(readonly=False)) as connection:
             connection.execute("BEGIN IMMEDIATE")
             with self.assertRaisesRegex(LibraryStorageError, "requires_fresh"):
-                initialize_catalog_candidate(connection, self.text, str(UUID(int=1000)))
+                initialize(connection, self.text, str(UUID(int=1000)))
             connection.execute("ROLLBACK")
         self.assertEqual(path.read_bytes(), before)
-        self.assertEqual(len(store.page_items().entries), 1)
-        candidate = self.fresh()
-        before = candidate.read_bytes()
-        with self.assertRaisesRegex(LibraryStorageError, "unsupported_library_schema"):
-            LibraryDatabase(candidate).inspect()
-        with self.assertRaisesRegex(LibraryStorageError, "unsupported_library_schema"):
-            SqliteLibrary(candidate).validate_startup()
-        self.assertEqual(candidate.read_bytes(), before)
 
     def test_initialization_rollback_preserves_reserved_file_without_partial_schema(self):
         path = self.root / "interrupted.sqlite3"
         _reserve(path)
         with closing(LibraryDatabase(path)._connect(readonly=False)) as connection:
             connection.execute("BEGIN IMMEDIATE")
-            initialize_catalog_candidate(connection, self.text, str(UUID(int=1000)))
+            initialize(connection, self.text, str(UUID(int=1000)))
             connection.execute("ROLLBACK")
             self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (0,))
             self.assertEqual(
@@ -257,7 +250,7 @@ class CatalogStorageTests(CatalogStorageFixture, unittest.TestCase):
     def test_active_loop_or_absent_transaction_never_admits_candidate_work(self):
         with patch("asyncio.get_running_loop", return_value=object()):
             with self.assertRaisesRegex(LibraryStorageError, "blocking_library_call"):
-                initialize_catalog_candidate(None, self.text, str(UUID(int=1000)))
+                initialize(None, self.text, str(UUID(int=1000)))
         path = self.fresh()
         before = path.read_bytes()
         with closing(LibraryDatabase(path)._connect(readonly=False)) as connection:

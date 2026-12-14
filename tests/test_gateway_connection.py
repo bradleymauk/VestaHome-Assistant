@@ -95,6 +95,7 @@ class ConnectionCodecTests(unittest.TestCase):
                 "client-platform-v1",
                 "library-delta-v1",
                 "library-peer-delta-v1",
+                "rotation-peer-delta-v1",
                 "rotation-get-batch-v1",
                 "library-rejections-v1",
                 "library-rejections-v2",

@@ -64,7 +64,7 @@ for(const rotation of [false,true])test(`Direct physical Note ${rotation?'Rotati
   assert.equal(client.pending,null);
   const entry=await client.request({op:'get',store_id:identity,generation:page.generation,id:captured.id});
   assert.deepEqual(entry.message,captured.definition.message);
-  assert.deepEqual(calls,['list','create','original','get']);
+  assert.deepEqual(calls,['list','create','original','list','get']);
 });
 
 test('Scheduled Delete uses one existing cancellation review for single and selected rows, including action-button focus',()=>{
@@ -162,6 +162,7 @@ test('Note inline Schedule uses the real checkpoint owner and recovers a lost re
       committed={request_id:request.request_id,revision:Number(request.generation)+1};
       if(loseReply)throw Error('synthetic lost reply');
     }
+    if(request.op==='original')return {payload:JSON.stringify({revision:committed.revision,receipt:committed})};
     return {payload:JSON.stringify({target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,visible:!hidden,revision:committed?.revision??1,
       entries:row?[row]:[],...(request.op!=='list'?{receipt:committed}:{})})};
   };
@@ -175,8 +176,8 @@ test('Note inline Schedule uses the real checkpoint owner and recovers a lost re
   assert.equal(client.pendingNoteSchedule.request_id,committed.request_id);
   await client.reconcile({note:true});
   assert.equal(client.pendingNoteSchedule,null);
-  assert.deepEqual(requests.map(row=>row.op),['list','create','list','list','create','original']);
-  assert.equal(requests.at(-1).operation,committed.request_id);
+  assert.deepEqual(requests.map(row=>row.op),['list','create','list','list','create','original','list']);
+  assert.equal(requests.at(-2).operation,committed.request_id);
 
   loseReply=false;wrongRow=true;
   await panel.createInline();
@@ -240,7 +241,25 @@ test('Pending manual publication is checked by reading the original outcome with
   assert.ok(client.pending);outcome='blocked';
   assert.equal((await client.reconcile()).publication_outcome,'blocked');
   const original={op:'original',request:payload};
-  assert.deepEqual(calls,[payload,original,original]);assert.equal(client.pending,null);
+  assert.deepEqual(calls,[payload,original,original,{op:'list'}]);assert.equal(client.pending,null);
+});
+test('A missing Schedule original cannot be acknowledged against a newer list revision',async()=>{
+  const original={op:'delete',request_id:requestId,store_id:identity,generation:'1',id:identity};
+  const calls=[],hass={connection:{},callWS:async command=>{
+    const request=JSON.parse(command.payload);calls.push(request.op);
+    if(request.op==='original')return {payload:JSON.stringify({
+      state:'ready',store_id:identity,generation:'2',operation_id:requestId,original_outcome:null,
+    })};
+    return {payload:JSON.stringify({...JSON.parse(response('published').payload),generation:'3'})};
+  }};
+  const client=new ScheduleClient(()=>hass,new Set(['Blank']));
+  client.pending=original;
+  const first=await client.reconcile();
+  assert.equal(first.originalMissing,requestId);
+  assert.equal(first.generation,'3');
+  assert.equal((await client.reconcile({reviewed:first})).originalMissing,requestId);
+  assert.equal(client.pending,original);
+  assert.deepEqual(calls,['original','list','original','list']);
 });
 test('Quiet-hours refusal never silently retries and a subsequent explicit request carries only its one-send approval',async()=>{
   const calls=[],callbacks=[],connection={connected:true,addEventListener(){},removeEventListener(){},subscribeMessage:async callback=>{callbacks.push(callback);return()=>{};}};

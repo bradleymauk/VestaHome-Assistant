@@ -112,17 +112,51 @@ class HistoryInstallation:
     def list_metadata(self):
         return self.repository.list_metadata()
 
+    def get_playground(self):
+        """A wholly fresh installation has blank Current before its first write."""
+        from .virtual_board_current import blank_flagship, read_flagship
+
+        _off_loop()
+        if not self._ready:
+            for path in (self._store._path, self._marker):
+                try:
+                    path.lstat()
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    raise HistoryError("history_unavailable") from None
+                self.validate_startup()
+                break
+            else:
+                return blank_flagship()
+        return self.repository._run(read_flagship)
+
     def get(self, record_id, revision):
         return self.repository.get(record_id, revision)
 
-    def append(self, record, status, revision):
-        return self.repository.append(record, status, revision)
+    def append(
+        self,
+        record,
+        status,
+        revision,
+        *,
+        original=None,
+        attribution=None,
+        schedule=None,
+        activity=(),
+    ):
+        return self.repository.append(
+            record,
+            status,
+            revision,
+            original=original,
+            attribution=attribution,
+            schedule=schedule,
+            activity=activity,
+        )
 
     def observe(self, record, revision):
         return self.repository.observe(record, revision)
-
-    def upgrade(self, store_id, revision, *, before_commit=None):
-        return self.repository.upgrade(store_id, revision, before_commit=before_commit)
 
     def delete(
         self,

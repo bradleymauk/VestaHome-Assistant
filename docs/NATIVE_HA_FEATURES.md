@@ -40,9 +40,8 @@ succeeded, and whether the shared Library and History passed admission. It omits
 board content, names, identifiers, credentials and storage paths.
 
 If Settings → System → Repairs reports that VestaHome could not open the
-Library, inspect the VestaHome log for the admission or upgrade reason. Preserve
-the current files and follow [Catalog Upgrade](CATALOG_UPGRADE.md) or
-[Content Backup](CONTENT_BACKUP.md). Restart Home Assistant after correcting
+Library, inspect the VestaHome log for the admission reason. Preserve
+the current files and follow [Content Backup](CONTENT_BACKUP.md). Restart Home Assistant after correcting
 the storage problem. Successful admission clears the Repair. A temporary busy
 response leaves a pending Repair in place.
 
@@ -134,8 +133,11 @@ Each target has availability, last successful observation/publication, rotation
 state and next scheduled publication sensors. No message content or private
 Library names are recorded in their attributes. Physical availability means the
 latest verified read succeeded; it does not promise continuous reachability.
-Playground status refers to the local virtual coordinator. Last publication is
-unknown after load until a verified publication notification is received.
+Playground status refers to the local virtual coordinator. Both virtual
+products use the timestamp of their latest confirmed frame transaction.
+Periodic metadata refreshes and restarts retain that timestamp. Earlier Note
+state without a recorded timestamp reports an unknown observation time until
+the first new publication.
 
 Physical boards poll every 30 minutes by default. The supported interval is
 5–180 minutes. Use the Refresh button to request a read immediately. Virtual
@@ -146,6 +148,10 @@ refreshing retained schedule/rotation metadata at most once per minute on its
 normal timer. They do not add physical-board reads. Board push notifications do
 not reset that timer or mark failed schedule reads successful. Rotation status
 reads the admitted active-status scalar without loading its member definitions.
+
+Playground Assistant Flagship and Note have independent script selections in
+VestaHome Settings. A committed Note publication uses the same action runner.
+Reading Current or checking a retained receipt never starts a script.
 
 ## Calendar
 

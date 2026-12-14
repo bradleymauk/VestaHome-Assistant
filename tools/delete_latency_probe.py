@@ -71,17 +71,19 @@ def check_probe_toolchain():
 class Fixture:
     """Only this owner allocates paths. Bulk fixture setup is not an ingestion benchmark."""
 
-    def __init__(self, count):
+    def __init__(self, count, *, catalog_text=None):
         if type(count) is not int or not 32 <= count <= 2500:
             raise ValueError("Synthetic size must be 32–2500.")
         self.temporary = tempfile.TemporaryDirectory(prefix="vestahome-delete-probe-")
         self.directory = Path(self.temporary.name)
         self.repository = ConnectedLibraryRepository(
             self.directory / "library.sqlite3",
-            (ROOT / "custom_components/vestahome/graphic-catalog-v1.json").read_text("utf-8"),
+            (ROOT / "contracts/spec/graphic-catalog-v1.json").read_text("utf-8")
+            if catalog_text is None
+            else catalog_text,
         )
         self.repository.create_fresh()
-        self.roles = ConnectedRoleStore(self.directory / "roles.json")
+        self.roles = ConnectedRoleStore(self.directory / "roles.sqlite3")
 
         def seed_roles(value):
             value["groups"][GROUP] = "User"
@@ -153,8 +155,9 @@ class Fixture:
             for _ in range(library_receipts.RECEIPT_WINDOW):
                 token = library_receipts.reserve(records, digest)
                 connection.execute(
-                    "INSERT INTO connected_operations VALUES(?,?,?,?,0)",
-                    (token.sequence, self.actor.digest, revision, 0),
+                    "INSERT INTO connected_operations"
+                    "(sequence,actor,policy_revision,generation,warning,product) VALUES(?,?,?,0,0,?)",
+                    (token.sequence, self.actor.digest, revision, "Flagship"),
                 )
             connection.execute("COMMIT")
 
@@ -238,6 +241,7 @@ class Profile:
     @contextmanager
     def instrument(self, fixture):
         profile = self
+        role_uri = fixture.roles.path.as_uri()
 
         class Cursor(sqlite3.Cursor):
             def __next__(self):
@@ -255,13 +259,17 @@ class Profile:
         class Connection(sqlite3.Connection):
             def execute(self, sql, parameters=()):
                 label = profile.statement_label(sql)
+                if self.is_role_store:
+                    label = "role." + label
                 with profile.stage(label):
                     return self.cursor(factory=Cursor).execute(sql, parameters)
 
         original = sqlite3.connect
 
-        def connect(*args, **kwargs):
-            return original(*args, **kwargs, factory=Connection)
+        def connect(database, *args, **kwargs):
+            connection = original(database, *args, **kwargs, factory=Connection)
+            connection.is_role_store = str(database).partition("?")[0] == role_uri
+            return connection
 
         with ExitStack() as stack:
             stack.enter_context(
@@ -295,7 +303,7 @@ class Profile:
                 (library_receipts, "reserve", "receipt.reserve"),
                 (library_receipts, "lookup", "receipt.lookup"),
                 (connected_library_repository, "fingerprint", "receipt.fingerprint"),
-                (connected_library_delta, "project_board_delete", "delta.project"),
+                (connected_library_delta, "project_board_row", "delta.project"),
             ):
                 stack.enter_context(
                     patch.object(module, name, side_effect=self.wrap(label, getattr(module, name)))

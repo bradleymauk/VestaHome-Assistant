@@ -284,7 +284,7 @@ class GatewayRuntime:
             provider.manager.notify_unpair = self._notify_unpair_review
             if computers is not None:
                 provider.manager.unpair_store = UnpairReviewStore(
-                    directory / "unpair-review.json", self.hass.async_add_executor_job
+                    provider.host.ledger, self.hass.async_add_executor_job
                 )
                 await provider.manager.restore_pending_unpair(
                     self.hass,

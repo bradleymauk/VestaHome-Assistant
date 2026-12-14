@@ -17,7 +17,6 @@ async function fixture(document,count,command='restore'){
   await f.initialize();await f.view.selectSection('rotations');
   f.owner.pageScope={generation:'100',authority:{collection:f.collection,policy_revision:'4'},category_id:null,trashed:command!=='delete',recent:true,users_only:command==='delete'};
   f.owner.categoryPage={generation:'100',entries:[],counts:{active:'7',deleted:'8'}};
-  f.owner.deletedOriginalSnapshot={generation:'100',entries:[]};
   f.owner.itemNext={collection_id:f.collection,generation:'100',scope:[command==='delete'?'catalog-user-items-recent':'catalog-items-recent',null,command!=='delete'],position:'5',identity:f.root};
   f.owner.watchOwnedLibrary();
   f.view.selection=new Set(f.view.filtered().slice(0,count).map(row=>row.id));f.state.requests=[];f.view.list.scrollTop=420;
@@ -30,19 +29,18 @@ for(const count of [128,129,200])for(const command of ['delete','restore','purge
   assert.equal(f.state.executions,Math.ceil(count/64));assert.equal(f.owner.refreshes,0);
   assert.equal(f.view.rows.get(survivor.id).row,row);assert.equal(f.view.list.scrollTop,420);
   assert.equal(f.owner.pageScope.generation,String(100+f.state.executions));assert.equal(f.owner.categoryPage.generation,f.owner.pageScope.generation);
-  assert.equal(f.owner.itemNext.generation,f.owner.pageScope.generation);assert.equal(f.owner.deletedOriginalSnapshot.generation,f.owner.pageScope.generation);
+  assert.equal(f.owner.itemNext.generation,f.owner.pageScope.generation);
   assert.deepEqual(f.owner.categoryPage.counts,{active:'7',deleted:'8'});assert.equal(f.owner.policyWatch.context.scope,f.owner.pageScope);
   assert.equal(f.state.requests.filter(request=>['rotation_items','rotation_categories'].includes(request.op)).length,0);
   assert.equal(f.state.requests.filter(request=>request.op==='policy').length,1+3*Math.ceil(count/64));
   assert.equal(f.q('[data-error]').textContent,'');
 }));
 
-for(const mode of ['cursor','rail','authority','originals'])test(`Unknown board ${mode} proof retains observation refresh fallback`,()=>withRecordDom(async document=>{
+for(const mode of ['cursor','rail','authority'])test(`Unknown board ${mode} proof retains observation refresh fallback`,()=>withRecordDom(async document=>{
   const f=await fixture(document,129),scope=f.owner.pageScope;
   if(mode==='cursor')f.owner.itemNext={...f.owner.itemNext,scope:['other',null,true]};
   if(mode==='rail')f.owner.categoryPage.generation='99';
   if(mode==='authority')f.owner.pageScope.authority={...scope.authority,policy_revision:'3'};
-  if(mode==='originals')f.owner.deletedOriginalSnapshot.generation='99';
   await run(f,'restore');assert.equal(f.state.executions,3);assert.equal(f.owner.pageScope,scope);
   assert.equal(f.owner.pageScope.generation,'100');assert.equal(f.owner.itemNext.generation,'100');
 }));
@@ -90,10 +88,17 @@ for(const mode of ['missing','scope','permissions','omitted-delta'])test(`${mode
   }
   if(mode==='omitted-delta')f.state.mode='omit-delta';
   await run(f,'restore');assert.equal(f.state.executions,3);
-  assert.ok(f.state.requests.some(request=>request.op==='rotation_items'));
+  const pageReads=f.state.requests.filter(request=>request.op==='rotation_items');
   if(mode==='omitted-delta'){
+    assert.ok(pageReads.length>0);
     assert.equal(f.owner.refreshes,0);
     assert.equal(f.view.scope.generation,String(f.state.generation));
     assert.deepEqual([...f.view.rows.keys()],[survivor]);
+  }else{
+    assert.equal(pageReads.length,0);
+    const exact=f.state.requests.filter(request=>request.op==='rotation_metadata_batch');
+    assert.ok(exact.length>0);
+    assert.ok(exact.every(request=>request.identities.length<=20));
+    assert.ok(exact.every(request=>!request.identities.includes(survivor)));
   }
 }));

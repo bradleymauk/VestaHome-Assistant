@@ -47,6 +47,7 @@ class ApprovalStore:
     application_id = APPLICATION_ID
     schema_version = 1
     filename = "approvals.sqlite3"
+    table_names = ("approvals",)
 
     def __init__(self, directory, origin, coordinator):
         self.directory = Path(directory)
@@ -118,7 +119,7 @@ class ApprovalStore:
             connection.execute("PRAGMA application_id").fetchone() != (self.application_id,)
             or connection.execute("PRAGMA user_version").fetchone() != (self.schema_version,)
             or connection.execute("SELECT type, name FROM sqlite_master ORDER BY name").fetchall()
-            != [("table", "approvals")]
+            != [("table", name) for name in self.table_names]
             or connection.execute("PRAGMA table_info(approvals)").fetchall()
             != [
                 (0, "singleton", "INTEGER", 0, None, 1),
@@ -195,7 +196,7 @@ class ApprovalStore:
                     self._initialize(connection)
                 if self._read(connection) != expected:
                     raise ApprovalError()
-                self._write(connection, payload)
+                self._write_transaction(connection, payload, expected, proposed)
                 if before_commit is not None:
                     before_commit()
                 self._commit(connection)
@@ -204,6 +205,9 @@ class ApprovalStore:
             return proposed
         except OSError, sqlite3.Error, ValueError:
             raise ApprovalError() from None
+
+    def _write_transaction(self, connection, payload, _expected, _proposed):
+        self._write(connection, payload)
 
     def _write(self, connection, payload):
         connection.execute(

@@ -220,46 +220,70 @@ function noteLibrary(root,values){
   return library;
 }
 
-for(const scenario of ['complete','lost reply','partially loaded','diagnostic reply']){
+for(const scenario of ['complete','lost reply','partially loaded','diagnostic reply','restore','restore lost reply','restore invalid delta','restore policy loss','purge','purge lost reply','delete rotation fallback']){
   test(`Note settles a 73-record selection in bounded writes (${scenario})`,()=>withRecordDom(async()=>{
-    const diagnosticReply=scenario==='diagnostic reply',loseReply=scenario==='lost reply'||diagnosticReply,partial=scenario==='partially loaded';
+    const restoring=scenario.startsWith('restore'),purging=scenario.startsWith('purge'),fromDeleted=restoring||purging,
+      diagnosticReply=scenario==='diagnostic reply',loseReply=scenario.includes('lost reply')||diagnosticReply,
+      partial=scenario==='partially loaded',policyLoss=scenario==='restore policy loss';
+    const command=purging?'purge_selected':restoring?'restore_selected':'delete_selected';
+    const invalidDelta=scenario==='restore invalid delta',prunesRotation=scenario==='delete rotation fallback';
     const root=recordNode(),nodes=new Map();
     root.querySelector=selector=>{if(!nodes.has(selector))nodes.set(selector,recordNode());return nodes.get(selector);};
     const library=noteLibrary(root,new Set());
-    const rows=Array.from({length:partial?105:73},(_,index)=>({
+    const retained=['complete','restore','purge'].includes(scenario)?2:0;
+    const rows=Array.from({length:partial?105:73+retained},(_,index)=>({
       id:`11111111-4444-4444-8444-${String(index).padStart(12,'0')}`,
       name:diagnosticReply?`Codex Note Move 20261209 ${String(index+1).padStart(3,'0')}`:`Board ${index}`,
-      revision:'1',category_id:saved,is_original:false,can_delete:true,can_restore:false,can_purge:false,
+      revision:'1',category_id:saved,is_original:false,can_delete:!fromDeleted,can_restore:fromDeleted,can_purge:purging,
+      ...(fromDeleted?{deleted_utc:'2026-12-01T00:00:00Z'}:{}),
     }));
     let generation=1,receipt,visible=[...rows];
-    const sent=[], reads=[];let lookups=0;
+    const sent=[], reads=[];let lookups=0,categoryReads=0;
     const packet=result=>({payload:JSON.stringify({version:2,result})});
     library.client.confirmOwnedChange=()=>true;
     library.connect({connection:{connected:true},user:{id:'test'},async callWS(wire){
       if(wire.action==='status')return {state:'ready',error:null,connected:true};
-      const request=JSON.parse(wire.payload),model={product:'Note',generation:String(generation),policy_revision:'1'};
+      const request=JSON.parse(wire.payload),model={product:'Note',generation:String(generation),
+        policy_revision:policyLoss&&sent.length?'2':'1'};
       if(request.op==='policy')return packet({...model,collection,group:null,role:null,aliases:{}});
-      if(request.op==='categories')return packet({...model,counts:{active:String(visible.length),deleted:String(rows.length-visible.length)},
-        entries:[{id:saved,name:'Saved',active_count:String(visible.length),deleted_count:String(rows.length-visible.length)}]});
+      if(request.op==='categories'){
+        categoryReads++;
+        const active=String(purging?0:restoring?rows.length-visible.length:visible.length),
+          deleted=String(fromDeleted?visible.length:rows.length-visible.length);
+        return packet({...model,counts:{active,deleted},entries:[{id:saved,name:'Saved',active_count:active,deleted_count:deleted}]});
+      }
       if(request.op==='items'){
         reads.push(request);
         const start=Number(request.cursor?.position??0),limit=request.limit,rows=visible.slice(start,start+limit);
         return packet({...model,entries:rows,next_cursor:start+limit<visible.length
           ?noteCursor(model.generation,'items-recent',request.category_id,request.trashed,start+limit,rows.at(-1).id):null});
       }
-      if(request.op==='prepare')return packet({token:{collection_id:collection,sequence:String(generation),nonce},confirmation_required:false});
+      if(request.op==='prepare'){
+        assert.deepEqual(request.arguments.revisions,request.arguments.identities.map(id=>visible.find(row=>row.id===id).revision));
+        return packet({token:{collection_id:collection,sequence:String(generation),nonce},confirmation_required:false});
+      }
       if(request.op==='reconcile'){lookups++;return packet(receipt);}
       assert.equal(request.op,'execute');
       const identities=request.arguments.identities;
+      assert.deepEqual(request.arguments.revisions,identities.map(id=>visible.find(row=>row.id===id).revision));
       assert.equal(library.rowBindings.size,visible.length-(partial?9:0));
-      assert.equal(library.categoryProjection.counts.active,String(visible.length));
+      assert.equal(library.categoryProjection.counts[fromDeleted?'deleted':'active'],String(visible.length));
       sent.push(identities);
+      const base=String(generation),before=new Map(visible.map(row=>[row.id,row]));
       visible=visible.filter(row=>!identities.includes(row.id));
       receipt={generation:String(++generation),references:[],affected:identities.length};
       if(loseReply&&!diagnosticReply&&sent.length===2)throw Error('lost response');
-      return packet(receipt);
+      assert.equal(request.delta,1);
+      const entries=purging?[]:identities.map((id,position)=>restoring
+        ?{id,position,category_id:saved,name:before.get(id).name,device_type:'Note',is_original:false,trashed:false,
+          revision:invalidDelta?'40':'2'}
+        :{id,position,revision:'2',deleted_utc:'2026-12-01T00:00:00Z'});
+      return packet({...receipt,delta:{format:1,collection,policy_revision:'1',base_generation:base,
+        generation:receipt.generation,category_order:null,entries,
+        ...(purging?{removed:identities.map(id=>[id,before.get(id).revision])}:{}),
+        ...(prunesRotation?{rotations:[{revision:'2'}]}:{})}});
     }},()=>null);
-    await library.refresh('saved',saved);
+    await library.refresh(fromDeleted?'deleted':'saved',saved);
     assert.equal(library.rowBindings.size,32);
     if(partial){
       await library.continuousBoards.load();
@@ -267,6 +291,8 @@ for(const scenario of ['complete','lost reply','partially loaded','diagnostic re
       assert.equal(library.rowBindings.size,96);
       library.selected=new Set(rows.slice(0,73).map(row=>row.id));
     }else await library.selectAllRecordBoards();
+    const unaffected=retained?library.rowBindings.get(rows.at(-1).id).row:null;
+    if(retained)library.selected=new Set(rows.slice(0,73).map(row=>row.id));
     assert.equal(library.selected.size,73);
     if(diagnosticReply){
       const location=Object.getOwnPropertyDescriptor(globalThis,'location');
@@ -287,7 +313,19 @@ for(const scenario of ['complete','lost reply','partially loaded','diagnostic re
         if(location)Object.defineProperty(globalThis,'location',location);
         else delete globalThis.location;
       }
-    }else await library.changeSelection('delete_selected');
+    }else{
+      const before=categoryReads,beforeRows=reads.length;
+      await library.changeSelection(command);
+      if(!partial)assert.equal(categoryReads-before,invalidDelta||prunesRotation?2:0);
+      if(retained)assert.equal(reads.length,beforeRows);
+    }
+    if(policyLoss){
+      assert.deepEqual(sent.map(batch=>batch.length),[64]);
+      assert.equal(library.reviewPage,null);
+      assert.equal(library.rowBindings.size,0);
+      assert.equal(library.client.unresolved,false);
+      return;
+    }
     assert.deepEqual(sent.map(batch=>batch.length),[64,9]);
     assert.deepEqual(sent.flat(),rows.slice(0,73).map(row=>row.id));
     if(!partial)assert.deepEqual(reads.filter(read=>read.include_permissions).map(read=>read.limit),[64,64]);
@@ -296,7 +334,8 @@ for(const scenario of ['complete','lost reply','partially loaded','diagnostic re
       assert.equal(library.rowBindings.size,9);
       await library.change('reconcile');
     }
-    assert.equal(library.rowBindings.size,partial?32:0);
+    assert.equal(library.rowBindings.size,partial?32:retained);
+    if(unaffected)assert.equal(library.rowBindings.get(rows.at(-1).id).row,unaffected);
     assert.equal(sent.length,2);
     assert.equal(lookups,loseReply?1:0);
   }));
@@ -977,7 +1016,7 @@ test('Note Library handles stale rows, lost replies and an explicit review of a 
     assert.equal(args.version,2);assert.equal(args.product,'Note');
     if(args.op==='categories')return payload({product:'Note',policy_revision:'1',generation:String(generation),entries:[],counts:{active:String(+exists&&!deleted?1:0),deleted:String(+exists&&deleted?1:0)}});
     if(args.op==='items')return payload({product:'Note',policy_revision:'1',generation:String(generation),entries:exists&&args.trashed===deleted?[{id:board,name:'Welcome Home',revision:String(revision),category_id:saved}]:[],next_cursor:null});
-    if(args.op==='find_name')return payload({generation:String(generation),ids:[],more:false});
+    if(args.op==='find_name')return payload({generation:String(generation),entry:null});
     if(args.op==='get'||args.op==='get_boards'){
       const item={id:board,name:'Welcome Home',category_id:saved,device_type:'Note',trashed:deleted,revision:String(revision),message:frame};
       if(args.op==='get')return payload(item);
@@ -1231,6 +1270,12 @@ test('Note inline rename and category drop use revision-bound shared commands',(
     if(args.arguments.category_id)row.category_id=args.arguments.category_id;
     receipt={generation:String(generation),references:[[board,row.revision]],affected:null};
     if(args.command==='move')throw Error('lost response');
+    if(args.command==='rename'){
+      assert.equal(args.delta,1);
+      return packet({...receipt,delta:{format:1,collection,policy_revision:'1',base_generation:args.generation,
+        generation:receipt.generation,category_order:null,entries:[{...row,device_type:'Note',is_original:false,
+          trashed:false,frame_unchanged:true}]}});
+    }
     return packet(receipt);
   }},()=>null);
   const find=selector=>root.querySelector(selector);
@@ -1257,8 +1302,10 @@ test('Note inline rename and category drop use revision-bound shared commands',(
   const form=editor();
   const formInput=form.querySelector('[data-library-name]');
   formInput.value='Renamed Note';formInput.oninput();
+  const beforeRename=sent.length;
   await form.querySelector('[data-inline-save]').click();
   assert.equal(name(),'Renamed Note');
+  assert.equal(sent.slice(beforeRename).some(args=>['items','categories','library_peer_delta'].includes(args.op)),false);
   assert.equal(rename().focused,true,'Verified refresh returns focus to the renamed row action.');
   const externalFocus=recordNode();
   root.getRootNode=()=>({activeElement:null});
@@ -1321,7 +1368,7 @@ test('Note Saved appends through continuous paging and retires a confirmed Save 
     if(args.op==='categories')return packet({...meta,entries:[],counts:{active:'2',deleted:'0'}});
     if(args.op==='items')return packet({...meta,entries:args.cursor?[second]:[first],
       next_cursor:args.cursor?null:noteCursor(meta.generation,'items-recent',args.category_id,args.trashed,1,first.id)});
-    if(args.op==='find_name')return packet({generation:'1',ids:[first.id],more:false});
+    if(args.op==='find_name')return packet({generation:'1',entry:{...first,device_type:'Note',trashed:false,is_original:false,message:frame}});
     if(args.op==='get')return packet({...first,device_type:'Note',trashed:false,message:frame});
     if(args.op==='prepare')return packet({token:{collection_id:collection,sequence:'1',nonce},confirmation_required:true});
     assert.fail('A retired Save must not execute a mutation');

@@ -1,12 +1,9 @@
 """Write-only blank protection over retained data and disposable SQLite stores."""
 
 import sqlite3
-import tempfile
 import unittest
 from contextlib import closing
 from dataclasses import replace
-from pathlib import Path
-from uuid import uuid4
 
 from custom_components.vestahome.connected_library_records import ConnectedRecords
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
@@ -18,12 +15,7 @@ from custom_components.vestahome.domain.library_names import (
 )
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.domain.rotation_sources import BLANK_SOURCE_ID
-from custom_components.vestahome.gateway_library_adoption import _check_creations
-from custom_components.vestahome.library_database import LibraryDatabase
-from custom_components.vestahome.library_records import LibraryRecords
-from custom_components.vestahome.library_repository import SqliteLibrary
 from tests import test_owned_merge as owned_merge_fixture
-from tests.test_catalog_storage import CatalogStorageFixture
 from tests.test_connected_library import ConnectedLibraryFixture
 
 
@@ -64,114 +56,93 @@ class BlankNameTests(unittest.TestCase):
         self.assertEqual(library.add_category("blank").name, "blank")
 
 
-class BlankSqlTests(unittest.TestCase):
-    def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.path = Path(directory.name) / "library.sqlite3"
-        LibraryDatabase(self.path).create()
-        self.store = SqliteLibrary(self.path)
-        self.message = LogicalMessage.blank()
-
-    def rows(self):
-        with closing(sqlite3.connect(self.path, autocommit=True)) as connection:
-            return tuple(
-                tuple(connection.execute("SELECT * FROM " + table + " ORDER BY 1"))
-                for table in ("collection", "items", "categories", "markers")
-            )
-
-    def retain_conflict(self):
-        item = self.store.create("Before", SAVED_CATEGORY_ID, self.message)
-        with closing(sqlite3.connect(self.path, autocommit=True)) as connection:
+class BlankSqlTests(ConnectedLibraryFixture, unittest.TestCase):
+    def retained(self):
+        item = self.create(name="Before")
+        path = self.repository.database._path
+        with closing(sqlite3.connect(path, autocommit=True)) as connection:
             connection.execute(
                 "UPDATE items SET name=?,name_key=? WHERE id=?",
-                ("Blank", comparison_key("Blank").encode(), item.id),
+                ("Blank", comparison_key("Blank").encode(), item["id"]),
             )
-        return self.store.get(item.id)
+        self.repository.validate_startup()
+        return self.request("alice", "get", identity=item["id"])
 
-    def test_sql_create_rename_and_overwrite_reject_without_changing_any_row(self):
-        item = self.store.create("Ordinary", SAVED_CATEGORY_ID, self.message)
-        for name in ("blank", " BLANK ", "\tBlank\u00a0"):
-            before = self.rows()
-            with self.subTest(name=name):
-                with self.assertRaisesRegex(LibraryError, "^protected_name$"):
-                    self.store.create(name, SAVED_CATEGORY_ID, self.message)
-                with self.assertRaisesRegex(LibraryError, "^protected_name$"):
-                    self.store.rename(item.id, item.revision, name)
-            self.assertEqual(before, self.rows())
-
-    def test_retained_name_does_not_corrupt_readers_or_silently_restore_with_a_suffix(self):
-        retained = self.retain_conflict()
-        self.store.validate_startup()
-        self.assertEqual(self.store.find_name(" blank "), retained)
-        before = self.rows()
-        with self.assertRaisesRegex(LibraryError, "^protected_name$"):
-            self.store.overwrite(retained.id, retained.revision, self.message)
-        self.assertEqual(before, self.rows())
-        deleted = self.store.delete(retained.id, retained.revision)
-        before = self.rows()
-        with self.assertRaisesRegex(LibraryError, "^protected_name$"):
-            self.store.restore(deleted.id, deleted.revision)
-        self.assertEqual(before, self.rows())
-        self.assertEqual(self.store.get(deleted.id).name, "Blank")
+    def test_retained_name_stays_readable_but_cannot_be_overwritten_or_restored(self):
+        retained = self.retained()
+        self.assertEqual(retained["name"], "Blank")
+        with self.assertRaisesRegex(LibraryError, "protected_name"):
+            self.execute(
+                "alice", "overwrite", self.item_arguments(retained) | {"message": self.message}
+            )
+        deleted = self.execute("alice", "delete", self.item_arguments(retained))
+        with self.assertRaisesRegex(LibraryError, "protected_name"):
+            self.execute(
+                "alice",
+                "restore",
+                dict(identity=retained["id"], revision=deleted["references"][0][1]),
+            )
+        self.assertEqual(self.request("alice", "get", identity=retained["id"])["name"], "Blank")
+        self.assertTrue(self.request("alice", "get", identity=retained["id"])["trashed"])
 
     def test_retained_active_conflict_renames_away_under_ordinary_revision_checks(self):
-        retained = self.retain_conflict()
-        renamed = self.store.rename(retained.id, retained.revision, "Recovered explicitly")
-        self.assertEqual(renamed.name, "Recovered explicitly")
-        self.store.validate_startup()
+        retained = self.retained()
+        self.execute(
+            "alice", "rename", self.item_arguments(retained) | {"name": "Recovered explicitly"}
+        )
+        self.repository.validate_startup()
+        self.assertEqual(
+            self.request("alice", "get", identity=retained["id"])["name"], "Recovered explicitly"
+        )
 
-    def test_blank_uuid_is_denied_for_all_ordinary_mutations_and_direct_record_writes(self):
-        item = self.store.create("Ordinary", SAVED_CATEGORY_ID, self.message)
+    def test_blank_uuid_is_denied_for_ordinary_mutations_and_direct_record_writes(self):
         identity = str(BLANK_SOURCE_ID)
-        before = self.rows()
-        for operation in (
-            lambda: self.store.rename(identity, 1, "Another"),
-            lambda: self.store.overwrite(identity, 1, self.message),
-            lambda: self.store.delete(identity, 1),
-            lambda: self.store.restore(identity, 1),
-            lambda: self.store.purge(identity, 1),
+        for command, extra in (
+            ("overwrite", {"message": self.message}),
+            ("delete", {}),
+            ("restore", {}),
+            ("purge", {}),
         ):
-            with self.assertRaisesRegex(LibraryError, "^protected_name$"):
-                operation()
-            self.assertEqual(before, self.rows())
-        with closing(LibraryDatabase(self.path)._connect(readonly=False)) as connection:
+            with (
+                self.subTest(command=command),
+                self.assertRaisesRegex(LibraryError, "protected_name"),
+            ):
+                self.prepare("admin", command, dict(identity=identity, revision="1", **extra))
+        item = self.create()
+        before = self.repository.database._path.read_bytes()
+        with closing(self.repository.database._connect(readonly=False)) as connection:
             connection.execute("BEGIN IMMEDIATE")
-            records = LibraryRecords(connection, self.store.generation)
-            with self.assertRaisesRegex(LibraryError, "^protected_name$"):
-                records.write_item(replace(item, id=identity))
-            with self.assertRaisesRegex(LibraryError, "^protected_name$"):
-                ConnectedRecords(connection, records.generation).set_privacy(identity, 1, True)
+            records = ConnectedRecords(connection, int(self.generation()))
+            with self.assertRaisesRegex(LibraryError, "protected_name"):
+                records.write_item(replace(records.item(item["id"]), id=identity))
+            with self.assertRaisesRegex(LibraryError, "protected_name"):
+                records.set_privacy(identity, 1, True)
             connection.execute("ROLLBACK")
-        self.assertEqual(before, self.rows())
+        self.assertEqual(self.repository.database._path.read_bytes(), before)
 
-    def test_retained_uuid_conflict_cannot_be_changed_by_bulk_category_or_order_writes(self):
-        category = self.store.add_category("Bucket")
-        item = self.store.create("Ordinary", category.id, self.message)
-        identity = str(BLANK_SOURCE_ID)
-        with closing(sqlite3.connect(self.path, autocommit=True)) as connection:
-            connection.execute("UPDATE items SET id=? WHERE id=?", (identity, item.id))
-        before = self.rows()
-        self.assertEqual(self.store.get(identity).name, "Ordinary")
-        with self.assertRaisesRegex(LibraryError, "^protected_name$"):
-            self.store.reorder_items(category.id, [identity], self.store.generation)
-        with self.assertRaisesRegex(LibraryError, "^protected_name$"):
-            self.store.delete_category(
-                category.id, category.revision, self.store.generation, disposition="delete"
+    def test_retained_uuid_conflict_blocks_bulk_category_retirement(self):
+        category, revision = self.execute("admin", "add_category", {"name": "Bucket"})[
+            "references"
+        ][0]
+        item = self.create()
+        self.execute("alice", "move", self.item_arguments(item) | {"category_id": category})
+        path = self.repository.database._path
+        with closing(sqlite3.connect(path, autocommit=True)) as connection:
+            connection.execute(
+                "UPDATE items SET id=? WHERE id=?", (str(BLANK_SOURCE_ID), item["id"])
             )
-        self.assertEqual(before, self.rows())
-
-
-class BlankAdoptionTests(CatalogStorageFixture, unittest.TestCase):
-    def test_adoption_rejects_reserved_board_names_and_uuid_before_any_creation(self):
-        path = self.fresh()
-        for name, identity in ((" BLANK ", str(uuid4())), ("Ordinary", str(BLANK_SOURCE_ID))):
-            proposal = {"categories": [], "boards": [{"id": identity, "name": name}]}
-            with self.subTest(name=name), self.assertRaisesRegex(LibraryError, "^protected_name$"):
-                self.transact(
-                    path, lambda catalog, proposal=proposal: _check_creations(catalog, proposal)
-                )
-            self.inspect(path)
+        generation = self.generation()
+        before = path.read_bytes()
+        for command, fields in (
+            ("reorder_items", dict(category_id=category, identities=[str(BLANK_SOURCE_ID)])),
+            ("delete_category", dict(identity=category, revision=revision, disposition="delete")),
+        ):
+            with (
+                self.subTest(command=command),
+                self.assertRaisesRegex(LibraryError, "protected_name"),
+            ):
+                self.prepare("admin", command, dict(fields, generation=generation))
+        self.assertEqual(path.read_bytes(), before)
 
 
 class BlankOwnedMergeTests(ConnectedLibraryFixture, unittest.TestCase):

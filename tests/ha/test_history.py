@@ -41,26 +41,23 @@ async def test_admin_first_use_and_bounded_history_reads_without_board(hass):
     assert "private" not in str(refused)
 
 
-async def test_deletion_and_upgrade_require_admin_and_exact_confirmation(hass):
+async def test_deletion_requires_admin_and_history_upgrade_is_retired(hass):
     assert await async_setup(hass, {})
     result = await request(hass, {"op": "initialize", "confirm": True})
     page = json.loads(result["result"]["payload"])
-    assert page["schema_version"] == 3
+    assert page["schema_version"] == 5
     base = {"store_id": page["store_id"], "revision": "0", "confirm": True}
-    operations = [
-        base | {"op": "upgrade"},
-        base
-        | {
-            "op": "delete",
-            "operation_id": "00000000-0000-0000-0000-000000000997",
-            "identities": ["00000000-0000-0000-0000-000000000998"],
-        },
-    ]
-    for operation in operations:
-        denied = await request(hass, operation, admin=False)
-        assert denied["error"]["code"] == "unauthorized"
-        malformed = await request(hass, operation | {"confirm": 1})
-        assert malformed["error"]["code"] == "invalid_history_request"
+    operation = base | {
+        "op": "delete",
+        "operation_id": "00000000-0000-0000-0000-000000000997",
+        "identities": ["00000000-0000-0000-0000-000000000998"],
+    }
+    denied = await request(hass, operation, admin=False)
+    assert denied["error"]["code"] == "unauthorized"
+    malformed = await request(hass, operation | {"confirm": 1})
+    assert malformed["error"]["code"] == "invalid_history_request"
+    retired = await request(hass, base | {"op": "upgrade"})
+    assert retired["error"]["code"] == "invalid_history_request"
     unchanged = json.loads((await request(hass, {"op": "list"}))["result"]["payload"])
     assert unchanged == page
 

@@ -1,5 +1,6 @@
 """HA native board settings and authenticated verification of changed addresses."""
 
+import unicodedata
 from contextlib import contextmanager
 
 from .const import CONF_PLAYGROUND, CONF_PRODUCT, DOMAIN, POLL_INTERVAL_OPTION, board_poll_interval
@@ -42,17 +43,21 @@ def apply_initial_settings(hass, entry):
 
 
 def register_playground_device(hass, entry):
-    """Give the virtual board an Area-capable native device during entry setup."""
+    """Provision both Area-capable virtual service devices on the same entry."""
     from homeassistant.helpers import device_registry
 
-    device_registry.async_get(hass).async_get_or_create(
-        config_entry_id=entry.entry_id,
-        identifiers={(DOMAIN, entry.entry_id)},
-        name=entry.title,
-        manufacturer="VestaHome",
-        model="Playground",
-        entry_type=device_registry.DeviceEntryType.SERVICE,
-    )
+    from .playground_presentation import playground_devices
+
+    devices = device_registry.async_get(hass)
+    for target_id, name, model in playground_devices(entry):
+        devices.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={(DOMAIN, target_id)},
+            name=name,
+            manufacturer="VestaHome",
+            model=model,
+            entry_type=device_registry.DeviceEntryType.SERVICE,
+        )
 
 
 class NativeBoards:
@@ -128,6 +133,29 @@ class NativeBoards:
                 ).document()
             )
         return native_boards(rows)
+
+    def display_name_overrides(self, boards):
+        """Read bounded HA device labels separately from saved board names."""
+        from .domain.history import NOTE_HISTORY_TARGET
+
+        names = {}
+        for board in boards:
+            targets = (board.entry_id, NOTE_HISTORY_TARGET) if board.virtual else (board.entry_id,)
+            for target in targets:
+                device = self.devices.async_get_device_by_identifier(
+                    (DOMAIN, target), board.entry_id
+                )
+                name = getattr(device, "name_by_user", None)
+                if type(name) is not str:
+                    continue
+                name = name.strip()
+                if (
+                    name
+                    and not any(unicodedata.category(char) in {"Cc", "Cs"} for char in name)
+                    and len(name.encode("utf-16-le")) <= 200
+                ):
+                    names[target] = name
+        return names
 
     def areas(self):
         rows = [

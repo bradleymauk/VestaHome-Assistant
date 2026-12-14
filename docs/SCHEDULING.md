@@ -102,6 +102,11 @@ The existing retained Library worker owns every codec/SQL call. There is no SQL
 queue or executor per job. The administrator-only `vestahome/schedules` command
 uses strict bounded JSON, connection leases and post-await admin/owner fences.
 Lists contain metadata only; edit fetches one displayed-generation payload.
+Schedule creation stores the original actor in SQLite with the definition.
+Automatic publication resolves that creator after reopen. Manual publication
+uses the admitted publisher for the manual action. An absent creator stays
+unknown.
+
 Mutations bind store/generation and a UUID/fingerprint. The newest 256 receipts
 support explicit checking of the original operation, not a new retry token.
 Manual Publish receipts additionally retain Pending/Published/Blocked/Uncertain
@@ -129,7 +134,6 @@ process exits, claims, recurrence/gaps/folds, quiet boundaries, lateness, blocke
 manual actions and no uncertain replay. Auth/runtime tests are authored for the
 isolated Linux HA lane; execution remains a separate gate. No installed HA,
 physical board or live restart/upgrade acceptance is implied.
-[CONTENT_BACKUP.md](CONTENT_BACKUP.md) owns the four-store backup/restore boundary.
-Restored scheduling remains durably held, including manual Publish, until exact
-generation offline review. Activating restored content never resumes schedules.
-The earlier Library/History-only backup remains insufficient.
+[Content Backup](CONTENT_BACKUP.md) documents the coherent export. An ordinary
+restart opens the same registered Schedule store. It settles interrupted claims
+as uncertain and leaves hidden-target pauses in place for explicit Resume.

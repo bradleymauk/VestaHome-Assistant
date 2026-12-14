@@ -13,7 +13,6 @@ from custom_components.vestahome.gateway_provisioning_store import (
     library_collection,
     provision,
 )
-from custom_components.vestahome.library_adoption_receipts import FILENAME, AdoptionReceiptStore
 from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.shared_settings_store import SharedSettingsStore
 from tests.test_connected_library import Fence
@@ -26,7 +25,7 @@ class NativeRotationContextTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.directory = Path(temporary.name)
         self.installation = InstallationRepository(
-            self.directory / "native-library" / "library.sqlite3", connected_fresh=True
+            self.directory / "native-library" / "library.sqlite3"
         )
         self.installation.validate_startup()
         self.collection = library_collection(self.installation)
@@ -60,11 +59,9 @@ class NativeRotationContextTests(unittest.TestCase):
             "https://synthetic.invalid",
             self.collection,
         )
-        receipts = AdoptionReceiptStore(self.installation.database._path.parent / FILENAME)
         provision(
             target,
             self.installation,
-            receipts,
             str(uuid4()),
             "Synthetic",
             Fence(),
@@ -81,12 +78,10 @@ class NativeRotationContextTests(unittest.TestCase):
             "https://synthetic.invalid",
             self.collection,
         )
-        receipts = AdoptionReceiptStore(self.installation.database._path.parent / FILENAME)
         with self.assertRaises(ApprovalError):
             provision(
                 target,
                 self.installation,
-                receipts,
                 str(uuid4()),
                 "Synthetic",
                 Fence(),

@@ -1,6 +1,5 @@
 // HA browser-only review. No token values, automatic approval, retry or storage.
 import {GatewayCheckpointPanel} from './gateway-checkpoint-panel.js';
-import {LibraryRecoveryPanel} from './library-recovery-panel.js';
 import {ComputerPanel} from './computer-panel.js';
 import {CONNECTED_COMPUTER_TEXT as T} from './connected-computer-text.js';
 import {authorBadge} from './author-badge.js';
@@ -41,7 +40,6 @@ export class GatewayManagementPanel {
     this.host.innerHTML=`<p>Review client pairing requests in this Home Assistant administrator browser. Dedicated client tokens cannot approve themselves. This does not publish, schedule, or activate a client session.</p><section data-gateway-enrollment hidden aria-label="Computer pairing"><h4>${T.pairing}</h4><p>${T.pairingHelp}</p><ul data-gateway-enrollment-requests></ul></section><section aria-label="Installation identity"><h4>Installation identity</h4><p>Use inspect installation to compare this HA installation with the Windows pairing review.</p><dl class="settings-details" data-gateway-installation></dl></section><p data-gateway-summary role="status"></p><dl class="settings-details" data-gateway-details></dl><input type="checkbox" data-gateway-consent hidden><section aria-label="Checkpoint management"><h4>Checkpoint management</h4><p data-checkpoint-status role="status"></p><dl class="settings-details" data-checkpoint-details></dl><label data-checkpoint-consent-label class="settings-gateway-consent" hidden><input type="checkbox" data-checkpoint-consent>I reviewed this exact checkpoint. Recovery never trusts an old hash or replays approval; activation does not resume clients.</label></section><p data-gateway-error class="error" role="alert"></p><footer data-gateway-actions><button data-refresh data-gateway-refresh>refresh</button><button data-gateway-context>inspect installation</button><button data-gateway-reject hidden>reject</button><button data-gateway-review hidden>review request</button><button data-gateway-approve class="primary" hidden>approve pairing</button><button data-checkpoint-inspect>inspect checkpoint</button><button data-checkpoint-recover hidden>review recovery</button><button data-checkpoint-activate hidden>review activation</button><button data-checkpoint-confirm class="primary" hidden>confirm activation</button></footer>`;
     this.checkpoint=new GatewayCheckpointPanel(this);
     this.computers=new ComputerPanel(this);
-    this.recovery=new LibraryRecoveryPanel(this);
     this.q('[data-gateway-context]').onclick=()=>this.inspectInstallation();
     this.q('[data-checkpoint-inspect]').onclick=()=>this.checkpoint.run('inspect');for(const operation of ['recover','activate'])this.q(`[data-checkpoint-${operation}]`).onclick=()=>this.checkpoint.run('review',operation);this.q('[data-checkpoint-confirm]').onclick=()=>this.checkpoint.run('confirm',this.checkpoint.operation);this.q('[data-checkpoint-consent]').onchange=()=>this.lock();this.checkpoint.draw();
     this.q('[data-gateway-refresh]').onclick=()=>this.open();this.q('[data-gateway-review]').onclick=()=>this.confirmReview();this.q('[data-gateway-approve]').onclick=()=>this.act('approve');this.q('[data-gateway-reject]').onclick=()=>this.act('reject');this.q('[data-gateway-consent]').onchange=()=>this.lock();this.draw();
@@ -115,7 +113,7 @@ export class GatewayManagementPanel {
   canReviewComputerRequest(pending){
     return this.active()&&!this.busy&&!this.opening&&!this.unresolved&&['requested','reviewed'].includes(pending?.state);
   }
-  close(){this.generation++;this.opening=false;this.recovery.close();this.computers.close();this.enrollments=[];this.q('[data-gateway-installation]').replaceChildren();this.state=null;this.checkpoint.close();this.q('[data-gateway-consent]').checked=false;this.q('[data-gateway-error]').textContent='';this.draw();}
+  close(){this.generation++;this.opening=false;this.computers.close();this.enrollments=[];this.q('[data-gateway-installation]').replaceChildren();this.state=null;this.checkpoint.close();this.q('[data-gateway-consent]').checked=false;this.q('[data-gateway-error]').textContent='';this.draw();}
   lock(){
     this.q('[data-gateway-context]').disabled=this.busy||this.opening===true;
     const pending=this.state?.pending,ready=!this.busy&&!this.opening&&!this.unresolved&&this.state?.state==='ready';
@@ -197,7 +195,7 @@ export class GatewayManagementPanel {
     }catch{if(valid())this.q('[data-gateway-error]').textContent=ERROR;}
     finally{this.busy=false;if(valid())this.lock();}
   }
-  async open(){if(this.busy||this.opening)return;const generation=++this.generation,connection=this.workspace.hass?.connection;this.opening=true;this.state=null;this.q('[data-gateway-installation]').replaceChildren();this.checkpoint.close();this.q('[data-gateway-consent]').checked=false;this.lock();try{await this.computers.run('status');if(generation===this.generation&&this.active()&&connection===this.workspace.hass?.connection&&connection?.connected!==false){await this.recovery.open();await this.run('status');}}finally{if(generation===this.generation){this.opening=false;this.lock();}}}
+  async open(){if(this.busy||this.opening)return;const generation=++this.generation,connection=this.workspace.hass?.connection;this.opening=true;this.state=null;this.q('[data-gateway-installation]').replaceChildren();this.checkpoint.close();this.q('[data-gateway-consent]').checked=false;this.lock();try{await this.computers.run('status');if(generation===this.generation&&this.active()&&connection===this.workspace.hass?.connection&&connection?.connected!==false){await this.run('status');}}finally{if(generation===this.generation){this.opening=false;this.lock();}}}
   act(action,computerConfirmed=false){
     const pending=this.state?.pending;if(this.busy||this.unresolved||!pending)return;
     if(action==='review'&&(pending.state!=='requested'||!(computerConfirmed&&(this.computerUnpair(pending.client)||this.computerPair(pending.client)))&&!this.q('[data-gateway-consent]').checked))return;

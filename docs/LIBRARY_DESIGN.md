@@ -25,6 +25,15 @@ carries no frames, titles, or Flagship memberships. Scope reads cover
 mixed or untracked generations, overtaken responses, and incoming records
 whose identity alone cannot establish their metadata or page position.
 
+Note and Flagship also share passive Rotation lifecycle updates. The
+authenticated peer read can return metadata for exact committed Rotation
+revisions and name or parent changes for the shared Rotation category tree.
+Readers apply those changes to their active and Deleted views under the same
+collection, generation, and policy revision. Playback definitions stay on the
+point-read path. A mixed or missing commit interval, a visibility change the
+reader cannot verify, a purge, or a category deletion triggers a scoped
+catalog read.
+
 
 This is the owner-approved design, not a completed Library, an approved live
 storage migration or a frozen synchronization protocol. TODO.md owns approval,
@@ -33,8 +42,7 @@ workspace; FRONTEND.md owns the existing editor. Implementation proceeds through
 the scoped gates below. No live HA, local key or physical board is
 needed to design or fake-test them.
 
-Owner sequencing update (2026-10-17): both drag sorting and bundled graphics must
-be completed before the first real-data HA Green UX pilot. The historical
+The historical
 user-only implementation slices below remain valid development staging, not
 permission to install an incomplete pilot. See LIBRARY_CATALOG_ADMISSION.md for
 the offline catalog admission/implementation sequence; TODO.md owns progress.
@@ -46,9 +54,7 @@ the offline catalog admission/implementation sequence; TODO.md owns progress.
    or browser. Initially admit Flagship 6 by 22 logical boards only. Select/filter
    by device family, not Black/White appearance or friendly physical-board name.
 2. First persistence slice: user-saved boards, categories, stable ordering and
-   recoverable Deleted items. A later catalog slice supplies bundled graphics,
-   immutable originals and user replacements using reviewed shared identities.
-   The first slice must not claim to include Windows' bundled catalog.
+   recoverable Deleted items.
 3. Save belongs to the workspace. Library selects, previews, organizes, deletes,
    restores and transfers existing content; it has no second new-board Save form.
 4. Library access/mutations do not require a healthy board or trigger a device
@@ -73,7 +79,7 @@ save its content. Save means the complete draft, never just the selected bits.
 | --- | --- |
 | Save modal | Name, category picker, inline validation, Cancel and Save |
 | Duplicate confirmation | Existing name/category/type and large rendered existing board; recovery explanation; Cancel and Overwrite |
-| Library: Graphics | Category rail with counts; thumbnail carousel above a detailed board labeled Preview; initially user saves, later reviewed bundled graphics too |
+| Library: Boards | Category rail with counts; thumbnail carousel above a detailed preview of user-saved Boards |
 | Library: Saved | Flat saved-item list with name/category and the same selection/preview/actions; another view of the same IDs, not a second collection |
 | Library: Deleted | Recoverable items and their previews; explicit Restore or confirmed permanent deletion |
 | Library footer | Close and `use in playground`; applicable delete/restore actions, with save/error status kept distinct |
@@ -152,8 +158,6 @@ page/tab changes and close discard only the inline draft, not durable content.
 Uncertain replies require original-token reconciliation. After a known commit,
 a display-refresh failure must say so and must not invite a second edit.
 
-## 4. Categories, ordering and catalog originals
-
 Categories have stable IDs independent of their mutable names. Saved is protected,
 always present and last; empty user categories remain visible. Category names are
 trimmed, bounded and unique across the collection, including admitted catalog
@@ -163,16 +167,13 @@ The Save picker contains existing categories; category creation/management belon
 to Library, avoiding another nested save workflow in the first slice.
 
 Rename updates category metadata, not every board's stored name reference. Empty
-category deletion needs no confirmation. Nonempty deletion offers Cancel, Keep
-items (move to Saved), or Delete items (archive user boards/hide bundled items).
-All affected references, counts and ordering commit together. Category and item
+category deletion needs no confirmation. All affected references, counts and ordering commit together. Category and item
 reordering use stable ordered identities, not array indexes as identities.
 Offer keyboard-accessible movement alongside drag; cancellation changes no order.
 Cross-category moves and drag-to-New-category are later presentation increments
 on the same atomic commands, not prerequisites for the first save/load slice.
 
-Bundled graphics, when admitted, occupy the same name namespace as user saves,
-including catalog names hidden by local overlays. Their canonical catalog payload
+Their canonical catalog payload
 never changes. A colliding save previews the original and offers explicit user
 replacement, with an association from stable catalog identity to saved ID. Repeated
 overwrite previews the active replacement and archives its prior version. Restore
@@ -209,8 +210,7 @@ explicit selection; bulk permanent deletion states its scope and requires consen
 
 Saved batch archival uses private `delete_selected` with 1–64 distinct active
 user IDs and the exact reviewed generation, on both admitted storage owners.
-Full selection validation precedes writes; a bundled original or non-active user
-rejects the whole operation. One existing transaction archives all records and
+One existing transaction archives all records and
 linked overlay revision changes, advances generation once and stores a count-only
 receipt. Replay returns that receipt before rechecking now-stale state. Archived
 contents remain in Deleted with collision-safe recovery; this is not permanent
@@ -219,9 +219,7 @@ the exact current-page names and defaults focus to Cancel. Selection is discarde
 on page/category/tab/connection/close changes, not silently expanded across pages.
 
 The private HA adapter's implemented recovery batch is limited to 64 explicit
-stable IDs with an exact collection generation, not a stored-item limit. The
-current-page selection and all-bundled snapshot are reviewed before confirmation;
-no cross-page selection is retained. Originals restore before selected user copies
+stable IDs with an exact collection generation, not a stored-item limit. Originals restore before selected user copies
 so recovery does not immediately re-archive a selected linked copy. The original
 count-only receipt is replay-safe; names are inspected through bounded point reads
 after commit. Explicit current-page permanent deletion now shares the same
@@ -312,11 +310,10 @@ private test evidence, not a deployed compatibility or synchronization contract.
 No schema change to an installed store is authorized; eventual migration still
 requires its own verified coherent backup/admission and interruption tests.
 
-A fresh-file schema-five catalog owner is documented in
-[LIBRARY_CATALOG_STORAGE.md](LIBRARY_CATALOG_STORAGE.md). The installation selector
-now uses it for new stores, preserves schema-four stores unchanged and readmits
-schema-five stores only after full validation. It never upgrades schema four. Its transaction rules
-cover replacement/recovery and mixed category/order behavior. The separate private
+The schema-six catalog remains available to explicit development fixtures. See
+[LIBRARY_CATALOG_STORAGE.md](LIBRARY_CATALOG_STORAGE.md). The ordinary installation
+constructor opens schema 18 (optimized) and refuses the earlier schemas. The catalog
+transaction rules cover replacement/recovery and mixed category/order behavior. The separate private
 candidate owner now admits receipts, bounded combined pages/counts, narrowly
 guarded native journal recovery and semantically verified snapshot backups.
 Required local combined probes now run through 5k, with additional committed-WAL
@@ -548,8 +545,7 @@ Known gaps requiring that contract pass:
 2. User-only category recreation/removal/local order now have an admitted reference
    contract and synthetic Python traces. Remaining catalog identities and actual
    Windows category/order conformance stay separate; do not claim complete parity.
-3. Saved-versus-bundled name ownership and catalog-to-replacement association:
-   the current candidate catalogOverlay payload lacks that explicit association.
+3. 3.
 4. User-only recovery-copy identities, lifecycle/revisions, capture/archive times
    and grouped category mutations are covered by the pure reference. Durable
    atomicity, receipts, migration and cancellation remain adapter/service gates.
@@ -575,17 +571,13 @@ checkpoint atomicity must be admitted together. Search choices remain deferred.
    test failure/reopen/crash/cancellation/backup/migration cases. Use synthetic
    1000/2500/5000-item workloads, not product caps (owner reduced the recurring
    test ceiling to 5000 on 2026-10-17). No owner content/live access.
-   The admitted user-only lifecycle subset is sufficient for this isolated adapter
-   work; do not block it on the separate bundled-catalog manifest or adopt catalog
-   records, replacement links or the draft sync protocol as a shortcut. Bound
+   Bound
    receipts/queries/admission and prove failure outcomes before production wiring.
 4. Add authenticated HA command ownership and wire desktop UI. Prove duplicate
    creation races, atomic overwrite+recovery, idempotent lost-ack reconciliation,
    stale/expired receipts, revocation, bounded paging/cache and shutdown drain.
    Reuse existing isolated HA/Chromium/Firefox gates; no new browser project.
-5. Separately admit the bundled logical catalog and replacement flows after its
-   shared manifest/vectors exist. Test Candle across Saved/Birthday, hidden
-   originals, repeated overwrite, rename-away, restore original and purge/reopen.
+5. 5.
 6. Owner reviews the static synthetic demo only after explicit approved file
    update; actual private-store installation/backup/restart testing needs separate
    live HA authorization. A physical board is unnecessary for Library behavior;

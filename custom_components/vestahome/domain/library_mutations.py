@@ -4,7 +4,7 @@ The caller owns atomic admission/commit/rollback. Unlike the memory reference,
 this command owner requires only the affected records and indexed name probes.
 """
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 from ._library_names import SAVED_CATEGORY_ID
@@ -19,6 +19,25 @@ from .library_names import (
 from .message import LogicalMessage, NoteMessage
 
 MAX_RECOVERY_SELECTION = 64
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class BoardMutationRecord:
+    """Exact Board metadata needed for edits and lifecycle settlement."""
+
+    id: str
+    name: str
+    category_id: str
+    captured_utc: str
+    revision: int
+    device_type: str
+    trashed: bool
+    deleted_utc: str | None
+    deleted_category_name: str | None
+
+    @classmethod
+    def from_metadata(cls, row):
+        return cls(**{key: value for key, value in row.items() if key in cls.__slots__})
 
 
 class LibraryMutations:
@@ -139,14 +158,14 @@ class LibraryMutations:
         normalized = self._free_name(name, excluding=identity, product=item.device_type)
         if normalized == item.name:
             return item
-        return self._write(replace(item, name=normalized, revision=item.revision + 1))
+        return self._write_metadata(item, name=normalized)
 
     def move(self, identity, revision, category_id):
         item = self._expected(identity, revision, trashed=False)
         category = self._category(category_id)
         if item.category_id == category.id:
             return item
-        return self._write(replace(item, category_id=category.id, revision=item.revision + 1))
+        return self._write_metadata(item, category_id=category.id)
 
     def edit(self, identity, revision, name, category_id):
         """Commit a Saved edit and its WPF-compatible date as one revision."""
@@ -154,31 +173,27 @@ class LibraryMutations:
 
     def _edit(self, identity, revision, name, category_id, *, recapture):
         item = self._expected(identity, revision, trashed=False)
+        return self._edit_record(item, name, category_id, recapture=recapture)
+
+    def _edit_record(self, item, name, category_id, *, recapture):
         category = self._category(category_id)
-        normalized = self._free_name(name, excluding=identity, product=item.device_type)
+        normalized = self._free_name(name, excluding=item.id, product=item.device_type)
         timestamp = self._timestamp() if recapture else item.captured_utc
         if (normalized, category.id, timestamp) == (item.name, item.category_id, item.captured_utc):
             return item
-        return self._write(
-            replace(
-                item,
-                name=normalized,
-                category_id=category.id,
-                captured_utc=timestamp,
-                revision=item.revision + 1,
-            )
+        return self._write_metadata(
+            item, name=normalized, category_id=category.id, captured_utc=timestamp
         )
 
     def delete(self, identity, revision):
-        item = self._expected(identity, revision, trashed=False)
-        return self._write(
-            replace(
-                item,
-                trashed=True,
-                deleted_utc=self._timestamp(),
-                deleted_category_name=self._category(item.category_id).name,
-                revision=item.revision + 1,
-            )
+        return self._delete_record(self._expected(identity, revision, trashed=False))
+
+    def _delete_record(self, item):
+        return self._write_lifecycle(
+            item,
+            trashed=True,
+            deleted_utc=self._timestamp(),
+            deleted_category_name=self._category(item.category_id).name,
         )
 
     def move_to_new_category(self, identity, revision, name):
@@ -196,7 +211,9 @@ class LibraryMutations:
         )
 
     def restore(self, identity, revision):
-        item = self._expected(identity, revision, trashed=True)
+        return self._restore_record(self._expected(identity, revision, trashed=True))
+
+    def _restore_record(self, item):
         saved_board_name(item.name)
         category, position, active = self.records.category_state(item.category_id)
         if not active:
@@ -206,70 +223,31 @@ class LibraryMutations:
                 revision=category.revision + 1,
             )
             self.records.activate_category(category, position=position)
-        restored = replace(
+        return self._write_lifecycle(
             item,
             name=self._recovered_name(item.name, product=item.device_type),
             trashed=False,
             deleted_utc=None,
             deleted_category_name=None,
-            revision=item.revision + 1,
         )
-        return self._write(restored)
 
-    def _recovery_selection(
-        self, identities, generation, *, error_code="invalid_recovery_selection"
-    ):
+    def board_selection(self, identities, generation):
+        """Validate a bounded Board selection against the transaction's generation."""
         if type(generation) is not int or generation != self.records.generation:
             raise LibraryError("stale_generation")
         if (
             type(identities) not in (list, tuple)
             or not 1 <= len(identities) <= MAX_RECOVERY_SELECTION
         ):
-            raise LibraryError(error_code)
+            raise LibraryError("invalid_recovery_selection")
         selected = tuple(_identity(identity) for identity in identities)
         if len(set(selected)) != len(selected):
-            raise LibraryError(error_code)
-        return selected
-
-    def restore_selected(self, identities, generation):
-        """Restore exactly a bounded captured selection in the owning transaction."""
-        selected = self._recovery_selection(identities, generation)
-        items = [self.records.item(identity) for identity in selected]
-        if any(not item.trashed for item in items):
             raise LibraryError("invalid_recovery_selection")
-        for item in items:
-            self.restore(item.id, item.revision)
-        return len(items)
-
-    def delete_selected(self, identities, generation):
-        """Archive exactly the reviewed active user records, never originals."""
-        selected = self._recovery_selection(
-            identities, generation, error_code="invalid_saved_selection"
-        )
-        items = [self.records.item(identity) for identity in selected]
-        if any(item.trashed for item in items):
-            raise LibraryError("invalid_saved_selection")
-        # Admit the entire batch before the first write. Catalog subclasses keep
-        # each linked overlay change inside this same receipted transaction.
-        for item in items:
-            self.delete(item.id, item.revision)
-        return len(items)
+        return selected
 
     def purge(self, identity, revision):
         item = self._expected(identity, revision, trashed=True)
         self.records.purge(item.id, item.revision + 1)
-
-    def purge_selected(self, identities, generation):
-        """Purge only an admitted Deleted selection in the caller's transaction."""
-        selected = self._recovery_selection(
-            identities, generation, error_code="invalid_deleted_selection"
-        )
-        items = [self.records.item(identity) for identity in selected]
-        if any(not item.trashed for item in items):
-            raise LibraryError("invalid_deleted_selection")
-        for item in items:
-            self.purge(item.id, item.revision)
-        return len(items)
 
     def delete_category(self, identity, revision, generation, *, disposition="empty"):
         if type(generation) is not int or generation != self.records.generation:
@@ -288,6 +266,16 @@ class LibraryMutations:
     def _write(self, item):
         self.records.write_item(item)
         return item
+
+    def _write_lifecycle(self, item, **fields):
+        updated = replace(item, **fields, revision=item.revision + 1)
+        self.records.write_item_lifecycle(updated, item.revision)
+        return updated
+
+    def _write_metadata(self, item, **fields):
+        updated = replace(item, **fields, revision=item.revision + 1)
+        self.records.write_item_metadata(updated, item.revision)
+        return updated
 
     def _order(self, identities, expected_count, generation):
         if type(generation) is not int or generation != self.records.generation:

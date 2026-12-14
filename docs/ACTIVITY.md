@@ -13,8 +13,10 @@ a separate help-circle state. Discovery never runs or edits an automation.
 The optional HA Logbook platform describes `vestahome_activity` events. They are
 linked by native `device_id`, so physical boards and entity-free Playgrounds can
 appear in device Activity. Recorder/Activity must be enabled and its normal
-retention/exclusion settings still apply. The integration owns no parallel
-Activity database and does not reconstruct or replay events at startup.
+retention/exclusion settings still apply. Confirmed publication Activity is
+queued with the outcome in History SQLite. On startup the integration resumes
+pending metadata handoffs with their existing IDs. It does not recreate
+Activity from History rows or original lookups.
 Device lookup uses the native config-entry-scoped identifier API, avoiding the
 deprecated ambiguous cross-entry lookup. The full Activity panel expands device
 and integration targets to entities. Each physical board and Playground now has
@@ -35,7 +37,9 @@ requests never add Activity. VestaHome History remains the durable frame record.
 
 The event carries version 1, native device/config-entry identity and a closed
 `kind`. Optional `source` is a closed manual/schedule/rotation/script label;
-optional `reason` is a closed scheduling discriminator. It carries no board
+optional `reason` is a closed scheduling discriminator. Durable publication
+Activity also carries an opaque `activity_id` and the captured `occurred_utc`.
+It carries no board
 content, private Library identifiers, author/computer identities, credentials,
 exception text or local paths. Device names are resolved from HA's registry
 when Activity is described. Unknown provenance stays unspecified.
@@ -69,7 +73,8 @@ actual run context is used when observed, allowing native cause/trace navigation
 where HA retained the run. Unrelated scripts/contexts never supply a trace. The
 temporary listener is removed on success, failure, timeout or cancellation; these
 best-effort metadata hooks cannot trigger execution, retry delivery or change an
-outcome. Unknown causes and unavailable traces are not fabricated.
+outcome. A recovered handoff after restart omits the original native context.
+Unknown causes and unavailable traces are not fabricated.
 
 Logbook descriptors expose the actual event context ID for HA's native detail
 chain and trace lookup. Script wording says request accepted/failed/uncertain,
@@ -81,8 +86,12 @@ commit, not physical animation completion. Confirmed rejection and uncertain
 delivery retain different descriptions. Script accepted means HA's start action
 returned, not that its sequence succeeded; execution details remain in HA traces.
 Script failure, uncertainty and resource-limit skipping do not change the board
-publication outcome. Activity delivery is best effort and never retries a send,
-owns a receipt, changes permissions or repairs retained evidence.
+publication outcome. A failed publication Activity handoff can retry only its
+metadata. The HA bus does not acknowledge Recorder commits. If the process
+stops after the bus accepts an event and before SQLite records the handoff,
+Recorder can receive the same `activity_id` again. Automations and attached
+scripts do not replay. Explicit content restore clears pending notifications
+in the restored copy.
 
 Successful physical reads establish an in-memory observation baseline. First and
 unchanged reads are quiet; acknowledgements seed readback suppression. Physical

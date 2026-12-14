@@ -1,5 +1,6 @@
 """Conservative first use and actual process-exit recovery, never owner data."""
 
+import json
 import os
 import sqlite3
 import subprocess
@@ -15,7 +16,8 @@ from test_history_repository import capture
 from custom_components.vestahome.domain.history import HistoryError
 from custom_components.vestahome.domain.publication import PublishStatus
 from custom_components.vestahome.history_installation import HistoryInstallation
-from custom_components.vestahome.history_repository import SCHEMA_V1, HistoryRepository
+from custom_components.vestahome.history_repository import TYPED_HISTORY_VERSION, HistoryRepository
+from custom_components.vestahome.history_wire import dispatch
 from custom_components.vestahome.library_installation import InstallationRepository
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,6 +37,8 @@ class HistoryInstallationTests(unittest.TestCase):
                 before = {path.name: path.read_bytes() for path in directory.iterdir()}
                 with self.assertRaises(HistoryError):
                     owner.prepare_capture()
+                with self.assertRaises(HistoryError):
+                    owner.get_playground()
                 self.assertEqual(
                     {path.name: path.read_bytes() for path in directory.iterdir()}, before
                 )
@@ -75,7 +79,11 @@ class HistoryInstallationTests(unittest.TestCase):
         with self.assertRaisesRegex(HistoryError, "history_unavailable"):
             self.owner.validate_startup()
         self.assertFalse(self.path.exists())
+        self.assertEqual(self.owner.get_playground().revision, 0)
+        self.assertFalse(self.path.exists())
+        self.assertFalse(self.owner._marker.exists())
         state = self.owner.initialize()
+        self.assertEqual(state.schema_version, TYPED_HISTORY_VERSION)
         record = capture()
         self.owner.append(record, PublishStatus.ACKNOWLEDGED, 0)
         reopened = HistoryInstallation(self.path)
@@ -134,7 +142,7 @@ class HistoryInstallationTests(unittest.TestCase):
         self.owner.initialize()
         original = self.path.read_bytes()
         variants = [b"private"]
-        for offset, value in ((68, 1), (60, 999)):
+        for offset, value in ((68, 1), (60, 1), (60, 2), (60, 3), (60, 4), (60, 5), (60, 999)):
             content = bytearray(original)
             content[offset : offset + 4] = value.to_bytes(4, "big")
             variants.append(bytes(content))
@@ -143,6 +151,36 @@ class HistoryInstallationTests(unittest.TestCase):
             with self.assertRaises(HistoryError):
                 self.owner._store._admit_recovery()
             self.assertEqual(self.path.read_bytes(), value)
+
+    def test_installed_old_schema_rejects_before_semantic_reads_or_native_rollback(self):
+        self.owner.initialize()
+        marker = self.owner._marker.read_bytes()
+        with closing(sqlite3.connect(self.path, autocommit=True)) as connection:
+            connection.execute("PRAGMA user_version=3")
+        before = self.path.read_bytes()
+        with patch.object(self.owner._store, "_summaries", side_effect=AssertionError):
+            with self.assertRaisesRegex(HistoryError, "unsupported_history_schema"):
+                self.owner.list_metadata()
+            with self.assertRaisesRegex(HistoryError, "unsupported_history_schema"):
+                self.owner.validate_startup()
+        error = sqlite3.OperationalError("synthetic hot journal")
+        error.sqlite_errorcode = sqlite3.SQLITE_READONLY_ROLLBACK
+        with patch.object(self.owner._store, "_startup", side_effect=error) as startup:
+            with self.assertRaisesRegex(HistoryError, "unsupported_history_schema"):
+                self.owner.validate_startup()
+        startup.assert_called_once_with()
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(self.owner._marker.read_bytes(), marker)
+
+    def test_installed_history_wire_refuses_upgrade_without_a_write(self):
+        state = self.owner.initialize()
+        payload = json.dumps(
+            {"op": "upgrade", "confirm": True, "revision": "0", "store_id": state.store_id}
+        )
+        before = self.path.read_bytes()
+        with self.assertRaisesRegex(HistoryError, "invalid_history_request"):
+            dispatch(self.owner, payload, before_commit=lambda: self.fail("Unexpected write"))
+        self.assertEqual(self.path.read_bytes(), before)
 
     def test_other_readonly_failures_never_open_writable_recovery(self):
         self.owner.initialize()
@@ -173,34 +211,19 @@ class HistoryInstallationTests(unittest.TestCase):
                     finally:
                         self.root = previous
 
-    def test_delete_and_explicit_upgrade_abrupt_exits_recover_complete_generations(self):
-        for phase in ("delete-before", "delete-after", "upgrade-before", "upgrade-after"):
+    def test_delete_abrupt_exits_recover_complete_generations(self):
+        for phase in ("delete-before", "delete-after"):
             with (
                 self.subTest(phase=phase),
                 tempfile.TemporaryDirectory(prefix="vestahome-history-crash-") as name,
             ):
                 previous, self.root = self.root, Path(name)
                 try:
-                    from custom_components.vestahome.library_database import LibraryDatabase
-
-                    library_path = self.root / "library.sqlite3"
-                    LibraryDatabase(library_path).create()
                     path = self.root / "history.sqlite3"
                     owner = HistoryInstallation(path)
                     state = owner.initialize()
                     record = capture()
                     owner.append(record, PublishStatus.ACKNOWLEDGED, 0)
-                    if phase.startswith("upgrade"):
-                        with closing(sqlite3.connect(path, autocommit=True)) as connection:
-                            connection.execute("DROP TABLE state")
-                            connection.execute("DROP TABLE deletions")
-                            connection.execute("ALTER TABLE entries RENAME TO new_entries")
-                            connection.execute(SCHEMA_V1[1])
-                            connection.execute("INSERT INTO entries SELECT * FROM new_entries")
-                            connection.execute("DROP TABLE new_entries")
-                            connection.execute(SCHEMA_V1[0])
-                            connection.execute("INSERT INTO state VALUES(1,?,1)", (state.store_id,))
-                            connection.execute("PRAGMA user_version=1")
                     original = owner._marker.read_bytes()
                     self.child(phase)
                     reopened = HistoryInstallation(path)
@@ -209,12 +232,7 @@ class HistoryInstallationTests(unittest.TestCase):
                     self.assertEqual(admitted.revision, 2 if committed else 1)
                     self.assertEqual(admitted.store_id, state.store_id)
                     self.assertEqual(reopened._marker.read_bytes(), original)
-                    if phase.startswith("upgrade"):
-                        self.assertEqual(admitted.schema_version, 3 if committed else 1)
-                        self.assertEqual(
-                            reopened.get(record.summary.identity, admitted.revision), record
-                        )
-                    else:
+                    if phase.startswith("delete"):
                         self.assertEqual(len(reopened.list_metadata()[1]), 0 if committed else 1)
                         replay = reopened.delete(
                             state.store_id,
@@ -223,42 +241,33 @@ class HistoryInstallationTests(unittest.TestCase):
                             (record.summary.identity,),
                         )
                         self.assertEqual(replay[1:], (2, 1))
-                    library = InstallationRepository(library_path)
-                    library.validate_startup()
-                    self.assertEqual(library.get_playground().revision, 0)
                 finally:
                     self.root = previous
 
     def test_atomic_abrupt_exits_recover_both_files_in_either_admission_order(self):
-        for catalog in (False, True):
-            for phase in ("history", "current", "before", "after"):
-                for history_first in (False, True):
-                    with self.subTest(catalog=catalog, phase=phase, history_first=history_first):
-                        with tempfile.TemporaryDirectory(prefix="vestahome-history-crash-") as name:
-                            previous, self.root = self.root, Path(name)
-                            try:
-                                self.atomic_exit(catalog, phase, history_first)
-                            finally:
-                                self.root = previous
+        for phase in ("history", "current", "before", "after"):
+            for history_first in (False, True):
+                with (
+                    self.subTest(phase=phase, history_first=history_first),
+                    tempfile.TemporaryDirectory(prefix="vestahome-history-crash-") as name,
+                ):
+                    previous, self.root = self.root, Path(name)
+                    try:
+                        self.atomic_exit(phase, history_first)
+                    finally:
+                        self.root = previous
 
-    def atomic_exit(self, catalog, phase, history_first):
+    def atomic_exit(self, phase, history_first):
         library_path = self.root / "library.sqlite3"
-        if catalog:
-            # Explicit fixture creation uses the packaged initializer, not a
-            # production path or implicit migration of an existing directory.
-            library = InstallationRepository(library_path)
-            library._create_catalog()
-        else:
-            from custom_components.vestahome.library_database import LibraryDatabase
-
-            LibraryDatabase(library_path).create()
+        library = InstallationRepository(library_path)
+        library._create_catalog()
         owner = HistoryInstallation(self.root / "history.sqlite3")
         owner.initialize()
         for revision in range(30):
             owner.append(capture(revision), PublishStatus.ACKNOWLEDGED, revision)
         prior = owner.list_metadata()
         self.child(phase)
-        if phase != "after":
+        if phase in ("history", "before"):
             journal = owner._store._path.with_name("history.sqlite3-journal")
             self.assertTrue(journal.is_file())
             self.assertGreater(journal.stat().st_size, 512)
@@ -273,9 +282,10 @@ class HistoryInstallationTests(unittest.TestCase):
             else:
                 library.validate_startup()
                 reopened.validate_startup()
-            self.assertEqual(recovery.call_count, 0 if phase == "after" else 1)
+            if phase != "current":
+                self.assertEqual(recovery.call_count, 0 if phase == "after" else 1)
         state, summaries = reopened.list_metadata()
-        current = library.get_playground()
+        current = reopened.get_playground()
         if phase == "after":
             self.assertEqual((state.revision, current.revision), (31, 1))
             self.assertEqual(len(summaries), 30)

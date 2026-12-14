@@ -24,7 +24,11 @@ class SharedBoardApplicationTests(unittest.IsolatedAsyncioTestCase):
             "api_key": "old-key",
             "local": "preserved",
         }
-        self.entries.entry.options = {"special_bit": "Heart", "local": "preserved"}
+        self.entries.entry.options = {
+            "special_bit": "Heart",
+            "local": "preserved",
+            "setup_appearance": "Black",
+        }
         self.entries.unloads = []
 
         async def unload(target):
@@ -67,6 +71,7 @@ class SharedBoardApplicationTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(entry.options["local"], "preserved")
         self.assertNotIn(PENDING, entry.options)
+        self.assertEqual(entry.options["setup_appearance"], "Black")
         self.assertEqual(dict(self.owner.state.profiles)["board-a"], "White")
         self.assertEqual(self.devices.writes, [])
         self.assertFalse(entry.pref_disable_polling)
@@ -88,7 +93,7 @@ class SharedBoardApplicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(entry.data["api_key"], "old-key")
         self.assertEqual(entry.data["enablement_token"], "synthetic-local-enablement")
         self.assertEqual(entry.data["origin"], self.proposed.endpoint)
-        self.assertEqual(entry.options["shared_location"], self.proposed.location)
+        self.assertNotIn("shared_location", entry.options)
         self.assertFalse(entry.pref_disable_polling)
         self.assertEqual(self.devices.writes, [])
         self.assertEqual(self.entries.reloads, ["board-a"])

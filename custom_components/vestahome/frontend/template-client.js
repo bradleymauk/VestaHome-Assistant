@@ -60,10 +60,10 @@ export class TemplateClient {
 
 // Mixed actions use the Library's reserved token, not a second template receipt.
 // No automatic execute after an unknown reply: reconcile, then explicitly retry.
-const MIXED_FIELDS=['command','board_ids','generation','store_id','template_generation','template_ids','confirm'];
+const MIXED_FIELDS=['command','board_ids','generation','store_id','template_generation','template_ids','confirm','product'];
 const MIXED_ROLLBACK=new Set(['invalid_mixed_recovery','mixed_recovery_confirmation_required','mixed_recovery_not_ready','unsafe_mixed_recovery_journal','invalid_library_request','invalid_template_request','invalid_identity','invalid_operation','operation_too_large','stale_generation','stale_revision','stale_templates','template_store_changed','invalid_recovery_selection','invalid_deleted_selection','item_missing','item_gone','original_missing','original_gone','category_missing']);
 export function mixedRecoveryArguments(value) {
-  require(keys(value,MIXED_FIELDS)&&['restore','purge'].includes(value.command)&&count(value.generation)&&count(value.template_generation)&&BigInt(value.generation)<2n**63n-1n&&BigInt(value.template_generation)<2n**63n-1n&&uuid(value.store_id)&&typeof value.confirm==='boolean'&&value.confirm===(value.command==='purge'));
+  require(keys(value,MIXED_FIELDS)&&['restore','purge'].includes(value.command)&&['Flagship','Note'].includes(value.product)&&count(value.generation)&&count(value.template_generation)&&BigInt(value.generation)<2n**63n-1n&&BigInt(value.template_generation)<2n**63n-1n&&uuid(value.store_id)&&typeof value.confirm==='boolean'&&value.confirm===(value.command==='purge'));
   require(Array.isArray(value.board_ids)&&Array.isArray(value.template_ids)&&value.board_ids.length>0&&value.template_ids.length>0&&value.template_ids.length<=4&&value.board_ids.length+value.template_ids.length<=64&&value.board_ids.every(uuid)&&value.template_ids.every(id=>PRESET_IDS.includes(id))&&new Set(value.board_ids).size===value.board_ids.length&&new Set(value.template_ids).size===value.template_ids.length);
   return Object.freeze({...value,board_ids:Object.freeze([...value.board_ids]),template_ids:Object.freeze([...value.template_ids])});
 }

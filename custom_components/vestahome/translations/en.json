@@ -53,7 +53,7 @@
     },
     "library_storage_admission": {
       "title": "VestaHome could not open the Library",
-      "description": "Check the VestaHome log for the storage or upgrade error. Preserve the existing Library and use the VestaHome Catalog Upgrade and Content Backup guides to check your installation or restore a verified backup. Restart Home Assistant after resolving the storage issue."
+      "description": "Check the VestaHome log for the storage error. Preserve the existing Library and use the VestaHome Content Backup guide to restore a verified current backup or prepare a fresh installation. Restart Home Assistant after resolving the storage issue."
     }
   },
   "config": {

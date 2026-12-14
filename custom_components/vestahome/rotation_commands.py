@@ -217,13 +217,9 @@ class RotationCommands:
         key = comparison_key(name)
         if previous and comparison_key(previous.name) == key:
             return
-        groups = self.access.owners(owner)
-        if self.records.connection.execute(
-            "SELECT 1 FROM rotations WHERE deleted=0 AND id!=? AND name_key=? AND ("
-            + " OR ".join("owner_group IS ?" for _ in groups)
-            + ") LIMIT 1",
-            (identity, key.encode("utf-8"), *groups),
-        ).fetchone():
+        if records.find_active_name_matches(
+            self.records.connection, self.access.owners(owner), key, identity
+        ):
             raise LibraryError("duplicate_name")
 
     def source_privacy(self, definition, target_owner):
@@ -369,8 +365,8 @@ class RotationCommands:
                 args["revision"] + 1,
                 previous.created_utc if previous else self.owner.commands._timestamp(),
             )
-        if command in {"rotation_delete", "rotation_restore"}:
-            return records.write_lifecycle(self.records, previous, value)
+        if command in {"rotation_delete", "rotation_restore", "rotation_set_tags"}:
+            return records.write_metadata(self.records, previous, value)
         if previous:
             creator, lineage = self.records.connection.execute(
                 "SELECT creator,lineage FROM rotations WHERE id=?", (previous.id,)

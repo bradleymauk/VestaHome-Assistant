@@ -17,15 +17,20 @@ from .domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
 from .domain.connected_access import Resource, evaluate
 from .domain.connected_scheduling import approved, quiet_from_shared
 from .domain.library import LibraryError
-from .domain.rotation_execution import RunRecord, RunStatus, membership_status
+from .domain.rotation_execution import RunRecord, RunStatus, SlotOutcome
 from .domain.rotations import BoardRotation
 from .domain.scheduling import ScheduleError, is_quiet
 from .errors import DeliveryUncertain
-from .execution_targets import NoteRotationTarget, capture_note_rotation
+from .execution_targets import (
+    VirtualNoteExecutionTarget,
+    capture_virtual_note_target,
+    native_target_is_current,
+)
 from .publication_author import ASSISTANT_ACTOR, assistant_group, computer_actor
 from .rotation_commands import RotationCommands
 from .rotation_run_records import RotationConflict, RotationRuns
-from .rotation_runtime import RotationRuntime, RotationSourceUnavailable
+from .rotation_runtime import RotationRuntime
+from .rotation_slot_publication import coordinator_send, publish_slot
 
 
 @dataclass(repr=False)
@@ -45,15 +50,17 @@ class RotationBinding:
     source_generation: int | None = None
     target_binding: object = None
     visibility_stamp: object = None
+    initial_admission: object = None
 
-    def check_target(self, host):
-        self.check(host)
-        if self.target_binding is not None:
+    def check_target(self, host, *, slot=None):
+        self.check(host, slot=slot)
+        if self.target_binding is not None and not isinstance(
+            self.target_binding, VirtualNoteExecutionTarget
+        ):
             self.target_binding.check(host.connected.library, host.resolve)
 
-    def check(self, host):
+    def check(self, host, *, slot=None):
         library = host.connected.library
-        from .execution_targets import publication_visibility_stamp, publication_visible
 
         if (
             host.closed
@@ -66,28 +73,27 @@ class RotationBinding:
             or self.settings.host.paused
             or self.settings.host.execution_epoch != self.policy_epoch
             or host.connected.authority.store.execution_epoch != self.role_epoch
-            or not self.quiet_approved
+            or (not self.quiet_approved or slot is not None and slot.slot != 0)
             and is_quiet(self.quiet, host.clock(), self.zone)
         ):
             raise LibraryError("rotation_execution_changed")
-        if isinstance(self.target_binding, NoteRotationTarget):
+        if isinstance(self.target_binding, VirtualNoteExecutionTarget):
             self.target_binding.check(library, host.resolve)
-        elif (
-            library.board_provisioning is not self.participant
-            or self.participant.host.current_bindings() is not self.binding
-            or library.board_configuration.pending is not None
-            or library.board_configuration.backup_held
-            or host.resolve(self.native) is not self.coordinator
-            or self.coordinator.closed
-            or not publication_visible(library, self.native)
-            or publication_visibility_stamp(library, self.native) != self.visibility_stamp
+        elif not native_target_is_current(
+            library,
+            host.resolve,
+            provisioning=self.participant,
+            binding=self.binding,
+            native=self.native,
+            coordinator=self.coordinator,
+            visibility_stamp=self.visibility_stamp,
         ):
             raise LibraryError("rotation_execution_changed")
 
-    def fresh(self, host):
-        self.check(host)
+    def fresh(self, host, *, slot=None):
+        self.check(host, slot=slot)
         fresh = host.connected.authority.capture(self.access.actor)
-        self.check(host)
+        self.check(host, slot=slot)
         if fresh.principal != self.access.principal or fresh.aliases != self.access.aliases:
             raise LibraryError("rotation_execution_changed")
         action = "Schedule" if self.scheduled else "Publish"
@@ -113,7 +119,13 @@ class ConnectedRotationHost:
         self.store = RotationRuns(self.transaction, self.available)
         options = {} if monotonic_ticks is None else {"monotonic_ticks": monotonic_ticks}
         self.runtime = RotationRuntime(
-            self.store, self.call, self.publish, self.authorize, activity=self.activity, **options
+            self.store,
+            self.call,
+            self.publish,
+            self.authorize,
+            activity=self.activity,
+            recovered=self.refresh_recovered_current,
+            **options,
         )
         from .rotation_publication import RotationPublication
 
@@ -125,13 +137,19 @@ class ConnectedRotationHost:
         binding = self.bindings.get(run.id)
         if binding is not None:
             kind = "rotation_" + status
-            if isinstance(binding.target_binding, NoteRotationTarget):
+            if isinstance(binding.target_binding, VirtualNoteExecutionTarget):
                 binding.target_binding.owner.activity(kind, source="rotation")
             else:
                 emit_target(binding.coordinator, kind, source="rotation")
 
     async def call(self, method, *args, **kwargs):
         return await self.connected._call(partial(method, *args, **kwargs))
+
+    async def refresh_recovered_current(self, run):
+        binding = self.bindings.get(run.id)
+        if binding is not None and getattr(binding.coordinator, "virtual", False):
+            binding.check_target(self)
+            await binding.coordinator.async_request_refresh()
 
     def transaction(self, operation, *, write=False, before_commit=None):
         # This identity owns evidence maintenance only, never source/publish rights.
@@ -162,9 +180,7 @@ class ConnectedRotationHost:
         from .library_catalog_records import CatalogRecords
 
         repository = self.connected.repository
-        catalog = CatalogRecords(
-            records, repository.text, now=repository.now, schema_version=repository.schema_version
-        )
+        catalog = CatalogRecords(records, repository.text, now=repository.now)
         commands = RotationCommands(
             ConnectedCommands(catalog, access, new_id=repository.new_id, now=repository.now)
         )
@@ -202,7 +218,7 @@ class ConnectedRotationHost:
         try:
             binding.check_target(self)
             await self.call(binding.fresh, self)
-            if isinstance(binding.target_binding, NoteRotationTarget):
+            if isinstance(binding.target_binding, VirtualNoteExecutionTarget):
                 await binding.target_binding.check_visible(self.connected.library)
             binding.check_target(self)
             return True
@@ -210,49 +226,41 @@ class ConnectedRotationHost:
             return False
 
     async def publish(self, run, slot):
+        from .publication_scope import PublicationScope
+
         binding = self.bindings[run.id]
-        binding.check_target(self)
-        entry = run.definition.entries[slot.entry_index]
-        available = await self.call(self.available_for, run)
-        if (
-            entry.board_id not in available
-            or membership_status(run.definition, available) != RunStatus.ACTIVE
-        ):
-            raise RotationSourceUnavailable()
-        from .publication_scope import (
-            PublicationScope,
-            publish_captured_rotation_slot,
-            rotation_slot_options,
+        virtual_note = isinstance(binding.target_binding, VirtualNoteExecutionTarget)
+        send = (
+            partial(self._publish_note, binding, run, slot)
+            if virtual_note
+            else coordinator_send(binding.coordinator)
+        )
+        return await publish_slot(
+            self.connected.library.service,
+            run,
+            slot,
+            binding.native,
+            send,
+            check=partial(binding.check_target, self, slot=slot),
+            first_admission=binding.initial_admission,
+            read_available=partial(self.call, self.available_for, run),
+            scope=PublicationScope(binding.access, scheduled=binding.scheduled),
+            virtual=virtual_note or getattr(binding.coordinator, "virtual", False),
+            virtual_note=virtual_note,
         )
 
-        if isinstance(binding.target_binding, NoteRotationTarget):
-            await self._publish_note(binding, run, slot, entry, rotation_slot_options(entry))
-            return
-
-        scope = PublicationScope(
-            binding.access,
-            scheduled=binding.scheduled,
-            preflight=lambda: binding.check_target(self),
-        )
-        await publish_captured_rotation_slot(
-            binding.coordinator, run, slot, entry, lambda: binding.check_target(self), scope=scope
-        )
-
-    async def _publish_note(self, binding, run, slot, entry, options):
+    async def _publish_note(self, binding, run, slot, message, *, admission, **options):
         target = binding.target_binding
         library = self.connected.library
         snapshot = await target.check_visible(library)
 
-        def admission():
-            binding.check_target(self)
-
         async def check():
             admission()
-            await self.call(binding.fresh, self)
+            await self.call(binding.fresh, self, slot=slot)
             admission()
 
         def commit():
-            binding.fresh(self)
+            binding.fresh(self, slot=slot)
 
         receipt = await target.owner.publication(
             dict(
@@ -260,7 +268,7 @@ class ConnectedRotationHost:
                 operation=str(uuid5(run.id, str(slot.slot))),
                 collection=library.service._startup_collection,
                 revision=snapshot["revision"],
-                frame=entry.message,
+                frame=message,
             ),
             binding.access.actor.digest.hex(),
             check,
@@ -402,7 +410,7 @@ class ConnectedRotationHost:
         from .execution_targets import capture, publication_visibility_stamp
 
         target_binding = (
-            await capture_note_rotation(library, target)
+            await capture_virtual_note_target(library, target)
             if virtual_note
             else capture(
                 library,
@@ -574,6 +582,7 @@ class ConnectedRotationHost:
         await self.validate_sources(binding.access, eligible)
         admission()
         binding.check(self)
+        binding.initial_admission = admission
         self.bindings[run.id] = binding
         self.starting.add(run.id)
         try:
@@ -591,6 +600,7 @@ class ConnectedRotationHost:
                 savers=_savers,
             )
         finally:
+            binding.initial_admission = None
             self.starting.discard(run.id)
             await self.prune()
 
@@ -623,6 +633,7 @@ class ConnectedRotationHost:
             raise ScheduleError("rotation_empty")
         if result.status == RunStatus.INTERRUPTED:
             raise ScheduleError("rotation_minimum")
+        return result.last is not None and result.last.outcome == SlotOutcome.PUBLISHED
 
     async def tick(self):
         if self.closed:

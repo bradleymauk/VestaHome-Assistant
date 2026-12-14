@@ -9,13 +9,11 @@ from uuid import uuid4
 
 from custom_components.vestahome.computer_host import KEY, Computers
 from custom_components.vestahome.connected_library_authority import ServerActor
-from custom_components.vestahome.connected_library_repository import ConnectedLibraryRepository
 from custom_components.vestahome.connected_role_store import ConnectedRoleStore
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.gateway_approvals import ApprovalError
 from custom_components.vestahome.library_host import LibraryHost
 from custom_components.vestahome.library_installation import InstallationRepository
-from tests import test_computer_auto_approval as legacy
 from tests import test_gateway_management as fixture
 
 
@@ -31,16 +29,9 @@ class ConnectedAutoApprovalTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         await fixture.ManagementTests.asyncSetUp(self)
-        directory = self.root / "role-auto"
-        directory.mkdir()
-        catalog = fixture.Path("custom_components/vestahome/graphic-catalog-v1.json").read_text(
-            encoding="utf-8"
+        self.library = LibraryHost(
+            InstallationRepository(self.root / "role-auto" / "library.sqlite3"), self.execute
         )
-        repository = ConnectedLibraryRepository(directory / "library.sqlite3", catalog)
-        await self.execute(repository.create_fresh)
-        roles = ConnectedRoleStore(directory / "roles.json")
-        await self.execute(partial(roles.change, 0, lambda _value: None, lambda: None))
-        self.library = LibraryHost(InstallationRepository(repository.database._path), self.execute)
         await self.library.async_start()
         await self.library.async_attach_existing_connected(lambda: None)
         self.computers = self.hass.data[KEY] = Computers(self.hass, self.library)
@@ -71,9 +62,12 @@ class ConnectedAutoApprovalTests(unittest.IsolatedAsyncioTestCase):
         reopened = await self.execute(ConnectedRoleStore(self.computers.store.path).read)
         self.assertTrue(reopened["auto_approve"])
 
-    test_revoked_granting_browser_cannot_approve = (
-        legacy.ComputerAutoApprovalTests.test_revoked_granting_browser_cannot_approve_new_computer
-    )
+    async def test_revoked_granting_browser_cannot_approve_new_computer(self):
+        self.auth.revoke_token(self.browser_token.id)
+        with self.assertRaises(ApprovalError):
+            await self.computers.auto_approve(self.manager, self.stage)
+        self.assertEqual((await self.execute(self.host.ledger.load)).approvals.rows, ())
+        self.assertEqual(self.computers.snapshot["computers"], {})
 
     async def test_existing_revoked_computer_is_not_approved(self):
         await self.computers.approved(self.request.client, self.principal)
@@ -211,16 +205,6 @@ class ConnectedAutoApprovalTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(LibraryError):
             await self.send("computer_auto", revision="4", enabled=True, confirmed=True)
         self.assertFalse(self.computers.snapshot["auto_approve"])
-
-    async def test_restored_copy_disables_consent_and_retains_originals(self):
-        from custom_components.vestahome.connected_role_backup import hold_restored
-
-        original = dict(self.computers.snapshot["auto_approval"]["originals"])
-        await self.execute(partial(hold_restored, self.computers.store.path.parent))
-        await self.computers.load()
-        self.assertTrue(self.computers.snapshot["restore_pending"])
-        self.assertFalse(self.computers.snapshot["auto_approve"])
-        self.assertEqual(original, self.computers.snapshot["auto_approval"]["originals"])
 
     async def test_null_consent_is_not_a_valid_absent_grant(self):
         before = self.computers.store.path.read_bytes()

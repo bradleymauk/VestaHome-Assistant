@@ -103,7 +103,7 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
         single = await self.worker(seed)
         client_page = await self.api("alice", "history_list")
         self.assertEqual(client_page["schema_version"], 5)
-        self.assertEqual(client_page["capture_schema_version"], 3)
+        self.assertEqual(client_page["capture_schema_version"], 4)
         self.assertEqual({row["kind"] for row in client_page["entries"]}, {"board", "rotation"})
         self.assertTrue(all("target_id" not in row for row in client_page["entries"]))
         page = await self.api("controller", "rotation_history_mixed")
@@ -144,7 +144,6 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
         from custom_components.vestahome.domain.rotation_json import to_data
         from custom_components.vestahome.note_history_store import NoteHistoryStore
         from custom_components.vestahome.note_playground import NotePlayground
-        from tests.note_history_fixture import prepare_offline_candidate
         from tests.test_note_playground import ACTOR
         from tests.test_shared_settings import BOARD
 
@@ -164,7 +163,6 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
                 LogicalMessage.blank(),
             )
             history.append(record, PublishStatus.ACKNOWLEDGED, state.revision)
-            prepare_offline_candidate(history)
             self.library.service._history = history
             return history
 

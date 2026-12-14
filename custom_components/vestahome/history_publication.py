@@ -1,55 +1,176 @@
-"""One rollback-journal commit for virtual Current and operational History.
+"""One rollback-journal commit for acknowledged publication settlement.
 
 No HA host, default path, schema migration, physical send or automatic retry.
 The caller's serialized worker owns both repositories for the operation.
 """
 
 import stat
-from datetime import datetime
+from datetime import UTC, datetime
 
-from . import library_playground
 from .connected_library_authority import AccessContext
 from .connected_library_repository import is_connected_repository
+from .connected_library_schema import OPERATION_PRODUCT_VERSION
+from .connected_role_rows import ROLE_DATABASE
 from .domain.history import HistoryError, HistoryRecord
+from .domain.library import LibraryError
+from .domain.message import LogicalMessage
 from .history_repository import HistoryRepository, _off_loop
-from .library_catalog_repository import CatalogRepository
-from .library_catalog_schema import CATALOG_SCHEMA_VERSION
 from .library_database import APPLICATION_ID as LIBRARY_APPLICATION_ID
-from .library_database import SCHEMA_VERSION as LIBRARY_SCHEMA_VERSION
-from .library_records import LibraryRecords
-from .library_repository import SqliteLibrary
 from .publication_author import ASSISTANT_ACTOR
+from .virtual_board_current import publish_flagship, read_flagship
+
+
+def settle_publication(
+    history,
+    write_current=None,
+    *,
+    captures=(),
+    expected_history_revision=None,
+    prepare=None,
+    verify_current=None,
+    before_commit=None,
+    refresh_scope="history",
+    original=None,
+    attribution=None,
+    schedule=None,
+    activity=(),
+    rotation=None,
+):
+    """Own Current, History, attribution, Activity and original settlement."""
+    from .publication_activity import append as enqueue_activity
+
+    events = dict(activity)
+    activity_queued = False
+
+    def attach(connection):
+        if prepare is not None:
+            prepare(connection)
+        if original is not None:
+            original[0].attach(connection)
+        if schedule is not None:
+            schedule.attach(connection, history._path)
+        if rotation is not None:
+            rotation.attach(connection, history._path)
+
+    def commit(connection, state):
+        nonlocal activity_queued
+        current = write_current(connection, state) if write_current is not None else None
+        if not captures and write_current is not None:
+            history._advance(connection, state, state.revision)
+        for record in captures:
+            expected = (
+                state.revision if expected_history_revision is None else expected_history_revision
+            )
+            updated = history._append_record(connection, state, record, expected)
+            if updated.revision != state.revision and (
+                event := events.get(record.summary.identity)
+            ):
+                enqueue_activity(connection, event)
+                activity_queued = True
+            state = updated
+        if verify_current is not None:
+            verify_current(current)
+        if original is not None:
+            journal, actor, receipt = original
+            journal.settle_attached(connection, actor, receipt)
+        if schedule is not None:
+            schedule.settle(connection)
+        if rotation is not None:
+            run, changed = rotation.settle(connection)
+            if not changed and write_current is not None:
+                # An already-settled slot cannot advance virtual Current again.
+                raise HistoryError("stale_history_publication")
+            if changed and rotation.activity is not None:
+                enqueue_activity(connection, rotation.activity)
+                activity_queued = True
+            if write_current is None:
+                return run
+        return state if write_current is None else current
+
+    def refresh():
+        scope = refresh_scope() if callable(refresh_scope) else refresh_scope
+        if not activity_queued:
+            return scope
+        scopes = (scope,) if isinstance(scope, str) else scope
+        return (*scopes, "publication_activity")
+
+    def authorize_commit():
+        if before_commit is not None:
+            before_commit()
+        if schedule is not None:
+            schedule.authorize_commit()
+
+    return history._run(
+        commit,
+        write=True,
+        prepare=attach,
+        before_commit=authorize_commit,
+        refresh_scope=refresh,
+        publication_captures=captures,
+        publication_attribution=attribution,
+    )
+
+
+def publish_current(installation, message, revision, now, *, before_commit, rotation=None):
+    """Settle a slot to shared Current without duplicating its Rotation History."""
+    _off_loop()
+    if (
+        not isinstance(message, LogicalMessage)
+        or type(revision) is not int
+        or not 0 <= revision < 2**63 - 1
+    ):
+        raise LibraryError("invalid_operation")
+    installation.prepare_capture()
+    history = installation.repository
+
+    def write_current(connection, state):
+        timestamp = now()
+        if not isinstance(timestamp, datetime) or timestamp.utcoffset() is None:
+            raise LibraryError("invalid_clock")
+        published = timestamp.astimezone(UTC).isoformat().replace("+00:00", "Z")
+        return publish_flagship(
+            connection, read_flagship(connection, state), message, revision, published
+        )
+
+    return settle_publication(
+        history, write_current, before_commit=before_commit, refresh_scope=(), rotation=rotation
+    )
 
 
 def publish_playground(
-    history, library, record, current_revision, history_revision, *, access=None, before_commit=None
+    history,
+    library,
+    record,
+    current_revision,
+    history_revision,
+    *,
+    access=None,
+    before_commit=None,
+    original=None,
+    attribution=None,
+    schedule=None,
+    activity=(),
 ):
     """Commit both stores or neither; exact retained retry never republishes."""
     _off_loop()
-    connected = is_connected_repository(library)
     if (
         type(record) is not HistoryRecord
         or type(history) is not HistoryRepository
         or record.summary.source != "playground"
+        or not isinstance(record.message, LogicalMessage)
         or type(current_revision) is not int
         or not 0 <= current_revision < 2**63 - 1
         or type(history_revision) is not int
         or not 0 <= history_revision < 2**63 - 1
-        or (not connected and type(library) not in (SqliteLibrary, CatalogRepository))
+        or not is_connected_repository(library)
+        or type(access) is not AccessContext
+        or not access.actor.controller
+        or access.actor.user != ASSISTANT_ACTOR
+        or access.actor.token != ASSISTANT_ACTOR
+        or access.authority.store.path != library.database._path.with_name(ROLE_DATABASE)
     ):
         raise HistoryError("invalid_history_publication")
-    if connected:
-        if (
-            type(access) is not AccessContext
-            or not access.actor.controller
-            or access.actor.user != ASSISTANT_ACTOR
-            or access.actor.token != ASSISTANT_ACTOR
-            or access.authority.store.path != library.database._path.with_name("roles.json")
-        ):
-            raise HistoryError("invalid_history_publication")
-        access.check()
-    elif access is not None:
-        raise HistoryError("invalid_history_publication")
+    access.check()
     path = library.database._path
     if path.parent != history._path.parent or path == history._path:
         raise HistoryError("invalid_history_publication")
@@ -63,73 +184,71 @@ def publish_playground(
     # Full Library semantic admission precedes attachment. The same transaction
     # then rechecks collection identity and schema before touching Current.
     metadata = library.validate_startup()
-    version = (
-        library.schema_version
-        if connected
-        else (
-            CATALOG_SCHEMA_VERSION if type(library) is CatalogRepository else LIBRARY_SCHEMA_VERSION
-        )
-    )
 
     def attach(connection):
+        # Current belongs to History in fresh installations. Keep only the
+        # Library read lock needed to fence the independently admitted catalog.
         connection.execute(
-            "ATTACH DATABASE ? AS publication_library", (path.as_uri() + "?mode=rw",)
+            "ATTACH DATABASE ? AS publication_library", (path.as_uri() + "?mode=ro",)
         )
         for schema in ("main", "publication_library"):
             if connection.execute(f"PRAGMA {schema}.journal_mode").fetchone() != ("delete",):
                 raise HistoryError("unsafe_publication_journal")
+            if schema == "publication_library":
+                continue
             connection.execute(f"PRAGMA {schema}.synchronous=EXTRA")
             if connection.execute(f"PRAGMA {schema}.synchronous").fetchone() != (3,):
                 raise HistoryError("unsafe_publication_journal")
 
-    def commit(connection, state):
+    def write_current(connection, state):
         if (
             connection.execute("PRAGMA publication_library.application_id").fetchone()
             != (LIBRARY_APPLICATION_ID,)
             or connection.execute("PRAGMA publication_library.user_version").fetchone()
-            != (version,)
+            != (OPERATION_PRODUCT_VERSION,)
             or connection.execute(
                 "SELECT collection_id,generation FROM publication_library.collection WHERE singleton=1"
             ).fetchone()
             != (metadata.collection_id, metadata.generation)
         ):
             raise HistoryError("history_library_changed")
-        # History admits only state/entries and v2 deletion receipts. Consequently
-        # the existing Current owner's unqualified playground SQL resolves only
-        # to the admitted attachment; no parallel Current format is introduced.
-        records = LibraryRecords(connection, metadata.generation)
-        current = library_playground.read(records)
+        current = read_flagship(connection, state)
         existing = connection.execute(
             "SELECT sequence FROM main.entries WHERE id=?", (record.summary.identity,)
         ).fetchone()
-        history._append_record(connection, state, record, history_revision)
-        if existing is not None:
-            if (
-                current.revision != current_revision + 1
-                or current.message != record.message
-                or current.published_utc != record.summary.published_utc
-            ):
-                raise HistoryError("stale_history_publication")
-            return current
-        return library_playground.publish(
-            records,
-            record.message,
-            current_revision,
-            lambda: datetime.fromisoformat(record.summary.published_utc),
-        )
+        if existing is None:
+            # The History digest must include the new Current row on advancement.
+            current = publish_flagship(
+                connection, current, record.message, current_revision, record.summary.published_utc
+            )
+        return current
+
+    def verify_current(current):
+        if (
+            current.revision != current_revision + 1
+            or current.message != record.message
+            or current.published_utc != record.summary.published_utc
+        ):
+            raise HistoryError("stale_history_publication")
 
     def authorize_commit():
-        if connected:
-            access.check()
+        access.check()
         if before_commit is not None:
             before_commit()
 
-    result = history._run(
-        commit,
-        write=True,
+    result = settle_publication(
+        history,
+        write_current,
+        captures=(record,),
+        expected_history_revision=history_revision,
         prepare=attach,
-        before_commit=authorize_commit if connected or before_commit is not None else None,
+        verify_current=verify_current,
+        before_commit=authorize_commit,
+        refresh_scope=("history", "schedules") if schedule is not None else "history",
+        original=original,
+        attribution=attribution,
+        schedule=schedule,
+        activity=activity,
     )
-    if connected:
-        access.check()
+    access.check()
     return result

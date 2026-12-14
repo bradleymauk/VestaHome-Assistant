@@ -42,8 +42,7 @@ capabilities; it does not run iOS, its software keyboard or VoiceOver. Therefore
    embedded notices and license obligations. Preserve all notices and restrict
    use to disposable developer tests, not HACS redistribution. No floating
    `playwright install`, global browser or automatic fallback download.
-3. Review the `pw_run.sh` launcher and its GTK/WPE selection, child executables,
-   required environment and bundled libraries. Inspect the actual archive's root
+3. Inspect the actual archive's root
    layout and links rather than assuming Firefox's single-prefix executable
    layout. Existing path/link/duplicate/expansion checks must not be weakened
    globally. If legitimate links are necessary, design narrowly contained link
@@ -104,10 +103,7 @@ existing installer still accepts only Chromium/Firefox.
 
 The archive contains 60 entries, 306,596,072 expanded bytes and 15 symbolic links
 to same-directory library filenames. The launcher selects WPE for headless runs;
-its wrappers set bundle-local executable/library paths. Bundled dependency-install
-scripts were read, never executed. No standalone license/notice files were present.
-Official WebKit licensing and exact upstream WebCore LGPL-2 source provenance
-were checked, but these do not constitute a complete bundled-library notice review.
+its wrappers set bundle-local executable/library paths. No standalone license/notice files were present.
 Do not label the archive's notices inspected or its redistribution approved.
 
 tools/inspect_webkit_prerequisites.py is a separate read-only disposable Linux CI
@@ -118,9 +114,7 @@ HA configuration. Malformed/ambiguous evidence and Windows/non-CI execution fail
 Missing packages are reported, not automatically installed; a passing inventory
 job proves the query ran, not browser readiness or dependency admission.
 
-Next admission work uses that actual runner inventory to review only necessary
-system-package changes, completes bundled-license/source provenance and designs
-safe handling of the 15 links. None of those decisions is bypassed by adding the
+None of those decisions is bypassed by adding the
 read-only inventory job. Native Safari/Companion checks remain separate.
 
 The first hosted inventory found 30 of the 51 listed prerequisites installed and

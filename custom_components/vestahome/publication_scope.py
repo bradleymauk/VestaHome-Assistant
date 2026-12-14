@@ -1,8 +1,9 @@
 """Server-only publication context, independent of physical transport options."""
 
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
+from functools import partial
 
 from .attribution_store import PUBLICATION_ACTOR
 
@@ -15,27 +16,48 @@ class PublicationScope:
     confirmed: bool = False
     preflight: object = None
     saver: tuple[str, str] | None = None
+    original: tuple | None = None
 
 
 PUBLICATION_SCOPE = ContextVar("vestahome_publication_scope", default=None)
+SCHEDULE_PUBLICATION_COMMIT = ContextVar("vestahome_schedule_publication_commit", default=None)
 ROTATION_SLOT = ContextVar("vestahome_rotation_slot", default=False)
+ROTATION_DELIVERY = ContextVar("vestahome_rotation_delivery", default=None)
+
+
+class RotationDelivery:
+    """Keep loop-side effects scoped to one slot until durable settlement."""
+
+    def __init__(self, settlement=None):
+        self._callbacks = []
+        self.settlement = settlement
+
+    def defer(self, callback):
+        self._callbacks.append(partial(copy_context().run, callback))
+
+    def confirmed(self):
+        callbacks, self._callbacks = self._callbacks, []
+        for callback in callbacks:
+            callback()
 
 
 @contextmanager
-def publication_scope(publisher, scope=None):
+def publication_scope(publisher, scope=None, *, schedule=None):
     """Bind the captured publisher and authority for one publication attempt."""
     actor = PUBLICATION_ACTOR.set(publisher)
     authority = PUBLICATION_SCOPE.set(scope)
+    occurrence = SCHEDULE_PUBLICATION_COMMIT.set(schedule)
     try:
         yield
     finally:
+        SCHEDULE_PUBLICATION_COMMIT.reset(occurrence)
         PUBLICATION_SCOPE.reset(authority)
         PUBLICATION_ACTOR.reset(actor)
 
 
 @contextmanager
 def rotation_slot_scope(run, slot, scope=None):
-    """Attach the durable occurrence identity to the physical acknowledgment."""
+    """Attach the durable occurrence identity to an acknowledged Rotation slot."""
     from .publish_action_dispatch import ROTATION_ACTION_METADATA
 
     occurrence = ROTATION_ACTION_METADATA.set((str(run.id), str(slot.entry), slot.slot))
@@ -63,8 +85,13 @@ def rotation_slot_options(entry):
     }
 
 
-async def publish_captured_rotation_slot(coordinator, run, slot, entry, admission, *, scope=None):
-    """Use the captured provider send while the Rotation owns the durable slot."""
-    with rotation_slot_scope(run, slot, scope):
-        publish = getattr(coordinator, "_async_publish_captured", None) or coordinator.async_publish
-        await publish(entry.message, admission=admission, **rotation_slot_options(entry))
+@contextmanager
+def rotation_delivery_scope(run, slot, scope=None, *, settlement=None):
+    """Capture publication observers for delivery after durable slot settlement."""
+    delivery = RotationDelivery(settlement)
+    token = ROTATION_DELIVERY.set(delivery)
+    try:
+        with rotation_slot_scope(run, slot, scope):
+            yield delivery
+    finally:
+        ROTATION_DELIVERY.reset(token)

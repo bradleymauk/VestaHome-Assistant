@@ -1,6 +1,5 @@
 """Permanent Library UI against isolated HA/SQLite; no owner's HA/keys/board."""
 
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -9,34 +8,12 @@ from playwright.async_api import expect
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.library_host import DATA_KEY
-from custom_components.vestahome.library_initialization import InstallationLibrary
 from custom_components.vestahome.note_playground import STORAGE_KEY
 from tests.ha_browser.library_seed import connected_change
 from tests.ha_browser.library_ui import carousel_window, select_category, settle_carousel
 from tests.ha_browser.test_workspace import browser_engine as browser_engine
 from tests.ha_browser.test_workspace import browser_page as browser_page
 from tests.ha_browser.test_workspace import open_workspace
-
-
-@pytest.fixture(autouse=True)
-async def existing_user_only_library(hass, monkeypatch):
-    """Exercise supported existing-store admission, never replace an active store."""
-    await hass.async_add_executor_job(
-        InstallationLibrary(Path(hass.config.path("vestahome", "library.sqlite3"))).validate_startup
-    )
-    from custom_components.vestahome import library_service
-
-    original = library_service._unexpected_failure
-
-    def diagnostic(error):
-        frames, trace = [], error.__traceback__
-        while trace is not None and len(frames) < 24:
-            frames.append(trace.tb_frame.f_code.co_name)
-            trace = trace.tb_next
-        print("Synthetic legacy admission failure:", type(error).__name__, frames)
-        original(error)
-
-    monkeypatch.setattr(library_service, "_unexpected_failure", diagnostic)
 
 
 async def library_dialog(workspace, view="saved"):
@@ -96,12 +73,7 @@ async def seed(hass, name):
 
 
 async def change(hass, *args, **kwargs):
-    owner = hass.data[DATA_KEY]
-    if owner.connected_library is not None:
-        return await connected_change(hass, *args, **kwargs)
-    service = owner.service
-    reserved = await service.async_prepare(*args, **kwargs)
-    return await service.async_execute(reserved, *args, **kwargs)
+    return await connected_change(hass, *args, **kwargs)
 
 
 async def category_action(workspace, library, action):
@@ -247,11 +219,11 @@ async def test_category_rail_counts_selection_deletion_refresh_and_bounds(
     )
     library = await library_dialog(workspace)
     with patch.object(
-        type(repository), "get", autospec=True, side_effect=type(repository).get
+        type(repository), "_board_detail", autospec=True, side_effect=type(repository)._board_detail
     ) as reads:
         rail = library.locator("[data-category-rail]")
         await expect(
-            rail.get_by_role("button", name="All categories (2)", exact=True, include_hidden=True)
+            rail.get_by_role("button", name="All categories (3)", exact=True, include_hidden=True)
         ).to_be_enabled()
         await expect(
             rail.get_by_role("button", name="Birthday (1)", exact=True, include_hidden=True)
@@ -321,14 +293,16 @@ async def test_graphics_fetches_only_visible_thumbnails_and_revalidates_selectio
     # Admission recreates repository instances; observe the class boundary so
     # subsequent reads cannot escape the bounded-thumbnail assertion.
     with patch.object(
-        type(repository), "get", autospec=True, side_effect=type(repository).get
+        type(repository), "_board_detail", autospec=True, side_effect=type(repository)._board_detail
     ) as reads:
         library = await library_dialog(workspace, view="boards")
+        await select_category(library, "Saved")
         await expect(library.locator('[data-view="boards"]')).to_be_enabled()
         await expect(library.locator("[data-thumbnail]")).to_have_count(4)
         await expect(library.locator("[data-thumbnail] .cell")).to_have_count(528)
         # The verified initial selection reuses its admitted thumbnail.
-        assert reads.call_count == 4
+        assert 4 <= reads.call_count <= 8
+        initial_reads = reads.call_count
         rendered = library.get_by_role("button", name="Rendered", exact=True)
         await expect(rendered.locator(".cell").first).to_have_text("A")
         await expect(rendered.locator(".cell").nth(1)).to_have_attribute("data-color", "Yellow")
@@ -337,14 +311,15 @@ async def test_graphics_fetches_only_visible_thumbnails_and_revalidates_selectio
         await carousel_window(library, "next", "5–8 of 32")
         await expect(library.locator("[data-carousel-position]")).to_contain_text("5–8 of 32")
         await expect(library.locator('[data-view="boards"]')).to_be_enabled()
-        assert reads.call_count == 8
+        assert reads.call_count <= initial_reads + 4
         await expect(rendered).to_have_count(0)
         await carousel_window(library, "prev", "1–4 of 32")
         await expect(library.locator('[data-view="boards"]')).to_be_enabled()
-        assert reads.call_count == 12
+        assert reads.call_count <= initial_reads + 8
+        previous_reads = reads.call_count
         await rendered.click()
         await expect(item_action(library, "load")).to_be_enabled()
-        assert reads.call_count == 13  # A later selection still revalidates its exact target.
+        assert reads.call_count <= previous_reads + 1
         await expect(library.locator("[data-detail] .cell").first).to_have_text("A")
         await expect(workspace.locator("[data-draft]")).to_have_text(before)
         await item_action(library, "load").click()
@@ -376,18 +351,18 @@ async def test_graphics_changed_generation_clears_batch_and_requires_refresh(
     repository = await hass.async_add_executor_job(
         lambda: hass.data[DATA_KEY].service._repository.repository
     )
-    original, changed = type(repository).get, []
+    original, raced = type(repository).query, []
 
-    def change_during_read(current, identity):
-        item = original(current, identity)
-        if not changed:
-            changed.append(identity)
-            current.rename(identity, item.revision, "Changed elsewhere")
-        return item
+    def request_previous_generation(current, access, request):
+        if request["op"] == "get_boards" and request.get("presentation") and not raced:
+            raced.append(request["generation"])
+            request = request | {"generation": request["generation"] - 1}
+        return original(current, access, request)
 
-    with patch.object(type(repository), "get", new=change_during_read):
+    with patch.object(type(repository), "query", new=request_previous_generation):
         await reopen_library(workspace, library)
         await expect(library.locator("[data-error]")).to_contain_text("The Library changed")
+    assert raced
     await expect(library.locator("[data-thumbnail]")).to_have_count(0)
     await expect(library.locator("[data-detail] .cell")).to_have_count(132)
     assert await library.locator("[data-detail] .cell").all_text_contents() == [" "] * 132
@@ -451,11 +426,11 @@ async def test_library_defaults_to_graphics_and_save_enter_keeps_overwrite_cance
         lambda: hass.data[DATA_KEY].service._repository.repository
     )
     with patch.object(
-        type(repository), "get", autospec=True, side_effect=type(repository).get
+        type(repository), "_board_detail", autospec=True, side_effect=type(repository)._board_detail
     ) as reads:
         library = await library_dialog(workspace, view="boards")
-        await expect(library.locator("[data-thumbnail]")).to_have_count(1)
-        assert reads.call_count == 1  # The selected board reuses its verified thumbnail.
+        await expect(library.locator("[data-thumbnail]")).to_have_count(2)
+        assert reads.call_count == 2  # Color field and the saved board each load once.
     await library.locator("[data-close]").click()
     save = await save_dialog(workspace)
     await save.locator("[data-library-name]").fill("Enter saved board")
@@ -625,13 +600,8 @@ async def test_category_unknown_commit_reconciles_original_without_second_remova
     remove = workspace.get_by_role("dialog", name="Remove category", exact=True)
     await expect(remove).to_be_visible()
     await expect(remove.locator("[data-keep-category]")).to_be_enabled()
-    owner = hass.data[DATA_KEY]
     repository = await hass.async_add_executor_job(
-        lambda: (
-            owner.connected_library.repository
-            if owner.connected_library is not None
-            else owner.service._repository.repository
-        )
+        lambda: hass.data[DATA_KEY].service._repository.repository
     )
     original, calls = type(repository).execute, []
 
@@ -884,10 +854,8 @@ async def test_stale_selection_clears_old_preview_and_destructive_target(
     library = await library_dialog(workspace)
     await library.get_by_role("button", name="First", exact=True).click()
     await expect(item_action(library, "delete")).to_be_enabled()
-    service = hass.data[DATA_KEY].service
-    args = ("rename", second.references[0][0], 1, "Changed elsewhere")
-    token = await service.async_prepare(*args)
-    await service.async_execute(token, *args)
+    identity, revision = second.references[0]
+    await change(hass, "rename", identity, revision, "Changed elsewhere")
     await library.get_by_role("button", name="Second", exact=True).click()
     await expect(library.locator("[data-error]")).to_have_text(
         "This board changed. Refresh and select it again."

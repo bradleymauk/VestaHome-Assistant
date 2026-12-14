@@ -1,11 +1,13 @@
 """Real delivery orchestration with fake HA issuance and isolated encrypted receipts."""
 
 import ast
+import asyncio
 import hashlib
 import json
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,8 +17,8 @@ from custom_components.vestahome.guided_enrollment import (
     EnrollmentRequestError,
     PendingEnrollments,
 )
-from custom_components.vestahome.guided_enrollment_delivery_store import EnrollmentDeliveryStore
-from tests.test_animation_player import SocketFreeTestLoop
+from custom_components.vestahome.guided_enrollment_store import EnrollmentStore
+from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 from tests.test_guided_enrollment import payload
 
 
@@ -37,6 +39,7 @@ def delivery_type():
     parsed = ast.parse(source.read_text(encoding="utf-8"))
     body = [node for node in parsed.body if isinstance(node, ast.ClassDef)]
     namespace = dict(
+        asyncio=asyncio,
         time=time,
         hashlib=hashlib,
         json=json,
@@ -45,7 +48,6 @@ def delivery_type():
         MANAGEMENT_KEY="manager",
         ENROLLMENT_KEY="enrollment",
         EnrollmentRequestError=EnrollmentRequestError,
-        EnrollmentDeliveryStore=EnrollmentDeliveryStore,
         GUIDED_TOKEN_PREFIX="VestaHome guided ",
         TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN="long_lived_access_token",
         seal_credential=lambda *_: dict(encrypted="synthetic encrypted delivery"),
@@ -55,21 +57,35 @@ def delivery_type():
 
 
 class DeliveryRecoveryTests(unittest.IsolatedAsyncioTestCase):
-    loop_factory = SocketFreeTestLoop
+    loop_factory = PollingWorkerLoop
+
+    async def asyncSetUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+        self.pool = self.enterContext(ThreadPoolExecutor(max_workers=1))
 
     async def test_late_claim_and_restart_return_the_same_envelope_without_minting_again(self):
-        class Store:
-            rows = None
+        await self._exercise_delivery(cancel_claim=False)
 
-            async def async_load(self):
-                return self.rows
+    async def test_cancellation_while_settling_keeps_the_committed_envelope_for_recovery(self):
+        await self._exercise_delivery(cancel_claim=True)
 
-            async def async_save(self, rows):
-                self.rows = rows
-
+    async def _exercise_delivery(self, *, cancel_claim):
         now = 0
-        store = Store()
-        records = PendingEnrollments(lambda: now, store=store)
+        settling, release = asyncio.Event(), asyncio.Event()
+
+        async def worker(call, *args):
+            if cancel_claim and call.__name__ == "_commit":
+                settling.set()
+                await release.wait()
+            future = self.pool.submit(call, *args)
+            while not future.done():
+                await asyncio.sleep(0.001)
+            return future.result()
+
+        path = self.directory / "private" / "enrollment.sqlite3"
+        records = PendingEnrollments(lambda: now, store=EnrollmentStore(path, worker))
         pending = records.begin(payload())
         proof = json.dumps(
             dict(
@@ -103,9 +119,6 @@ class DeliveryRecoveryTests(unittest.IsolatedAsyncioTestCase):
             tokens.pop(token.id, None)
             user.refresh_tokens.pop(token.id, None)
 
-        async def worker(call, *args):
-            return call(*args)
-
         manager = Manager()
         manager.computers = SimpleNamespace(snapshot={"revision": 1, "restore_pending": False})
         hass = SimpleNamespace(
@@ -119,33 +132,42 @@ class DeliveryRecoveryTests(unittest.IsolatedAsyncioTestCase):
                 async_remove_refresh_token=revoke,
             ),
         )
-        with tempfile.TemporaryDirectory() as temporary:
-            installation = SimpleNamespace(directory=Path(temporary))
-            delivery = delivery_type()(hass, installation)
-            now = 30 * 24 * 60 * 60
-            first = await delivery._deliver(
-                records, approved, b"synthetic public key", b"exact claim", object()
-            )
-            restarted = PendingEnrollments(lambda: now, store=store)
-            await restarted.restore()
-            hass.data["enrollment"] = restarted
-            original = restarted.pairing_delivery(
-                pending.request.operation.hex, pending.request_id.hex, "issued", "admin"
-            )
-            second = await delivery._deliver(
+        installation = SimpleNamespace(directory=self.directory)
+        delivery = delivery_type()(hass, installation)
+        now = 30 * 24 * 60 * 60
+        claim = asyncio.create_task(
+            delivery._deliver(records, approved, b"synthetic public key", b"exact claim", object())
+        )
+        if cancel_claim:
+            async with asyncio.timeout(2):
+                await settling.wait()
+            claim.cancel()
+            release.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await claim
+            first = b'{"encrypted":"synthetic encrypted delivery"}'
+        else:
+            first = await claim
+        restarted = PendingEnrollments(lambda: now, store=EnrollmentStore(path, worker))
+        await restarted.restore()
+        hass.data["enrollment"] = restarted
+        original = restarted.pairing_delivery(
+            pending.request.operation.hex, pending.request_id.hex, "issued", "admin"
+        )
+        second = await delivery._deliver(
+            restarted, original, b"synthetic public key", b"exact claim", object()
+        )
+        self.assertEqual(first, second)
+        self.assertEqual(len(minted), 1)
+        manager.computers.snapshot["revision"] = 2
+        with self.assertRaises(EnrollmentRequestError):
+            await delivery._deliver(
                 restarted, original, b"synthetic public key", b"exact claim", object()
             )
-            self.assertEqual(first, second)
-            self.assertEqual(len(minted), 1)
-            manager.computers.snapshot["revision"] = 2
-            with self.assertRaises(EnrollmentRequestError):
-                await delivery._deliver(
-                    restarted, original, b"synthetic public key", b"exact claim", object()
-                )
-            manager.computers.snapshot["revision"] = 1
-            tokens.pop("reviewer")
-            with self.assertRaises(EnrollmentRequestError):
-                await delivery._deliver(
-                    restarted, original, b"synthetic public key", b"exact claim", object()
-                )
-            self.assertEqual(len(minted), 1)
+        manager.computers.snapshot["revision"] = 1
+        tokens.pop("reviewer")
+        with self.assertRaises(EnrollmentRequestError):
+            await delivery._deliver(
+                restarted, original, b"synthetic public key", b"exact claim", object()
+            )
+        self.assertEqual(len(minted), 1)

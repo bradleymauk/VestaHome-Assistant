@@ -15,8 +15,9 @@ function fixture() {
   const host=node();host.append(row);library.append(host);row.closest=selector=>selector==='[data-saved-row]'?host:null;
   row.dataset.item='user';library.querySelector=key=>key==='[data-status]'?status:key==='[data-error]'?error:row;library.querySelectorAll=()=>[row];
   const item={id:'user',revision:'3',name:'Before',category_id:'category',is_original:false,trashed:false,message:{synthetic:true}},events=[];
-  Object.assign(value,{library,workspace:{isConnected:true},view:'saved',epoch:1,librarySession:2,savedId:'saved',working:false,railReady:true,pageScope:{generation:'9',category_id:null},categoryPage:{generation:'9'},pageEntries:[item],selected:item,
-    client:{unresolved:false,get:async(_id,op)=>op==='get_category'?{id:'category',name:'Birthday',revision:'1'}:item,page:async()=>({generation:'9'})}});
+  Object.assign(value,{library,workspace:{isConnected:true},view:'saved',epoch:1,librarySession:2,savedId:'saved',working:false,railReady:true,pageScope:{generation:'9',category_id:null,authority:{collection:'collection',policy_revision:'2'}},categoryPage:{generation:'9'},pageEntries:[item],selected:item,
+    client:{owned:true,unresolved:false,boardDetails:async()=>{const {message,...metadata}=item;return [{...metadata,device_type:'Flagship'}];},
+      get:async(_id,op)=>op==='get_category'?{id:'category',name:'Birthday',revision:'1'}:item,page:async()=>({generation:'9'})}});
   value.run=async(_dialog,operation)=>operation(()=>{});value.closeInlineCategory=value.clearDrag=value.buttons=value.drawGraphicColors=value.board=()=>{};
   value.names={normalize:name=>{if(!name.trim())throw {code:'invalid_library_name'};return name.trim();}};
   value.categories=async element=>{element.categoryNext={position:'0'};};value.items=async()=>{};
@@ -33,6 +34,68 @@ async function options(operation) {
   const previous=globalThis.Option;globalThis.Option=class {constructor(text,value){this.text=text;this.value=value;}};
   try{await operation();}finally{if(previous===undefined)delete globalThis.Option;else globalThis.Option=previous;}
 }
+
+test('Connected Saved editor uses generation-bound metadata and opens no Board frame',()=>options(async()=>{
+  const {value,row,item}=fixture();
+  const {message,...metadata}=item;
+  value.client.owned=true;
+  let reads=0;
+  value.client.boardDetails=async([target],generation,check,flags)=>{
+    reads++;
+    assert.equal(target.id,item.id);assert.equal(target.revision,item.revision);
+    assert.equal(generation,'9');assert.deepEqual(flags,{metadataOnly:true});check();
+    return [{...metadata,device_type:'Flagship'}];
+  };
+  const category=value.client.get;
+  value.client.get=async(id,op)=>{assert.equal(op,'get_category');return category(id,op);};
+  await value.beginSavedEdit(row);
+  assert.equal(value.inlineSaved?.revision,'3');assert.equal(reads,1);
+}));
+
+for(const mode of ['rename','move','category-only','invalid','paged-move'])test(`Connected Saved ${mode} settles the reviewed edit`,()=>options(async()=>{
+  const {value,row,item}=fixture();
+  const authority={collection:'collection',policy_revision:'2'};
+  const captured='2026-12-01T00:00:00Z';
+  const destination='destination';
+  const rename=mode==='rename'||mode==='invalid';
+  Object.assign(item,{captured_utc:captured,device_type:'Flagship'});
+  Object.assign(value.pageScope,{authority,users_only:true,recent:true,trashed:false,category_id:'category'});
+  Object.assign(value.categoryPage,{counts:{active:'1',saved_active:'0'},entries:[
+    {id:'category',name:'Birthday',active_count:'1'},{id:destination,name:'Destination',active_count:'0'},
+  ]});
+  if(mode==='rename'||mode==='paged-move')value.itemNext={collection_id:authority.collection,generation:'9',
+    scope:['catalog-user-items-recent','category',false]};
+  await value.beginSavedEdit(row);
+  value.client.owned=true;
+  value.client.ownedPolicy=async()=>({...authority,generation:'10'});
+  const next={id:item.id,revision:'4',name:mode==='category-only'?item.name:'After',category_id:rename?'category':destination,
+    device_type:'Flagship',is_original:false,trashed:false,captured_utc:captured,frame_unchanged:mode!=='invalid'};
+  value.mutation=async(command,args,_valid,flags)=>{
+    assert.equal(command,rename?'rename':mode==='category-only'?'move':'edit');
+    assert.equal(Object.hasOwn(args,'category_id'),!rename);
+    assert.equal(flags.requestDelta,true);assert.equal(flags.expectedGeneration,'9');
+    return {status:'committed',generation:'10',affected:null,references:[{id:item.id,revision:'4'}],
+      delta:{format:1,...authority,base_generation:'9',generation:'10',entries:[next],category_order:null}};
+  };
+  let reloads=0,paints=0;
+  value.categories=async()=>reloads++;
+  value.items=async()=>reloads++;
+  value.publishBoardWindow=async()=>paints++;
+  value.watchOwnedLibrary=()=>{};
+  value.inlineSaved.input.value=next.name;value.inlineSaved.select.value=next.category_id;
+  await value.saveInlineSaved();
+  const projected=['rename','move','category-only'].includes(mode);
+  assert.equal(paints,Number(projected));assert.equal(reloads,projected?0:2);
+  if(!projected)return;
+  assert.equal(value.pageScope.generation,'10');
+  if(rename){
+    assert.equal(value.pageEntries[0].name,'After');assert.equal(value.pageEntries[0].captured_utc,captured);
+    assert.equal(value.itemNext.generation,'10');assert.equal(value.selected.message,item.message);
+  }else{
+    assert.equal(value.pageEntries.length,0);
+    assert.deepEqual(value.categoryPage.entries.map(folder=>folder.active_count),['0','1']);
+  }
+}));
 
 test('Saved row edit captures its exact identity/revision, reads bounded categories and never mutates on opening',()=>options(async()=>{
   const {value,row,events}=fixture();await value.beginSavedEdit(row);const edit=value.inlineSaved;
@@ -85,10 +148,25 @@ test('Originals and obsolete generation/session/row contexts never acquire a mut
     const {value,row,item,events}=fixture();
     if(mode==='original')item.is_original=true;
     if(mode==='generation')value.client.page=async()=>({generation:'10'});
-    if(mode==='session')value.client.get=async()=>{value.librarySession++;return item;};
+    if(mode==='session')value.client.boardDetails=async()=>{value.librarySession++;return [item];};
     if(mode==='detached')row.isConnected=false;
     if(mode==='original')await value.beginSavedEdit(row);else await assert.rejects(value.beginSavedEdit(row),{code:mode==='generation'?'stale_generation':'library_session_changed'});
-    assert.equal(value.inlineSaved,undefined);assert.notEqual(row.hidden,true);assert.deepEqual(events,[]);
+    assert.equal(value.inlineSaved??null,null);assert.notEqual(row.hidden,true);assert.deepEqual(events,[]);
+  }
+}));
+
+test('A Saved edit with lost authority or a changed row cannot submit',()=>options(async()=>{
+  for(const mode of ['authority','policy-replaced','row']){
+    const {value,row,item,events}=fixture();
+    await value.beginSavedEdit(row);
+    const draft=value.inlineSaved;
+    draft.input.value='Retain me';
+    if(mode==='authority')delete value.pageScope.authority;
+    else if(mode==='policy-replaced')value.pageScope.authority.policy_revision='3';
+    else item.revision='4';
+    await assert.rejects(value.saveInlineSaved(),{code:mode==='row'?'stale_revision':'connected_unauthorized'});
+    assert.deepEqual(events,[]);
+    assert.equal(draft.input.value,'Retain me');
   }
 }));
 
@@ -158,6 +236,7 @@ test('A committed edit refresh failure reports committed state, not a new Save, 
 test('Slow saved selection retains one double-click intent but not a failed or obsolete selection',async()=>{
   for(const mode of ['good','generation','session','closed','failure']){
     const {value,row,item}=fixture(),opened=[];let release;const gate=new Promise(resolve=>{release=resolve;});
+    value.client.owned=false;
     value.run=async(_dialog,operation)=>{value.working=true;try{await operation(()=>{});}catch(error){assert.notEqual(mode,'good');assert.equal(error.code,mode==='failure'?'library_unavailable':'library_session_changed');}finally{value.working=false;}};
     value.client.get=async()=>{await gate;if(mode==='failure')throw {code:'library_unavailable'};return item;};value.activateSavedRow=(source,action)=>{assert.equal(action,'load');opened.push(source);};value.beginSavedEdit=()=>assert.fail('Double-click must not edit');
     const selecting=value.selectLibraryItem(item,row,{detail:1});value.doubleClickSaved(row);value.doubleClickSaved(row);assert.equal(value.itemSelection.pendingLoad,true);

@@ -245,7 +245,7 @@ class PhysicalPublicationEventTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_rotation_slot_uses_real_ack_without_private_rotation_ids(self):
         await adapter_tests.PublishActionAdapterTests.test_rotation_member_metadata_reaches_the_normal_ack_hook(
-            self
+            self, before_confirm=lambda: self.assertEqual(self.events, [])
         )
         self.assertEqual([kind for kind, _ in self.events], ["vestahome_published"])
         assert_payload(self, self.events[0])
@@ -402,9 +402,9 @@ class VirtualPublicationEventTests(
     original = virtual_tests.ConnectedPlaygroundPublicationTests.original
     send = virtual_tests.ConnectedPlaygroundPublicationTests.send
 
-    async def event_target(self, *, history=True):
+    async def event_target(self, *, initialized=True):
         self.events = []
-        target = await self.virtual(history=history)
+        target = await self.virtual(initialized=initialized)
         target.publication_events = PublicationEvents(
             NS(bus=NS(async_fire=lambda kind, data: self.events.append((kind, data)))),
             "native_virtual",
@@ -425,14 +425,30 @@ class VirtualPublicationEventTests(
         self.assertEqual(len(self.events), 1)
         assert_payload(self, self.events[0], virtual=True, entry="native_virtual")
 
+    async def test_virtual_flagship_rotation_ack_waits_for_slot_settlement(self):
+        from uuid import uuid4
+
+        from custom_components.vestahome.publication_scope import rotation_delivery_scope
+
+        target = await self.event_target()
+        run = NS(id=uuid4(), publisher=None)
+        slot = NS(entry=uuid4(), slot=0)
+        with rotation_delivery_scope(run, slot) as delivery:
+            await target.async_publish(LogicalMessage.blank())
+        self.assertEqual(self.events, [])
+        delivery.confirmed()
+        delivery.confirmed()
+        self.assertEqual(len(self.events), 1)
+        assert_payload(self, self.events[0], virtual=True, entry="native_virtual")
+
     async def test_unknown_virtual_write_emits_nothing(self):
-        target = await self.event_target(history=False)
+        target = await self.event_target(initialized=False)
 
         async def failed(*_args):
             raise OSError("PRIVATE STORAGE")
 
         with (
-            patch.object(self.library.service, "async_publish_playground", failed),
+            patch.object(self.library.service, "async_publish_with_history", failed),
             self.assertRaises(LocalApiError),
         ):
             await target.async_publish(LogicalMessage.blank())
@@ -453,16 +469,16 @@ class VirtualPublicationEventTests(
         self.assertEqual(await self.execute(prepared), result)
 
     async def test_cancelled_waiter_does_not_suppress_retained_virtual_commit(self):
-        target = await self.event_target(history=False)
+        target = await self.event_target(initialized=False)
         entered, release = asyncio.Event(), asyncio.Event()
-        original = self.library.service.async_publish_playground
+        original = self.library.service.async_publish_with_history
 
         async def held(*args):
             entered.set()
             await release.wait()
             return await original(*args)
 
-        with patch.object(self.library.service, "async_publish_playground", held):
+        with patch.object(self.library.service, "async_publish_with_history", held):
             pending = asyncio.create_task(target.async_publish(LogicalMessage.blank()))
             try:
                 await asyncio.wait_for(entered.wait(), 3)

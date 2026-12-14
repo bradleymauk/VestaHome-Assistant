@@ -218,8 +218,7 @@ Both Board projections share opening authority admission. Flagship also
 passes the view check to its category and supplemental reads and reuses
 the opening policy for the Rotation blank source.
 Both products now admit the loaded Board window and category rail together.
-Flagship adds its existing catalog originals and Rotation blank source to
-the same proof. A retired view stops before dispatching further reads.
+A retired view stops before dispatching further reads.
 Note and Flagship use the same Board row metadata updater. Verified changes
 keep the row and action nodes in place while exact revision checks still
 replace outdated previews. Saving a rename respects focus outside its row.
@@ -811,9 +810,7 @@ No WPF/Firefox control, AI changes, Git/package publication, stored-key access,
 production SQL changes or content publication occurred.
 
 2026-11-26 local slices 62/3/13: HA gains bounded before-body/window/tail import
-diagnostics; no competing loader or queue-time claim. All 30 bundled captions and
-seven category captions use identity-keyed imported AppText, preserving user/
-renamed names and frozen artwork/wire identities. The new frontend module is in
+diagnostics; no competing loader or queue-time claim. The new frontend module is in
 the explicit product preview allowlist; graph completeness remains required.
 WPF delegates typed-bit interpretation to the existing presentation input owner;
 draft/history/authority/receipts remain with their original owners. Parent TODO
@@ -2126,12 +2123,10 @@ until December by the owner-confirmed billing hold.
 2026-11-06, HA-003/BACK-130 naming, badges and category refresh:
 Settings retains Playground Assistant across open/cancel/Save and preserves native
 before-images for journal/recovery. The virtual name is read-only; explicit Save
-uses the fixed name. Bundled V marks have the WPF "bundled" tooltip and receive
-pointer hover. Board/Rotation category rows no longer set hover titles. Admitted
+uses the fixed name. Board/Rotation category rows no longer set hover titles. Admitted
 empty categories retain composer/footer geometry and counts during busy reads;
 failed reads still retire authority/content. Frontend 971 and package 12 pass.
-Actual desktop components confirm Settings/selector names, category titles and
-bundled hover. Deployed revision dbfa4a6b74873a077ddd8701; all seven changed
+Deployed revision dbfa4a6b74873a077ddd8701; all seven changed
 frontend modules match over HTTP, entry/Library are ready and all ten History
 records remain admitted. Native local and code backups completed; one restart.
 Evidence: parent artifacts/ha-navigation-pass. Hosted CI remains blocked until
@@ -2378,9 +2373,7 @@ WPF official examples and shared icons/footer retain the tab-discard contract.
 Eighteen actual-browser cases pass at five desktop sizes, including lazy creation and full Preview
 bounds/aspect and one undoable Playground apply without publication/Library writes.
 Sixteen focused backend cases, fifteen async source-state cases, the lazy-owner test and the packaged
-catalog identity projection pass. Canonical bundled marks are shared across
-rotation carousels; decorations add no read/authority or portable wire fields.
-Final frontend gate: 884 pass. Final socket-denied foundation gate: 1,859 pass,
+catalog identity projection pass. Final frontend gate: 884 pass. Final socket-denied foundation gate: 1,859 pass,
 including executor cancellation retaining its slot until actual drainage and
 late worker faults producing no raw loop diagnostics. The initial regression
 failed before the fix. Cross-tab browser evidence belongs to the parent TODO.
@@ -2408,9 +2401,6 @@ in the parent's artifacts/ha-library-parity. The larger foundation run
 was stopped before applying subsequent footer steering and is not passing evidence.
 No live HA, device publication, deployment, pairing reset, commit or push occurred.
 
-Deleted follow-through separates native recovery flags from denied edit rights,
-uses only exact scope/revision deletion attribution, aligns navigation/metadata
-and carousel geometry, and disables native bundled Purge per existing policy.
 Current focused checks pass 860 frontend and 27 Python cases. All twelve Deleted
 browser checks pass, including recovery and reference-free purge receipts.
 Rotation layout follow-through is in progress. The owner pins the Library tab
@@ -3020,9 +3010,7 @@ acceptance is still required. UX review and Rotation parity stay paused.
 2026-11-03, BACK-066 protected-category/bulk-recovery follow-up: c8ef273 / run
 41589729447 passes runtime/HTTP, both frontend jobs and both Playground/theme/
 Templates/navigation modules. Later Library recovery now uses visible categories;
-Settings asserts protected Saved editing is omitted. The bulk-purge case obtains
-the required role-bound bundled-delete review, then proves a mixed purge involving
-an immutable original is refused without a token or generation change. It retains
+Settings asserts protected Saved editing is omitted. It retains
 cancel/confirm/reload proof for two authorized saved boards and preserves the
 unselected original/other deleted board. This follows existing connected access
 rules; no server right, timeout, skip or native assertion is weakened. Full current
@@ -3059,8 +3047,6 @@ the published checkpoint passes 697; pinned lint/format/source gates remain
 required. Full browser acceptance and the Windows foundation check are pending;
 UX review and Rotation parity remain paused.
 
-2026-11-03, BACK-066 carousel/menu follow-up: 7509443 / run 41586906948 passes
-legacy History admission, unlinked bundled restore and later Deleted cases.
 Further failures exposed Undo leaving a restored card outside the rendered window,
 queued pre-opening scroll dismissing category menus, a duplicate Schedule locator
 and a virtual-clock test still assuming fixed 18ms flaps. Scoped fixes reveal
@@ -3074,9 +3060,6 @@ matrix acceptance is still pending; UX review and Rotation parity remain paused.
 gets through overwrite/reload/recovery and the legacy History upgrade fixture.
 Workspace then exposed a v2 policy request against a legacy store; History now
 checks advertised capability with late-reply fences and no connected downgrade.
-Bundled restore preflight no longer demands Overwrite rights for a hidden original
-without an active replacement: admitted detail and any retired link are checked,
-while live replacement review and all server mutation authority remain unchanged.
 Regressions cover legacy/connected routing, retirement and restore preflight.
 Undo assertions use restored rows/focus and current blank status; transition
 locators scope the Playground controls. Full current CI acceptance remains pending;
@@ -3113,10 +3096,7 @@ UX review and Rotation parity stay paused.
 
 2026-11-03, BACK-066 hosted follow-up: checkpoint 548a7e0 / run 41581883064
 passes Linux foundation/scale, frontend on both operating systems, isolated HA
-runtime/HTTP, and Templates/Library navigation in both browser engines. Remaining
-browser failures exposed obsolete Saved navigation, a bundled-name collision in
-an ordinary save fixture, hidden single-selection History bulk controls, stale
-instance-based repository spies, and error text contrast of 4.449:1. Follow-up
+runtime/HTTP, and Templates/Library navigation in both browser engines. Follow-up
 keeps the 4.5:1 gate, corrects the shared error token, observes re-admitted
 repository reads and fault injection, and uses visible category/row controls.
 Pinned local frontend still passes 691; lint/format/source/contracts pass.
@@ -3597,8 +3577,7 @@ exact overwrite review. HA reuses its actual Library editors with a separate
 in-memory writer, explicit warnings and lookup-only uncertain-outcome recovery.
 The optional `--owned-library` review uses real schema-seven/controller services
 over disposable peer public/private data, with no current-board provider or sends.
-Browser review verifies create/copy, hidden private rows and confirmed bundled
-replacement. Validation passes all 1,437 pinned socket-denied tests and 584 frontend
+Validation passes all 1,437 pinned socket-denied tests and 584 frontend
 tests, without failures/skips. The journal investigation also passes 200 isolated
 repetitions and a full diagnostic gate; the original OS cause is unreproduced.
 A deterministic completion-write failure regression proves retained original
@@ -4457,9 +4436,7 @@ policy remains a parent TODO BRAD decision before write UI activation.
 
 ## HA-003 Library board context menu simplification (2026-10-26)
 
-Board context menus offer lowercase edit/delete for saved records/replacements,
-delete only for ordinary bundled originals, and no actions for protected Color
-Field. Move to new category and Item up/down are removed; category ordering
+Move to new category and Item up/down are removed; category ordering
 remains separate. Saved context edit uses the existing inline Saved row editor.
 Updated menu/removed-action regression expectations; frontend tests and visual
 verification were not run. The companion WPF CA1822 fix passed the repository's
@@ -4588,11 +4565,7 @@ Deleted showed its actual indented deletion date and separate category. A reload
 retained synthetic saves/deletions; normal HA restart/installed proof is separate.
 
 Current working-tree visual review: http://127.0.0.1:8775/ (product components,
-disposable synthetic Library only). Owner checks: carousel rename/cancel for user
-records, no Color field actions, lowercase delete/overwrite, Saved cancel, category
-cancel/save order with stable counts, newest Saved/Deleted ordering across page
-boundaries/reload, and matching category/deletion-date placement for user and
-bundled rows. Check normal/narrow/minimum sizes, keyboard focus and clipping.
+disposable synthetic Library only). Check normal/narrow/minimum sizes, keyboard focus and clipping.
 Parent TODO.md owns WPF badge/dropdown/DPI checks and remaining slice priority.
 No live HA, credentials, devices, install, commit or push.
 
@@ -4918,16 +4891,12 @@ data, imported-lock changes, commit or push. Installed/theme/DPI acceptance rema
 ## HA-003 adjacent button / parity follow-up (2026-10-23)
 
 Filled adjacent action edges now match their own unfocused fill, with a standard
-44px destructive fallback and explicit 36px compact rows. Deleted hover no longer
-draws a misleading name-only inset inside the bundled focus group; the extra
-50px action gap remains. Alignment uses WPF's geometry bounds/22px size/1.4px
+44px destructive fallback and explicit 36px compact rows. Alignment uses WPF's geometry bounds/22px size/1.4px
 rounded stroke. Saved is omitted from Settings category management, not removed
 from data/pickers. Schedule/History tabs use Library's pill treatment. Restore
 dialogs share single/bulk copy with WPF and omit "nothing is published".
 All 486 pinned frontend checks pass with zero failures/skips/cancellations/todos;
-text/diff checks pass. Isolated product rendering confirms matching 36px recovery
-actions and 44px standard actions, same-fill borders, grouped bundled focus,
-Saved omission and rounded Schedule tabs. Single and mixed restore reviews show
+text/diff checks pass. Single and mixed restore reviews show
 the pinned copy/bullets and were cancelled without mutation. WPF validation is
 tracked in the parent TODO. No live HA, key, board, publishing, commit or push.
 Imported locks are unchanged. Broader device/theme/DPI acceptance remains open.
@@ -4965,15 +4934,12 @@ runtime composition, then BACK-054 cache/adoption. No real HA/key/board, commit/
 
 ## HA-003 Deleted row action placement correction (2026-10-23)
 
-The bundled marker now has its own column before the existing right-hand
-Delete/Restore group, rather than forcing that group onto a new line. Narrow
+Narrow
 layouts retain the marker immediately left of right-aligned actions below the
 name. This is presentation only; recovery and selection behavior are unchanged.
-Owner follow-up adds 50px after a visible bundled marker, in addition to the
-existing row gap, while leaving Delete/Restore anchored at right. Empty user-board
+Empty user-board
 marker columns receive no additional margin.
-The name/category and bundled badge now share one focus group; Delete/Restore
-remain outside its outline. The extra 50px gap is outside that focus group.
+The extra 50px gap is outside that focus group.
 All 481 pinned frontend checks pass and git diff --check passes. Rendered confirmation remains
 pending because the prior Firefox computer-use session was policy-blocked.
 
@@ -5155,17 +5121,13 @@ Manage empty state are approved. They are not pending visual checks. Parent
 TODO.md records the companion WPF approvals; this does not establish installed,
 live device, auth or release acceptance.
 
-HA-003 Library follow-up (2026-10-22): WPF-equivalent metadata insets/category
-labels, dropdown divider/add retaining Saved drafts, modal-only add wording,
-far-left Restore all bundled, shared trash widths, Save Board footer gap and
-raised category-rail Add are implemented. Local production UI with disposable
+Local production UI with disposable
 data confirmed category creation retains an unsaved name, explicit row Save,
 Deleted category display and the Save footer gap. Browser review exposed and
 fixed detached-footer lookup and an old strict-client Deleted-details refusal.
 Full offline backend gate passed 773 tests. All 458 final frontend tests and
 pinned lint/format/text/diff checks pass without failures/skips/cancellations/todos.
-Rendered compact-row and selected-board footer trash both measure 46px, and
-Restore all bundled is visibly at the far-left footer edge. Owner confirmation
+Owner confirmation
 applies to these new corrections, not the approved visuals.
 Current local review: http://127.0.0.1:8773/. No live HA/key/device or publishing.
 
@@ -5599,10 +5561,6 @@ the earlier carousel checkpoint is not completion of this expansion.
   tab/category rendering; hidden Saved-filter defect; preview 25% faster and
   Escape cancellation. Animation speed is a local Settings
   preference, explicitly excluded from cross-application sync.
-- Implemented HA dialog/surface parity: compact move/new-category dialog, WPF
-  titles/case/unlabelled category input, rounded borders/backgrounds, bundled
-  lower-left thumbnail marker, and upper-right X instead of Close buttons
-  (retain Escape and explicit Cancel for uncommitted edits/confirmations).
 - Implemented combined Scheduled/History window: tabbed navigation,
   History 50% taller/75% wider within viewport bounds, inline selected-row
   preview only for a single selection, no redundant footer Playground transfer.
@@ -5944,11 +5902,7 @@ diagnosis, then HA-003 isolated installed acceptance and owner visual review.
 
 Prior checkpoint:
 
-HA-003 popup/manager continuation (2026-10-20): compact Add Library category
-dialogs now share the WPF title/unlabelled input/action wording, Library has a
-rounded browser surface and original-only lower-left bundled markers, and
-read-only Close controls move to a common upper-right X (edit/confirmation Cancel
-is retained). The combined Scheduled/History host uses the existing product
+The combined Scheduled/History host uses the existing product
 panels/clients over unchanged stores, not another model. History is viewport-
 bounded at 980x660, expands one row inline, hides preview on multi-selection and
 has no redundant footer transfer. Same-tab clicks are inert; explicit refresh
@@ -6098,9 +6052,7 @@ and prepared package remain unchanged. Parent BACK-062 tracks Template parameter
 fields for WPF, backlog only. HA-003 remains open for installed/native acceptance,
 board settings parity and operational backup/rollback across all content stores.
 
-Prior checkpoint — HA-003 global bundled recovery and parity audit (2026-10-19): Restore all bundled
-now reviews both fixed registries across category/page filters, not user-saved
-Deleted items. A final Library-generation probe brackets the template status read;
+A final Library-generation probe brackets the template status read;
 execute still fences both captured stores/generations. Mixed batches use the
 existing attached transaction; graphics-only/template-only use one existing
 receipt, never an empty mixed batch or sequential partial success. Missing template
@@ -6114,9 +6066,7 @@ docs/reviews/2026-10-19-desktop-parity-audit.md; it distinguishes incomplete wor
 necessary platform differences and approved scope choices. AI/Workbench remain
 deferred; optional mobile is lowest priority. Final pinned offline evidence:
 541 foundation tests and 315 frontend tests pass with no failures/skips, plus all
-twelve storage workloads through 5000 items. Rendered proof is retained in the
-parent checkout at artifacts/library-parity/2026-10-19-restore-all-bundled.png.
-The separate disposable QA tab/server were closed; the owner's HA Green and
+twelve storage workloads through 5000 items. The separate disposable QA tab/server were closed; the owner's HA Green and
 existing previews were not changed.
 
 HA-003 mixed recovery wiring (2026-10-19): strict mixed prepare/execute/reconcile
@@ -6174,9 +6124,7 @@ undoable Playground edit. No implicit Save, publish, Current update or source UI
 Separate templates.sqlite3 lifecycle metadata has explicit first use, exact
 receipted hide/restore/purge, bounded original receipts and guarded native recovery
 on the retained Library worker. Existing Library/History schemas are unchanged.
-Deleted template recovery is a separate named transaction group; mixed
-board/template bulk selection and the board-only Restore all bundled action are
-not extended across stores. Full desktop parity remains open. Actual installed
+Full desktop parity remains open. Actual installed
 HA/auth/browser and native drag acceptance remain pending; AI/Workbench/mobile,
 CI and heartbeat remediation remain deferred. No live HA/keys/board, deployment,
 commit or push. TEMPLATE_PRESETS.md owns design and evidence limits.
@@ -6274,8 +6222,6 @@ origin/profile, not HA-user persistence or sync; no content, schema or HA config
 changes. Code-only offline evidence: 250 frontend tests passed; no native browser
 geometry, live HA, board, deployment, commit, push or CI was performed in this slice.
 
-HA-003 Deleted action parity follow-up: Restore all bundled is now visible only
-when a global bounded, generation-matched deleted-originals snapshot is nonempty.
 It does not depend on the selected category/page or deleted user saves. Refresh
 invalidates old availability before reads; errors/stale/session changes cannot
 retain it. Existing exact-set Cancel-first confirmation and receipted recovery

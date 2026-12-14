@@ -42,7 +42,7 @@ class VirtualScheduleFixture(VirtualRotationFixture):
             attempts += 1
             raise OSError("Synthetic acknowledgment loss after atomic settlement")
 
-        review = self.library.connected_library.review_note_schedule_execution
+        review = self.library.connected_library.schedule_requests.review_virtual_note_execution
         before = await owner.snapshot()
         with (
             patch.object(store, "async_save_with_history", interrupt_after_commit),
@@ -50,8 +50,9 @@ class VirtualScheduleFixture(VirtualRotationFixture):
         ):
             await owner.dispatch_schedules(self.due, review_owned=review)
         history = self.library.service._history
+        schedules = ScheduleStore(self.library.service._schedules.path)
         reopened = self.library.note_playground = NotePlayground(
-            NoteHistoryStore(history, execute=self.worker)
+            NoteHistoryStore(history, schedules, execute=self.worker)
         )
         await reopened.dispatch_schedules(self.due, review_owned=review)
         await reopened.dispatch_schedules(self.due, review_owned=review)

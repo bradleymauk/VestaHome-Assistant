@@ -2,6 +2,7 @@
 
 import json
 import unittest
+from contextlib import closing
 from unittest.mock import Mock, patch
 from uuid import UUID, uuid4
 
@@ -12,7 +13,8 @@ from custom_components.vestahome.connected_library_wire import dispatch
 from custom_components.vestahome.diagnostic_storage import snapshot
 from custom_components.vestahome.domain import rotation_json
 from custom_components.vestahome.domain.library import LibraryError
-from custom_components.vestahome.domain.message import LogicalMessage
+from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
+from custom_components.vestahome.domain.rotation_sources import BLANK_SOURCE_ID
 from custom_components.vestahome.domain.rotations import (
     BoardRotation,
     RotationEntry,
@@ -24,6 +26,285 @@ from tests.test_connected_library import ConnectedLibraryFixture, Fence
 
 
 class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
+    def test_browser_rotation_windows_and_originals_on_fresh_mixed_product_store(self):
+        writes = []
+        for product, frame in (("Flagship", LogicalMessage.blank()), ("Note", NoteMessage.blank())):
+            definition = rotation_json.to_data(
+                BoardRotation(
+                    tuple(RotationEntry(uuid4(), BLANK_SOURCE_ID, frame) for _ in range(2)),
+                    product=product,
+                )
+            )
+            for index in range(2):
+                identity = str(uuid4())
+                arguments = dict(
+                    identity=identity,
+                    revision="0",
+                    category_id=ROOT_ID,
+                    name=f"{product} saved Rotation {index}",
+                    definition=definition,
+                    tags=["FixtureTag", "Straße"] if not index else [],
+                )
+                scope = {"product": product} if product == "Note" else {}
+                request = dict(
+                    **scope,
+                    command="rotation_save",
+                    arguments=arguments,
+                    generation=self.generation(),
+                )
+                token = self.request("controller", "prepare", **request)["token"]
+                receipt = self.request(
+                    "controller", "execute", token=token, confirmed=False, **request
+                )
+                writes.append((product, identity, token, receipt))
+
+        with patch(
+            "custom_components.vestahome.rotation_records.read",
+            side_effect=AssertionError("Rotation page must skip definition decoding"),
+        ):
+            for product in ("Flagship", "Note"):
+                policy = self.request("controller", "policy")
+                review = dict(
+                    product=product,
+                    category_id=ROOT_ID,
+                    generation=self.generation(),
+                    policy_revision=policy["policy_revision"],
+                )
+                exact = self.query("controller", "rotation_category_review", **review)
+                self.assertEqual(exact["rotations"], 2)
+                self.assertEqual(exact["category"]["id"], ROOT_ID)
+                source = next(identity for kind, identity, _, _ in writes if kind == product)
+                target = self.query(
+                    "controller", "rotation_category_review", **review, source=source
+                )
+                self.assertEqual(target["source"]["id"], source)
+                self.assertNotIn("definition", target["source"])
+                counts = self.query(
+                    "controller", "rotation_category_counts", product=product, limit=1, cursor=None
+                )
+                self.assertEqual(counts["entries"][0]["active_count"], exact["rotations"])
+                with self.assertRaisesRegex(LibraryError, "stale_generation"):
+                    self.query(
+                        "controller", "rotation_category_review", **(review | {"generation": "0"})
+                    )
+                page = dict(
+                    product=product,
+                    limit=1,
+                    cursor=None,
+                    trashed=False,
+                    tags=[],
+                    match_all=False,
+                    category_id=ROOT_ID,
+                )
+                first = self.query("controller", "rotation_items", **page)
+                self.assertIsNotNone(first["next"])
+                second = self.query(
+                    "controller", "rotation_items", **(page | {"cursor": first["next"]})
+                )
+                self.assertCountEqual(
+                    [row["id"] for row in first["entries"] + second["entries"]],
+                    [identity for kind, identity, _, _ in writes if kind == product],
+                )
+                self.assertIsNone(second["next"])
+                recent_page = page | {"sort": "recent"}
+                observed_recent = self.query(
+                    "controller",
+                    "rotation_items",
+                    **(recent_page | {"observation_policy_revision": policy["policy_revision"]}),
+                )
+                self.assertEqual(observed_recent["categories"]["entries"][0]["active_count"], 2)
+                recent = self.query("controller", "rotation_items", **recent_page)
+                self.assertIsNotNone(recent["next"])
+                continuation = self.query(
+                    "controller", "rotation_items", **(recent_page | {"cursor": recent["next"]})
+                )
+                self.assertCountEqual(
+                    [row["id"] for row in recent["entries"] + continuation["entries"]],
+                    [identity for kind, identity, _, _ in writes if kind == product],
+                )
+                with self.assertRaisesRegex(LibraryError, "stale_rotation_cursor"):
+                    self.query(
+                        "controller", "rotation_items", **(page | {"cursor": recent["next"]})
+                    )
+                tagged = self.query(
+                    "controller", "rotation_items", **(page | {"tags": ["strasse"]})
+                )
+                self.assertEqual(
+                    [(row["id"], row["tags"]) for row in tagged["entries"]],
+                    [
+                        (
+                            next(identity for kind, identity, _, _ in writes if kind == product),
+                            ["FixtureTag", "Straße"],
+                        )
+                    ],
+                )
+                self.assertEqual(
+                    self.query("controller", "rotation_items", **(page | {"trashed": True}))[
+                        "entries"
+                    ],
+                    [],
+                )
+
+        deleted = {}
+        for product in ("Flagship", "Note"):
+            identity = next(identity for kind, identity, _, _ in writes if kind == product)
+            scope = {"product": product} if product == "Note" else {}
+            policy = self.request("controller", "policy")
+            lookup = dict(
+                name=f" {product.lower()} saved rotation 0 ",
+                editing=None,
+                revision=None,
+                generation=policy["generation"],
+                policy_revision=policy["policy_revision"],
+            )
+            match = self.query("controller", "rotation_find_name", **scope, **lookup)
+            self.assertFalse(match["blocked"])
+            self.assertEqual(match["entry"]["id"], identity)
+            self.assertNotIn("definition", match["entry"])
+            other = "Note" if product == "Flagship" else "Flagship"
+            blocked = self.query("controller", "rotation_find_name", product=other, **lookup)
+            self.assertTrue(blocked["blocked"])
+            self.assertIsNone(blocked["entry"])
+            preview = self.query(
+                "controller",
+                "rotation_get",
+                **scope,
+                identity=identity,
+                preview_revision=match["entry"]["revision"],
+                policy_revision=policy["policy_revision"],
+            )
+            self.assertEqual(preview["entry"]["id"], identity)
+            self.assertEqual(preview["entry"]["definition"].get("product", "Flagship"), product)
+            request = dict(
+                **scope,
+                command="rotation_delete",
+                generation=self.generation(),
+                arguments={"identity": identity, "revision": "1"},
+            )
+            token = self.request("controller", "prepare", **request)["token"]
+            receipt = self.request("controller", "execute", token=token, confirmed=True, **request)
+            deleted[product] = (identity, token, receipt)
+            with self.assertRaisesRegex(LibraryError, "connected_library_changed"):
+                self.query("controller", "rotation_find_name", **scope, **lookup)
+
+        backup = self.directory / "mixed-rotation-backup.sqlite3"
+        self.repository.backup(backup)
+        self.repository = ConnectedLibraryRepository(backup, self.text)
+        self.repository.validate_startup()
+        for product, identity, token, receipt in writes:
+            scope = {"product": product} if product == "Note" else {}
+            self.assertEqual(self.request("controller", "reconcile", token=token, **scope), receipt)
+            other = "Note" if product == "Flagship" else "Flagship"
+            for op in ("rotation_get", "rotation_metadata"):
+                with self.assertRaisesRegex(LibraryError, "unknown_rotation"):
+                    self.query("controller", op, identity=identity, product=other)
+            row = self.query("controller", "rotation_get", identity=identity, product=product)
+            self.assertEqual(row["revision"], "2" if identity == deleted[product][0] else "1")
+            self.assertEqual(
+                row["tags"], ["FixtureTag", "Straße"] if row["revision"] == "2" else []
+            )
+        for product, (identity, token, receipt) in deleted.items():
+            scope = {"product": product} if product == "Note" else {}
+            self.assertEqual(self.request("controller", "reconcile", token=token, **scope), receipt)
+            window = self.query(
+                "controller",
+                "rotation_items",
+                **scope,
+                limit=10,
+                cursor=None,
+                trashed=True,
+                tags=[],
+                match_all=False,
+            )
+            self.assertEqual([row["id"] for row in window["entries"]], [identity])
+        with closing(self.repository.database._connect(readonly=True)) as connection:
+            self.assertEqual(
+                connection.execute(
+                    "SELECT count(*) FROM rotations WHERE json_type(payload,'$.tags') IS NOT NULL"
+                ).fetchone(),
+                (0,),
+            )
+            for prefix, index in (
+                ("", "rotation_product_members"),
+                ("category_id=? AND ", "rotation_category_members"),
+            ):
+                parameters = (ROOT_ID, "Note", 0, "", 2) if prefix else ("Note", 0, "", 2)
+                plan = connection.execute(
+                    f"EXPLAIN QUERY PLAN SELECT id FROM rotations WHERE {prefix}product=? AND deleted=? AND id>? ORDER BY id LIMIT ?",
+                    parameters,
+                ).fetchall()
+                self.assertTrue(any(index in row[3] for row in plan), plan)
+            for category, index in (
+                (None, "rotation_product_recent"),
+                (ROOT_ID, "rotation_category_recent"),
+            ):
+                for trashed in (0, 1):
+                    prefix = "category_id=? AND " if category else ""
+                    parameters = (*((category,) if category else ()), "Note", trashed, 2, 2, "", 2)
+                    plan = connection.execute(
+                        "EXPLAIN QUERY PLAN SELECT id FROM rotations WHERE "
+                        + prefix
+                        + "product=? AND deleted=? AND recent_ticks<=? AND (recent_ticks<? OR id>?) "
+                        "ORDER BY recent_ticks DESC,id LIMIT ?",
+                        parameters,
+                    ).fetchall()
+                    self.assertTrue(
+                        any(index in row[3] and "recent_ticks<?" in row[3] for row in plan), plan
+                    )
+                    self.assertFalse(any("TEMP B-TREE" in row[3] for row in plan), plan)
+
+    def test_rotation_sort_ticks_keep_offsets_and_seventh_fractional_digit(self):
+        from custom_components.vestahome.library_recent import rotation_ticks
+
+        local = "1969-12-31T20:59:59.9999999-03:00"
+        utc = "1969-12-31T23:59:59.9999999Z"
+        with closing(self.repository.database._connect(readonly=True)) as connection:
+            rows = connection.execute(
+                "WITH timestamps(timestamp) AS (VALUES (?),(?),(?),(?)) SELECT "
+                + rotation_ticks("timestamp")
+                + " FROM timestamps",
+                (local, utc, "1970-01-01T00:00:00+00:00", "1970-01-01T00:00:00.0000001Z"),
+            ).fetchall()
+        self.assertEqual(rows, [(-1,), (-1,), (0,), (1,)])
+
+    def test_exact_name_review_is_revision_product_and_owner_scoped(self):
+        source = self.create("alice", private=True)
+        saved = self.save("alice", source, name="Exact name")
+
+        def lookup(actor, **overrides):
+            policy = self.request(actor, "policy")
+            args = dict(
+                name=" exact NAME ",
+                editing=None,
+                revision=None,
+                generation=policy["generation"],
+                policy_revision=policy["policy_revision"],
+            )
+            return self.query(actor, "rotation_find_name", **(args | overrides))
+
+        with patch(
+            "custom_components.vestahome.rotation_queries.records.read",
+            side_effect=AssertionError("Name lookup cannot hydrate a Rotation definition"),
+        ):
+            result = lookup("alice")
+            self.assertEqual(result["entry"]["id"], saved["id"])
+            self.assertEqual(result["entry"]["revision"], saved["revision"])
+            self.assertNotIn("definition", result["entry"])
+            self.assertIsNone(lookup("bob")["entry"])
+            self.assertFalse(lookup("bob")["blocked"])
+            opposite = lookup("alice", product="Note")
+            self.assertTrue(opposite["blocked"])
+            self.assertIsNone(opposite["entry"])
+            self.assertIsNone(
+                lookup("alice", editing=saved["id"], revision=saved["revision"])["entry"]
+            )
+            with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                lookup("bob", editing=saved["id"], revision=saved["revision"])
+            with self.assertRaisesRegex(LibraryError, "stale_revision"):
+                lookup("alice", editing=saved["id"], revision="999")
+            with self.assertRaisesRegex(LibraryError, "connected_library_changed"):
+                lookup("alice", generation="0")
+
     def test_compact_peer_moves_cover_seventy_three_distinct_records(self):
         board_folder = self.execute("admin", "add_category", {"name": "Board destination"})
         rotation_folder = str(uuid4())
@@ -68,6 +349,15 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
                     for row in records
                 ]
                 self.assertCountEqual(delta["moves"]["rows"], expected)
+                if kind == "rotations":
+                    negotiated = self.request(
+                        "alice",
+                        "library_peer_delta",
+                        compact_moves=True,
+                        rotation_metadata=True,
+                        **arguments,
+                    )["delta"]
+                    self.assertEqual(negotiated, delta)
 
     def test_observation_proves_only_consecutive_committed_board_moves(self):
         source = self.create(name="Movable board")
@@ -106,6 +396,103 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertTrue(
             all(floor == observed["generation"] for floor in observed["move_floors"].values())
         )
+
+    def test_passive_rotation_lifecycle_proves_revisions_visibility_and_shared_folders(self):
+        def commit(command, arguments, scope, actor="controller"):
+            request = dict(
+                **scope, command=command, arguments=arguments, generation=self.generation()
+            )
+            token = self.request(actor, "prepare", **request)["token"]
+            return self.request(actor, "execute", token=token, confirmed=True, **request)
+
+        def peer(base, scope, actor="controller", **changes):
+            policy = self.request(actor, "policy")
+            args = dict(
+                **scope,
+                collection=policy["collection"],
+                generation=policy["generation"],
+                base_generation=base,
+                policy_revision=policy["policy_revision"],
+                rotation_metadata=True,
+                compact_moves=True,
+            )
+            return self.request(actor, "library_peer_delta", **(args | changes))["delta"]
+
+        note, flagship = {"product": "Note"}, {}
+        base = self.generation()
+        folder = str(uuid4())
+        commit("rotation_add_category", dict(identity=folder, name="Shared", parent=ROOT_ID), note)
+        for scope in (note, flagship):
+            delta = peer(base, scope)
+            self.assertEqual(delta["rotations"], [])
+            self.assertEqual(
+                delta["rotation_categories"],
+                [dict(id=folder, name="Shared", parent=ROOT_ID, revision="1")],
+            )
+
+        for product, frame, scope in (
+            ("Flagship", LogicalMessage.blank(), flagship),
+            ("Note", NoteMessage.blank(), note),
+        ):
+            with self.subTest(product=product):
+                definition = rotation_json.to_data(
+                    BoardRotation(
+                        tuple(RotationEntry(uuid4(), BLANK_SOURCE_ID, frame) for _ in range(2)),
+                        product=product,
+                    )
+                )
+                targets = []
+                for suffix in ("visible", "private"):
+                    identity = str(uuid4())
+                    commit(
+                        "rotation_save",
+                        dict(
+                            identity=identity,
+                            revision="0",
+                            category_id=folder,
+                            name=f"{product} {suffix}",
+                            definition=definition,
+                            private=suffix == "private",
+                        ),
+                        scope,
+                        actor="alice",
+                    )
+                    targets.append(dict(identity=identity, revision="1"))
+                base = self.generation()
+                commit("rotation_delete_selected", dict(targets=targets), scope, actor="alice")
+                rows = peer(base, scope, actor="alice")["rotations"]
+                self.assertEqual([row["id"] for row in rows], [row["identity"] for row in targets])
+                self.assertTrue(all(row["trashed"] and row["revision"] == "2" for row in rows))
+                self.assertTrue(all("definition" not in row for row in rows))
+                self.assertIsNone(peer(base, scope, actor="bob"))
+                self.assertIsNone(peer(base, scope, policy_revision="0"))
+                self.assertIsNone(peer(base, flagship if scope else note))
+
+                base = self.generation()
+                commit(
+                    "rotation_restore_selected",
+                    dict(targets=[dict(row, revision="2") for row in targets]),
+                    scope,
+                    actor="alice",
+                )
+                folders = peer(base, scope, actor="alice")["rotation_categories"]
+                self.assertEqual(folders, [])
+                rows = peer(base, scope, actor="alice")["rotations"]
+                self.assertTrue(all(not row["trashed"] and row["revision"] == "3" for row in rows))
+
+        base = self.generation()
+        commit(
+            "rotation_update_category",
+            dict(identity=folder, name="Renamed", parent=ROOT_ID, revision="1"),
+            note,
+        )
+        for scope in (note, flagship):
+            self.assertEqual(
+                peer(base, scope)["rotation_categories"],
+                [dict(id=folder, name="Renamed", parent=ROOT_ID, revision="2")],
+            )
+        self.create(name="Unrelated Board change")
+        self.assertIsNone(peer(base, note))
 
     def test_first_preview_uses_exact_revision_and_policy_across_board_writes(self):
         source = self.create(name="Preview source")
@@ -381,7 +768,7 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
             (collection, "rotation_delete", f"record:{identity}:1", "alice"),
         )
         self.assertEqual(
-            _library_organization_keys(self.directory, collection, rows),
+            _library_organization_keys(self.directory, self.repository.validate_startup(), rows),
             ((collection, "rotation_move", expired),),
         )
 
@@ -1427,6 +1814,23 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
             ),
         )
         generation = self.generation()
+        for actor, visible in (("alice", 1), ("admin", 0)):
+            policy = self.request(actor, "policy")
+            review = dict(
+                category_id=category,
+                generation=generation,
+                policy_revision=policy["policy_revision"],
+            )
+            self.assertEqual(
+                self.query(actor, "rotation_category_review", **review)["rotations"], visible
+            )
+            counts = self.query(actor, "rotation_category_counts", limit=32, cursor=None)
+            self.assertEqual(
+                next(row["active_count"] for row in counts["entries"] if row["id"] == category),
+                visible,
+            )
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            self.query("admin", "rotation_category_review", **review, source=value["id"])
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
             self.prepare("admin", "rotation_delete_category", dict(identity=category, revision="1"))
         self.assertEqual(self.generation(), generation)

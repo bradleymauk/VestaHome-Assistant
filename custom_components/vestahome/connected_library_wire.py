@@ -12,10 +12,11 @@ from .domain.connected_access import Resource, evaluate
 from .domain.library import LibraryError, _identity
 from .domain.library_names import normalize_name
 from .gateway_approvals import ApprovalError
-from .gateway_library_response import MAX_BYTES
 from .library_pages import PAGE_SIZE
 from .publication_author import ASSISTANT_ACTOR
 from .rotation_publication import RotationPublicationRequest
+
+MAX_BYTES = 256 * 1024
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -78,18 +79,42 @@ class NativeBoardEditRequest:
     request: dict
 
 
-def is_request(payload):
-    return _request_object(payload) is not None
+@dataclass(frozen=True, slots=True, repr=False)
+class LibraryRequestEnvelope:
+    value: dict
+    text: str
+
+
+def decode_request(text):
+    value = wire.parse(text)
+    if type(value) is not dict or type(value.get("version")) is not int or value["version"] != 2:
+        raise LibraryError("unsupported_connected_library")
+    return LibraryRequestEnvelope(value, text)
+
+
+def recognize_request(payload):
+    if type(payload) is not bytes or not 1 <= len(payload) <= wire.REQUEST_BYTES:
+        return None
+    try:
+        envelope = decode_request(payload.decode("utf-8"))
+    except ValueError, UnicodeError:
+        return None
+    return envelope if "op" in envelope.value else None
 
 
 def is_gateway_preview_request(payload):
+    envelope = recognize_request(payload)
+    return envelope is not None and permits_gateway_preview(envelope)
+
+
+def permits_gateway_preview(envelope):
     """Admit only bounded, read-only content requests to the preview slot."""
-    value = _request_object(payload)
-    if value is None or type(value["op"]) is not str:
+    value = envelope.value
+    if type(value.get("op")) is not str:
         return False
     if value["op"] in {"schedule_get", "schedule_rotation_get"}:
         try:
-            parse(payload.decode("utf-8"))
+            parse(envelope)
         except LibraryError:
             return False
         return True
@@ -102,7 +127,7 @@ def is_gateway_preview_request(payload):
         ):
             return False
         try:
-            parse(payload.decode("utf-8"))
+            parse(envelope)
         except LibraryError:
             return False
         return True
@@ -113,28 +138,11 @@ def is_gateway_preview_request(payload):
         if type(identities) is not list or not 1 <= len(identities) <= 4:
             return False
         try:
-            parse(payload.decode("utf-8"))
+            parse(envelope)
         except LibraryError:
             return False
         return True
     return value["op"] in {"rotation_get", "rotation_get_batch"}
-
-
-def _request_object(payload):
-    if type(payload) is not bytes or len(payload) > wire.REQUEST_BYTES:
-        return None
-    try:
-        value = wire.parse(payload.decode("utf-8"))
-        if (
-            type(value) is dict
-            and type(value.get("version")) is int
-            and value["version"] == 2
-            and "op" in value
-        ):
-            return value
-    except ValueError, UnicodeError:
-        pass
-    return None
 
 
 def arguments(command, value):
@@ -185,9 +193,10 @@ def overwrite_arguments(value, read):
 
 
 def parse(payload):
-    value = wire.parse(payload)
-    if type(value) is not dict or type(value.get("version")) is not int or value["version"] != 2:
-        raise LibraryError("unsupported_connected_library")
+    envelope = payload if type(payload) is LibraryRequestEnvelope else decode_request(payload)
+    # Semantic parsing may remove envelope fields. The scheduler observes the
+    # original data while the retained worker validates the operation.
+    value = envelope.value.copy()
     op = value.get("op")
     if type(op) is not str:
         raise LibraryError("invalid_operation")
@@ -195,6 +204,7 @@ def parse(payload):
         "categories",
         "items",
         "get",
+        "get_original_variant",
         "get_boards",
         "find_name",
         "prepare",
@@ -206,7 +216,7 @@ def parse(payload):
     if note_board:
         result["product"] = "Note"
     if op.startswith("physical_board_import_"):
-        if len(payload.encode("utf-8")) > 16384:
+        if len(envelope.text.encode("utf-8")) > 16384:
             raise LibraryError("invalid_library_request")
         from .physical_import_wire import parse as physical_parse
 
@@ -225,20 +235,12 @@ def parse(payload):
         return parse_metadata(value)
 
     if value.get("product") == "Note" and op in {
-        "target_current",
-        "publish_execute",
-        "publish_original",
         "board_settings_update",
         "board_settings_original",
     }:
-        from .domain.message import NoteMessage
         from .note_playground import TARGET_ID
 
-        fields = {"version", "op", "collection", "product", "target"}
-        if op != "target_current":
-            fields.add("operation")
-        if op == "publish_execute":
-            fields.update(("revision", "frame", "permit", "confirmed"))
+        fields = {"version", "op", "collection", "product", "target", "operation"}
         if op == "board_settings_update":
             fields.update(("revision", "favorite"))
         wire.fields(value, fields)
@@ -247,13 +249,6 @@ def parse(payload):
         request = dict(op=op, collection=_identity(value["collection"]), product="Note")
         if "operation" in value:
             request["operation"] = _identity(value["operation"])
-        if op == "publish_execute":
-            request["revision"] = wire.counter(value["revision"])
-            request["frame"] = NoteMessage.from_data(value["frame"])
-            request["permit"] = _identity(value["permit"])
-            if type(value["confirmed"]) is not bool:
-                raise LibraryError("invalid_publication")
-            request["confirmed"] = value["confirmed"]
         if op == "board_settings_update":
             if type(value["favorite"]) is not bool:
                 raise LibraryError("invalid_library_request")
@@ -261,10 +256,12 @@ def parse(payload):
         return request
     if op in {"targets", "targets_activate", "target_current", "target_observed"}:
         current = op in {"target_current", "target_observed"}
+        recovering = op == "target_current" and ("operation" in value or "permit" in value)
         wire.fields(
             value,
             {"version", "op", "collection"}
             | ({"target"} if current else set())
+            | ({"operation", "permit"} if recovering else set())
             | ({"format"} if op == "targets" and "format" in value else set()),
         )
         result = dict(op=op, collection=_identity(value["collection"]))
@@ -274,6 +271,14 @@ def parse(payload):
             result["format"] = 2
         if current:
             result["target"] = _identity(value["target"])
+        if recovering:
+            from .domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
+
+            if result["target"] != VIRTUAL_NOTE_PLAYBACK_TARGET_ID:
+                raise LibraryError("invalid_library_request")
+            result.update(
+                operation=_identity(value["operation"]), permit=_identity(value["permit"])
+            )
         return result
     if op in {
         "rotation_execution",
@@ -293,18 +298,6 @@ def parse(payload):
     if op.startswith("merge_"):
         from .owned_merge_wire import parse as merge_parse
 
-        if op in {"merge_legacy_reviews", "merge_legacy_confirm"}:
-            required = {"version", "op"}
-            if op == "merge_legacy_confirm":
-                required.add("review")
-            wire.fields(value, required)
-            if "review" in value:
-                _identity(value["review"])
-            return value
-        if op in {"merge_legacy_close", "merge_metadata_legacy_close"}:
-            from .owned_merge_host import legacy_resolution
-
-            return legacy_resolution(value, merge_parse)
         return merge_parse(value)
     if op in {"history_list", "history_get"}:
         required = {"version", "op", "collection"}
@@ -348,7 +341,7 @@ def parse(payload):
         in {"schedules", "schedule_get", "schedule_change", "schedule_original", "schedule_retime"}
         and "product" in value
     ):
-        if value.pop("product") != "Note" or "source_id" in value:
+        if value.pop("product") != "Note":
             raise LibraryError("invalid_operation")
         result["product"] = "Note"
     if op in {"prepare", "execute"}:
@@ -364,7 +357,7 @@ def parse(payload):
         wire.fields(
             value,
             {"version", "op", "collection", "generation", "base_generation", "policy_revision"},
-            {"compact_moves", "product", "users_only"},
+            {"compact_moves", "product", "users_only", "board_metadata", "rotation_metadata"},
         )
         if "compact_moves" in value:
             if type(value["compact_moves"]) is not bool:
@@ -378,6 +371,18 @@ def parse(payload):
             if result.get("compact_moves") is not True or type(value["users_only"]) is not bool:
                 raise LibraryError("invalid_operation")
             result["users_only"] = value["users_only"]
+        if "board_metadata" in value:
+            if result.get("compact_moves") is not True or value["board_metadata"] is not True:
+                raise LibraryError("invalid_operation")
+            result["board_metadata"] = True
+        if "rotation_metadata" in value:
+            if (
+                result.get("compact_moves") is not True
+                or value["rotation_metadata"] is not True
+                or {"users_only", "board_metadata"} & value.keys()
+            ):
+                raise LibraryError("invalid_operation")
+            result["rotation_metadata"] = True
         result["collection"] = _identity(value["collection"])
         for field in ("generation", "base_generation", "policy_revision"):
             result[field] = wire.counter(value[field])
@@ -388,7 +393,9 @@ def parse(payload):
         )
     elif op == "get_boards":
         wire.fields(
-            value, {"version", "op", "identities", "generation"} | product_field, {"presentation"}
+            value,
+            {"version", "op", "identities", "generation"} | product_field,
+            {"presentation", "frame_format", "metadata_only"},
         )
         identities = value["identities"]
         if type(identities) is not list or not 1 <= len(identities) <= 64:
@@ -400,14 +407,27 @@ def parse(payload):
         identities = [_identity(identity) for identity in identities]
         if len(set(identities)) != len(identities):
             raise LibraryError("invalid_operation")
+        if "metadata_only" in value:
+            if value["metadata_only"] is not True or "frame_format" in value:
+                raise LibraryError("invalid_operation")
+            result["metadata_only"] = True
+        if "frame_format" in value:
+            if value["frame_format"] not in ("palette-v1", "palette-runs-v1"):
+                raise LibraryError("invalid_operation")
+            result["frame_format"] = value["frame_format"]
         result.update(identities=identities, generation=wire.counter(value["generation"]))
     elif op in {"get", "get_category", "get_original_variant", "review_original"}:
         required = {"version", "op", "identity"} | (
             {"color"} if op == "get_original_variant" else set()
         )
         presentation = op == "get" and not note_board
-        wire.fields(value, required | product_field, {"presentation"} if presentation else set())
+        optional = {"presentation"} if presentation else set()
+        if op == "get":
+            optional.add("expected_revision")
+        wire.fields(value, required | product_field, optional)
         result["identity"] = _identity(value["identity"])
+        if "expected_revision" in value:
+            result["expected_revision"] = wire.counter(value["expected_revision"], positive=True)
         if presentation:
             if type(value.get("presentation", False)) is not bool:
                 raise LibraryError("invalid_operation")
@@ -417,8 +437,16 @@ def parse(payload):
                 raise LibraryError("invalid_library_request")
             result["color"] = value["color"]
     elif op in {"find_name", "find_original"}:
-        wire.fields(value, {"version", "op", "name"} | product_field)
+        wire.fields(
+            value,
+            {"version", "op", "name"} | product_field,
+            {"include_detail"} if op == "find_name" else (),
+        )
         result["name"] = normalize_name(value["name"])
+        if "include_detail" in value:
+            if value["include_detail"] is not True:
+                raise LibraryError("invalid_operation")
+            result["include_detail"] = True
     elif op == "quiet_hours_update":
         wire.fields(value, {"version", "op", "operation", "revision", "quiet_hours", "collection"})
         if type(value["quiet_hours"]) is not dict:
@@ -599,8 +627,17 @@ def parse(payload):
             value,
             {"version", "op"}
             | ({"confirmed", "store_id", "generation"} if op == "schedule_initialize" else set()),
-            {"timing_edits"} if op == "schedules" else set(),
+            {"timing_edits", "snapshot_tag"} if op == "schedules" else set(),
         )
+        if "snapshot_tag" in value:
+            tag = value["snapshot_tag"]
+            if tag is not None and (
+                type(tag) is not str
+                or len(tag) != 64
+                or any(character not in "0123456789abcdef" for character in tag)
+            ):
+                raise LibraryError("invalid_operation")
+            result["snapshot_tag"] = tag
         if "timing_edits" in value:
             if type(value["timing_edits"]) is not int or value["timing_edits"] != 1:
                 raise LibraryError("invalid_operation")
@@ -710,6 +747,8 @@ def parse(payload):
     elif op in {"items", "categories"}:
         items = op == "items"
         optional = {"limit", "cursor"}
+        if note_board:
+            optional.add("include_originals")
         if items:
             optional |= {
                 "category_id",
@@ -729,11 +768,22 @@ def parse(payload):
                     "rotation_sources",
                 }
         wire.fields(value, {"version", "op"} | product_field, optional)
+        include_originals = value.get("include_originals", False)
+        if type(include_originals) is not bool or (
+            include_originals and (value.get("trashed", False) or value.get("recent", False))
+        ):
+            raise LibraryError("invalid_page")
+        if include_originals:
+            result["include_originals"] = True
         limit = value.get("limit", 32)
         if type(limit) is not int or not 1 <= limit <= PAGE_SIZE:
             raise LibraryError("invalid_page")
         scopes = (
-            ("items", "items-recent", "categories")
+            (
+                ("catalog-items", "catalog-categories")
+                if include_originals
+                else ("items", "items-recent", "categories")
+            )
             if note_board
             else (
                 "catalog-categories",
@@ -908,27 +958,15 @@ def _dispatch_request(repository, authority, actor, op, request, fence, attribut
             raise LibraryError("connected_unauthorized")
         return NativeBoardEditRequest(access, request | {"op": op})
     if request.get("product") == "Note" and op in {
-        "target_current",
-        "publish_execute",
-        "publish_original",
         "board_settings_update",
         "board_settings_original",
     }:
-        if (
-            op == "publish_execute"
-            and evaluate(
-                access.principal, "Publish", Resource("LibraryItem", access.principal.group)
-            )
-            != "Allowed"
-        ):
-            raise LibraryError("connected_unauthorized")
         if (
             op == "board_settings_update"
             and evaluate(access.principal, "ManageDevices", Resource("SharedSettings")) != "Allowed"
         ):
             raise LibraryError("connected_unauthorized")
-        owner = TargetRequest if op == "target_current" else PublicationRequest
-        return owner(access, request | {"op": op})
+        return BoardSettingsRequest(access, request | {"op": op})
     if op in {"targets", "targets_activate", "target_current", "target_observed"}:
         return TargetRequest(access, request | {"op": op})
     if op in {
@@ -992,6 +1030,8 @@ def _dispatch_request(repository, authority, actor, op, request, fence, attribut
             "delete",
             "restore",
             "rename",
+            "move",
+            "edit",
             "purge",
             "set_tags",
             "rename_category",
@@ -1044,6 +1084,8 @@ def _dispatch_request(repository, authority, actor, op, request, fence, attribut
                     "restore",
                     "restore_selected",
                     "rename",
+                    "move",
+                    "edit",
                     "set_tags",
                 }:
                     decorate(delta, authority.store.read())
@@ -1063,8 +1105,30 @@ def _dispatch_request(repository, authority, actor, op, request, fence, attribut
         }
         if product_board_read and not callable(getattr(repository, "note_scope", None)):
             raise LibraryError("unsupported_connected_library")
+        read_request = request | {"op": op}
+        if op == "get_boards":
+            from .connected_board_detail_page import encode_page, encode_palette
+            from .connected_customization import decorate
+
+            def encode_board_page(generation, identities, read_entry):
+                if request.get("metadata_only"):
+                    return encode_page(generation, identities, read_entry, MAX_BYTES)
+                profiles = authority.store.read()
+                frame_format = request.get("frame_format")
+                allow_runs = frame_format == "palette-runs-v1"
+
+                def projected(identity):
+                    entry = read_entry(identity)
+                    decorate(entry, profiles)
+                    if frame_format is not None:
+                        entry["message"] = encode_palette(entry["message"], allow_runs=allow_runs)
+                    return entry
+
+                return encode_page(generation, identities, projected, MAX_BYTES, utf8=allow_runs)
+
+            read_request["_encode_board_page"] = encode_board_page
         try:
-            result = query(repository, access, request | {"op": op})
+            result = query(repository, access, read_request)
         except LibraryError as error:
             if (
                 op == "get_boards"
@@ -1083,9 +1147,10 @@ def _dispatch_request(repository, authority, actor, op, request, fence, attribut
                 raise
             access.check()
             result = {"product": "Note", "status": "stale"}
+        if op == "get_boards":
+            return result
     if op in {
         "get",
-        "get_boards",
         "items",
         "rotation_items",
         "rotation_get",
@@ -1101,7 +1166,29 @@ def _dispatch_request(repository, authority, actor, op, request, fence, attribut
         )
         if entry is not None:
             decorate(entry, authority.store.read())
+    if op == "find_name" and request.get("include_detail") and result["entry"] is not None:
+        from .connected_customization import decorate
+
+        decorate(result["entry"], authority.store.read())
     if (
+        op == "library_peer_delta"
+        and request.get("rotation_metadata")
+        and result["delta"] is not None
+        and "rotations" in result["delta"]
+    ):
+        from .connected_customization import decorate, decorate_rotation_deletions
+
+        rotation_rows = {"entries": result["delta"]["rotations"]}
+        role_data = authority.store.read()
+        decorate(rotation_rows, role_data)
+        if actor.controller and any(row["trashed"] for row in rotation_rows["entries"]):
+            decorate_rotation_deletions(
+                rotation_rows,
+                role_data,
+                (attribution.snapshot() or ()) if attribution is not None else (),
+                request["collection"],
+            )
+    elif (
         op == "library_peer_delta"
         and request.get("product") != "Note"
         and result["delta"] is not None
@@ -1124,10 +1211,6 @@ def _dispatch_request(repository, authority, actor, op, request, fence, attribut
         )
     from .library_read_timing import encode
 
-    if op == "get_boards":
-        from .connected_board_detail_page import encode_page
-
-        return encode_page(result, request["identities"], MAX_BYTES)
     response = encode(op, result)
     if (
         op in {"rotation_get", "rotation_get_batch"}

@@ -56,25 +56,11 @@ def listen_board_visibility(hass, entry_id, listener):
     return remove
 
 
-def settings_snapshot(state, boards, *, note_revision=0):
-    """Private UI metadata only, never a synchronization or credential record."""
-    profiles = dict(state.profiles)
-    return {
-        "version": 1,
-        "revision": str(state.revision),
-        "preferred_entry_id": state.preferred_for(note_revision),
-        "boards": [
-            {**row, "appearance": profiles.get(row["entry_id"], row.get("appearance"))}
-            for row in boards
-        ],
-    }
-
-
 class BoardSettingsHost:
     """Caller cancellation does not release admission or abandon an admitted write."""
 
-    def __init__(self, store, execute):
-        self.store, self.execute = store, execute
+    def __init__(self, store):
+        self.store = store
         self.state = BoardSettings()
         self.ready = False
         self.closed = False
@@ -117,53 +103,16 @@ class BoardSettingsHost:
         elif self._loop is not current:
             raise BoardSettingsError()
 
-    async def _run(self, call, admission):
-        self._admit()
-
-        async def retained():
-            try:
-                admission()
-                self.state = await self.execute(call)
-                self.ready = True
-                return None
-            except BoardSettingsError as error:
-                self.ready = False
-                return error.code if error.code in ERRORS else "settings_unavailable"
-            except Exception, asyncio.CancelledError:
-                self.ready = False
-                return "settings_unavailable"
-
-        self._pending = asyncio.create_task(retained(), name="vestahome-board-settings")
-        code = await asyncio.shield(self._pending)
-        if code:
-            raise BoardSettingsError(code)
-        return self.state
-
     async def read(self, admission=lambda: None):
-        if self.management is not None:
-            return await self.run_management(self.management.legacy_read, admission)
-        self._admit()
-        admission()
-        if not self.ready:
-            await self._run(self.store.load, admission)
-        return self.state
+        if self.management is None:
+            raise BoardSettingsError("settings_unavailable")
+        return await self.run_management(lambda: self.management.read_settled(admission), admission)
 
-    async def save(self, request, configured, admission=lambda: None):
-        self._admit()
-        if self.management is not None:
-            return await self.run_management(
-                lambda: self.management.legacy_save(request, configured, admission), admission
-            )
-        if not self.ready:
-            raise BoardSettingsError()
-        proposed = self.state.edit(request, configured)
-        expected = self.state
-        return await self._run(lambda: self.store.save(expected, proposed), admission)
-
-    async def run_management(self, operation, admission=lambda: None):
+    async def run_management(self, operation, admission=lambda: None, *, affects_native_state=True):
         """One shared admission/drain owner for metadata and combined operations."""
         self._admit()
-        self.ready = False
+        if affects_native_state:
+            self.ready = False
 
         async def retained():
             before = self._hidden_boards()
@@ -206,20 +155,15 @@ async def async_setup_board_settings(hass):
     from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 
     from .board_settings_store import BoardSettingsStore
+    from .const import DOMAIN
 
     if DATA_KEY in hass.data:
         return hass.data[DATA_KEY]
     owner = BoardSettingsHost(
-        BoardSettingsStore(hass.config.path("vestahome-board-settings")),
-        hass.async_add_executor_job,
+        BoardSettingsStore.for_content(hass.config.path(DOMAIN)),
     )
     hass.data[DATA_KEY] = owner
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, owner.async_stop)
-    try:
-        await owner.read()
-    except BoardSettingsError:
-        # Board observations still work; Settings remains explicitly unavailable.
-        pass
     from .board_management import BoardManagement
     from .board_native import NativeBoards
     from .board_save_journal import BoardSaveJournal
@@ -235,15 +179,19 @@ async def async_setup_board_settings(hass):
 
     owner.note_startup_revision = note_startup_revision
 
-    async def pause_schedules(identities, admission):
+    async def settle_visibility(identities, intent, admission):
         library = hass.data.get(LIBRARY_KEY)
         runtime = getattr(library, "scheduler", None)
         if runtime is None or runtime.closed:
             raise BoardSettingsError("board_save_recovery_required")
         admission()
         try:
-            await runtime.pause_for_visibility(identities)
+            await runtime.pause_for_visibility(
+                identities, board_settings=(owner.store, intent), admit=admission
+            )
         except LibraryError as error:
+            if error.code in ("unauthorized", "settings_closed"):
+                raise BoardSettingsError(error.code) from None
             raise BoardSettingsError("board_save_recovery_required") from error
         admission()
 
@@ -274,16 +222,16 @@ async def async_setup_board_settings(hass):
         owner,
         CombinedBoardSave(
             owner.store,
-            BoardSaveJournal(hass.config.path("vestahome-board-transactions")),
+            BoardSaveJournal(owner.store.directory),
             hass.async_add_executor_job,
             native,
             lambda intent: record_save(hass, intent),
-            pause_schedules=pause_schedules,
+            settle_visibility=settle_visibility,
         ),
         native,
         verify_note_startup=verify_note_startup,
+        hass=hass,
     )
-    owner.ready = False
     try:
         await owner.read()
     except BoardSettingsError:

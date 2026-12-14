@@ -16,7 +16,6 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from .domain._library_names import SAVED_CATEGORY_ID
-from .library_schema import PRODUCT_SCHEMA_VERSION, SCHEMA_VERSION, create_schema
 
 APPLICATION_ID = 0x56484C42
 LOCK_TIMEOUT_SECONDS = 0.25
@@ -63,11 +62,10 @@ def _reserve(path):
 
 
 class LibraryDatabase:
-    """Explicit temporary-store candidate, with no default production path.
+    """Own SQLite connections, exclusive creation and verified copies.
 
-    Missing/empty/foreign/corrupt stores never become a successful empty Library.
-    Private schema four includes bounded receipts and the virtual Playground row.
-    Migration and HA ownership remain admission gates, not installed behavior.
+    Callers supply the exact schema and semantic validator. Admission never
+    resets, migrates or silently replaces a missing or foreign database.
     """
 
     def __init__(self, path):
@@ -94,7 +92,7 @@ class LibraryDatabase:
             raise
 
     @staticmethod
-    def _metadata(connection, *, integrity=True, expected_version=SCHEMA_VERSION):
+    def _metadata(connection, *, integrity=True, expected_version):
         if connection.execute("PRAGMA application_id").fetchone()[0] != APPLICATION_ID:
             raise LibraryStorageError("invalid_library_store")
         version = connection.execute("PRAGMA user_version").fetchone()[0]
@@ -128,25 +126,6 @@ class LibraryDatabase:
             raise LibraryStorageError("invalid_library_store")
         return LibraryMetadata(_identity(rows[0][0]), rows[0][1])
 
-    def inspect(self):
-        """Validate an existing store read-only; never initialize or repair it."""
-        _off_loop()
-        try:
-            with closing(self._connect(readonly=True)) as connection:
-                connection.execute("BEGIN")
-                return self._metadata(connection)
-        except sqlite3.Error, OSError:
-            raise LibraryStorageError("library_unavailable") from None
-
-    def admit_journal_recovery(self):
-        """Guard native rollback with the existing private file's format/identity.
-
-        Called only after SQLITE_READONLY_ROLLBACK, never a general read-only
-        failure. SQLite owns journal interpretation/locking; no journal is edited.
-        Header reads cannot establish semantic integrity; full admission follows.
-        """
-        return self._admit_journal_recovery(expected_version=SCHEMA_VERSION)
-
     def _admit_journal_recovery(self, *, expected_version):
         """Internal format guard shared by explicitly selected private owners."""
         if self.header_version() != expected_version:
@@ -167,27 +146,6 @@ class LibraryDatabase:
         ):
             raise LibraryStorageError("invalid_library_store")
         return int.from_bytes(header[60:64], "big")
-
-    def create(self, *, new_id=uuid4, products=False):
-        """Create only at an explicitly missing path; never replace existing bytes.
-
-        Parent-directory creation is the future integration owner's responsibility.
-        Failed initialization leaves its newly reserved file for explicit recovery;
-        no automatic deletion/reset or fallback can conceal a partial first use.
-        """
-
-        version = PRODUCT_SCHEMA_VERSION if products else SCHEMA_VERSION
-
-        def initialize(connection, identity):
-            create_schema(connection, identity, products=products)
-            connection.execute(f"PRAGMA application_id={APPLICATION_ID}")
-            connection.execute(f"PRAGMA user_version={version}")
-
-        return self._create(
-            initialize,
-            lambda connection: self._metadata(connection, expected_version=version),
-            new_id=new_id,
-        )
 
     def _create(self, initialize, validator, *, new_id=uuid4):
         """Exclusive creation shared by explicit owners; no upgrade or fallback."""
@@ -215,16 +173,6 @@ class LibraryDatabase:
                     raise
         except sqlite3.Error, OSError:
             raise LibraryStorageError("library_unavailable") from None
-
-    def backup(self, destination, *, timeout=BACKUP_TIMEOUT_SECONDS):
-        """Create/verify a coherent private backup without overwriting a target.
-
-        A failed destination is preserved but never reported as verified. This is
-        not HA backup inclusion, a schema migration or a restore/reset operation.
-        Native copy progress has a 30-second default budget, explicitly bounded
-        to at most 60 seconds; callers can request a shorter positive budget.
-        """
-        return self._backup(destination, timeout=timeout, expected_version=SCHEMA_VERSION)
 
     def _backup(self, destination, *, timeout, expected_version, validator=None):
         """Internal native-copy boundary; optional semantic admission owns a snapshot."""

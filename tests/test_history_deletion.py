@@ -1,4 +1,4 @@
-"""Exact reviewed History deletion, durable reconciliation and explicit upgrade."""
+"""Exact reviewed History deletion, durable reconciliation."""
 
 import json
 import sqlite3
@@ -13,11 +13,7 @@ from test_history_repository import capture
 
 from custom_components.vestahome.domain.history import HistoryError
 from custom_components.vestahome.domain.publication import PublishStatus
-from custom_components.vestahome.history_repository import (
-    APPLICATION_ID,
-    SCHEMA_V1,
-    HistoryRepository,
-)
+from custom_components.vestahome.history_repository import HistoryRepository
 from custom_components.vestahome.history_wire import dispatch
 
 
@@ -45,17 +41,6 @@ class HistoryDeletionTests(unittest.TestCase):
         )
         self.state = result[0]
         return result
-
-    def legacy(self):
-        self.path.unlink()
-        with closing(sqlite3.connect(self.path, autocommit=True)) as connection:
-            for statement in SCHEMA_V1:
-                connection.execute(statement)
-            connection.execute("INSERT INTO state VALUES(1,?,0)", (str(uuid4()),))
-            connection.execute(f"PRAGMA application_id={APPLICATION_ID}")
-            connection.execute("PRAGMA user_version=1")
-        self.store = HistoryRepository(self.path)
-        self.state = self.store.validate_startup()
 
     def test_exact_bulk_deletion_is_atomic_and_preserves_other_boards(self):
         ids = [self.append() for _ in range(4)]
@@ -170,35 +155,25 @@ class HistoryDeletionTests(unittest.TestCase):
         with self.assertRaisesRegex(HistoryError, "invalid_history_store"):
             HistoryRepository(self.path).validate_startup()
 
-    def test_legacy_startup_never_migrates_and_explicit_upgrade_preserves_records(self):
-        self.legacy()
+    def test_retired_schema_headers_fail_without_overwriting_deletion_receipts(self):
         item = self.append()
-        before = self.path.read_bytes()
-        self.assertEqual(HistoryRepository(self.path).validate_startup().schema_version, 1)
-        self.assertEqual(self.path.read_bytes(), before)
-        with self.assertRaisesRegex(HistoryError, "history_upgrade_required"):
-            self.delete([item])
-        upgraded = self.store.upgrade(self.state.store_id, self.state.revision)
-        self.assertEqual(
-            (upgraded.store_id, upgraded.revision, upgraded.schema_version),
-            (self.state.store_id, 2, 3),
-        )
-        self.assertEqual(self.store.get(item, 2), self.records[0])
-        self.assertEqual(self.store.upgrade(upgraded.store_id, 1), upgraded)
-        self.state = upgraded
-        self.delete([item])
-
-    def test_upgrade_rollback_and_stale_fences_preserve_legacy_format(self):
-        self.legacy()
-        self.append()
-        before = self.store.list_metadata()
-        with self.assertRaisesRegex(HistoryError, "stale_history"):
-            self.store.upgrade(self.state.store_id, 0)
-        with patch.object(self.store, "_before_commit", side_effect=OSError("private")):
-            with self.assertRaisesRegex(HistoryError, "history_unavailable"):
-                self.store.upgrade(self.state.store_id, 1)
-        self.assertEqual(self.store.list_metadata(), before)
-        self.assertEqual(HistoryRepository(self.path).validate_startup().schema_version, 1)
+        operation = str(uuid4())
+        self.delete([item], operation=operation, revision=1)
+        original = self.path.read_bytes()
+        for version in (1, 2, 3, 4, 5):
+            with self.subTest(version=version):
+                marked = bytearray(original)
+                marked[60:64] = version.to_bytes(4, "big")
+                self.path.write_bytes(marked)
+                with self.assertRaisesRegex(HistoryError, "unsupported_history_schema"):
+                    HistoryRepository(self.path).validate_startup()
+                self.assertEqual(self.path.read_bytes(), marked)
+        self.path.write_bytes(original)
+        reopened = HistoryRepository(self.path)
+        reopened.validate_startup()
+        recovered = reopened.delete(self.state.store_id, 1, operation, (item,), original_only=True)
+        self.assertEqual(recovered[1:], (2, 1))
+        self.assertEqual(self.path.read_bytes(), original)
 
     def test_wire_requires_exact_confirmed_shapes_and_returns_original_receipt(self):
         item = self.append()
@@ -230,7 +205,7 @@ class HistoryDeletionTests(unittest.TestCase):
             dispatch(self.store, lookup)
         self.assertEqual(self.store.list_metadata(), before)
         result = json.loads(dispatch(self.store, json.dumps(request)))
-        self.assertEqual(result["schema_version"], 3)
+        self.assertEqual(result["schema_version"], 5)
         self.assertEqual(result["entries"], [])
         self.assertEqual(
             result["deletion"],

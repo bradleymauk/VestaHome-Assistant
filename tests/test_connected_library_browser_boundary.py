@@ -2,7 +2,7 @@
 
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 from custom_components.vestahome.connected_library_browser import request, with_reviewer
 from custom_components.vestahome.domain.library import LibraryError
@@ -76,3 +76,25 @@ class BrowserBoundaryTests(unittest.IsolatedAsyncioTestCase):
         carrier.request.assert_awaited_once()
         replacement.request.assert_not_awaited()
         self.assertEqual(closed, [True])
+
+    async def test_owner_replacement_during_reviewer_binding_refuses_dispatch(self):
+        original = SimpleNamespace(request=AsyncMock())
+        replacement = SimpleNamespace(request=AsyncMock())
+        library = SimpleNamespace(connected_library=original)
+        hass = SimpleNamespace(data={DATA_KEY: library}, is_stopping=False)
+        close = Mock()
+        reviewer = SimpleNamespace(check_owner=lambda _: None, close=close)
+
+        async def bind(_hass, _connection, _owner, current):
+            self.assertTrue(current(library))
+            library.connected_library = replacement
+            self.assertFalse(current(library))
+            return reviewer
+
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            await request(
+                hass, object(), library, "private-request", SimpleNamespace(active=True), bind=bind
+            )
+        original.request.assert_not_called()
+        replacement.request.assert_not_called()
+        close.assert_called_once()

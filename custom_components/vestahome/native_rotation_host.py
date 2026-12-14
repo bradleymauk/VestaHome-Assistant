@@ -10,18 +10,17 @@ from .attribution_store import PUBLICATION_ACTOR
 from .connected_library_repository import is_connected_repository
 from .domain.library import LibraryError
 from .domain.message import LogicalMessage, NoteMessage
-from .domain.rotation_execution import RunError, RunRecord, RunStatus
+from .domain.rotation_execution import RunError, RunRecord, RunStatus, SlotOutcome
 from .domain.rotation_sources import CAPTURED_BOARD_SOURCE_ID, is_blank_source
 from .domain.scheduling import ScheduleError
 from .errors import DeliveryUncertain
 from .gateway_approvals import ApprovalError
 from .gateway_commit_fence import CommitFence
-from .library_catalog_repository import CatalogRepository
 from .library_installation import InstallationRepository
 from .publication_author import assistant_group
-from .publication_scope import publish_captured_rotation_slot
 from .rotation_run_records import RotationConflict, RotationRuns
-from .rotation_runtime import RotationRuntime, RotationSlotBlocked, finish_rotation_work
+from .rotation_runtime import RotationRuntime, finish_rotation_work
+from .rotation_slot_publication import coordinator_send, publish_slot
 
 
 def native_rotation_actor(user_id):
@@ -45,42 +44,58 @@ class NativeRotationHost:
         self.initial_admission = {}
         self.starting = {}
         self.stopping = set()
-        self.store = RotationRuns(self.transaction, self.available, interrupt_group=self.group)
+        self.store = RotationRuns(
+            self.transaction,
+            self.available,
+            interrupt_group=self.group,
+            maintenance_transaction=self._maintenance_transaction,
+        )
         self.runtime = RotationRuntime(
             self.store,
             scheduler.call,
             self.publish,
             self.authorize,
             activity=self.activity,
+            recovered=self.refresh_recovered_current,
             **({"monotonic_ticks": monotonic_ticks} if monotonic_ticks is not None else {}),
         )
 
     def transaction(self, operation, *, write, before_commit=None):
+        def admit():
+            if self.scheduler.connected is not None or not self.scheduler.direct_note_allowed():
+                raise ScheduleError("connected_policy_required")
+
+        return self._rotation_transaction(operation, write, admit, before_commit)
+
+    def _maintenance_transaction(self, operation, *, write):
+        # Exact receipt reads and settlement must finish after authority retires.
+        # The public commands still fence access before and after worker reads.
+        return self._rotation_transaction(operation, write, lambda: None, None)
+
+    def _rotation_transaction(self, operation, write, admission, before_commit):
         repository = self.scheduler.service._repository
         if type(repository) is InstallationRepository:
             repository = repository.repository
-        if type(repository) is CatalogRepository:
-            return repository._transaction(
-                lambda catalog: operation(catalog.records), write=write, before_commit=before_commit
-            )
-        if is_connected_repository(repository):
+        if not is_connected_repository(repository):
+            raise ScheduleError("connected_policy_required")
 
-            def admit():
-                if self.scheduler.connected is not None or not self.scheduler.direct_note_allowed():
-                    raise ScheduleError("connected_policy_required")
-
-            return repository._native_rotation_transaction(
-                lambda catalog: operation(catalog.records),
-                write=write,
-                admission=admit,
-                before_commit=before_commit,
-            )
-        return repository._transaction(operation, write=write, before_commit=before_commit)
+        return repository._native_rotation_transaction(
+            lambda catalog: operation(catalog.records),
+            write=write,
+            admission=admission,
+            before_commit=before_commit,
+        )
 
     def activity(self, run, status):
         binding = self.bindings.get(run.id)
         if binding is not None:
             emit_target(binding[1], "rotation_" + status, source="rotation")
+
+    async def refresh_recovered_current(self, run):
+        binding = self.bindings.get(run.id)
+        if binding is not None and getattr(binding[1], "virtual", False):
+            self.check(*binding)
+            await binding[1].async_request_refresh()
 
     @staticmethod
     def available(_records, run):
@@ -129,6 +144,7 @@ class NativeRotationHost:
             raise RotationConflict(result.id)
         if result.status == RunStatus.INTERRUPTED:
             raise ScheduleError("rotation_minimum")
+        return result.last is not None and result.last.outcome == SlotOutcome.PUBLISHED
 
     async def start_now(
         self, identity, operation, definition, actor, admission, authority, *, confirmed
@@ -305,26 +321,18 @@ class NativeRotationHost:
 
     async def publish(self, run, slot):
         binding = self.bindings[run.id]
-        entry = run.definition.entries[slot.entry_index]
-        try:
-            # The initial occurrence already uses the Schedule admission and
-            # its explicit one-request override. Later slots use fresh policy.
-            quiet = await self.scheduler.publication_guard(binding[0]) if slot.slot else None
-            self.check(*binding)
-        except LibraryError:
-            raise RotationSlotBlocked() from None
-
-        def admission():
-            try:
-                self.check(*binding)
-                if quiet is not None:
-                    quiet()
-                elif slot.slot == 0:
-                    self.initial_admission[run.id]()
-            except LibraryError:
-                raise RotationSlotBlocked() from None
-
-        await publish_captured_rotation_slot(binding[1], run, slot, entry, admission)
+        native, coordinator = binding[:2]
+        return await publish_slot(
+            self.scheduler.service,
+            run,
+            slot,
+            native,
+            coordinator_send(coordinator),
+            check=partial(self.check, *binding),
+            first_admission=self.initial_admission.get(run.id),
+            later_admission=partial(self.scheduler.publication_guard, native),
+            virtual=getattr(coordinator, "virtual", False),
+        )
 
     async def tick(self):
         if self.runtime.clocks:

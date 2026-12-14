@@ -1,9 +1,8 @@
 # Mixed board/template recovery (HA-003)
 
-`library_template_recovery.MixedRecovery` is an explicit-path synchronous storage
-owner, used by the existing retained Library worker. The production command and
-UI also serve the disposable synthetic review; no parallel demo is involved.
-This document owns the transactional boundary; TODO.md owns delivery/evidence.
+`connected_mixed_recovery` uses the current Library owner on its retained
+worker. The installed Templates socket and the synthetic review share the
+authenticated browser operation. The Templates tab remains deferred.
 
 ## One transaction, not sequential successful actions
 
@@ -29,15 +28,15 @@ Library's table. Ordinary template operations retain their existing main schema.
 
 ## Admission and original outcome
 
-Only the exact existing schema-four user Library or schema-five catalog owner,
-and the exact TemplateStore owner, are accepted. Files must already exist as
+The installed path opens only the current role-bound Library and approved
+Template store. Files must already exist as
 distinct regular files in the same directory, without a symlink at that directory
 or either file. Missing, foreign, corrupt, interrupted-first-use and future files
 are not created, migrated, replaced or reset. Existing full semantic admission and
 guarded native hot-journal recovery remain prerequisites. Metadata and template
 semantics are rechecked inside the locked transaction.
 
-The bounded request contains restore or purge, at least one board identity and
+The bounded request contains the reviewed Board product, restore or purge, at least one Board identity and
 one starter identity, at most 64 combined identities, the Library generation,
 template store identity/generation and exact ordered sets. Duplicate/unknown or
 wrong-lifecycle members fail closed. Purge requires exact Boolean confirmation;
@@ -45,8 +44,8 @@ restore cannot smuggle destructive confirmation. The catalog mutation owner stil
 restores originals before linked user copies. The template owner is not a second
 copy of its lifecycle rules.
 
-Prepare reserves a Library OperationToken bound to a mixed-recovery version tag,
-owner kind, operation, both original descriptor fingerprints and confirmation.
+Prepare reserves a connected Library original bound to the authenticated actor,
+product, policy revision, operation, selections, generations and confirmation.
 Reservation changes no content/lifecycle and uses the existing bounded receipt
 window. Execute validates the original token/fingerprint. A committed matching
 receipt returns its original total affected count and Library generation, even
@@ -70,7 +69,7 @@ waiting queue. Caller cancellation retains SQL ownership, and shutdown closes
 admission before draining the original transaction. There is no new default path.
 
 `vestahome/templates` admits mixed_prepare, mixed_execute and mixed_reconcile
-through mixed_recovery_wire.py. Each has an exact nested argument allowlist;
+through connected_mixed_recovery.py. Each has an exact nested argument allowlist;
 64-bit counters and token sequence remain canonical decimal strings. Unknown
 fields, duplicate JSON members, numeric counters, missing confirmation and
 unbound tokens are rejected. The existing admin/request-lease/connection and
@@ -108,9 +107,7 @@ original token across modal close/reconnect. Unknown outcomes block ordinary
 Library and template mutations. Check original mixed outcome only reconciles;
 Retry original mixed action appears only after a pending original receipt was
 verified. There is no automatic execute, retry or browser persistence. A lost
-prepare reply cannot execute content changes and never invents a token. The
-Restore all bundled now captures all recoverable graphics and starter templates
-from their fixed registries, independent of the visible category/page. A final
+prepare reply cannot execute content changes and never invents a token. A final
 Library generation probe brackets the template read before review; execution
 checks both generations again. User-saved Deleted rows are never gathered. A
 graphics-only batch uses one existing Library receipt, a template-only batch uses
@@ -130,8 +127,7 @@ The child rejects paths outside its named disposable fixture and denies sockets.
 This is not a filesystem fault injector, a mid-COMMIT super-journal crash test,
 physical power-loss proof, installed HA authentication/lifecycle acceptance or a
 backup/restore policy. Independent restoration of one participating file does not
-establish coherence. [CONTENT_BACKUP.md](CONTENT_BACKUP.md) now owns the separate
-four-store implementation and stopped-host procedure, including Templates and
-scheduling. Installed/auth/browser and operational restore acceptance remain
-required; offline evidence is not permission to install or restore live data.
+establish coherence. [Content Backup](CONTENT_BACKUP.md) describes the sealed
+export and offline verification for Library, History, Templates, and Schedule.
+Installed HA, authentication, and browser acceptance remain separate.
 No live HA, key or physical board is used.

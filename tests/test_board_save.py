@@ -1,10 +1,10 @@
 """Combined-save fault boundaries; synthetic owners and disposable paths only."""
 
 import asyncio
-import json
-import os
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -132,140 +132,65 @@ class JournalTests(unittest.TestCase):
         self.assertIsNone(self.journal.load())
         self.assertTrue(self.journal.path.is_file())
 
-    def test_existing_damage_and_duplicate_or_future_documents_never_reset(self):
+    def test_missing_and_non_sqlite_journal_never_reset(self):
         self.journal.directory.mkdir()
         with self.assertRaises(BoardSettingsError):
             self.journal.load()
-        for data in (
-            b'{"version":1,"pending":null,"pending":null}',
-            b'{"version":2,"pending":null}',
-            b'{"version":true,"pending":null}',
-            b"{}",
-            b"x" * (1024 * 1024 + 1),
-        ):
-            self.journal.path.write_bytes(data)
-            with self.assertRaises(BoardSettingsError):
-                self.journal.load()
-            with self.assertRaises(BoardSettingsError):
-                self.journal.replace(None, intent())
-            self.assertEqual(self.journal.path.read_bytes(), data)
-
-    def test_stale_expected_and_replacement_acknowledgement_failure_are_not_rollback(self):
-        value = intent()
-        self.journal.replace(None, value)
+        old = b'{"version":3,"pending":null}'
+        self.journal.path.write_bytes(old)
         with self.assertRaises(BoardSettingsError):
-            self.journal.replace(None, None)
-        original = os.replace
+            self.journal.replace(None, intent())
+        self.assertEqual(self.journal.path.read_bytes(), old)
 
-        def replaced_then_failed(source, target):
-            original(source, target)
-            raise OSError("synthetic acknowledgement failure")
-
-        with patch(
-            "custom_components.vestahome.board_save_journal.os.replace",
-            side_effect=replaced_then_failed,
-        ):
-            with self.assertRaises(BoardSettingsError):
-                self.journal.replace(value, None)
-        self.assertIsNone(self.journal.load())
-
-    def test_failed_prepare_cleans_only_its_owned_staging_directory(self):
-        with patch(
-            "custom_components.vestahome.board_save_journal.os.replace",
-            side_effect=OSError("synthetic"),
-        ):
-            with self.assertRaises(BoardSettingsError):
-                self.journal.replace(None, intent())
-        self.assertFalse(self.journal.directory.exists())
-
-    def test_failed_read_stream_construction_closes_descriptor_and_preserves_journal(self):
+    def test_stale_expected_and_lost_acknowledgement_preserve_exact_intent(self):
         value = intent()
         self.journal.replace(None, value)
-        original = self.journal.path.read_bytes()
-        descriptor = os.open(self.journal.path, os.O_RDONLY)
-        try:
-            with (
-                patch(
-                    "custom_components.vestahome.board_save_journal.os.open",
-                    return_value=descriptor,
-                ),
-                patch(
-                    "custom_components.vestahome.board_save_journal.os.fdopen",
-                    side_effect=OSError(5, "synthetic stream construction"),
-                ),
-            ):
-                with self.assertRaisesRegex(BoardSettingsError, "^settings_unavailable$"):
-                    self.journal.load()
-            with self.assertRaises(OSError):
-                os.fstat(descriptor)
-        finally:
-            try:
-                os.close(descriptor)
-            except OSError:
-                pass
-        self.assertEqual(self.journal.path.read_bytes(), original)
-        self.assertEqual(self.journal.load(), value)
+        with self.assertRaisesRegex(BoardSettingsError, "stale_board_settings"):
+            self.journal.replace(None, None)
+        completed = replace(value, completed=True)
+        with (
+            patch.object(BoardSettingsStore, "_after_commit", side_effect=OSError("lost reply")),
+            self.assertRaises(BoardSettingsError),
+        ):
+            self.journal.replace(value, completed)
+        self.assertEqual(BoardSaveJournal(self.journal.directory).load(), completed)
 
-    def test_failed_write_stream_closes_descriptor_and_preserves_prepare_or_completion(self):
+    def test_failed_commit_leaves_original_intent_and_settings(self):
         value = intent()
-        original_stream, original_temporary = os.fdopen, tempfile.mkstemp
-        for prepared in (False, True):
-            with self.subTest(prepared=prepared):
-                journal = BoardSaveJournal(Path(self.temporary.name) / str(prepared))
-                if prepared:
-                    journal.replace(None, value)
-                before = journal.path.read_bytes() if prepared else None
-                descriptors = []
+        store = BoardSettingsStore(self.journal.directory)
+        store.save(value.before, value.after)
+        self.journal.replace(None, value)
+        with (
+            patch.object(BoardSettingsStore, "_before_commit", side_effect=OSError("synthetic")),
+            self.assertRaisesRegex(BoardSettingsError, "^settings_unavailable$"),
+        ):
+            self.journal.replace(value, replace(value, completed=True))
+        self.assertEqual(self.journal.load(), value)
+        self.assertEqual(store.load(), value.after)
 
-                def temporary(*args, captured=descriptors, **kwargs):
-                    descriptor, path = original_temporary(*args, **kwargs)
-                    captured.append(descriptor)
-                    return descriptor, path
+    def test_corrupt_intent_fails_closed_without_erasing_evidence(self):
+        value = intent()
+        self.journal.replace(None, value)
+        with closing(sqlite3.connect(self.journal.path)) as connection:
+            connection.execute(
+                "UPDATE settings_originals SET digest=zeroblob(32) WHERE operation='native-save'"
+            )
+            connection.commit()
+        before = self.journal.path.read_bytes()
+        with self.assertRaisesRegex(BoardSettingsError, "^invalid_board_settings$"):
+            self.journal.load()
+        with self.assertRaises(BoardSettingsError):
+            self.journal.replace(None, value)
+        self.assertEqual(self.journal.path.read_bytes(), before)
 
-                def stream(descriptor, mode):
-                    if mode == "wb":
-                        raise OSError(5, "synthetic write stream construction")
-                    return original_stream(descriptor, mode)
-
-                try:
-                    with (
-                        patch(
-                            "custom_components.vestahome.board_save_journal.os.fdopen",
-                            side_effect=stream,
-                        ),
-                        patch(
-                            "custom_components.vestahome.board_save_journal.tempfile.mkstemp",
-                            side_effect=temporary,
-                        ),
-                    ):
-                        with self.assertRaisesRegex(BoardSettingsError, "^settings_unavailable$"):
-                            journal.replace(
-                                value if prepared else None, replace(value, completed=True)
-                            )
-                    self.assertEqual(len(descriptors), 1)
-                    with self.assertRaises(OSError):
-                        os.fstat(descriptors[0])
-                finally:
-                    for descriptor in descriptors:
-                        try:
-                            os.close(descriptor)
-                        except OSError:
-                            pass
-                if prepared:
-                    self.assertEqual(journal.path.read_bytes(), before)
-                    self.assertEqual(journal.load(), value)
-                    self.assertEqual(list(journal.directory.glob(".pending-*")), [])
-                else:
-                    self.assertFalse(journal.directory.exists())
-
-    def test_existing_settings_schema_is_not_migrated_by_journal(self):
-        store = BoardSettingsStore(Path(self.temporary.name) / "appearance")
+    def test_settings_and_exact_intent_share_one_database(self):
+        store = BoardSettingsStore(self.journal.directory)
         value = intent()
         store.save(value.before, value.after)
-        original = store.path.read_bytes()
         self.journal.replace(None, value)
-        self.assertEqual(original, store.path.read_bytes())
-        self.assertEqual(json.loads(original)["version"], 1)
+        self.assertEqual(list(self.journal.directory.iterdir()), [store.path])
+        self.assertEqual(self.journal.load(), value)
+        self.assertEqual(store.load(), value.after)
 
 
 class MemoryJournal:
@@ -332,10 +257,10 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
             await self.owner.save(change)
         self.assertIsNone(self.journal.value)
 
-        async def interrupted(_targets, _admission):
+        async def interrupted(_targets, _intent, _admission):
             raise OSError("synthetic ledger interruption")
 
-        self.owner.pause_schedules = interrupted
+        self.owner.settle_visibility = interrupted
         with self.assertRaises(BoardSettingsError):
             await self.owner.save(change)
         self.assertEqual(self.store.state, change.before)
@@ -344,12 +269,13 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(BoardSettingsError, "board_save_recovery_required"):
             await self.owner.recover(token=token, keep_current=True)
 
-        async def pause(targets, admission):
+        async def settle(targets, intent, admission):
             admission()
             self.assertEqual(targets, {"board-a"})
             self.assertEqual(self.store.state, change.before)
+            self.store.save(intent.before, intent.after)
 
-        self.owner.pause_schedules = pause
+        self.owner.settle_visibility = settle
         self.assertEqual(await self.owner.recover(token=token), change.after)
         self.assertEqual(self.journal.value, replace(change, completed=True))
 

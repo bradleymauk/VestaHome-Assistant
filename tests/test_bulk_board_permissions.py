@@ -93,10 +93,10 @@ class BulkBoardPermissionTests(ConnectedLibraryFixture, unittest.TestCase):
 
     def test_revocation_before_delivery_rejects_the_permission_projection(self):
         self.create()
-        original = ConnectedRecords.ownership
+        original = ConnectedRecords.page_ownership
 
-        def retire(records, identity):
-            result = original(records, identity)
+        def retire(records, identities):
+            result = original(records, identities)
             current = self.roles.read()
             self.roles.change(
                 current["revision"],
@@ -105,9 +105,12 @@ class BulkBoardPermissionTests(ConnectedLibraryFixture, unittest.TestCase):
             )
             return result
 
-        with patch.object(ConnectedRecords, "ownership", retire):
+        with patch.object(
+            ConnectedRecords, "page_ownership", autospec=True, side_effect=retire
+        ) as read:
             with self.assertRaises(LibraryError):
                 self.page("alice")
+            read.assert_called_once()
 
     def test_permission_opt_in_requires_a_boolean_and_native_presentation(self):
         for value in (1, "true", None):

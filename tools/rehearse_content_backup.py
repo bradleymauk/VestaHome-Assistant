@@ -70,7 +70,7 @@ def rehearse():
             return response
 
         flags = ["--host-stopped", "--clients-closed"]
-        original, bundle, restored = root / "original", root / "bundle", root / "restored"
+        original, bundle = root / "original", root / "bundle"
         fixture = str(ROOT / "tools/content_rehearsal_fixture.py")
         results = [run([fixture, str(package), str(original), "create"])]
 
@@ -81,65 +81,9 @@ def rehearse():
             admin("backup", "--directory", str(original), "--destination", str(bundle), *flags)
         )
         results.append(admin("validate", "--bundle", str(bundle)))
-        # Advance all four original stores after backup. Restoring must recover
-        # the earlier coherent point, without deleting the later original data.
+        # Advance all four original stores and verify the bundle stays unchanged.
         results.append(run([fixture, str(package), str(original), "mutate"]))
-        staged = admin("restore", "--bundle", str(bundle), "--destination", str(restored), *flags)
-        results.append(staged)
-        results.append(
-            admin(
-                "activate",
-                "--directory",
-                str(restored),
-                "--bundle-id",
-                staged["bundle_id"],
-                *flags,
-                failure=True,
-            )
-        )
-        results.append(
-            admin(
-                "activate",
-                "--directory",
-                str(restored),
-                "--bundle-id",
-                staged["bundle_id"],
-                "--confirm",
-                *flags,
-            )
-        )
-        results.append(run([fixture, str(package), str(restored), "verify"]))
-        review = admin("review-schedules", "--directory", str(restored), *flags)
-        results.append(review)
-        fence = review["schedules"]
-        results.append(
-            admin(
-                "resume-schedules",
-                "--directory",
-                str(restored),
-                "--store-id",
-                fence["store_id"],
-                "--generation",
-                "9999",
-                "--confirm",
-                *flags,
-                failure=True,
-            )
-        )
-        results.append(
-            admin(
-                "resume-schedules",
-                "--directory",
-                str(restored),
-                "--store-id",
-                fence["store_id"],
-                "--generation",
-                fence["generation"],
-                "--confirm",
-                *flags,
-            )
-        )
-        # The old whole directory and original immutable bundle remain readable.
+        results.append(run([fixture, str(package), str(bundle), "verify"]))
         results.append(run([fixture, str(package), str(original), "verify-original"]))
         results.append(admin("validate", "--bundle", str(bundle)))
         for relative, digest in inventory.items():

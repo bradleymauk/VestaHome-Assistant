@@ -28,6 +28,7 @@ const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value)
 const id=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value)&&value!=='00000000-0000-0000-0000-000000000000';
 const revision=value=>typeof value==='string'&&/^(0|[1-9][0-9]{0,18})$/.test(value)&&BigInt(value)<2n**63n;
 const bytes=value=>new TextEncoder().encode(value).length;
+const mixedHistoryScope=scope=>scope?.schema_version===5&&id(scope.collection)&&typeof scope.snapshot==='string'&&/^[0-9a-f]{64}$/.test(scope.snapshot);
 const isNote=entry=>entry?.target_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID||entry?.product==='Note';
 export const historyFrameCompatible=(entry,noteEditor)=>Boolean(entry)&&
   Boolean(noteEditor)===(entry.kind==='rotation'?rotationHistoryProduct(entry)==='Note':isNote(entry));
@@ -51,7 +52,7 @@ export function historySelection(entries,current,identity,{ctrlKey=false,metaKey
 }
 
 export function historyDeletion(scope,identities,operationId) {
-  require([2,3,4,5].includes(scope?.schema_version)&&id(scope.store_id)&&revision(scope.revision)&&id(operationId));
+  require(scope?.schema_version===5&&id(scope.store_id)&&revision(scope.revision)&&id(operationId));
   require(Array.isArray(identities)&&identities.length>0&&identities.length<=30&&new Set(identities).size===identities.length&&identities.every(value=>scope.entries.some(entry=>entry.id===value)));
   return Object.freeze({op:'delete',store_id:scope.store_id,revision:scope.revision,operation_id:operationId,identities:Object.freeze([...identities]),confirm:true});
 }
@@ -73,21 +74,18 @@ export class HistoryClient {
       if(!currentAuthority(this.hass)||hass.connection?.connected===false||this.generation!==generation)throw failure('history_session_changed');
       require(object(reply)&&typeof reply.payload==='string'&&bytes(reply.payload)<=16384);
       const result=JSON.parse(reply.payload);require(object(result)&&id(result.store_id)&&revision(result.revision));
-      require([1,2,3,4,5].includes(result.schema_version));
+      require(result.schema_version===5);
       if(payload.op==='get') {
         require(result.store_id===payload.store_id&&result.revision===payload.revision);
         summary(result.record);require(result.record.id===payload.identity);validateHistoryFrame(result.record,this.values);
-        require(result.schema_version>=3||result.record.source!=='observed');
       } else {
         require(Array.isArray(result.entries)&&result.entries.length<=30);
         const seen=new Set();for(const entry of result.entries){summary(entry);require(!Object.hasOwn(entry,'message')&&!seen.has(entry.id));seen.add(entry.id);Object.freeze(entry);}
-        require(result.schema_version>=3||result.entries.every(entry=>entry.source!=='observed'));
         Object.freeze(result.entries);
         if(payload.op==='delete') {
-          const receipt=result.deletion;require(result.store_id===payload.store_id&&[2,3,4,5].includes(result.schema_version)&&object(receipt)&&receipt.operation_id===payload.operation_id&&revision(receipt.revision)&&BigInt(receipt.revision)===BigInt(payload.revision)+1n&&BigInt(result.revision)>=BigInt(receipt.revision)&&receipt.deleted_count===payload.identities.length);
+          const receipt=result.deletion;require(result.store_id===payload.store_id&&object(receipt)&&receipt.operation_id===payload.operation_id&&revision(receipt.revision)&&BigInt(receipt.revision)===BigInt(payload.revision)+1n&&BigInt(result.revision)>=BigInt(receipt.revision)&&receipt.deleted_count===payload.identities.length);
           require(result.entries.every(entry=>!payload.identities.includes(entry.id)));Object.freeze(receipt);
         }
-        if(payload.op==='upgrade')require(result.store_id===payload.store_id&&result.schema_version===3&&BigInt(result.revision)>BigInt(payload.revision));
       }
       return Object.freeze(result);
     } catch(error) {throw failure(typeof error?.code==='string'?error.code:'invalid_history_response');}
@@ -95,7 +93,6 @@ export class HistoryClient {
   }
   list() {return this.request({op:'list'});}
   initialize() {return this.request({op:'initialize',confirm:true});}
-  upgrade(scope) {if(this.pending)throw failure('history_action_pending');return this.request({op:'upgrade',store_id:scope.store_id,revision:scope.revision,confirm:true});}
   async delete(payload, send=(request,recovering)=>this.request(recovering?{...request,original_only:true}:request)) {
     if(this.busy||this.deleting)throw failure('library_busy');
     if(this.pending&&this.pending!==payload)throw failure('history_action_pending');
@@ -109,7 +106,7 @@ export class HistoryClient {
     catch(error) {
       // Auth can be revoked by the server's post-await check AFTER SQL commits.
       // Keep that original request, like transport loss, until an authorized check.
-      if(!recovering&&this.actor===actor&&this.pending===payload&&['stale_history','history_missing','history_store_changed','history_upgrade_required','history_operation_reused','invalid_history_request'].includes(error.code))this.pending=null;
+      if(!recovering&&this.actor===actor&&this.pending===payload&&['stale_history','history_missing','history_store_changed','history_operation_reused','invalid_history_request'].includes(error.code))this.pending=null;
       throw error;
     }
     finally {this.deleting=false;}
@@ -127,7 +124,7 @@ export class HistoryPanel {
     this.workspace=workspace;this.metadata=metadata;this.renderer=renderer;this.client=new HistoryClient(workspace.values);this.epoch=0;this.working=false;
     this.button=workspace.shadowRoot.querySelector('[data-open-manage]');
     this.dialog=document.createElement('dialog');this.dialog.className='history-panel';this.dialog.setAttribute('aria-labelledby','history-title');this.dialog.dataset.publishHistory='';
-    this.dialog.innerHTML=`<h2 id="history-title">${UI_LABELS.History}</h2><p>Boards and rotations · newest first · last 30 across all boards. Select to preview; Ctrl toggles and Shift extends the selection.</p><p data-notice role="status" aria-live="polite"></p><div data-entries role="listbox" aria-label="Board History" aria-multiselectable="true"></div><section data-detail hidden><div class="board" data-preview role="img"></div></section><footer><span data-count aria-live="polite"></span><button data-refresh>refresh</button><button data-initialize hidden>Initialize History</button><button data-upgrade hidden>Upgrade History</button><button data-check-history-original hidden>Check original deletion</button><button data-delete-selected hidden disabled>${UI_LABELS.DeleteTitleCase}</button><button data-close>Close</button><button data-load class="primary" disabled>${UI_LABELS.UseInPlayground}</button></footer>`;
+    this.dialog.innerHTML=`<h2 id="history-title">${UI_LABELS.History}</h2><p>Boards and rotations · newest first · last 30 across all boards. Select to preview; Ctrl toggles and Shift extends the selection.</p><p data-notice role="status" aria-live="polite"></p><div data-entries role="listbox" aria-label="Board History" aria-multiselectable="true"></div><section data-detail hidden><div class="board" data-preview role="img"></div></section><footer><span data-count aria-live="polite"></span><button data-refresh>refresh</button><button data-initialize hidden>Initialize History</button><button data-check-history-original hidden>Check original deletion</button><button data-delete-selected hidden disabled>${UI_LABELS.DeleteTitleCase}</button><button data-close>Close</button><button data-load class="primary" disabled>${UI_LABELS.UseInPlayground}</button></footer>`;
     workspace.shadowRoot.append(this.dialog);
     this.rotationHistory=new RotationHistory(this);
     this.q('[data-entries]').tabIndex=-1;
@@ -141,7 +138,7 @@ export class HistoryPanel {
     confirmDialogOnEnter(this.confirm);
     this.q('[data-close]').onclick=()=>this.dialog.close();this.q('[data-refresh]').onclick=()=>this.refresh();
     this.q('[data-load]').onclick=()=>this.load();this.q('[data-initialize]').onclick=()=>this.ask('initialize');
-    this.q('[data-upgrade]').onclick=()=>this.ask('upgrade');this.q('[data-delete-selected]').onclick=()=>this.ask('delete');this.q('[data-check-history-original]').onclick=()=>this.remove(this.client.pending);
+    this.q('[data-delete-selected]').onclick=()=>this.ask('delete');this.q('[data-check-history-original]').onclick=()=>this.remove(this.client.pending);
     this.confirm.querySelector('[data-cancel]').onclick=()=>this.confirm.close();
     this.confirm.querySelector('[data-confirm]').onclick=()=>this.confirmChoice();
     this.confirm.onclose=()=>{this.confirmAction=null;this.manager?.historyWatch?.poke();if(this.dialog.open)(this.returnFocus?.isConnected?this.returnFocus:this.refreshFocus()).focus();};
@@ -165,14 +162,14 @@ export class HistoryPanel {
     const count=this.selection?.size??0,pending=Boolean(this.client.pending);
     for(const button of this.dialog.querySelectorAll('footer button'))button.disabled=button.matches('[data-close]')?false:this.working;
     this.q('[data-load]').disabled=this.working||!this.preview||count!==1||!this.canLoad(this.preview.record);
-    const bulkDelete=count>1&&[2,3,4,5].includes(this.scope?.schema_version);
+    const bulkDelete=count>1&&this.scope?.schema_version===5;
     this.q('[data-delete-selected]').hidden=!bulkDelete;
     this.q('[data-delete-selected]').disabled=this.working||pending||this.historyRevisionRejected||!bulkDelete;
-    this.q('[data-upgrade]').disabled=this.isNoteHistoryScope||this.working||pending||this.historyRevisionRejected;this.q('[data-initialize]').disabled=this.isNoteHistoryScope||this.working||pending||this.historyRevisionRejected;
+    this.q('[data-initialize]').disabled=this.isNoteHistoryScope||this.working||pending||this.historyRevisionRejected;
     this.q('[data-check-history-original]').hidden=!pending;this.q('[data-count]').textContent='';
     for(const row of this.q('[data-entries]').children) {
       row.querySelector('[data-history-select]').setAttribute('aria-selected',String(this.selection?.has(row.dataset.identity)));
-      for(const button of row.querySelectorAll('[data-row-action]')) {const deleting=button.dataset.rowAction==='delete';button.hidden=count>1;button.disabled=this.working||pending||this.historyRevisionRejected||(deleting?!([2,3,4,5].includes(this.scope?.schema_version)):!this.canLoad(this.scope?.entries.find(entry=>entry.id===row.dataset.identity)));}
+      for(const button of row.querySelectorAll('[data-row-action]')) {const deleting=button.dataset.rowAction==='delete';button.hidden=count>1;button.disabled=this.working||pending||this.historyRevisionRejected||(deleting?!(this.scope?.schema_version===5):!this.canLoad(this.scope?.entries.find(entry=>entry.id===row.dataset.identity)));}
     }
     this.readRetry?.sync();this.manager?.syncRefresh?.();
   }
@@ -181,23 +178,22 @@ export class HistoryPanel {
     this.retirePreview();
     if(kind==='delete'&&entry){this.selection=new Set([entry.id]);this.anchor=entry.id;this.clear();this.controls();}
     const identities=this.scope?.entries.filter(value=>this.selection?.has(value.id)).map(value=>value.id)??[];
-    if(kind==='delete'&&(!identities.length||!([2,3,4,5].includes(this.scope?.schema_version))))return;
-    let payload=kind==='delete'?historyDeletion(this.scope,identities,createUuid()):null;if(payload&&this.scope.schema_version===5)payload=this.rotationHistory.deletion(this.scope,payload);
-    this.confirmAction={kind,payload,scope:this.scope,epoch:this.epoch,generation:this.client.generation};this.returnFocus=focus??this.q(kind==='delete'?'[data-delete-selected]':kind==='upgrade'?'[data-upgrade]':'[data-initialize]');
+    if(kind==='delete'&&(!identities.length||!(this.scope?.schema_version===5)))return;
+    let payload=kind==='delete'?historyDeletion(this.scope,identities,createUuid()):null;if(payload&&mixedHistoryScope(this.scope))payload=this.rotationHistory.deletion(this.scope,payload);
+    this.confirmAction={kind,payload,scope:this.scope,epoch:this.epoch,generation:this.client.generation};this.returnFocus=focus??this.q(kind==='delete'?'[data-delete-selected]':'[data-initialize]');
     if(this.confirmRecords){this.confirmRecords.hidden=kind!=='delete';this.confirmRecords.replaceChildren(...(kind==='delete'?this.scope.entries.filter(row=>identities.includes(row.id)).map(row=>{const item=document.createElement('li');item.textContent=[row.target_name,friendlyDateTime(row.published_utc)].join(' · ');return item;}):[]));}
-    const text=kind==='delete'?[UI_LABELS.DeleteHistoryConfirmationTitle,UI_LABELS.DeleteHistoryConfirmationHelp,UI_LABELS.DeleteTitleCase]:kind==='upgrade'?['Upgrade History?','Enable observed-board capture and deletion by explicitly upgrading this store. Existing entries, deletion receipts and its identity are preserved. Current and Saved are unchanged. Older integration versions cannot open the upgraded History.','Upgrade History']:['Initialize History?','Create a new empty History only if no store or registration exists. Existing or damaged data will never be overwritten. This does not restore missing History.','Initialize History'];
+    const text=kind==='delete'?[UI_LABELS.DeleteHistoryConfirmationTitle,UI_LABELS.DeleteHistoryConfirmationHelp,UI_LABELS.DeleteTitleCase]:['Initialize History?','Create a new empty History only if no store or registration exists. Existing or damaged data will never be overwritten. This does not restore missing History.','Initialize History'];
     this.confirm.querySelector('h2').textContent=text[0];this.confirm.querySelector('[data-confirm-description]').textContent=text[1];const submit=this.confirm.querySelector('[data-confirm]');submit.textContent=text[2];submit.classList.remove('delete-button');submit.removeAttribute('aria-label');submit.removeAttribute('title');if(kind==='delete')submit.classList.add('delete-button');this.confirm.showModal();this.confirm.querySelector('[data-cancel]').focus();
   }
   confirmChoice() {
     const action=this.confirmAction;this.confirmAction=null;this.confirm.close();
     if(!action||!this.dialog.open||this.scope!==action.scope||this.epoch!==action.epoch||this.client.generation!==action.generation)return;
     if(action.kind==='delete')return this.remove(action.payload);
-    if(action.kind==='upgrade')return this.upgrade(action.scope);
     return this.refresh(true);
   }
   readFailed(error) {
     this.historyRows=this.historyContext=this.historyConnection=this.historyRenderer=null;
-    this.clear();this.selection=new Set();this.anchor=null;this.scope=null;this.q('[data-entries]').replaceChildren();this.q('[data-upgrade]').hidden=true;this.q('[data-initialize]').hidden=true;boardFeedback(this.q('[data-notice]'),this.client.pending?'Deletion outcome is not confirmed. Check the original deletion; do not start another.':error?.code==='stale_history'?'History changed or the original deletion receipt expired. Refresh and review History before a new action. Nothing was replayed.':'History unavailable. Refresh before continuing.','error');
+    this.clear();this.selection=new Set();this.anchor=null;this.scope=null;this.q('[data-entries]').replaceChildren();this.q('[data-initialize]').hidden=true;boardFeedback(this.q('[data-notice]'),this.client.pending?'Deletion outcome is not confirmed. Check the original deletion; do not start another.':error?.code==='stale_history'?'History changed or the original deletion receipt expired. Refresh and review History before a new action. Nothing was replayed.':'History unavailable. Refresh before continuing.','error');
   }
   async run(operation) {
     if(this.working)return;this.retirePreview();this.focusAfter=null;this.working=true;const epoch=this.epoch,token=this.operation={};let failed=false;this.controls();
@@ -242,7 +238,7 @@ export class HistoryPanel {
       this.historyRows=this.historyContext=this.historyConnection=this.historyRenderer=null;
       this.epoch++;this.clear();this.selection=new Set();this.anchor=null;
       boardFeedback(this.q('[data-notice]'),this.client.pending?'Deletion outcome is not confirmed. Check the original deletion; do not start another.':'',this.client.pending?'error':undefined);
-      this.q('[data-initialize]').hidden=true;this.q('[data-upgrade]').hidden=true;
+      this.q('[data-initialize]').hidden=true;
       const entries=this.q('[data-entries]');entries.replaceChildren();entries.dataset.listState='loading';entries.textContent=UI_LABELS.HistoryLoading;
     }
     return this.run(async valid=>{
@@ -305,7 +301,7 @@ export class HistoryPanel {
     this.hover?.cancel();this.scope=page;this.selection=selection;this.anchor=anchor;
     if(!selected){if(!sameContext||this.selected||this.preview)this.clear();}else this.selected=selected;
     boardFeedback(this.q('[data-notice]'),this.client.pending?'An original deletion needs its outcome checked.':'',this.client.pending?'error':'idle');
-    this.q('[data-initialize]').hidden=this.isNoteHistoryScope||page.initialized!==false;this.q('[data-upgrade]').hidden=this.isNoteHistoryScope||page.schema_version>=3;
+    this.q('[data-initialize]').hidden=this.isNoteHistoryScope||page.initialized!==false;
     const records=new Map();
     for(const [index,entry]of page.entries.entries()){
       const signature=JSON.stringify(entry),prior=retainedProjectionRow(this.historyRows,entry.id,host,sameContext);
@@ -365,7 +361,7 @@ export class HistoryPanel {
         try{
           this.hover?.cancel();if(this.observation)await this.observation;if(this.client.readDrain)await this.client.readDrain;if(!current())continue;
           if(next.selected.kind==='rotation'){
-            require(next.scope.schema_version===5&&this.rotationHistory);await this.rotationHistory.show(next.scope,next.selected,valid);valid();
+            require(mixedHistoryScope(next.scope)&&this.rotationHistory);await this.rotationHistory.show(next.scope,next.selected,valid);valid();
           }else{
             const record=await this.readReviewedHistoryFrame(next.scope,next.selected,valid,fresh=>{
               next.scope=fresh;next.selection=this.selection;
@@ -395,10 +391,9 @@ export class HistoryPanel {
       const rows=this.q('[data-entries]').children,target=rows[Math.max(0,Math.min(index,rows.length-1))];if(target){for(const row of rows)row.querySelector('[data-history-select]').tabIndex=row===target?0:-1;this.focusAfter=target.querySelector('[data-history-select]');}else this.focusAfter=this.refreshFocus();
     });
   }
-  upgrade(scope) {if(this.working||this.historyRevisionRejected)return;return this.run(async valid=>{const page=await this.client.upgrade(scope);valid();if(this.adopt(page)!==false)this.focusAfter=this.refreshFocus();});}
   canLoad(entry){
     if(this.historyRevisionRejected||!historyFrameCompatible(entry,this.isNoteHistoryScope))return false;
-    if(entry.kind==='rotation')return this.scope?.schema_version===5&&
+    if(entry.kind==='rotation')return mixedHistoryScope(this.scope)&&
       (!this.isNoteHistoryScope||typeof this.workspace.openNoteLibrary==='function');
     return !this.isNoteHistoryScope||typeof this.loadNoteFrame==='function';
   }

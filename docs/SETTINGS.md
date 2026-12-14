@@ -217,6 +217,10 @@ adopted after all batches finish, so loading cannot shift focused rows or drag
 targets. Loading is announced and marked busy. Failed, stale or interrupted
 Board reads preserve the previous list; explicit refresh retries without mutations.
 The reorder request budget does not limit the displayed category count.
+Settings and Library share catalog rules and the authorized mutation and
+original-outcome paths. Each view owns its selection and read lifetime. Opening,
+refreshing, or closing Settings leaves the Library's selection and editor draft
+in place. Passive category reads do not take the Library's write lock.
 
 Add uses a titled, label-free popup matching the WPF heading and action text.
 Rename replaces the name in its existing row; Save/Enter explicitly commits and
@@ -229,8 +233,7 @@ Removal rereads the current revision and active count. Empty categories delete
 without confirmation. Populated Boards use `category-delete-review.js` with an
 Accent title, separate Primary help and stacked buttons inset 35px on each side:
 Keep boards in Saved, Delete all boards, Cancel. Keep moves active boards to
-Saved; Delete archives them. Existing deleted boards are unchanged. Category
-actions include bundled graphics and saved boards, not deferred Templates.
+Saved; Delete archives them. Existing deleted boards are unchanged.
 
 For Boards, Up/Down and drag/drop use the existing complete coherent order reader and its
 5,000-identity request budget, never a visible-page-only permutation. This is
@@ -238,8 +241,9 @@ not a Library capacity cap. Saved is protected from rename/removal/movement and
 must remain last. Changes are visible to subsequent Library/Save-board reads.
 
 `rotation-category-settings.js` adapts the same row owner to the existing v2
-rotation commands. A policy/collection proof brackets coherent category/item
-metadata reads; neither definitions nor board pixels are requested. The default
+rotation commands. Settings shares Library's verified Rotation metadata and
+category grouping, with its own closing proof of authority and generation.
+Neither definitions nor board pixels are requested. The default
 root is protected and omitted from manageable rows. Names show relative category
 paths, while renaming preserves the exact parent and revision. Add creates a
 top-level category. Removal uses fresh direct-item counts, the same modal and a

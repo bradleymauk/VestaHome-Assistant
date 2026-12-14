@@ -23,6 +23,7 @@ async def websocket_board_management(hass, connection, msg):
         "read",
         "read_workspace",
         "save",
+        "set_startup",
         "finish",
         "keep_current",
         "check_address",
@@ -54,30 +55,27 @@ async def websocket_board_management(hass, connection, msg):
 
         admission()
         request = None if read else parse_request(msg["settings"])
+        virtual = action == "save" and type(request) is dict and "target" in request
         operation = "read" if read else action
         token = NATIVE_ACTOR.set(getattr(user, "id", None))
         try:
-            result = await owner.run_management(
-                lambda: management.dispatch(operation, request, admission), admission
-            )
+            if virtual:
+                result = await owner.run_management(
+                    lambda: management.virtual_settings(request, admission),
+                    admission,
+                    affects_native_state=False,
+                )
+            elif action == "read_workspace":
+                result = await owner.run_management(
+                    lambda: management.workspace(admission), admission
+                )
+            else:
+                result = await owner.run_management(
+                    lambda: management.dispatch(operation, request, admission), admission
+                )
         finally:
             NATIVE_ACTOR.reset(token)
         admission()
-        if action == "read_workspace":
-            from .note_playground import STORAGE_KEY
-
-            target = hass.data.get(STORAGE_KEY)
-            note = None
-            if target is not None:
-                try:
-                    note = await target.snapshot()
-                except OSError, ValueError:
-                    # The independent target can be unavailable while Flagship is healthy.
-                    pass
-            admission()
-            if hass.data.get(STORAGE_KEY) is not target:
-                raise BoardSettingsError("settings_closed")
-            result = {"boards": result, "note": note}
         connection.send_result(msg["id"], result)
     except asyncio.CancelledError:
         raise

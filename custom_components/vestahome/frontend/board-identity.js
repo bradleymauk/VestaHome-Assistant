@@ -15,11 +15,10 @@ export function visibleConfiguredTargets(capabilities,{includeNotes=true}={}){
 
 // Public native metadata only; never inspect a connection credential.
 export function boardDisplayName(board,hass){
-  if(board.product==='Note')return board.name;
-  if(board.virtual===true)return 'Playground Assistant';
   const device=Object.values(hass?.devices||{}).find(row=>row.identifiers?.some(([domain,id])=>domain==='vestahome'&&id===board.entry_id));
   const override=typeof device?.name_by_user==='string'?device.name_by_user.trim():'';
-  return override&&override.length<=256?override:board.name;
+  if(override&&override.length<=100&&!/[\p{Cc}\p{Cs}]/u.test(override))return override;
+  return board.virtual===true&&board.product!=='Note'?'Playground Assistant':board.name;
 }
 export function boardRoom(board,hass){
   const room=document.createElement('span'),icon=document.createElement('ha-icon'),name=document.createElement('span');

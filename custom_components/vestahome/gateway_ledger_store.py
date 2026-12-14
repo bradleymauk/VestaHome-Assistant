@@ -7,6 +7,7 @@ from contextlib import closing
 from .gateway_approval_store import ApprovalStore, _off_loop
 from .gateway_approvals import ApprovalError
 from .gateway_ledger import LedgerState
+from .gateway_unpair_store import DENIAL_LOOKUP, DENIED_TABLE, PENDING_DELETE, PENDING_TABLE
 
 
 class LedgerStore(ApprovalStore):
@@ -14,8 +15,9 @@ class LedgerStore(ApprovalStore):
 
     state_type = LedgerState
     application_id = 0x5648474C
-    schema_version = 2
+    schema_version = 3
     filename = "ledger.sqlite3"
+    table_names = ("approvals", "unpair_denials", "unpair_pending")
 
     def __init__(self, directory, origin, coordinator, history):
         super().__init__(directory, origin, coordinator)
@@ -44,9 +46,31 @@ class LedgerStore(ApprovalStore):
 
     def _read(self, connection):
         state = super()._read(connection)
-        if state.history != self._initial.history:
+        schema = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE name IN ('unpair_denials','unpair_pending') "
+            "ORDER BY name"
+        ).fetchall()
+        if state.history != self._initial.history or schema != [(DENIED_TABLE,), (PENDING_TABLE,)]:
             raise ApprovalError()
         return state
+
+    def _initialize(self, connection):
+        super()._initialize(connection)
+        connection.execute(DENIED_TABLE)
+        connection.execute(PENDING_TABLE)
+
+    def _write_transaction(self, connection, payload, expected, proposed):
+        super()._write_transaction(connection, payload, expected, proposed)
+        if proposed.approvals.revision == expected.approvals.revision:
+            return
+        receipt = next(
+            item for item in proposed.receipts if item.revision == proposed.approvals.revision
+        )
+        if receipt.review.operation == "unpair":
+            binding = receipt.operation_id, receipt.client, receipt.user, receipt.token
+            if connection.execute(DENIAL_LOOKUP, binding).fetchone() is not None:
+                raise ApprovalError()
+            connection.execute(PENDING_DELETE, binding)
 
     def save(self, expected, proposed, *, before_commit=None):
         """Accept exactly one reviewed mutation or one explicit retirement."""

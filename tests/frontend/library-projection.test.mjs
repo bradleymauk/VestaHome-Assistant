@@ -28,7 +28,7 @@ test('Tab switching reloads counts for the requested projection even when genera
   assert.equal(calls[0].options.include_details,true);assert.equal(calls[1].options.include_details,undefined);
   calls.length=0;value.view='boards';await value.items(null,()=>{});assert.deepEqual(value.pageEntries.map(entry=>entry.id),['original','user']);assert.equal(value.categoryPage.counts.active,'31');assert.equal(value.categoryUsersOnly,false);assert.equal(calls.length,2);assert.equal(calls.every(call=>call.options.users_only===undefined),true);
   assert.equal(calls.every(call=>call.options.include_details===undefined),true);
-  value.view='saved';await value.items(null,()=>{});calls.length=0;value.view='deleted';await value.items(null,()=>{});assert.equal(value.pageScope.trashed,true);assert.equal(calls.every(call=>call.options.users_only===undefined),true);assert.equal(calls.length,3);assert.equal(calls.at(-1).op,'deleted_originals');
+  value.view='saved';await value.items(null,()=>{});calls.length=0;value.view='deleted';await value.items(null,()=>{});assert.equal(value.pageScope.trashed,true);assert.equal(calls.every(call=>call.options.users_only===undefined),true);assert.deepEqual(calls.map(call=>call.op),['page_items','page_categories']);
 }));
 
 test('Changing Library tabs removes an invisible category filter before the Deleted read',async()=>{

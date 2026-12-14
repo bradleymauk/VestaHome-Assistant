@@ -25,9 +25,11 @@ async def connected_change(hass, command, *args, **kwargs):
         )["result"]
 
     columns = {
+        "add_category": ("name",),
         "create": ("name", "category_id", "message"),
         "delete": ("identity", "revision"),
         "move": ("identity", "revision", "category_id"),
+        "rename": ("identity", "revision", "name"),
     }[command]
     assert len(args) <= len(columns)
     arguments = dict(zip(columns, args, strict=False)) | kwargs

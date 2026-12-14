@@ -1,8 +1,8 @@
 # Backup and recovery
 
-Release preparation — exact commands, supported formats, and installation-specific
-restore steps require final candidate validation. This page deliberately does
-not provide untested database-copy or destructive reset commands.
+Release preparation for a fresh VestaHome installation. Keep a Home Assistant
+backup for host configuration and use the VestaHome content export for offline
+verification.
 
 ## Before an update
 
@@ -25,7 +25,7 @@ as containing everything without checking its scope.
 
 VestaHome content, schedules, attribution, permissions, and original-operation
 receipts can depend on the same installation/generation. Follow the reviewed
-coherent backup and restore procedure. Do not mix Library, History, Schedule, or
+[coherent backup procedure](CONTENT_BACKUP.md). Do not mix Library, History, Schedule, or
 permission files from different backups, replace one database to fix a warning,
 or assume an old application can read a newer schema.
 
@@ -41,9 +41,9 @@ release's documented recovery path and required host/client shutdown boundaries.
 Do not delete the integration, reset storage, or downgrade individual files as a
 shortcut. Get help if the release-specific restoration procedure is unavailable.
 
-After a supported restore, verify readiness, the correct targets, and saved
-content. Review schedule holds and use explicit **Resume** where required; do not
-replay missed publications or unresolved operations to test the restored data.
+After restarting the current installation, verify readiness, the correct targets,
+and saved content. Review paused occurrences before selecting **Resume**.
+Use original-outcome review for unresolved operations.
 
 ## Deleting, uninstalling, and retention
 

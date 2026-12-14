@@ -4,7 +4,26 @@ import {withRecordDom,recordNode} from './record-test-dom.mjs';
 import {LibraryPanel} from '../../custom_components/vestahome/frontend/library-panel.js';
 import {LibraryBoardPresentation} from '../../custom_components/vestahome/frontend/library-board-presentation.js';
 import {adoptLibraryBoardRecords} from '../../custom_components/vestahome/frontend/library-board-rows.js';
-import {LibraryMoveProjection} from '../../custom_components/vestahome/frontend/library-move-projection.js';
+import {LibraryMoveProjection,projectBoardPeerWindow} from '../../custom_components/vestahome/frontend/library-move-projection.js';
+
+test('Metadata-only peer edits retain a verified frame and reject a recaptured row or a mismatched scope',()=>{
+  const savedId='saved',category='folder',captured_utc='2026-12-01T12:00:00Z';
+  const prior={id:'board',revision:'1',category_id:category,name:'Before',captured_utc,message:[['A']]};
+  const edit={id:prior.id,revision:'2',category_id:category,name:'After',captured_utc,tags:['NewTag']};
+  const categories={generation:'1',counts:{active:'2',saved_active:'0'},entries:[
+    {id:savedId,name:'Saved',active_count:'0'},{id:category,name:'Folder',active_count:'2'},
+  ]};
+  const counts={active:'2',saved_active:'0',entries:{[savedId]:'0',[category]:'2'}};
+  const scope={category,savedId,trashed:false,hasContinuation:true};
+  const project=(edits,proof=counts)=>projectBoardPeerWindow([prior],categories,'2',{edits,counts:proof},scope);
+  const next=project([edit]);
+  assert.equal(next.retainsBoardWindow,true);
+  assert.equal(next.entries[0].name,'After');
+  assert.equal(next.entries[0].message,prior.message);
+  assert.equal(next.entries[0].revision,'2');
+  assert.equal(project([{...edit,captured_utc:'2026-12-02T12:00:00Z'}]),null);
+  assert.equal(project([edit],{...counts,active:'1'}),null);
+});
 import {ADVANCED_LABELS,ROTATION_LABELS} from '../../custom_components/vestahome/frontend/board-labels.js';
 import {UI_LABELS} from '../../custom_components/vestahome/frontend/shared-labels.js';
 

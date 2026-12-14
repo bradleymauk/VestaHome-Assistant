@@ -5,7 +5,6 @@ from uuid import uuid4
 from .domain.library import _identity
 from .domain.rotation_execution import SlotOutcome, valid_name
 
-TABLE = "rotation_delivery_feed"
 STATEMENT = (
     "CREATE TABLE rotation_delivery_feed(sequence INTEGER PRIMARY KEY, token TEXT NOT NULL,"
     " run TEXT, name TEXT, first INTEGER CHECK(first IN (0,1))) STRICT"
@@ -14,20 +13,9 @@ WINDOW = 4096
 PAGE = 64
 
 
-def present(connection):
-    return (
-        connection.execute("SELECT 1 FROM sqlite_schema WHERE name=?", (TABLE,)).fetchone()
-        is not None
-    )
-
-
 def validate(connection):
     from .library_database import LibraryStorageError
 
-    if connection.execute("SELECT sql FROM sqlite_schema WHERE name=?", (TABLE,)).fetchone() != (
-        STATEMENT,
-    ):
-        raise LibraryStorageError("invalid_library_store")
     rows = connection.execute(
         "SELECT * FROM rotation_delivery_feed ORDER BY sequence LIMIT ?", (WINDOW + 2,)
     ).fetchall()
@@ -43,21 +31,21 @@ def validate(connection):
         expected += 1
 
 
-def initialize(connection):
-    if not present(connection):
-        connection.execute(STATEMENT)
-        connection.execute(
-            "INSERT INTO rotation_delivery_feed VALUES(0,?,NULL,NULL,NULL)", (str(uuid4()),)
-        )
+def seed(connection):
+    connection.execute(
+        "INSERT INTO rotation_delivery_feed VALUES(0,?,NULL,NULL,NULL)", (str(uuid4()),)
+    )
 
 
-def append(connection, run):
-    initialize(connection)
+def append(connection, run, *, schema="main"):
     sequence = (
-        connection.execute("SELECT MAX(sequence) FROM rotation_delivery_feed").fetchone()[0] + 1
+        connection.execute(
+            f"SELECT MAX(sequence) FROM {schema}.rotation_delivery_feed"  # noqa: S608 -- admitted schema
+        ).fetchone()[0]
+        + 1
     )
     connection.execute(
-        "INSERT INTO rotation_delivery_feed VALUES(?,?,?,?,?)",
+        f"INSERT INTO {schema}.rotation_delivery_feed VALUES(?,?,?,?,?)",  # noqa: S608 -- admitted schema
         (
             sequence,
             str(uuid4()),
@@ -67,12 +55,12 @@ def append(connection, run):
         ),
     )
     connection.execute(
-        "DELETE FROM rotation_delivery_feed WHERE sequence BETWEEN 1 AND ?", (sequence - WINDOW,)
+        f"DELETE FROM {schema}.rotation_delivery_feed WHERE sequence BETWEEN 1 AND ?",
+        (sequence - WINDOW,),
     )
 
 
 def read(connection, request):
-    initialize(connection)
     high, last = connection.execute(
         "SELECT sequence,token FROM rotation_delivery_feed ORDER BY sequence DESC LIMIT 1"
     ).fetchone()

@@ -3,8 +3,11 @@
 import unittest
 from unittest.mock import patch
 
+from custom_components.vestahome import connected_library_delta
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.connected_access import COLOR_FIELD
+from custom_components.vestahome.domain.library import LibraryError
+from custom_components.vestahome.library_records import LibraryRecords
 from tests.test_connected_library import CANDLE, ConnectedLibraryFixture
 
 
@@ -21,6 +24,37 @@ class ConnectedLibraryDeltaTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertEqual(delta["entries"][0]["name"], "Peer edited")
         self.assertEqual(delta["entries"][0]["revision"], "2")
 
+    def test_edit_receipts_project_metadata_without_a_board_frame(self):
+        board = self.create(name="Receipt metadata")
+        edited_board = connected_library_delta._edited_board
+
+        def metadata_only(*args):
+            with patch.object(LibraryRecords, "item", side_effect=AssertionError("Frame read")):
+                return edited_board(*args)
+
+        for command, change in (
+            ("rename", {"name": "Receipt renamed"}),
+            ("edit", {"name": "Receipt edited", "category_id": SAVED_CATEGORY_ID}),
+            ("set_tags", {"tags": ["Updated"]}),
+        ):
+            with (
+                self.subTest(command=command),
+                patch.object(connected_library_delta, "_edited_board", side_effect=metadata_only),
+            ):
+                result, request = self.delta(command, self.item_arguments(board) | change)
+                (entry,) = result["delta"]["entries"]
+                self.assertTrue(entry["frame_unchanged"])
+                self.assertNotIn("message", entry)
+                self.assertEqual(
+                    self.request("alice", "reconcile", token=request["token"]),
+                    {key: value for key, value in result.items() if key != "delta"},
+                )
+                updated = self.request("alice", "get", identity=board["id"])
+                self.assertEqual(updated["message"], board["message"])
+                self.assertEqual(updated["revision"], entry["revision"])
+                board = updated
+        self.assertEqual(board["tags"], ["Updated"])
+
     def test_linked_rename_and_edit_keep_full_refresh_for_restored_original(self):
         for command in ("rename", "edit"):
             with self.subTest(command=command):
@@ -36,9 +70,46 @@ class ConnectedLibraryDeltaTests(ConnectedLibraryFixture, unittest.TestCase):
                 arguments = self.item_arguments(board) | {"name": "Detached " + command}
                 if command == "edit":
                     arguments["category_id"] = SAVED_CATEGORY_ID
-                self.execute("admin", command, arguments, confirmed=True)
+                outcome, _request = self.delta(command, arguments, actor="admin", confirmed=True)
+                self.assertNotIn("delta", outcome)
                 self.assertIsNone(self.peer_read(base, actor="owner"))
                 self.assertFalse(self.request("owner", "get", identity=CANDLE)["hidden"])
+
+    def test_failed_linked_edit_does_not_unhide_the_original_or_write_a_receipt(self):
+        review = self.request("owner", "review_original", identity=CANDLE)
+        result = self.execute(
+            "owner", "replace_original", {"review": review, "message": self.message}, confirmed=True
+        )
+        board = self.request("admin", "get", identity=result["references"][0][0])
+        arguments = self.item_arguments(board) | {
+            "name": "Detached",
+            "category_id": SAVED_CATEGORY_ID,
+        }
+        prepared, generation = self.prepare("admin", "edit", arguments)
+        token = prepared["token"]
+        request = dict(
+            command="edit",
+            arguments=arguments,
+            generation=generation,
+            token=token,
+            confirmed=prepared["confirmation_required"],
+        )
+        path = self.repository.database._path
+        before = path.read_bytes()
+        with (
+            patch.object(
+                LibraryRecords, "write_item_metadata", side_effect=LibraryError("synthetic")
+            ),
+            self.assertRaisesRegex(LibraryError, "synthetic"),
+        ):
+            self.request("admin", "execute", **request)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertIsNone(self.request("admin", "reconcile", token=token))
+        self.assertTrue(self.request("owner", "get", identity=CANDLE)["hidden"])
+        self.assertEqual(self.request("admin", "get", identity=board["id"]), board)
+        committed = self.request("admin", "execute", **request)
+        self.assertEqual(self.request("admin", "reconcile", token=token), committed)
+        self.assertFalse(self.request("owner", "get", identity=CANDLE)["hidden"])
 
     def test_peer_retains_ordinary_rename_and_tags_with_exact_receipts(self):
         board = self.create("bob")
@@ -98,7 +169,23 @@ class ConnectedLibraryDeltaTests(ConnectedLibraryFixture, unittest.TestCase):
             self.assertIsNone(self.peer_read(self.generation()))
         self.assertIn("reason=generation_window", captured.output[0])
 
-    def peer_read(self, base, actor="alice", revision=None, *, compact=False):
+    def test_flagship_metadata_peer_reply_does_not_decode_frames(self):
+        public = self.create("bob", "Edited public Board")
+        private = self.create("bob", "Edited private Board", private=True)
+        base = self.generation()
+        for board in (public, private):
+            self.execute("bob", "set_tags", self.item_arguments(board) | {"tags": ["PeerEdit"]})
+        delta = self.peer_read(base, compact=True, board_metadata=True, users_only=True)
+        self.assertEqual(delta["entries"], [])
+        (edit,) = delta["board_edits"]
+        self.assertEqual(
+            (edit["id"], edit["revision"], edit["tags"]), (public["id"], "2", ["PeerEdit"])
+        )
+        self.assertEqual(delta["active_counts"]["active"], "1")
+        self.assertNotIn("message", str(delta))
+        self.assertNotIn(private["id"], str(delta))
+
+    def peer_read(self, base, actor="alice", revision=None, *, compact=False, **options):
         policy = self.request(actor, "policy")
         return self.request(
             actor,
@@ -108,6 +195,7 @@ class ConnectedLibraryDeltaTests(ConnectedLibraryFixture, unittest.TestCase):
             base_generation=base,
             policy_revision=policy["policy_revision"] if revision is None else revision,
             **({"compact_moves": True} if compact else {}),
+            **options,
         )["delta"]
 
     def test_peer_catches_up_multiple_commits_without_disclosing_private_ids(self):
@@ -166,6 +254,38 @@ class ConnectedLibraryDeltaTests(ConnectedLibraryFixture, unittest.TestCase):
             delta=1,
         )
         return self.request(actor, "execute", **request), request
+
+    def test_saved_edit_projects_only_the_committed_board_and_recovers_the_original(self):
+        board = self.create("bob", "Edited board")
+        category = self.execute("admin", "add_category", {"name": "Destination"})["references"][0][
+            0
+        ]
+        base = self.generation()
+        with (
+            patch.object(LibraryRecords, "item", side_effect=AssertionError("Board frame opened")),
+            patch.object(
+                LibraryRecords, "write_item", side_effect=AssertionError("Board frame written")
+            ),
+        ):
+            result, request = self.delta(
+                "edit",
+                self.item_arguments(board) | {"name": "Renamed board", "category_id": category},
+                actor="bob",
+            )
+        (entry,) = result["delta"]["entries"]
+        self.assertEqual(result["delta"]["base_generation"], base)
+        self.assertEqual([entry["id"], entry["revision"]], result["references"][0])
+        self.assertEqual(entry["name"], "Renamed board")
+        self.assertEqual(entry["category_id"], category)
+        self.assertTrue(entry["frame_unchanged"])
+        self.assertNotIn("message", entry)
+        saved = self.request(
+            "bob", "get", identity=board["id"], expected_revision=entry["revision"]
+        )
+        self.assertEqual(saved["message"], self.message)
+        recovered = self.request("bob", "reconcile", token=request["token"])
+        self.assertEqual(recovered, {key: value for key, value in result.items() if key != "delta"})
+        self.assertEqual(self.generation(), result["generation"])
 
     def test_create_and_overwrite_only_project_receipt_rows_in_page_order(self):
         self.create("bob", "Unrelated", True)
@@ -226,9 +346,12 @@ class ConnectedLibraryDeltaTests(ConnectedLibraryFixture, unittest.TestCase):
         self.execute("admin", "add_category", {"name": "Second"})
         categories = self.request("admin", "categories")["entries"]
         target = next(row["id"] for row in categories if row["name"] == "Second")
-        moved, _ = self.delta("move", self.item_arguments(item) | {"category_id": target})
+        with patch.object(LibraryRecords, "item", side_effect=AssertionError("Board frame opened")):
+            moved, _ = self.delta("move", self.item_arguments(item) | {"category_id": target})
         (entry,) = moved["delta"]["entries"]
         self.assertEqual(entry["category_id"], target)
+        self.assertTrue(entry["frame_unchanged"])
+        self.assertEqual(entry["captured_utc"], item["captured_utc"])
         self.assertNotIn("message", entry)
 
         order = [row["id"] for row in categories if row["id"] not in {target, SAVED_CATEGORY_ID}]

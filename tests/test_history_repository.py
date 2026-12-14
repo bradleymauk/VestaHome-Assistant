@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -23,13 +24,14 @@ from custom_components.vestahome.history_repository import HistoryRepository
 
 def capture(index=0, *, source="physical"):
     message = LogicalMessage([["A" if index % 2 else "Blank"] * 22 for _ in range(6)])
+    published = datetime(2026, 10, 18, 10, tzinfo=UTC) + timedelta(seconds=index)
     return HistoryRecord(
         HistorySummary(
             str(uuid4()),
             "synthetic_target",
             "Private synthetic target",
             source,
-            "2026-10-18T10:00:00Z",
+            published.isoformat().replace("+00:00", "Z"),
         ),
         message,
     )
@@ -66,7 +68,8 @@ class HistoryTests(unittest.TestCase):
             state, summaries = self.store.list_metadata()
         reads = [sql.lower() for sql in statements if "from entries" in sql.lower()]
         self.assertTrue(reads)
-        self.assertFalse(any("payload" in sql for sql in reads))
+        payload_reads = [sql for sql in reads if "payload" in sql]
+        self.assertTrue(all("where substr(payload," in sql for sql in payload_reads))
         self.assertEqual((state, summaries), (saved, (record.summary,)))
         self.assertFalse(hasattr(summaries[0], "message"))
         self.assertEqual(self.store.get(record.summary.identity, state.revision), record)
@@ -80,14 +83,15 @@ class HistoryTests(unittest.TestCase):
 
     def test_physical_note_capture_preserves_product_and_target_after_reopen(self):
         from custom_components.vestahome.domain.message import NoteMessage
-        from tests.note_history_fixture import prepare_offline_candidate
 
-        admitted = prepare_offline_candidate(self.store)
+        path = self.path.with_name("typed-history.sqlite3")
+        store = HistoryRepository(path)
+        admitted = store.create()
         flagship = capture()
         note = HistoryRecord(replace(capture().summary, product="Note"), NoteMessage.blank())
-        self.append(flagship, admitted.revision)
-        saved = self.append(note, admitted.revision + 1)
-        reopened = HistoryRepository(self.path)
+        store.append(flagship, PublishStatus.ACKNOWLEDGED, admitted.revision)
+        saved = store.append(note, PublishStatus.ACKNOWLEDGED, admitted.revision + 1)
+        reopened = HistoryRepository(path)
         self.assertEqual(reopened.validate_startup(), saved)
         state, rows = reopened.list_metadata()
         self.assertCountEqual(rows, (note.summary, flagship.summary))
@@ -108,7 +112,7 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(self.store.list_metadata(), (self.initial, ()))
 
     def test_virtual_and_physical_are_distinct_and_passive_reads_do_not_append(self):
-        physical, virtual = capture(), capture(source="playground")
+        physical, virtual = capture(), capture(1, source="playground")
         self.append(physical)
         self.append(virtual, 1)
         for _ in range(3):

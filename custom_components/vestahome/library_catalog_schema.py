@@ -1,8 +1,8 @@
-"""Fresh-file schema-six catalog initialization, never migration or registration.
+"""Initialize the catalog inside an explicitly fresh Library transaction.
 
 The caller owns a fresh file, same-thread connection and explicit transaction.
 Original logical payloads remain package-owned; SQL stores only the authenticated
-registry and local overlays. The standalone schema-four owner remains unchanged.
+registry and local overlays.
 """
 
 import hashlib
@@ -11,18 +11,14 @@ from functools import lru_cache
 from .domain._library_names import SAVED_CATEGORY_ID
 from .domain.graphic_catalog import parse_catalog
 from .domain.library_names import comparison_key
-from .library_database import APPLICATION_ID, LibraryStorageError, _identity, _off_loop
-from .library_schema import create_schema
+from .library_database import LibraryStorageError, _identity, _off_loop
 
-CATALOG_SCHEMA_VERSION = 6
 CATALOG_ID = "vestahome-flagship-graphics"
 
 
-def catalog_statements(*, version=CATALOG_SCHEMA_VERSION):
+def catalog_statements():
     """Exact candidate extension; original payloads are deliberately not columns."""
-    if type(version) is not int or version not in (5, CATALOG_SCHEMA_VERSION, 7):
-        raise LibraryStorageError("unsupported_library_schema")
-    statements = (
+    return (
         "CREATE TABLE catalog_state (singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
         "catalog_id TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>0), "
         "manifest_sha256 BLOB NOT NULL CHECK(length(manifest_sha256)=32)) STRICT",
@@ -38,7 +34,6 @@ def catalog_statements(*, version=CATALOG_SCHEMA_VERSION):
         "CREATE INDEX catalog_category_order ON catalog_overlays(category_id,hidden,rank DESC,id)",
         "CREATE TABLE catalog_deletions (id TEXT PRIMARY KEY REFERENCES catalog_assets(id), deleted_utc TEXT NOT NULL) STRICT",
     )
-    return statements if version >= CATALOG_SCHEMA_VERSION else statements[:-1]
 
 
 def baseline(text):
@@ -68,15 +63,9 @@ def asset_row(asset, rank):
     )
 
 
-def initialize_catalog_candidate(connection, text, collection_id, *, products=False):
-    """Initialize only an empty explicitly owned transaction, never an old store.
-
-    No COMMIT, path creation, upgrade, reset or fallback is performed here. The
-    caller must roll back after any failure and verify before committing.
-    """
+def require_fresh_catalog_transaction(connection):
+    """Require a blank database in an explicitly owned write transaction."""
     _off_loop()
-    catalog, digest = baseline(text)
-    identity = _identity(collection_id)
     if (
         not connection.in_transaction
         or connection.execute("PRAGMA application_id").fetchone() != (0,)
@@ -86,7 +75,12 @@ def initialize_catalog_candidate(connection, text, collection_id, *, products=Fa
         or connection.execute("PRAGMA trusted_schema").fetchone() != (0,)
     ):
         raise LibraryStorageError("catalog_candidate_requires_fresh_transaction")
-    create_schema(connection, identity, products=products, connected_products=products)
+
+
+def seed_catalog(connection, text):
+    """Install the authenticated catalog inside the caller's fresh base schema."""
+    _off_loop()
+    catalog, digest = baseline(text)
     for statement in catalog_statements():
         connection.execute(statement)
     count = len(catalog.categories)
@@ -117,23 +111,18 @@ def initialize_catalog_candidate(connection, text, collection_id, *, products=Fa
         "UPDATE collection SET category_count=?,next_order=? WHERE singleton=1",
         (count + 1, len(catalog.assets)),
     )
-    connection.execute(f"PRAGMA application_id={APPLICATION_ID}")
-    connection.execute(f"PRAGMA user_version={CATALOG_SCHEMA_VERSION}")
 
 
-def validate_catalog_records(records, text, check_deadline, *, version=CATALOG_SCHEMA_VERSION):
+def validate_catalog_records(records, text, check_deadline):
     """Extend the full existing read-only validator; fixed-size registry only."""
     catalog, digest = baseline(text)
     connection = records.connection
     from .library_records import _timestamp
 
-    if version >= CATALOG_SCHEMA_VERSION:
-        for identity, timestamp in connection.execute(
-            "SELECT id,deleted_utc FROM catalog_deletions"
-        ):
-            check_deadline()
-            _identity(identity)
-            _timestamp(timestamp)
+    for identity, timestamp in connection.execute("SELECT id,deleted_utc FROM catalog_deletions"):
+        check_deadline()
+        _identity(identity)
+        _timestamp(timestamp)
 
     def require(condition):
         if not condition:

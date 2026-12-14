@@ -4,7 +4,9 @@ import hashlib
 import json
 import re
 
+from .assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
 from .connected_access import Resource, evaluate, group_identity
+from .history import NOTE_HISTORY_TARGET
 from .scheduling import ScheduleError, instant, is_quiet, local_time, zone
 
 
@@ -13,7 +15,17 @@ def signature(entry):
     clock = entry["local"] if entry["repeat"] == "once" else local.strftime("%H:%M")
     if entry["repeat"] == "weekly":
         clock += ":" + str(local.weekday())
-    fields = [entry[key] for key in ("target_id", "repeat", "message", "options", "zone")]
+    target, message = entry["target_id"], entry["message"]
+    if (
+        target == VIRTUAL_NOTE_PLAYBACK_TARGET_ID
+        and isinstance(message, dict)
+        and message.get("kind") == "board"
+        and message.get("product") == "Note"
+    ):
+        # Preserve the signed approval identity of existing virtual Note Boards.
+        # A Note Rotation has always signed its typed delivery target and content.
+        target, message = NOTE_HISTORY_TARGET, message["frame"]
+    fields = [target, entry["repeat"], message, entry["options"], entry["zone"]]
     return hashlib.sha256(
         json.dumps([clock, *fields], sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
@@ -101,6 +113,25 @@ def approved(entry):
     return value is not None and value["definition"] == signature(entry)
 
 
+def validate_approval_fingerprint(owner, fingerprint):
+    if (owner.get("approval") is None) != (fingerprint is None) or (
+        fingerprint is not None
+        and (type(fingerprint) is not str or re.fullmatch(r"[a-f0-9]{64}", fingerprint) is None)
+    ):
+        raise ScheduleError("invalid_schedule_store")
+
+
+def validate_definition_id(value):
+    if type(value) is not str or re.fullmatch(r"[a-f0-9]{64}", value) is None:
+        raise ScheduleError("invalid_schedule_store")
+
+
+def approved_metadata(entry):
+    """Project approval from verified occurrence metadata, never for delivery admission."""
+    approval = entry.get("ownership", {}).get("approval")
+    return approval is not None and approval["definition"] == entry["approval_fingerprint"]
+
+
 def can_retime(access, schedule):
     view = evaluate(access.principal, "View", schedule)
     if view == "Redacted":
@@ -157,7 +188,7 @@ def quiet_from_shared(value):
     )
 
 
-def project(access, entry, quiet, *, payload=False, profiles=None):
+def project(access, entry, quiet, *, payload=False, profiles=None, metadata=False):
     from ..publication_author import ASSISTANT_ACTOR
     from .scheduling import instant
 
@@ -186,7 +217,7 @@ def project(access, entry, quiet, *, payload=False, profiles=None):
         label="Private scheduled message" if redacted else "Scheduled message",
         creator_computer=None if redacted else entry["ownership"]["creator"],
         quiet_conflict=due is not None and is_quiet(quiet, due, entry["zone"]),
-        quiet_approved=approved(entry),
+        quiet_approved=approved_metadata(entry) if metadata else approved(entry),
     )
     profile = (profiles or {}).get(schedule.owner, {}) if not redacted else {}
     row.update(
@@ -207,10 +238,10 @@ def project(access, entry, quiet, *, payload=False, profiles=None):
         row["reason"] = ""
     if payload and not redacted:
         row.update(message=entry["message"], options=entry["options"])
-    if (
-        not redacted
-        and type(entry["message"]) is dict
-        and entry["message"].get("kind") == "rotation"
+    if not redacted and (
+        entry["content_kind"] == "rotation"
+        if metadata
+        else type(entry["message"]) is dict and entry["message"].get("kind") == "rotation"
     ):
         row["content_kind"] = "rotation"
     return row

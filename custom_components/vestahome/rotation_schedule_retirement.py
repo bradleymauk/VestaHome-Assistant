@@ -13,7 +13,7 @@ from .domain.scheduling import retain_missed
 
 
 def reconcile(host):
-    state = host.store.snapshot()
+    state = host.store.read_rotation_sources()
     if state["state"] != "ready" or "connected" not in state:
         return
 

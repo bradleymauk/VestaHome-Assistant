@@ -247,7 +247,9 @@ class RotationSchedulingTests(ConnectedRotationTests):
         await self.library.scheduler.tick()
         self.assertEqual(1, len(self.sends))
 
-    async def add_rotation(self, actor="alice", private_source=False, mixed=False, *, local=None):
+    async def add_rotation(
+        self, actor="alice", private_source=False, mixed=False, *, local=None, confirmed=False
+    ):
         self.library.connected_rotations.clock = lambda: self.now
         definition, _, _ = await self.rotation(actor, private=private_source)
         if mixed:
@@ -273,10 +275,47 @@ class RotationSchedulingTests(ConnectedRotationTests):
             ),
         )
         page = await self.send(
-            actor, "schedule_rotation_change", change=change, private=True, confirmed=False
+            actor, "schedule_rotation_change", change=change, private=True, confirmed=confirmed
         )
         await self.library.scheduler.tick()
         return identity, page, change
+
+    async def test_schedule_quiet_hours_approval_admits_only_the_initial_rotation_slot(self):
+        from custom_components.vestahome.domain.rotation_execution import SlotOutcome
+        from custom_components.vestahome.domain.rotations import TICKS_PER_MINUTE
+        from tests import test_connected_scheduling as fixture
+
+        await fixture.ConnectedScheduleTests.enable_quiet(self)
+        host = self.library.connected_rotations
+        elapsed = [0]
+        host.runtime.clock = lambda: elapsed[0]
+        _, page, change = await self.add_rotation("admin", confirmed=True)
+        self.assertTrue(page["entries"][0]["quiet_approved"])
+        self.now += timedelta(minutes=5)
+        await self.library.scheduler.tick()
+        (run,) = await host.call(host.store.history, 100)
+        self.assertEqual(run.last.outcome, SlotOutcome.PUBLISHED)
+        self.assertEqual(len(self.sends), 1)
+
+        self.now += timedelta(minutes=5)
+        elapsed[0] = 5 * TICKS_PER_MINUTE
+        await self.library.scheduler.tick()
+        original = await self.send(
+            "admin",
+            "rotation_publish_original",
+            collection=self.library.service._startup_collection,
+            operation=str(run.id),
+        )
+        self.assertEqual((original["state"], original["acknowledged_slots"]), ("blocked", 1))
+        schedule = await self.send(
+            "admin",
+            "schedule_original",
+            store_id=change["store_id"],
+            operation=change["request_id"],
+        )
+        self.assertEqual(schedule["outcome"], "committed")
+        await self.library.scheduler.tick()
+        self.assertEqual(len(self.sends), 1)
 
     async def test_retirement_prunes_all_pending_occurrences_and_restore_cannot_reenroll(self):
         identity, _, change = await self.add_rotation(mixed=True)

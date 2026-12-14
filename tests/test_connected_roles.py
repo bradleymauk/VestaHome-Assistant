@@ -3,11 +3,14 @@
 import json
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
+from threading import Barrier
+from unittest.mock import patch
 
-from custom_components.vestahome.computer_policy import ComputerPolicyStore
-from custom_components.vestahome.connected_role_store import ConnectedRoleStore
+from custom_components.vestahome.connected_role_store import ConnectedRoleStore, open_role_rows
 from custom_components.vestahome.domain.connected_access import (
     ACTIONS,
     COLOR_FIELD,
@@ -105,7 +108,7 @@ class ConnectedRoleStoreTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.path = Path(temporary.name) / "roles.json"
+        self.path = Path(temporary.name) / "roles.sqlite3"
         self.store = ConnectedRoleStore(self.path)
 
     def enroll(self, client="desktop", user="user", token="token"):
@@ -160,6 +163,51 @@ class ConnectedRoleStoreTests(unittest.TestCase):
         self.assertEqual(self.store.resolve("desktop", "user", "token").role, "Owner")
         self.assertEqual(self.store.resolve("laptop", "second_user", "second_token").role, "Owner")
 
+    def test_competing_writers_claim_one_revision_and_only_the_winner_reaches_the_fence(self):
+        revision = self.enroll()["revision"]
+        start = Barrier(2)
+        claims = []
+
+        def approve(client):
+            owner = ConnectedRoleStore(self.path)
+            start.wait(timeout=5)
+            try:
+                owner.set_approval(
+                    revision, "desktop", True, before_commit=lambda: claims.append(client)
+                )
+            except ApprovalError:
+                return False
+            return True
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            results = list(workers.map(approve, ("first", "second")))
+        self.assertEqual(sum(results), 1)
+        self.assertEqual(len(claims), 1)
+        reopened = ConnectedRoleStore(self.path).read()
+        self.assertEqual(reopened["revision"], revision + 1)
+        self.assertTrue(reopened["computers"]["desktop"]["approved"])
+
+    def test_mutation_touches_only_changed_role_rows(self):
+        self.enroll()
+        self.enroll("laptop", "other_user", "other_token")
+        statements = []
+
+        @contextmanager
+        def observe(*args, **kwargs):
+            with open_role_rows(*args, **kwargs) as connection:
+                if kwargs.get("write"):
+                    connection.set_trace_callback(statements.append)
+                yield connection
+
+        with patch("custom_components.vestahome.connected_role_store.open_role_rows", observe):
+            self.approve()
+        writes = [sql for sql in statements if sql.startswith(("DELETE ", "INSERT ", "UPDATE "))]
+        self.assertEqual(len(writes), 2)
+        self.assertTrue(writes[0].startswith("INSERT INTO role_state "))
+        self.assertTrue(writes[1].startswith("INSERT INTO role_computers "))
+        self.assertIn("'desktop'", writes[1])
+        self.assertNotIn("'laptop'", writes[1])
+
     def test_stale_review_spoofed_binding_restore_and_missing_file_fail_closed(self):
         self.enroll()
         value = self.approve()
@@ -203,9 +251,9 @@ class ConnectedRoleStoreTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), before)
 
     def test_v1_or_damaged_registered_files_are_not_migrated_or_reset(self):
-        old = ComputerPolicyStore(self.path)
-        old.change(0, lambda data: None)
-        before = self.path.read_bytes()
+        before = b'{"version":1,"revision":1,"computers":{}}'
+        self.path.write_bytes(before)
+        self.store.marker.write_bytes(b"computers-v1\n")
         with self.assertRaises(ApprovalError):
             self.store.read()
         self.assertEqual(self.path.read_bytes(), before)

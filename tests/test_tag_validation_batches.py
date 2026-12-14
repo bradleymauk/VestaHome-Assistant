@@ -1,4 +1,4 @@
-"""Bounded admission preserves exact indexes and deadlines on disposable data."""
+"""Validate and update authoritative Board tag rows on disposable data."""
 
 import sqlite3
 import unittest
@@ -6,7 +6,11 @@ import unittest
 from custom_components.vestahome.connected_library_records import ConnectedRecords
 from custom_components.vestahome.domain.hashtags import HashtagSet
 from custom_components.vestahome.library_database import LibraryStorageError
-from custom_components.vestahome.library_tag_records import validate_item_tags
+from custom_components.vestahome.library_tag_records import (
+    read_board_tags,
+    validate_item_tags,
+    write,
+)
 
 
 class TagValidationBatchTests(unittest.TestCase):
@@ -14,42 +18,46 @@ class TagValidationBatchTests(unittest.TestCase):
         self.connection = sqlite3.connect(":memory:")
         self.addCleanup(self.connection.close)
         self.connection.executescript(
-            "CREATE TABLE item_tags(id TEXT PRIMARY KEY,payload TEXT);"
-            "CREATE TABLE item_tag_keys(id TEXT,tag_key TEXT,display TEXT);"
+            "CREATE TABLE item_tag_keys(id TEXT,tag_key TEXT,display TEXT,slot INTEGER,"
+            "PRIMARY KEY(id,tag_key),UNIQUE(id,slot));"
             "CREATE TABLE catalog_overlays(replacement_id TEXT);"
         )
         tags = HashtagSet(("Straße", "Work"))
         self.connection.executemany(
-            "INSERT INTO item_tags VALUES(?,?)", ((str(i), tags.to_json()) for i in range(130))
-        )
-        self.connection.executemany(
-            "INSERT INTO item_tag_keys VALUES(?,?,?)",
-            ((str(i), tag.key, tag.display) for i in range(130) for tag in tags.tags),
+            "INSERT INTO item_tag_keys VALUES(?,?,?,?)",
+            (
+                (str(i), tag.key, tag.display, slot)
+                for i in range(130)
+                for slot, tag in enumerate(tags.tags)
+            ),
         )
         self.records = ConnectedRecords(self.connection, 0)
 
     def validate(self):
         validate_item_tags(self.records, lambda: None)
 
-    def test_three_batches_are_read_only_and_bound_index_queries(self):
+    def test_streamed_scan_uses_one_read_with_no_per_board_queries(self):
         statements = []
         self.connection.set_trace_callback(statements.append)
         self.connection.execute("PRAGMA query_only=ON")
         self.validate()
-        self.assertEqual(sum("SELECT id,tag_key,display" in sql for sql in statements), 3)
-        self.assertEqual(sum("SELECT 1 FROM sqlite_schema" in sql for sql in statements), 1)
-        self.assertEqual(sum("SELECT 1 FROM catalog_overlays" in sql for sql in statements), 3)
+        self.assertEqual(sum(sql.startswith("SELECT") for sql in statements), 1)
 
-    def test_corrupt_last_batch_index_is_refused(self):
-        self.connection.execute("DELETE FROM item_tag_keys WHERE id='129'")
+    def test_corrupt_key_is_refused(self):
+        self.connection.execute(
+            "UPDATE item_tag_keys SET tag_key='wrong' WHERE id='129' AND slot=1"
+        )
         with self.assertRaisesRegex(LibraryStorageError, "invalid_library_store"):
             self.validate()
 
-    def test_extra_index_and_protected_catalog_tags_are_refused(self):
-        self.connection.execute("INSERT INTO item_tag_keys VALUES('129','extra','extra')")
+    def test_more_than_five_rows_and_protected_catalog_tags_are_refused(self):
+        self.connection.executemany(
+            "INSERT INTO item_tag_keys VALUES('129',?,?,?)",
+            ((f"tag{i}", f"Tag{i}", i) for i in range(2, 6)),
+        )
         with self.assertRaisesRegex(LibraryStorageError, "invalid_library_store"):
             self.validate()
-        self.connection.execute("DELETE FROM item_tag_keys WHERE tag_key='extra'")
+        self.connection.execute("DELETE FROM item_tag_keys WHERE id='129' AND slot>=2")
         self.connection.execute("INSERT INTO catalog_overlays VALUES('129')")
         with self.assertRaisesRegex(LibraryStorageError, "invalid_library_store"):
             self.validate()
@@ -67,13 +75,27 @@ class TagValidationBatchTests(unittest.TestCase):
             validate_item_tags(self.records, deadline)
         self.validate()
 
-    def test_empty_tags_need_no_catalog_reads_and_missing_catalog_is_supported(self):
-        self.connection.execute("UPDATE item_tags SET payload='[]'")
-        self.connection.execute("DELETE FROM item_tag_keys")
-        self.connection.execute("DROP TABLE catalog_overlays")
+    def test_edits_only_write_changed_tag_rows_and_reuse_open_slots(self):
         statements = []
         self.connection.set_trace_callback(statements.append)
-        self.validate()
-        self.assertFalse(
-            any("sqlite_schema" in sql or "catalog_overlays" in sql for sql in statements)
+
+        def changes():
+            return [sql for sql in statements if sql.startswith(("UPDATE", "INSERT", "DELETE"))]
+
+        write(self.records, "129", HashtagSet(("Straße", "Work")))
+        self.assertEqual(changes(), [])
+        write(self.records, "129", HashtagSet(("Straße", "WORK", "Test")))
+        self.assertEqual([sql.split()[0] for sql in changes()], ["UPDATE", "INSERT"])
+        self.assertEqual(
+            read_board_tags(self.connection, "129").display, ("Straße", "Test", "WORK")
         )
+        statements.clear()
+        write(self.records, "129", HashtagSet(("Straße", "Test", "Next")))
+        self.assertEqual([sql.split()[0] for sql in changes()], ["DELETE", "INSERT"])
+        self.assertEqual(
+            self.connection.execute(
+                "SELECT slot FROM item_tag_keys WHERE id='129' AND tag_key='next'"
+            ).fetchone(),
+            (1,),
+        )
+        self.validate()

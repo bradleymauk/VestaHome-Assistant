@@ -1,6 +1,7 @@
 """Verify product-specific Activity attribution in HA's disposable Recorder."""
 
 import json
+from uuid import UUID, uuid4
 
 import pytest
 from homeassistant.components.recorder.util import session_scope
@@ -12,7 +13,9 @@ from pytest_homeassistant_custom_component.components.recorder.common import (
 from sqlalchemy import text
 
 from custom_components.vestahome.activity import EVENT, emit, entity_for
-from custom_components.vestahome.note_playground import TARGET_ID
+from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
+from custom_components.vestahome.library_host import DATA_KEY
+from custom_components.vestahome.note_playground import STORAGE_KEY, TARGET_ID
 from tests.ha.test_playground import playground as playground
 
 
@@ -58,3 +61,37 @@ async def test_recorder_persists_only_typed_activity_metadata(hass, recorder_moc
     events = await recorder.async_add_executor_job(read_publication_activity, hass)
     assert len(events) == len(expected)
     assert {event["entry_id"]: event for event in events} == expected
+
+
+async def test_recorder_receives_activity_from_real_virtual_commits(
+    hass, recorder_mock, playground
+):
+    owner = hass.data[DATA_KEY]
+    delivery = owner.service.publication_activity
+    await playground.runtime_data.async_publish(LogicalMessage.blank())
+    note = hass.data[STORAGE_KEY]
+    command = {
+        "op": "publish_execute",
+        "collection": str(uuid4()),
+        "operation": str(uuid4()),
+        "revision": (await note.snapshot())["revision"],
+        "frame": NoteMessage.blank(),
+    }
+
+    async def admitted():
+        pass
+
+    committed = await note.publication(command, "a" * 64, admitted)
+    assert committed["receipt"]["committed"]
+    await note.publication({**command, "op": "publish_original"}, "a" * 64, admitted)
+    delivery.wake()
+    while delivery.task is not None:
+        await delivery.task
+    await async_recorder_block_till_done(hass)
+    events = await recorder_mock.async_add_executor_job(read_publication_activity, hass)
+    assert len(events) == 2
+    assert {event["entry_id"] for event in events} == {playground.entry_id, TARGET_ID}
+    assert len({event["activity_id"] for event in events}) == 2
+    assert all(
+        UUID(event["activity_id"]).version == 4 and event["occurred_utc"] for event in events
+    )

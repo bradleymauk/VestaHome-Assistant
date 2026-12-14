@@ -83,13 +83,17 @@ export async function refreshFixture({browsing=false,active=true}={}){
       case 'rotation_blank_source':result={id:'0fd4e1d3-afa4-5788-9408-0e1ca5c24eb2',name:'blank',immutable:true,message:{version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))},generation:state.generation,excluded_source:null};break;
       case 'categories':result={generation:state.generation,entries:[{id:root,name:'Saved',revision:'1',category_id:null,active_count:'0',deleted_count:'0'}],counts:{active:'0',deleted:'0',saved_active:'0',saved_deleted:'0'},next_cursor:null};break;
       case 'get_category':if(state.filterMissing)throw libraryError('category_missing');result={id:request.identity,name:'Saved',revision:'1'};break;
-      case 'get':{
-        if(request.identity!==source)throw libraryError('invalid_identity');
+      case 'get_boards':case 'get':{
+        const batch=request.op==='get_boards';
+        if(batch?request.identities.some(id=>id!==source):request.identity!==source)throw libraryError('invalid_identity');
         await state.sourceGate;
         if(state.sourceMode==='denied')throw libraryError('connected_unauthorized');
         if(state.sourceMode==='missing')throw libraryError('item_missing');
-        const common={id:source,name:'Source board',revision:'2',category_id:root,device_type:'Flagship',message};
-        result=state.sourceMode==='original'?{...common,is_original:true,hidden:false,purged:false,replacement_id:null}:{...common,is_original:false,ownership:{...ownership,private:state.sourceMode==='private-response'},trashed:state.sourceMode==='deleted',captured_utc:'2026-11-03T12:00:00Z',deleted_utc:state.sourceMode==='deleted'?'2026-11-03T13:00:00Z':null};break;
+        const common={id:source,name:'Source board',revision:'2',category_id:root,device_type:'Flagship',
+          ...(request.metadata_only?{can_move:true}:{message})};
+        result=state.sourceMode==='original'?{...common,is_original:true,hidden:false,purged:false,replacement_id:null}:{...common,is_original:false,ownership:{...ownership,private:state.sourceMode==='private-response'},trashed:state.sourceMode==='deleted',captured_utc:'2026-11-03T12:00:00Z',deleted_utc:state.sourceMode==='deleted'?'2026-11-03T13:00:00Z':null};
+        if(batch)result={generation:state.generation,entries:request.identities.map(()=>result),remaining_ids:[]};
+        break;
       }
       case 'rotation_metadata':if(state.savedPrivate)throw libraryError('connected_unauthorized');result={...saved,revision:state.savedRevision,trashed:!!state.savedDeleted};delete result.definition;break;
       case 'rotation_categories':result={format:1,generation:state.generation,entries:[{id:root,name:'Rotations',parent:null,revision:'1'},...(state.extraCategory?[{id:refreshId(4),name:'Another',parent:root,revision:'1'}]:[])],next:null};break;

@@ -47,6 +47,7 @@ class DeleteProfileTests(unittest.TestCase):
             self.assertGreater(report["profiled"][phase + ".sql.commit"]["calls"], 0)
             self.assertGreater(report["profiled"][phase + ".role.read"]["calls"], 0)
         self.assertGreater(report["profiled"]["execute.receipt.lookup"]["calls"], 0)
+        self.assertGreater(report["profiled"]["execute.delta.project"]["calls"], 0)
         self.assertGreater(report["profiled"]["prepare.receipt.reserve"]["calls"], 0)
 
 

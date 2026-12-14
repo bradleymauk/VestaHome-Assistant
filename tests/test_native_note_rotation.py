@@ -17,7 +17,7 @@ from custom_components.vestahome.domain.history import HistoryError, identity
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
 from custom_components.vestahome.domain.publication_content import decode, encode, product
-from custom_components.vestahome.domain.rotation_execution import RunStatus
+from custom_components.vestahome.domain.rotation_execution import RunStatus, SlotOutcome
 from custom_components.vestahome.domain.rotation_sources import CAPTURED_NOTE_SOURCE_ID
 from custom_components.vestahome.domain.rotations import (
     BoardRotation,
@@ -28,7 +28,7 @@ from custom_components.vestahome.domain.scheduling import ScheduleError, definit
 from custom_components.vestahome.errors import DeliveryUncertain, LocalApiError
 from custom_components.vestahome.frontend_targets import shared_execution_required
 from custom_components.vestahome.library_database import LibraryStorageError
-from custom_components.vestahome.library_repository import SqliteLibrary
+from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.library_service import LibraryService
 from custom_components.vestahome.native_rotation_host import (
     NativeRotationHost,
@@ -61,8 +61,7 @@ class NativeNoteRotationTests(unittest.IsolatedAsyncioTestCase):
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.addCleanup(self.pool.shutdown)
         self.store = ScheduleStore(root / "schedules.sqlite3")
-        repository = SqliteLibrary(root / "library.sqlite3")
-        await self.worker(repository.database.create)
+        repository = InstallationRepository(root / "content" / "library.sqlite3")
         await self.worker(self.store.initialize)
         self.service = LibraryService(repository, self.worker, schedules=self.store)
         self.addAsyncCleanup(self.service.async_close)
@@ -200,6 +199,10 @@ class NativeNoteRotationTests(unittest.IsolatedAsyncioTestCase):
         self.configure_flagship()
         await self.test_authority_change_between_slots_blocks_later_send()
 
+    async def test_flagship_delivery_can_settle_after_direct_authority_retires(self):
+        self.configure_flagship()
+        await self.test_note_delivery_can_settle_after_direct_authority_retires()
+
     async def test_flagship_quiet_hours_begin_between_slots_without_uncertain_send(self):
         self.configure_flagship()
         await self.test_quiet_hours_begin_between_slots_without_uncertain_send()
@@ -228,6 +231,19 @@ class NativeNoteRotationTests(unittest.IsolatedAsyncioTestCase):
                 )
             self.shared = True
         self.assertEqual(self.sent, [])
+
+    async def test_native_transaction_refuses_any_other_repository_before_sql(self):
+        def legacy_transaction(*_args, **_kwargs):
+            self.fail("Native Rotation opened a transaction on a retired repository")
+
+        with patch.object(
+            self.service, "_repository", SimpleNamespace(_transaction=legacy_transaction)
+        ):
+            for write in (False, True):
+                with self.assertRaisesRegex(ScheduleError, "connected_policy_required"):
+                    await self.worker(
+                        partial(self.native.transaction, legacy_transaction, write=write)
+                    )
 
     async def test_uncertain_original_requires_matching_review_and_never_resends(self):
         await self.create()
@@ -291,6 +307,31 @@ class NativeNoteRotationTests(unittest.IsolatedAsyncioTestCase):
         self.now += timedelta(minutes=5)
         self.elapsed = 5 * 600_000_000
         await self.scheduler.tick()
+        self.assertEqual(len(self.sent), 1)
+
+    async def test_note_delivery_can_settle_after_direct_authority_retires(self):
+        publish = self.target._async_publish_captured
+
+        async def retire_after_delivery(*args, **kwargs):
+            await publish(*args, **kwargs)
+            self.shared = True
+
+        self.target._async_publish_captured = retire_after_delivery
+        change, _ = await self.create()
+        await self.scheduler.tick()
+        self.now += timedelta(minutes=1)
+        await self.scheduler.tick()
+        run_id = next(iter(self.native.runtime.clocks.values()))[0]
+        original = await self.scheduler.call(self.native.store.original, run_id)
+        self.assertEqual(original.last.outcome, SlotOutcome.PUBLISHED)
+        self.assertEqual(len(self.sent), 1)
+        receipt = await self.request({"op": "original", "request": change})
+        self.assertIsNotNone(receipt["original_outcome"])
+
+        await self.native.runtime.close()
+        retained = await self.scheduler.call(self.native.store.original, run_id)
+        self.assertEqual(retained.status, RunStatus.INTERRUPTED)
+        self.assertEqual(retained.last, original.last)
         self.assertEqual(len(self.sent), 1)
 
     async def test_rejects_claim_to_an_unverified_library_source(self):

@@ -53,6 +53,22 @@ def _constant(_value):
     raise ValueError()
 
 
+def validate_scalars(value, depth=0):
+    """Reject invalid UTF-8 scalars and overly nested gateway metadata."""
+    if type(value) is str:
+        value.encode("utf-8")
+    elif type(value) in (dict, list):
+        if depth >= 8:
+            raise ValueError()
+        if type(value) is dict:
+            for key, part in value.items():
+                key.encode("utf-8")
+                validate_scalars(part, depth + 1)
+        else:
+            for part in value:
+                validate_scalars(part, depth + 1)
+
+
 def read_document(data):
     """Bounded exact-field UTF-8 JSON; invalid/private inputs return no metadata."""
     if type(data) is not bytes or len(data) > MAX_BYTES:

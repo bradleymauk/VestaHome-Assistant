@@ -21,6 +21,29 @@ def publication_visibility_stamp(library, native):
     return None if scheduler is None else scheduler.target_visibility_stamp(native)
 
 
+def target_visibility_is_current(library, native, stamp):
+    return (
+        publication_visible(library, native)
+        and publication_visibility_stamp(library, native) == stamp
+    )
+
+
+def native_target_is_current(
+    library, resolve, *, provisioning, binding, native, coordinator, visibility_stamp
+):
+    """Revalidate the reviewed native binding before publication or a rotation slot."""
+    return (
+        library.board_provisioning is provisioning
+        and provisioning.host.current_bindings() is binding
+        and library.board_configuration.pending is None
+        and not library.board_configuration.backup_held
+        and resolve is not None
+        and resolve(native) is coordinator
+        and not coordinator.closed
+        and target_visibility_is_current(library, native, visibility_stamp)
+    )
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class ExecutionTarget:
     identity: str
@@ -42,11 +65,12 @@ class ExecutionTarget:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
-class NoteRotationTarget:
-    """Binds the existing Note owner and retires a review on a visibility change."""
+class VirtualNoteExecutionTarget:
+    """Binds the virtual Note owner and retires a review on a visibility change."""
 
     owner: object
-    visibility_epoch: int
+    epoch: int
+    presentation: bool = False
     identity = VIRTUAL_NOTE_PLAYBACK_TARGET_ID
     native = NOTE_HISTORY_TARGET
     name = "Playground Assistant Note"
@@ -56,27 +80,32 @@ class NoteRotationTarget:
         return self.owner
 
     def check(self, library, _resolve):
-        if (
-            getattr(library, "note_playground", None) is not self.owner
-            or self.visibility_epoch != self.owner.visibility_epoch
+        if getattr(library, "note_playground", None) is not self.owner or self.epoch != (
+            self.owner.target_presentation_epoch
+            if self.presentation
+            else self.owner.visibility_epoch
         ):
             raise LibraryError("publication_target_unavailable")
 
     async def check_visible(self, library):
         self.check(library, None)
         snapshot = await self.owner.snapshot()
-        dispatch = await self.owner.can_dispatch()
         self.check(library, None)
-        if not snapshot["visible"] or not dispatch:
+        if not snapshot["visible"]:
             raise LibraryError("publication_target_unavailable")
         return snapshot
 
 
-async def capture_note_rotation(library, identity):
+def review_virtual_note_target(library, identity, *, presentation=False):
     owner = getattr(library, "note_playground", None)
     if identity != VIRTUAL_NOTE_PLAYBACK_TARGET_ID or owner is None:
         raise LibraryError("publication_target_unavailable")
-    target = NoteRotationTarget(owner, owner.visibility_epoch)
+    epoch = owner.target_presentation_epoch if presentation else owner.visibility_epoch
+    return VirtualNoteExecutionTarget(owner, epoch, presentation)
+
+
+async def capture_virtual_note_target(library, identity):
+    target = review_virtual_note_target(library, identity)
     await target.check_visible(library)
     return target
 

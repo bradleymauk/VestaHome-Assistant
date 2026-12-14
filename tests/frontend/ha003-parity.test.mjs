@@ -31,7 +31,7 @@ test('Schedule lost reply retains the exact original operation and blocks unrela
   await assert.rejects(client.change({...payload,request_id:id}));
   lose=false;
   await client.reconcile();
-  assert.deepEqual(calls,[payload,{op:'original',request:payload}]);
+  assert.deepEqual(calls,[payload,{op:'original',request:payload},{op:'list'}]);
   assert.equal(client.pending,null);
 });
 test('Schedule detail reads and replies are fenced to their displayed store and connection',async()=>{

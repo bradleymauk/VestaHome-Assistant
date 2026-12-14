@@ -46,6 +46,16 @@ class CatalogAsset:
                 return message
         raise CatalogFormatError()
 
+    def frame_for(self, product, color=None):
+        """Resolve a protected catalog frame in the authorized product scope."""
+        if product == "Flagship":
+            return self.message if color is None else self.colored_message(color)
+        if product == "Note" and self.preset_key == "FullColorSolid":
+            from .color_pattern import create_color_pattern
+
+            return create_color_pattern(color or self.default_color, False, 1, 0, product=product)
+        raise CatalogFormatError()
+
 
 @dataclass(frozen=True, slots=True, repr=False)
 class GraphicCatalog:
@@ -54,6 +64,7 @@ class GraphicCatalog:
     revision: int
     categories: tuple[CatalogCategory, ...]
     assets: tuple[CatalogAsset, ...]
+    products: tuple[str, ...] = ("Flagship",)
 
     def asset(self, identity):
         """Resolve the assigned immutable identity, never a mutable display name."""
@@ -140,12 +151,19 @@ def parse_catalog(text):
     try:
         _require(type(text) is str and 0 < len(text) <= MAX_CATALOG_CHARACTERS)
         document = json.loads(text, object_pairs_hook=_object, parse_constant=_constant)
-        _keys(document, "schemaVersion catalogId revision categories assets")
+        release = "products" in document
+        _keys(
+            document,
+            "schemaVersion catalogId revision categories assets" + (" products" if release else ""),
+        )
+        if release:
+            _require(document["products"] == ["Flagship", "Note"])
         _require(type(document["schemaVersion"]) is int and document["schemaVersion"] == 1)
         _require(type(document["revision"]) is int and document["revision"] == 1)
         _require(document["catalogId"] == "vestahome-flagship-graphics")
-        _require(type(document["categories"]) is list and len(document["categories"]) == 7)
-        _require(type(document["assets"]) is list and len(document["assets"]) == 30)
+        _require(type(document["categories"]) is list and type(document["assets"]) is list)
+        inventory = len(document["categories"]), len(document["assets"])
+        _require(inventory == ((1, 1) if release else (7, 30)))
         identities, names, categories = set(), {comparison_key("Saved")}, []
         for category in document["categories"]:
             _keys(category, "id name")
@@ -161,7 +179,16 @@ def parse_catalog(text):
             _asset(value, identities, names, keys, category_ids) for value in document["assets"]
         )
         _require({asset.category_id for asset in assets} == category_ids)
-        _require(sum(len(asset.variants) for asset in assets) == 48)
-        return GraphicCatalog(1, tuple(categories), assets)
+        if inventory == (1, 1):
+            _require(
+                assets[0].preset_key == "FullColorSolid"
+                and assets[0].identity == "b34fa6e0-4d76-4fcb-9f82-51dad74b0001"
+                and len(assets[0].variants) == 8
+            )
+        else:
+            _require(sum(len(asset.variants) for asset in assets) == 48)
+        return GraphicCatalog(
+            1, tuple(categories), assets, ("Flagship", "Note") if release else ("Flagship",)
+        )
     except ValueError, TypeError, KeyError, RecursionError:
         raise CatalogFormatError() from None

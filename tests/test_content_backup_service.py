@@ -1,7 +1,6 @@
-"""Retained-worker backup cancellation and staged-restore startup admission."""
+"""Retained-worker backup cancellation and archive startup admission."""
 
 import asyncio
-import json
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -9,17 +8,16 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from test_scheduling import NOW, definition, request
+from test_content_backup import current_installation
 
 from custom_components.vestahome import content_backup as backup
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.history_installation import HistoryInstallation
 from custom_components.vestahome.library_database import LibraryStorageError
-from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.library_service import LibraryService
-from custom_components.vestahome.schedule_runtime import ScheduleRuntime
 from custom_components.vestahome.schedule_store import ScheduleStore
 from custom_components.vestahome.template_store import TemplateStore
+from tests import owned_merge_backup_fixture as merge
 from tests.queued_work import assert_queued
 from tests.test_animation_player import SocketFreeTestLoop
 
@@ -34,7 +32,7 @@ class ContentBackupServiceTests(unittest.IsolatedAsyncioTestCase):
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.addCleanup(self.pool.shutdown, wait=True)
         self.directory = self.root / "data"
-        self.repository = InstallationRepository(self.directory / "library.sqlite3")
+        self.repository = current_installation(self.directory)
         self.service = LibraryService(
             self.repository,
             self.worker,
@@ -53,11 +51,18 @@ class ContentBackupServiceTests(unittest.IsolatedAsyncioTestCase):
         return future.result()
 
     async def test_cancelled_backup_keeps_gate_until_shutdown_drains_verified_bundle(self):
+        def seed():
+            owner = self.repository.repository
+            merge.enroll(owner)
+            value = merge.proposal(owner.validate_startup().collection_id)
+            return value, merge.exchange(owner, value)
+
+        value, expected = await self.worker(seed)
         entered, release = threading.Event(), threading.Event()
 
         def held(_directory, name):
             self.assertNotEqual(threading.get_ident(), self.main_thread)
-            if name == "library.sqlite3":
+            if name == backup.DATABASES[0]:
                 entered.set()
                 if not release.wait(5):
                     raise RuntimeError("Synthetic backup release timeout.")
@@ -80,24 +85,25 @@ class ContentBackupServiceTests(unittest.IsolatedAsyncioTestCase):
                 release.set()
                 await self.service.async_close(timeout=5)
         self.assertEqual(self.service.state, "closed")
-        await self.worker(lambda: backup.validate_backup(self.root / "backup"))
 
-    async def test_pending_restore_blocks_product_start_until_exact_offline_activation(self):
-        await self.service.async_backup_content(str(self.root / "backup"))
-        destination = self.root / "restored"
-        identity = await self.worker(
-            lambda: backup.restore_backup(self.root / "backup", destination)
-        )
-        restored = LibraryService(
-            InstallationRepository(destination / "library.sqlite3"), self.worker
-        )
-        self.addAsyncCleanup(restored.async_close)
-        with self.assertRaisesRegex(LibraryStorageError, "content_restore_pending"):
-            await restored.async_start()
-        self.assertEqual(restored.state, "failed")
-        await self.worker(lambda: backup.activate_restore(destination, identity, confirm=True))
-        await restored.async_start()
-        self.assertEqual(restored.state, "ready")
+        def check_archive():
+            destination = self.root / "backup"
+            backup.validate_backup(destination)
+            archived = current_installation(destination)
+            archived.validate_existing()
+            return merge.exchange(archived.repository, merge.original_request(value))
+
+        self.assertEqual(await self.worker(check_archive), expected)
+
+    async def test_sealed_export_cannot_start_as_an_active_library(self):
+        archive = self.root / "backup"
+        await self.service.async_backup_content(str(archive))
+        candidate = LibraryService(current_installation(archive), self.worker)
+        self.addAsyncCleanup(candidate.async_close)
+        with self.assertRaisesRegex(LibraryStorageError, "content_archive_read_only"):
+            await candidate.async_start()
+        self.assertEqual(candidate.state, "failed")
+        self.assertIsNotNone(await self.worker(lambda: backup.validate_backup(archive)))
 
     async def test_wrong_owner_paths_and_backup_failures_do_not_disable_library(self):
         self.service._templates = TemplateStore(self.root / "wrong.sqlite3")
@@ -110,41 +116,3 @@ class ContentBackupServiceTests(unittest.IsolatedAsyncioTestCase):
             await self.service.async_backup_content(str(self.root / "backup"))
         self.assertEqual(self.service.state, "ready")
         await self.service.async_get_playground()
-
-    async def test_restored_schedule_runtime_and_manual_publication_never_dispatch_while_held(self):
-        store = self.service._schedules
-        state = await self.worker(store.initialize)
-        change = request(state, id="00000000-0000-0000-0000-000000000333", definition=definition())
-        await self.worker(lambda: store.mutate(change, NOW, "UTC"))
-        await self.service.async_backup_content(str(self.root / "backup"))
-        destination = self.root / "restored"
-        identity = await self.worker(
-            lambda: backup.restore_backup(self.root / "backup", destination)
-        )
-        await self.worker(lambda: backup.activate_restore(destination, identity, confirm=True))
-        restored = LibraryService(
-            InstallationRepository(destination / "library.sqlite3"),
-            self.worker,
-            schedules=ScheduleStore(destination / "schedules.sqlite3"),
-        )
-        self.addAsyncCleanup(restored.async_close)
-        await restored.async_start()
-        resolutions = []
-        runtime = ScheduleRuntime(
-            restored,
-            lambda target: resolutions.append(target),
-            lambda: "UTC",
-            clock=lambda: NOW.replace(minute=2),
-        )
-        self.addAsyncCleanup(runtime.close)
-        with self.assertRaisesRegex(LibraryError, "restore_review_required"):
-            await runtime.tick()
-        self.assertTrue(runtime.startup)
-        state = await self.worker(restored._schedules.snapshot)
-        manual = request(
-            state, "publish_now", id=change["id"], revision=1, confirm=True, override_quiet=False
-        )
-        with self.assertRaisesRegex(LibraryError, "restore_review_required"):
-            await runtime.manual(json.dumps(manual))
-        self.assertEqual(resolutions, [])
-        self.assertEqual(await self.worker(restored._schedules.snapshot), state)

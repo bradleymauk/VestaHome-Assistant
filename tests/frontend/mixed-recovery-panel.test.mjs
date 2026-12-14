@@ -39,7 +39,7 @@ test('Shared review rejects off-page selections and stale board generations befo
 }));
 
 test('Unknown mixed outcomes block ordinary Library mutations without creating an unrelated receipt',async()=>{
-  const client=new LibraryClient(new Set(['Blank']));client.externalPending=()=>true;client.transport=()=>assert.fail('Unknown mixed action must block new Library writes');assert.equal(client.unresolved,true);await assert.rejects(client.mutate('delete',{identity:board.id,revision:'2'}),{code:'library_action_pending'});client.externalPending=()=>false;assert.equal(client.unresolved,false);
+  const client=new LibraryClient(new Set(['Blank']));client.owned=true;client.externalPending=()=>true;client.transport=()=>assert.fail('Unknown mixed action must block new Library writes');assert.equal(client.unresolved,true);await assert.rejects(client.mutate('delete',{identity:board.id,revision:'2'}),{code:'library_action_pending'});client.externalPending=()=>false;assert.equal(client.unresolved,false);
 });
 
 test('Template-only selection uses one original template receipt, not an empty mixed board operation',()=>withDocument(async()=>{

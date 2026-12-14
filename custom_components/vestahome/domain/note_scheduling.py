@@ -2,21 +2,27 @@
 
 from uuid import uuid4
 
+from .assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
 from .connected_access import Principal, Resource
 from .connected_scheduling import (
     approved,
+    approved_metadata,
     can_retime,
     quiet_approval,
     schedule_permissions,
+    validate_approval_fingerprint,
+    validate_definition_id,
     validate_ownership,
 )
 from .history import identity
 from .message import NoteMessage
+from .publication_content import PublicationContentError, decode
 from .scheduling import (
     LIMIT,
     REPEAT,
     ScheduleError,
     allocate_due_slot,
+    dispatch_is_quiet,
     dispatch_miss,
     due_slots,
     future_instant,
@@ -26,10 +32,11 @@ from .scheduling import (
     recurrence_settlement,
     resume_local,
     retain_missed,
+    validate_schedule_saver,
     zone,
 )
 
-FIELDS = {"id", "target", "product", "local", "repeat", "zone", "state", "frame"}
+FIELDS = {"id", "target_id", "local", "repeat", "zone", "state", "message", "options"}
 
 
 def permissions(row, access):
@@ -45,47 +52,52 @@ def permissions(row, access):
     )
 
 
-def execution_definition(row):
-    return dict(
-        target_id=row["target"],
-        local=row["local"],
-        repeat=row["repeat"],
-        message=row["frame"],
-        options={},
-        zone=row["zone"],
-        ownership=row.get("ownership", {}),
-    )
+def board_frame(row):
+    """Read a virtual Note Board through the shared typed publication decoder."""
+    try:
+        content = decode(row["message"])
+    except PublicationContentError:
+        raise ScheduleError("invalid_note_schedule") from None
+    if type(content) is not NoteMessage or row["options"] != {}:
+        raise ScheduleError("invalid_note_schedule")
+    return content
 
 
 def authorize_timing(row, access, quiet, confirmed, *, resume=False):
-    entry = execution_definition(row)
     owner = dict(group=None, creator=None, authorized_by=None, private=False, approval=None)
-    owner.update(entry["ownership"])
-    entry["ownership"] = owner
+    owner.update(row.get("ownership", {}))
+    entry = row | {"ownership": owner}
     owner["approval"] = quiet_approval(access, entry, quiet, confirmed, resume=resume)
-    return row | {"ownership": owner}
+    return entry
 
 
-def quiet_status(row, quiet):
+def quiet_status(row, quiet, *, metadata=False):
     due = instant(row["local"], row["zone"])
     return dict(
         quiet_conflict=due is not None and is_quiet(quiet, due, row["zone"]),
-        quiet_approved=approved(execution_definition(row)),
+        quiet_approved=approved_metadata(row) if metadata else approved(row),
     )
 
 
-def validate(row, target):
+def validate(row, *, metadata=False):
     """Load only complete, product-bound Note occurrences."""
+    fields = (
+        (FIELDS - {"message", "options"}) | {"definition_id", "content_kind"}
+        if metadata
+        else FIELDS
+    )
+    optional = {"ownership", "quiet_blocked", "board_saver"}
+    if metadata:
+        optional.add("approval_fingerprint")
     if (
         type(row) is not dict
-        or set(row) - {"ownership", "quiet_blocked"}
+        or set(row) - optional
         not in (
-            FIELDS,
-            FIELDS | {"series", "clock_gap"},
-            FIELDS | {"series", "clock_gap", "schedule_conflict"},
+            fields,
+            fields | {"series", "clock_gap"},
+            fields | {"series", "clock_gap", "schedule_conflict"},
         )
-        or row["target"] != target
-        or row["product"] != "Note"
+        or row["target_id"] != VIRTUAL_NOTE_PLAYBACK_TARGET_ID
         or row["state"] not in ("active", "paused", "missed")
         or row["repeat"] not in REPEAT
     ):
@@ -95,6 +107,8 @@ def validate(row, target):
         raise ScheduleError("invalid_note_schedule")
     if "ownership" in row:
         validate_ownership(row["ownership"])
+    if "board_saver" in row:
+        validate_schedule_saver(row["board_saver"])
     if "series" in row:
         series = row["series"]
         conflict = row.get("schedule_conflict", False)
@@ -113,15 +127,21 @@ def validate(row, target):
             identity(series)
     local_time(row["local"])
     zone(row["zone"])
-    NoteMessage.from_data(row["frame"])
+    if metadata:
+        if row["content_kind"] != "board":
+            raise ScheduleError("invalid_note_schedule")
+        validate_definition_id(row["definition_id"])
+        validate_approval_fingerprint(row.get("ownership", {}), row.get("approval_fingerprint"))
+    else:
+        board_frame(row)
     return row
 
 
-def validate_rows(rows, target, visible):
+def validate_rows(rows, visible, *, metadata=False):
     if type(rows) is not list or len(rows) > 2 * LIMIT:
         raise ScheduleError("invalid_note_schedule")
     for row in rows:
-        validate(row, target)
+        validate(row, metadata=metadata)
     missed = sum(row["state"] == "missed" for row in rows)
     if (
         len({row["id"] for row in rows}) != len(rows)
@@ -159,9 +179,20 @@ def resume(row, replacement, now):
     return row | {"local": local, "state": "active"}
 
 
-def settle(rows, frame, now, started, *, published=None, rotation_reservations=(), quiet=None):
+def settle(
+    rows,
+    frame,
+    now,
+    started,
+    *,
+    published=None,
+    candidates=None,
+    rotation_reservations=(),
+    quiet=None,
+):
     """Settle due occurrences into the virtual frame, with no external send."""
-    slots = due_slots(rows, now, lambda row: row["target"])
+    selected = rows if candidates is None else (row for row in rows if row["id"] in candidates)
+    slots = due_slots(selected, now, lambda row: row["target_id"])
     due = []
     for (_, when), group in sorted(
         slots.items(), key=lambda pair: (pair[0][1] is None, pair[0][1])
@@ -174,15 +205,12 @@ def settle(rows, frame, now, started, *, published=None, rotation_reservations=(
     changed = [row for row in rows if row["id"] not in settled]
     for row, when, delivered in due:
         quiet_blocked = (
-            delivered
-            and quiet is not None
-            and (is_quiet(quiet, when, row["zone"]) or is_quiet(quiet, now, row["zone"]))
-            and not approved(execution_definition(row))
+            delivered and dispatch_is_quiet(quiet, now, row["zone"], due=when) and not approved(row)
         )
         collision = not delivered and dispatch_miss(when, now, started=started) is None
         delivered = delivered and not quiet_blocked
         if delivered:
-            frame = NoteMessage.from_data(row["frame"])
+            frame = board_frame(row)
             if published is not None:
                 published.append((row, frame))
         if row["repeat"] == "once":
@@ -229,9 +257,13 @@ def validate_receipts(receipts, revision):
     seen = set()
     previous_revision = 0
     for row in receipts:
-        if type(row) is not dict or set(row) != {"actor", "request_id", "revision"}:
+        if (
+            type(row) is not dict
+            or set(row) != {"id", "actor", "outcome", "committed_revision"}
+            or row["outcome"] != "committed"
+        ):
             raise ValueError("Invalid Note schedule receipt.")
-        actor, request_id, settled = row["actor"], identity(row["request_id"]), row["revision"]
+        actor, request_id, settled = row["actor"], identity(row["id"]), row["committed_revision"]
         if (
             type(actor) is not str
             or len(actor) != 64

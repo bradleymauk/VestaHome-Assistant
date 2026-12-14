@@ -1,5 +1,5 @@
 // Independent color-field contract math. No HA, storage, timers or provider I/O.
-import {COLOR_VALUES,ROWS,COLUMNS} from './editor.js';
+import {COLOR_VALUES,ROWS,COLUMNS,NOTE_ROWS,NOTE_COLUMNS} from './editor.js';
 
 export const PATTERN_COLORS=Object.freeze(COLOR_VALUES.filter(value=>value!=='Blank'));
 const MODULUS=2147483647;
@@ -13,13 +13,15 @@ function stream(seed){
   let left=0,right=21;
   return()=>{left=left%55+1;right=right%55+1;let value=(state[left]-state[right])|0;if(value===MODULUS)value--;if(value<0)value+=MODULUS;state[left]=value;return value*(1/MODULUS);};
 }
-export function createColorPattern(options){
+export function createColorPattern(options,product='Flagship'){
   if(options===null||typeof options!=='object'||Array.isArray(options)||Object.keys(options).length!==4||!['color','randomColors','density','seed'].every(key=>Object.hasOwn(options,key)))invalid();
   const {color,randomColors,density,seed}=options;
   if(!PATTERN_COLORS.includes(color)||typeof randomColors!=='boolean'||typeof density!=='number'||!Number.isFinite(density)||density<0||density>1||!validSeed(seed))invalid();
+  if(product!=='Flagship'&&product!=='Note')invalid();
+  const rows=product==='Note'?NOTE_ROWS:ROWS,columns=product==='Note'?NOTE_COLUMNS:COLUMNS;
   const placement=stream(seed),paint=stream((seed^0x9e3779b9)|0);
-  const bits=Array.from({length:ROWS},()=>Object.freeze(Array.from({length:COLUMNS},()=>placement()<density?(randomColors?PATTERN_COLORS[Math.floor(paint()*8)]:color):'Blank')));
-  return Object.freeze({version:1,rows:ROWS,columns:COLUMNS,bits:Object.freeze(bits)});
+  const bits=Array.from({length:rows},()=>Object.freeze(Array.from({length:columns},()=>placement()<density?(randomColors?PATTERN_COLORS[Math.floor(paint()*8)]:color):'Blank')));
+  return Object.freeze({version:1,rows,columns,bits:Object.freeze(bits)});
 }
 
 export class ColorPatternState {

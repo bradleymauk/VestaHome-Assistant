@@ -2,10 +2,54 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withRecordDom,recordNode} from './record-test-dom.mjs';
 import {refreshFixture,withRefreshClock,refreshId,observe} from './rotation-refresh-fixture.mjs';
-import {libraryError} from '../../custom_components/vestahome/frontend/library-client.js';
+import {LibraryClient,libraryError} from '../../custom_components/vestahome/frontend/library-client.js';
 import {RotationComposerLayout} from '../../custom_components/vestahome/frontend/rotation-composer-layout.js';
+import {readPresentedRotations} from '../../custom_components/vestahome/frontend/rotation-metadata.js';
 
 const run=action=>withRecordDom(()=>withRefreshClock(action));
+
+test('Note and Flagship adopt verified passive Rotation lifecycle and category edits without rereading pages',async()=>{
+  for(const product of ['Flagship','Note']){
+    const note=product==='Note',client=new LibraryClient(new Set(),product),requests=[];
+    const collection=refreshId(507),root=refreshId(508),folder=refreshId(509),id=refreshId(510);
+    const rootRow={id:root,parent:null,revision:'1',name:'Default'};
+    const rotation={id,category_id:root,revision:'1',name:'Paused',kind:'rotation',available:true,can_edit:true,
+      trashed:false,tags:[],private:false,created_utc:'2026-11-03T12:00:00Z',deleted_utc:null,
+      ownership:{owner_group:refreshId(511),creator_computer:refreshId(512),lineage:id,private:false}};
+    const deleted={...rotation,category_id:folder,revision:'2',trashed:true,available:false,deleted_utc:'2026-11-03T13:00:00Z'};
+    const restored={...rotation,category_id:folder,revision:'3'};
+    const category={id:folder,parent:root,revision:'1',name:'New folder'};
+    let generation='1',rotations=[rotation],categories=[rootRow],delta=null;
+    const policy=()=>({collection,policy_revision:'5',generation,move_floors:{[note?'note_rotation_changes':'rotation_changes']:'1'}});
+    const check=()=>{};
+    const read=trashed=>readPresentedRotations(client,check,policy(),{trashed});
+    const push=(base,rows,folders)=>({format:1,collection,policy_revision:'5',generation,base_generation:base,
+      category_order:null,entries:[],rotations:rows,rotation_categories:folders,...(note?{product:'Note'}:{})});
+    client.readRequest=async request=>{
+      requests.push(request);
+      if(request.op==='library_peer_delta')return {delta};
+      assert.equal(request.op,'rotation_items');
+      return {format:1,generation,next:null,entries:rotations.filter(row=>row.trashed===request.trashed),
+        observation_policy_revision:'5',categories:{format:1,generation,next:null,entries:categories}};
+    };
+    assert.deepEqual((await read(false))[1].entries,[rotation]);
+    assert.deepEqual((await read(true))[1].entries,[]);
+    generation='3';delta=push('1',[deleted],[category]);
+    assert.deepEqual((await read(false))[1].entries,[]);
+    assert.deepEqual((await read(true))[1].entries,[deleted]);
+    assert.deepEqual((await read(false))[0].entries,[rootRow,category]);
+    generation='4';delta=push('3',[restored],[]);
+    assert.deepEqual((await read(false))[1].entries,[restored]);
+    assert.deepEqual((await read(true))[1].entries,[]);
+    assert.equal(requests.filter(row=>row.op==='rotation_items').length,2);
+    assert.equal(requests.filter(row=>row.rotation_metadata===true&&row.product===(note?'Note':undefined)).length,4);
+
+    generation='5';rotations=[{...restored,revision:'4'}];categories=[rootRow,category];
+    delta=push('4',[{...restored,revision:'8'}],[]);
+    assert.deepEqual((await read(false))[1].entries,rotations);
+    assert.equal(requests.filter(row=>row.op==='rotation_items').length,3);
+  }
+});
 
 test('The unpaired Flagship Rotation tab opens the direct composer with native target selection',()=>run(async()=>{
   const {panel,editor,state,client}=await refreshFixture({active:false});
@@ -52,13 +96,13 @@ test('Boards refresh verifies a retained draft and defers the hidden Rotation ca
     assert.equal(panel.library.querySelector('[data-error]').textContent,'');
     const catalogRead=({op})=>['rotation_categories','rotation_items'].includes(op);
     assert.equal(state.requests.some(catalogRead),false);
-    assert.ok(state.requests.some(({op})=>op==='get'));
+    assert.ok(state.requests.some(request=>request.op==='get_boards'&&request.metadata_only));
     assert.ok(state.requests.some(({op})=>op==='rotation_metadata'));
     await editor.open();
     await editor.chooseNavigation('rotations');
     assert.ok(state.requests.some(request=>request.op==='rotation_items'&&request.observation_policy_revision==='7'));
     assert.equal(state.requests.some(({op})=>op==='rotation_categories'),false);
-    assert.ok(state.requests.some(({op})=>op==='get'));
+    assert.ok(state.requests.some(request=>request.op==='get_boards'&&request.metadata_only));
     assert.equal(panel.library.querySelector('[data-error]').textContent,'');
   }finally{panel.policyWatch?.cancel();}
 }));
@@ -66,7 +110,7 @@ test('Boards refresh verifies a retained draft and defers the hidden Rotation ca
 test('Category refresh keeps only Rotations highlighted while admitted source checks are held',()=>run(async()=>{
   const {panel,editor,state}=await refreshFixture();let release,entered;
   state.sourceGate=new Promise(resolve=>{release=resolve;});const started=new Promise(resolve=>{entered=resolve;});
-  state.hook=request=>{if(request.op==='get')entered();};
+  state.hook=request=>{if(request.op==='get_boards'&&request.metadata_only)entered();};
   const work=panel.run(panel.library,check=>panel.items(null,check));await started;
   try{assert.equal(panel.library.querySelector('[data-view]').attributes['aria-pressed'],'false');assert.equal(editor.tab.attributes['aria-pressed'],'true');}
   finally{release();await work;panel.policyWatch?.cancel();}
@@ -328,7 +372,7 @@ test('Execution activation refuses a target changed while metadata was awaiting'
 
 test('Ordinary generation changes refresh metadata while preserving edited pixels, order, timing, name and clean baseline',()=>run(async clock=>{
   const {panel,editor,state,client,collection}=await refreshFixture({browsing:true}),before=editor.draftSnapshot(),baseline=editor.cleanDraft,original=editor.saved,pending={phase:'unknown',descriptor:{command:'rotation_save'},reserved:{nonce:'retained'}};client.pending=pending;editor.pending={collection,operation:'original-publication'};
-  try{panel.watchOwnedLibrary();await observe(panel);await editor.rotationBrowseRead?.task;assert.equal(editor.draftSnapshot(),before);assert.equal(editor.cleanDraft,baseline);assert.equal(editor.saved,original);assert.equal(editor.active,true);assert.equal(editor.refreshPending,false);assert.equal(editor.browser.records.size,1);assert.equal(panel.pageScope.generation,'2');assert.equal(panel.pageScope.authority.policy_revision,'7');assert.equal(client.pending,pending);assert.equal(editor.pending.operation,'original-publication');assert.equal(clock.queue.size,0);assert.equal(state.requests.filter(request=>request.op==='get').length,1);assert.ok(state.requests.every(request=>!['prepare','execute','rotation_publish_execute'].includes(request.op)));assert.equal(panel.library.querySelector('[data-error]').textContent,'');assert.equal(panel.library.querySelector('[data-status]').textContent,'');}
+  try{panel.watchOwnedLibrary();await observe(panel);await editor.rotationBrowseRead?.task;assert.equal(editor.draftSnapshot(),before);assert.equal(editor.cleanDraft,baseline);assert.equal(editor.saved,original);assert.equal(editor.active,true);assert.equal(editor.refreshPending,false);assert.equal(editor.browser.records.size,1);assert.equal(panel.pageScope.generation,'2');assert.equal(panel.pageScope.authority.policy_revision,'7');assert.equal(client.pending,pending);assert.equal(editor.pending.operation,'original-publication');assert.equal(clock.queue.size,0);assert.equal(state.requests.filter(request=>request.op==='get_boards'&&request.metadata_only).length,1);assert.ok(state.requests.every(request=>!['prepare','execute','rotation_publish_execute'].includes(request.op)));assert.equal(panel.library.querySelector('[data-error]').textContent,'');assert.equal(panel.library.querySelector('[data-status]').textContent,'');}
   finally{panel.policyWatch?.cancel();}
 }));
 
@@ -338,7 +382,7 @@ test('A peer Board move overtaking draft revalidation keeps the Rotation Board p
   state.requests.length=0;state.generation='3';
   let moved=false;
   state.hook=request=>{
-    if(request.op==='get'&&!moved){moved=true;state.generation='4';assert.equal(editor.host.hidden,false);assert.equal(panel.railReady,true);}
+    if(request.op==='get_boards'&&request.metadata_only&&!moved){moved=true;state.generation='4';assert.equal(editor.host.hidden,false);assert.equal(panel.railReady,true);}
   };
   try{
     panel.watchOwnedLibrary();await observe(panel);
@@ -353,7 +397,7 @@ test('A peer Board move overtaking draft revalidation keeps the Rotation Board p
 }));
 
 test('Admitted draft and browser previews retain inert pixels during source revalidation',()=>run(async clock=>{
-  const {panel,editor,state}=await refreshFixture({browsing:true});const cached=recordNode();cached.textContent='Old source thumbnail';panel.library.querySelector('[data-items]').append(cached);const selection=panel.selected={name:'Old cached source'};let release;state.sourceGate=new Promise(resolve=>{release=resolve;});panel.watchOwnedLibrary();const pending=observe(panel);for(let i=0;i<200&&!state.requests.some(request=>request.op==='get');i++)await Promise.resolve();assert.ok(state.requests.some(request=>request.op==='get'));assert.equal(editor.refreshPending,true);assert.equal(editor.host.hidden,true);assert.equal(editor.browser.host.hidden,false);assert.equal(editor.browser.records.size,0);assert.equal(editor.carousel.host.querySelectorAll('[data-occurrence]').length,2);assert.equal(panel.library.querySelector('[data-items]').children[0],cached);assert.equal(panel.working,false);assert.equal(editor.target.disabled,true);assert.equal(panel.selected,selection);release();await pending;await editor.rotationBrowseRead?.task;assert.equal(panel.selected,null);assert.equal(editor.refreshPending,false);assert.equal(editor.browser.host.hidden,false);assert.equal(editor.carousel.host.querySelectorAll('[data-occurrence]').length,2);panel.policyWatch?.cancel();
+  const {panel,editor,state}=await refreshFixture({browsing:true});const cached=recordNode();cached.textContent='Old source thumbnail';panel.library.querySelector('[data-items]').append(cached);const selection=panel.selected={name:'Old cached source'};let release;state.sourceGate=new Promise(resolve=>{release=resolve;});panel.watchOwnedLibrary();const pending=observe(panel);for(let i=0;i<200&&!state.requests.some(request=>request.op==='get_boards'&&request.metadata_only);i++)await Promise.resolve();assert.ok(state.requests.some(request=>request.op==='get_boards'&&request.metadata_only));assert.equal(editor.refreshPending,true);assert.equal(editor.host.hidden,true);assert.equal(editor.browser.host.hidden,false);assert.equal(editor.browser.records.size,0);assert.equal(editor.carousel.host.querySelectorAll('[data-occurrence]').length,2);assert.equal(panel.library.querySelector('[data-items]').children[0],cached);assert.equal(panel.working,false);assert.equal(editor.target.disabled,true);assert.equal(panel.selected,selection);release();await pending;await editor.rotationBrowseRead?.task;assert.equal(panel.selected,null);assert.equal(editor.refreshPending,false);assert.equal(editor.browser.host.hidden,false);assert.equal(editor.carousel.host.querySelectorAll('[data-occurrence]').length,2);panel.policyWatch?.cancel();
 }));
 
 test('Quiet metadata staging preserves dirty rotation controls and drains before a foreground action dispatches',()=>run(async clock=>{
@@ -415,11 +459,11 @@ test('Authority retirement during staged metadata prevents late private draft ad
 }));
 
 test('Policy and collection changes retire cached draft content even when the content generation is unchanged',()=>run(async clock=>{
-  for(const mode of ['policy','collection']){const {panel,editor,state}=await refreshFixture();state.generation='1';if(mode==='policy')state.revision='8';else state.collection=refreshId(101);panel.watchOwnedLibrary();await observe(panel);assert.equal(editor.entries.length,0);assert.equal(editor.saved,null);assert.equal(editor.active,false);assert.equal(editor.host.querySelector('[data-rotation-name]').value,'');assert.equal(panel.pageScope,null);assert.equal(state.requests.filter(request=>request.op==='get').length,0);assert.equal(clock.queue.size,0);}
+  for(const mode of ['policy','collection']){const {panel,editor,state}=await refreshFixture();state.generation='1';if(mode==='policy')state.revision='8';else state.collection=refreshId(101);panel.watchOwnedLibrary();await observe(panel);assert.equal(editor.entries.length,0);assert.equal(editor.saved,null);assert.equal(editor.active,false);assert.equal(editor.host.querySelector('[data-rotation-name]').value,'');assert.equal(panel.pageScope,null);assert.equal(state.requests.filter(request=>request.op==='get_boards'&&request.metadata_only).length,0);assert.equal(clock.queue.size,0);}
 }));
 
 test('Explicit refresh cannot silently rebind a cached draft to a different authority before the observer polls',()=>run(async()=>{
-  const {panel,editor,state}=await refreshFixture();state.revision='8';await assert.rejects(panel.items(null,()=>{}),{code:'connected_unauthorized'});assert.equal(editor.entries.length,0);assert.equal(panel.pageScope,null);assert.equal(state.requests.filter(request=>request.op==='get').length,0);panel.policyWatch?.cancel();
+  const {panel,editor,state}=await refreshFixture();state.revision='8';await assert.rejects(panel.items(null,()=>{}),{code:'connected_unauthorized'});assert.equal(editor.entries.length,0);assert.equal(panel.pageScope,null);assert.equal(state.requests.filter(request=>request.op==='get_boards'&&request.metadata_only).length,0);panel.policyWatch?.cancel();
 }));
 
 test('Denied, deleted, missing and malformed private source responses cannot retain captured private pixels',()=>run(async clock=>{
@@ -439,7 +483,7 @@ test('Sources retained only in the dirty baseline are revalidated before that ba
 }));
 
 test('Bundled sources use the same authenticated presentation read rather than a broader technical snapshot',()=>run(async clock=>{
-  const {panel,editor,state}=await refreshFixture(),before=editor.draftSnapshot();state.sourceMode='original';panel.watchOwnedLibrary();await observe(panel);assert.equal(editor.draftSnapshot(),before);assert.equal(state.requests.find(request=>request.op==='get').presentation,true);panel.policyWatch?.cancel();
+  const {panel,editor,state}=await refreshFixture(),before=editor.draftSnapshot();state.sourceMode='original';panel.watchOwnedLibrary();await observe(panel);assert.equal(editor.draftSnapshot(),before);assert.equal(state.requests.find(request=>request.op==='get_boards').metadata_only,true);panel.policyWatch?.cancel();
 }));
 
 test('A retained Color Field source is rejected before requesting its payload or publishing anything',()=>run(async clock=>{
@@ -651,12 +695,11 @@ test('A complete Saved Board page applies a verified peer delta and falls back w
   panel.view='deleted';
   const deleted={...panel.pageEntries[0],trashed:true};
   panel.pageEntries=[deleted];
-  panel.deletedOriginalSnapshot={generation:base,entries:[]};
   panel.itemNext={collection_id:state.collection,generation:base};
   const archived=await panel.preparePeerBoardUpdate({...scope,users_only:false,trashed:true},policy,()=>{},null);
   assert.deepEqual(archived.page.entries,[deleted]);
   assert.equal(archived.page.next_cursor.generation,policy.generation);
-  assert.equal(archived.originals.generation,policy.generation);
+  assert.equal(archived.categories.generation,policy.generation);
 }));
 
 test('A non-authority Rotation catalog failure retains the verified rows and category',()=>run(async()=>{

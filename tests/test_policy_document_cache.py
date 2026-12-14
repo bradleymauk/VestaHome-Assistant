@@ -1,14 +1,13 @@
-"""Fresh bytes gate immutable decoding reuse; cached data never grants authority."""
+"""Fresh SQLite snapshots gate immutable decoding reuse and authority."""
 
-import io
 import json
 import os
+import sqlite3
 import unittest
-from pathlib import Path
+from contextlib import closing
 from unittest.mock import patch
 
-from custom_components.vestahome import computer_policy
-from custom_components.vestahome.computer_policy import MAX_POLICY_BYTES, ComputerPolicyStore
+from custom_components.vestahome import connected_role_rows
 from custom_components.vestahome.connected_role_store import (
     ConnectedRoleStore,
     _copy_document,
@@ -19,6 +18,10 @@ from tests.test_connected_library import ConnectedLibraryFixture
 
 
 class PolicyDocumentCacheTests(ConnectedLibraryFixture, unittest.TestCase):
+    def execute_role_sql(self, sql, parameters=()):
+        with closing(sqlite3.connect(self.roles.path, autocommit=True)) as connection:
+            connection.execute(sql, parameters)
+
     def test_authority_reads_reuse_only_immutable_input_with_fresh_source_checks(self):
         first = self.roles.read_authority()
         with (
@@ -26,16 +29,16 @@ class PolicyDocumentCacheTests(ConnectedLibraryFixture, unittest.TestCase):
                 "custom_components.vestahome.connected_role_store._copy_document",
                 side_effect=AssertionError("Authority copied unrelated records"),
             ),
-            patch.object(Path, "open", autospec=True, side_effect=Path.open) as opened,
+            patch.object(
+                connected_role_rows, "_check_path", wraps=connected_role_rows._check_path
+            ) as admitted,
         ):
             self.assertIs(self.roles.read_authority(), first)
             self.assertEqual(self.request("alice", "policy")["role"], "User")
-        self.assertEqual(sum(call.args[0] == self.roles.path for call in opened.call_args_list), 3)
+        self.assertEqual(admitted.call_count, 3)
         with self.assertRaises(TypeError):
             first["computers"]["alice"]["approved"] = False
-        changed = self.roles.read()
-        changed["computers"]["alice"]["approved"] = False
-        self.roles.path.write_text(json.dumps(changed), encoding="utf-8")
+        self.execute_role_sql("UPDATE role_computers SET approved=0 WHERE id='alice'")
         self.assertIsNot(self.roles.read_authority(), first)
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
             self.request("alice", "policy")
@@ -50,26 +53,16 @@ class PolicyDocumentCacheTests(ConnectedLibraryFixture, unittest.TestCase):
         with self.assertRaises(TypeError):
             frozen["nested"][0]["flag"] = False
 
-    def test_warm_policy_reads_source_and_marker_twice_without_redecoding(self):
+    def test_warm_policy_verifies_source_twice_without_redecoding(self):
         self.request("alice", "policy")
-        opened, original = [], Path.open
-
-        def open_file(path, *args, **kwargs):
-            if path in (self.roles.path, self.roles.marker):
-                opened.append(path)
-            return original(path, *args, **kwargs)
-
         with (
-            patch.object(Path, "open", open_file),
+            patch.object(ConnectedRoleStore, "validate", side_effect=AssertionError("Decoded")),
             patch.object(
-                ComputerPolicyStore, "_decode_document", side_effect=AssertionError("Decoded")
-            ),
-            patch.object(computer_policy, "_plain", wraps=computer_policy._plain) as plain,
+                connected_role_rows, "_check_path", wraps=connected_role_rows._check_path
+            ) as admitted,
         ):
             self.assertEqual(self.request("alice", "policy")["role"], "User")
-        self.assertEqual(opened.count(self.roles.path), 2)
-        self.assertEqual(opened.count(self.roles.marker), 2)
-        self.assertEqual(plain.call_count, 2 * (2 + len(self.roles.path.parents)))
+        self.assertEqual(admitted.call_count, 2)
 
     def test_returned_documents_are_independent_and_cache_is_deeply_immutable(self):
         original = self.roles.read()
@@ -82,11 +75,10 @@ class PolicyDocumentCacheTests(ConnectedLibraryFixture, unittest.TestCase):
             self.roles._validated_document["computers"]["alice"]["approved"] = False
         self.assertEqual(self.request("alice", "policy")["role"], "User")
 
-    def test_exact_bytes_not_mtime_or_revision_control_reuse(self):
-        before = self.roles.read()
+    def test_exact_rows_not_mtime_or_revision_control_reuse(self):
+        self.roles.read()
         timestamp = self.roles.path.stat()
-        before["computers"]["alice"]["approved"] = False
-        self.roles.path.write_text(json.dumps(before), encoding="utf-8")
+        self.execute_role_sql("UPDATE role_computers SET approved=0 WHERE id='alice'")
         os.utime(self.roles.path, ns=(timestamp.st_atime_ns, timestamp.st_mtime_ns))
         with (
             patch.object(self.repository.database, "_connect", side_effect=AssertionError("SQL")),
@@ -99,9 +91,10 @@ class PolicyDocumentCacheTests(ConnectedLibraryFixture, unittest.TestCase):
 
         def changed(catalog, access, request):
             result = original(catalog, access, request)
-            value = self.roles.read()
-            value["groups"][value["computers"]["alice"]["group"]] = "Admin"
-            self.roles.path.write_text(json.dumps(value), encoding="utf-8")
+            self.execute_role_sql(
+                "UPDATE role_groups SET role='Admin' WHERE id="
+                "(SELECT group_id FROM role_computers WHERE id='alice')"
+            )
             return result
 
         with (
@@ -110,9 +103,11 @@ class PolicyDocumentCacheTests(ConnectedLibraryFixture, unittest.TestCase):
         ):
             self.request("alice", "policy")
 
-    def test_whitespace_change_revalidates_once_before_warm_reuse(self):
+    def test_same_revision_display_change_revalidates_once_before_warm_reuse(self):
         self.request("alice", "policy")
-        self.roles.path.write_bytes(self.roles.path.read_bytes() + b"\r\n")
+        self.execute_role_sql(
+            "INSERT INTO role_options VALUES('client_labels', ?)", ('{"alice":"Desktop"}',)
+        )
         original, calls = ConnectedRoleStore.validate, []
 
         def validate(value):
@@ -133,20 +128,24 @@ class PolicyDocumentCacheTests(ConnectedLibraryFixture, unittest.TestCase):
 
             def changed(catalog, access, request, mode=mode):
                 result = query(catalog, access, request)
-                value = self.roles.read()
                 if mode == "alias":
-                    value["aliases"][value["computers"]["bob"]["group"]] = value["computers"][
-                        "alice"
-                    ]["group"]
+                    self.execute_role_sql(
+                        "INSERT INTO role_aliases SELECT forward.group_id,canonical.group_id "
+                        "FROM role_computers forward,role_computers canonical "
+                        "WHERE forward.id='bob' AND canonical.id='alice'"
+                    )
                 else:
-                    value["category_permissions"] = dict(
+                    policy = dict(
                         schema_version=1,
                         policy_revision=1,
                         manage_category={
                             key: "allow" for key in ("user", "owner", "admin", "ha_controller")
                         },
                     )
-                self.roles.path.write_text(json.dumps(value), encoding="utf-8")
+                    self.execute_role_sql(
+                        "INSERT INTO role_options VALUES('category_permissions',?)",
+                        (json.dumps(policy, sort_keys=True, separators=(",", ":")),),
+                    )
                 return result
 
             with (
@@ -156,17 +155,18 @@ class PolicyDocumentCacheTests(ConnectedLibraryFixture, unittest.TestCase):
             ):
                 self.request("alice", "policy", category_permissions=1)
 
-    def test_malformed_or_duplicate_source_cannot_reuse_previous_valid_data(self):
+    def test_malformed_rows_and_foreign_schema_cannot_reuse_cached_authority(self):
         data = self.roles.path.read_bytes()
-        for invalid in (
-            b"{",
-            b"\xff",
-            b'{"revision":1,"revision":1}',
-            data.replace(b'"approved":true', b'"approved":true,"approved":false', 1),
+        for sql in (
+            "PRAGMA user_version=999",
+            "CREATE TABLE extra (id INTEGER PRIMARY KEY)",
+            "INSERT INTO role_options VALUES('client_labels','{')",
+            """INSERT INTO role_options VALUES('client_labels','{"alice":"A","alice":"B"}')""",
+            "UPDATE role_computers SET group_id='absent' WHERE id='alice'",
         ):
             self.roles.path.write_bytes(data)
             self.roles.read()
-            self.roles.path.write_bytes(invalid)
+            self.execute_role_sql(sql)
             with (
                 patch.object(
                     self.repository.database, "_connect", side_effect=AssertionError("SQL")
@@ -174,7 +174,7 @@ class PolicyDocumentCacheTests(ConnectedLibraryFixture, unittest.TestCase):
                 self.assertRaisesRegex(LibraryError, "connected_unauthorized"),
             ):
                 self.request("alice", "policy")
-            self.assertIsNone(self.roles._validated_bytes)
+            self.assertIsNone(self.roles._validated_rows)
             self.assertIsNone(self.roles._validated_document)
 
     def test_missing_marker_or_restore_hold_denies_warm_cache(self):
@@ -185,32 +185,18 @@ class PolicyDocumentCacheTests(ConnectedLibraryFixture, unittest.TestCase):
             self.request("alice", "policy")
         self.assertIsNone(self.roles._validated_document)
         self.roles.marker.write_bytes(marker)
-        value = self.roles.read()
-        value["restore_pending"] = True
-        self.roles.path.write_text(json.dumps(value), encoding="utf-8")
+        self.execute_role_sql("UPDATE role_state SET restore_pending=1")
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
             self.request("alice", "policy")
 
-    def test_file_growth_after_stat_is_bounded_and_denied(self):
+    def test_overlong_option_is_denied_even_with_a_valid_header(self):
         self.roles.read()
-        original, reads = Path.open, []
-
-        class Growing(io.BytesIO):
-            def read(self, size=-1):
-                reads.append(size)
-                return super().read(size)
-
-        def open_file(path, *args, **kwargs):
-            if path == self.roles.path:
-                return Growing(b"x" * (MAX_POLICY_BYTES + 1))
-            return original(path, *args, **kwargs)
-
-        with (
-            patch.object(Path, "open", open_file),
-            self.assertRaisesRegex(LibraryError, "connected_unauthorized"),
-        ):
+        self.execute_role_sql(
+            "INSERT INTO role_options VALUES('client_labels',?)",
+            ("x" * (connected_role_rows.MAX_POLICY_BYTES + 4097),),
+        )
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
             self.request("alice", "policy")
-        self.assertEqual(reads, [MAX_POLICY_BYTES + 1])
         self.assertIsNone(self.roles._validated_document)
 
     def test_role_update_rewarms_from_new_source_and_new_store_starts_empty(self):
@@ -221,7 +207,7 @@ class PolicyDocumentCacheTests(ConnectedLibraryFixture, unittest.TestCase):
             lambda: None,
         )
         self.assertEqual(self.request("alice", "policy")["role"], "Admin")
-        self.assertEqual(self.roles._validated_bytes, self.roles.path.read_bytes())
+        self.assertIsNotNone(self.roles._validated_rows)
         fresh = ConnectedRoleStore(self.roles.path)
         self.assertIsNone(fresh._validated_document)
         self.assertEqual(fresh.read(), self.roles.read())

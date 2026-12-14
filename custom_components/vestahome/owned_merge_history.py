@@ -1,27 +1,11 @@
 """Dedicated historical import; no publication callback, provider or send permit."""
 
 import json
-from dataclasses import replace
 
 from .domain.history import HistoryError
 from .domain.library import LibraryError
 from .owned_merge import apply, original, resolve_original
-from .owned_merge_schema import STATEMENTS, initialize
 from .publication_author import computer_actor
-
-
-def schema(base):
-    entries = (
-        base[1]
-        .replace(
-            "target_id TEXT NOT NULL CHECK(length(target_id)<=64)",
-            "target_id TEXT CHECK(target_id IS NULL OR length(target_id)<=64)",
-        )
-        .replace(
-            "'physical','playground','observed'", "'physical','playground','observed','unknown'"
-        )
-    )
-    return (base[0], entries, base[2], *STATEMENTS)
 
 
 def metadata(connection):
@@ -36,48 +20,28 @@ def metadata(connection):
     ]
 
 
-def promote(connection, state):
-    """Add historical import metadata without discarding prior entries."""
-    from .history_repository import SCHEMA
-
-    if state.schema_version >= 4:
-        return state
-    if state.schema_version != 3:
-        raise LibraryError("unsupported_history_schema")
-    connection.execute("ALTER TABLE entries RENAME TO old_entries")
-    connection.execute(schema(SCHEMA)[1])
-    connection.execute("INSERT INTO entries SELECT * FROM old_entries")
-    connection.execute("DROP TABLE old_entries")
-    initialize(connection)
-    connection.execute("PRAGMA user_version=4")
-    return replace(state, schema_version=4)
-
-
 def capture_key(text):
     head, _, fraction = text.removesuffix("Z").partition(".")
     return head + "." + fraction.ljust(7, "0")
 
 
 def authors(repository):
-    def read(connection, state):
-        if state.schema_version < 4:
-            return {}
+    def read(connection, _state):
+        from .history_repository import note_history_authors
+
         recorded = dict(
             connection.execute(
                 "SELECT canonical,author FROM owned_merge_origins WHERE kind='history'"
             )
         )
-        if state.schema_version >= 5:
-            from .history_repository import note_history_authors
-
-            recorded.update(note_history_authors(connection, state.schema_version))
+        recorded.update(note_history_authors(connection))
         return recorded
 
     return repository._run(read)
 
 
-def _read_origin(connection, state, access, request):
-    result = None if state.schema_version < 4 else original(connection, access, request)
+def _read_origin(connection, access, request):
+    result = original(connection, access, request)
     if result is not None and request["op"] == "merge_origin":
         result["retained"] = (
             connection.execute(
@@ -88,16 +52,16 @@ def _read_origin(connection, state, access, request):
     return result
 
 
-def _read(connection, state, access, request):
+def _read(connection, access, request):
     if request["op"] != "merge_origins":
-        return _read_origin(connection, state, access, request)
+        return _read_origin(connection, access, request)
     common = {"op": "merge_origin", "source": request["source"], "kind": "history"}
     return {
         "entries": [
             entry
             | {
                 "association": _read_origin(
-                    connection, state, access, common | {"identity": entry["identity"]}
+                    connection, access, common | {"identity": entry["identity"]}
                 )
             }
             for entry in request["entries"]
@@ -105,7 +69,9 @@ def _read(connection, state, access, request):
     }
 
 
-def execute(host, access, request, before_commit, *, legacy=False):
+def execute(host, access, request, before_commit):
+    from .history_repository import insert_history_entry
+
     write = request["op"] in {"merge_apply", "merge_resolve"}
 
     try:
@@ -119,11 +85,10 @@ def execute(host, access, request, before_commit, *, legacy=False):
 
     def operation(connection, state):
         if not write:
-            return _read(connection, state, access, request)
-        state = promote(connection, state)
+            return _read(connection, access, request)
 
         if request["op"] == "merge_resolve":
-            result = resolve_original(connection, access, request, legacy=legacy)
+            result = resolve_original(connection, access, request)
             repository._advance(connection, state, state.revision + 1)
             return result
 
@@ -133,11 +98,8 @@ def execute(host, access, request, before_commit, *, legacy=False):
             entry = request["entry"]
             canonical = str(uuid4())
             revision = state.revision + 1
-            from .history_repository import insert_history_entry
-
             insert_history_entry(
                 connection,
-                state,
                 (
                     revision,
                     canonical,
@@ -148,16 +110,7 @@ def execute(host, access, request, before_commit, *, legacy=False):
                     json.dumps(entry["message"], separators=(",", ":")),
                 ),
             )
-            rows = connection.execute("SELECT id,published_utc FROM entries").fetchall()
-            kept = {
-                row[0]
-                for row in sorted(
-                    rows, key=lambda row: (capture_key(row[1]), row[0]), reverse=True
-                )[:30]
-            }
-            repository._remove_entries(
-                connection, state.store_id, tuple(row[0] for row in rows if row[0] not in kept)
-            )
+            repository._prune_entries(connection, state.store_id)
             return (
                 canonical,
                 entry["name"],

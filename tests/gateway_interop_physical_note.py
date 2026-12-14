@@ -7,10 +7,6 @@ from inspect import isawaitable
 
 from custom_components.vestahome.attribution_requests import history as attribute_history
 from custom_components.vestahome.attribution_store import PUBLICATION_ACTOR, AttributionStore
-from custom_components.vestahome.connected_library_product_upgrade import (
-    ProductConnectedLibraryCandidate,
-    copy_product_candidate,
-)
 from custom_components.vestahome.connected_publication import ConnectedPublication
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.message import NoteMessage
@@ -21,7 +17,7 @@ from custom_components.vestahome.note_history_store import NoteHistoryStore
 from custom_components.vestahome.note_playground import NotePlayground
 from custom_components.vestahome.publication_author import computer_actor
 from custom_components.vestahome.publication_scope import PUBLICATION_SCOPE
-from tests.note_history_fixture import prepare_offline_candidate
+from tests.gateway_interop_publication_attribution import saved_publications
 from tests.test_connected_library import live
 from tests.test_rotation_publication import RotationPublicationTests
 from tests.test_scheduling import NOW
@@ -29,13 +25,6 @@ from tests.test_shared_settings import BOARD
 
 
 class PhysicalNoteFixture(RotationPublicationTests):
-    def setUp(self):
-        super().setUp()
-        destination = self.directory / "mixed-library.sqlite3"
-        copy_product_candidate(self.directory / "library.sqlite3", destination, self.text)
-        self.repository = ProductConnectedLibraryCandidate(destination, self.text)
-        self.repository.validate_startup()
-
     async def start(self, execute):
         await execute(self.setUp)
         await self.asyncSetUp()
@@ -67,6 +56,7 @@ class PhysicalNoteFixture(RotationPublicationTests):
         source = created["references"][0][0]
         saved = await self.send("bob", "get", product="Note", identity=source)
         expected_saver = computer_actor("bob"), saved["captured_utc"]
+        self.expected_saver = expected_saver
         publish = self.target.async_publish
         self.saved_attribution = False
         capture = PublishHistory(None, "synthetic", lambda: "Physical Note", "physical")
@@ -105,7 +95,6 @@ class PhysicalNoteFixture(RotationPublicationTests):
             self.directory / "publication-history.sqlite3", attribution=attribution
         )
         history.create()
-        prepare_offline_candidate(history)
         return history, attribution
 
     async def close(self):
@@ -133,6 +122,17 @@ class PhysicalNoteFixture(RotationPublicationTests):
             "options": self.send_options,
             "saved_attribution": self.saved_attribution,
         }
+
+    async def publication_attribution(self):
+        return await self.worker(
+            partial(
+                saved_publications,
+                self.library.service._history,
+                self.library.service.attribution_store,
+                computer_actor("alice"),
+                self.expected_saver,
+            )
+        )
 
     async def request(self, command):
         return (

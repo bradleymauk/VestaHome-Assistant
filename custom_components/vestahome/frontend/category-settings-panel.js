@@ -24,7 +24,7 @@ export class CategorySettingsPanel {
       <p class="settings-accessible-help" id="settings-category-drag-help">Drag a category row to reorder. Alt+Up or Alt+Down also moves the focused row. Each explicit action saves immediately. Nothing is published.</p>
       <div data-category-rows class="settings-category-list" aria-label="${UI_LABELS.LibraryCategoriesHeading}"></div>
       <p id="settings-category-error" data-category-error class="error" role="alert"></p><p data-category-status role="status"></p>
-      <button data-category-outcome>Check original outcome</button><button data-category-retry>Retry original action</button>`;
+      <button data-category-outcome>Check original outcome</button>`;
     // Footer rehosting must keep each section's controls bound to its owner.
     this.controls=new Map(['add','refresh','rows','error','status','outcome','retry'].map(name=>{const selector='[data-category-'+name+']';return [selector,this.host.querySelector(selector)];}));
     settings.q('[data-category-toolbar]')?.append(this.q('[data-category-add]'));
@@ -43,7 +43,7 @@ export class CategorySettingsPanel {
     this.create.onclose=()=>{this.create.querySelector('input').value='';this.create.querySelector('[data-create-error]').textContent='';if(this.active())this.q('[data-category-add]').focus();};
     this.q('[data-category-add]').onclick=()=>{if(this.locked())return;this.create.querySelector('[data-create-error]').textContent='';this.create.showModal();this.syncCreateName();this.create.querySelector('input').focus();};
     this.q('[data-category-refresh]').onclick=()=>this.open();
-    this.q('[data-category-outcome]').onclick=()=>this.outcome(false);this.q('[data-category-retry]').onclick=()=>this.outcome(true);
+    this.q('[data-category-outcome]').onclick=()=>this.outcome();
     this.host.onkeydown=event=>{if(event.isComposing||event.repeat)return;if(event.key==='Escape'&&this.drag){event.preventDefault();event.stopPropagation();this.clearDrag();}else if(event.key==='Escape'&&(this.editing||this.removing)){event.preventDefault();event.stopPropagation();this.editing=this.removing=null;this.draw();}};
     this.create.querySelector('input').oninput=()=>this.syncCreateName();
     dismissRowEditOnOutsidePointer(this.settings.dialog,{
@@ -74,19 +74,20 @@ export class CategorySettingsPanel {
     this.q('[data-category-rows]').setAttribute('aria-busy',String(this.busy));
     const own=(this.commands||COMMANDS).has(this.client.pending?.descriptor.command);
     this.q('[data-category-outcome]').hidden=!this.client.unresolved||!own;this.q('[data-category-outcome]').disabled=!idle;
-    this.q('[data-category-retry]').hidden=!own||this.client.pending?.phase!=='prepared';this.q('[data-category-retry]').disabled=!idle;
     for(const button of this.host.querySelectorAll('[data-protected]'))button.disabled=true;
     for(const row of this.host.querySelectorAll('[data-category-id]'))row.draggable=this.canReorder!==false&&!this.managementLocked()&&row.dataset.categoryId!==this.protectedId&&row.dataset.categoryId!==this.editing&&row.dataset.categoryId!==this.removing;
     if(this.client.unresolved&&!own)this.q('[data-category-error]').textContent='Resolve the pending operation in Library before changing categories.';
   }
-  async run(operation){
-    if(this.busy||this.library.working||this.client.busy)return;
+  async run(operation,{readOnly=false}={}){
+    if(this.busy||!readOnly&&this.library.working||this.client.busy)return;
     const generation=this.generation,connection=this.workspace.hass?.connection,owner={};
-    const valid=()=>{if(this.library.workOwner!==owner||generation!==this.generation||!this.active()||connection!==this.workspace.hass?.connection)throw libraryError('library_session_changed');};
+    const valid=()=>{if(!readOnly&&this.library.workOwner!==owner||generation!==this.generation||!this.active()||connection!==this.workspace.hass?.connection)throw libraryError('library_session_changed');};
     const steady=[...this.host.querySelectorAll('button,input')].filter(control=>!control.disabled);
     for(const control of steady)control.setAttribute('data-category-busy','');
-    this.library.workOwner=owner;this.busy=true;this.library.working=true;this.library.buttons();this.lock();this.q('[data-category-error]').textContent='';this.q('[data-category-status]').textContent='';
-    try{if(this.library.hoverTask){await this.library.hoverTask;valid();}valid();await operation(valid);}
+    this.busy=true;
+    if(!readOnly){this.library.workOwner=owner;this.library.working=true;this.library.buttons();}
+    this.lock();this.q('[data-category-error]').textContent='';this.q('[data-category-status]').textContent='';
+    try{if(!readOnly&&this.library.hoverTask){await this.library.hoverTask;valid();}valid();await operation(valid);}
     catch(error){if(generation===this.generation&&this.active()){const text=ERRORS[error.code]||'Category action was not confirmed. Refresh and check the original outcome before any new action. No action is automatically replayed.';this.q('[data-category-error]').textContent=text;this.markNameError();if(this.create.open)this.create.querySelector('[data-create-error]').textContent=text;}}
     finally{for(const control of steady)control.removeAttribute('data-category-busy');this.busy=false;if(this.library.workOwner===owner){this.library.workOwner=null;this.library.working=false;this.library.buttons();}this.lock();if(this.active()&&this.q('[data-category-error]').textContent)this.q('[data-category-status]').textContent='';if(this.active()&&this.focusId!==undefined){const row=[...this.host.querySelectorAll('[data-category-id]')].find(row=>row.dataset.categoryId===this.focusId);(row?.querySelector('input')||row||this.q('[data-category-add]')).focus?.();}if(this.active())this.errorInput?.focus?.();this.errorInput=null;this.focusId=undefined;}
   }
@@ -120,7 +121,7 @@ export class CategorySettingsPanel {
     this.page=page;this.editing=this.removing=null;this.draw();
     this.q('[data-category-status]').textContent='';
   }
-  open(cursor=null){if(this.busy||this.editing)return;this.generation++;return this.run(async valid=>{const status=await this.client.status();valid();if(status.state!=='ready')throw libraryError(status.error);await this.read(cursor,valid);});}
+  open(cursor=null){if(this.busy||this.editing)return;this.generation++;return this.run(async valid=>{const status=await this.client.status();valid();if(status.state!=='ready')throw libraryError(status.error);await this.read(cursor,valid);},{readOnly:true});}
   draw(){
     this.clearDrag();
     const rows=[],previous=this.categoryRows||new Map(),next=new Map();for(const source of this.page?.entries||[]){
@@ -176,5 +177,5 @@ export class CategorySettingsPanel {
     await this.commit('reorder_categories',{identities,generation},valid,this.client.owned?{expectedGeneration:generation}:{});
     this.focusId=entry.id;await this.read(null,valid,{quiet:true});
   });}
-  outcome(retry){if(this.busy||!(this.commands||COMMANDS).has(this.client.pending?.descriptor.command))return;return this.run(async valid=>{const result=await (retry?this.client.retryOriginal():this.client.reconcile());valid();if(result.status==='committed'){this.library.recordResult(this.client.pending.descriptor.command,result);await this.read(null,valid);}else this.q('[data-category-status]').textContent='The original action is still pending. Only an explicit retry of that exact action is available.';});}
+  outcome(){if(this.busy||!(this.commands||COMMANDS).has(this.client.pending?.descriptor.command))return;return this.run(async valid=>{const result=await this.client.reconcile();valid();if(result.status==='committed'){this.library.recordResult(this.client.pending.descriptor.command,result);await this.read(null,valid);}else this.q('[data-category-status]').textContent='No committed outcome was found. Review the current Library before acknowledging.';});}
 }

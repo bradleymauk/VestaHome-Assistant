@@ -115,46 +115,19 @@ test('Deleted multi-selection revalidates the pointed item/page without mutation
   value.client.unresolved=true;await value.selectDeletedItem(item);assert.equal(value.selected,null);
 }));
 
-test('Bundled recovery reviews an immutable exact global snapshot before one explicitly confirmed batch',()=>withDocument(async()=>{
-  const {value,item}=fixture(),nodes=new Map();value.view='deleted';value.purge=node('dialog');value.purge.querySelector=selector=>{if(!nodes.has(selector))nodes.set(selector,node());return nodes.get(selector);};
-  const entries=[{...item,name:'Candle'},{...item,id:'second',name:'Other'}];value.client.deletedOriginals=async()=>({generation:'11',entries});value.show=dialog=>{dialog.open=true;};
-  await value.openBulkRecovery(true);assert.equal(value.purge.open,true);assert.equal(nodes.get('[data-close]').focused,1);assert.equal(value.bulkCapture.generation,'11');assert.deepEqual(value.events,[]);assert.match(nodes.get('p').textContent,/Active replacements stay in Saved as name - revised/);assert.match(nodes.get('p').textContent,/Newer boards are never overwritten/);assert.doesNotMatch(nodes.get('p').textContent,/nothing is published/i);assert.equal(nodes.get('h2').textContent,'Restore deleted boards?');
-  entries[0].id='changed';assert.equal(value.bulkCapture.entries[0].id,'original');assert.equal(Object.isFrozen(value.bulkCapture.entries),true);
-  value.finishBulkRecovery=async(result,_valid,capture)=>value.events.push({count:result.affected,names:capture.entries.map(entry=>entry.name)});value.mutation=async(command,args)=>{value.events.push({command,args});return {affected:'2',references:[]};};
-  await value.restoreBulkSelection();assert.deepEqual(value.events,[{command:'restore_selected',args:{identities:['original','second'],generation:'11'}},{count:'2',names:['Candle','Other']}]);assert.equal(value.bulkCapture,null);assert.equal(value.purge.open,false);
-  await value.restoreBulkSelection();assert.equal(value.events.length,2);
-}));
-
-test('Selected recovery refuses stale page scope and reports a committed restore separately from refresh failure',()=>withDocument(async()=>{
-  const {value,item}=fixture();value.view='deleted';value.deletedSelection=new Set([item.id]);value.client.page=async()=>({generation:'10'});
-  await assert.rejects(value.openBulkRecovery(false),{code:'stale_generation'});assert.deepEqual(value.events,[]);
-  const nodes=new Map();value.library.querySelector=selector=>{if(!nodes.has(selector))nodes.set(selector,{textContent:''});return nodes.get(selector);};value.categories=async()=>{throw {code:'library_unavailable'};};await value.finishBulkRecovery({affected:'2'},()=>{});
-  assert.equal(nodes.get('[data-status]').textContent,'');assert.match(nodes.get('[data-error]').textContent,/Restore committed/);assert.deepEqual(value.events,[]);
-}));
-
-test('Bulk permanent deletion reviews immutable current-page names, focuses Cancel and mutates only on confirmation',()=>withDocument(async()=>{
-  const {value,item}=fixture(),nodes=new Map();value.view='deleted';value.purge=node('dialog');value.purge.querySelector=selector=>{if(!nodes.has(selector))nodes.set(selector,node());return nodes.get(selector);};
-  const entries=[{...item,name:'Candle'},{...item,id:'second',name:'Saved copy',is_original:false},{...item,id:'unselected',name:'Keep'}];value.pageEntries=entries;value.deletedSelection=new Set(['original','second']);value.show=dialog=>{dialog.open=true;};
-  await value.openBulkPurge();assert.equal(value.purge.open,true);assert.equal(value.purgeMode,'purge-selected');assert.equal(nodes.get('[data-close]').focused,1);assert.equal(value.bulkCapture.command,'purge_selected');assert.deepEqual(value.bulkCapture.entries.map(entry=>entry.name),['Candle','Saved copy']);assert.deepEqual(value.events,[]);
-  assert.equal(nodes.get('p').textContent,'Delete the 2 selected boards? This cannot be undone.');assert.deepEqual(nodes.get('[data-recovery-items]').children.map(row=>row.textContent),['Candle','Saved copy']);assert.equal(nodes.get('[data-recovery-items]').children.length,2);
-  entries[0].id='changed';value.deletedSelection.clear();assert.equal(value.bulkCapture.entries[0].id,'original');assert.equal(Object.isFrozen(value.bulkCapture.entries[0]),true);
-  value.finishBulkPurge=async(result,_valid,capture)=>value.events.push({count:result.affected,ids:capture.entries.map(entry=>entry.id)});value.mutation=async(command,args)=>{value.events.push({command,args});return {affected:'2',references:[]};};
-  await value.restoreBulkSelection();assert.deepEqual(value.events,[]);
-  await value.purgeBulkSelection();assert.deepEqual(value.events,[{command:'purge_selected',args:{identities:['original','second'],generation:'9'}},{count:'2',ids:['original','second']}]);assert.equal(value.bulkCapture,null);assert.equal(value.purge.open,false);
-  await value.purgeBulkSelection();assert.equal(value.events.length,2);
-}));
-
-test('Bulk purge rejects stale or empty review and cannot act while an outcome is unresolved',()=>withDocument(async()=>{
-  const {value,item}=fixture();value.view='deleted';value.deletedSelection=new Set([item.id]);value.client.page=async()=>({generation:'10'});
-  await assert.rejects(value.openBulkPurge(),{code:'stale_generation'});assert.equal(value.bulkCapture,undefined);assert.deepEqual(value.events,[]);
-  value.client.page=async()=>({generation:'9'});value.deletedSelection.clear();await assert.rejects(value.openBulkPurge(),{code:'invalid_deleted_selection'});
-  value.deletedSelection=new Set([item.id,'off-page']);await assert.rejects(value.openBulkPurge(),{code:'invalid_deleted_selection'});assert.deepEqual(value.events,[]);
-  value.bulkCapture={command:'purge_selected',entries:[item],generation:'9'};value.client.unresolved=true;await value.purgeBulkSelection();assert.deepEqual(value.events,[]);
-}));
-
 test('Committed bulk purge never rereads purged payloads or offers retry after a refresh failure',()=>withDocument(async()=>{
   const {value}=fixture(),nodes=new Map();value.library.querySelector=selector=>{if(!nodes.has(selector))nodes.set(selector,{textContent:''});return nodes.get(selector);};value.undo=[{id:'original',revision:'2'},{id:'keep',revision:'1'}];value.client.get=()=>assert.fail('No read of a purged payload');value.categories=async()=>{throw {code:'library_unavailable'};};
   await value.finishBulkPurge({affected:'2'},()=>{},{entries:[{id:'original'},{id:'second'}]});assert.deepEqual(value.undo,[{id:'keep',revision:'1'}]);assert.equal(nodes.get('[data-status]').textContent,'');assert.match(nodes.get('[data-error]').textContent,/Deletion committed/);assert.match(nodes.get('[data-error]').textContent,/do not repeat/);
+}));
+
+test('Committed bulk restore reports a refresh failure without submitting another mutation',()=>withDocument(async()=>{
+  const {value}=fixture(),nodes=new Map();
+  value.library.querySelector=selector=>{if(!nodes.has(selector))nodes.set(selector,{textContent:''});return nodes.get(selector);};
+  value.categories=async()=>{throw {code:'library_unavailable'};};
+  value.mutation=()=>assert.fail('Settlement must not submit another mutation');
+  assert.equal(await value.finishBulkRecovery({affected:'2'},()=>{}),false);
+  assert.equal(nodes.get('[data-status]').textContent,'');
+  assert.match(nodes.get('[data-error]').textContent,/Restore committed.*do not repeat/);
 }));
 
 test('Lost bulk-purge reply reconciles the original count after its dialog/capture was closed',()=>withDocument(async()=>{

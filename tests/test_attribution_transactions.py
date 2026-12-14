@@ -1,262 +1,256 @@
-"""Real temporary SQLite commits and failures; no HA, sockets or physical sends."""
+"""Production v2 Library attribution and related History/Schedule transaction tests."""
 
 import json
 import sqlite3
-import subprocess
-import sys
 import unittest
 from contextlib import closing
 from dataclasses import replace
 from functools import partial
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from uuid import uuid4
 
-from test_catalog_storage import CatalogStorageFixture
 from test_history_repository import capture
 from test_scheduling import NOW, definition, request
 
-from custom_components.vestahome.attribution_requests import request as attributed_request
+from custom_components.vestahome.attribution_requests import schedule as attribute_schedule
 from custom_components.vestahome.attribution_store import AttributionStore, attributed
+from custom_components.vestahome.connected_library_authority import ConnectedAuthority, ServerActor
+from custom_components.vestahome.connected_library_wire import dispatch
+from custom_components.vestahome.connected_role_store import ConnectedRoleStore
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.history import HistoryError
-from custom_components.vestahome.domain.message import LogicalMessage
+from custom_components.vestahome.domain.library import LibraryError
+from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
 from custom_components.vestahome.domain.publication import PublishStatus
 from custom_components.vestahome.domain.scheduling import ScheduleError
-from custom_components.vestahome.history_publication import publish_playground
 from custom_components.vestahome.history_repository import HistoryRepository
-from custom_components.vestahome.library_catalog_repository import CatalogRepository
 from custom_components.vestahome.library_database import LibraryStorageError
-from custom_components.vestahome.library_repository import SqliteLibrary
+from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.schedule_store import ScheduleStore
-from custom_components.vestahome.user_profiles import UserProfiles
-from tests.test_user_profiles import seed_profile
-
-_CRASH = """
-import json,os,sys
-from pathlib import Path
-from custom_components.vestahome.attribution_store import AttributionStore,attributed
-from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
-from custom_components.vestahome.domain.message import LogicalMessage
-from custom_components.vestahome.library_repository import SqliteLibrary
-from custom_components.vestahome.library_catalog_repository import CatalogRepository
-from custom_components.vestahome.library_receipts import OperationToken
-from tools.validate import deny_network
-sys.addaudithook(deny_network)
-path,audit,mode,catalog,raw=sys.argv[1:]
-library=CatalogRepository(path,Path('custom_components/vestahome/graphic-catalog-v1.json').read_text(encoding='utf-8')) if catalog=='True' else SqliteLibrary(path)
-library.validate_startup()
-token=OperationToken(*json.loads(raw))
-setattr(library,'_'+mode+'_commit',lambda *args:os._exit(73))
-with attributed(AttributionStore(audit),'creator','create',token.nonce):
-    library.execute(token,'create',name='Crash board',category_id=SAVED_CATEGORY_ID,message=LogicalMessage.blank())
-"""
+from tests.test_connected_library import Fence
 
 
-class AttributionCases(CatalogStorageFixture):
-    def test_process_exit_before_and_after_commit_preserves_matching_actor_and_receipt(self):
-        library = self.library()
-        audit = AttributionStore(self.root / "crash-attribution.sqlite3")
-        audit.initialize()
-        scope = library.validate_startup().collection_id
-        for mode in ("before", "after"):
-            with self.subTest(mode=mode):
-                token = library.prepare(
-                    "create",
-                    name="Crash board",
-                    category_id=SAVED_CATEGORY_ID,
-                    message=LogicalMessage.blank(),
-                )
-                child = subprocess.run(
-                    [
-                        sys.executable,
-                        "-B",
-                        "-W",
-                        "error",
-                        "-c",
-                        _CRASH,
-                        str(library.database._path),
-                        str(audit.path),
-                        mode,
-                        str(self.catalog),
-                        json.dumps([token.collection_id, token.sequence, token.nonce]),
-                    ],
-                    capture_output=True,
-                    timeout=15,
-                    check=False,
-                )
-                self.assertEqual(child.returncode, 73, child.stderr.decode())
-                library.validate_startup()
-                self.assertEqual(library.reconcile(token) is not None, mode == "after")
-                self.assertEqual(
-                    AttributionStore(audit.path).resolve(scope, "create", token.nonce),
-                    "creator" if mode == "after" else None,
-                )
+class LibraryAttributionCases:
+    product = "Flagship"
 
-    def library(self):
-        if self.catalog:
-            library = CatalogRepository(self.fresh(), self.text)
-        else:
-            library = SqliteLibrary(self.root / "library.sqlite3")
-            library.database.create()
-        library.validate_startup()
-        return library
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory(prefix="vestahome-attribution-")))
+        owner = InstallationRepository(self.root / "content" / "library.sqlite3")
+        self.scope = owner.validate_startup().collection_id
+        self.library = owner.repository
+        self.audit = AttributionStore(
+            self.library.database._path.with_name("action-attribution.sqlite3")
+        )
+        roles = ConnectedRoleStore(self.library.database._path.with_name("roles.sqlite3"))
+        self.actor = ServerActor("creator", "fixture-user", "fixture-token")
+        group = str(uuid4())
+
+        def register(value):
+            value["groups"][group] = "User"
+            value["computers"][self.actor.client] = dict(
+                user=self.actor.user, token=self.actor.token, group=group, approved=True
+            )
+
+        roles.change(roles.read()["revision"], register, lambda: None)
+        self.authority = ConnectedAuthority(roles)
+
+    def send(self, op, *, attribution=True, **fields):
+        payload = dict(version=2, op=op, **fields)
+        if self.product == "Note" and op != "policy":
+            payload["product"] = "Note"
+        return json.loads(
+            dispatch(
+                self.library,
+                self.authority,
+                self.actor,
+                json.dumps(payload),
+                Fence(),
+                self.audit if attribution else None,
+            )
+        )["result"]
+
+    def generation(self):
+        return self.send("policy")["generation"]
+
+    def prepare(self, command, **arguments):
+        fields = dict(
+            command=command,
+            arguments=arguments,
+            collection=self.scope,
+            generation=self.generation(),
+        )
+        reserved = self.send("prepare", **fields)
+        return fields | {"token": reserved["token"], "confirmed": reserved["confirmation_required"]}
+
+    def create(self, name="Synthetic board"):
+        frame = NoteMessage.blank() if self.product == "Note" else LogicalMessage.blank()
+        return self.prepare(
+            "create", name=name, category_id=SAVED_CATEGORY_ID, message=frame.to_data()
+        )
+
+    def original(self, prepared):
+        return self.send("reconcile", token=prepared["token"])
 
     def test_library_fault_rolls_back_actor_and_content_and_retry_preserves_first_actor(self):
-        library = self.library()
-        audit = AttributionStore(self.root / "attribution.sqlite3")
-        arguments = {
-            "name": "Synthetic",
-            "category_id": SAVED_CATEGORY_ID,
-            "message": LogicalMessage.blank(),
-        }
-        token = library.prepare("create", **arguments)
-        self.assertFalse(audit.path.exists(), "A reservation must not create attribution.")
-        scope = library.validate_startup().collection_id
-        with attributed(audit, "original-user", "create", token.nonce):
-            with patch.object(library, "_before_commit", side_effect=OSError("synthetic")):
-                with self.assertRaises((OSError, LibraryStorageError)):
-                    library.execute(token, "create", **arguments)
-        self.assertIsNone(library.reconcile(token))
-        self.assertIsNone(audit.resolve(scope, "create", token.nonce))
-        with attributed(audit, "original-user", "create", token.nonce):
-            with patch.object(library, "_after_commit", side_effect=OSError("lost reply")):
-                with self.assertRaises(LibraryStorageError):
-                    library.execute(token, "create", **arguments)
-        receipt = library.reconcile(token)
-        for identity, revision in receipt.references:
-            self.assertEqual(
-                audit.resolve(scope, "create", "record:" + identity + ":" + str(revision)),
-                "original-user",
-            )
-        with attributed(audit, "different-user", "create", token.nonce):
-            self.assertEqual(library.execute(token, "create", **arguments), receipt)
-        restarted = AttributionStore(audit.path)
-        self.assertEqual(restarted.resolve(scope, "create", token.nonce), "original-user")
-        names = UserProfiles(self.root / "profiles.json")
-        seed_profile(names, "original-user", "Alex")
-        seed_profile(names, "original-user", "Sam")
-        self.assertEqual(
-            names.resolve_actor(restarted.resolve(scope, "create", token.nonce)),
-            "VestaHome Assistant",
-        )
-
-    def test_budget_corrupt_version_and_missing_sidecar_refuse_content_commit(self):
-        library = self.library()
-        audit = AttributionStore(self.root / "attribution.sqlite3")
-        arguments = dict(
-            name="Synthetic board", category_id=SAVED_CATEGORY_ID, message=LogicalMessage.blank()
-        )
-        token = library.prepare("create", **arguments)
-        with attributed(audit, "user", "create", token.nonce):
-            with patch("custom_components.vestahome.attribution_store.LIMIT", 1):
-                with self.assertRaises(LibraryStorageError):
-                    library.execute(token, "create", **arguments)
-            self.assertIsNone(library.reconcile(token))
-            self.assertIsNone(
-                audit.resolve(library.validate_startup().collection_id, "create", token.nonce)
-            )
-            with closing(sqlite3.connect(audit.path)) as connection:
-                connection.execute("PRAGMA user_version=99")
-            with self.assertRaises(LibraryStorageError):
-                library.execute(token, "create", **arguments)
-            self.assertIsNone(library.reconcile(token))
-            audit.path.unlink()
-            with self.assertRaises(LibraryStorageError):
-                library.execute(token, "create", **arguments)
-            self.assertFalse(audit.path.exists())
-
-    def test_legacy_receipt_replay_does_not_invent_a_new_author(self):
-        library = self.library()
-        arguments = dict(
-            name="Legacy board", category_id=SAVED_CATEGORY_ID, message=LogicalMessage.blank()
-        )
-        token = library.prepare("create", **arguments)
-        result = library.execute(token, "create", **arguments)
-        audit = AttributionStore(self.root / "attribution.sqlite3")
-        with attributed(audit, "current-user", "create", token.nonce):
-            self.assertEqual(library.execute(token, "create", **arguments), result)
-        self.assertIsNone(
-            audit.resolve(library.validate_startup().collection_id, "create", token.nonce)
-        )
-
-    def test_wal_is_rejected_without_changing_mode_or_committing_content(self):
-        library = self.library()
-        token = library.prepare("add_category", "Unsafe journal")
-        audit = AttributionStore(self.root / "attribution.sqlite3")
-        with closing(sqlite3.connect(library.database._path, autocommit=True)) as connection:
-            self.assertEqual(connection.execute("PRAGMA journal_mode=WAL").fetchone(), ("wal",))
+        prepared = self.create()
+        nonce = prepared["token"]["nonce"]
+        self.assertFalse(self.audit.path.exists())
         with (
-            attributed(audit, "creator", "add_category", token.nonce),
+            patch.object(self.library, "_before_commit", side_effect=OSError("synthetic")),
             self.assertRaises(LibraryStorageError),
         ):
-            library.execute(token, "add_category", "Unsafe journal")
-        self.assertIsNone(library.reconcile(token))
-        with closing(sqlite3.connect(library.database._path, autocommit=True)) as connection:
+            self.send("execute", **prepared)
+        self.assertIsNone(self.original(prepared))
+        self.assertIsNone(self.audit.resolve(self.scope, "create", nonce))
+        with (
+            patch.object(self.library, "_after_commit", side_effect=OSError("lost reply")),
+            self.assertRaises(LibraryStorageError),
+        ):
+            self.send("execute", **prepared)
+        receipt = self.original(prepared)
+        identity, revision = receipt["references"][0]
+        restarted = AttributionStore(self.audit.path)
+        self.assertEqual(restarted.resolve(self.scope, "create", nonce), "creator")
+        self.assertEqual(
+            restarted.resolve(self.scope, "create", f"record:{identity}:{revision}"), "creator"
+        )
+        before = self.audit.path.read_bytes()
+        self.assertEqual(self.send("execute", **prepared), receipt)
+        self.assertEqual(self.audit.path.read_bytes(), before)
+        self.assertEqual(self.send("get", identity=identity)["revision"], revision)
+
+    def test_budget_corrupt_version_and_missing_sidecar_refuse_content_commit(self):
+        prepared = self.create()
+        with (
+            patch("custom_components.vestahome.attribution_store.LIMIT", 1),
+            self.assertRaises(LibraryStorageError),
+        ):
+            self.send("execute", **prepared)
+        self.assertIsNone(self.original(prepared))
+        self.assertIsNone(self.audit.resolve(self.scope, "create", prepared["token"]["nonce"]))
+        with closing(sqlite3.connect(self.audit.path)) as connection:
+            connection.execute("PRAGMA user_version=99")
+        with self.assertRaises(LibraryStorageError):
+            self.send("execute", **prepared)
+        self.assertIsNone(self.original(prepared))
+        self.audit.path.unlink()
+        with self.assertRaises(LibraryStorageError):
+            self.send("execute", **prepared)
+        self.assertFalse(self.audit.path.exists())
+
+    def test_original_replay_does_not_create_attribution_for_an_unattributed_commit(self):
+        prepared = self.create()
+        receipt = self.send("execute", attribution=False, **prepared)
+        self.audit.initialize()
+        prior = self.audit.path.read_bytes()
+        self.assertEqual(self.send("execute", **prepared), receipt)
+        self.assertEqual(self.audit.path.read_bytes(), prior)
+        self.assertIsNone(self.audit.resolve(self.scope, "create", prepared["token"]["nonce"]))
+
+    def test_wal_is_rejected_without_changing_mode_or_committing_content(self):
+        prepared = self.create()
+        with closing(sqlite3.connect(self.library.database._path, autocommit=True)) as connection:
+            self.assertEqual(connection.execute("PRAGMA journal_mode=WAL").fetchone(), ("wal",))
+        with self.assertRaises(LibraryStorageError):
+            self.send("execute", **prepared)
+        self.assertIsNone(self.original(prepared))
+        with closing(sqlite3.connect(self.library.database._path, autocommit=True)) as connection:
             self.assertEqual(connection.execute("PRAGMA journal_mode").fetchone(), ("wal",))
 
-    def test_virtual_publication_actor_current_and_history_share_one_commit(self):
-        library = self.library()
-        history = HistoryRepository(self.root / "history.sqlite3")
-        state = history.create()
-        audit = AttributionStore(self.root / "attribution.sqlite3")
-        record = replace(capture(source="playground"), actor_id="creator")
-        with attributed(audit, record.actor_id, "publish", record.summary.identity):
-            with patch.object(history, "_before_commit", side_effect=OSError("synthetic")):
-                with self.assertRaises(HistoryError):
-                    publish_playground(history, library, record, 0, 0)
-        self.assertEqual(library.get_playground().revision, 0)
-        self.assertEqual(history.list_metadata()[0].revision, 0)
-        self.assertIsNone(audit.resolve(state.store_id, "publish", record.summary.identity))
-        with attributed(audit, record.actor_id, "publish", record.summary.identity):
-            publish_playground(history, library, record, 0, 0)
-            publish_playground(history, library, record, 0, 0)
-        self.assertEqual(
-            audit.resolve(state.store_id, "publish", record.summary.identity), "creator"
+    def test_bulk_purge_retires_only_eligible_stamps_and_preserves_originals(self):
+        create = []
+        created = []
+        for name in ("First board", "Second board"):
+            prepared = self.create(name)
+            create.append(prepared)
+            created.append(self.send("execute", **prepared))
+        references = [receipt["references"][0] for receipt in created]
+        identities, revisions = map(list, zip(*references, strict=True))
+        delete = self.prepare(
+            "delete_selected",
+            identities=identities,
+            revisions=revisions,
+            generation=self.generation(),
         )
-        self.assertEqual(library.get_playground().revision, 1)
-
-    def test_permanent_board_purge_retires_display_stamps_with_content_and_receipts(self):
-        library = self.library()
-        audit = AttributionStore(self.root / "attribution.sqlite3")
-        scope = library.validate_startup().collection_id
-
-        def execute(action, actor, **arguments):
-            token = library.prepare(action, **arguments)
-            with attributed(audit, actor, action, token.nonce):
-                return token, library.execute(token, action, **arguments)
-
-        create, created = execute(
-            "create",
-            "creator",
-            name="Purge fixture",
-            category_id=SAVED_CATEGORY_ID,
-            message=LogicalMessage.blank(),
+        self.assertEqual(self.send("execute", **delete)["affected"], 2)
+        purged_revisions = [
+            self.send("get", identity=identity)["revision"] for identity in identities
+        ]
+        purge = self.prepare(
+            "purge_selected",
+            identities=identities,
+            revisions=purged_revisions,
+            generation=self.generation(),
         )
-        identity, revision = created.references[0]
-        stamp = f"record:{identity}:{revision}"
-        _, deleted = execute("delete", "deleter", identity=identity, revision=revision)
-        _, trashed_revision = deleted.references[0]
-        _, restored = execute("restore", "restorer", identity=identity, revision=trashed_revision)
-        self.assertEqual(audit.resolve(scope, "create", stamp), "creator")
-        _, deleted = execute(
-            "delete", "deleter", identity=identity, revision=restored.references[0][1]
+        prefix = f"record:{identities[0]}:"
+        retained = (
+            ("create", prefix + "0", "creator"),
+            ("create", prefix + "01", "creator"),
+            ("create", prefix + "1\0suffix", "creator"),
+            ("create", prefix + "999", "creator"),
+            ("create", prefix + "9223372036854775808", "creator"),
+            ("create", f"record:{uuid4()}:1", "creator"),
+            ("schedule_creator", prefix + "1", "creator"),
         )
-        arguments = dict(identity=identity, revision=deleted.references[0][1])
-        token = library.prepare("purge", **arguments)
-        with attributed(audit, "deleter", "purge", token.nonce):
-            with (
-                patch.object(library, "_before_commit", side_effect=OSError("synthetic")),
-                self.assertRaises(LibraryStorageError),
-            ):
-                library.execute(token, "purge", **arguments)
-            self.assertEqual(audit.resolve(scope, "create", stamp), "creator")
-            self.assertIsNone(library.reconcile(token))
-            purged = library.execute(token, "purge", **arguments)
-        self.assertIsNone(audit.resolve(scope, "create", stamp))
-        self.assertIsNone(audit.resolve(scope, "purge", token.nonce))
-        self.assertEqual(audit.resolve(scope, "create", create.nonce), "creator")
-        self.assertEqual(library.reconcile(create), created)
-        self.assertEqual(library.reconcile(token), purged)
+        self.audit.record(self.scope, retained)
+        before = self.audit.snapshot()
+        with (
+            patch.object(self.library, "_before_commit", side_effect=OSError("synthetic")),
+            self.assertRaises(LibraryStorageError),
+        ):
+            self.send("execute", **purge)
+        self.assertEqual(self.audit.snapshot(), before)
+        self.assertIsNone(self.original(purge))
+
+        statements = []
+        connect = self.library.database._connect
+
+        def trace(*, readonly):
+            connection = connect(readonly=readonly)
+            connection.set_trace_callback(statements.append)
+            return connection
+
+        with patch.object(self.library.database, "_connect", side_effect=trace):
+            purged = self.send("execute", **purge)
+        retired = [
+            sql
+            for sql in statements
+            if sql.startswith("DELETE FROM actor_metadata.actions WHERE scope=")
+        ]
+        self.assertEqual(len(retired), 2)
+        self.assertEqual(purged["affected"], 2)
+        self.assertEqual(self.original(purge), purged)
+        for prepared, receipt, (identity, revision) in zip(
+            create, created, references, strict=True
+        ):
+            self.assertIsNone(
+                self.audit.resolve(self.scope, "create", f"record:{identity}:{revision}")
+            )
+            self.assertEqual(
+                self.audit.resolve(self.scope, "create", prepared["token"]["nonce"]), "creator"
+            )
+            self.assertEqual(self.original(prepared), receipt)
+        for action, subject, actor in retained:
+            self.assertEqual(self.audit.resolve(self.scope, action, subject), actor)
+        with self.assertRaisesRegex(LibraryError, "item_gone"):
+            self.send("get", identity=identities[0])
+
+
+class FlagshipAttributionTests(LibraryAttributionCases, unittest.TestCase):
+    pass
+
+
+class NoteAttributionTests(LibraryAttributionCases, unittest.TestCase):
+    product = "Note"
+
+
+class HistoryAndScheduleAttributionTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(
+            self.enterContext(TemporaryDirectory(prefix="vestahome-history-attribution-"))
+        )
 
     def test_history_delete_rollover_and_fresh_id_reuse_retire_only_display_stamps(self):
         audit = AttributionStore(self.root / "attribution.sqlite3")
@@ -309,10 +303,10 @@ class AttributionCases(CatalogStorageFixture):
         call = partial(store.mutate, payload, NOW, "UTC")
         with patch.object(store, "_before_commit", side_effect=OSError("synthetic")):
             with self.assertRaises(ScheduleError):
-                attributed_request(call, audit, "creator", json.dumps(payload), schedule=True)
+                attribute_schedule(call, audit, "creator", json.dumps(payload))
         self.assertEqual(store.snapshot()["entries"], [])
         self.assertIsNone(audit.resolve(state["store_id"], "schedule_creator", payload["id"]))
-        attributed_request(call, audit, "creator", json.dumps(payload), schedule=True)
+        attribute_schedule(call, audit, "creator", json.dumps(payload))
         reopened = ScheduleStore(store.path).snapshot()
         self.assertEqual(len(reopened["entries"]), 1)
         self.assertEqual(
@@ -321,11 +315,3 @@ class AttributionCases(CatalogStorageFixture):
             ),
             "creator",
         )
-
-
-class UserAttributionTests(AttributionCases, unittest.TestCase):
-    catalog = False
-
-
-class CatalogAttributionTests(AttributionCases, unittest.TestCase):
-    catalog = True

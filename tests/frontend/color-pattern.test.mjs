@@ -13,6 +13,13 @@ test('Pattern inputs reject coercion, non-finite or out-of-range values and unkn
   for(const invalid of [null,undefined,[],{...base,extra:true},{...base,seed:undefined}])assert.throws(()=>createColorPattern(invalid),{code:'invalid_color_pattern'});
   for(const [key,values] of Object.entries({color:['Blank','blue',true,null],randomColors:[1,'true',null],density:[-.1,1.1,NaN,Infinity,-Infinity,true,'0.5'],seed:[true,42.5,'42',-2147483649,2147483648]}))for(const value of values)assert.throws(()=>createColorPattern({...base,[key]:value}),{code:'invalid_color_pattern'});
 });
+test('Note uses the same seeded stream and palette in its own 3 by 15 frame',()=>{
+  const settings={color:'Blue',randomColors:true,density:.42,seed:42};
+  const flagship=createColorPattern(settings),note=createColorPattern(settings,'Note');
+  assert.equal(note.rows,3);assert.equal(note.columns,15);
+  assert.deepEqual(note.bits.flat(),flagship.bits.flat().slice(0,45));
+  assert.throws(()=>createColorPattern(settings,'Unknown'),{code:'invalid_color_pattern'});
+});
 test('Color state preserves its seed on mode/color edits, retains hidden solid color, and renews density only on a real change',()=>{
   let calls=0;const state=new ColorPatternState({seedSource:()=>++calls});assert.equal(calls,1);assert.deepEqual(state.snapshot(),{color:'Orange',randomColors:false,density:1,seed:1});
   state.configure({color:'Blue'});state.configure({randomColors:true});const random=createColorPattern(state.snapshot());state.configure({color:'Red'});assert.deepEqual(createColorPattern(state.snapshot()),random);assert.equal(calls,1);state.configure({randomColors:false});assert.equal(state.color,'Red');

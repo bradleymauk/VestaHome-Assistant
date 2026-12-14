@@ -13,7 +13,9 @@ from custom_components.vestahome import activity
 from custom_components.vestahome.const import CONF_PLAYGROUND, PLAYGROUND_UNIQUE_ID
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.errors import DeliveryUncertain
-from custom_components.vestahome.library_repository import SqliteLibrary
+from custom_components.vestahome.history_installation import HistoryInstallation
+from custom_components.vestahome.library_host import LibraryHost
+from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.note_playground import TARGET_ID
 from custom_components.vestahome.publication_events import PublicationEvents, operation
 from custom_components.vestahome.publish_action_dispatch import ROTATION_ACTION_METADATA
@@ -306,32 +308,22 @@ class VirtualObservationTests(unittest.IsolatedAsyncioTestCase):
             return future.result()
 
         with TemporaryDirectory() as directory:
-            store = SqliteLibrary(Path(directory) / "library.sqlite3")
-            await worker(store.database.create)
-
-            async def start():
-                return None
-
-            async def read():
-                return await worker(store.get_playground)
-
-            async def publish(message, revision):
-                return await worker(store.publish_playground, message, revision)
-
-            owner = NS(
-                async_start=start,
-                service=NS(
-                    history_configured=False,
-                    async_get_playground=read,
-                    async_publish_playground=publish,
-                ),
+            content = Path(directory) / "content"
+            history = HistoryInstallation(content / "history.sqlite3")
+            owner = LibraryHost(
+                InstallationRepository(content / "library.sqlite3"), worker, history=history
             )
+            self.addAsyncCleanup(owner.async_stop, None)
+            read = owner.service.async_get_playground
+            publish = owner.service.async_publish_playground
             with patch.object(activity, "device_for", lambda *_: NS(id="virtual-device")):
                 target = playground_type()(owner, target_id="one", hass=hass)
                 await target.async_start()
                 blank = LogicalMessage.blank()
                 changed = LogicalMessage([["Heart"] * 22 for _ in range(6)])
                 await target.async_publish(changed)
+                self.assertEqual((await read()).message, changed)
+                self.assertEqual(len((await owner.service.async_history_metadata())[1]), 1)
                 await target.async_request_refresh()
                 self.assertNotIn("observed", [item[1].get("kind") for item in events])
                 events.clear()
@@ -355,6 +347,7 @@ class VirtualObservationTests(unittest.IsolatedAsyncioTestCase):
                 await target.async_request_refresh()
                 self.assertEqual([item[1]["kind"] for item in events], ["observed", "observed"])
                 await target.async_shutdown()
+                await owner.async_stop(None)
 
     async def test_every_closed_activity_kind_obeys_its_own_checkbox(self):
         hass, entries, events = fixture()

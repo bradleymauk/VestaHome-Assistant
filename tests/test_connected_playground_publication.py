@@ -15,6 +15,7 @@ from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.errors import LocalApiError
 from custom_components.vestahome.gateway_shared_settings import BoardBindings
+from custom_components.vestahome.history_installation import HistoryInstallation
 from custom_components.vestahome.history_repository import HistoryRepository
 from custom_components.vestahome.playground_presentation import AssistantPlaygroundTarget
 from custom_components.vestahome.publication_author import computer_actor
@@ -73,11 +74,12 @@ class ConnectedPlaygroundPublicationTests(
     execute = publication_tests.ConnectedPublicationTests.execute
     original = publication_tests.ConnectedPublicationTests.original
 
-    async def virtual(self, *, history=True, action_provider=None):
-        if history:
-            self.records = HistoryRepository(self.directory / "history.sqlite3")
-            await self.worker(self.records.create)
-            self.library.service._history = self.records
+    async def virtual(self, *, initialized=True, action_provider=None):
+        installed = HistoryInstallation(self.directory / "history.sqlite3")
+        self.library.service._history = installed
+        if initialized:
+            await self.worker(installed.initialize)
+            self.records = await self.worker(lambda: installed.repository)
             self.audit = AttributionStore(self.directory / "action-attribution.sqlite3")
             await self.worker(self.audit.initialize)
             self.library.service.attribution_store = self.audit
@@ -117,7 +119,7 @@ class ConnectedPlaygroundPublicationTests(
         )
 
     async def test_passive_metadata_observer_does_not_acquire_content_view_or_polling(self):
-        target = await self.virtual(history=False)
+        target = await self.virtual(initialized=False)
         updates, closes = [], []
         with patch.object(
             target, "_attach_presentation", side_effect=AssertionError("No content-view admission")
@@ -137,7 +139,7 @@ class ConnectedPlaygroundPublicationTests(
             self.assertEqual(closes, [])
 
     async def test_callback_removal_fences_delivery_and_new_listeners_wait_for_next_update(self):
-        target = await self.virtual(history=False)
+        target = await self.virtual(initialized=False)
         events = []
 
         def update():
@@ -155,7 +157,7 @@ class ConnectedPlaygroundPublicationTests(
         self.assertEqual(events, ["new"])
 
     async def test_failed_content_listener_releases_polling_and_leaves_metadata_active(self):
-        target = await self.virtual(history=False)
+        target = await self.virtual(initialized=False)
         events = []
 
         def failed_update():
@@ -233,7 +235,7 @@ class ConnectedPlaygroundPublicationTests(
         selected = dict(version=1, registry_id="stable-registry", entity_id="script.visible_name")
         actions.save("native_virtual", baseline(None), selected, lambda: None)
         self.addAsyncCleanup(actions.stop)
-        target = await self.virtual(history=False, action_provider=lambda: actions)
+        target = await self.virtual(initialized=False, action_provider=lambda: actions)
 
         for reason in ("quiet_hours", "policy_denied"):
 
@@ -249,7 +251,7 @@ class ConnectedPlaygroundPublicationTests(
         async def failed(*_args, **_kwargs):
             raise OSError("synthetic commit failure")
 
-        with patch.object(self.library.service, "async_publish_playground", failed):
+        with patch.object(self.library.service, "async_publish_with_history", failed):
             with self.assertRaises(LocalApiError):
                 await target._async_publish_captured(LogicalMessage.blank())
         self.assertFalse(actions.dispatcher.tasks)
@@ -284,7 +286,7 @@ class ConnectedPlaygroundPublicationTests(
 
     async def test_current_uses_normal_owned_target_and_never_publishes(self):
         target = await self.virtual()
-        before = await self.worker(self.library.service._repository.get_playground)
+        before = await self.library.service.async_get_playground()
         result = await self.send(
             "alice", "target_current", collection=self.collection, target=self.descriptor.identity
         )
@@ -297,7 +299,7 @@ class ConnectedPlaygroundPublicationTests(
                 message=json.loads(target.data.to_json()),
             ),
         )
-        self.assertEqual(await self.worker(self.library.service._repository.get_playground), before)
+        self.assertEqual(await self.library.service.async_get_playground(), before)
         self.assertEqual(self.sends, [])
         self.assertEqual(self.host.permits, {})
 
@@ -353,12 +355,68 @@ class ConnectedPlaygroundPublicationTests(
         self.assertEqual((await self.library.service.async_get_playground()).revision, 1)
         self.assertEqual((await self.library.service.async_history_metadata())[0], metadata)
 
-    async def test_same_protocol_without_history_updates_only_current(self):
-        target = await self.virtual(history=False)
+    async def test_first_publication_initializes_history_and_settles_the_original(self):
+        target = await self.virtual(initialized=False)
         prepared = await self.prepare_virtual()
+        self.assertFalse((self.directory / "history.sqlite3").exists())
+        result = await self.execute(prepared)
+        self.assertEqual(result["state"], "published")
+        self.assertEqual(await self.original(prepared), result)
+        self.assertEqual((await self.library.service.async_get_playground()).revision, 1)
+        _, rows = await self.library.service.async_history_metadata()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(target.data.bits[0][0], "A")
+
+    async def test_deleting_history_does_not_retire_or_replay_the_publication_original(self):
+        await self.virtual()
+        prepared = await self.prepare_virtual()
+        result = await self.execute(prepared)
+        self.assertEqual(result["state"], "published")
+        metadata, rows = await self.library.service.async_history_metadata()
+        await self.worker(
+            partial(
+                self.records.delete,
+                metadata.store_id,
+                metadata.revision,
+                str(uuid4()),
+                (rows[0].identity,),
+            )
+        )
+        await self.host.close()
+        self.library.connected_library.publications = type(self.host)(
+            self.library.connected_library, self.host.resolve
+        )
+        self.assertEqual(await self.original(prepared), result)
+        self.assertEqual(await self.execute(prepared), result)
+        self.assertEqual((await self.library.service.async_get_playground()).revision, 1)
+        self.assertEqual((await self.library.service.async_history_metadata())[1], ())
+
+    async def test_virtual_flagship_permit_expires_when_current_changes(self):
+        await self.virtual()
+        earlier = await self.prepare_virtual()
+        newer = await self.prepare_virtual()
+        self.assertEqual((await self.execute(newer))["state"], "published")
+        self.assertEqual((await self.execute(earlier))["state"], "blocked")
+        self.assertEqual((await self.library.service.async_get_playground()).revision, 1)
+
+    async def test_virtual_original_survives_loss_after_sql_commit(self):
+        await self.virtual()
+        prepared = await self.prepare_virtual()
+        with patch.object(HistoryRepository, "_after_commit", side_effect=OSError):
+            result = await self.execute(prepared)
+        self.assertEqual(result["state"], "uncertain")
+        self.assertEqual((await self.original(prepared))["state"], "published")
+        await self.host.close()
+        self.library.connected_library.publications = type(self.host)(
+            self.library.connected_library, self.host.resolve
+        )
+        self.library.service._history = HistoryInstallation(self.records._path)
+        await self.library.service.async_start_history()
+        self.assertEqual((await self.original(prepared))["state"], "published")
         self.assertEqual((await self.execute(prepared))["state"], "published")
         self.assertEqual((await self.library.service.async_get_playground()).revision, 1)
-        self.assertEqual(target.data.bits[0][0], "A")
+        self.assertEqual(len((await self.library.service.async_history_metadata())[1]), 1)
+        self.assertEqual(self.sends, [])
 
     async def test_retired_virtual_descriptor_blocks_the_existing_permit(self):
         await self.virtual()
@@ -421,10 +479,10 @@ class ConnectedPlaygroundPublicationTests(
         self.assertEqual(page["entries"][0]["target"], self.descriptor.identity)
         self.assertNotIn("target_id", page["entries"][0])
 
-    async def test_no_history_commit_rechecks_virtual_proof_on_loop_before_sql_commit(self):
+    async def test_first_commit_rechecks_virtual_proof_on_loop_before_sql_commit(self):
         from custom_components.vestahome.gateway_commit_fence import CommitFence
 
-        await self.virtual(history=False)
+        await self.virtual(initialized=False)
         prepared = await self.prepare_virtual()
         original = CommitFence._check_on_loop
 

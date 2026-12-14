@@ -254,6 +254,14 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage 
         with operation(self):
             return await self._async_publish_admitted(message, admission=admission, **options)
 
+    @property
+    def retains_publication_original(self):
+        return self._history is not None
+
+    @property
+    def atomic_schedule_settlement(self):
+        return self._history is not None
+
     async def _async_publish_admitted(self, message, *, admission=None, **options):
         """Admit one explicit send, cancel obsolete reads and queue one readback."""
         # Preflight cannot disturb good in-flight work or last-known outcomes.
@@ -262,10 +270,19 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage 
             raise asyncio.CancelledError()
         if self._publishing:
             raise OperationBusy()
-        from .publication_scope import ROTATION_SLOT
+        from .publication_scope import (
+            PUBLICATION_SCOPE,
+            ROTATION_DELIVERY,
+            ROTATION_SLOT,
+            SCHEDULE_PUBLICATION_COMMIT,
+        )
 
+        delivery = ROTATION_DELIVERY.get()
         capture_history = self._history is not None and not ROTATION_SLOT.get()
         capture = self._history.prepare(message) if capture_history else None
+        scope = PUBLICATION_SCOPE.get()
+        original = scope.original if capture_history and scope is not None else None
+        schedule = SCHEDULE_PUBLICATION_COMMIT.get()
         from .publish_actions_host import KEY as ACTIONS_KEY
 
         actions = self.hass.data.get(ACTIONS_KEY)
@@ -313,15 +330,32 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage 
                 from .publication_events import published
 
                 self._publish_status = PublishStatus.ACKNOWLEDGED
-                self.activity.acknowledged(message)
-                published(self)
-                action_acknowledged = True
+                ephemeral_activity = (
+                    self._history is None
+                    or getattr(self._history.service, "publication_activity", None) is None
+                )
+                if delivery is not None:
+
+                    def committed():
+                        self.activity.acknowledged(message)
+                        published(self, activity=ephemeral_activity)
+                        self._notify_publish_action(actions, action_capture)
+
+                    delivery.defer(committed)
                 if self._history is not None and not capture_history:
                     # Rotation history owns the publication row, but matching
                     # physical readback still belongs to this acknowledged send.
                     self._history.seed_acknowledged_readback(message)
-                history_task = self._history.acknowledged(capture) if capture_history else None
+                history_task = (
+                    self._history.acknowledged(capture, original=original, schedule=schedule)
+                    if capture_history
+                    else None
+                )
                 if self._closing or asyncio.current_task().cancelling():
+                    if delivery is not None:
+                        # The provider already returned ACK. Let the Rotation
+                        # owner commit its exact claim even during shutdown.
+                        return
                     raise asyncio.CancelledError()
                 self._readback_status = ReadbackStatus.PENDING
                 task = asyncio.create_task(
@@ -330,8 +364,16 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage 
                 self._verification_task = task
                 self._verification_tasks.add(task)
                 task.add_done_callback(self._verification_tasks.discard)
-                if history_task is not None:
-                    await asyncio.shield(history_task)
+                if delivery is None:
+                    saved = (
+                        await asyncio.shield(history_task) if history_task is not None else False
+                    )
+                    if (original is not None or schedule is not None) and not saved:
+                        raise DeliveryUncertain()
+                    if saved or not capture_history:
+                        self.activity.acknowledged(message)
+                        published(self, activity=ephemeral_activity)
+                        action_acknowledged = True
         except asyncio.CancelledError:
             if self._publish_status != PublishStatus.ACKNOWLEDGED:
                 self._publish_status = (
@@ -358,16 +400,18 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage 
                 self._history.service.end_publication_history()
             self._send_task = None
             self._publishing = False
-            if action_acknowledged and actions is not None:
-                # Detached from the send lock; action failures never reinterpret the ACK.
-                try:
-                    actions.acknowledged(action_capture)
-                except Exception:
-                    _LOGGER.error(
-                        "Publish action admission failed; physical publication is unchanged."
-                    )
+            if action_acknowledged:
+                self._notify_publish_action(actions, action_capture)
             self._schedule_refresh()
             self._notify_presentation()
+
+    @staticmethod
+    def _notify_publish_action(actions, capture):
+        if actions is not None:
+            try:
+                actions.acknowledged(capture)
+            except Exception:
+                _LOGGER.error("Publish action admission failed; physical publication is unchanged.")
 
     async def _wait_for_readback(self):
         await asyncio.sleep(READBACK_DELAY_SECONDS)

@@ -35,7 +35,7 @@ class PublicationEvents:
     def __init__(self, hass, entry_id, *, virtual=False):
         self.hass, self.entry_id, self.virtual = hass, entry_id, virtual
 
-    def emit(self, publication_id, outcome):
+    def emit(self, publication_id, outcome, *, activity=True):
         # These are config-entry identifiers, not private Library/author IDs.
         if (
             type(self.entry_id) is not str
@@ -66,18 +66,14 @@ class PublicationEvents:
         except Exception:
             # Event-bus delivery never reinterprets a provider ACK or store commit.
             _LOGGER.error("Publication outcome event could not be delivered.")
-        self.activity(outcome)
+        if activity:
+            self.activity(outcome)
 
     def activity(self, outcome):
-        from .activity import CONTEXT, emit, publication_source
+        from .activity import CONTEXT, emit, publication_activity_kind, publication_source
 
         source = publication_source()
-        kind = {
-            "published": "rotation_member" if source == "rotation" else "published",
-            "publish_failed": "failed",
-            "publish_blocked": "blocked",
-            "uncertain": "uncertain",
-        }.get(outcome)
+        kind = publication_activity_kind(outcome, source)
         if kind:
             emit(self.hass, self.entry_id, kind, source=source, context=CONTEXT.get())
 
@@ -93,12 +89,15 @@ class PublicationAttempt:
         self.retained = False
         self.terminal = False
 
-    def settle(self, outcome=None):
+    def settle(self, outcome=None, *, activity=True):
         if self.terminal:
             return
         self.terminal = True
         if outcome is not None and self.events is not None:
-            self.events.emit(self.identity, outcome)
+            if activity:
+                self.events.emit(self.identity, outcome)
+            else:
+                self.events.emit(self.identity, outcome, activity=False)
 
     def failure(self, error):
         if self.terminal or self.retained and isinstance(error, asyncio.CancelledError):
@@ -157,9 +156,9 @@ def dispatched(target):
         attempt.dispatched = True
 
 
-def published(target):
+def published(target, *, activity=True):
     if (attempt := current(target)) is not None:
-        attempt.settle("published")
+        attempt.settle("published", activity=activity)
 
 
 def refused(target, error):

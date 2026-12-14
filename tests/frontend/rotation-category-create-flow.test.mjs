@@ -21,6 +21,19 @@ async function fixture(action){return withRecordDom(async document=>{
       case 'policy':result={collection:state.collection,generation:String(state.generation),policy_revision:state.policyRevision,group:null,role:null,aliases:{}};break;
       case 'rotation_categories':result={format:1,generation:String(state.generation),entries:[...state.categories].sort((a,b)=>a.id.localeCompare(b.id)),next:null};break;
       case 'rotation_items':result={format:1,generation:String(state.generation),entries:[state.source],next:null};break;
+      case 'rotation_category_review':{
+        assert.equal(request.generation,String(state.generation));assert.equal(request.policy_revision,state.policyRevision);
+        assert.equal(request.source,state.source.id);
+        const {id,revision,category_id,can_edit,trashed}=state.source;
+        result={collection:state.collection,generation:String(state.generation),policy_revision:state.policyRevision,
+          category:state.categories.find(row=>row.id===request.category_id),source:{id,revision,category_id,can_edit,trashed}};break;
+      }
+      case 'rotation_find_name':{
+        assert.equal(request.generation,String(state.generation));assert.equal(request.policy_revision,state.policyRevision);
+        const {definition:_,...row}=state.source;
+        result={generation:String(state.generation),policy_revision:state.policyRevision,blocked:false,
+          entry:request.name.toLowerCase()===row.name.toLowerCase()&&request.editing!==row.id?{...row,kind:'rotation'}:null};break;
+      }
       case 'rotation_get':result=state.source;break;
       case 'prepare':result={token:{collection_id:state.collection,sequence:String(++sequence),nonce:id(100+sequence)},confirmation_required:state.mode==='role-cancel'};break;
       case 'execute':{
@@ -118,12 +131,12 @@ test('Save-picker Add retains form input and draft, creates at the root, selects
   controls.save.isConnected=false;await controls.save.click();assert.equal(await pending,true);assert.equal(state.source.category_id,created.id);assert.equal(frames.filter(row=>row.op==='execute'&&row.command==='rotation_add_category').length,1);assert.equal(frames.filter(row=>row.op==='execute'&&row.command==='rotation_save').length,1);
 }));
 
-test('An unverifiable category delta rereads verified categories and items without resending',()=>fixture(async({state,frames,openSave,fields,chooseAdd})=>{
+test('An unverifiable category delta rereads only categories without resending',()=>fixture(async({state,frames,openSave,fields,chooseAdd})=>{
   state.mode='invalid-delta';const {pending,dialog}=await openSave(),child=await chooseAdd(dialog);
   const name=child.querySelector('input');name.value='Fallback category';name.oninput();child.querySelector('footer').children[1].click();await flush();
   const created=state.categories.find(row=>row.name==='Fallback category'),execute=frames.findIndex(row=>row.op==='execute');
   assert.equal(fields(dialog).category.value,created.id);assert.equal(fields(dialog).save.disabled,false);
-  assert.deepEqual(frames.slice(execute+1).map(row=>row.op),['policy','rotation_categories','policy','policy','rotation_items']);
+  assert.deepEqual(frames.slice(execute+1).map(row=>row.op),['policy','rotation_categories','policy']);
   fields(dialog).cancel.click();assert.equal(await pending,false);
 }));
 
@@ -145,6 +158,8 @@ async function gesture(editor){await editor.browser.read(()=>{});const row=edito
 test('Drop onto Add checks scoped payload only on drop, creates then moves once and preserves the draft',()=>fixture(async({editor,state,frames})=>{
   const before=editor.draftSnapshot(),data=await gesture(editor);editor.categories.name=async()=> 'New destination';let hoverReads=0;const get=data.getData;data.getData=()=>{hoverReads++;return get.call(data);};const event={target:editor.categories.add,dataTransfer:data,preventDefault(){},stopPropagation(){}};editor.categories.add.ondragover(event);assert.equal(hoverReads,0);assert.equal(editor.categories.add.dataset.rotationDrop,'');await editor.categories.add.ondrop(event);
   const created=state.categories.find(row=>row.name==='New destination');assert.equal(state.source.category_id,created.id);assert.equal(editor.navigation.selected,'');assert.equal(editor.draftSnapshot(),before);assert.equal(editor.refreshes,1);assert.deepEqual(frames.filter(row=>row.op==='execute').map(row=>row.command),['rotation_add_category','rotation_move']);assert.deepEqual(state.source.tags,['preserved']);assert.equal(editor.browser.drag,null);assert.equal(editor.categories.add.dataset.rotationDrop,undefined);
+  assert.equal(frames.filter(row=>row.op==='rotation_category_review').length,1);
+  assert.equal(frames.some(row=>row.op==='rotation_items'),false);
 }));
 
 test('Cancelled drop naming and foreign payloads create nothing',()=>fixture(async({editor,frames})=>{
@@ -181,7 +196,7 @@ test('Category Enter activates only the enabled Add action once',()=>{
 });
 
 test('Source changes after category creation leave the new empty category and never issue a move/retry',()=>fixture(async({editor,state,frames})=>{
-  const data=await gesture(editor);editor.categories.name=async()=> 'Empty after conflict';let creates=0;state.hook=request=>{if(request.op==='rotation_items'&&creates)state.source={...state.source,revision:'6'};if(request.op==='execute'&&request.command==='rotation_add_category')creates++;};
+  const data=await gesture(editor);editor.categories.name=async()=> 'Empty after conflict';let creates=0;state.hook=request=>{if(request.op==='rotation_category_review'&&creates)state.source={...state.source,revision:'6'};if(request.op==='execute'&&request.command==='rotation_add_category')creates++;};
   await assert.rejects(editor.categories.add.ondrop({target:editor.categories.add,dataTransfer:data,preventDefault(){},stopPropagation(){}}),/changed/);assert.ok(state.categories.some(row=>row.name==='Empty after conflict'));assert.deepEqual(frames.filter(row=>row.op==='execute').map(row=>row.command),['rotation_add_category']);assert.equal(state.source.category_id,folder);assert.equal(editor.refreshes,undefined);
 }));
 

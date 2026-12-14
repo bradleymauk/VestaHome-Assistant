@@ -1,8 +1,24 @@
-"""Transaction-local authoritative tag metadata and replaceable exact-key indexes."""
+"""Authoritative, bounded indexed rows for saved content tags."""
 
-from .domain.hashtags import HashtagSet
+from itertools import groupby
+
+from .domain.hashtags import MAXIMUM_TAGS, HashtagSet
 from .domain.library import LibraryError
 from .library_database import LibraryStorageError
+
+BOARD_TAG_PROJECTION = "(SELECT json_group_array(k.display) FROM item_tag_keys k WHERE k.id=i.id)"
+ROTATION_TAG_PROJECTION = (
+    "(SELECT json_group_array(k.display) FROM rotation_tag_keys k WHERE k.rotation_id=r.id)"
+)
+
+
+def tag_table(table, identity, parent):
+    return (
+        f"CREATE TABLE {table}({identity} TEXT NOT NULL REFERENCES {parent}(id) ON DELETE CASCADE,"
+        "tag_key TEXT NOT NULL,display TEXT NOT NULL,"
+        f"slot INTEGER NOT NULL CHECK(slot>=0 AND slot<{MAXIMUM_TAGS}),"
+        f"PRIMARY KEY({identity},tag_key),UNIQUE({identity},slot)) STRICT"
+    )
 
 
 def schema_statements():
@@ -10,33 +26,52 @@ def schema_statements():
 
     return (
         "CREATE TABLE library_metadata_schema(singleton INTEGER PRIMARY KEY CHECK(singleton=1),version INTEGER NOT NULL CHECK(version=1)) STRICT",
-        "CREATE TABLE item_tags(id TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,payload TEXT NOT NULL CHECK(length(CAST(payload AS BLOB))<=8192)) STRICT",
-        "CREATE TABLE item_tag_keys(id TEXT NOT NULL REFERENCES item_tags(id) ON DELETE CASCADE,tag_key TEXT NOT NULL,display TEXT NOT NULL,PRIMARY KEY(id,tag_key)) STRICT",
+        tag_table("item_tag_keys", "id", "items"),
         "CREATE INDEX item_tag_lookup ON item_tag_keys(tag_key,id)",
         *rotation_schema(),
     )
 
 
-def read(records, identity):
-    row = records.connection.execute(
-        "SELECT payload FROM item_tags WHERE id=?", (identity,)
-    ).fetchone()
-    try:
-        return HashtagSet() if row is None else HashtagSet.from_json(row[0])
-    except ValueError:
-        raise LibraryStorageError("invalid_library_store") from None
-
-
 def eligible(records, identity):
-    has_catalog = records.connection.execute(
-        "SELECT 1 FROM sqlite_schema WHERE name='catalog_overlays'"
-    ).fetchone()
     return (
-        has_catalog is None
-        or records.connection.execute(
+        records.connection.execute(
             "SELECT 1 FROM catalog_overlays WHERE replacement_id=?", (identity,)
         ).fetchone()
         is None
+    )
+
+
+def checked_tags(rows):
+    try:
+        slots = {slot for _, _, slot in rows}
+        if len(slots) != len(rows) or any(
+            type(slot) is not int or not 0 <= slot < MAXIMUM_TAGS for slot in slots
+        ):
+            raise ValueError()
+        tags = HashtagSet([display for _, display, _ in rows])
+        if len(rows) != len(tags.tags) or {(key, display) for key, display, _ in rows} != {
+            (tag.key, tag.display) for tag in tags.tags
+        }:
+            raise ValueError()
+        return tags
+    except ValueError, TypeError:
+        raise LibraryStorageError("invalid_library_store") from None
+
+
+def _tag_rows(connection, identity, *, table, column):
+    return connection.execute(
+        f"SELECT tag_key,display,slot FROM {table} WHERE {column}=? LIMIT ?",
+        (identity, MAXIMUM_TAGS + 1),
+    ).fetchall()
+
+
+def read_board_tags(connection, identity):
+    return checked_tags(_tag_rows(connection, identity, table="item_tag_keys", column="id"))
+
+
+def read_rotation_tags(connection, identity):
+    return checked_tags(
+        _tag_rows(connection, identity, table="rotation_tag_keys", column="rotation_id")
     )
 
 
@@ -46,15 +81,39 @@ def write(records, identity, tags):
     tags = HashtagSet(tags.display)
     if tags.tags and not eligible(records, identity):
         raise LibraryError("protected_catalog_tags")
-    connection = records.connection
-    connection.execute(
-        "INSERT INTO item_tags VALUES(?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
-        (identity, tags.to_json()),
-    )
-    connection.execute("DELETE FROM item_tag_keys WHERE id=?", (identity,))
+    _write_tags(records.connection, identity, tags, table="item_tag_keys", column="id")
+
+
+def write_rotation_tags(connection, identity, tags):
+    _write_tags(connection, identity, tags, table="rotation_tag_keys", column="rotation_id")
+
+
+def _write_tags(connection, identity, tags, *, table, column):
+    rows = _tag_rows(connection, identity, table=table, column=column)
+    checked_tags(rows)
+    prior = {key: (display, slot) for key, display, slot in rows}
+    desired = {tag.key: tag.display for tag in tags.tags}
     connection.executemany(
-        "INSERT INTO item_tag_keys VALUES(?,?,?)",
-        ((identity, tag.key, tag.display) for tag in tags.tags),
+        f"DELETE FROM {table} WHERE {column}=? AND tag_key=?",
+        ((identity, key) for key in prior.keys() - desired.keys()),
+    )
+    occupied = {prior[key][1] for key in desired.keys() & prior.keys()}
+    slots = (slot for slot in range(MAXIMUM_TAGS) if slot not in occupied)
+    connection.executemany(
+        f"UPDATE {table} SET display=? WHERE {column}=? AND tag_key=?",
+        (
+            (display, identity, key)
+            for key, display in desired.items()
+            if key in prior and prior[key][0] != display
+        ),
+    )
+    connection.executemany(
+        f"INSERT INTO {table} VALUES(?,?,?,?)",
+        (
+            (identity, key, display, next(slots))
+            for key, display in desired.items()
+            if key not in prior
+        ),
     )
 
 
@@ -73,48 +132,20 @@ def validate(records, check_deadline):
 
 
 def validate_item_tags(records, check_deadline):
-    """Bound index reads within this coherent validation transaction, not a cache."""
-    connection = records.connection
-    cursor = connection.execute("SELECT id,payload FROM item_tags")
-    has_catalog = None
+    """Validate each bounded Board set and its catalog membership in one scan."""
+    cursor = records.connection.execute(
+        "SELECT k.id,k.tag_key,k.display,k.slot,o.replacement_id FROM item_tag_keys k "
+        "LEFT JOIN catalog_overlays o ON o.replacement_id=k.id ORDER BY k.id,k.tag_key"
+    )
     try:
-        while batch := cursor.fetchmany(64):
+        for _, group in groupby(cursor, key=lambda row: row[0]):
             check_deadline()
-            identities = tuple(row[0] for row in batch)
-            marks = ",".join("?" for _ in identities)
-            actual = {identity: set() for identity in identities}
-            for identity, key, display in connection.execute(
-                f"SELECT id,tag_key,display FROM item_tag_keys WHERE id IN ({marks})", identities
-            ):
+            rows = []
+            for _, key, display, slot, replacement in group:
                 check_deadline()
-                actual[identity].add((key, display))
-            expected = {}
-            for identity, payload in batch:
-                check_deadline()
-                tags = HashtagSet.from_json(payload)
-                expected[identity] = {(tag.key, tag.display) for tag in tags.tags}
-                if actual[identity] != expected[identity]:
+                if replacement is not None or len(rows) >= MAXIMUM_TAGS:
                     raise LibraryStorageError("invalid_library_store")
-            tagged = tuple(identity for identity in identities if expected[identity])
-            if not tagged:
-                continue
-            if has_catalog is None:
-                has_catalog = (
-                    connection.execute(
-                        "SELECT 1 FROM sqlite_schema WHERE name='catalog_overlays'"
-                    ).fetchone()
-                    is not None
-                )
-            if has_catalog:
-                check_deadline()
-                marks = ",".join("?" for _ in tagged)
-                if (
-                    connection.execute(
-                        f"SELECT 1 FROM catalog_overlays WHERE replacement_id IN ({marks}) LIMIT 1",
-                        tagged,
-                    ).fetchone()
-                    is not None
-                ):
-                    raise LibraryStorageError("invalid_library_store")
+                rows.append((key, display, slot))
+            checked_tags(rows)
     finally:
         cursor.close()

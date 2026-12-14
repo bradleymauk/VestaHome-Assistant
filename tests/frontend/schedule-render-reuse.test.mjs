@@ -66,7 +66,10 @@ for(const changed of ['unrelated','content','timing','no-proof'])test('Virtual N
     if(request.op==='get')return {payload:JSON.stringify({...reply,row_id:id,frame})};
     if(request.op==='edit'){
       submitted.push(request);assert.equal(request.generation,'4');
-      return {payload:JSON.stringify({...reply,revision:5,receipt:{request_id:request.request_id,revision:5}})};
+      const entries=reply.entries.map(entry=>entry.id===request.id
+        ? {...entry,local:request.definition.local,repeat:request.definition.repeat}
+        : entry);
+      return {payload:JSON.stringify({...reply,entries,revision:5,receipt:{request_id:request.request_id,revision:5}})};
     }
     assert.equal(request.op,'list');return {payload:JSON.stringify(reply)};
   };
@@ -98,7 +101,10 @@ for(const changed of ['unrelated','content','timing','no-proof'])test('Virtual N
   assert.equal(submitted.length,ready?1:0);
   if(ready){
     assert.equal(submitted[0].definition.local,'2035-01-02T12:00');
-    assert.equal(submitted[0].definition.repeat,'weekly');assert.equal(panel.client.pendingNoteSchedule,null);
+    assert.equal(submitted[0].definition.repeat,'weekly');
+    assert.equal(panel.page.entries.find(entry=>entry.id===id).repeat,'weekly');
+    assert.equal(panel.page.entries.find(entry=>entry.id===otherId).repeat,'once');
+    assert.equal(panel.client.pendingNoteSchedule,null);
   }
 }));
 

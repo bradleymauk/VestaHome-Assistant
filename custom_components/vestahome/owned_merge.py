@@ -11,7 +11,6 @@ from .domain.message import LogicalMessage
 from .domain.owned_merge_names import allocate
 from .owned_merge_schema import initialize, present
 from .publication_author import computer_actor, resolve
-from .refresh_changes import changed
 
 
 def _bind(connection, access, source, *, create):
@@ -120,12 +119,12 @@ def closed_receipt(request):
     return result
 
 
-def resolve_original(connection, access, request, *, legacy=False):
+def resolve_original(connection, access, request):
     _bind(connection, access, request["source"], create=True)
     previous = original(connection, access, request)
     if previous is not None:
         return previous
-    check_operation(access, request, first_resolution=not legacy)
+    check_operation(access, request, first_resolution=True)
     result = closed_receipt(request)
     if request["kind"] == "history":
         result["retained"] = False
@@ -200,7 +199,7 @@ def apply(connection, access, request, create):
     return result
 
 
-def board(repository, access, request, before_commit, *, legacy=False):
+def board(repository, access, request, before_commit):
     if request["op"] == "merge_origins":
         return _catalog_origins(repository, access, request)
     write = request["op"] in {"merge_apply", "merge_metadata_apply"} | RESOLVE
@@ -208,7 +207,7 @@ def board(repository, access, request, before_commit, *, legacy=False):
     def operation(catalog):
         repository._collection(catalog, request["collection"])
         if request["op"] in RESOLVE:
-            return resolve_original(catalog.connection, access, request, legacy=legacy)
+            return resolve_original(catalog.connection, access, request)
         if request["op"] not in {"merge_apply", "merge_metadata_apply"}:
             return original(catalog.connection, access, request)
         if (
@@ -284,17 +283,16 @@ def board(repository, access, request, before_commit, *, legacy=False):
             )
             records.write_item(item)
             records.assign(item, access.principal.group, access.actor.client, False)
+            from .connected_board_savers import record
+
+            record(records.connection, item, access.actor)
             return item.id, name, computer_actor(access.actor.client)
 
         return apply(catalog.connection, access, request, create)
 
-    result = repository._transaction(
+    return repository._transaction(
         operation,
         write=write,
         before_commit=before_commit if write else None,
         access=access,
     )
-    if legacy:
-        # Receipt-only writes do not change the catalog generation.
-        changed(repository, "library")
-    return result

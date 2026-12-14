@@ -21,7 +21,8 @@ class PolicyReadProbeTests(unittest.TestCase):
         self.assertEqual(spans["policy.role.read"]["calls"], 4)
         self.assertEqual(spans.get("policy.role.copy", {}).get("calls", 0), 0)
         self.assertEqual(spans.get("policy.role.validation", {}).get("calls", 0), 0)
-        self.assertGreater(spans["policy.role.filesystem_checks"]["calls"], 0)
+        self.assertEqual(spans["policy.role.filesystem_checks"]["calls"], 4)
+        self.assertEqual(spans["policy.role.row_snapshot"]["calls"], 4)
         self.assertEqual(spans["policy.sql.metadata"]["calls"], 4)
 
     def test_invalid_options_cannot_allocate_a_store(self):

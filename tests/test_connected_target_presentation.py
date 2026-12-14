@@ -3,11 +3,34 @@
 import unittest
 from types import SimpleNamespace
 
-from custom_components.vestahome.connected_target_presentation import capture
+from custom_components.vestahome.connected_target_presentation import capture, display_name
+from custom_components.vestahome.const import CONF_PLAYGROUND
+from custom_components.vestahome.domain.history import NOTE_HISTORY_TARGET
 from custom_components.vestahome.domain.library import LibraryError
+from tests.test_board_management import native_fixture
 
 
 class TargetPresentationTests(unittest.TestCase):
+    def test_native_aliases_use_exact_device_identity_and_portable_name_bound(self):
+        native, entries, devices = native_fixture()
+        entry = entries.entry
+        devices.device.name_by_user = "  Front hall  "
+        devices.note_device = SimpleNamespace(name_by_user="Desk Note")
+        physical = capture(native, read_display_names=native.display_name_overrides)
+        self.assertEqual(display_name(physical, entry.entry_id, entry.title), "Front hall")
+        self.assertNotIn(NOTE_HISTORY_TARGET, physical)
+        for name in ("😀" * 51, "Bad\x00name", "\ud800", "   "):
+            with self.subTest(name=repr(name)):
+                devices.device.name_by_user = name
+                projected = capture(native, read_display_names=native.display_name_overrides)
+                self.assertEqual(display_name(projected, entry.entry_id, entry.title), entry.title)
+        entry.data = {CONF_PLAYGROUND: True}
+        virtual = capture(native, read_display_names=native.display_name_overrides)
+        self.assertEqual(display_name(virtual, NOTE_HISTORY_TARGET, "Note"), "Desk Note")
+        self.assertEqual(native.capture()[0].name, entry.title)
+        self.assertEqual(devices.writes, [])
+        self.assertEqual(entries.writes, [])
+
     def test_actual_native_assignments_and_unassigned_virtual_room_are_distinct(self):
         native = SimpleNamespace(
             areas=lambda: [{"area_id": "office", "name": "Office"}],
@@ -19,6 +42,10 @@ class TargetPresentationTests(unittest.TestCase):
         self.assertEqual(
             capture(native, {"office": "mdi:sofa"}),
             {"physical": ("physical", "Office", "mdi:sofa"), "virtual": ("playground", "", None)},
+        )
+        self.assertEqual(
+            capture(native, appearance_for={"virtual": "White"}.get)["virtual"],
+            ("playground", "", None, "White"),
         )
 
     def test_missing_assignment_and_invalid_names_fail_without_truncation(self):

@@ -141,9 +141,10 @@ class PublishHistory:
             await self.service.async_prepare_history_capture()
             stage = "metadata"
             state, _ = await self.service.async_history_metadata()
-            from .publication_scope import PUBLICATION_SCOPE
+            from .publication_scope import PUBLICATION_SCOPE, SCHEDULE_PUBLICATION_COMMIT
 
             stage = "virtual_commit"
+            activity = self._publication_activity(record)
             if PUBLICATION_SCOPE.get() is not None:
                 from .guarded_playground import publish
 
@@ -154,10 +155,16 @@ class PublishHistory:
                     admission,
                     record=record,
                     history_revision=state.revision,
+                    activity=activity,
                 )
             else:
+                schedule = SCHEDULE_PUBLICATION_COMMIT.get()
                 result = await self.service.async_publish_with_history(
-                    record, current_revision, state.revision
+                    record,
+                    current_revision,
+                    state.revision,
+                    **({"schedule": schedule} if schedule is not None else {}),
+                    **({"activity": activity} if activity else {}),
                 )
         except BaseException as error:
             capture_failure(stage, error)
@@ -166,7 +173,7 @@ class PublishHistory:
         self._status(record, "saved")
         return result
 
-    def acknowledged(self, record):
+    def acknowledged(self, record, *, original=None, schedule=None):
         """Start one retained local capture only after an actual physical ACK."""
         self.seed_acknowledged_readback(record.message)
         try:
@@ -178,7 +185,11 @@ class PublishHistory:
             self._status(record, "failed")
             return None
         self._status(record, "pending")
-        task = asyncio.create_task(self._record(record), name="vestahome-publish-history")
+        activity = self._publication_activity(record)
+        task = asyncio.create_task(
+            self._record(record, original=original, schedule=schedule, activity=activity),
+            name="vestahome-publish-history",
+        )
         try:
             self.service.retain_history_capture(task)
         except Exception:
@@ -222,12 +233,24 @@ class PublishHistory:
             return
         self._status(record, "saved")
 
-    async def _record(self, record):
+    def _publication_activity(self, record):
+        from .activity import publication_source
+        from .publication_activity import capture
+
+        event = capture(self.service, self.target_id, source=publication_source())
+        return ((record.summary.identity, event),) if event is not None else ()
+
+    async def _record(self, record, *, original=None, schedule=None, activity=()):
         try:
             await self.service.async_prepare_history_capture()
             state, _ = await self.service.async_history_metadata()
             await self.service.async_record_history(
-                record, PublishStatus.ACKNOWLEDGED, state.revision
+                record,
+                PublishStatus.ACKNOWLEDGED,
+                state.revision,
+                **({"original": original} if original is not None else {}),
+                **({"schedule": schedule} if schedule is not None else {}),
+                **({"activity": activity} if activity else {}),
             )
         except (Exception, asyncio.CancelledError) as error:
             capture_failure("physical_capture", error)

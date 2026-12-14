@@ -679,20 +679,23 @@ export class RotationEditor{
     await readBrowseAfterReceipt(this,check,delta.definition_unchanged===true);
     return true;
   }
-  async applySavedRotationDelta(result,{categories,items,categoryScope,args},check){
-    if(this.note)return this.applyNoteRotationReceipt(result,items.entries,items.generation,check);
+  async applyRotationSaveReceipt(result,{categories,args},check){
+    const navigation=this.navigation,base=categories.generation;
+    if(!navigation.loaded||navigation.generation!==base||navigation.collection!==categories.collection
+      ||navigation.policyRevision!==categories.policyRevision)return false;
+    if(this.note)return this.applyNoteRotationReceipt(result,navigation.items,base,check);
     const owner=this.owner,delta=result.delta,scope=owner.pageScope,rail=owner.categoryPage;
-    const savedState=this.saved, blank=owner.rotationBlank, navigation=this.navigation;
+    const savedState=this.saved, blank=owner.rotationBlank;
     const rotationRows=navigation.items, rotationCategories=navigation.categories;
     if(!delta||owner.view!=='boards'||!scope?.authority||scope.trashed||scope.users_only||scope.recent
-      ||scope.generation!==items.generation||rail?.generation!==items.generation
-      ||blank&&blank.generation!==items.generation
+      ||scope.generation!==base||rail?.generation!==base
+      ||blank&&blank.generation!==base
       ||delta.format!==1||delta.category_order!==null||!Array.isArray(delta.entries)||delta.entries.length!==0
       ||Object.keys(delta).some(key=>!['format','collection','base_generation','generation','policy_revision','entries','category_order','rotations','definition_unchanged'].includes(key))
-      ||delta.base_generation!==items.generation||delta.generation!==result.generation
-      ||BigInt(result.generation)!==BigInt(items.generation)+1n
-      ||delta.collection!==categoryScope.expectedCollection||delta.collection!==scope.authority.collection
-      ||delta.policy_revision!==categoryScope.expectedPolicyRevision||delta.policy_revision!==scope.authority.policy_revision
+      ||delta.base_generation!==base||delta.generation!==result.generation
+      ||BigInt(result.generation)!==BigInt(base)+1n
+      ||delta.collection!==categories.collection||delta.collection!==scope.authority.collection
+      ||delta.policy_revision!==categories.policyRevision||delta.policy_revision!==scope.authority.policy_revision
       ||!Array.isArray(delta.rotations)||delta.rotations.length!==result.references.length)return false;
     const cursorKeys=['itemCursor','itemPrevious','itemNext','itemPageAnchor'];
     const cursorType=owner.client.catalog?'catalog-items':'items';
@@ -708,13 +711,14 @@ export class RotationEditor{
       ||typeof saved.available!=='boolean'||typeof saved.private!=='boolean'||saved.ownership?.private!==saved.private
       ||result.references.length===2&&(!archived||archived.kind!=='rotation'||archived.id===saved.id
         ||archived.id!==result.references[1].id||archived.revision!==result.references[1].revision
-        ||archived.trashed!==true||items.entries.some(row=>row.id===archived.id)))return false;
+        ||archived.trashed!==true||rotationRows.some(row=>row.id===archived.id)))return false;
     const policy=await owner.client.ownedPolicy();check();
     if(owner.view!=='boards'||owner.pageScope!==scope||owner.categoryPage!==rail||owner.rotationBlank!==blank
-      ||this.saved!==savedState||this.navigation!==navigation||navigation.items!==rotationRows||navigation.categories!==rotationCategories
+      ||this.saved!==savedState||this.navigation!==navigation||navigation.generation!==base
+      ||navigation.items!==rotationRows||navigation.categories!==rotationCategories
       ||cursorKeys.some((key,index)=>owner[key]!==cursors[index])
       ||policy.collection!==delta.collection||policy.policy_revision!==delta.policy_revision||policy.generation!==delta.generation)return false;
-    const rows=[...items.entries.filter(row=>row.id!==saved.id),saved].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
+    const rows=[...rotationRows.filter(row=>row.id!==saved.id),saved].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
     owner.pageScope={...scope,generation:policy.generation};
     owner.categoryPage={...rail,generation:policy.generation};
     // A verified rotation-only commit preserves board membership and ordering.

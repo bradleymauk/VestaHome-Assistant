@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from custom_components.vestahome.domain.assistant_playground import assistant_playground_identity
 from custom_components.vestahome.domain.library import LibraryError
+from custom_components.vestahome.history_installation import HistoryInstallation
 from custom_components.vestahome.playground_presentation import AssistantPlaygroundTarget
 from custom_components.vestahome.publication_author import ASSISTANT_ACTOR
 from custom_components.vestahome.schedule_runtime import ScheduleRuntime
@@ -42,6 +43,7 @@ class ConnectedTargetActivationTests(ConnectedLibraryFixture, unittest.IsolatedA
         )
         self.before = await self.worker(self.store.snapshot)
         self.library.service._schedules = self.store
+        self.library.service._history = HistoryInstallation(self.directory / "history.sqlite3")
         self.target = playground_type()(self.library, target_id="native_virtual")
         await self.target.async_start()
         self.addAsyncCleanup(self.target.async_shutdown)

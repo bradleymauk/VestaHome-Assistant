@@ -1,6 +1,7 @@
 """Synthetic standalone clock/storage/execution tests; no HA, sockets or real waits."""
 
 import asyncio
+import hashlib
 import io
 import json
 import sqlite3
@@ -10,6 +11,7 @@ import sys
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -18,9 +20,16 @@ from unittest.mock import patch
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+from custom_components.vestahome import schedule_rows
+from custom_components.vestahome.board_settings_store import BoardSettingsStore
+from custom_components.vestahome.domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
+from custom_components.vestahome.domain.board_save import BoardSaveIntent, NativeBoardSettings
+from custom_components.vestahome.domain.board_settings import BoardSettings, BoardSettingsError
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
 from custom_components.vestahome.domain.publication_content import encode as encode_content
+from custom_components.vestahome.domain.rotation_sources import BLANK_SOURCE_ID
+from custom_components.vestahome.domain.rotations import BoardRotation, RotationEntry
 from custom_components.vestahome.domain.scheduling import (
     ScheduleError,
     default_quiet,
@@ -29,12 +38,13 @@ from custom_components.vestahome.domain.scheduling import (
     next_local,
 )
 from custom_components.vestahome.errors import DeliveryUncertain, OperationBusy
-from custom_components.vestahome.library_repository import SqliteLibrary
+from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.library_service import LibraryService
 from custom_components.vestahome.schedule_runtime import ScheduleRuntime
-from custom_components.vestahome.schedule_store import ScheduleStore
+from custom_components.vestahome.schedule_store import ScheduleStore, encode
 from custom_components.vestahome.schedule_wire import dispatch, parse
-from tests.test_animation_player import SocketFreeTestLoop
+from tests.test_board_settings import draft
+from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 
 NOW = datetime(2026, 10, 19, 12, tzinfo=UTC)
 
@@ -120,12 +130,224 @@ class ScheduleStoreTests(unittest.TestCase):
         self.assertEqual(ScheduleStore(self.path).snapshot(), first)
         self.assertEqual(self.store.mutate(payload, NOW, "UTC"), first)
         self.assertEqual(first["entries"][0]["message"], board())
-        listed = json.loads(dispatch(self.store, '{"op":"list"}', "UTC"))
+        with patch.object(
+            schedule_rows, "_decode_row", side_effect=AssertionError("list opened a frame")
+        ):
+            listed = json.loads(dispatch(self.store, '{"op":"list"}', "UTC"))
         self.assertNotIn("message", listed["entries"][0])
         self.assertNotIn("receipts", listed)
         altered = {**payload, "definition": definition(target="other")}
         with self.assertRaisesRegex(ScheduleError, "schedule_operation_reused"):
             self.store.mutate(altered, NOW, "UTC")
+
+    def test_visibility_admission_reads_only_active_matching_occurrences(self):
+        target = self.create(repeat="daily")
+        inactive = self.create(target="paused")
+        self.create(target="other")
+        self.store.pause_target("paused")
+        candidate = self.store.read_active_targets({"synthetic", "paused"})
+        self.assertEqual([entry["id"] for entry in candidate["entries"]], [target["id"]])
+        self.assertEqual(candidate["receipts"], [])
+        self.assertEqual(
+            next(row for row in self.store.snapshot()["entries"] if row["id"] == inactive["id"])[
+                "state"
+            ],
+            "paused",
+        )
+
+    def test_native_virtual_note_schedule_partitions_skip_unrelated_and_inactive_content(self):
+        rotation = BoardRotation(
+            tuple(RotationEntry(uuid4(), BLANK_SOURCE_ID, NoteMessage.blank()) for _ in range(2))
+        )
+        fields = definition(target=VIRTUAL_NOTE_PLAYBACK_TARGET_ID)
+        selected = request(
+            self.store.snapshot(),
+            id=str(uuid4()),
+            definition=fields | {"message": encode_content(rotation)},
+        )
+        self.store.mutate(selected, NOW, "UTC")
+        self.create()
+        physical = request(
+            self.store.snapshot(),
+            id=str(uuid4()),
+            definition=definition(target="physical-note")
+            | {"message": encode_content(NoteMessage.blank())},
+        )
+        self.store.mutate(physical, NOW, "UTC")
+        board_id = str(uuid4())
+        row = {
+            "id": board_id,
+            "target_id": VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
+            "local": "2026-10-19T13:00",
+            "repeat": "once",
+            "zone": "UTC",
+            "state": "active",
+            "message": encode_content(NoteMessage.blank()),
+            "options": {},
+        }
+        self.store._run(
+            lambda state: state.update(
+                note_entries=[row, row | {"id": str(uuid4()), "state": "paused"}],
+                note_receipts=[
+                    {
+                        "id": physical["request_id"],
+                        "actor": actor * 64,
+                        "outcome": "committed",
+                        "committed_revision": revision,
+                    }
+                    for actor, revision in (("a", 1), ("b", 2))
+                ],
+            ),
+            write=True,
+        )
+        with patch.object(schedule_rows, "_decode_row", wraps=schedule_rows._decode_row) as decode:
+            scope = self.store.read_active_virtual_note()
+        self.assertEqual([entry["id"] for entry in scope["entries"]], [selected["id"]])
+        self.assertEqual(scope["note_entries"], [row])
+        self.assertEqual(decode.call_count, 2)
+        self.assertEqual(scope["receipts"], [])
+        self.assertEqual(scope["note_receipts"], [])
+        self.assertNotIn(board_id, [row["id"] for row in self.store.read_due(NOW)["entries"]])
+        with closing(self.store._connect(readonly=True)) as connection:
+            rows = connection.execute(
+                "SELECT position,definition_id FROM schedule_occurrences WHERE id IN (?,?)",
+                (board_id, physical["id"]),
+            ).fetchall()
+            self.assertEqual(len(rows), 2)
+            self.assertNotEqual(rows[0][0], rows[1][0])
+            self.assertEqual(rows[0][1], rows[1][1])
+        ordinary = self.store.read_snapshot(original=physical["request_id"])
+        self.assertEqual(ordinary["receipts"][0]["id"], physical["request_id"])
+        self.assertEqual(ordinary["note_receipts"], [])
+        with closing(self.store._connect(readonly=True)) as connection:
+            originals = connection.execute(
+                "SELECT target_id,actor FROM schedule_originals WHERE operation_id=? ORDER BY actor",
+                (physical["request_id"],),
+            ).fetchall()
+        self.assertEqual(
+            originals,
+            [
+                (None, None),
+                (VIRTUAL_NOTE_PLAYBACK_TARGET_ID, "a" * 64),
+                (VIRTUAL_NOTE_PLAYBACK_TARGET_ID, "b" * 64),
+            ],
+        )
+
+    def test_note_rotation_claim_reuses_one_verified_read_for_board_reservations(self):
+        rotation = BoardRotation(
+            tuple(RotationEntry(uuid4(), BLANK_SOURCE_ID, NoteMessage.blank()) for _ in range(2))
+        )
+        local = "2026-10-19T12:01"
+        create = request(
+            self.store.snapshot(),
+            id=str(uuid4()),
+            definition=definition(local=local, target=VIRTUAL_NOTE_PLAYBACK_TARGET_ID)
+            | {"message": encode_content(rotation)},
+        )
+        self.store.mutate(create, NOW, "UTC")
+        unrelated = self.create()
+        reservation = dict(
+            id=str(uuid4()),
+            target_id=VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
+            local=local,
+            repeat="once",
+            zone="UTC",
+            state="active",
+            message=encode_content(NoteMessage.blank()),
+            options={},
+        )
+        self.store._run(
+            lambda state: state.update(note_entries=[reservation], note_receipts=[]),
+            write=True,
+        )
+        before = self.store.snapshot()
+        with (
+            patch.object(
+                self.store, "_read_checked_payload", wraps=self.store._read_checked_payload
+            ) as ledgers,
+            patch.object(schedule_rows, "_decode_row", wraps=schedule_rows._decode_row) as decode,
+        ):
+            self.assertIsNone(self.store.claim(create["id"], 1, review_only=True)[0])
+            ledgers.assert_called_once()
+            self.assertCountEqual(
+                [call.args[0] for call in decode.call_args_list], ["entries", "note_entries"]
+            )
+            decode.reset_mock()
+            self.assertIsNotNone(self.store.claim(unrelated["id"], 1, review_only=True)[0])
+            decode.assert_called_once()
+            self.assertEqual(decode.call_args.args[0], "entries")
+
+        rollback = sqlite3.OperationalError("synthetic read-only rollback")
+        rollback.sqlite_errorcode = sqlite3.SQLITE_READONLY_ROLLBACK
+        original_read = self.store._read_checked_payload
+        recovered = []
+
+        def read_after_rollback(connection, schema):
+            recovered.append(schema)
+            if len(recovered) == 1:
+                raise rollback
+            return original_read(connection, schema)
+
+        with patch.object(self.store, "_read_checked_payload", side_effect=read_after_rollback):
+            self.assertIsNone(self.store.claim(create["id"], 1, review_only=True)[0])
+        self.assertEqual(recovered, ["main", "main"])
+        self.assertEqual(ScheduleStore(self.path).snapshot(), before)
+
+    def test_schedule_reads_existing_note_occurrence_and_original_without_rewriting(self):
+        identity, operation, actor = str(uuid4()), str(uuid4()), "a" * 64
+        metadata = dict(
+            id=identity,
+            state="active",
+            local="2026-10-19T12:01",
+            repeat="once",
+            zone="UTC",
+            target_id=VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
+        )
+        row = (
+            {"target_id": VIRTUAL_NOTE_PLAYBACK_TARGET_ID}
+            | metadata
+            | {
+                "message": encode_content(NoteMessage.blank()),
+                "options": {},
+            }
+        )
+        receipt = dict(id=operation, actor=actor, outcome="committed", committed_revision=1)
+        self.store._run(
+            lambda value: value.update(note_entries=[row], note_receipts=[receipt]), write=True
+        )
+
+        with closing(self.store._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            ledger = self.store._read(connection)
+            # Match the prior writer's bytes with the target key placed last, regardless
+            # of the caller's field order in the current canonical representation.
+            payload = encode(metadata)
+            digest = hashlib.sha256(payload.encode("ascii")).hexdigest()
+            connection.execute(
+                "UPDATE schedule_occurrences SET payload=?,digest=? WHERE id=?",
+                (payload, digest, identity),
+            )
+            self.store._write_state(
+                connection, schedule_rows._manifest_state(connection, "main", ledger, encode)
+            )
+            connection.execute("COMMIT")
+
+        reopened = ScheduleStore(self.path)
+        self.assertEqual(reopened.snapshot()["note_entries"], [row])
+        self.assertEqual(reopened.snapshot()["note_receipts"], [receipt])
+        with closing(reopened._connect(readonly=True)) as connection:
+            self.assertEqual(
+                connection.execute(
+                    "SELECT payload,digest FROM schedule_occurrences WHERE id=?", (identity,)
+                ).fetchone(),
+                (payload, digest),
+            )
+            self.assertEqual(
+                connection.execute(
+                    "SELECT payload FROM schedule_originals WHERE id=?", (actor + ":" + operation,)
+                ).fetchone(),
+                (encode(receipt),),
+            )
 
     def test_pause_target_survives_reopen_until_explicit_future_resume(self):
         hidden = self.create(repeat="daily")
@@ -147,6 +369,7 @@ class ScheduleStoreTests(unittest.TestCase):
 
     def test_resume_wire_checks_visibility_and_preserves_original_receipt(self):
         created = self.create(repeat="daily")
+        other = self.create(target="other")
         self.store.pause_target("synthetic")
         snapshot = self.store.snapshot()
         row = snapshot["entries"][0]
@@ -156,16 +379,40 @@ class ScheduleStoreTests(unittest.TestCase):
         after_due = NOW + timedelta(days=1, minutes=1)
         with self.assertRaisesRegex(ScheduleError, "target_unavailable"):
             dispatch(self.store, payload, "UTC", now=after_due, is_visible=lambda _: False)
-        result = json.loads(
-            dispatch(self.store, payload, "UTC", now=after_due, is_visible=lambda _: True)
+        with (
+            patch.object(self.store, "read_snapshot", side_effect=AssertionError("pre-read")),
+            patch.object(
+                schedule_rows, "write_reviewed_rows", wraps=schedule_rows.write_reviewed_rows
+            ) as write,
+        ):
+            result = json.loads(
+                dispatch(self.store, payload, "UTC", now=after_due, is_visible=lambda _: True)
+            )
+        write.assert_called_once()
+        changed = write.call_args.args[2]
+        self.assertEqual([entry["id"] for entry in changed["entries"]], [created["id"]])
+        self.assertEqual(
+            [receipt["id"] for receipt in changed["receipts"]], [json.loads(payload)["request_id"]]
         )
         self.assertEqual(result["entries"][0]["local"], "2026-10-21T12:01")
         self.assertEqual(result["entries"][0]["state"], "active")
+        self.assertEqual(result["entries"][1]["id"], other["id"])
         self.assertEqual(result["operation_id"], json.loads(payload)["request_id"])
         original = json.loads(
             dispatch(self.store, payload, "UTC", now=after_due, is_visible=lambda _: False)
         )
         self.assertEqual(original, result)
+        recovered = json.loads(
+            dispatch(
+                ScheduleStore(self.path),
+                json.dumps({"op": "original", "request": json.loads(payload)}),
+                "UTC",
+            )
+        )
+        self.assertEqual(recovered["original_outcome"], "committed")
+        self.assertEqual(recovered["store_id"], result["store_id"])
+        self.assertEqual(recovered["generation"], result["generation"])
+        self.assertNotIn("entries", recovered)
 
     def test_invalid_conflicting_stale_and_duplicate_identity_changes_are_atomic(self):
         first = self.create()
@@ -360,7 +607,7 @@ class ScheduleStoreTests(unittest.TestCase):
 
 
 class ScheduleRuntimeTests(unittest.IsolatedAsyncioTestCase):
-    loop_factory = SocketFreeTestLoop
+    loop_factory = PollingWorkerLoop
 
     async def test_direct_physical_note_uses_native_schedule_and_read_only_original_lookup(self):
         self.target.product = "Note"
@@ -370,8 +617,15 @@ class ScheduleRuntimeTests(unittest.IsolatedAsyncioTestCase):
         payload = request(state, id=str(uuid4()), definition=body)
         await self.worker(lambda: dispatch(self.store, json.dumps(payload), "UTC", now=NOW))
         original = {"op": "original", "request": payload}
-        receipt = await self.worker(lambda: dispatch(self.store, json.dumps(original), "UTC"))
-        self.assertEqual(json.loads(receipt)["original_outcome"], "committed")
+        with patch(
+            "custom_components.vestahome.schedule_rows._decode_row",
+            wraps=schedule_rows._decode_row,
+        ) as decoded:
+            raw = await self.worker(lambda: dispatch(self.store, json.dumps(original), "UTC"))
+        self.assertEqual([call.args[0] for call in decoded.call_args_list], ["receipts"])
+        receipt = json.loads(raw)
+        self.assertEqual(receipt["original_outcome"], "committed")
+        self.assertNotIn("entries", receipt)
         self.assertEqual(self.sends, [])
         self.runtime.startup = False
         self.now += timedelta(minutes=1)
@@ -400,7 +654,6 @@ class ScheduleRuntimeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.sends, [])
 
     async def test_restart_publication_carries_saved_creator_and_resets_context(self):
-        from custom_components.vestahome.attribution_requests import request as attributed_request
         from custom_components.vestahome.attribution_store import (
             PUBLICATION_ACTOR,
             AttributionStore,
@@ -408,30 +661,45 @@ class ScheduleRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
         audit = AttributionStore(self.store.path.parent / "attribution.sqlite3")
         self.service.attribution_store = audit
-        state = await self.worker(self.store.snapshot)
-        payload = request(state, id=str(uuid4()), definition=definition())
-        await self.worker(
-            lambda: attributed_request(
-                lambda: self.store.mutate(payload, NOW, "UTC"),
-                audit,
-                "schedule-creator",
-                json.dumps(payload),
-                schedule=True,
-            )
-        )
-        self.service.attribution_store = AttributionStore(audit.path)
-        captured = []
+        captured = {}
+        targets = {}
+        expected = {}
 
-        async def publish(_message, *, admission=None, **_options):
-            if admission:
+        def target_for(identity, product):
+            async def publish(message, *, admission, **_options):
                 admission()
-            captured.append(PUBLICATION_ACTOR.get())
+                self.assertNotIn(identity, captured)
+                captured[identity] = (message, PUBLICATION_ACTOR.get())
 
-        self.target.async_publish = publish
+            return SimpleNamespace(
+                closed=False, virtual=False, product=product, async_publish=publish
+            )
+
+        with patch("custom_components.vestahome.schedule_wire.datetime", wraps=datetime) as clock:
+            clock.now.return_value = NOW
+            for identity, product, frame, actor in (
+                ("native-flagship", "Flagship", LogicalMessage.blank(), "flagship-creator"),
+                ("native-note", "Note", NoteMessage.blank(), "note-creator"),
+                ("native-unattributed", "Note", NoteMessage.blank(), None),
+            ):
+                state = await self.worker(self.store.snapshot)
+                payload = request(
+                    state,
+                    id=str(uuid4()),
+                    definition=definition(target=identity) | {"message": encode_content(frame)},
+                )
+                await self.service.async_schedule_request(json.dumps(payload), "UTC", actor=actor)
+                targets[identity] = target_for(identity, product)
+                expected[identity] = (frame, actor)
+        self.service.attribution_store = AttributionStore(audit.path)
+        self.service._schedules = ScheduleStore(self.store.path)
+        self.runtime.resolve = targets.get
         self.runtime.startup = False
         self.now = NOW + timedelta(minutes=1)
         await self.runtime.tick()
-        self.assertEqual(captured, ["schedule-creator"])
+        await self.runtime.tick()
+        self.assertEqual(captured, expected)
+        self.assertEqual((await self.worker(self.runtime.store.snapshot))["entries"], [])
         self.assertIsNone(PUBLICATION_ACTOR.get())
 
     async def asyncSetUp(self):
@@ -440,9 +708,8 @@ class ScheduleRuntimeTests(unittest.IsolatedAsyncioTestCase):
         root = Path(directory.name)
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.addCleanup(self.pool.shutdown, wait=True)
-        self.library = SqliteLibrary(root / "library.sqlite3")
+        self.library = InstallationRepository(root / "content" / "library.sqlite3")
         self.store = ScheduleStore(root / "schedules.sqlite3")
-        await self.worker(self.library.database.create)
         await self.worker(self.store.initialize)
         self.service = LibraryService(self.library, self.worker, schedules=self.store)
         self.addAsyncCleanup(self.service.async_close)
@@ -539,6 +806,65 @@ class ScheduleRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.sends), 1)
         row = (await self.worker(self.store.snapshot))["entries"][0]
         self.assertEqual((row["id"], row["state"]), (hidden["id"], "paused"))
+
+    async def test_hide_commits_settings_and_schedule_together_and_recovers_original(self):
+        published = await self.create(repeat="daily")
+        unrelated = await self.create(target="other")
+        store = BoardSettingsStore(self.store.path.parent / "board-settings")
+        before = BoardSettings().edit(
+            draft(preferred="synthetic", keys=("synthetic",)), {"synthetic"}
+        )
+        await self.worker(lambda: store.save(BoardSettings(), before))
+        after = before.edit(
+            draft(before, preferred="synthetic", keys=("synthetic",)),
+            {"synthetic"},
+            hidden_entry_ids=["synthetic"],
+        )
+        native = (NativeBoardSettings("synthetic", "Example", False, None, None, True),)
+        intent = BoardSaveIntent(before, after, native, native)
+        await self.worker(lambda: store.replace_intent(None, intent))
+
+        authority_checks = []
+
+        def revoke():
+            authority_checks.append(asyncio.get_running_loop())
+            raise BoardSettingsError("unauthorized")
+
+        async def settle(settings, admit=None, *, reviewed=intent):
+            await self.runtime.pause_for_visibility(
+                {"synthetic"}, board_settings=(settings, reviewed), admit=admit
+            )
+
+        async def reopened():
+            current = await self.worker(BoardSettingsStore(store.directory).load)
+            rows = (await self.worker(ScheduleStore(self.store.path).snapshot))["entries"]
+            return current, {row["id"]: row["state"] for row in rows}
+
+        with self.assertRaisesRegex(LibraryError, "unauthorized"):
+            await settle(store, revoke)
+        self.assertEqual(authority_checks, [asyncio.get_running_loop()])
+        stale = replace(intent, actor_id="other-actor", operation_id=str(uuid4()))
+        with self.assertRaisesRegex(LibraryError, "board_save_recovery_required"):
+            await settle(store, reviewed=stale)
+        self.assertEqual(
+            await reopened(), (before, {published["id"]: "active", unrelated["id"]: "active"})
+        )
+        with (
+            patch.object(self.store, "_after_commit", side_effect=OSError("synthetic lost reply")),
+            self.assertRaises(LibraryError),
+        ):
+            await settle(store)
+        self.assertEqual(
+            await reopened(), (after, {published["id"]: "paused", unrelated["id"]: "active"})
+        )
+        self.assertIsNone(after.preferred)
+        self.assertEqual(await self.worker(store.load_intent), intent)
+        generation = (await self.worker(self.store.snapshot))["generation"]
+        with patch.object(self.store, "_write_state", wraps=self.store._write_state) as write:
+            await settle(BoardSettingsStore(store.directory))
+        write.assert_not_called()
+        self.assertEqual((await self.worker(self.store.snapshot))["generation"], generation)
+        self.assertEqual(self.sends, [])
 
     async def test_hide_retires_admitted_manual_publication_guard(self):
         guard = await self.runtime.publication_guard("synthetic")
@@ -831,7 +1157,7 @@ class ScheduleRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(host.error, "library_shutdown_incomplete")
                 self.assertEqual(self.service.state, "closing")
                 with self.assertRaisesRegex(LibraryStorageError, "library_closed"):
-                    await self.service.async_page_items()
+                    await self.service.async_storage_diagnostics()
                 self.assertFalse(task.cancelled())
             finally:
                 release.set()

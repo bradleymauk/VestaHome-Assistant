@@ -37,15 +37,19 @@ test('Only the fixed same-origin Library endpoint receives the capability, with 
 test('Production LibraryClient keeps its real receipt/codec pipeline over the synthetic transport',async()=>{
   const collection='00000000-0000-4000-8000-000000000001',identity='00000000-0000-4000-8000-000000000002',nonce='00000000-0000-4000-8000-000000000003',commands=[];
   const request=bridge.reviewLibraryTransport({origin,token,send:async(_url,options)=>{
-    const envelope=JSON.parse(options.body);if(envelope.action==='status')return reply({state:'ready',error:null,catalog:true});
+    const envelope=JSON.parse(options.body);if(envelope.action==='status')return reply({state:'ready',error:null,catalog:true,connected:true});
     const descriptor=JSON.parse(envelope.payload);commands.push(descriptor);
-    return reply({payload:JSON.stringify(descriptor.op==='prepare'?{collection_id:collection,sequence:'1',nonce}:{status:'committed',generation:'3',references:[{id:identity,revision:'2'}],affected:null})});
+    assert.equal(descriptor.version,2);
+    const result=descriptor.op==='policy'?{collection,generation:'2',policy_revision:'1',group:null,role:null,aliases:{}}
+      :descriptor.op==='prepare'?{token:{collection_id:collection,sequence:'1',nonce},confirmation_required:false}
+      :{generation:'3',references:[[identity,'2']],affected:null};
+    return reply({payload:JSON.stringify({version:2,result})});
   }});
   const client=new LibraryClient(new Set(['Blank']));client.connect({connection:{connected:true},callWS:request});await client.status();
   const result=await client.mutate('edit',{identity,revision:'1',name:'Edited',category_id:collection});
   assert.equal(result.references[0].revision,'2');assert.equal(client.catalog,true);assert.equal(client.unresolved,false);
-  assert.deepEqual(commands.map(command=>command.op),['prepare','execute']);
-  assert.deepEqual(commands[0].arguments,commands[1].arguments);assert.equal(commands[1].token.nonce,nonce);
+  assert.deepEqual(commands.map(command=>command.op),['policy','prepare','policy','execute']);
+  assert.deepEqual(commands[1].arguments,commands[3].arguments);assert.equal(commands[3].token.nonce,nonce);
 });
 test('Typed backend errors retain the production client error boundary',async()=>{
   const request=bridge.reviewLibraryTransport({origin,token,send:async()=>({ok:false,json:async()=>({error:'duplicate_name'})})});

@@ -35,7 +35,7 @@ export class RotationHistoryTransfer{
           }
           const policy=await (editor.client??owner.client).ownedPolicy();check();
           const captured=await read(check,policy);check();validateRotation(captured.definition,owner.workspace.values,editor.product);
-          for(const identity of new Set(captured.definition.entries.map(entry=>entry.board))){await (editor.client??owner.client).validateRotationSource(identity,check);check();}
+          await (editor.client??owner.client).validateRotationSources(captured.definition.entries.map(entry=>entry.board),policy,check);check();
           const after=await (editor.client??owner.client).ownedPolicy();check();
           if(policy.collection!==after.collection||policy.policy_revision!==after.policy_revision||policy.generation!==after.generation||snapshot!==editor.draftSnapshot())throw new Error('Rotation Library changed.');
           const field=selector=>editor.host.querySelector(selector)||editor.layout?.footer.querySelector(selector),name=field('[data-rotation-name]'),frequency=field('[data-frequency]'),duration=field('[data-duration]');

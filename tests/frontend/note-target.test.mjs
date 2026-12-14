@@ -106,32 +106,66 @@ test('Inline Note sends only the admitted target and checks the original receipt
   assert.equal(load(frame('Heart')),false);
 });
 
-test('Connected browser Note prompts before execute and checks a lost reply on the same collection',async()=>{
+test('Connected browser Note prompts before execute and checks a lost reply on the same collection',async t=>{
+  const checkpoint=new Map();
+  const sessionStorage=Object.getOwnPropertyDescriptor(globalThis,'sessionStorage');
+  Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:{
+    getItem:key=>checkpoint.get(key)??null,
+    setItem:(key,value)=>checkpoint.set(key,value),
+    removeItem:key=>checkpoint.delete(key),
+  }});
+  t.after(()=>{
+    if(sessionStorage)Object.defineProperty(globalThis,'sessionStorage',sessionStorage);
+    else delete globalThis.sessionStorage;
+  });
   const collection='11111111-1111-4111-8111-111111111111',permit='22222222-2222-4222-8222-222222222222';
+  const source='33333333-3333-4333-8333-333333333333';
   const empty={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))};
-  const snapshot={target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,visible:true,favorite:false,frame:empty,revision:1};
+  let snapshot={target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,visible:true,favorite:false,frame:empty,revision:1};
   const calls=[];
   const hass={connection:{connected:true},user:{id:'connected-note-browser',is_admin:true},
     callWS:async(command)=>{assert.equal(command.type,'vestahome/current');return snapshot;}};
-  let reviewed=false,original;
+  const options={strategy:'reverse-column',step_interval_ms:45,step_size:4};
+  let reviewed=false,original,draft,changedCollection=false;
   const client={owned:true,ownedPolicy:async()=>({collection}),async transport(kind,command){
     assert.equal(kind,'request');assert.equal(command.collection,collection);calls.push(command.op);
-    if(command.op==='publish_prepare')return {collection,permit,operation:command.operation,target:VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
-      name:'Playground Assistant Note',zone:'UTC',quiet_blocked:true,fingerprint:fingerprint(command.message.frame),state:'prepared'};
-    if(command.op==='publish_execute'){
-      assert.equal(command.confirmed,true);assert.equal(command.permit,permit);original=command;throw new Error('Lost reply');
+    if(command.op==='publish_prepare'){
+      assert.deepEqual(command.options,options);
+      assert.equal(command.source_id,source);
+      assert.equal(command.note_revision,'1');
+      draft=command.message.frame;
+      return original={collection,permit,operation:command.operation,target:VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
+        name:'Playground Assistant Note',zone:'UTC',quiet_blocked:true,fingerprint:fingerprint(command.message.frame),state:'prepared'};
     }
-    assert.equal(command.op,'publish_original');assert.equal(command.operation,original.operation);
-    return {...snapshot,frame:original.frame,revision:2,operation:original.operation,
-      receipt:{expected:1,revision:2,committed:true,fingerprint:fingerprint(original.frame)}};
+    if(command.op==='publish_execute'){
+      assert.deepEqual(command,{version:2,op:'publish_execute',collection,operation:original.operation,permit,confirmed:true});
+      throw new Error('Lost reply');
+    }
+    assert.deepEqual(command,{version:2,op:'publish_original',collection,operation:original.operation,permit});
+    snapshot={...snapshot,frame:draft,revision:2};
+    return {...original,state:'published'};
   }};
+  client.ownedPolicy=async()=>({collection:changedCollection?source:collection});
   const note=new NotePlayground({glyphs:{A:'A'},logical_values:['Blank','A']},()=>hass,()=>{},()=>client,async()=>reviewed,()=>true);
-  await note.open();note.draft.type('A');
-  await note.publish();assert.deepEqual(calls,['publish_prepare']);
+  await note.open();
+  const saved=structuredClone(empty);saved.bits[0][0]='A';
+  assert.equal(note.loadCaptured()(saved,source),true);
+  assert.equal(note.savedBoardSource,source);
+  await note.publish(options);assert.deepEqual(calls,['publish_prepare']);
   reviewed=true;
-  await note.publish();await note.refresh();
+  await note.publish(options);
+  note.originals.clear();
+  assert.equal(note.original().permit,permit);
+  changedCollection=true;
+  await note.refresh();
+  assert.equal(note.canPublish,false);
+  assert.deepEqual(calls,['publish_prepare','publish_prepare','publish_execute']);
+  changedCollection=false;
+  await note.refresh();
   assert.deepEqual(calls,['publish_prepare','publish_prepare','publish_execute','publish_original']);
   assert.equal(note.snapshot.bits[0],'A');assert.equal(note.canPublish,true);
+  note.draft.replaceCells(empty.bits.flat());
+  assert.equal(note.savedBoardSource,null);
 });
 
 test('Note Publish Now attaches animation only to the exact confirmed frame',async()=>{
@@ -141,8 +175,8 @@ test('Note Publish Now attaches animation only to the exact confirmed frame',asy
   const hass={connection:{connected:true},user:{id:'note-visual',is_admin:true},async callWS(command){
     const snapshot={target_id,visible:true,favorite:false,frame,revision:1};
     if(command.type==='vestahome/current')return snapshot;
-    assert.equal(command.strategy,undefined);
-    assert.equal(command.step_size,undefined);
+    assert.equal(command.strategy,'column');
+    assert.equal(command.step_size,1);
     return {...snapshot,frame:JSON.parse(command.message),revision:returnedRevision,operation:command.operation,
       receipt:{expected:1,revision:2,committed:true,fingerprint:fingerprint(JSON.parse(command.message))}};
   }};
@@ -193,7 +227,7 @@ test('A held favorite reply cannot republish stale Note Current after a peer cha
   let current={target_id,visible:true,favorite:false,revision:1,frame};
   const reply=Promise.withResolvers();
   const hass={connection:{},user:{id:'owner',is_admin:true},callWS:command=>
-    command.type==='vestahome/board_settings'?reply.promise:Promise.resolve(current)};
+    command.type==='vestahome/board_management'?reply.promise:Promise.resolve(current)};
   const note=new NotePlayground({glyphs:{},logical_values:['Blank']},()=>hass,()=>{});
   await note.open();
   const favorite=note.toggleFavorite();

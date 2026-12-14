@@ -3,8 +3,13 @@
 import asyncio
 import base64
 import json
+import sqlite3
+import tempfile
 import unittest
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from pathlib import Path
 
 from custom_components.vestahome.guided_enrollment import (
     MAX_PENDING,
@@ -14,7 +19,8 @@ from custom_components.vestahome.guided_enrollment import (
     EnrollmentRequestError,
     PendingEnrollments,
 )
-from tests.test_animation_player import SocketFreeTestLoop
+from custom_components.vestahome.guided_enrollment_store import EnrollmentStore
+from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 
 
 def payload(operation=None, **changes):
@@ -29,20 +35,25 @@ def payload(operation=None, **changes):
 
 
 class PairNotificationTests(unittest.IsolatedAsyncioTestCase):
-    loop_factory = SocketFreeTestLoop
+    loop_factory = PollingWorkerLoop
+
+    async def asyncSetUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.database = Path(temporary.name) / "private" / "enrollment.sqlite3"
+        self.pool = self.enterContext(ThreadPoolExecutor(max_workers=1))
+
+    def store(self):
+        return EnrollmentStore(self.database, self.worker)
+
+    async def worker(self, call, *args):
+        future = self.pool.submit(call, *args)
+        while not future.done():
+            await asyncio.sleep(0.001)
+        return future.result()
 
     async def test_approval_and_delivery_binding_survive_restart_without_renewing_or_issuing(self):
-        class Store:
-            rows = None
-
-            async def async_load(self):
-                return self.rows
-
-            async def async_save(self, rows):
-                self.rows = rows
-
-        store = Store()
-        records = PendingEnrollments(lambda: 0, store=store)
+        records = PendingEnrollments(lambda: 0, store=self.store())
         pending = records.begin(payload())
         proof = json.dumps(
             dict(
@@ -56,24 +67,31 @@ class PairNotificationTests(unittest.IsolatedAsyncioTestCase):
         consent = EnrollmentConsent("admin", "browser-token", 7)
         approved = records.approve(str(pending.request_id), consent)
         await records.flush()
-        restarted = PendingEnrollments(lambda: 9999999, store=store)
+        restarted = PendingEnrollments(lambda: 9999999, store=self.store())
         await restarted.restore()
         restored = restarted.prove(proof, lambda *_: True)
         self.assertEqual(restored.consent, consent)
         self.assertIsNone(restored.expires)
         self.assertIsNone(restored.delivered_token)
-        restarted.record_delivery(restored, "issued-token-id")
-        await restarted.flush()
-        recovered = PendingEnrollments(lambda: 19999999, store=store)
+        binding = "a" * 64
+        self.assertEqual((await restarted.reserve_delivery(restored, binding)).state, "reserved")
+        self.assertEqual((await self.store().async_reserve(restored, binding)).state, "uncertain")
+        await restarted.commit_delivery(restored, binding, b"synthetic sealed", "issued-token-id")
+        recovered = PendingEnrollments(lambda: 19999999, store=self.store())
         await recovered.restore()
         original = recovered.pairing_delivery(
             pending.request.operation.hex, pending.request_id.hex, "issued-token-id", "admin"
         )
         self.assertIsNotNone(original)
         self.assertEqual(original.consent, approved.consent)
+        delivery = await recovered.reserve_delivery(original, binding)
+        self.assertEqual(delivery.state, "issued")
+        self.assertEqual(delivery.token_id, "issued-token-id")
+        self.assertEqual(delivery.envelope, b"synthetic sealed")
+        self.assertEqual((await recovered.reserve_delivery(original, "b" * 64)).state, "conflict")
         recovered.deny(str(pending.request_id))
         await recovered.flush()
-        after_cancel = PendingEnrollments(lambda: 29999999, store=store)
+        after_cancel = PendingEnrollments(lambda: 29999999, store=self.store())
         await after_cancel.restore()
         self.assertEqual(after_cancel.reviewable(include_approved=True), [])
         self.assertIsNone(
@@ -113,17 +131,8 @@ class PairNotificationTests(unittest.IsolatedAsyncioTestCase):
                 await denied
 
     async def test_pending_pair_and_notification_return_after_restart(self):
-        class Store:
-            rows = None
-
-            async def async_load(self):
-                return self.rows
-
-            async def async_save(self, rows):
-                self.rows = rows
-
-        store, notices = Store(), []
-        records = PendingEnrollments(lambda: 0, store=store, notify=notices.append)
+        notices = []
+        records = PendingEnrollments(lambda: 0, store=self.store(), notify=notices.append)
         original = records.begin(payload())
         await records.flush()
         self.assertEqual(notices, [])
@@ -140,14 +149,62 @@ class PairNotificationTests(unittest.IsolatedAsyncioTestCase):
         await records.flush()
         self.assertEqual(notices, [True])
 
-        restarted = PendingEnrollments(lambda: 99999, store=store, notify=notices.append)
+        restarted = PendingEnrollments(lambda: 99999, store=self.store(), notify=notices.append)
         await restarted.restore()
         self.assertEqual(restarted.reviewable(), records.reviewable())
         self.assertEqual(notices, [True, True])
         restarted.deny(str(original.request_id))
         await restarted.flush()
-        self.assertEqual(store.rows, [])
+        self.assertEqual(await self.store().async_load(), {})
         self.assertEqual(notices, [True, True, False])
+
+    async def test_stale_writer_cannot_recreate_or_settle_a_denied_request(self):
+        records = PendingEnrollments(lambda: 0, store=self.store())
+        pending = records.begin(payload())
+        proof = json.dumps(
+            dict(
+                version=1,
+                operation=str(pending.request.operation),
+                request=str(pending.request_id),
+                signature="c3ludGhldGlj",
+            )
+        ).encode()
+        records.prove(proof, lambda *_: True)
+        consent = EnrollmentConsent("admin", "browser-token", 7)
+        approved = records.approve(str(pending.request_id), consent)
+        binding = "a" * 64
+        await records.reserve_delivery(approved, binding)
+
+        restarted = PendingEnrollments(lambda: 10, store=self.store())
+        await restarted.restore()
+        restarted.deny(str(pending.request_id))
+        await restarted.flush()
+        with self.assertRaises(OSError):
+            await records.commit_delivery(approved, binding, b"synthetic sealed", "issued-id")
+
+        second = PendingEnrollments(lambda: 20, store=self.store())
+        await second.restore()
+        replacement = second.begin(payload(pending.request.operation))
+        self.assertNotEqual(replacement.request_id, pending.request_id)
+        new_proof = proof.replace(
+            str(pending.request_id).encode(), str(replacement.request_id).encode()
+        )
+        second.prove(new_proof, lambda *_: True)
+        replacement = second.approve(str(replacement.request_id), consent)
+        self.assertEqual((await second.reserve_delivery(replacement, binding)).state, "conflict")
+
+    async def test_store_rejects_modified_schema_without_recreating_it(self):
+        self.assertEqual(await self.store().async_load(), {})
+
+        def alter_schema():
+            with closing(sqlite3.connect(self.database)) as connection, connection:
+                connection.execute("ALTER TABLE enrollment_delivery ADD COLUMN unexpected TEXT")
+            return self.database.read_bytes()
+
+        altered = await self.worker(alter_schema)
+        with self.assertRaisesRegex(OSError, "Guided enrollment storage unavailable"):
+            await self.store().async_load()
+        self.assertEqual(await self.worker(self.database.read_bytes), altered)
 
 
 class PendingEnrollmentTests(unittest.TestCase):

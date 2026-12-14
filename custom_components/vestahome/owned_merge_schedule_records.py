@@ -147,12 +147,12 @@ def lookup(merges, access, request):
     return merges["origins"].get(request["source"] + ":" + request["identity"])
 
 
-def resolve(value, access, request, *, legacy=False):
+def resolve(value, access, request):
     merges = admit(value, access, request, create=True)
     previous = lookup(merges, access, request)
     if previous is not None:
         return previous
-    check_operation(access, request, first_resolution=not legacy)
+    check_operation(access, request, first_resolution=True)
     result = closed_receipt(request)
     result.update(
         store=value["store_id"],

@@ -68,7 +68,6 @@ class AutomaticScheduleMergeTests(ConnectedLibraryFixture, unittest.TestCase):
             return future.result()
 
         self.host = SimpleNamespace(
-            merge_recovery_reports={},
             library=SimpleNamespace(
                 connected_schedules=self.scheduler, connected_rotations=object()
             ),
@@ -164,83 +163,34 @@ class AutomaticScheduleMergeTests(ConnectedLibraryFixture, unittest.TestCase):
                         self.call(value)
                     self.assertFalse(self.snapshot()["entries"])
 
-    def test_controller_closes_legacy_rotation_schedule_and_client_reads_it_after_reopen(self):
-        value = self.rotation_payload()
-        original = {key: field for key, field in value.items() if key != "entry"}
-        original["op"] = "merge_metadata_original"
-        closure = original | {"op": "merge_metadata_legacy_close", "client": "alice"}
-        self.assertIsNone(self.connected(original, "alice"))
-        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
-            self.connected(closure, "alice")
-        self.assertEqual({"state": "held"}, self.connected(closure, "controller"))
+    def test_deleted_review_commands_refuse_both_client_and_controller(self):
+        legacy = self.payload()
+        legacy = {key: field for key, field in legacy.items() if key != "entry"}
+        removed = (
+            dict(version=2, op="merge_legacy_reviews"),
+            dict(version=2, op="merge_legacy_confirm", review=str(uuid4())),
+            legacy | {"op": "merge_legacy_close", "client": "alice"},
+            legacy | {"op": "merge_metadata_legacy_close", "client": "alice"},
+        )
+        for actor in ("alice", "controller"):
+            for value in removed:
+                with self.subTest(actor=actor, op=value["op"]):
+                    with self.assertRaisesRegex(LibraryError, "invalid_operation"):
+                        self.connected(value, actor)
 
-        self.scheduler.store = ScheduleStore(self.directory / "schedules.sqlite3")
-        receipt = self.connected(original, "alice")
-        self.assertEqual("merge_operation_closed", receipt["reason"])
-        self.assertEqual({"state": "held"}, self.connected(closure, "controller"))
-        self.assertEqual(receipt, self.connected(original, "alice"))
-        with self.assertRaisesRegex(ScheduleError, "schedules_unavailable"):
-            self.connected(value, "alice")
+    def test_absent_schedule_original_requires_the_bound_actor_at_resolution(self):
+        value = self.payload()
+        for operation in (value["operation"], bound_operation("bob")):
+            with self.subTest(operation_version=operation[14]):
+                original = {key: field for key, field in value.items() if key != "entry"}
+                original.update(op="merge_original", operation=operation)
+                self.assertIsNone(self.connected(original, "alice"))
+                with self.assertRaisesRegex(ScheduleError, "schedules_unavailable"):
+                    self.connected(original | {"op": "merge_resolve"}, "alice")
+                self.assertIsNone(self.connected(original, "alice"))
         self.assertFalse(self.snapshot()["entries"])
 
-    def test_controller_legacy_close_checks_exact_actor_and_preserves_commit(self):
-        value = self.payload()
-        committed = self.connected(value, "alice")
-        original = {key: field for key, field in value.items() if key != "entry"}
-        original["op"] = "merge_original"
-        closure = original | {"op": "merge_legacy_close", "client": "alice"}
-        with self.assertRaisesRegex(ScheduleError, "schedules_unavailable"):
-            self.connected(closure | {"client": "bob"}, "controller")
-        with self.assertRaisesRegex(ScheduleError, "schedules_unavailable"):
-            self.connected(closure | {"identity": str(uuid4())}, "controller")
-        with self.assertRaisesRegex(LibraryError, "invalid_operation"):
-            self.connected(closure | {"operation": bound_operation()}, "controller")
-        self.assertEqual({"state": "committed"}, self.connected(closure, "controller"))
-        self.assertEqual(committed, self.connected(original, "alice"))
-
-    def test_browser_reviews_authenticated_legacy_lookup_and_closes_exact_category(self):
-        original = dict(
-            version=2,
-            op="merge_original",
-            collection=self.collection,
-            source=str(uuid4()),
-            kind="category",
-            operation=str(uuid4()),
-            identity=str(uuid4()),
-        )
-        listing = dict(version=2, op="merge_legacy_reviews")
-        self.assertEqual({"reviews": []}, self.connected(listing, "controller"))
-        self.assertIsNone(self.connected(original | {"operation": bound_operation()}, "alice"))
-        self.assertEqual({"reviews": []}, self.connected(listing, "controller"))
-        self.assertIsNone(self.connected(original, "alice"))
-        (row,) = self.connected(listing, "controller")["reviews"]
-        self.assertEqual(
-            (row["computer"], row["kind"], row["operation"]),
-            ("alice", "category", original["operation"]),
-        )
-        self.assertIsNone(self.connected(original, "alice"))
-        self.assertEqual({"reviews": [row]}, self.connected(listing, "controller"))
-        confirm = dict(version=2, op="merge_legacy_confirm", review=row["review"])
-        for request_value in (listing, confirm):
-            with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
-                self.connected(request_value, "bob")
-        self.assertEqual({"state": "held", "closed": True}, self.connected(confirm, "controller"))
-        self.assertEqual({"reviews": []}, self.connected(listing, "controller"))
-        self.assertEqual("merge_operation_closed", self.connected(original, "alice")["reason"])
-
-    def test_browser_legacy_review_preserves_receipt_that_arrived_after_listing(self):
-        value = self.payload()
-        original = {key: field for key, field in value.items() if key != "entry"}
-        self.assertIsNone(self.connected(original | {"op": "merge_original"}, "alice"))
-        (row,) = self.connected(dict(version=2, op="merge_legacy_reviews"), "controller")["reviews"]
-        committed = self.connected(value, "alice")
-        confirm = dict(version=2, op="merge_legacy_confirm", review=row["review"])
-        self.assertEqual(
-            {"state": "committed", "closed": False}, self.connected(confirm, "controller")
-        )
-        self.assertEqual(committed, self.connected(original | {"op": "merge_original"}, "alice"))
-
-    def test_controller_legacy_close_rolls_back_when_commit_fence_refuses(self):
+    def test_bound_resolution_rolls_back_when_commit_fence_refuses(self):
         class RefusedFence:
             def claim(self):
                 raise LibraryError("connected_policy_changed")
@@ -259,17 +209,18 @@ class AutomaticScheduleMergeTests(ConnectedLibraryFixture, unittest.TestCase):
                     collection=self.collection,
                     source=str(uuid4()),
                     identity=str(uuid4()),
-                    operation=str(uuid4()),
+                    operation=bound_operation(),
                     kind=kind,
                 )
-                closure = original | {"op": "merge_legacy_close", "client": "alice"}
+                closure = original | {"op": "merge_resolve"}
                 with self.assertRaisesRegex(LibraryError, "connected_policy_changed"):
-                    self.connected(closure, "controller", RefusedFence())
+                    self.connected(closure, "alice", RefusedFence())
                 self.assertFalse(notices)
                 self.assertIsNone(self.connected(original, "alice"))
-                self.assertEqual({"state": "held"}, self.connected(closure, "controller"))
-                self.assertEqual([("history" if kind == "history" else "library",)], notices)
+                settled = self.connected(closure, "alice")
+                self.assertEqual("held", settled["state"])
                 receipt = self.connected(original, "alice")
+                self.assertEqual(settled, receipt)
                 self.assertEqual("merge_operation_closed", receipt["reason"])
                 if kind == "history":
                     self.assertFalse(receipt["retained"])

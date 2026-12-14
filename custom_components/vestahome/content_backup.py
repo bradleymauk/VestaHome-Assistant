@@ -1,7 +1,7 @@
-"""Coherent content/attribution snapshots and offline, non-overwriting restore.
+"""Coherent content and attribution snapshots for offline verification.
 
-The retained Library worker owns backup. Restore/activation require a stopped
-host and a new directory; no API exposes filesystem paths to a browser.
+The retained Library worker owns backup. Exported bundles support verification
+and attribution retention review.
 """
 
 import hashlib
@@ -18,27 +18,28 @@ from uuid import UUID, uuid4
 
 from . import connected_role_backup, shared_settings_backup
 from .attribution_store import AttributionStore
-from .board_settings_store import _plain
-from .connected_library_repository import is_connected_repository
+from .board_settings_store import (
+    BOARD_SETTINGS_DATABASE,
+    BOARD_SETTINGS_DIRECTORY,
+    BoardSettingsStore,
+    _plain,
+)
+from .connected_role_rows import ROLE_DATABASE
 from .domain.history import HistoryError
-from .domain.library import LibraryError
-from .domain.scheduling import ScheduleError
+from .domain.library import LibraryError, _identity
+from .domain.library_names import normalize_name
 from .history_installation import HistoryInstallation
-from .library_adoption_receipts import FILENAME as ADOPTION_DATABASE
-from .library_adoption_receipts import AdoptionReceiptStore
-from .library_adoption_snapshot import snapshot as adoption_snapshot
-from .library_database import _off_loop
+from .library_database import LibraryStorageError, _off_loop
 from .library_installation import InstallationRepository
-from .native_removals import FILENAME as REMOVALS
-from .native_removals import MAX_BYTES as REMOVAL_BYTES
-from .native_removals import NativeRemovals
+from .library_receipts import RECEIPT_WINDOW
 from .note_history_store import validate_backup_binding
+from .owned_merge_schema import present as merge_present
 from .publication_originals import DATABASE as PUBLICATION_DATABASE
 from .publication_originals import REGISTRATION as PUBLICATION_REGISTRATION
 from .publication_originals import PublicationOriginals
-from .schedule_store import RESTORE_HOLD, ScheduleStore
+from .schedule_store import ScheduleStore
 from .template_store import TemplateStore
-from .user_profiles import UserProfiles
+from .virtual_board_current import blank_flagship
 
 DATABASES = (
     "library.sqlite3",
@@ -47,25 +48,38 @@ DATABASES = (
     "schedules.sqlite3",
 )
 ATTRIBUTION_DATABASE = "action-attribution.sqlite3"
-ATTRIBUTED_DATABASES = (*DATABASES, ATTRIBUTION_DATABASE)
-ALL_DATABASES = (*ATTRIBUTED_DATABASES, ADOPTION_DATABASE, shared_settings_backup.DATABASE)
-BACKUP_DATABASES = (*ALL_DATABASES, PUBLICATION_DATABASE)
-PROFILES = "user-profiles.json"
+BACKUP_DATABASES = (
+    *DATABASES,
+    ATTRIBUTION_DATABASE,
+    shared_settings_backup.DATABASE,
+    PUBLICATION_DATABASE,
+    ROLE_DATABASE,
+    BOARD_SETTINGS_DATABASE,
+)
+PARTICIPANT_DIRECTORIES = (
+    (shared_settings_backup.DATABASE, shared_settings_backup.DIRECTORY),
+    (BOARD_SETTINGS_DATABASE, BOARD_SETTINGS_DIRECTORY),
+)
 MARKERS = {
     "history.sqlite3": "history.sqlite3.registered",
     "schedules.sqlite3": "schedules.registered",
     "action-attribution.sqlite3": "action-attribution.registered",
-    ADOPTION_DATABASE: "adoption-receipts.registered",
     PUBLICATION_DATABASE: PUBLICATION_REGISTRATION,
     shared_settings_backup.DATABASE: shared_settings_backup.REGISTRATION,
+    ROLE_DATABASE: connected_role_backup.MARKER,
 }
 COMPLETE = "content-backup.json"
-PENDING = ".content-restore-pending"
-ACTIVATED = ".content-restore-activated"
+BACKUP_VERSION = 11
 
 
 class BackupError(LibraryError):
     """Content-free operational failure, independent of Library readiness."""
+
+
+def is_content_archive(directory):
+    """Recognize a sealed export before a live writer can adopt it."""
+    marker = directory / COMPLETE
+    return marker.exists() or marker.is_symlink()
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -78,11 +92,12 @@ class ContentSnapshot:
     templates: str
     schedules: str
     attribution: object = None
-    profiles: str | None = None
-    removals: str | None = None
-    adoption: object = None
+    removals: tuple = ()
     settings: object = None
     roles: str | None = None
+    publications: str | None = None
+    library_originals: str | None = None
+    board_settings: object = None
 
 
 def _encode(value):
@@ -152,21 +167,33 @@ def _small(path, limit):
     return value
 
 
-def _presence(directory, *, legacy_publication=False):
+def _presence(directory):
     shared_settings_backup.presence(directory, _plain, _regular)
-    # The earlier private candidate accepted this fixture name; never omit an
-    # unreviewed participant or silently rename it into the canonical bundle.
+    board_settings = directory / BOARD_SETTINGS_DIRECTORY
+    if board_settings.exists() or board_settings.is_symlink():
+        _plain(board_settings, directory=True)
+        if {entry.name for entry in islice(board_settings.iterdir(), 2)} != {
+            (directory / BOARD_SETTINGS_DATABASE).name,
+        }:
+            raise BackupError("invalid_content_backup")
+    # A fresh-install backup must not silently omit a retired attribution or originals store.
     if any(
         (directory / name).exists() or (directory / name).is_symlink()
-        for name in ("adoption.sqlite3", "adoption.registered")
+        for name in (
+            "adoption.sqlite3",
+            "adoption.registered",
+            "adoption-receipts.sqlite3",
+            "adoption-receipts.registered",
+            "user-profiles.json",
+            "native-removals.json",
+        )
     ):
         raise BackupError("content_store_missing")
     files = []
-    files.extend(connected_role_backup.presence(directory, _regular))
     for name in BACKUP_DATABASES:
         path = directory / name
         exists = path.exists() or path.is_symlink()
-        marker = None if legacy_publication and name == PUBLICATION_DATABASE else MARKERS.get(name)
+        marker = MARKERS.get(name)
         registered = marker and ((directory / marker).exists() or (directory / marker).is_symlink())
         if (name == DATABASES[0] and not exists) or (marker and bool(registered) != exists):
             raise BackupError("content_store_missing")
@@ -178,85 +205,161 @@ def _presence(directory, *, legacy_publication=False):
                 if (directory / marker).stat().st_size > 128:
                     raise BackupError("invalid_content_backup")
                 files.append(marker)
-    profile = directory / PROFILES
-    if profile.exists() or profile.is_symlink():
-        _small(profile, 2_000_000)
-        files.append(PROFILES)
-    removals = directory / REMOVALS
-    if removals.exists() or removals.is_symlink():
-        _small(removals, REMOVAL_BYTES)
-        files.append(REMOVALS)
-    hold = directory / RESTORE_HOLD
-    if hold.exists() or hold.is_symlink():
-        _regular(hold)
-        if hold.stat().st_size > 128:
-            raise BackupError("invalid_content_backup")
-        if DATABASES[3] not in files:
-            raise BackupError("invalid_content_backup")
-        files.append(RESTORE_HOLD)
     return tuple(sorted(files))
 
 
-def _admit(directory, files, check=None, *, legacy_publication=False):
-    # Existence is checked first: InstallationRepository must never infer first use.
-    if _presence(directory, legacy_publication=legacy_publication) != files:
-        raise BackupError("content_store_changed")
-    library = InstallationRepository(directory / DATABASES[0])
-    metadata = library.validate_startup()
-    connected = is_connected_repository(library.repository)
-    roles = connected_role_backup.FILENAME in files
-    if PUBLICATION_DATABASE in files:
-        if not connected:
-            raise BackupError("connected_policy_backup_required")
-        PublicationOriginals(directory).validate(
-            check or (lambda: None), registered=not legacy_publication
+def _library_originals(repository, metadata, check):
+    """Fingerprint retained Library originals, including receipt-only commits."""
+    database = repository.database
+    digest = hashlib.sha256()
+    with closing(database._connect(readonly=True)) as connection:
+        connection.execute("BEGIN")
+        if (
+            database._metadata(
+                connection, integrity=False, expected_version=repository.schema_version
+            )
+            != metadata
+        ):
+            raise BackupError("content_store_changed")
+        rows = connection.execute(
+            "SELECT r.sequence,r.nonce,hex(r.fingerprint),r.result,"
+            "hex(o.actor),o.policy_revision,o.generation,o.warning,o.product "
+            "FROM receipts r JOIN connected_operations o ON o.sequence=r.sequence "
+            "ORDER BY r.sequence LIMIT ?",
+            (RECEIPT_WINDOW + 1,),
         )
-    if connected != roles:
-        raise BackupError("connected_policy_backup_required")
-    if connected:
-        from .library_catalog_repository import CatalogRepository
-        from .library_playground import read
+        for index, row in enumerate(rows, 1):
+            check()
+            if index > RECEIPT_WINDOW:
+                raise BackupError("content_store_changed")
+            digest.update(_encode(row))
+        if merge_present(connection):
+            digest.update(b"owned_merge_operations\0")
+            _hash_merge_originals(connection, metadata.collection_id, check, digest)
+    return digest.hexdigest()
 
-        current = CatalogRepository._transaction(library.repository, read, startup=True)
-    else:
-        current = library.get_playground()
+
+def _hash_merge_originals(connection, collection, check, digest):
+    rows = connection.execute(
+        "SELECT o.operation,hex(o.actor),o.source,o.kind,o.identity,o.fingerprint,"
+        "CASE WHEN length(CAST(o.result AS BLOB))<=4096 THEN o.result END,s.source "
+        "FROM owned_merge_operations o LEFT JOIN owned_merge_sources s ON s.source=o.source "
+        "ORDER BY o.operation"
+    )
+    for operation, actor, source, kind, identity, fingerprint, payload, bound_source in rows:
+        check()
+        try:
+            for key in (operation, source, identity):
+                _identity(key)
+            if (
+                bound_source != source
+                or kind
+                not in {
+                    "board",
+                    "catalog",
+                    "category",
+                    "rotation",
+                    "rotation_category",
+                    "rotation_retired",
+                }
+                or len(fingerprint) != 64
+                or any(bit not in "0123456789abcdef" for bit in fingerprint)
+            ):
+                raise ValueError()
+            outcome = json.loads(payload)
+            fields = dict(
+                collection=collection,
+                source=source,
+                kind=kind,
+                identity=identity,
+                operation=operation,
+            )
+            if (
+                set(outcome) != set(fields) | {"canonical", "name", "state", "reason"}
+                or any(outcome[key] != value for key, value in fields.items())
+                or json.dumps(outcome, separators=(",", ":")) != payload
+            ):
+                raise ValueError()
+            normalize_name(outcome["name"])
+            if outcome["state"] == "committed" and outcome["reason"] is None:
+                _identity(outcome["canonical"])
+            elif (
+                outcome["state"] != "held"
+                or outcome["canonical"] is not None
+                or not isinstance(outcome["reason"], str)
+                or not outcome["reason"]
+            ):
+                raise ValueError()
+        except LibraryError, ValueError, TypeError, RecursionError:
+            raise BackupError("invalid_merge_original") from None
+        digest.update(_encode((operation, actor, source, kind, identity, fingerprint, payload)))
+
+
+def _admit(directory, files, check=None):
+    # Check participants again after the caller's inventory, before admission.
+    if _presence(directory) != files:
+        raise BackupError("content_store_changed")
+    check = check or (lambda: None)
+    library = InstallationRepository(directory / DATABASES[0])
+    try:
+        metadata = library.validate_existing()
+    except LibraryStorageError as error:
+        if error.code == "unsupported_library_schema":
+            raise BackupError(error.code) from None
+        raise
+    if ROLE_DATABASE not in files:
+        raise BackupError("connected_policy_backup_required")
+    publications = (
+        PublicationOriginals(directory).validate(check) if PUBLICATION_DATABASE in files else None
+    )
     history = None
     owner = None
     if DATABASES[1] in files:
         owner = HistoryInstallation(directory / DATABASES[1])
         history = owner.validate_startup()
+        current = owner.get_playground()
+    else:
+        current = blank_flagship()
     templates = TemplateStore(directory / DATABASES[2]).snapshot()
     schedules = ScheduleStore(directory / DATABASES[3]).snapshot()
+    board_settings_store = BoardSettingsStore.for_content(directory)
     try:
-        validate_backup_binding(owner.repository if owner is not None else None, history, schedules)
+        validate_backup_binding(
+            owner.repository if owner is not None else None,
+            history,
+            schedules,
+            board_settings_store,
+        )
     except HistoryError, ValueError:
         raise BackupError("invalid_note_schedule_ledger") from None
+    board_settings = (
+        board_settings_store.backup_snapshot() if BOARD_SETTINGS_DATABASE in files else None
+    )
     settings = (
         shared_settings_backup.snapshot(directory, metadata.collection_id)
         if shared_settings_backup.DATABASE in files
         else None
     )
-    authority = connected_role_backup.snapshot(directory) if connected else None
+    authority = connected_role_backup.snapshot(directory)
+    library_originals = _library_originals(library.repository, metadata, check)
     if "connected" in schedules:
         from .domain.connected_scheduling import validate_participants
 
         validate_participants(schedules, metadata.collection_id, settings, authority)
+    attribution, removals = AttributionStore(directory / ATTRIBUTION_DATABASE).backup_snapshot()
     return ContentSnapshot(
         metadata,
         current,
         history,
         _encode(templates).decode(),
         _encode(schedules).decode(),
-        AttributionStore(directory / ATTRIBUTION_DATABASE).snapshot(),
-        _encode(UserProfiles(directory / PROFILES)._read()).decode() if PROFILES in files else None,
-        _encode(NativeRemovals(directory / REMOVALS).snapshot()).decode()
-        if REMOVALS in files
-        else None,
-        adoption_snapshot(library, AdoptionReceiptStore(directory / ADOPTION_DATABASE), check=check)
-        if ADOPTION_DATABASE in files
-        else None,
+        attribution,
+        removals,
         settings,
         authority,
+        publications,
+        library_originals,
+        board_settings,
     )
 
 
@@ -277,40 +380,12 @@ def _stamp(path):
 
 
 def _seal(directory, files, identity, check):
-    attributed = ATTRIBUTION_DATABASE in files or PROFILES in files or REMOVALS in files
-    adopted = ADOPTION_DATABASE in files
-    settings = shared_settings_backup.DATABASE in files
-    roles = connected_role_backup.FILENAME in files
-    publication = PUBLICATION_DATABASE in files
     return _encode(
         {
-            "version": 7
-            if PUBLICATION_REGISTRATION in files
-            else 6
-            if publication
-            else 5
-            if roles
-            else 4
-            if settings
-            else 3
-            if adopted
-            else 2
-            if attributed
-            else 1,
+            "version": BACKUP_VERSION,
             "id": identity,
             "stores": {
-                name: "ready" if name in files else "uninitialized"
-                for name in (
-                    BACKUP_DATABASES
-                    if publication
-                    else ALL_DATABASES
-                    if settings or roles
-                    else (*ATTRIBUTED_DATABASES, ADOPTION_DATABASE)
-                    if adopted
-                    else ATTRIBUTED_DATABASES
-                    if attributed
-                    else DATABASES
-                )
+                name: "ready" if name in files else "uninitialized" for name in BACKUP_DATABASES
             },
             "files": {name: _digest(directory / name, check) for name in files},
         }
@@ -321,6 +396,8 @@ def _completion(directory):
     content = _small(directory / COMPLETE, 4096)
     try:
         value = json.loads(content)
+        if type(value["version"]) is not int or value["version"] != BACKUP_VERSION:
+            raise ValueError
         identity = value["id"]
         if str(UUID(identity)) != identity or not UUID(identity).int:
             raise ValueError
@@ -329,26 +406,20 @@ def _completion(directory):
     return content, identity
 
 
-def _validate(directory, check, *, restored=False):
+def _validate(directory, check):
     if not stat.S_ISDIR(directory.lstat().st_mode):
         raise BackupError("invalid_content_backup")
     content, identity = _completion(directory)
-    legacy_publication = json.loads(content).get("version") == 6
-    files = _presence(directory, legacy_publication=legacy_publication)
-    extra = {PENDING if (directory / PENDING).exists() else ACTIVATED} if restored else set()
+    files = _presence(directory)
     roots = {name.split("/", 1)[0] for name in files}
-    if {p.name for p in islice(directory.iterdir(), 20)} != {*roots, COMPLETE, *extra}:
+    if {p.name for p in islice(directory.iterdir(), 20)} != {*roots, COMPLETE}:
         raise BackupError("content_backup_incomplete")
     if content != _seal(directory, files, identity, check):
         raise BackupError("content_backup_incomplete")
-    if restored:
-        marker = directory / next(iter(extra))
-        if _small(marker, 37) != (identity + "\n").encode():
-            raise BackupError("invalid_content_restore")
-    result = _admit(directory, files, check, legacy_publication=legacy_publication)
+    result = _admit(directory, files, check)
     if content != _seal(directory, files, identity, check):
         raise BackupError("content_backup_incomplete")
-    return result, files, identity
+    return result
 
 
 def _safe(call):
@@ -365,14 +436,14 @@ def validate_backup(directory, *, timeout=30):
     """Admit a sealed complete bundle without installing it or creating stores."""
     _off_loop()
     check, directory = _budget(timeout), _path(directory)
-    return _safe(lambda: _validate(directory, check)[0])
+    return _safe(lambda: _validate(directory, check))
 
 
 def _phase(_directory, _name):
     """Private abrupt-process-exit seam, never a production callback."""
 
 
-def backup(directory, destination, *, timeout=30, require_adoption=False):
+def backup(directory, destination, *, timeout=30):
     """Hold all existing DELETE read snapshots until every native copy is sealed.
 
     Call only on the retained worker. Missing optional stores remain missing;
@@ -380,17 +451,13 @@ def backup(directory, destination, *, timeout=30, require_adoption=False):
     """
     _off_loop()
     check, directory, destination = _budget(timeout), _path(directory), _path(destination)
-    if type(require_adoption) is not bool:
-        raise BackupError("invalid_content_backup_owners")
-    return _safe(lambda: _backup(directory, destination, check, require_adoption))
+    return _safe(lambda: _backup(directory, destination, check))
 
 
-def _backup(directory, destination, check, require_adoption=False):
-    if (directory / PENDING).exists() or (directory / PENDING).is_symlink():
-        raise BackupError("content_restore_pending")
+def _backup(directory, destination, check):
+    if is_content_archive(directory):
+        raise BackupError("content_archive_read_only")
     files = _presence(directory)
-    if require_adoption and ADOPTION_DATABASE not in files:
-        raise BackupError("content_store_missing")
     _admit(directory, files, check)  # Existing guarded SQLite rollback, before read locks.
     stamps = {name: _stamp(directory / name) for name in files}
     with ExitStack() as stack:
@@ -417,12 +484,7 @@ def _backup(directory, destination, check, require_adoption=False):
             check()
         expected = _admit(directory, files, check)
         markers = {
-            name: _small(
-                directory / name,
-                2_000_000 if name in (PROFILES, REMOVALS, connected_role_backup.FILENAME) else 128,
-            )
-            for name in files
-            if name not in BACKUP_DATABASES
+            name: _small(directory / name, 128) for name in files if name not in BACKUP_DATABASES
         }
         check()
         try:
@@ -430,8 +492,11 @@ def _backup(directory, destination, check, require_adoption=False):
         except FileExistsError:
             raise BackupError("content_backup_exists") from None
         _sync(destination.parent)
-        if shared_settings_backup.DATABASE in files:
-            (destination / shared_settings_backup.DIRECTORY).mkdir(mode=0o700)
+        nested = [
+            destination / child for member, child in PARTICIPANT_DIRECTORIES if member in files
+        ]
+        for child in nested:
+            child.mkdir(mode=0o700)
         for name, source in sources.items():
             target = destination / name
             _write(target, b"")
@@ -447,15 +512,10 @@ def _backup(directory, destination, check, require_adoption=False):
             check()
         for name, value in markers.items():
             _write(destination / name, value)
-        if shared_settings_backup.DATABASE in files:
-            _sync(destination / shared_settings_backup.DIRECTORY)
+        for child in nested:
+            _sync(child)
         if _presence(directory) != files or any(
-            _small(
-                directory / name,
-                2_000_000 if name in (PROFILES, REMOVALS, connected_role_backup.FILENAME) else 128,
-            )
-            != value
-            for name, value in markers.items()
+            _small(directory / name, 128) != value for name, value in markers.items()
         ):
             raise BackupError("content_store_changed")
         if any(_stamp(directory / name) != value for name, value in stamps.items()):
@@ -465,138 +525,6 @@ def _backup(directory, destination, check, require_adoption=False):
         _write(destination / COMPLETE, _seal(destination, files, str(uuid4()), check))
         _sync(destination)
         _phase(destination, "complete")
-        if _validate(destination, check)[0] != expected:
+        if _validate(destination, check) != expected:
             raise BackupError("content_backup_incomplete")
         return expected
-
-
-def restore_backup(source, destination, *, timeout=30):
-    """Offline restore to a NEW directory; partial targets remain visibly blocked.
-
-    Never overwrites the original installation. Activation and schedule resumption
-    are separate explicit reviews. This function does not discover HA paths.
-    """
-    _off_loop()
-    check, source, destination = _budget(timeout), _path(source), _path(destination)
-    return _safe(lambda: _restore(source, destination, check))
-
-
-def _restore(source, destination, check):
-    expected, files, identity = _validate(source, check)
-    seal = _small(source / COMPLETE, 4096)
-    try:
-        destination.mkdir(mode=0o700)
-    except FileExistsError:
-        raise BackupError("content_restore_exists") from None
-    _write(destination / PENDING, (identity + "\n").encode())
-    _sync(destination)
-    _sync(destination.parent)
-    if shared_settings_backup.DATABASE in files:
-        (destination / shared_settings_backup.DIRECTORY).mkdir(mode=0o700)
-    for name in files:
-        descriptor = os.open(destination / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(descriptor, "wb") as output, (source / name).open("rb") as original:
-            while chunk := original.read(1024 * 1024):
-                check()
-                output.write(chunk)
-            output.flush()
-            os.fsync(output.fileno())
-        _phase(destination, name)
-    if shared_settings_backup.DATABASE in files:
-        _sync(destination / shared_settings_backup.DIRECTORY)
-    # Verify against the ORIGINAL seal before adding any restore-specific policy.
-    if (
-        seal != _seal(destination, files, identity, check)
-        or _admit(
-            destination,
-            files,
-            check,
-            legacy_publication=PUBLICATION_DATABASE in files
-            and PUBLICATION_REGISTRATION not in files,
-        )
-        != expected
-    ):
-        raise BackupError("content_backup_incomplete")
-    if _small(source / COMPLETE, 4096) != seal or _validate(source, check)[0] != expected:
-        raise BackupError("content_store_changed")
-    if PUBLICATION_DATABASE in files and PUBLICATION_REGISTRATION not in files:
-        PublicationOriginals(destination).admit(check)
-        files = tuple(sorted((*files, PUBLICATION_REGISTRATION)))
-    if DATABASES[3] in files and RESTORE_HOLD not in files:
-        _write(destination / RESTORE_HOLD, b"Review restored schedules before resuming.\n")
-        files = tuple(sorted((*files, RESTORE_HOLD)))
-    if connected_role_backup.FILENAME in files:
-        connected_role_backup.hold_restored(destination)
-    _write(destination / COMPLETE, _seal(destination, files, identity, check))
-    _sync(destination)
-    _phase(destination, "complete")
-    return identity
-
-
-def activate_restore(directory, identity, *, confirm=False, timeout=30):
-    """Offline exact-bundle approval; caller must stop HA and close old clients.
-
-    The former data directory remains the rollback generation. Schedules remain
-    held even after activation; this never sends, retries or enables a board.
-    """
-    _off_loop()
-    check, directory = _budget(timeout), _path(directory)
-    if confirm is not True:
-        raise BackupError("content_restore_confirmation_required")
-
-    def activate():
-        _, _, actual = _validate(directory, check, restored=True)
-        if type(identity) is not str or identity != actual:
-            raise BackupError("content_restore_changed")
-        if (directory / PENDING).exists():
-            os.replace(directory / PENDING, directory / ACTIVATED)
-            _sync(directory)
-        _phase(directory, "activated")
-        return actual
-
-    return _safe(activate)
-
-
-def resume_restored_schedules(directory, store_id, generation, *, confirm=False):
-    """Explicit offline review of the CURRENT schedule ledger, never a resend.
-
-    Stop the host first. Resolve orphan claims through normal runtime admission
-    before review. A changed generation or retained claim refuses resumption.
-    A failure after commit leaves the hold in place and requires fresh review.
-    """
-    _off_loop()
-    directory = _path(directory)
-    if confirm is not True:
-        raise BackupError("content_restore_confirmation_required")
-
-    def resume():
-        if (directory / PENDING).exists():
-            raise BackupError("content_restore_pending")
-        _regular(directory / ACTIVATED)
-        _regular(directory / RESTORE_HOLD)
-        store = ScheduleStore(directory / DATABASES[3])
-
-        def approve(value):
-            if (
-                type(store_id) is not str
-                or type(generation) is not int
-                or value["store_id"] != store_id
-                or value["generation"] != generation
-                or generation >= 2**63 - 1
-                or any(entry["state"] == "claimed" for entry in value["entries"])
-            ):
-                raise ScheduleError("content_restore_changed")
-            value["generation"] += 1
-
-        try:
-            store._run(approve, write=True)
-        except ScheduleError as error:
-            if error.code == "content_restore_changed":
-                raise BackupError(error.code) from None
-            raise
-        _phase(directory, "schedule_review_committed")
-        (directory / RESTORE_HOLD).unlink()
-        _sync(directory)
-        return store.snapshot()
-
-    return _safe(resume)

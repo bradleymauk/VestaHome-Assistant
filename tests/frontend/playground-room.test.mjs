@@ -54,6 +54,20 @@ test('Retired metadata reads cannot apply to a new workspace connection',async()
  const refresh=new NativeRoomRefresh(workspace),read=refresh.refresh();refresh.disconnect();workspace.hass={connection:{}};held.resolve(settings());await read;assert.equal(applied,0);
 });
 
+test('A device alias updates labels and an unchanged settings reply leaves the editor mounted',async()=>{
+ const connection={},alias={identifiers:[['vestahome','virtual']],name_by_user:'Renamed device'};
+ const seen=[],before=settings('office');
+ const workspace={isConnected:true,capabilities:{boards:[before.boards[0]]},
+  hass:{connection,user:{id:'admin',is_admin:true},devices:{},callWS:async request=>{seen.push(request.action);return before;}},
+  settingsPanel:{dialog:{open:true},boards:{snapshot:before,busy:false,dirty:()=>false,
+   syncNativeLabels:()=>seen.push('labels'),adopt:()=>assert.fail('The editor would be replaced'),
+   q:()=>assert.fail('An unchanged draft must not become stale')}},updatePicker:()=>seen.push('picker')};
+ const previous=workspace.hass;
+ workspace.hass={...previous,devices:{device:alias}};
+ await new NativeRoomRefresh(workspace).changed(previous,workspace.hass);
+ assert.deepEqual(seen,['picker','labels','read']);
+});
+
 test('A held retired metadata connection never blocks or clears its replacement read owner',async()=>{
  const old=deferred(),next=deferred();let reads=0,applied=0;
  const workspace={isConnected:true,capabilities:{boards:[]},hass:{connection:{},user:{id:'admin',is_admin:true},callWS:()=>old.promise},settingsPanel:{boards:{updateMetadata:()=>applied++}}};

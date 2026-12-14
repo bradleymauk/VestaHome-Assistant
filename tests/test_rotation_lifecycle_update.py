@@ -77,10 +77,36 @@ class RotationLifecycleUpdateTests(unittest.TestCase):
                     "write",
                     side_effect=AssertionError("Lifecycle must not rebuild indexes"),
                 ):
-                    rotation_records.write_lifecycle(records, previous, value)
+                    rotation_records.write_metadata(records, previous, value)
                 self.assertEqual(self.table_rows(connection), expected)
                 previous = value
             connection.execute("ROLLBACK")
+
+    def test_retag_keeps_occurrences_and_only_writes_changed_tags(self):
+        with closing(self.fixture.repository.database._connect(readonly=False)) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            records = ConnectedRecords(connection, 0)
+            identity = connection.execute(
+                "SELECT id FROM rotations ORDER BY id LIMIT 1"
+            ).fetchone()[0]
+            previous = rotation_records.read(records, identity)
+            initial_tags = HashtagSet(["Drop", "Keep", "Work"])
+            initial = replace(previous, tags=initial_tags, revision=previous.revision + 1)
+            rotation_records.write_metadata(records, previous, initial)
+            captured = []
+            connection.set_trace_callback(captured.append)
+            final = replace(
+                initial, tags=HashtagSet(["Add", "Keep", "WORK"]), revision=initial.revision + 1
+            )
+            rotation_records.write_metadata(records, initial, final)
+            writes = [sql for sql in captured if sql.startswith(("DELETE", "UPDATE", "INSERT"))]
+            self.assertEqual(
+                [sql.split()[0] for sql in writes if "rotation_tag_keys" in sql],
+                ["DELETE", "UPDATE", "INSERT"],
+            )
+            self.assertFalse(any("rotation_sources" in sql for sql in writes))
+            self.assertEqual(rotation_records.read(records, identity), final)
+            connection.rollback()
 
     def test_wire_delete_restore_preserve_definition_tags_ownership_and_exact_original(self):
         before = self.request("rotation_delete_selected")
@@ -144,13 +170,12 @@ class RotationLifecycleUpdateTests(unittest.TestCase):
         self.assertEqual(current["definition"], json.loads(previous.to_json())["definition"])
         self.fixture.repository.validate_startup()
 
-    def test_missing_extra_wrong_sources_and_tags_fail_before_committing_metadata_or_receipt(self):
+    def test_corrupt_sources_or_tags_fail_before_committing_metadata_or_receipt(self):
         for mode in (
             "missing_source",
             "extra_source",
             "wrong_source",
-            "extra_tag",
-            "missing_tag",
+            "bad_tag_slot",
             "wrong_tag",
             "name_key",
         ):
@@ -186,14 +211,11 @@ class RotationLifecycleUpdateTests(unittest.TestCase):
                                 "UPDATE rotation_sources SET source_id=? WHERE rotation_id=?",
                                 (fixture.ids[0], identity),
                             )
-                        elif mode == "extra_tag":
+                        elif mode == "bad_tag_slot":
+                            connection.execute("PRAGMA ignore_check_constraints=ON")
                             connection.execute(
-                                "INSERT INTO rotation_tag_keys VALUES(?,?,?)",
-                                (identity, "extra", "Extra"),
-                            )
-                        elif mode == "missing_tag":
-                            connection.execute(
-                                "DELETE FROM rotation_tag_keys WHERE rotation_id=?", (identity,)
+                                "UPDATE rotation_tag_keys SET slot=5 WHERE rotation_id=?",
+                                (identity,),
                             )
                         elif mode == "wrong_tag":
                             connection.execute(
@@ -247,7 +269,7 @@ class RotationLifecycleUpdateTests(unittest.TestCase):
             request = self.request("rotation_delete_selected")
             prepared = self.fixture.request("prepare", **request)
             before = self.fixture.repository.database._path.read_bytes()
-            original = rotation_records.write_lifecycle
+            original = rotation_records.write_metadata
             calls = 0
 
             def fail_second(*args, _original=original):
@@ -258,7 +280,7 @@ class RotationLifecycleUpdateTests(unittest.TestCase):
                 return _original(*args)
 
             fault = (
-                patch.object(rotation_records, "write_lifecycle", fail_second)
+                patch.object(rotation_records, "write_metadata", fail_second)
                 if mode == "second_target"
                 else patch.object(
                     self.fixture.repository,
@@ -288,7 +310,7 @@ class RotationLifecycleUpdateTests(unittest.TestCase):
         self.assertEqual(original["affected"], 2)
         with patch.object(
             rotation_records,
-            "write_lifecycle",
+            "write_metadata",
             side_effect=AssertionError("Original replay must not mutate"),
         ):
             replay = self.fixture.execute(prepared, request)
@@ -305,7 +327,7 @@ class RotationLifecycleUpdateTests(unittest.TestCase):
         with (
             patch.object(
                 rotation_records,
-                "write_lifecycle",
+                "write_metadata",
                 side_effect=AssertionError("Revoked target must not mutate"),
             ),
             self.assertRaises(LibraryError),
@@ -324,8 +346,10 @@ class RotationLifecycleUpdateTests(unittest.TestCase):
             )
             before = self.table_rows(connection)
             with (
-                patch.object(type(value), "to_json", return_value=" " * (240 * 1024 + 1)),
+                patch.object(
+                    type(value), "to_storage_json", side_effect=rotation_records.SavedRotationError
+                ),
                 self.assertRaisesRegex(LibraryError, "rotation_too_large"),
             ):
-                rotation_records.write_lifecycle(records, previous, value)
+                rotation_records.write_metadata(records, previous, value)
             self.assertEqual(self.table_rows(connection), before)

@@ -43,6 +43,7 @@ class LibrarySummary:
     captured_utc: str | None = None
     category_name: str | None = None
     deleted_utc: str | None = None
+    rank: int | None = None
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -153,7 +154,8 @@ def page(
             else ""
         )
         order = time_key("deleted_utc" if trashed else "captured_utc") if recent else "rank"
-        sql = f"SELECT {METADATA_COLUMNS}CASE WHEN length(category_id)=36 THEN category_id END,{order} AS sort_key,{NAME_KEY_COLUMN}{details} FROM items WHERE trashed=? AND ({condition})"
+        rank_column = ", rank" if recent else ""
+        sql = f"SELECT {METADATA_COLUMNS}CASE WHEN length(category_id)=36 THEN category_id END,{order} AS sort_key,{NAME_KEY_COLUMN}{details}{rank_column} FROM items WHERE trashed=? AND ({condition})"
         parameters = [int(trashed), *visibility_parameters]
         if category_id is not None:
             sql += " AND category_id=?"
@@ -185,6 +187,9 @@ def page(
                 raise ValueError()
             if type(revision) is not int or revision < 1 or position < (0 if categories else 1):
                 raise ValueError()
+            rank = row[-1] if recent else None
+            if recent and (type(rank) is not int or not 1 <= rank <= 2**63 - 1):
+                raise ValueError()
             if include_details:
                 _timestamp(row[6])
                 if trashed:
@@ -204,6 +209,7 @@ def page(
                     row[6] if include_details else None,
                     row[7] if include_details else None,
                     row[9] if include_details else None,
+                    rank,
                 )
             )
     except ValueError, TypeError:

@@ -177,6 +177,10 @@ class SharedSettingsGateway:
                     worker_fence,
                     check,
                 )
+        # A plain read captures the role after loading Settings. Updates and
+        # original lookups await another worker after that capture.
+        if policy is not None and command != "read":
+            await policy.validate_delivery(role_context, check)
         check()
         response = {
             key: value[key]

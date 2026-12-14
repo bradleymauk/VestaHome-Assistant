@@ -6,8 +6,9 @@ import sqlite3
 import subprocess
 import sys
 import unittest
-from contextlib import closing, redirect_stdout
+from contextlib import closing, nullcontext, redirect_stdout
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -16,30 +17,100 @@ from custom_components.vestahome import content_backup as backup
 from custom_components.vestahome.attribution_store import AttributionStore
 from custom_components.vestahome.author_presentation import present
 from custom_components.vestahome.content_admin import main
+from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.library import LibraryError
-from custom_components.vestahome.domain.message import LogicalMessage
+from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
 from custom_components.vestahome.domain.publication import PublishStatus
+from custom_components.vestahome.history_installation import HistoryInstallation
+from custom_components.vestahome.history_publication import publish_playground
 from custom_components.vestahome.library_database import LibraryStorageError
+from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.library_receipts import RECEIPT_WINDOW
 from custom_components.vestahome.native_attribution import SCOPE, receipt
-from custom_components.vestahome.native_removals import FILENAME, NativeRemovals
-from custom_components.vestahome.user_profiles import UserProfiles
-from tests.test_content_backup import ContentCases
+from custom_components.vestahome.native_playground_authority import access
+from custom_components.vestahome.native_removals import NativeRemovals
+from custom_components.vestahome.publication_originals import PublicationOriginals
+from custom_components.vestahome.schedule_store import ScheduleStore
+from tests import owned_merge_backup_fixture as merge
 from tests.test_history_repository import capture
-from tests.test_user_profiles import seed_profile
+from tests.test_scheduling import NOW, definition, request
 
 
 class AttributionBackupCases:
-    setUp = ContentCases.setUp
-    populate = ContentCases.populate
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory(prefix="vestahome-content-backup-")))
+        self.data = self.root / "source"
+        self.destination, self.restored = self.root / "backup", self.root / "restored"
+        selector = InstallationRepository(self.data / "library.sqlite3")
+        self.collection = selector.validate_startup().collection_id
+        self.library = selector.repository
+        self.actor = access(self.library)
+        self.history = HistoryInstallation(self.data / "history.sqlite3")
+        self.schedules = ScheduleStore(self.data / "schedules.sqlite3")
+
+    def product_scope(self):
+        return self.library.note_scope() if self.product == "Note" else nullcontext()
+
+    def prepare(self, command, **arguments):
+        generation = int(self.library.query(self.actor, {"op": "policy"})["generation"])
+        with self.product_scope():
+            token, warning = self.library.prepare(
+                self.actor.authority,
+                self.actor.actor,
+                command,
+                arguments,
+                generation,
+                self.collection,
+                before_commit=self.actor.check,
+            )
+        return token, command, arguments, generation, warning
+
+    def execute(self, prepared):
+        token, command, arguments, generation, warning = prepared
+        with self.product_scope():
+            return self.library.execute(
+                self.actor,
+                token,
+                command,
+                arguments,
+                generation,
+                self.collection,
+                before_commit=self.actor.check,
+                confirmed=warning,
+            )
+
+    def reconcile(self, token):
+        with self.product_scope():
+            return self.library.reconcile(self.actor, token)
+
+    def board(self, identity):
+        with self.product_scope():
+            return self.library.query(self.actor, {"op": "get", "identity": identity})
+
+    def populate(self):
+        self.history.initialize()
+        self.record = capture(1, source="playground")
+        publish_playground(
+            self.history.repository, self.library, self.record, 0, 0, access=self.actor
+        )
+        frame = NoteMessage.blank() if self.product == "Note" else self.record.message
+        prepared = self.prepare(
+            "create", name="Synthetic saved item", category_id=SAVED_CATEGORY_ID, message=frame
+        )
+        self.token = prepared[0]
+        self.result = self.execute(prepared)
+        state = self.schedules.initialize()
+        self.schedule_request = request(
+            state, id=str(uuid4()), definition=definition(repeat="daily")
+        )
+        self.schedules.mutate(self.schedule_request, NOW, "UTC")
+
+    def archive(self):
+        return backup.backup(self.data, self.destination)
 
     def actors(self):
         self.populate()
         self.audit = AttributionStore(self.data / backup.ATTRIBUTION_DATABASE)
-        self.profiles = UserProfiles(self.data / backup.PROFILES)
-        seed_profile(self.profiles, "creator", "Original name")
-        seed_profile(self.profiles, "creator", "Current name")
-        self.profiles.record("creator", "legacy_action", "legacy-subject")
         current = self.library.validate_startup().collection_id
         self.audit.record(current, (("create", "record:synthetic:1", "creator"),))
         self.audit.record(
@@ -58,77 +129,153 @@ class AttributionBackupCases:
                 ("schedule_creator", "retired-schedule", "creator"),
             ),
         )
-        NativeRemovals(self.data / FILENAME).prepare(
-            "removed-board", receipt("creator", "delete_board")
-        )
+        NativeRemovals(self.audit).prepare("removed-board", receipt("creator", "delete_board"))
 
-    def test_version_two_roundtrip_preserves_all_actor_scopes_names_and_legacy_actions(self):
+    def test_roundtrip_preserves_sql_actor_scopes_and_native_actions(self):
         self.actors()
-        expected = backup.backup(self.data, self.destination)
+        expected = self.archive()
         manifest = json.loads((self.destination / backup.COMPLETE).read_bytes())
-        self.assertEqual(manifest["version"], 2)
+        self.assertEqual(manifest["version"], 11)
         self.assertIn(backup.ATTRIBUTION_DATABASE, manifest["stores"])
-        identity = backup.restore_backup(self.destination, self.restored)
-        backup.activate_restore(self.restored, identity, confirm=True)
-        restored = AttributionStore(self.restored / backup.ATTRIBUTION_DATABASE)
-        self.assertEqual(restored.snapshot(), expected.attribution)
-        profiles = UserProfiles(self.restored / backup.PROFILES)
+        archived = AttributionStore(self.destination / backup.ATTRIBUTION_DATABASE)
+        self.assertEqual(archived.snapshot(), expected.attribution)
+        self.assertNotIn("native-removals.json", manifest["files"])
+        self.assertEqual(archived.native_removal_rows(), expected.removals)
+        self.assertEqual(archived.native_removal_rows(), self.audit.native_removal_rows())
+        scope = self.schedules.snapshot()["store_id"]
         self.assertEqual(
-            NativeRemovals(self.restored / FILENAME).snapshot(),
-            NativeRemovals(self.data / FILENAME).snapshot(),
-        )
-        self.assertEqual(profiles.resolve_actor("creator"), "VestaHome Assistant")
-        self.assertEqual(profiles.resolve("legacy_action", "legacy-subject"), "VestaHome Assistant")
-        self.assertEqual(profiles.resolve_actor("restoring-user"), "")
-        self.assertEqual(
-            restored.resolve(self.schedules.snapshot()["store_id"], "schedule_creator", "future"),
+            archived.resolve(scope, "schedule_creator", "future"),
             "creator",
         )
-        self.assertTrue((self.restored / backup.RESTORE_HOLD).exists())
-        seed_profile(profiles, "creator", "Renamed after restore")
-        self.assertEqual(profiles.resolve_actor(restored.snapshot()[0][3]), "VestaHome Assistant")
-
-    def test_profile_only_bundle_does_not_create_actor_store(self):
-        profiles = UserProfiles(self.data / backup.PROFILES)
-        seed_profile(profiles, "admin", "Synthetic")
-        expected = backup.backup(self.data, self.destination)
-        self.assertIsNone(expected.attribution)
-        self.assertIsNotNone(expected.profiles)
-        backup.restore_backup(self.destination, self.restored)
-        self.assertFalse((self.restored / backup.ATTRIBUTION_DATABASE).exists())
-        self.assertEqual(
-            UserProfiles(self.restored / backup.PROFILES).resolve_actor("admin"),
-            "VestaHome Assistant",
+        view = json.loads(
+            present(json.dumps({"entries": [{"id": "future"}]}), archived, scope=scope)
         )
+        self.assertEqual(view["entries"], [{"id": "future", "author": "VestaHome Assistant"}])
+
+    def test_retired_profile_sidecar_is_refused_and_preserved(self):
+        old = self.data / "user-profiles.json"
+        raw = b'{"version":1,"names":{"creator":"Retired"},"actions":{}}'
+        old.write_bytes(raw)
+        with self.assertRaisesRegex(backup.BackupError, "content_store_missing"):
+            self.archive()
+        self.assertFalse(self.destination.exists())
+        self.assertFalse((self.data / backup.ATTRIBUTION_DATABASE).exists())
+        self.assertEqual(old.read_bytes(), raw)
+
+    def test_retired_native_removal_file_is_refused_and_preserved(self):
+        old = self.data / "native-removals.json"
+        raw = b'{"version":1,"entries":{}}'
+        old.write_bytes(raw)
+        with self.assertRaisesRegex(backup.BackupError, "content_store_missing"):
+            self.archive()
+        self.assertFalse(self.destination.exists())
+        self.assertFalse((self.data / backup.ATTRIBUTION_DATABASE).exists())
+        self.assertEqual(old.read_bytes(), raw)
 
     def test_corrupt_future_and_unregistered_metadata_refuse_bundle_without_reset(self):
         self.actors()
         marker = self.audit.marker.read_bytes()
         self.audit.marker.unlink()
         with self.assertRaises(backup.BackupError):
-            backup.backup(self.data, self.destination)
+            self.archive()
         self.assertFalse(self.destination.exists())
         self.audit.marker.write_bytes(marker)
         with closing(sqlite3.connect(self.audit.path)) as connection:
             connection.execute("PRAGMA user_version=99")
         original = self.audit.path.read_bytes()
         with self.assertRaises(backup.BackupError):
-            backup.backup(self.data, self.destination)
+            self.archive()
         self.assertEqual(self.audit.path.read_bytes(), original)
 
-    def test_names_change_during_backup_invalidates_incomplete_bundle(self):
+    def test_retention_refuses_an_archive_with_an_older_publication_original(self):
         self.actors()
+        originals = PublicationOriginals(self.data)
+        actor = "a" * 64
+        original = dict(
+            collection=self.collection,
+            operation=str(uuid4()),
+            permit=str(uuid4()),
+            target=str(uuid4()),
+            name="Synthetic target",
+            zone="UTC",
+            quiet_blocked=False,
+            fingerprint="b" * 64,
+            state="uncertain",
+        )
+        originals.retain(actor, original, first=True)
+        sealed = self.archive()
+        published = dict(original, state="published")
+        originals.retain(actor, published, first=False)
+        before = self.audit.snapshot()
+        plan = retention.plan_retention(self.data)
+        with self.assertRaisesRegex(backup.BackupError, "attribution_retention_changed"):
+            retention.apply_retention(self.data, self.destination, plan, confirm=True)
+        self.assertEqual(self.audit.snapshot(), before)
+        self.assertEqual(originals.read(original["operation"])["receipt"], published)
+        self.assertEqual(backup.validate_backup(self.destination), sealed)
+        self.assertEqual(
+            PublicationOriginals(self.destination).read(original["operation"])["receipt"],
+            original,
+        )
+
+        fresh_archive = self.root / "current-archive"
+        backup.backup(self.data, fresh_archive)
+        next_original = dict(original, operation=str(uuid4()))
+
+        def try_write_original():
+            with self.assertRaisesRegex(LibraryError, "publication_original_unavailable"):
+                originals.retain(actor, next_original, first=True)
+
+        with patch.object(retention, "_before_commit", side_effect=try_write_original):
+            self.assertEqual(
+                retention.apply_retention(self.data, fresh_archive, plan, confirm=True), 2
+            )
+        self.assertIsNone(originals.read(next_original["operation"]))
+        self.assertEqual(originals.read(original["operation"])["receipt"], published)
+
+    def test_retention_refuses_an_archive_missing_a_new_library_original(self):
+        self.actors()
+        self.archive()
+        original = self.prepare("add_category", name="Reserved category")[0]
+        self.assertIsNone(self.reconcile(original))
+        before = self.audit.snapshot()
+        plan = retention.plan_retention(self.data)
+        with self.assertRaisesRegex(backup.BackupError, "attribution_retention_changed"):
+            retention.apply_retention(self.data, self.destination, plan, confirm=True)
+        self.assertEqual(self.audit.snapshot(), before)
+        self.assertIsNone(self.reconcile(original))
+
+    def test_retention_refuses_an_archive_missing_a_merge_resolution(self):
+        self.actors()
+        merge.enroll(self.library)
+        self.archive()
+        metadata = self.library.validate_startup()
+        value = merge.proposal(self.collection)
+        resolution = merge.exchange(self.library, merge.original_request(value, "merge_resolve"))
+        self.assertEqual(resolution["reason"], "merge_operation_closed")
+        self.assertEqual(self.library.validate_startup(), metadata)
+        before = self.audit.snapshot()
+        plan = retention.plan_retention(self.data)
+        with self.assertRaisesRegex(backup.BackupError, "attribution_retention_changed"):
+            retention.apply_retention(self.data, self.destination, plan, confirm=True)
+        self.assertEqual(self.audit.snapshot(), before)
+        self.assertEqual(resolution, merge.exchange(self.library, merge.original_request(value)))
+
+    def test_retired_profile_appearing_during_backup_invalidates_incomplete_bundle(self):
+        self.actors()
+        old = self.data / "user-profiles.json"
 
         def changed(_directory, phase):
             if phase == "library.sqlite3":
-                seed_profile(self.profiles, "creator", "Concurrent change")
+                old.write_bytes(b'{"version":1,"names":{},"actions":{}}')
 
         with patch.object(backup, "_phase", side_effect=changed):
             with self.assertRaises(backup.BackupError):
-                backup.backup(self.data, self.destination)
+                self.archive()
         self.assertFalse((self.destination / backup.COMPLETE).exists())
         with self.assertRaises(backup.BackupError):
             backup.validate_backup(self.destination)
+        self.assertTrue(old.is_file())
 
     def test_actor_writes_cannot_commit_between_content_and_metadata_copies(self):
         self.actors()
@@ -141,7 +288,7 @@ class AttributionBackupCases:
                     self.audit.record("concurrent-scope", (("create", "subject", "creator"),))
 
         with patch.object(backup, "_phase", side_effect=blocked):
-            result = backup.backup(self.data, self.destination)
+            result = self.archive()
         self.assertTrue(attempts)
         self.assertEqual(result.attribution, self.audit.snapshot())
 
@@ -156,7 +303,7 @@ class AttributionBackupCases:
         with self.assertRaises(backup.BackupError):
             retention.apply_retention(self.data, self.destination, plan, confirm=True)
         self.assertEqual(self.audit.snapshot(), before)
-        backup.backup(self.data, self.destination)
+        self.archive()
         self.assertEqual(
             retention.apply_retention(self.data, self.destination, plan, confirm=True), 2
         )
@@ -165,13 +312,15 @@ class AttributionBackupCases:
             ("retired-store", "schedule_creator", "retired-schedule", "creator"), remaining
         )
         self.assertTrue(any(row[0] == SCOPE for row in remaining))
-        self.assertEqual(backup.validate_backup(self.destination).attribution, before)
-        self.assertEqual(self.profiles.resolve_actor("creator"), "VestaHome Assistant")
+        self.assertEqual(
+            backup.validate_backup(self.destination).attribution,
+            before,
+        )
         self.assertEqual(retention.plan_retention(self.data).removable, 0)
 
     def test_changed_plan_or_backup_and_commit_failure_never_prune_evidence(self):
         self.actors()
-        backup.backup(self.data, self.destination)
+        self.archive()
         plan = retention.plan_retention(self.data)
         before = self.audit.snapshot()
         with patch.object(retention, "_before_commit", side_effect=OSError("private fault")):
@@ -190,14 +339,17 @@ class AttributionBackupCases:
         self.actors()
         identity = self.result.references[0][0]
         collection = self.token.collection_id
-        create = ("add_category", "Move destination")
-        destination = self.library.execute(self.library.prepare(*create), *create).references[0][0]
+        destination = self.execute(
+            self.prepare("add_category", name="Move destination")
+        ).references[0][0]
 
         def move(category):
-            revision = self.library.get(identity).revision
-            args = ("move", identity, revision, category)
-            token = self.library.prepare(*args)
-            result = self.library.execute(token, *args)
+            revision = int(self.board(identity)["revision"])
+            prepared = self.prepare(
+                "move", identity=identity, revision=revision, category_id=category
+            )
+            token = prepared[0]
+            result = self.execute(prepared)
             # Emulate the two stamps written by older builds.
             moved_identity, moved_revision = result.references[0]
             self.audit.record(
@@ -209,7 +361,7 @@ class AttributionBackupCases:
             )
             return token, result
 
-        original_category = self.library.get(identity).category_id
+        original_category = self.board(identity)["category_id"]
         expired, _ = move(destination)
         retained, result = move(original_category)
         current, latest = move(destination)
@@ -217,13 +369,16 @@ class AttributionBackupCases:
         # Expire just the first move. Later receipts continue to protect an
         # older revision and the current revision, plus an unresolved nonce.
         for _ in range(RECEIPT_WINDOW - 2):
-            reserved = self.library.prepare(
-                "move", identity, latest.references[0][1], original_category
-            )
+            reserved = self.prepare(
+                "move",
+                identity=identity,
+                revision=latest.references[0][1],
+                category_id=original_category,
+            )[0]
         self.audit.record(collection, (("move", reserved.nonce, "creator"),))
         self.audit.record(collection, (("move", "record:unrecognized:2", "creator"),))
         before = self.audit.snapshot()
-        backup.backup(self.data, self.destination)
+        self.archive()
         plan = retention.plan_retention(self.data)
         self.assertEqual(plan.removable, 4)
         self.assertEqual(
@@ -232,47 +387,51 @@ class AttributionBackupCases:
         self.assertIsNone(self.audit.resolve(collection, "move", expired.nonce))
         self.assertIsNone(self.audit.resolve(collection, "move", f"record:{identity}:2"))
         for token, outcome in ((retained, result), (current, latest)):
-            self.assertEqual(self.library.reconcile(token), outcome)
+            self.assertEqual(self.reconcile(token), outcome)
             self.assertEqual(self.audit.resolve(collection, "move", token.nonce), "creator")
             revision = outcome.references[0][1]
             self.assertEqual(
                 self.audit.resolve(collection, "move", f"record:{identity}:{revision}"), "creator"
             )
-        self.assertIsNone(self.library.reconcile(reserved))
+        self.assertIsNone(self.reconcile(reserved))
         self.assertEqual(self.audit.resolve(collection, "move", reserved.nonce), "creator")
         self.assertEqual(self.audit.resolve(collection, "move", "record:unrecognized:2"), "creator")
-        self.assertEqual(backup.validate_backup(self.destination).attribution, before)
+        self.assertEqual(
+            backup.validate_backup(self.destination).attribution,
+            before,
+        )
         self.assertEqual(retention.plan_retention(self.data).removable, 0)
 
     def test_organization_retention_keeps_restore_author_receipts_and_unknown_revisions(self):
         self.actors()
         collection = self.token.collection_id
 
-        def execute(*args):
-            token = self.library.prepare(*args)
-            return token, self.library.execute(token, *args)
+        def execute(command, **arguments):
+            prepared = self.prepare(command, **arguments)
+            return prepared[0], self.execute(prepared)
 
-        category_token, folder = execute("add_category", "Audit destination")
+        category_token, folder = execute("add_category", name="Audit destination")
         category, category_revision = folder.references[0]
         identity, revision = self.result.references[0]
-        move_token, moved = execute("move", identity, revision, category)
+        move_token, moved = execute(
+            "move", identity=identity, revision=revision, category_id=category
+        )
         move_revision = moved.references[0][1]
-        _, deleted = execute("delete", identity, move_revision)
-        purged_token, _ = execute("purge", identity, deleted.references[0][1])
+        _, deleted = execute("delete", identity=identity, revision=move_revision)
+        purged_token, _ = execute("purge", identity=identity, revision=deleted.references[0][1])
 
         for _ in range(RECEIPT_WINDOW):
-            self.library.prepare("add_category", "Synthetic reservation")
-        retained_token, retained_folder = execute("add_category", "Retained category")
+            self.prepare("add_category", name="Synthetic reservation")
+        retained_token, retained_folder = execute("add_category", name="Retained category")
         retained_id, retained_revision = retained_folder.references[0]
         arguments = dict(
             name="Recoverable Board",
             category_id=category,
-            message=LogicalMessage.blank(),
+            message=NoteMessage.blank() if self.product == "Note" else LogicalMessage.blank(),
         )
-        restore_token = self.library.prepare("create", **arguments)
-        restore_source = self.library.execute(restore_token, "create", **arguments)
+        _, restore_source = execute("create", **arguments)
         recoverable, original_revision = restore_source.references[0]
-        _, trashed = execute("delete", recoverable, original_revision)
+        _, trashed = execute("delete", identity=recoverable, revision=original_revision)
         removable = (
             ("move", move_token.nonce),
             ("move", f"record:{identity}:{move_revision}"),
@@ -302,17 +461,20 @@ class AttributionBackupCases:
         plan = retention.plan_retention(self.data)
         self.assertEqual({key[1:] for key in plan.keys if key[0] == collection}, set(removable))
         self.assertEqual(plan.purged_library, 2)
-        backup.backup(self.data, self.destination)
+        self.archive()
         self.assertEqual(
             retention.apply_retention(self.data, self.destination, plan, confirm=True),
             plan.removable,
         )
         for action, subject in protected:
             self.assertEqual(self.audit.resolve(collection, action, subject), "creator")
-        self.assertEqual(self.library.reconcile(retained_token), retained_folder)
-        _, restored = execute("restore", recoverable, trashed.references[0][1])
+        self.assertEqual(self.reconcile(retained_token), retained_folder)
+        _, restored = execute("restore", identity=recoverable, revision=trashed.references[0][1])
         self.assertEqual(restored.references[0][0], recoverable)
-        self.assertEqual(backup.validate_backup(self.destination).attribution, before)
+        self.assertEqual(
+            backup.validate_backup(self.destination).attribution,
+            before,
+        )
 
     def test_expired_history_review_retires_19_publishers_and_preserves_original_deletion(self):
         self.actors()
@@ -340,7 +502,7 @@ class AttributionBackupCases:
         plan = retention.plan_retention(self.data)
         self.assertEqual({key[2] for key in plan.keys if key[0] == state.store_id}, set(removed))
         self.assertEqual(plan.expired_history, 19)
-        backup.backup(self.data, self.destination)
+        self.archive()
         self.assertEqual(
             retention.apply_retention(self.data, self.destination, plan, confirm=True),
             plan.removable,
@@ -349,7 +511,10 @@ class AttributionBackupCases:
             self.assertEqual(self.audit.resolve(state.store_id, action, subject), actor)
         self.assertEqual(history.list_metadata(), (state, rows))
         self.assertEqual(history.delete(state.store_id, before_delete, operation, target), receipt)
-        self.assertEqual(backup.validate_backup(self.destination).attribution, before)
+        self.assertEqual(
+            backup.validate_backup(self.destination).attribution,
+            before,
+        )
         self.assertEqual(retention.plan_retention(self.data).removable, 0)
 
     def test_expired_operation_cleanup_preserves_visible_author_and_original_outcomes(self):
@@ -358,11 +523,13 @@ class AttributionBackupCases:
         item, revision = self.result.references[0]
         old = self.token
         for _ in range(RECEIPT_WINDOW):
-            self.library.prepare("add_category", "Synthetic reservation")
-        retained = self.library.prepare("delete", item, revision)
-        deleted = self.library.execute(retained, "delete", item, revision)
+            self.prepare("add_category", name="Synthetic reservation")
+        prepared = self.prepare("delete", identity=item, revision=revision)
+        retained = prepared[0]
+        deleted = self.execute(prepared)
         _, deleted_revision = deleted.references[0]
-        pending = self.library.prepare("restore", item, deleted_revision)
+        restore = self.prepare("restore", identity=item, revision=deleted_revision)
+        pending = restore[0]
         other = str(uuid4())
         protected = (
             ("create", f"record:{item}:{revision}", "creator"),
@@ -381,7 +548,7 @@ class AttributionBackupCases:
         plan = retention.plan_retention(self.data)
         self.assertEqual(plan.expired_operations, 1)
         self.assertIn((collection, "create", old.nonce), plan.keys)
-        backup.backup(self.data, self.destination)
+        self.archive()
         self.assertEqual(
             retention.apply_retention(self.data, self.destination, plan, confirm=True),
             plan.removable,
@@ -393,18 +560,18 @@ class AttributionBackupCases:
             json.loads(present(json.dumps({"id": item}), self.audit, scope=collection))["author"],
             "VestaHome Assistant",
         )
-        self.assertEqual(self.library.reconcile(retained), deleted)
-        self.assertIsNone(self.library.reconcile(pending))
+        self.assertEqual(self.reconcile(retained), deleted)
+        self.assertIsNone(self.reconcile(pending))
         with self.assertRaisesRegex(LibraryError, "operation_expired"):
-            self.library.reconcile(old)
-        restored = self.library.execute(pending, "restore", item, deleted_revision)
-        self.assertEqual(self.library.reconcile(pending), restored)
+            self.reconcile(old)
+        restored = self.execute(restore)
+        self.assertEqual(self.reconcile(pending), restored)
         self.assertEqual(restored.references[0][0], item)
         self.assertEqual(retention.plan_retention(self.data).expired_operations, 0)
 
     def test_offline_cli_requires_stopped_host_fresh_token_and_explicit_confirmation(self):
         self.actors()
-        backup.backup(self.data, self.destination)
+        self.archive()
 
         def run(*arguments):
             output = io.StringIO()
@@ -433,40 +600,38 @@ class AttributionBackupCases:
         status, response = run(*arguments, "--confirm")
         self.assertEqual((status, response["removed"]), (0, 2))
 
-    def test_abrupt_exit_after_actor_copy_never_accepts_partial_bundle_or_restore(self):
+    def test_abrupt_exit_after_actor_copy_never_accepts_partial_bundle(self):
         self.actors()
-        expected = backup.backup(self.data, self.destination)
+        expected = self.archive()
         root = Path(__file__).parents[1]
-        for mode, source in (("backup", self.data), ("restore", self.destination)):
-            target = self.root / ("crash-actors-" + mode)
-            child = subprocess.run(
-                [
-                    sys.executable,
-                    "-I",
-                    "-S",
-                    "-B",
-                    "-W",
-                    "error",
-                    str(root / "tools/content_restore_child.py"),
-                    str(source),
-                    str(target),
-                    backup.ATTRIBUTION_DATABASE,
-                    *(["backup"] if mode == "backup" else []),
-                ],
-                capture_output=True,
-                timeout=20,
-                check=False,
-            )
-            self.assertEqual((child.returncode, child.stdout, child.stderr), (73, b"", b""))
-            with self.assertRaises(backup.BackupError):
-                backup.validate_backup(target)
-            self.assertEqual(backup.validate_backup(self.destination), expected)
-            self.assertEqual(self.audit.snapshot(), expected.attribution)
+        target = self.root / "crash-actors"
+        child = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-S",
+                "-B",
+                "-W",
+                "error",
+                str(root / "tools/content_backup_child.py"),
+                str(self.data),
+                str(target),
+                backup.ATTRIBUTION_DATABASE,
+            ],
+            capture_output=True,
+            timeout=20,
+            check=False,
+        )
+        self.assertEqual((child.returncode, child.stdout, child.stderr), (73, b"", b""))
+        with self.assertRaises(backup.BackupError):
+            backup.validate_backup(target)
+        self.assertEqual(backup.validate_backup(self.destination), expected)
+        self.assertEqual(self.audit.snapshot(), expected.attribution)
 
 
-class UserAttributionBackupTests(AttributionBackupCases, unittest.TestCase):
-    catalog = False
+class FlagshipAttributionBackupTests(AttributionBackupCases, unittest.TestCase):
+    product = "Flagship"
 
 
-class CatalogAttributionBackupTests(AttributionBackupCases, unittest.TestCase):
-    catalog = True
+class NoteAttributionBackupTests(AttributionBackupCases, unittest.TestCase):
+    product = "Note"

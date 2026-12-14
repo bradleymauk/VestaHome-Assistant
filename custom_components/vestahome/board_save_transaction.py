@@ -13,10 +13,10 @@ class CombinedBoardSave:
     """Explicit recovery only; there is no startup replay or implicit overwrite."""
 
     def __init__(
-        self, store, journal, execute, native, record_attribution=None, pause_schedules=None
+        self, store, journal, execute, native, record_attribution=None, settle_visibility=None
     ):
         self.store, self.journal, self.execute, self.native = store, journal, execute, native
-        self.pause_schedules = pause_schedules
+        self.settle_visibility = settle_visibility
         self.hiding = frozenset()
         self.visibility_generation = {}
         self.record_attribution = record_attribution
@@ -152,7 +152,7 @@ class CombinedBoardSave:
                 raise BoardSettingsError("board_settings_changed")
             if (
                 set(admitted.after.hidden) - set(admitted.before.hidden)
-                and self.pause_schedules is None
+                and self.settle_visibility is None
             ):
                 raise BoardSettingsError("settings_unavailable")
             self.hiding = frozenset(admitted.after.hidden) - frozenset(admitted.before.hidden)
@@ -234,24 +234,27 @@ class CombinedBoardSave:
             await verify(intent.native_before, intent.native_after, admission)
             await check()
         for old, new in zip(intent.native_before, intent.native_after, strict=True):
+            if old == new:
+                continue
             await check()
             # The adapter must recheck the same old/new field fence immediately
             # before each synchronous registry/config-entry mutation.
             self.native.apply(old, new)
         hidden = frozenset(intent.after.hidden) - frozenset(intent.before.hidden)
         if hidden:
-            if self.pause_schedules is None:
+            if self.settle_visibility is None:
                 raise BoardSettingsError("board_save_recovery_required")
-            await self.pause_schedules(hidden, admission)
-        state = await check()
-        await self.execute(lambda: self.store.save(state, intent.after))
+            await self.settle_visibility(hidden, intent, admission)
+        else:
+            state = await check()
+            await self.execute(lambda: self.store.save(state, intent.after))
         for old, new in zip(intent.native_before, intent.native_after, strict=True):
-            await check()
             if (
                 old.polling != new.polling
                 or old.origin != new.origin
                 or old.poll_interval_minutes != new.poll_interval_minutes
             ):
+                await check()
                 await self.native.reload(new.entry_id)
         state = await check()
         if state != intent.after or tuple(self.native.capture()) != intent.native_after:

@@ -1,4 +1,4 @@
-"""Disposable schema-seven data using the production connected host/browser adapter."""
+"""Disposable schema-17 data using the production connected host/browser adapter."""
 
 import json
 from types import SimpleNamespace
@@ -9,9 +9,8 @@ from custom_components.vestahome.domain.message import LogicalMessage
 
 
 class ReviewOwnedLibrary:
-    def __init__(self, runtime, directory):
+    def __init__(self, runtime):
         self.runtime = runtime
-        self.repository = runtime.library.connected_library.repository
 
     async def start(self):
         self.host = self.runtime.library.connected_library

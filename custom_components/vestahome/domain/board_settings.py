@@ -2,11 +2,12 @@
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 MAX_BOARDS = 256
 MAX_PROFILES = 1024
 MAX_REVISION = 2**63 - 1
+SETTINGS_SCHEMA_VERSION = 2
 VIRTUAL_NOTE_STARTUP_ENTRY_ID = "vestahome-virtual-note"
 
 
@@ -92,7 +93,6 @@ class BoardSettings:
     profiles: tuple[tuple[str, str], ...] = ()
     preferred: str | None = None
     hidden: tuple[str, ...] = ()
-    note_startup_migrated: bool = False
     note_startup_revision: int = 0
 
     def preferred_for(self, note_revision):
@@ -106,52 +106,78 @@ class BoardSettings:
     def is_visible(self, entry_id):
         return entry_id not in self.hidden
 
+    def clear_hidden_note_startup(self):
+        """Clear only the reviewed virtual Note startup preference on Hide."""
+        if self.preferred != VIRTUAL_NOTE_STARTUP_ENTRY_ID:
+            return self
+        if self.revision == MAX_REVISION:
+            raise BoardSettingsError("board_settings_limit")
+        return replace(self, revision=self.revision + 1, preferred=None, note_startup_revision=0)
+
+    def select_startup(self, expected_revision, target, *, available, note_revision=None):
+        """Change only the startup preference after the host verifies its target."""
+        if revision(expected_revision) != self.revision:
+            raise BoardSettingsError("stale_board_settings")
+        target = identity(target)
+        if not self.is_visible(target) or (
+            (type(note_revision) is not int or not 0 <= note_revision <= MAX_REVISION)
+            if target == VIRTUAL_NOTE_STARTUP_ENTRY_ID
+            else target not in available
+        ):
+            raise BoardSettingsError("board_settings_changed")
+        selected_note_revision = note_revision if target == VIRTUAL_NOTE_STARTUP_ENTRY_ID else 0
+        if target == self.preferred and selected_note_revision == self.note_startup_revision:
+            return self
+        if self.revision == MAX_REVISION:
+            raise BoardSettingsError("board_settings_limit")
+        return replace(
+            self,
+            revision=self.revision + 1,
+            preferred=target,
+            note_startup_revision=selected_note_revision,
+        )
+
     @classmethod
     def from_document(cls, value):
         """Unknown schemas/fields are errors, never first-run defaults."""
         if (
             type(value) is not dict
-            or set(value) - {"hidden_entry_ids", "note_startup_migrated", "note_startup_revision"}
-            != {"version", "revision", "appearances", "preferred_entry_id"}
+            or set(value)
+            != {
+                "version",
+                "revision",
+                "appearances",
+                "preferred_entry_id",
+                "hidden_entry_ids",
+                "note_startup_revision",
+            }
             or type(value["version"]) is not int
-            or value["version"] != 1
+            or value["version"] != SETTINGS_SCHEMA_VERSION
         ):
             raise BoardSettingsError("invalid_board_settings")
         preferred = value["preferred_entry_id"]
         if preferred is not None:
             identity(preferred)
         profiles = appearances(value["appearances"])
-        hidden = hidden_entries(value.get("hidden_entry_ids", []))
-        migrated = value.get("note_startup_migrated", False)
-        note_revision = revision(value.get("note_startup_revision", "0"))
+        hidden = hidden_entries(value["hidden_entry_ids"])
+        note_revision = revision(value["note_startup_revision"])
         if (
             (note_revision != 0 and preferred != VIRTUAL_NOTE_STARTUP_ENTRY_ID)
-            or type(migrated) is not bool
+            or VIRTUAL_NOTE_STARTUP_ENTRY_ID in dict(profiles)
             or not set(hidden).issubset(dict(profiles))
-            or (preferred == VIRTUAL_NOTE_STARTUP_ENTRY_ID and not migrated)
-            or (
-                preferred not in (None, VIRTUAL_NOTE_STARTUP_ENTRY_ID)
-                and (preferred not in dict(profiles) or preferred in hidden)
-            )
+            or preferred in hidden
         ):
             raise BoardSettingsError("invalid_board_settings")
-        return cls(
-            revision(value["revision"]), profiles, preferred, hidden, migrated, note_revision
-        )
+        return cls(revision(value["revision"]), profiles, preferred, hidden, note_revision)
 
     def document(self):
         return {
-            "version": 1,
+            "version": SETTINGS_SCHEMA_VERSION,
             "revision": str(self.revision),
             "appearances": [{"entry_id": key, "appearance": value} for key, value in self.profiles],
             "preferred_entry_id": self.preferred,
-            **({"hidden_entry_ids": list(self.hidden)} if self.hidden else {}),
-            **({"note_startup_migrated": True} if self.note_startup_migrated else {}),
-            **(
-                {"note_startup_revision": str(self.note_startup_revision)}
-                if self.note_startup_revision
-                else {}
-            ),
+            "hidden_entry_ids": list(self.hidden),
+            "note_startup_revision": str(self.note_startup_revision),
         }
 
     def edit(
@@ -161,7 +187,6 @@ class BoardSettings:
         *,
         hidden_entry_ids=None,
         virtual_note_admitted=False,
-        mark_startup_preference=False,
         note_startup_revision=None,
     ):
         """Validate the whole draft before replacing any preference."""
@@ -214,10 +239,4 @@ class BoardSettings:
             return self
         if self.revision == MAX_REVISION:
             raise BoardSettingsError("board_settings_limit")
-        migrated = self.note_startup_migrated or (
-            preferred == VIRTUAL_NOTE_STARTUP_ENTRY_ID
-            or (mark_startup_preference and preference_changed)
-        )
-        return BoardSettings(
-            self.revision + 1, profiles, preferred, hidden, migrated, note_revision
-        )
+        return BoardSettings(self.revision + 1, profiles, preferred, hidden, note_revision)

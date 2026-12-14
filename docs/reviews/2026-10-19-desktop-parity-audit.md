@@ -38,8 +38,6 @@ TODO.md alone owns current priority, test results and delivery status.
   adjustable category rail, add/edit/category organization commands.
 - Saved row metadata, inline edit, soft deletion, explicit Playground transfer,
   bounded extended selection and original-request recovery.
-- Deleted per-row and exact mixed board/template recovery, Cancel-first purge,
-  and now one reviewed Restore all bundled across both fixed registries.
 - Four starter Templates, explicit preview/transfer and durable lifecycle metadata.
 - Publish History capture, preview/undoable transfer, extended selection and
   confirmed single/bulk deletion. It is not an unimplemented placeholder.

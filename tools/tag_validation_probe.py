@@ -18,19 +18,11 @@ from tools.validate import deny_network
 
 
 def point_validation(records, check):
-    """Previous complete item-tag admission, retained only as the comparison oracle."""
-    for identity, payload in records.connection.execute("SELECT id,payload FROM item_tags"):
+    """Retained point-read oracle over the authoritative tag rows."""
+    for (identity,) in records.connection.execute("SELECT DISTINCT id FROM item_tag_keys"):
         check()
-        tags = HashtagSet.from_json(payload)
-        expected = {(tag.key, tag.display) for tag in tags.tags}
-        actual = set(
-            records.connection.execute(
-                "SELECT tag_key,display FROM item_tag_keys WHERE id=?", (identity,)
-            )
-        )
-        if actual != expected or (
-            tags.tags and not library_tag_records.eligible(records, identity)
-        ):
+        tags = library_tag_records.read_board_tags(records.connection, identity)
+        if tags.tags and not library_tag_records.eligible(records, identity):
             raise LibraryStorageError("invalid_library_store")
 
 
@@ -65,8 +57,8 @@ def measure(count):
             for mode in ("point", "scan") if index % 2 == 0 else ("scan", "point"):
                 _immutable_baseline.cache_clear()
                 selects = 0
-                owner = InstallationRepository(
-                    fixture.repository.database._path, connected_fresh=True
+                owner = InstallationRepository.for_catalog_fixture(
+                    fixture.repository.database._path
                 )
                 with (
                     patch.object(

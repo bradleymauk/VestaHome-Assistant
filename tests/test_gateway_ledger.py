@@ -359,7 +359,7 @@ class StoreTests(unittest.TestCase):
     def test_foreign_schema_is_rejected_before_sqlite_recovery_open(self):
         self.save_first()
         with closing(sqlite3.connect(self.store.path, autocommit=True)) as connection:
-            connection.execute("PRAGMA user_version=1")
+            connection.execute("PRAGMA user_version=2")
         with patch.object(self.store, "_connect") as connect:
             with self.assertRaises(ApprovalError):
                 self.store.load()
@@ -368,8 +368,13 @@ class StoreTests(unittest.TestCase):
         with self.assertRaises(ApprovalError):
             self.store.load()
 
-    def test_abrupt_exit_before_and_after_commit_never_splits_approval_receipt(self):
+    def test_abrupt_exit_never_splits_approval_receipt_and_review_removal(self):
         self.save_first()
+        with closing(sqlite3.connect(self.store.path, autocommit=True)) as connection:
+            connection.execute(
+                "INSERT INTO unpair_pending VALUES(1,'operation-b','client-a','user-a','token-a',"
+                "'original-challenge','review-a',1,1)"
+            )
         source = """
 import os, sys
 def deny(event, arguments):
@@ -406,3 +411,8 @@ store.save(state, unpaired(state))
             self.assertEqual(state, paired() if phase == "before" else unpaired(paired()))
             response = state.lookup("user-a", "token-a", query("operation-b"))
             self.assertEqual(response.status, "unknown" if phase == "before" else "committed")
+            with closing(sqlite3.connect(self.store.path)) as connection:
+                self.assertEqual(
+                    connection.execute("SELECT operation FROM unpair_pending").fetchall(),
+                    [("operation-b",)] if phase == "before" else [],
+                )

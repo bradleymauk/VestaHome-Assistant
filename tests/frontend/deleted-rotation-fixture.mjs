@@ -55,7 +55,8 @@ export async function deletedFixture(document,count=40,product=null){
       case 'get_boards':{
         const entries=request.identities.map(id=>{
           const row=metadata(state.entries.find(entry=>entry.id===id));
-          return {...row,is_original:false,captured_utc:row.created_utc,device_type:'Flagship',message,
+          return {...row,is_original:false,captured_utc:row.created_utc,device_type:request.product??'Flagship',
+            ...(request.metadata_only?{can_move:true}:{message}),
             ownership:{owner_group:null,creator_computer:null,lineage:row.id,private:false}};
         });
         result={generation:String(state.generation),entries};break;

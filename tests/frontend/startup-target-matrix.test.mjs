@@ -9,15 +9,14 @@ globalThis.HTMLElement??=class {};
 const {VestaHomeView}=await import('../../custom_components/vestahome/frontend/board-view.js');
 if(HTMLElementBefore===undefined)delete globalThis.HTMLElement;
 
-test('HA workspace honors the shared startup preference and the legacy Note fallback',async()=>{
+test('HA workspace opens virtual Note only for a visible shared startup preference',async()=>{
   const prior=Object.getOwnPropertyDescriptor(globalThis,'location');
   globalThis.location={search:''};
   try{
-    for(const [favorite,preferred,expected,migrated=false,visible=true] of [
-      [true,null,'virtual Note'],[false,null,'playground'],[true,'playground','playground'],
-      [false,VIRTUAL_NOTE_STARTUP_ENTRY_ID,'virtual Note',true],
-      [false,VIRTUAL_NOTE_STARTUP_ENTRY_ID,'playground',true,false],
-      [true,null,'playground',true],
+    for(const [favorite,preferred,expected,visible=true] of [
+      [true,null,'playground'],[false,null,'playground'],[true,'playground','playground'],
+      [false,VIRTUAL_NOTE_STARTUP_ENTRY_ID,'virtual Note'],
+      [false,VIRTUAL_NOTE_STARTUP_ENTRY_ID,'playground',false],
     ]){
       const selected=[],requests=[];
       const view=Object.create(VestaHomeView.prototype);
@@ -35,9 +34,9 @@ test('HA workspace honors the shared startup preference and the legacy Note fall
       view.metadataWatch={resume(){}};
       view.openNotePlayground=async()=>{view.notePlayground.active=true;selected.push('virtual Note');};
       view.connectStartupBoard=async entry=>selected.push(entry.entry_id);
-      await view.load({boards:[{entry_id:'playground',virtual:true}],note_boards:[],preferred_entry_id:preferred,note_startup_migrated:migrated,logical_values:['Blank']});
+      await view.load({boards:[{entry_id:'playground',virtual:true}],note_boards:[],preferred_entry_id:preferred,logical_values:['Blank']});
       assert.deepEqual(selected,[expected]);
-      assert.deepEqual(requests,preferred===VIRTUAL_NOTE_STARTUP_ENTRY_ID||!preferred&&!migrated?[VIRTUAL_NOTE_WORKSPACE_TARGET_ID]:[]);
+      assert.deepEqual(requests,preferred===VIRTUAL_NOTE_STARTUP_ENTRY_ID?[VIRTUAL_NOTE_WORKSPACE_TARGET_ID]:[]);
     }
   }finally{
     if(prior)Object.defineProperty(globalThis,'location',prior);

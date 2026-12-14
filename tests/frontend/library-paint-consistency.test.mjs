@@ -612,14 +612,14 @@ test('Saved Boards stage peer observations without replacing the visible Library
 }));
 
 test('Switching from Boards to Deleted reads the destination with the current authority in one observation',()=>withRecordDom(async()=>{
-  const {value}=fixture(),scope=value.pageScope,originals={generation:'2',entries:[]};
+  const {value}=fixture(),scope=value.pageScope;
   value.client.boardObservationPage=async(category,authority,options)=>{
     assert.equal(category,null);assert.equal(authority,scope.authority);assert.equal(options.trashed,true);
-    return {generation:'2',entries:[],category_page:{generation:'2',entries:[],next_cursor:null},observation:authority,deleted_originals:originals};
+    return {generation:'2',entries:[],category_page:{generation:'2',entries:[],next_cursor:null},observation:authority};
   };
   value.items=async(cursor,valid,offset,{prepared,reason})=>{
     valid();assert.equal(cursor,null);assert.equal(offset,0);assert.equal(reason,'navigation');
-    assert.equal(prepared.originals,originals);assert.equal(prepared.policy.generation,'2');
+    assert.equal(prepared.categories.generation,'2');assert.equal(prepared.policy.generation,'2');
   };
   await value.loadLibraryView('deleted',()=>{});
   assert.equal(value.view,'deleted');

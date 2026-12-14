@@ -21,6 +21,7 @@ class CatalogSummary:
     captured_utc: str | None = None
     category_name: str | None = None
     deleted_utc: str | None = None
+    catalog_rank: int | None = None
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -55,16 +56,18 @@ def items(
         or type(include_details) is not bool
         or type(backwards) is not bool
         or type(recent) is not bool
-        or (include_details and not (users_only or trashed))
+        or (
+            include_details
+            and not (users_only or trashed or getattr(records, "product_scope", None) == "Note")
+        )
         or (recent and not (users_only or trashed))
     ):
         raise LibraryError("invalid_page")
-    if category_id is not None:
-        category_id = _identity(category_id)
-        records.category_state(category_id)
-    if users_only:
+    include_originals = not trashed or (show_deleted_originals and catalog.has_mutable_originals)
+    if users_only or not include_originals:
+        query = "catalog-user-items" if users_only else "catalog-items"
         scope = (
-            "catalog-user-items-recent" if recent else "catalog-user-items",
+            f"{query}-recent" if recent else query,
             category_id,
             trashed,
         )
@@ -97,12 +100,16 @@ def items(
                     entry.captured_utc,
                     entry.category_name,
                     entry.deleted_utc,
+                    catalog_rank=entry.rank if not users_only else None,
                 )
                 for entry in page.entries
             ),
             replace(page.next_cursor, scope=scope) if page.next_cursor else None,
             replace(page.previous_cursor, scope=scope) if page.previous_cursor else None,
         )
+    if category_id is not None:
+        category_id = _identity(category_id)
+        records.category_state(category_id)
     scope = ("catalog-items-recent" if recent else "catalog-items", category_id, trashed)
     collection = connection.execute(
         "SELECT collection_id FROM collection WHERE singleton=1"
@@ -121,12 +128,12 @@ def items(
         if cursor.generation != records.generation:
             raise LibraryError("stale_page")
     condition, visibility_parameters = visibility or ("1", ())
-    original_visibility = "1" if show_deleted_originals or not trashed else "0"
     sql = (
-        "WITH candidates AS (SELECT id,name,revision,category_id,rank,name_key,0 AS original,deleted_category_name AS archived_category,deleted_utc "
-        f"FROM items WHERE trashed=? AND ({condition}) UNION ALL "
-        "SELECT o.id,a.name,o.revision,o.category_id,o.rank,a.name_key,1,NULL,(SELECT deleted_utc FROM catalog_deletions WHERE id=o.id) FROM catalog_overlays o "
-        f"JOIN catalog_assets a ON a.id=o.id WHERE o.hidden=? AND o.purged=0 AND {original_visibility}) "
+        "WITH candidates AS (SELECT id,name,revision,category_id,rank,name_key,0 AS original,deleted_category_name AS archived_category,captured_utc,deleted_utc "
+        f"FROM items WHERE trashed=? AND ({condition})"
+        " UNION ALL SELECT o.id,a.name,o.revision,o.category_id,o.rank,a.name_key,1,NULL,NULL,"
+        "(SELECT deleted_utc FROM catalog_deletions WHERE id=o.id) FROM catalog_overlays o "
+        "JOIN catalog_assets a ON a.id=o.id WHERE o.hidden=? AND o.purged=0) "
         "SELECT CASE WHEN length(id)=36 THEN id END, "
         "CASE WHEN length(CAST(name AS BLOB))<=320 THEN name END,revision,"
         "CASE WHEN length(category_id)=36 THEN category_id END,"
@@ -136,7 +143,9 @@ def items(
     )
     if include_details:
         category_name = "COALESCE(archived_category,(SELECT name FROM categories WHERE id=candidates.category_id))"
-        sql += f",CASE WHEN length(CAST({category_name} AS BLOB))<=320 THEN {category_name} END,CASE WHEN length(deleted_utc)<=40 THEN deleted_utc END"
+        sql += f",CASE WHEN length(CAST({category_name} AS BLOB))<=320 THEN {category_name} END,CASE WHEN length(deleted_utc)<=40 THEN deleted_utc END,CASE WHEN length(captured_utc)<=40 THEN captured_utc END"
+    if recent:
+        sql += ",rank"
     sql += " FROM candidates WHERE 1=1"
     parameters = [int(trashed), *visibility_parameters, int(trashed)]
     if category_id is not None:
@@ -162,12 +171,15 @@ def items(
     entries = []
     try:
         for row in selected:
-            identity, name, revision, category, rank, key, original = row[:7]
+            identity, name, revision, category, sort_key, key, original = row[:7]
+            rank = row[-1] if recent else sort_key
             if (
                 normalize_name(name) != name
                 or key != comparison_key(name).encode("utf-8")
                 or type(revision) is not int
                 or revision < 1
+                or type(sort_key) is not int
+                or not 1 <= sort_key <= 2**63 - 1
                 or type(rank) is not int
                 or not 1 <= rank <= 2**63 - 1
                 or original not in (0, 1)
@@ -177,6 +189,8 @@ def items(
                 raise ValueError()
             if include_details and row[8] is not None:
                 _timestamp(row[8])
+            if include_details and row[9] is not None:
+                _timestamp(row[9])
             entries.append(
                 CatalogSummary(
                     _identity(identity),
@@ -184,8 +198,10 @@ def items(
                     revision,
                     _identity(category),
                     bool(original),
+                    captured_utc=row[9] if include_details else None,
                     category_name=row[7] if include_details else None,
                     deleted_utc=row[8] if include_details else None,
+                    catalog_rank=rank if recent else None,
                 )
             )
     except ValueError, TypeError:
@@ -265,31 +281,31 @@ def categories(
     if not include_counts or users_only:
         return replace(page, next_cursor=continuation)
 
-    def counts(category=None):
-        sql = "SELECT hidden,count(*) FROM catalog_overlays WHERE purged=0"
-        if not show_deleted_originals:
-            sql += " AND hidden=0"
-        parameters = ()
-        if category is not None:
-            sql += " AND category_id=?"
-            parameters = (category,)
-        return dict(catalog.connection.execute(sql + " GROUP BY hidden", parameters))
-
-    entries = []
-    for entry in page.entries:
-        extra = counts(entry.id)
-        entries.append(
-            replace(
-                entry,
-                active_count=entry.active_count + extra.get(0, 0),
-                deleted_count=entry.deleted_count + extra.get(1, 0),
-            )
+    # The number of groups is bounded by the installed catalog size, not
+    # the number of user Boards or categories in the collection.
+    sql = "SELECT category_id,hidden,count(*) FROM catalog_overlays WHERE purged=0"
+    if not show_deleted_originals or not catalog.has_mutable_originals:
+        sql += " AND hidden=0"
+    overlays = {
+        (category, hidden): count
+        for category, hidden, count in catalog.connection.execute(
+            sql + " GROUP BY category_id,hidden"
         )
-    total, saved = counts(), counts(SAVED_CATEGORY_ID)
-    combined = library_pages.LibraryCounts(
-        page.counts.active + total.get(0, 0),
-        page.counts.deleted + total.get(1, 0),
-        page.counts.saved_active + saved.get(0, 0),
-        page.counts.saved_deleted + saved.get(1, 0),
+    }
+    entries = tuple(
+        replace(
+            entry,
+            active_count=entry.active_count + overlays.get((entry.id, 0), 0),
+            deleted_count=entry.deleted_count + overlays.get((entry.id, 1), 0),
+        )
+        for entry in page.entries
     )
-    return replace(page, entries=tuple(entries), next_cursor=continuation, counts=combined)
+    combined = library_pages.LibraryCounts(
+        page.counts.active
+        + sum(count for (_category, hidden), count in overlays.items() if not hidden),
+        page.counts.deleted
+        + sum(count for (_category, hidden), count in overlays.items() if hidden),
+        page.counts.saved_active + overlays.get((SAVED_CATEGORY_ID, 0), 0),
+        page.counts.saved_deleted + overlays.get((SAVED_CATEGORY_ID, 1), 0),
+    )
+    return replace(page, entries=entries, next_cursor=continuation, counts=combined)

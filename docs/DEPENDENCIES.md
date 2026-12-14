@@ -16,8 +16,7 @@ requirements/requirements-dev.lock; upgrades are reviewed changes, never floatin
 - CPython 3.14.8, standard GIL build, PSF license. Windows bootstrap downloads
   the official PythonCore x64 ZIP, verifies its SHA-256 against the pinned official
   release-manifest observation, then extracts it under ignored artifacts/tooling.
-  Original distribution licenses remain there. No installer, PATH, registry,
-  system/site Python or global packages are modified. ensurepip uses bundled pip.
+  Original distribution licenses remain there.
 - Ruff 0.17.1, MIT, zero runtime dependencies. Only reviewed Windows x64 and
   Linux x64 wheel hashes are allowed. No source distributions, build hooks or
   implicit dependency resolution. PyPI listed no vulnerability records for this
@@ -137,9 +136,7 @@ version 157.0, with the Ubuntu 24.04 x64 archive. Its official CDN download was
 inspected without extraction or execution on Windows: 116,377,639 bytes, SHA-256
 `564f74fa3c46cb83c6252145cf1569c95236c8c404d6a5a80cc736cf32265f0c`.
 The archive contains 54 entries, 324,481,842 expanded bytes and no symlinks.
-application.ini identifies Firefox 157.0/build 20261002045259. The embedded
-`firefox/omni.ja` license page was read in memory: MPL-2.0 and bundled third-party
-notices, including LGPL, BSD and Apache terms, are retained unchanged. This admits
+application.ini identifies Firefox 157.0/build 20261002045259. This admits
 only isolated CI test use, not copying implementation or browser/codec
 redistribution in the HACS product. There is no Python/npm dependency change.
 
@@ -166,9 +163,7 @@ Apache-2.0, no Python dependencies and no listed vulnerability records at review
 `requirements/requirements-ha-frontend.lock` admits only the exact 110,733,872-byte pure-Python
 wheel, SHA-256 `700acb1eda07b03cf104e037310575c4626ed4ba56868a80f56851d661bf1c1e`.
 `ha-frontend-dependency.json` records provenance and review observations. The
-sdist is not admitted. This is test-only serving of upstream compiled assets,
-not copied implementation, npm installation, a comprehensive advisory audit,
-or approval to redistribute HA's bundled JS/third-party assets as product code.
+sdist is not admitted.
 
 The optional installer requires the existing reviewed Linux environment, checks
 the base and supplementary review, and uses hash-required binary-only/no-deps
@@ -185,9 +180,7 @@ https://pypi.org/pypi/home-assistant-frontend/20260930.3/json
 
 Exact Node 24.19.0 is pinned in `.node-version` for JS syntax/built-in tests only.
 No npm dependencies, framework, bundler, vendored third-party JS, lock resolver
-or Node runtime is included in the HA product. Node is MIT-licensed with its
-upstream bundled third-party notices; do not redistribute the developer runtime
-as product code. The existing local Codex runtime already supplies that exact
+or Node runtime is included in the HA product. The existing local Codex runtime already supplies that exact
 release; no system installation or PATH change was made. CI uses official
 actions/setup-node at immutable revision 249970729cb0ef3589644e2896645e5dc5ba9c38
 (MIT) with automatic package-manager caching disabled, and reads `.node-version`.

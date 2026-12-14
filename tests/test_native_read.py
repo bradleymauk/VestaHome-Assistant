@@ -202,10 +202,23 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
             repeat="daily",
             state="active",
         )
+        schedules = NS(snapshot=lambda: dict(state="ready", entries=[row]))
+
+        def read_active_targets(targets):
+            data = schedules.snapshot()
+            return data | {
+                "entries": [
+                    entry
+                    for entry in data["entries"]
+                    if entry["target_id"] in targets and entry["state"] == "active"
+                ]
+            }
+
+        schedules.read_active_targets = read_active_targets
         service = NS(
             backup_paused=False,
             attribution_store=None,
-            _schedules=NS(snapshot=lambda: dict(state="ready", entries=[row])),
+            _schedules=schedules,
         )
         service._read = self.worker
         owner = NS(
@@ -322,9 +335,21 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
         hass, owner, row = self.fixture()
         row["local"] = "2100-01-01T12:00"
         other = [dict(row, id=str(index), target_id="other") for index in range(100)]
-        owner.service._schedules.snapshot = lambda: dict(state="ready", entries=[row, *other])
-        with patch("custom_components.vestahome.native_projection.instant", wraps=instant) as parse:
+        store = owner.service._schedules
+
+        def scoped(targets):
+            return dict(
+                state="ready",
+                entries=[entry for entry in [row, *other] if entry["target_id"] in targets],
+            )
+
+        with (
+            patch.object(store, "snapshot", side_effect=AssertionError("full schedule read")),
+            patch.object(store, "read_active_targets", side_effect=scoped) as read,
+            patch("custom_components.vestahome.native_projection.instant", wraps=instant) as parse,
+        ):
             self.assertIsNotNone(await NativeRead(hass).next_publication("virtual"))
+            read.assert_called_once_with({"virtual": "virtual"})
             self.assertEqual(parse.call_count, 1)
 
     async def test_late_unprojected_target_starts_fresh_work(self):
@@ -417,4 +442,4 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
             else:
                 setattr(owner, "connected_" + change, object())
             with self.assertRaises(ValueError):
-                await read.schedules()
+                await read.schedules(active_for={"virtual"})

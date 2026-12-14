@@ -56,11 +56,16 @@ class BoardRestoreSqlTests(ConnectedLibraryFixture, unittest.TestCase):
         boards = [self.deleted("Shared name", True) for _ in range(2)]
         self.create(name="Shared name")
         envelope = self.reservation(boards)
-        self.request("alice", "execute", **envelope)
+        with patch.object(
+            LibraryRecords, "write_item", side_effect=AssertionError("Frame rewrite")
+        ):
+            outcome = self.request("alice", "execute", **envelope, delta=1)
         for suffix, board in enumerate(boards, 1):
             current = self.request("alice", "get", identity=board["id"])
             self.assertEqual(current["name"], f"Shared name (restored {suffix})")
-            self.assertEqual(current["ownership"], board["ownership"])
+            self.assertEqual(outcome["delta"]["entries"][suffix - 1]["name"], current["name"])
+            for field in ("ownership", "message", "tags", "last_saver"):
+                self.assertEqual(current.get(field), board.get(field))
         self.repository.validate_startup()
 
     def test_late_collision_failure_rolls_back_free_name_then_recovers_same_original(self):
@@ -168,7 +173,7 @@ class BoardRestoreSqlTests(ConnectedLibraryFixture, unittest.TestCase):
             _name_probe_keys(["\ud800"])
         self.assertEqual(_name_probe_keys(["A", "A"]), {b"A": "A"})
 
-    def test_batch_admission_decodes_each_target_once_and_clears_before_mutation(self):
+    def test_batch_admission_uses_metadata_and_clears_before_mutation(self):
         boards = [self.deleted(f"Admission {number}", True) for number in range(4)]
         original_item, original_execute = LibraryRecords.item, ConnectedCommands.execute
         reads, scopes = [], []
@@ -179,11 +184,12 @@ class BoardRestoreSqlTests(ConnectedLibraryFixture, unittest.TestCase):
 
         def execute(commands, command, arguments):
             scopes.append(commands.records._detail_read_cache)
+            self.assertEqual(reads, [], "Commit admission must also remain metadata-only")
             return original_execute(commands, command, arguments)
 
         with patch.object(LibraryRecords, "item", item):
             envelope = self.reservation(boards)
-        self.assertEqual(reads, [board["id"] for board in boards])
+        self.assertEqual(reads, [], "Reservation must never decode a Board frame")
         reads.clear()
         with (
             patch.object(LibraryRecords, "item", item),
@@ -191,7 +197,7 @@ class BoardRestoreSqlTests(ConnectedLibraryFixture, unittest.TestCase):
         ):
             result = self.request("alice", "execute", **envelope)
         self.assertEqual(scopes, [None])
-        self.assertTrue(all(reads.count(board["id"]) > 1 for board in boards))
+        self.assertTrue(all(board["id"] in reads for board in boards))
         self.assertEqual(result["affected"], 4)
         self.assertEqual(self.request("alice", "reconcile", token=envelope["token"]), result)
 

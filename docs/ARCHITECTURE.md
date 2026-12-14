@@ -7,6 +7,193 @@ Live task status belongs to repository GitHub Issues. TODO.md retains historical
 evidence and the parent Issue index; the private Development Project is a view.
 Architecture/specifications remain the durable behavioral owners.
 
+The paired Library stores roles and computer-group authority in a registered
+SQLite database. Role changes compare the exact policy revision under a writer
+transaction and commit membership, aliases, and retained management originals
+together. Publication and Library operations still check fresh authority inside
+their own transaction. Keeping role storage beside the content database gives
+those operations a separate reader while sealing both resources in one content
+backup. The retained native HA backup hook fences computer authority independently
+of this export.
+The optional client platform is a typed row bound to the current computer
+enrollment. A version report changes the platform, label and policy revision
+in one transaction. A lost reply can be retried with the same values without
+advancing the revision twice. Version-only reports preserve the platform.
+Rebinding a computer drops the old platform. The matching approved client can
+then report its platform again.
+
+Virtual Flagship and Note use one History transaction owner for Current,
+captured History, attribution and original-outcome settlement. The typed
+Current writers keep the frame and exact revision checks with their adapters.
+Note can also settle its target-scoped Schedule rows and actor-bound original
+inside that transaction. Activity uses the same publication outcome mapping
+after commit.
+Physical Note and Flagship use the same History transaction for a confirmed
+capture, the publisher and Saved Board attribution, and any paired original.
+The provider adapter owns dispatch and readback. The paired permit journals
+its uncertain outcome before dispatch. After acknowledgement SQLite settles
+the existing reservation with History. Activity and follow-up actions run
+after the confirmed commit. If completion cannot be confirmed, original lookup
+reads the exact outcome without sending again.
+
+Fresh Schedule stores are created directly with keyed definition, occurrence, and original rows,
+plus indexes for due candidates and Rotation source retirement.
+The HA browser and paired clients use one connected Schedule request owner for
+collection checks and conditional list responses. Its product adapters share the
+Quiet Hours review and keep original lookup independent of live Quiet Hours.
+The runtime requires this schema for registered databases. A
+bounded manifest binds those rows to the store identity and generation.
+Mutations update only changed rows within their existing transaction.
+Reviewed Schedule writes look up the headers of submitted occurrences or
+originals by key. New rows obtain their position from SQLite. Partition
+replacements compare headers only from the groups they own. The durable
+manifest still checks the complete store, including untouched groups.
+Virtual Note plans the row changes from the verified Schedule state and uses
+the same reviewed row writer as native Schedule settlement. Rows with the
+same contents and position skip payload serialization. When recurrence
+settlement changes presentation order, unchanged payloads receive only a
+position update. Hiding a virtual Note commits visibility, affected Schedule
+pauses, and a reviewed clear of its shared startup preference in one
+transaction. The paired visibility original commits with the change.
+Browser Settings and the paired visibility command enter the same retained
+Board Management write while keeping their own authority and review checks.
+That writer adopts the committed startup preference and emits the Note
+visibility signal once. Show leaves paused occurrences for explicit Resume.
+Schedule, Current and History still commit together for virtual Note.
+Native Schedule creation, edits, retiming, cancellation, Resume and target
+cleanup also use the reviewed row writer. The direct browser write reads the
+ledger inside its write transaction and returns the committed projection
+without a preliminary Schedule read. Admission still checks the committed
+store identity, authority, revision and original operation under the write
+lock.
+
+Connected Library lifecycle writes for ordinary saved Boards use the exact
+metadata row for either product. Delete and restore update lifecycle fields
+together with any recovery category. Purge removes the row and retains the
+revision marker. The transaction keeps ownership, receipts, Rotation source
+retirement, and linked catalog checks under the existing authority. Compact
+bulk receipts can settle the browsing views without opening Board frames.
+The browser submits bulk delete, restore and purge through the retained Library
+writer. Each batch binds the reviewed generation and exact row revisions.
+Admission rejects stale selections before reserving a receipt. A lost reply
+uses original lookup without resubmitting the batch.
+The Saved Board editor binds its metadata read and confirmation to the visible
+row revision, collection generation, and current authority. A name and
+category edit updates metadata and its original receipt in one transaction,
+without decoding or rewriting the Board frame.
+When only the protected Color Field is bundled, Deleted uses the same
+user-row pager for both products. Its cursor still binds to the requested
+catalog scope, and rows and category counts use the same read transaction.
+Both browser products enforce the requested window size for Board and category
+pages. The browser maps Note's typed stale reply to the same retry error as
+Flagship before adopting rows, cursors, or category counts.
+Library schema 18 (optimized) stores each Board or Rotation tag once, in indexed rows shared by
+Note and Flagship. Unique bounded slots enforce five tags per record. Save,
+exact edits, lifecycle changes, and original receipts retain their transaction
+boundaries. Metadata and exact reads construct the existing response from the
+same tag rows used by filters. Edits only write changed rows.
+Saved Rotation rows in Library schema 18 (optimized) carry a required product column
+and a stored integer sort key derived in SQLite from the applicable save or
+deletion timestamp. The key retains UTC offset normalization and seven fractional
+digits. Overall and category-scoped recent indexes seek by product and lifecycle,
+then by descending sort key and stable identity. The existing identity windows
+retain their own indexes. Point previews also check the product
+column before decoding content. Fresh creation and startup admission verify the
+column against the saved definition. Active names still share the same group
+namespace across both products. The browser and paired clients keep the same
+wire formats and original receipts.
+HA Save Rotation reads verified category metadata and uses the shared indexed
+name lookup. It reads an edited Rotation by identity and an overwrite preview
+by exact revision and policy. Confirmation repeats the name lookup at the same
+Library generation. A blocked or ambiguous name exposes no record. Save adopts
+the verified receipt delta into an already loaded matching projection, or the
+view refreshes after settlement. Adding a category refreshes its category
+scope without loading the Rotation list for the Save dialog.
+Saved and Deleted lifecycle confirmation can recheck only the selected
+Rotation identities through bounded metadata batches on the current
+generation. The batch returns the applicable restore and purge permissions
+without decoding the definition. The SQLite recent-page query also exposes a
+chronological cursor bound to the actor, product, lifecycle and category.
+The continuation seeks to the stored integer key and preserves the timestamp precision and identity
+tie-break. Browser browse windows still use their existing projection until
+the presentation cutover.
+The bounded Board projection reports Copy for catalog originals when the actor
+can view the source and create a Board. Color Field remains protected from
+deletion and replacement. Copy uses the exact original revision and creates a
+separate owned Board through the existing receipt-backed transaction.
+
+Physical Rotation delivery retains the exact SQLite claim through the Local API
+send. The Rotation owner commits the acknowledged slot and delivery-feed row
+together before publishing the Activity event or invoking a follow-up action.
+A lost worker response retries only the exact settlement. Recovery checks
+retained delivery evidence and leaves an unconfirmed send on hold.
+Native and connected Rotation starts hand each claimed slot to the same publication
+controller. Each entry point supplies its own binding and policy checks. The
+controller verifies source eligibility when applicable, uses the reviewed admission
+for the first slot only, and checks it again immediately before dispatch. Later
+slots enforce Quiet Hours without reusing the first slot's approval. Physical and
+virtual adapters supply the send and the Current settlement appropriate to the target.
+Virtual Rotation commits the exact slot and delivery-feed row with Current for
+both products. The first confirmed slot also settles its claimed Schedule
+occurrence and original when the Rotation started from Schedule. Physical
+acknowledgement joins the same settlement without writing virtual Current.
+The History transaction enqueues enabled Activity with the exact slot. A
+recovered lost reply reads that slot and refreshes virtual Current so the next
+slot can proceed with the committed revision.
+Native and connected Schedule reads verify the store binding and manifest
+in one read transaction. A point preview decodes only its occurrence.
+Connected original lookup decodes only the requested receipt and still
+checks its actor. The native browser loads the current list separately when
+needed for the recovery display. List reads skip receipt bodies and publication
+definitions. Full ledger validation still applies to writes and backups.
+A virtual Note Rotation claim verifies the selected occurrence, its exact
+original, and the Note Board reservation witnesses in one ledger read. The
+claim uses the same verified scope if SQLite first needs to recover a journal.
+The virtual Note list, point preview, and original lookup use the same scoped
+row reader and canonical occurrence and original fields as other targets.
+The Note selection remains bound to its exact target and actor inside the
+attached History transaction. The existing persisted definition, manifest,
+and Quiet Hours approval identities continue to verify. Its Schedule revision,
+visibility, and receipt binding come from that same read. Runtime polling
+and publication policy preflight skip receipt bodies. An empty standalone virtual
+Note due scan also skips Current and occurrence payloads. Connected execution can
+still review future active Note rows and pause them when their owner's access
+changes. The attached Note transaction checks the scheduler epoch, selected row
+identities, metadata digests, definition IDs, and Rotation reservations. It
+commits changed Schedule rows, Current, History, and Activity together. The
+Schedule dialog
+checks the committed revision, original receipt and returned row changes
+before adopting the response.
+
+In a disposable ledger with 100 occurrences and 100 receipts, 30 warm samples
+gave median reads of 19.80 ms for the full ledger, 20.62 ms for the list,
+6.29 ms for one occurrence, and 5.63 ms for one original. The point reads
+still scan manifest metadata.
+
+The scheduler selects claimed and potentially due occurrences through the same
+indexed query for ordinary boards, Rotations, and virtual Note boards. The query
+uses civil time and a conservative cutoff. The domain clock resolves DST,
+classifies late occurrences, allocates collisions, and checks Quiet Hours at due
+time and dispatch. The scheduler settles virtual Note boards before advancing
+active Rotation runs, preserving the established Current and History order.
+Connected Rotation source retirement reads only active and missed Rotations.
+Automatic and manual claims validate the exact occurrence revision and check
+virtual Note reservations when applicable. Physical publications and Rotation
+starts retain a durable pre-delivery claim and any pending manual receipt.
+Virtual Flagship Board scheduling reviews the occurrence without recording a
+claim. Its publication revalidates that exact occurrence and commits Current,
+History, Activity, recurrence, and the final original together, as virtual
+Note does with its frame settlement. SQLite applies the existing retention
+order and global caps.
+Stable row positions preserve the order of unrelated schedules and receipts
+when one completes or an old receipt expires. Backup validation and operations
+that require the complete Schedule collection still validate the full ledger.
+
+With one due occurrence and 99 scheduled at least three days ahead, 30 warm
+samples on a disposable store gave median reads of 21.55 ms for the full
+Schedule list, 7.69 ms for due candidates, and 7.31 ms for Rotation source
+retirement when there were no scheduled Rotations.
+
 HA implements presentation behavior independently. Share specifications,
 geometry vectors, state fixtures and reviewed AppText with the desktop
 clients. HA owns its DOM and CSS, browser lifecycle and local guidance.
@@ -19,6 +206,10 @@ submission before returning to the writer. Only frame parsing varies by product.
 transfer retains the archive's previous owner and uses the existing
 revision-bound, product-scoped receipt and recovery path.
 Browser Library recovery holds one confirmation against the captured original.
+Library and Category Settings use the same retained v2 writer for mutation
+and outcome lookup. The browser sends the frozen reviewed request once and
+checks its original token after a lost reply. Pending results keep the
+original available for explicit review.
 Acknowledgment performs its own authoritative receipt lookup and requires the
 same collection, generation, and policy before releasing a missing original.
 An overtaken policy reply cannot rebind the active recovery collection.
@@ -78,8 +269,13 @@ The connected peer delta route also carries bounded Board rename metadata
 from verified receipts. A rename-only interval preserves category membership,
 sort order, and continuation anchors. The viewer still authorizes each row and
 admits incoming frames by exact revision. An already admitted frame may carry
-forward when the rename interval proves its contents were unchanged. Mixed
-intervals use the ordinary peer projection or a scoped Library read.
+forward when the interval proves its contents were unchanged. Note and Flagship
+can also request frame-free metadata for an interval of Board renames,
+combined name/category edits, and tag changes. The repository reads authorized
+active metadata in the same transaction as the final receipt revisions and
+requested scope counts. A scope that includes the Color Field receives its
+visible original count. A proof that would cross a window boundary or lacks an
+admitted row uses a scoped Library read.
 
 For a direct physical Note, the native Schedule worker stores detached draft
 and Current snapshots in its existing ledger. Its Rotation adapter uses the
@@ -119,30 +315,52 @@ owner records the authenticated actor, operation ID, and committed revision
 in the same transaction as the change. The original-outcome read is
 actor-scoped and cannot dispatch a mutation. Browser and paired actors use
 separate receipt identities. Browser Schedule acknowledgment checks the
-retained operation again. A missing receipt requires the same reviewed store
-and generation; a verified commit uses ordinary recovery. Physical and virtual
+retained operation again. The standalone original lookup reads the one receipt
+and its store generation. The browser reads the current list separately when
+it has an outcome to display. A missing receipt requires the same store and
+generation in the receipt check, the list, and the user's review. Physical and virtual
 Note publication also recheck the original after confirmation and settle a late
 verified receipt before allowing dismissal based on Current. The shared Schedule database
-owns Note occurrences and actor-bound originals in its shared receipt sequence. Startup upgrades a
-registered schema 2 Schedule database and its matching schema 5 History
-state to Schedule schema 4 in one attached SQLite transaction. The change
-moves the existing Schedule originals without reissuing their operations.
-Existing schema 3 stores migrate their original receipts and occurrences
-into the shared Schedule payload without changing logical generation or
-binding. The Note receipt projection retains its independent size limit.
-Readers project typed Note occurrences back to their existing executor.
-History schema 6 stores each Note publisher on the shared History entry.
-Startup migrates an admitted schema 5 ledger in the attached transaction and
-keeps the History revision, attribution digest, and retained outcomes.
-The Schedule store owns sibling attachment, safe SQLite settings and
-admission of the attached schema. History supplies the transaction that
-commits the cross-store change.
+owns Note occurrences and actor-bound originals in its shared receipt sequence.
+Fresh Schedule schema 11 (optimized) creates separate definition, occurrence, and original
+tables. Occurrences can share immutable frame or Rotation content and options
+across repeat rules and time zones. Claims update the occurrence and
+delete leaves the definition available until its last occurrence is removed.
+Occurrence identity is unique across targets. Due, reservation, retention, and
+Rotation-source queries use typed indexed fields. The manifest binds those
+fields to the stored occurrence, including for a read that skips the payload.
+Standalone and paired lists read occurrence metadata and verified definition
+lengths without selecting frames.
+Quiet Hours approval projects the exact definition fingerprint recorded with the
+occurrence. Exact reads and execution rederive it from the immutable content.
+Virtual Note uses the definition identity to produce its row-bound preview proof.
+One ordered manifest covers every occurrence and original. Virtual Note uses
+the same immutable Board content and row writer, and its Current and Board
+Settings bind the Schedule store identity. Its Board and Rotation rows share
+the playback target. The executor uses content kind to route each occurrence.
+The original reader checks the retained actor and revision. Startup
+refuses earlier Schedule layouts.
+History creates typed schema 10 (optimized) directly. Virtual Flagship and Note frames use
+one product-keyed Current table. Board Settings schema 4 (optimized) stores
+appearance and visibility in one target relation for physical Flagship, physical Note,
+virtual Flagship, and virtual Note. The virtual Note target row binds the History and
+Schedule identities. One settings originals table owns the native save intent
+and exact virtual Note favorite and visibility outcomes. Publication Originals
+schema 2 (optimized) owns both permit-bound and revision-bound publication proof.
+Virtual Current, History, and the original publication receipt settle together.
+Each publisher lives on the shared History entry.
+Installed startup refuses earlier History formats and verifies the current
+ledger without rewriting existing outcomes. First setup creates the shared
+stores when absent and binds blank Note Current, target settings, and the Schedule
+partition in one transaction. A bound partition requires its matching History and
+Board Settings stores. The Schedule and Board Settings owners admit the exact attached
+paths and schemas. History supplies the transaction that commits the change.
 Note and Flagship use the same first-instant rule to admit a future local
 minute for create, edit, or Resume, including daylight-saving transitions.
 The frame, occurrence, History and committed Note revision stay atomic.
 The Schedule store owns the attached ledger's compare-and-write, including
 the virtual target's reservations and retained originals. History owns the
-outer transaction so a failed admission or commit rolls back both stores.
+outer transaction so a failed admission or commit rolls back all participants.
 Both connected Schedule paths report a retired policy as an authority
 change, including during the closing check for a virtual Note preview.
 Timing-only virtual Note edits pass through the same typed Schedule command
@@ -172,12 +390,22 @@ One runtime owns the Note and Flagship scheduler clock and shutdown
 drainage. Both use the same active-slot discovery, dispatch grace,
 collision ordering and recurrence settlement. Completion retains later
 elapsed clocks as missed and advances to the next eligible clock.
-Virtual Note commits the frame, occurrence and History in one transaction.
+Virtual Note and Flagship commit Current, History, and the exact single-Board
+Schedule occurrence and original in one SQLite transaction. Physical Note and
+Flagship commit the occurrence and original with confirmed History and attribution
+after the provider acknowledges. Physical Current remains an independent board
+observation. Flagship virtual and both physical products use the same bounded
+occurrence writer through the Schedule database attached to the History
+transaction. A lost worker reply preserves the settled occurrence and recovery
+does not resend its frame.
 The physical executor retains its commit checks, claimed runs, and
 uncertain-delivery handling for external sends.
 
 BACK-078 retires known attribution keys with their owning SQLite transaction.
-Board and Rotation purge use the exact purged identity and final revision.
+Board and Rotation purge use one indexed delete per purged identity, scoped to
+the collection, display actions, and canonical record revisions through the
+final purged revision. Operation attribution keyed by the original nonce stays
+available for recovery.
 Board History deletion and rollover use exact removed identities. The attached
 attribution participant rolls back with the content and leaves original
 receipts, deletion markers and scheduling references intact. Existing orphan
@@ -195,6 +423,9 @@ purge commands and exception families. These labels can be compared with
 desktop timing entries without logging request bodies, record names or
 exception text. The two logs do not share a request identifier.
 
+Fresh Library creation seeds the Rotation delivery epoch. The first cursor poll
+uses a read-only transaction even before any delivery. Each confirmed slot
+appends a notification in its existing settlement transaction.
 An idle rotation delivery feed read verifies the current store epoch, head
 sequence and cursor token inside the existing authorized read. An exact head
 cursor returns an empty page without separate anchor and range queries.
@@ -254,7 +485,7 @@ loader and failure handling. Platform preparation logs the worker's measured
 queue and execution intervals. The fixed-label module spans separately report
 first-body offset, body window and tail without summing nested spans.
 
-Library startup reports the restore gate, header and schema selection, packaged
+Library startup reports header and schema selection, packaged
 manifest load, SQL open, and coherent snapshot validation separately. Catalog
 registry admission reads the fixed asset and overlay rows together. Every
 asset, category and replacement is still checked. Rotation run admission may
@@ -342,14 +573,14 @@ qualification order. Selected implementations and local evidence are recorded in
 the parent docs/validation/PRODUCTION_OWNER_FIXES_2026-11-25.md. Quiet Hours
 redesign remains reverted. No schema or mutation-authority change is introduced.
 
-NativeRead is the narrow native schedule/status read owner. It captures current
-Library, service, connected owners, bindings and virtual provider on the loop;
-metadata filtering and calendar expansion run inside the existing retained
-Library worker. Connected authority is freshly captured and checked around that
-projection, followed by a closing loop-side ownership/binding check. Paused,
-replaced or retired scopes cannot return new native metadata. Privacy, range and
-occurrence limits remain unchanged. No detached worker, cache or second scheduler
-is introduced; cancellation does not release admitted work before completion.
+NativeRead owns native Schedule and status reads. It captures the Library,
+Schedule store, connected owners, bindings, and virtual provider on the loop.
+Calendar and next-publication observations select active SQL occurrences
+for the exact targets before expanding times. Virtual Note checks visibility
+through Current and selects its Board and Rotation occurrences in the same
+Schedule read. The retained Library worker checks connected authority around
+the projection. The loop then rechecks ownership, bindings, and the Note
+visibility epoch. Cancellation retains admission until the worker completes.
 
 The existing rotation_save contract also admits a changed name/category on a
 retained undersized rotation only when its definition, privacy and tags are
@@ -575,15 +806,21 @@ ownership identifiers. Event payloads contain no message, board name, hardware
 identifier, user identity, credential or exception details. The normal HA event
 context is notification metadata and never grants publication authority.
 
-The event owner is an ephemeral task-local attempt, not a second publisher or
-durable outbox. Its terminal marker is consumed before dispatching to the bus:
-at most one best-effort terminal emission per actual attempt, with no durable
-exactly-once or cross-restart delivery guarantee. A later explicit publication
+The automation event owner is an ephemeral task-local attempt. Its terminal
+marker is consumed before dispatching to the bus for at most one best-effort
+terminal emission per actual attempt. Separately, the confirmed publication
+transaction stores pending device Activity in History SQLite. The Activity
+worker resumes pending handoffs with the same opaque ID after process restart.
+The automation event and attached scripts stay outside this retry path.
+A later explicit publication
 gets a fresh identity. Original/receipt lookup, repeated execution of an already
 consumed permit, preparation/preview, readback, startup/recovery, exposure changes
-and restored scheduler claims do not reconstruct events or resend work. Rotation
-slot events come from each actual physical ACK/virtual commit, not from the
-successful return of a rotation-start request. An outcome bus failure logs only
+and restored scheduler claims do not reconstruct events or resend work. Paired
+physical acknowledgement writes confirmed History, attribution, and the
+original outcome in one transaction before emitting success. Rotation member
+Activity and follow-up actions wait for the durable slot acknowledgement for
+both product types and delivery kinds. The Rotation owns member History.
+An outcome bus failure logs only
 a fixed failure message and cannot change acknowledgement, retained receipts,
 original-only recovery or later publication actions.
 
@@ -713,15 +950,12 @@ is no batch-wide snapshot that could allocate duplicate recovery suffixes.
 Collision candidates are probed in blocks of eight (the SQL boundary admits at
 most 64 keys), preserving the shared scalar-safe suffix order. Within a single
 monotonic restore batch, a hint may skip only an already-proven occupied prefix.
-Hints are keyed by target ownership aliases, exact normalized display name and
-allowed catalog original. The successful candidate is always probed again; no
+The successful candidate is always probed again; no
 free-name or permission result is cached. The scope clears on failure and success,
 and each colliding row retains a fresh namespace-count bound.
 
 Multi-item ordinary board-restore deltas rank the active View-filtered combined
-Library once in their existing transaction. Ranking includes visible saved
-items and active, unpurged catalog originals, ordered by descending rank then
-identity. Target filtering happens after ranking, retaining global positions.
+Library once in their existing transaction. Target filtering happens after ranking, retaining global positions.
 Each row still passes the existing View and revision checks. A missing target or
 failed projection retains the committed receipt and full-read fallback. Linked
 original selections keep their existing fallback instead of using this path.
@@ -770,9 +1004,7 @@ own receipt. Verified deltas retain rows/category/scroll; a missing or unsafe de
 uses the existing verified refresh. Failed settlement also stops continuation.
 For ordinary boards, current admitted rows with explicit permission flags can
 supply unchanged metadata under a fresh matching collection/policy/generation
-proof. Only verified target-only deltas advance this projection. Missing targets,
-permission flags, bundled originals or scope mismatch use the full verified
-metadata reader. Replacement of the projection during the proof cancels the work.
+proof. Only verified target-only deltas advance this projection. Replacement of the projection during the proof cancels the work.
 Large rotation selections likewise reuse only the current admitted catalog under
 a fresh matching collection/policy/global-generation proof. Every remaining target
 keeps its captured revision/category and action permission check. Verified target-only
@@ -847,8 +1079,7 @@ the existing receipt-backed 32-generation ledger. Projection still verifies
 current collection, policy, generation, revisions and visibility; unsupported
 or untracked changes require the verified full refresh. Fixed Debug decline
 reasons contain no record identity or payload. They do not change the wire shape.
-Isolation is captured before mutation: renaming a linked replacement can clear
-its link and restore a bundled original. Such edits retain the full-read fallback
+Such edits retain the full-read fallback
 so a single-board delta cannot omit those additional projection changes.
 
 Rotation draft publication shares the main composer's inline schedule calendar,
@@ -869,8 +1100,7 @@ desktop Library width is 1175 CSS pixels with the existing viewport clamp.
 Saved, Deleted (boards and rotations) and History use appendRecordListFrame and
 recordListStyles for their identity/metadata/action structure. The hidden action
 track stays reserved; inline editors retain their full width. History supplies a
-publication-target cue, not a fabricated Library category. Bundled-original marks
-are identity metadata rather than extra action-column width. Lifecycle-specific
+publication-target cue, not a fabricated Library category. Lifecycle-specific
 selection, authorization, verification and recovery stay in their existing owners.
 History retains at most its admitted 30 metadata rows, keyed by identity and an
 immutable metadata signature. A retained row receives the new verified scope and
@@ -926,8 +1156,6 @@ The existing 256-KiB envelope budget is unchanged. No partial result is returned
 when any requested identity is denied, and no legacy-server retry is introduced.
 
 Library thumbnail wrappers size to the board itself and center within the card.
-Author and bundled badges remain absolutely positioned overlays: their overhang
-does not contribute to board centering or consume carousel layout space.
 
 Policy-only wire reads capture current role authority immediately before their
 read-only SQL transaction, then reverify authority before delivery. Like Prepare,
@@ -1077,9 +1305,7 @@ admission, while mutations retain their original write admission.
 Enable DEBUG for `custom_components.vestahome.connected_library_delta` to
 diagnose omitted Saved board batch-delete deltas. The log records one fixed
 reason for a committed write that requires the verified full-read fallback.
-Reasons distinguish a linked overlay, catalog original, or too many affected
-rotations from stored receipts, generation mismatches, projection failures, and the
-response size limit. Successful deltas are quiet. IDs, names, credentials and
+Successful deltas are quiet. IDs, names, credentials and
 payloads are excluded.
 
 Saved board batch deletes capture the expected revisions of up to 32 affected
@@ -1113,8 +1339,7 @@ collection, policy, revision and destination, and discards waiting gestures
 on a stale capture or unresolved original. Queued ordinary board moves and
 deletes use metadata from the verified active page when it identifies the
 board, category and revision. The writer still checks live policy and
-generation. Bundled boards and incomplete captures use the detail read.
-Consecutive queued ordinary board deletes remove each card and update its
+generation. Consecutive queued ordinary board deletes remove each card and update its
 counts after verifying that delete’s receipt and policy. The carousel refills
 the affected page and hydrates missing visible thumbnails at the end of the
 burst. An unresolved original stops the queue and leaves recovery in charge
@@ -1147,10 +1372,10 @@ the Library, and lost responses use original lookup.
 
 The native Rotation Save category picker validates the committed folder receipt
 and checks the category delta against the captured collection, policy revision,
-generation, and requested folder. A matching live policy allows it to advance
-existing category and rotation metadata to the committed generation. When the
-delta cannot be verified, the picker rereads the categories and rotation items.
-An uncertain execute still requires an original receipt lookup.
+generation, and requested folder. A matching live policy advances the picker
+categories to the committed generation. A missing or unverifiable delta
+requires a fresh category read. An uncertain execute still requires an
+original receipt lookup.
 
 Board Library refreshes defer Rotation category and item listings until the
 Rotation tab opens. Retained draft sources and saved-record ownership still
@@ -1163,16 +1388,14 @@ The All gallery also checks the server's new position for the moved board.
 Paginated galleries reread the current page using its original boundary and
 direction. They reject mismatched category membership, repeated rows, foreign
 cursor collections and a page that changes while verification runs.
-Placement-only bundled moves use the same proof as saved boards.
 An unverifiable move or page uses the full refresh. Deleted board purge deltas
 also verify that the captured Deleted projection still owns the view.
 
-Opening the Rotation Save form can reuse the complete navigation metadata after
-a live policy check matches its collection, policy revision and generation.
-A newer generation requires fresh metadata pages. An overwrite still reads its
-target definition and uses the writer's authorization and receipt checks.
-Rotation Save uses matching receipt and rotation metadata to advance a
-verified Library view to the committed generation. A rotation-only commit
+Opening the Rotation Save form can reuse navigation's categories after a live
+policy check matches the collection, policy revision and generation. A newer
+generation requires fresh category pages. Rotation Save uses a matching receipt
+and retained navigation metadata to advance a verified Library view to the
+committed generation. A rotation-only commit
 preserves Boards page boundaries, so cursors for the same collection, filter
 and base generation advance with the view. The projection requires the same
 retained page, cursor and navigation state after its live policy read. An
@@ -1330,7 +1553,9 @@ Fresh native reads observe edits made through HA itself, and existing CAS/native
 fences prevent stale VestaHome drafts from restoring an unrelated old assignment.
 Device/entity/area/floor registry events now signal one retained, coalesced
 observer. It recaptures trusted registry state before advancing the existing
-Library generation, including room/floor names, icons and floor mapping. Startup
+Library generation, including bounded HA device display-name overrides,
+room/floor names, icons and floor mapping. Device aliases stay outside the native
+Save baseline and portable profile. Startup
 captures a baseline without a write. Shutdown and backup pause/drain this owner.
 Only a completed native Save receipt proved healthy in this process may be
 retired after a same-identity, room-only external edit; unfinished or startup
@@ -1345,7 +1570,8 @@ reads do not initialize settings and uncertain writes are not replayed.
 Connected target discovery keeps its legacy format-one response for unchanged
 requests. An explicit format:2 request returns trusted physical/playground kind
 and native device room display name alongside the existing portable identity,
-name and special bit. The native presentation callback is captured/rechecked
+name and special bit. A valid HA device alias takes precedence in that format
+for either product and for physical or virtual targets. The native presentation callback is captured/rechecked
 before delivery; absent participants, changed room assignments or kind mismatches
 fail closed. This read initializes nothing and neither assigns rooms nor imports
 physical hardware/credentials. The parent spec/assistant-playground.md owns the
@@ -1475,18 +1701,46 @@ Note Current scope. Open views can re-read the exact target without refreshing
 the Library or reviewing an original publication. A retired read cannot
 repaint the card or workspace.
 The workspace reuses the Playground transition controls and simulation for the
-virtual Note. Publish Now uses the selected transition after a receipt matches
-the confirmed Current revision and frame. A watched Current read also applies
-the viewer's selected transition to ordinary newer, visible frames. Virtual
-Note Rotation playback overrides that preference with the slot's captured
-transition. The Note owner exposes this hint only on a verified Current read
+virtual Note. Connected virtual Note and Flagship use the same one-use
+publication admission and retain an admitted writer through settlement.
+Virtual Flagship additionally captures the coordinator Current revision when
+preparing a single-board publish and rechecks it at the existing commit fence.
+This retires a review superseded by another publication before dispatch.
+The History-backed virtual Flagship writer advances its reserved original
+together with Current and History in the rollback-journal transaction. A
+lost reply after that commit can recover the published proof without a second
+dispatch. The virtual Note writer keeps its actor-bound proof in the same
+transaction as its typed Current and History.
+Connected virtual Note schedules capture the last saver of an unchanged
+saved Board through the same authorized Library read as Publish Now. The
+schedule keeps that evidence through edits and restart and applies it to
+History alongside the independently captured schedule creator. Note Rotation
+follow-up actions use the shared Rotation run, member, and slot identities.
+
+Publish Now captures the transition as part of the reviewed request and
+animates after a receipt matches the confirmed Current revision and frame.
+A watched Note Current read uses the publisher's captured Publish Now or
+Rotation slot transition when present. Other visible, newer frames can use the
+viewer's selection. The Note owner exposes the hint only on a verified Current read
 for the exact committed revision. The hint stays in memory and is separate from
 History, schedule persistence, and original-outcome recovery.
 The workspace and cards can join one in-flight Current read for the same
 browser authority. This read has separate admission from publication and
 original lookup.
 
-The live Favorite button and Board Settings share the reviewed Note preference
+Connected Note schedules use the shared collection, store, generation, and
+entry fields. Point replies include the exact reviewed metadata and the typed
+Note frame. The original outcome carries the committed generation so clients
+can verify a lost reply after unrelated Schedule changes.
+
+The Schedule client uses one admission rule for native Flagship and virtual
+Note projections. A projection retains its browser authority, store identity,
+and reviewed generation. A connect or policy change during a display check
+retires the affected projection before it can authorize an action.
+
+Board Settings reconciles both products in one keyed row list, retaining an
+unchanged card and the active editor across refreshes. Startup favorites share
+the same draft action. The live Favorite button and Board Settings share the reviewed Note preference
 submission and exact reply checks. The live button uses the current authorized
 Note revision. A paired administrator uses the product-aware Board Settings
 operation through the same commit fence and original journal as Note publication.
@@ -1573,13 +1827,38 @@ decision on that exact enrollment. The wait releases the credential delivery
 lock and wakes on approval or denial. The claim still rechecks the current
 request and administrator authority before issuing or recovering a credential.
 
+On a fresh installation, guided enrollment creates a private SQLite schema 1
+(optimized) store. Proved requests and their approval references use keyed rows.
+Unproved intake stays in memory with its original expiry. A delivery reserves the
+exact operation and signed claim before asking Home Assistant to mint a credential.
+SQLite then commits the encrypted envelope and its HA token ID together. The token
+ID is an identity reference. Bearer tokens and the installation signing key stay
+with their existing owners. If minting is interrupted before settlement can be
+verified, the durable reservation stays uncertain and cannot mint again. A lost
+reply after settlement can retrieve the exact encrypted original once current
+approval and token identity pass review. Restart uses the same database.
+
 ## Shared target activation and Current
 
-The parent spec/assistant-playground.md owns targets_activate and target_current.
-Desktop display observation uses the existing coordinator's retained display
-and health. Its Display invalidation wakes only subscribers to that scope.
-The separate target_observed read revalidates ordinary target authority and
-does not trigger a physical read or refresh the virtual Playground store.
+The parent spec/assistant-playground.md owns the paired catalog, activation,
+and Current contracts. [Board Settings](BOARD_SETTINGS.md#paired-virtual-boards)
+describes shared metadata and visibility. Both products load their display frame
+through a separate authorized read on the same paired connection.
+
+For Flagship and physical Note, HA resolves the admitted target's coordinator.
+Explicit `target_current` refreshes it. Passive `target_observed` returns its
+retained successful display without a provider refresh. Display invalidation
+wakes the subscribers to that scope. The target selects the exact 6 × 22
+Flagship or 3 × 15 Note decoder.
+
+Virtual Note uses the same `target_current` and `target_observed` requests with
+its reserved catalog UUID. HA reads its persisted frame and revision from the
+virtual Note owner without refreshing hardware. The common handler rechecks the
+admitted authority and target before returning either product's frame. Ordinary
+Current reads require visibility. Original-outcome recovery uses its own checked
+operation. Paired reads never fall back to direct device access.
+Both frame variants use the same Current envelope. The optional Note metadata
+object carries the virtual Note revision, preference and transition data.
 Read-only catalog/Current requests never initialize participants. Explicit
 workspace activation uses the real admitted computer or native administrator
 authority, trusted native registry and existing shared-settings owner. Native
@@ -1620,6 +1899,44 @@ execute a publication, alter connected content or substitute for installed HA
 transport/authentication proof. Results and remaining gates belong in TODO.md.
 
 ## Library navigation and rotation overwrite recovery
+
+Deleted Board browsing admits the bounded row window and category counts from
+the same generation. Restore and purge use selected-row permissions and exact
+receipts. Fresh catalogs omit the retired-original branch from the Deleted SQL
+query. The protected Color Field still contributes to the active Boards counts.
+
+The fresh catalog ships only Color Field, under Color for both products. HA
+and WPF verify the same manifest and use the shared pattern rules with each
+product's frame geometry.
+Color Field retains its protected identity, preview controls and ordinary
+publication policy. A saved copy follows the standard user Board lifecycle.
+
+Fresh connected Libraries create schema 18 (optimized), including Board saver and deleter
+tables and per-occurrence Rotation History saver evidence. Saved and Deleted
+metadata reads use keyed or bounded-batch lookups after authorization.
+Overwriting a Board copies only recorded saver evidence to the archive.
+An owned import records the authenticated computer that saved the Board into
+the shared Library in the same transaction as the import receipt. It does not
+infer historical publication or deletion attribution from that save.
+Rotation start reads current saver evidence for distinct authorized sources in
+one bounded query and checks each slot's captured frame before recording it.
+Schedule-provided saver evidence stays tied to the admitted occurrence.
+Rank indexes cover product,
+lifecycle and category. Recent indexes use the same UTC ordering expression
+as Saved and Deleted pages. Cursors still bind to one collection, generation,
+and query scope. Frame reads and original lookups keep their separate identity
+and authority checks.
+Connected Board pages batch ownership reads for user rows after the visibility
+filter, inside the same read transaction. Both products validate ownership
+before projecting lifecycle permissions.
+The connected item-order command uses the same category-management permission
+and exact generation for Note and Flagship. The transaction verifies the
+complete permutation in the requested product scope. Original lookup returns
+the committed outcome without repeating an order write.
+Connected Board detail batches authorize every requested identity from metadata
+before decoding any frame. The shared reader sizes the ASCII reply as each
+frame is projected, stops at the first row that does not fit, and returns the
+exact remaining identity suffix under the same collection generation.
 
 Category creation and dependent rotation saving/moving are separate commits over
 the existing writer. The shared creator rereads authority/root metadata and confirms
@@ -1740,9 +2057,7 @@ deferred. The shared error token meets normal-text contrast on the product panel
 and as a filled action; the offline token check and computed browser check both
 enforce the 4.5:1 minimum. Browser repository spies follow the class boundary
 because admission replaces instances; initial-selection verification is counted
-separately from the four visible thumbnails. Save/recovery fixtures use names
-distinct from bundled originals so they exercise ordinary saved-board recovery.
-Nested overwrite review owns post-admission focus over the parent's invalid name
+separately from the four visible thumbnails. Nested overwrite review owns post-admission focus over the parent's invalid name
 field. History deletion/recovery and upgrade restore controls before returning
 focus to the adjacent row or Refresh. Offline lifecycle checks model disabled
 focus targets; installed browser checks retain their native focus assertions.
@@ -1751,9 +2066,7 @@ their padding and borders. Browser checks bound Boards to its container and
 Schedule to the shared 640px limit, without depending on retired Saved geometry.
 Mixed History negotiates the server's ready Library status before requesting v2
 policy. Legacy stores retain ordinary History; connected failures never trigger
-a fallback, and closed/replaced sessions retire late status replies. Bundled
-restore preflight reads the admitted original and any linked replacement before
-requesting overwrite review. An absent/deleted replacement requires no overwrite
+a fallback, and closed/replaced sessions retire late status replies. An absent/deleted replacement requires no overwrite
 review; a live replacement retains existing review and mutation confirmation.
 Server permissions, store generations, captured revisions and receipt rules stay
 authoritative. Browser undo tests verify restored rows/focus rather than removed
@@ -1802,13 +2115,19 @@ No arbitrary pytest selector, skip flag or alternate network policy is accepted.
 
 ## Native virtual Current on connected storage (BACK-066 / HA-003)
 
-Fresh native HA uses schema-seven role-bound content. InstallationRepository's
-virtual Current methods route through native_playground_storage on the existing
-serialized worker. Only this internal virtual-target boundary captures the fixed
-Assistant service actor against existing roles.json; missing, corrupt or
-restore-pending policy still denies. Legacy connected content entry points stay
-unavailable without AccessContext, and browser/computer content mutations retain
-their authenticated adapters and current-role checks.
+Fresh native HA uses role-bound Library schema 18 (optimized). History owns Current for
+both virtual products. The connected Library has no Playground Current table.
+Direct physical Rotation uses the same Library schema for Note and Flagship.
+New runs and slot claims require direct execution authority. Exact original
+lookup at the command boundary still verifies the caller and target, and the
+worker can settle an in-flight claim or interrupt its own runs after revocation.
+Coherent backup verification attaches retained adoption originals read-only
+within a Library transaction.
+The retained worker captures the fixed Assistant service actor through
+`native_playground_authority`. Missing, corrupt or restore-pending policy denies
+native access. Browser and paired publication retain their authenticated
+adapters and check the caller's current role at settlement. Before first use,
+Current reads return a blank frame without initializing History.
 
 Atomic virtual Current/History publication accepts this exact native authority,
 validates both stores and rechecks policy before the attached rollback-journal
@@ -1842,8 +2161,7 @@ when its caller cancelled; failed/unknown sends retain uncertainty and never ret
 
 ## Rotation source eligibility (BACK-120)
 
-The independent domain source policy excludes the canonical bundled Color Field
-identity without matching names or rendered messages. Rotation source_privacy
+Rotation source_privacy
 adds that restriction to the existing lifecycle/role/private checks, covering
 save, direct execution and canonical imports. Prepare/schedule admission rejects
 new ineligible definitions; run-store admission and claims also fence trusted
@@ -2145,7 +2463,11 @@ Native Stop uses the runtime's target gate and the same clock and Activity
 settlement as replacement publication. Its carrier still owns the exact run
 review and worker commit fence. Direct and paired physical slots attach the
 same publisher, run, member, and occurrence metadata through one captured-slot
-dispatch boundary. A failed post-claim authorization settles the slot as blocked
+dispatch boundary. The physical adapter reports acknowledgement before the
+settlement transaction. Virtual Current, the exact slot, its retained run
+outcome, and publication Activity share the settlement transaction. Recovery
+reads the durable slot after a lost transaction reply. A failed post-claim
+authorization settles the slot as blocked
 before the provider is called. An interrupted dispatch can remain uncertain and
 is resolved by checking the original outcome.
 The browser checks the same exact original for recovery and acknowledgment.
@@ -2220,9 +2542,7 @@ Overwrite role/confirmation policy. This does not enable a hashtag editor.
 
 rotation_records uses the existing Library transaction for authoritative payloads,
 scalar projections, source references and exact-tag indexes. Startup admission
-checks projection/index equality. Genuine source deletion removes every saved
-occurrence; a bundled original shadowed by a saved replacement is not itself
-deleted. Privacy tightening retains a same-group private floor and prunes foreign
+checks projection/index equality. Privacy tightening retains a same-group private floor and prunes foreign
 references. Pending/active-run fencing remains the execution slice's work.
 
 rotation_delete moves a definition to Trash. Restore preserves identity, tags,
@@ -2373,6 +2693,14 @@ Windows local association remains separate. The parent
 `spec/shared-board-profiles.md` owns the contract. No read or registration creates
 a native board, copies keys, applies settings or publishes.
 
+Connected target settings use a dedicated Settings dispatcher for registered
+boards and virtual Note. Virtual Note favorites retain the reviewed revision and
+actor-bound Settings receipt through their transactional adapter. Passive Current
+and Schedule use the same virtual Note owner check. Current also checks the
+presentation revision so a profile update can retire an in-flight response.
+Connected Schedule binds the delivery coordinator before claiming an occurrence.
+A replacement coordinator can only receive a newly admitted operation.
+
 Connected immediate publication uses the normal role-bound Library carrier with
 `publish_prepare`, `publish_execute` and `publish_original`. The retained host
 captures a logical draft/transition and explicit portable binding, then issues a
@@ -2382,6 +2710,12 @@ binding/native coordinator, Quiet Hours, backup and shutdown gate final provider
 admission. Cancellation/lost replies retain outcomes; unknown delivery never gets
 an automatic replacement send. The bounded cache evicts only known terminal
 outcomes and rejects capacity when evidence is uncertain.
+The connected browser and WPF use the same permit and original lookup for
+virtual Note and Flagship. The browser verifies Current separately from the
+publication receipt, so a newer frame cannot change the original outcome.
+Standalone HA publication uses the native target lifecycle fence. Virtual Note
+keeps HA-admin authentication and an actor-bound revision receipt. When shared
+execution takes ownership, the native endpoint can still recover that original.
 
 Immediate and scheduled publications converge on the same native coordinator's
 publisher and History capture. Authority selection (standalone versus HA) is
@@ -2443,17 +2777,19 @@ pending-acceptance status does not replace installed/runtime evidence or existin
 capability, permission and restore checks. Parent BACK-084 owns future guided
 Library recovery; no native data format or recovery behavior changes here.
 
-Fresh connected content uses schema nine and the role-bound v2 Library
+Fresh installed connected content uses schema 18 (optimized) and the role-bound v2 Library
 boundary in the parent's `spec/connected-library-v2.md`. It reuses existing
 catalog records/mutations, SQLite transactions/receipts and the normal retained
 Library worker. Ownership/privacy/creator/lineage are atomic with content and
 attribution; names are group-scoped. Native browser controller and exact resumed
 client adapters supply trusted authority, with precommit/delivery fencing and
 actor-bound original lookup. Older unguarded writes are rejected on this schema.
-The retained Library worker is the automatic upgrade admission boundary. It
-upgrades registered source versions only after sealing a backup and checking
-an exact candidate. Offline readers admit an existing format without upgrading
-it. See [Library startup upgrade and rollback](CATALOG_UPGRADE.md#connected-note-library-schema-seven-to-nine-back-121).
+Browser and paired requests pin the selected Library owner before asynchronous
+admission. One strict JSON decode supplies routing, scheduling, and timing.
+Command validation and role checks still run on the retained worker. The
+paired v1 data routes are confined to the development catalog.
+The installed Library worker admits only the current connected schema. It leaves
+earlier files untouched. See [Library schema and recovery](CATALOG_UPGRADE.md).
 The connected Schedule list now uses strict metadata and point reads on that
 same carrier. Its worker-side projection resolves current linked display names
 and removes private peer creator/author/reason/content. Browser-principal checks
@@ -2488,7 +2824,7 @@ policy checks precede dispatch; uncertain outcomes permit original lookup or a
 fresh reviewed acknowledgment, never resend. No browser persistence or legacy
 mutation fallback is introduced. The optional owned local review uses this real
 host/controller composition with disposable synthetic transport and data only.
-Fresh normal HA startup exclusively creates schema-seven content and empty role
+Fresh normal HA startup creates Library schema 18 (optimized) and empty role
 authority in a new private directory. Existing connected stores require their
 canonical role policy; absent/corrupt policy never selects legacy access or
 initializes replacement authority. Existing/default stores are never silently
@@ -2516,11 +2852,10 @@ complete settings updates and the narrow v2 API enforce this at commit. The
 decision kernel separately requires Admin/controller confirmation for a blocked
 Quiet Hours override. Schedule approval persistence/execution and alert badges
 remain in the schedule/UX slices; there is no approval elsewhere after creation.
-Standard backup holds restored role copies. Content bundle five now joins
-canonical role authority to schema-seven content, preserving direct ownership
-aliases and reviewed management originals. Offline restore keeps records but
-requires role review and fresh approval of every computer, with auto-approval
-disabled. The HA-only management adapter reviews and atomically commits linking,
+Standard HA backup holds restored role copies for a fresh approval review. The
+content export seals canonical role authority alongside Library schema 18
+(optimized) and preserves direct ownership aliases and management originals.
+The HA-only management adapter reviews and atomically commits linking,
 replacement, role changes and approval/revocation on the retained Library owner.
 Replacement can recover a lost source that was already revoked without restoring
 its access. Names/creator/attribution/record IDs are never rewritten. The parent
@@ -2547,7 +2882,7 @@ epoch. Active schedule execution refreshes its role context only when that epoch
 principal and aliases remain unchanged; authority mutations still invalidate it.
 The owner permits VestaHome clients to receive/cache private records and filter
 ordinary UX locally; server mutation rights remain enforced independently.
-The schema-seven composition above supplies Library ownership/privacy enforcement.
+The connected repository supplies Library ownership and privacy enforcement.
 Live client metadata refresh/invalidation and reviewed linking/recovery now have
 explicit adapters. Fresh enrollment, client/private UI and connected schedule execution
 remain subsequent work in the parent TODO.md; construction grants no authority.
@@ -2617,17 +2952,17 @@ paths. The workspace explains a missing binding next to its publication controls
 atomically commits complete revision-CAS settings and actor-bound original receipts,
 and claims the existing host commit fence before COMMIT. Receipts are bounded and
 never aged/evicted. The retained `shared_settings_host.py` serializes off-loop work,
-fences cancellation/stop and suppresses revoked late results. Standalone SQLite
-backup/restore preserves the complete original chain into fresh directories.
+fences cancellation/stop and suppresses revoked late results. SQLite backup
+exports the complete original chain for inspection.
 The existing approved client carrier can route complete read/update/original
 lookup to an explicitly composed participant. Both content and board-profile
 scope are mandatory, including empty sets; every referenced board additionally
 uses its explicit trusted portable/native binding and current per-board grant.
 Exact participant/binding/coordinator/connection checks fence delivery and commit.
 Library shutdown and standard HA backup drain the separate retained worker.
-Content bundle four holds its SQLite read snapshot alongside content, validates
-collection identity and every original, and retains pending restore/activation
-and schedule holds. Partial/misplaced participants remain whole-backup errors.
+The content bundle holds its SQLite read snapshot alongside content and validates
+the collection identity and every original. Partial or misplaced participants
+remain whole-backup errors.
 Normal setup assigns/initializes none of these portable profiles. The separate
 private provisioning aggregate now persists immutable explicit native bindings,
 current key/removal and actor-bound originals in one guarded SQLite transaction.
@@ -2674,23 +3009,24 @@ remaining review, capacity, transaction, recovery and activation gates. The
 explicit hash-bound checker compares parent bytes without importing them.
 The separate November Linux harness deferral remains in TODO.md.
 
-BACK-078 keeps server-owned display profiles per administrator separate from
-permission/identity decisions. `user_profiles.py` atomically stores editable names;
-the own-profile WebSocket accepts no browser-supplied actor identity and suppresses
-late replies after disconnect/session replacement. Historical references resolve
-the current name; legacy authors remain unknown. `attribution_store.py` now adds
-a registered private SQLite participant to the retained Library/schedule/History
-worker. Disk databases in one directory, DELETE journals and EXTRA synchronization
+BACK-078 separates author display from permission and identity. The authenticated
+profile response returns the fixed Assistant display name without a worker call
+or file access. `attribution_store.py` owns the registered private SQLite
+participant for the retained Library, Schedule, and History worker. Disk
+databases in one directory, DELETE journals and EXTRA synchronization
 are required. Actor references share content/receipt commits; virtual Current,
 History and actor metadata commit together. Exact original/revision references
 preserve authorship on replay, and schedules retain their creator across restart.
 An explicit Publish now uses the requesting user; observation contexts stay unknown.
 The original private Library/History/schedule schemas and wire fields are unchanged.
 Native flow receipts capture HA's trusted HTTP admin and travel with entry options;
-the combined editor captures its WebSocket principal into a version-two journal.
+the combined editor captures its WebSocket principal in the current Board Settings journal.
 Recovery retains original actors. Native removal receipts survive entry lifetime
-and retry metadata/target cleanup without publication. Version-two coherent bundles
-include actor data, names and removal receipts; version-one bundles remain readable.
+and retry metadata/target cleanup without publication. Current version-nine bundles
+include SQLite actor references and typed native removal receipts in the same
+attribution database. Removal recovery retains the first authenticated actor
+and operation before projecting attribution or clearing schedules. Admission refuses
+retired bundle versions and sources with a legacy profile sidecar.
 Offline retention requires a fresh exact plan and matching verified backup.
 It can retire eligible metadata from retired scopes and redundant Board and
 Rotation placement, category creation and Board ordering stamps in the current
@@ -2698,9 +3034,7 @@ Library. Retained receipt nonces, their referenced revisions, unknown record
 revisions, native receipts and creators are protected. The maintenance owner
 applies the exact reviewed keys with the same content and receipt fences as the
 verified archive.
-Category-only Board and Rotation moves, bundled-board placement, Board and
-Rotation category creation, category metadata updates, and Board category and
-item ordering consume no additional attribution slots. These commands use the
+These commands use the
 existing attribution participant validation, authorization, revision checks and
 receipted commit. Record authorship and Restore evidence are unaffected.
 Combined Board and Rotation record edits and actions with attribution consumers
@@ -2708,6 +3042,9 @@ keep their existing stamps.
 The parent `spec/user-attribution.md` owns version/budget/recovery behavior and
 native persistence boundaries. Physical
 ACK and local persistence remain separate; attribution never authorizes a resend.
+Virtual Note settlement applies each retained publication's saved-board
+attribution in the same transaction as Current, Schedule and History, including
+when a batch contains more than one capture.
 No new UX, synchronization authority or installed/device acceptance is introduced.
 The focused native lifecycle fixture uses real pinned HA managers/users/registries
 and temporary product stores, with only transport/provider seams synthesized.
@@ -2773,18 +3110,9 @@ Parent spec/home-assistant-library-mutations.md
 owns this boundary. No new schema, endpoints, grants, UI or device actions.
 
 The 2026-10-25 Library presentation revision uses fresh catalog schema six.
-`catalog_deletions` retains actual UTC deletion times for bundled originals in
-the same transaction as visibility changes; user records retain deleted_utc.
-Catalog schema five is rejected by ordinary startup, without automatic migration
-or reset. The explicit offline `library_catalog_upgrade.py` owner admits its exact
-legacy shape, verifies a native backup and applies only an atomic date-table/
-generation change. Its guarded inverse refuses later edits or receipt allocation;
-no payload is copied over newer content. The existing content_admin CLI owns the
-stopped-host/closed-client confirmations and named paths, with metadata-only output.
-See [the maintenance runbook](CATALOG_UPGRADE.md). Schema-four user-only stores
-retain their existing owner. Installed upgrade acceptance remains a deployment
-gate. Historical schema-five descriptions
-below describe the prior format, not current fresh-store admission.
+Startup and backup admission reject schema-five catalogs. The offline catalog
+date-table upgrade and rollback commands have been retired. Schema-four
+user-only stores retain their existing owner.
 Optional exact-Boolean `recent` item reads use date-descending, identity-ascending
 keyset pages and separate `*-items-recent` cursor scopes, preserving ordinary
 carousel rank ordering. Saved uses capture time; Deleted uses deletion time.
@@ -2887,11 +3215,9 @@ retained window proves the update. A verified Board-only or Rotation-only
 move interval can advance the other open view without discarding its rows,
 selection or previews.
 
-The generated bundled `Color field` (`FullColorSolid`) name is protected even
-when its original is hidden or purged. Original lookup and both memory/SQL
+Original lookup and both memory/SQL
 mutation owners reject replacement and rename-to-name with `protected_name`;
-ordinary delete/recover visibility remains available. Other bundled originals
-retain their reviewed replacement lifecycle. The parent shared lifecycle spec
+ordinary delete/recover visibility remains available. The parent shared lifecycle spec
 owns this behavior; no catalog payload, imported contract or lock is rewritten.
 
 ## Initial shared Library scope (owner choice 2026-10-23)
@@ -2918,8 +3244,7 @@ not an initial runtime or feature-acceptance prerequisite. Interrupted online-sa
 outcome lookup remains required. Contract-subset wire schemas and compatibility
 vectors still require review before an installed command is advertised.
 
-Color-pattern math is owned by the imported shared `spec/color-pattern.md`, not
-by the immutable bundled catalog. Independent Python/browser generators accept
+Independent Python/browser generators accept
 explicit seed, finite density, logical color and mode; they do not load .NET or
 copy third-party implementation code. Browser controls generate local previews;
 an explicit fenced Library load transfers a complete board into the editor.
@@ -3243,10 +3568,16 @@ IDs, permissions and metadata are stored, never token values, keys or content.
 `gateway_ledger_store.py` reuses the approval store's guarded paths, strict schema,
 off-loop I/O, complete expected-generation CAS, bounded DELETE journal, digest and
 uncertain-write reload behavior. Its distinct application ID is 0x5648474C,
-schema/document version two and filename `ledger.sqlite3`. Explicit first use
+SQLite schema version three, document version two and filename `ledger.sqlite3`. Explicit first use
 requires a separate directory. It never opens/migrates an approval-v1 directory
 or fabricates receipts from existing approvals. A single transaction stores both
-the changed registry and complete receipt, not two files or a later receipt insert.
+the changed registry and complete receipt, and clears the exact retained review
+when that receipt approves Unpair. Pending review and denied originals use
+typed rows in this ledger. Rejection writes the original denial and clears
+the matching pending review in one transaction. On restart, the review is
+rebuilt from typed request fields and the exact saved approval revision.
+No JSON review or denial files are read or written. Denials have a 4,096-row
+fail-closed budget.
 
 Registry revision advances only for Pair/Unpair; storage generation also advances
 for explicit offline receipt retirement. No timer expires or deletes records.
@@ -3633,8 +3964,9 @@ applies at domain setup/startup, without a new YAML reload service or UI editor.
 
 One owned runtime composes CoordinatorOwner, GuardedLedgerHost, GatewaySessions
 and GatewayManagement, installing real grant retirement before I/O. It publishes
-only a suspended manager: browser checkpoint activation, client Resume and the
-separate adoption enablement/negotiation remain explicit. Reload/invalid change
+only a suspended manager: browser checkpoint activation and client Resume remain
+explicit. The gateway answers retired v1 adoption probes with a bounded refusal.
+Reload/invalid change
 retires old browsers/clients/grants/coordinator immediately, then drains workers
 before opening replacement paths. Failed partial construction releases its path
 owners; cancelled setup or replacement cannot revive a late provider. One stop
@@ -3656,24 +3988,25 @@ credential, identity or checkpoint authority. Review requires explicit new-insta
 and independent-checkpoint assertions, reads only and creates a 30-second one-use
 confirmation bound to the same connection/user/token and unchanged target context.
 
-The retained Library worker admits a wholly absent gateway/checkpoint namespace
-and adoption files/sidecars, claims its administrator/owner/shutdown-fenced permit,
-then reserves the root and writes bounded `provisioning.json` before existing
-identity, explicit empty-ledger, independent checkpoint-seed and create-only receipt
-initializers. `provisioned.json` is flushed last after complete validation. Neither
-configuration nor startup invokes provisioning. Once claimed, actual creation may
+The retained Library worker admits a wholly absent gateway/checkpoint namespace,
+claims its fenced permit and commits a typed row in private `provisioning.sqlite3`
+before creating the identity, empty ledger, and independent checkpoint. Managed
+and reviewed setup share this schema-1 SQLite journal and require Library
+schema 18 (optimized). The retired JSON journals are refused without rewriting.
+The same row is marked complete in SQLite only after all participants validate.
+Once claimed, creation may
 finish despite a lost/cancelled request; private success is suppressed and the
 original can be explicitly queried. No authority, client grant, Resume or adoption
 capability is activated.
 
 Partial/foreign/restored state blocks new first use. Completion recovery can only
 seal a complete unchanged empty original set, never create missing participants.
-Journaled roots require a valid matching completion before runtime admission;
-legacy pre-provisioned sets keep their previous behavior. Reconfiguration and stop
-retire reviews/permits and await actual provisioning before path reuse. The receipt
-expectation remains with the Library backup owner after a failed attempt. Marker
-hashes do not protect against administrator rewrite/removal, coherent rollback or
-untested power loss. Existing schemas, receipt budgets and backup version stay fixed.
+Journaled roots require a valid matching completion before runtime admission.
+Independently prepared roots still require a complete matching identity, ledger
+and checkpoint. Reconfiguration and stop
+retire reviews/permits and await actual provisioning before path reuse. The
+binding fingerprint detects mismatched paths, origin or collection, and assumes
+the host and its private files remain trusted.
 The owner has deferred UX; this backend adds no frontend or installed acceptance.
 
 ### Explicit checkpoint inspection, recovery and activation (BACK-055)
@@ -3859,13 +4192,11 @@ those owners before the SQL service closes. The public stop call has one shared
 the owner. Late completion still closes the service. Separate requests cannot
 reuse the internal task-scoped drain permission.
 
-[CONTENT_BACKUP.md](CONTENT_BACKUP.md) owns coherent four-store snapshots and
-offline restore. LibraryService retains all DELETE-mode snapshots through native
-copies/admission/sealing. Restore stages a new directory and blocks startup until
-whole-bundle activation; a separate schedule execution hold survives activation.
-No schema migration, live file replacement, credential export or browser path
-API is introduced. The older pair-backup description below is historical scope,
-not the current operational backup/restore boundary.
+[Content Backup](CONTENT_BACKUP.md) owns coherent exports and offline
+verification. LibraryService retains all DELETE-mode snapshots through native
+copies, admission, and sealing. Fresh startup initializes the registered stores
+in the configured installation directory. The older pair-backup description
+below records its original scope.
 
 The deferred bounded starter Templates implementation uses domain/template_presets.py and
 the existing formatter, with no source editor or external retrieval. The explicit
@@ -3877,11 +4208,12 @@ The Templates tab and mixed-template Deleted selection are hidden. See TEMPLATE_
 for first use, receipts, recovery and parameter transfer fences. No store is
 created merely by browsing.
 
-The explicit-path `library_template_recovery.py` owner stages exact mixed
-board/template recovery in one attached DELETE-journal transaction, using the
-existing Library receipt and mutation owners. The existing admin Templates
+The Library owner in `connected_mixed_recovery.py` stages exact mixed
+Board and Template recovery in one attached DELETE-journal transaction, using
+the role-bound Library mutation and receipt owners. The admin Templates
 command routes strict mixed prepare/execute/reconcile descriptors through the
-retained worker; review injects the identical dispatcher. Production Deleted
+retained worker and authenticated browser lease. The synthetic review uses the
+same dispatcher. Production Deleted
 retains exact board/template recovery owners and a Cancel-first review for the
 deferred template feature. The active Deleted UI also has a separate rotation
 category section: metadata selection and bounded carousel previews use the
@@ -3922,11 +4254,13 @@ loads at most four thumbnail payloads with its final generation probe. The same
 production wire/repositories serve installed HA and isolated local review; no
 preview-only navigation path exists.
 
-tools/frontend_review.py explicitly creates one disposable temporary Library on
-one serialized worker via tools/review_library.py. The production installation
-selector admits the shipped catalog; production library_catalog_wire dispatches
-all requests to that admitted repository. No substitute domain model, SQL schema
-or alternate row/dialog implementation exists in the review. A strict loopback
+tools/frontend_review.py creates one disposable current-schema Library on a
+serialized worker via tools/review_library.py. The production installation
+selector admits the release Color Field catalog, and the authenticated connected
+browser adapter dispatches Library and role commands for both review modes.
+Standalone review uses native virtual Current, History and Schedule. The
+`--shared-targets` option adds fake shared physical I/O and peer fixtures.
+A strict loopback
 Host/Origin check, random per-server page capability, JSON/body bounds and no
 request logging isolate the fixture HTTP transport. It admits explicit product
 Library/Templates/History/scheduling commands and one synthetic virtual target,
@@ -3987,23 +4321,19 @@ snapshots solely to extract an explicit plain-string allowlist into frontend
 shared-labels.js. It neither compiles/executes C# nor changes behavioral contracts.
 HA-specific statuses and warnings are not imported. See FRONTEND.md for updates.
 
-The same authenticated committed-blob importer now admits the version-one bundled
-graphics manifest as exact package data. `domain/graphic_catalog.py` validates its
-explicit identities, names, grouping and complete logical boards/variants into
-immutable records. Domain parsing performs no I/O and never runs the C# generator.
+Domain parsing performs no I/O and never runs the C# generator.
 The package copy is byte-checked against its pinned snapshot. Package admission
 does not itself activate a combined Library: the candidate below separates
 storage/read evidence from HA host, command and UI adoption.
 
-The [bundled catalog SQL owner](LIBRARY_CATALOG_STORAGE.md) now adds
-fresh-file schema-five registry/overlay records. `domain/catalog_mutations.py`
+`domain/catalog_mutations.py`
 reuses user-record rules for reserved-name-aware replacement/recovery, mixed
 ordering, category removal/recreation and atomic drag-to-new-category. The SQL
 adapter owns point/metadata writes, not domain or HA lifetime. Original payloads
 remain package-owned. Explicit candidate
 validation extends, rather than bypasses, the existing full read-only validator.
-The standalone schema-four owner remains unchanged and rejects schema five;
-the installation selector below preserves existing stores on that owner.
+The installation selector rejects schemas four and five. Explicit schema-four
+fixtures still exercise the private storage primitives.
 The separate `library_catalog_repository.py` owns explicit catalog
 startup and receipted transactions. Its fingerprint allowlist does not enlarge
 the default user command API; original references are verified only in candidate
@@ -4016,10 +4346,7 @@ projection; Graphics/Deleted retain combined reads. Category-count adoption is
 fenced by both generation and projection, including same-generation tab switches.
 No schema, migration, duplicate payload store or write operation is introduced.
 The optional exact-Boolean `include_details` read shape adds bounded canonical UTC
-capture time and current category name for active user pages. Deleted pages also
-admit bounded category names: archived user names take precedence over current
-category spelling, including inactive categories; bundled rows resolve their
-category metadata in the same snapshot. Both storage owners use bounded SQL
+capture time and current category name for active user pages. Both storage owners use bounded SQL
 projections and point subqueries, with no board payload or per-row frontend reads.
 Active combined/original and category reads still cannot request details.
 Existing collection/generation/category/lifecycle cursor membership is unchanged.
@@ -4042,26 +4369,31 @@ combined workloads through 5k, and a committed-WAL backup test covers journal
 pages without changing the default DELETE policy. Migration and installed
 command/UI admission remain separate gates; hosted Linux/HA proof is not implied.
 
-`library_catalog_wire.py` is now an explicit catalog-aware worker adapter for an
-injected catalog repository: typed originals, captured-review replacement and
-separate cursor scopes preserve user/original ownership. `library_service.py`
-selects it by repository type only, retaining the same serialized executor and
-cancellation/drain rules. `library_installation.py` creates schema five only when
-its invocation exclusively creates the private directory. It reads the fixed
-bounded packaged catalog on the worker, reserves the store exclusively, initializes
-and fully validates one transaction before COMMIT. Existing files use a bounded
-header solely to select schema-four or schema-five admission; each selected owner
-still runs full semantic validation and its version-specific recovery guard.
-Unknown/foreign/partial stores never fall back, migrate, reset or become empty.
-An existing schema-four store neither loads catalog data nor reserves its names.
-The default host now constructs this selector. It exposes only a validated owner
-to worker commands, and a content-free capability to the event loop. The same
-retained worker covers selection, first use, cancellation, retry and shutdown.
-The frontend admits the explicitly advertised catalog capability
-and typed combined pages, original point reads and captured-review replacements.
-Original lifecycle/move commands carry the page generation, immutable originals
-cannot be renamed, and restoration is Cancel-first when it can archive a saved
-replacement. The same bounded carousel, receipt recovery and worker gate remain.
+`library_installation.py` creates and admits schema 18 (optimized) for standalone HA and
+paired clients. Fresh installs reserve the private directory and database,
+seed the packaged Color Field catalog and validate the initialization
+transaction before commit. The host attaches the registered role policy even
+before the first computer pairs. The retained worker owns first use, guarded
+journal recovery, cancellation and shutdown. Unsupported headers are rejected
+before loading the catalog. Disposable tests use the same schema, transaction
+engine, and startup validation for corruption and rollback checks. Gateway
+tests verify catalog preview, permissions, and original recovery through v2.
+
+The retained worker records the admitted collection when startup finishes,
+even if the requesting browser disconnects. A retry revalidates the repository
+already bound to the gateway and rejects a different collection at the same
+path. Successful readmission discards pre-retry Library deltas. Installed
+Library reads, mutations and original lookups use the same role-bound gateway.
+
+Browser and paired Library commands use the role-bound v2 worker. Bounded
+pages carry the product and collection context. Exact original and frame reads
+use their own lookup. Color Field remains protected and its copies become
+owned Boards through the receipt-backed mutation path.
+
+Paired shared Settings capture the registered computer's role on the Library
+worker. Mutations recheck that role at commit, and the gateway rechecks it before
+delivering Settings or a retained original. Revocation during an original lookup
+withholds the reply while preserving the committed Settings and receipt.
 This wiring is offline-tested, not an installed catalog interface.
 
 The same worker adapter has an explicit read-only original-variant point command.
@@ -4076,9 +4408,7 @@ installed verification.
 Explicit bulk recovery reuses the existing schema/serialized transaction and
 receipt owners. `restore_selected` binds an ordered selection of at most 64 stable
 IDs and one collection generation, returns only an affected count, and advances
-generation once. Its domain owner prevalidates membership/lifecycle before writes;
-catalog originals restore before user copies, preserving both when jointly selected.
-Any failure rolls the entire batch back. Retry returns its original count without
+generation once. Any failure rolls the entire batch back. Retry returns its original count without
 another mutation. No schema or whole-collection payload cache is introduced.
 `purge_selected` uses the same 1–64-ID/generation admission and count-only receipt.
 `rotation_purge_selected` verifies all selected deleted rotation identities and
@@ -4088,9 +4418,7 @@ purge has no additional effects, the optional removal delta contains the exact
 deleted identities and revisions. The browser verifies the current policy and
 generation with the retained view before applying the delta. Missing proof or a
 board page that needs refilling uses the regular verified refresh.
-It prevalidates all members as Deleted before changing any record. User payloads
-are purged with identity markers; bundled originals are marked purged only in
-their overlays. Active saved replacements and unselected items are never added
+It prevalidates all members as Deleted before changing any record. Active saved replacements and unselected items are never added
 to the request implicitly. Selection review/confirmation is mandatory in the UI.
 The catalog-only `deleted_originals` read projects at most thirty fixed registry
 identities and overlay metadata; it never loads user boards or enumerates their
@@ -4098,10 +4426,7 @@ Deleted collection. The UI reviews that exact global original snapshot, or its
 explicit current-page user/original selection, before requesting recovery.
 
 `domain/catalog_library.py` extends only the synchronous memory reference with
-the admitted original/replacement lifecycle. It reuses user-item commands and
-the recovery-name allocator, adding immutable overlay/review records, reserved
-original names, explicit first/repeated replacement, rename-away, hide/purge/
-restore-original and linked-user recovery. A review captures catalog/overlay/user
+the admitted original/replacement lifecycle. A review captures catalog/overlay/user
 revisions, generation and the complete existing preview. Its new message argument
 is an explicit immutable captured draft, never a later editor read. Failed/no-op
 commands retain the reference's atomic/generation rules. Additional reference
@@ -4126,8 +4451,7 @@ Windows cases do not establish complete identity-safe category recovery parity.
 The user-only memory owner adds only a recovery-name policy hook. No SQL/HA owner
 instantiates this reference; it must not be serialized or used as a runtime
 whole-collection cache. Shared traces drive actual Windows commands and this
-independent Python reference. Persistent transactions, receipts, restart and UI
-need their own evidence; these traces do not prove a deployed bundled Library.
+independent Python reference.
 
 The approved independent Library domain/transactional storage and desktop flow
 are in [LIBRARY_DESIGN.md](LIBRARY_DESIGN.md). The memory reference and explicitly
@@ -4225,10 +4549,12 @@ I/O adapter, retaining the production connected/execution owners. It does not
 misidentify the standalone synthetic Playground as physical hardware or waive
 the product's physical/virtual target checks.
 
-`library_playground.py` owns one logical Current message, timestamp and independent
-revision in private schema four, using the existing serialized SQL service. This
-Current owner creates no Saved item or Library generation. Configured virtual
-History commits alongside Current; rotation evidence keeps its existing owner.
+`virtual_board_current.py` stores typed Current frames in the registered
+operational History database. Flagship Current carries its own timestamp and
+revision. The Library worker checks collection authority before reading Current
+and at the write boundary. A Current-only Rotation slot leaves the Saved catalog
+and its generation untouched. Captured virtual publications settle Current and
+History in the same transaction.
 Native unconfirmed replies use explicit Refresh and connected publications use
 original lookup; neither automatically repeats a publication. Entry unload drains
 its retained safe-result publication task
@@ -4713,85 +5039,20 @@ Additional references checked 2026-10-15:
 
 - https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/helpers/update_coordinator.py
 
-## Candidate adoption storage
+## Owned merge originals
 
-The explicitly configured `LibraryHost.adoption_receipts` participant enables
-only the candidate route; normal setup leaves it disabled. The admin-only
-`vestahome/library/adoption` command offers status/enable/disable with exact
-fields and `confirmed:true` for changes. Every action binds a fresh normal-browser
-administrator reviewer; dedicated-client grants cannot enable it. Existing
-canonical receipts are read-only cross-admitted on the retained Library worker,
-with no initialization, migration, repair or path/actor inputs. Invalid optional
-receipts leave ordinary reads/edits available. Only a fresh, still-authorized
-validation publishes the exposed receipt owner. Cancelled/revoked/replaced
-callers and late results never restore admission.
+Schema 14 keeps a paired import's source association, original outcome and
+content under the existing owned-merge transaction. A closed merge operation
+retains its outcome even when no content row or generation changes. Backup
+manifest 8 fingerprints these rows in the Library read snapshot and the
+offline attribution review checks the same evidence. Restoring a bundle keeps
+pairing and execution on hold until the current review steps are complete.
+An authorized computer can then look up the exact original.
 
-Enablement is process-local and resets on domain reload, Library retry or stop.
-Board-entry reload/removal does not own it. Disable immediately withdraws the
-exposed owner and retires adoption-only commit permits, while retaining receipt
-storage and coherent backup expectations. Before claim execution rolls back;
-after claim an original may have committed and requires explicit lookup after
-re-enable/negotiation. Shutdown retains pending validation through actual SQL
-drain after caller cancellation. No new file, backup participant or schema is
-introduced. The separately gated gateway management/identity provider remains
-unconfigured by this control.
-
-A bounded correlated negotiation must select version one
-and the exact descriptor digest on the same resumed content connection before
-Prepare, Execute or original receipt lookup. Negotiation retains the exact
-service/receipt owners and live mutation authority; replacement or Resume clears
-compatibility. Unsupported/incompatible refusal preserves ordinary reads/edits.
-`gateway_library_adoption` independently checks the complete
-parent candidate contract, reserved namespace, target category revisions, catalog,
-collection and generation. Trusted host identity and registration/client/actor/
-approval binding participate in the operation fingerprint. The existing retained
-mutation session, serialized worker and precommit fence govern adoption too.
-
-`AdoptionReceiptStore` is an explicitly initialized private version-one SQLite
-participant, separate from the aging ordinary-edit receipt table. It must share
-the Library directory, use disk-backed DELETE journals and EXTRA synchronization,
-and participate through SQLite's rollback super-journal. Main schema six is
-unchanged. Content, generation, receipt and configured attribution commit in the
-same transaction. Failure before commit rolls back all participants; failure
-after commit is uncertain delivery and requires original lookup.
-
-At most 256 originals reserve a logical 8192-byte result budget each. Pending and
-committed evidence is retained without eviction; full capacity rejects new
-Prepare but permits completion of an existing reservation. Source capture times
-remain original; receipts have a separate stable commit timestamp. New user
-categories append before the final Saved sentinel. Board copies append using
-lower descending ranks; exhausted rank space rejects the whole selection without
-renumbering existing records. No auto-rename, overwrite or partial application is
-available.
-
-Explicit reconciliation is read-only and returns the original complete result
-even after later content edits. Missing, mismatched or pending evidence never
-proves rollback. A participant generation high-water rejects a Library rollback
-beside newer receipts; coherent whole-folder rollback cannot be detected by
-ordinary files alone. The parent Windows protected-history owner independently
-checks restored committed outcomes against HA before admitting further adoption.
-
-Version-three coherent content bundles include this canonical receipt participant
-and registration, with all database read locks held before copying. Read-only
-cross-admission checks collection/generation, bounded originals/results and
-created-record references. Configured/used owners and an explicit offline
-`--require-adoption` expectation reject loss of both files rather than downgrade
-to a legacy bundle. Valid legacy versions one/two without adoption remain
-readable. Restore uses the existing new-directory pending/activation boundary and
-never executes originals; Windows independently verifies the restored outcome.
-Attribution retention includes adoption in its archive fingerprint and locks.
-The additive `contracts/locks/adoption-contracts.lock.json` authenticates the committed descriptor,
-owning specification and both shared vector corpora; generated version/digest
-metadata stays independent of the ordinary `contracts/locks/contracts.lock.json` and WPF pins.
-The ordinary offline contract check also verifies this additive snapshot.
-See [CONTENT_BACKUP.md](CONTENT_BACKUP.md). Production activation still requires
-trusted gateway provider/identity configuration, confirmation/recovery UI and
-installed acceptance.
-The Windows application owns its offline history/live review and drains them
-before credential, Resume or pairing replacement; this requires no Python
-runtime activation. Synthetic SQL/process-exit and stdio tests do not establish installed
-HA, sockets, real-credential or physical-board acceptance. The Linux runtime
-harness remains deferred by the owner.
+The retired v1 negotiation still returns an authenticated refusal on a
+resumed connection. The authenticated historical vector lock is retained for
+that interoperability evidence. Installed HA has no v1 adoption writer,
+receipt database, or operator backup option. See [CONTENT_BACKUP.md](CONTENT_BACKUP.md).
 
 ## HA-002 bounded send backend
 

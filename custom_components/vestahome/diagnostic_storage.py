@@ -8,7 +8,8 @@ from time import monotonic
 
 from .attribution_store import APPLICATION_ID as ATTRIBUTION_ID
 from .attribution_store import LIMIT
-from .content_backup import ADOPTION_DATABASE, ATTRIBUTION_DATABASE, DATABASES
+from .attribution_store import SCHEMA_VERSION as ATTRIBUTION_VERSION
+from .content_backup import ATTRIBUTION_DATABASE, DATABASES
 from .library_database import APPLICATION_ID as LIBRARY_ID
 from .library_database import _off_loop
 from .shared_settings_backup import DATABASE as SETTINGS_DATABASE
@@ -16,7 +17,6 @@ from .shared_settings_backup import DATABASE as SETTINGS_DATABASE
 _STORES = (
     *zip(("library", "history", "templates", "schedules"), DATABASES, strict=True),
     ("attribution", ATTRIBUTION_DATABASE),
-    ("adoption", ADOPTION_DATABASE),
     ("settings", SETTINGS_DATABASE),
 )
 
@@ -68,7 +68,12 @@ def snapshot(database, attribution):
         (SELECT count(*) FROM rotations WHERE deleted=1)""",
     )
     used = (
-        _counts(attribution.path, ATTRIBUTION_ID, "SELECT count(*) FROM actions", version=1)
+        _counts(
+            attribution.path,
+            ATTRIBUTION_ID,
+            "SELECT count(*) FROM actions",
+            version=ATTRIBUTION_VERSION,
+        )
         if attribution is not None
         else None
     )

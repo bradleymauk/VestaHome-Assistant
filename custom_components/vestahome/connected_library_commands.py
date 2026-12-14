@@ -51,9 +51,7 @@ class ConnectedCommands:
 
     def item(self, identity, action, revision=None):
         mutable_board_identity(identity)
-        if self.records.product_scope == "Note" and identity in self.catalog._ranks:
-            raise LibraryError("item_missing")
-        resource = self.records.resource(self.catalog, identity)
+        resource, actual_revision = self.records.board_admission(self.catalog, identity)
         if (
             action == "Overwrite"
             and resource.kind == "CatalogOriginal"
@@ -64,14 +62,23 @@ class ConnectedCommands:
             # another replacement still requires the original's warned rights.
             resource = replace(resource, deleted=False)
         self.require(action, resource)
-        if resource.kind == "LibraryItem":
-            item = self.records.item(identity)
-            if revision is not None and item.revision != revision:
-                raise LibraryError("stale_revision")
-            self.records.name_owner = resource.owner
-        elif revision is not None and self.catalog.get(identity).revision != revision:
+        if revision is not None and actual_revision != revision:
             raise LibraryError("stale_revision")
+        if resource.kind == "LibraryItem":
+            self.records.name_owner = resource.owner
         return resource
+
+    def view_board(self, identity):
+        """Authorize a Board detail using its metadata before any payload read."""
+        resource, _metadata = self.view_board_metadata(identity)
+        return resource
+
+    def view_board_metadata(self, identity):
+        """Authorize a Board metadata record without opening its frame."""
+        mutable_board_identity(identity)
+        resource, metadata = self.records.board_metadata(self.catalog, identity)
+        self.require("View", resource)
+        return resource, metadata
 
     def admit(self, command, arguments):
         if type(command) is str and command.startswith("rotation_"):
@@ -134,16 +141,7 @@ class ConnectedCommands:
                 self.require("ManageCategories", Resource("SharedSettings"))
             self.records.name_owner = None
         elif command in BATCH_ACTIONS:
-            # Admission is read-only and bounded to 64 targets. Share immutable
-            # record decoding within this phase only; clear before reservation,
-            # delta capture or mutation so execution always observes fresh data.
-            with self.records.board_detail_read_scope():
-                for identity in arguments["identities"]:
-                    resource = self.item(identity, BATCH_ACTIONS[command])
-                    if self.records.product_scope == "Note" and resource.deleted != (
-                        command != "delete_selected"
-                    ):
-                        raise LibraryError("invalid_lifecycle")
+            self._admit_board_batch(command, arguments)
             if self.records.product_scope == "Note" and command == "purge_selected":
                 self.warning = True
         elif command == "add_category":
@@ -159,6 +157,17 @@ class ConnectedCommands:
         else:
             raise LibraryError("invalid_operation")
         return self.warning
+
+    def _admit_board_batch(self, command, arguments):
+        identities = self.commands.board_selection(arguments["identities"], arguments["generation"])
+        revisions = arguments.get("revisions", (None,) * len(identities))
+        with self.records.board_detail_read_scope():
+            for identity, expected in zip(identities, revisions, strict=True):
+                mutable_board_identity(identity)
+                resource, revision = self.records.board_admission(self.catalog, identity)
+                self.require(BATCH_ACTIONS[command], resource)
+                if expected is not None and expected != revision:
+                    raise LibraryError("stale_revision")
 
     def _category_effects(self, command, arguments):
         if command == "reorder_items":
@@ -194,6 +203,8 @@ class ConnectedCommands:
             from .rotation_commands import RotationCommands
 
             return RotationCommands(self).execute(command, arguments)
+        if command in {"rename", "move", "edit"}:
+            return self.commands.edit_saved_metadata(**arguments)
         args = dict(arguments)
         private = args.pop("private", None) if command in {"create", "copy"} else None
         deleting = self._deleting_items(command, args)
@@ -210,7 +221,8 @@ class ConnectedCommands:
             identity = args.pop("identity")
             args.pop("revision")
             if identity in self.catalog._ranks:
-                message, inherited = self.catalog.catalog.asset(identity).message, False
+                asset = self.catalog.catalog.asset(identity)
+                message, inherited = asset.frame_for(self.records.product_scope), False
             else:
                 source = self.records.item(identity)
                 message, inherited = source.message, self.records.ownership(source.id)[2]
@@ -219,8 +231,9 @@ class ConnectedCommands:
             if identity not in self.catalog._ranks:
                 result = replace(result, tags=source.tags)
                 self.records.write_item(result)
-        elif command == "restore":
-            result = self._restore_item(args["identity"], args["revision"])
+        elif command in {"delete", "restore", "purge"}:
+            resource, metadata = self.records.board_metadata(self.catalog, args["identity"])
+            result = self._apply_saved_lifecycle(command, resource, metadata, args["revision"])
         elif command == "restore_original":
             result = self._restore_original(args["identity"], args["revision"], args["generation"])
         else:
@@ -249,12 +262,7 @@ class ConnectedCommands:
             from .connected_board_savers import record
 
             current, archive = result if type(result) is tuple else (result, None)
-            creator = (
-                previous[1]
-                if previous is not None
-                else (self.records.ownership(current.id)[1] if archive is not None else None)
-            )
-            record(self.records.connection, current, self.context.actor, archive, creator)
+            record(self.records.connection, current, self.context.actor, archive)
         self._record_deleter(deleting)
         return result
 
@@ -287,7 +295,7 @@ class ConnectedCommands:
     def _batch(self, command, args):
         # Reuse validation and ordering (originals first) without bypassing the
         # per-target owner namespace during restore and recovered-name admission.
-        selected = self.commands._recovery_selection(args["identities"], args["generation"])
+        selected = self.commands.board_selection(args["identities"], args["generation"])
         if command == "restore_selected":
             selected = tuple(
                 sorted(selected, key=lambda identity: identity not in self.catalog._ranks)
@@ -308,7 +316,7 @@ class ConnectedCommands:
             # Bound reuse to one target and retire it after every SQL change.
             # Linked/original recovery may write before it finishes reading.
             with self.records.board_mutation_read_scope():
-                resource = self.records.resource(self.catalog, identity)
+                resource, metadata = self.records.board_metadata(self.catalog, identity)
                 if resource.kind == "CatalogOriginal":
                     if command not in {"restore_selected", "delete_selected"}:
                         raise LibraryError("invalid_operation")
@@ -323,14 +331,9 @@ class ConnectedCommands:
                     self.records.name_owner = None
                     original_method(identity, state.revision, self.records.generation)
                 else:
-                    self.records.name_owner = resource.owner
-                    item = self.records.item(identity)
-                    if method == "restore":
-                        self._restore_item(item.id, item.revision)
-                    else:
-                        getattr(self.commands, method)(item.id, item.revision)
-                        if method == "delete":
-                            deleted.append(item.id)
+                    self._apply_saved_lifecycle(method, resource, metadata, metadata["revision"])
+                    if method == "delete":
+                        deleted.append(identity)
         self._record_deleter(deleted)
         return len(selected)
 
@@ -344,6 +347,25 @@ class ConnectedCommands:
             # Own restore cannot recreate global categories; recover into Saved.
             self.records.write_item(replace(item, category_id=SAVED_CATEGORY_ID))
         return self.commands.restore(identity, revision)
+
+    def _apply_saved_lifecycle(self, command, resource, metadata, revision):
+        self.records.name_owner = resource.owner
+        if resource.catalog_asset is not None:
+            if command == "restore":
+                return self._restore_item(metadata["id"], revision)
+            return getattr(self.commands, command)(metadata["id"], revision)
+        # Admission uses metadata. Revalidate the retained frame inside the
+        # write transaction so corrupt content cannot be moved or restored.
+        if command != "purge":
+            self.records.item(metadata["id"])
+        use_saved = (
+            command == "restore"
+            and self.context.decision("ManageCategories", Resource("SharedSettings")) != "Allowed"
+            and not self.records.category_state(metadata["category_id"])[2]
+        )
+        return self.commands.change_saved_lifecycle(
+            command, metadata, revision, use_saved_category=use_saved
+        )
 
     def _restore_original(self, identity, revision, generation):
         state = self.catalog._expected(identity, revision, generation)

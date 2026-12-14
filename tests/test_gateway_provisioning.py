@@ -1,11 +1,12 @@
 """First-use backend with real disposable SQLite and synthetic fresh HA admins."""
 
 import asyncio
-import json
+import sqlite3
 import subprocess
 import sys
 import threading
 import unittest
+from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -18,29 +19,31 @@ from custom_components.vestahome.gateway_commit_fence import CommitFence
 from custom_components.vestahome.gateway_management_host import STATE_KEY
 from custom_components.vestahome.gateway_provisioning_control import COMMAND, async_provision
 from custom_components.vestahome.gateway_runtime import RUNTIME_KEY, GatewayRuntime, _existing
-from custom_components.vestahome.library_adoption_receipts import FILENAME, AdoptionReceiptStore
 from custom_components.vestahome.library_host import DATA_KEY, LibraryHost
-from custom_components.vestahome.library_initialization import InstallationLibrary
 from custom_components.vestahome.library_installation import InstallationRepository
 from tests import test_gateway_client_host as fixture
 
 
+def provisioning_record(directory):
+    with closing(
+        sqlite3.connect((directory / storage.DATABASE).as_uri() + "?mode=ro", uri=True)
+    ) as connection:
+        return connection.execute("SELECT operation,actor,completed FROM provisioning").fetchone()
+
+
 class CollectionMetadataTests(unittest.TestCase):
-    def test_gateway_collection_read_preserves_each_admitted_storage_family(self):
-        for family in ("legacy", "catalog", "connected"):
-            with (
-                self.subTest(family=family),
-                TemporaryDirectory(prefix="vestahome-collection-") as root,
-            ):
-                path = Path(root) / "data/library.sqlite3"
-                if family == "legacy":
-                    InstallationLibrary(path).validate_startup()
-                owner = InstallationRepository(path, connected_fresh=family == "connected")
-                metadata = owner.validate_startup()
-                before, version = path.read_bytes(), owner.database.header_version()
-                self.assertEqual(storage.library_collection(owner), metadata.collection_id)
-                self.assertEqual(owner.database.header_version(), version)
-                self.assertEqual(path.read_bytes(), before)
+    def test_gateway_collection_requires_the_current_owner_and_preserves_its_contents(self):
+        with TemporaryDirectory(prefix="vestahome-collection-") as root:
+            path = Path(root) / "data/library.sqlite3"
+            owner = InstallationRepository(path)
+            metadata = owner.validate_startup()
+            before, version = path.read_bytes(), owner.database.header_version()
+            unsupported = SimpleNamespace(repository=SimpleNamespace(database=owner.database))
+            with self.assertRaises(ApprovalError):
+                storage.library_collection(unsupported)
+            self.assertEqual(storage.library_collection(owner), metadata.collection_id)
+            self.assertEqual(owner.database.header_version(), version)
+            self.assertEqual(path.read_bytes(), before)
 
 
 class ProvisioningTests(unittest.IsolatedAsyncioTestCase):
@@ -67,7 +70,8 @@ class ProvisioningTests(unittest.IsolatedAsyncioTestCase):
         )
         self.hass.async_add_executor_job = self.execute
         self.library = LibraryHost(
-            InstallationRepository(self.directory.parent / "library.sqlite3"), self.execute
+            InstallationRepository(self.directory.parent / "library.sqlite3"),
+            self.execute,
         )
         self.hass.data[DATA_KEY] = self.library
         await self.library.async_start()
@@ -129,7 +133,6 @@ class ProvisioningTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result[1], {"state": "complete", "operation": reviewed["operation"]})
         self.assertEqual(self.library.service.state, "ready")
         self.assertNotIn(STATE_KEY, self.hass.data)
-        self.assertIsNone(self.library.adoption_receipts)
         self.assertEqual(
             (await self.control(operation=reviewed["operation"]))[1]["state"], "complete"
         )
@@ -156,6 +159,23 @@ class ProvisioningTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.confirm(reviewed))[1], "unavailable")
         self.assertEqual((await self.control(operation=str(uuid4())))[1]["state"], "unknown")
         self.assertEqual(before, self.files())
+
+    async def test_copied_journal_cannot_open_in_another_gateway_root(self):
+        reviewed = await self.review()
+        self.assertEqual((await self.confirm(reviewed))[1]["state"], "complete")
+        alternate = self.directory.with_name("copied-gateway")
+
+        def check_copy():
+            alternate.mkdir()
+            original = (self.directory / storage.DATABASE).read_bytes()
+            copy = alternate / storage.DATABASE
+            copy.write_bytes(original)
+            with self.assertRaises(ApprovalError):
+                _existing(alternate, self.runtime.configuration)
+            self.assertEqual(list(alternate.iterdir()), [copy])
+            self.assertEqual(copy.read_bytes(), original)
+
+        await self.execute(check_copy)
 
     async def test_admin_and_exact_confirmation_fields_are_required(self):
         self.assertEqual(
@@ -205,27 +225,6 @@ class ProvisioningTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.confirm(reviewed))[1], "unavailable")
         self.assertFalse(self.directory.exists())
 
-    async def test_partial_failures_are_blocked_and_only_complete_sets_can_be_sealed(self):
-        reviewed = await self.review()
-
-        def fail(stage):
-            if stage == "receipts":
-                raise OSError("Synthetic interrupted setup.")
-
-        with patch.object(storage, "_boundary", fail):
-            self.assertEqual((await self.confirm(reviewed))[1], "unavailable")
-        self.assertEqual(
-            (await self.control(operation=reviewed["operation"]))[1]["state"], "incomplete"
-        )
-        self.assertFalse(await self.runtime.configure(self.settings))
-        self.assertEqual(
-            (await self.control("reconcile", operation=reviewed["operation"], confirmed=True))[1][
-                "state"
-            ],
-            "complete",
-        )
-        self.assertTrue(await self.runtime.configure(self.settings))
-
     async def test_missing_store_reconciliation_never_recreates_it(self):
         reviewed = await self.review()
 
@@ -242,6 +241,31 @@ class ProvisioningTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(before, self.files())
         self.assertFalse((self.directory / "ledger").exists())
+
+    async def test_recovers_sealed_identity_checkpoint_without_adoption(self):
+        reviewed = await self.review()
+
+        def fail(stage):
+            if stage == "checkpoint":
+                raise OSError("Synthetic interrupted setup.")
+
+        with patch.object(storage, "_boundary", fail):
+            self.assertEqual((await self.confirm(reviewed))[1], "unavailable")
+        before = self.files()
+        self.assertFalse(await self.runtime.configure(self.settings))
+        operation = reviewed["operation"]
+        outcome = await self.control("reconcile", operation=operation, confirmed=True)
+        self.assertEqual(outcome[1], {"state": "complete", "operation": operation})
+        self.assertEqual((await self.control(operation=operation))[1], outcome[1])
+        database = self.directory / storage.DATABASE
+        retained_operation, _actor, completed = await self.execute(
+            lambda: provisioning_record(self.directory)
+        )
+        self.assertEqual((retained_operation, completed), (operation, 1))
+        self.assertNotEqual(database.read_bytes(), before[str(database)])
+        self.assertEqual(self.files(), before | {str(database): database.read_bytes()})
+        self.assertFalse((self.directory.parent / "adoption-receipts.sqlite3").exists())
+        self.assertTrue(await self.runtime.configure(self.settings))
 
     async def test_cancellation_before_claim_creates_nothing_and_retains_worker(self):
         reviewed = await self.review()
@@ -300,8 +324,16 @@ class ProvisioningTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.confirm(reviewed))[1], "unavailable")
         self.assertEqual(before, self.files())
 
-    async def test_actual_process_exits_preserve_partial_or_complete_originals(self):
-        for stage in ("intent", "identity", "ledger", "checkpoint", "receipts", "complete"):
+    async def test_current_schema_process_exits_preserve_gateway_originals(self):
+        for stage in (
+            "before_intent_commit",
+            "intent",
+            "identity",
+            "ledger",
+            "checkpoint",
+            "before_complete_commit",
+            "complete",
+        ):
             with self.subTest(stage=stage):
                 await self._crash_case(stage)
 
@@ -313,13 +345,7 @@ class ProvisioningTests(unittest.IsolatedAsyncioTestCase):
         (base / "ha").mkdir()
         repository = InstallationRepository(base / "ha" / "vestahome" / "library.sqlite3")
         await self.execute(repository.validate_startup)
-        collection = await self.execute(
-            lambda: repository.repository._transaction(
-                lambda catalog: catalog.connection.execute(
-                    "SELECT collection_id FROM collection"
-                ).fetchone()[0]
-            )
-        )
+        collection = await self.execute(lambda: storage.library_collection(repository))
         operation = str(uuid4())
         child = await self.execute(
             lambda: subprocess.run(
@@ -346,54 +372,42 @@ class ProvisioningTests(unittest.IsolatedAsyncioTestCase):
             "https://fixture.invalid/",
             collection,
         )
-        receipts = AdoptionReceiptStore(repository.database._path.parent / FILENAME)
-        result = await self.execute(lambda: storage.inspect(target, receipts, operation))
-        self.assertEqual(result["state"], "complete" if stage == "complete" else "incomplete")
-        self.assertEqual(result["operation"], operation)
+        if stage == "before_intent_commit":
+            with self.assertRaises(ApprovalError):
+                await self.execute(lambda: storage.inspect(target, operation))
+            self.assertFalse((target.directory / "identity").exists())
+        else:
+            result = await self.execute(lambda: storage.inspect(target, operation))
+            self.assertEqual(result["state"], "complete" if stage == "complete" else "incomplete")
+            self.assertEqual(result["operation"], operation)
         with self.assertRaises(ApprovalError):
             await self.execute(
-                lambda: storage.provision(
-                    target, repository, receipts, str(uuid4()), "fixture-admin", None
-                )
+                lambda: storage.provision(target, repository, str(uuid4()), "fixture-admin", None)
             )
+        self.assertFalse((repository.database._path.parent / "adoption-receipts.sqlite3").exists())
 
-    async def test_checkpoint_and_receipt_remnants_block_first_use(self):
+    async def test_checkpoint_remnant_blocks_first_use(self):
         self.checkpoint.mkdir()
+        before = self.files()
         self.assertEqual(
             (await self.control("review", new_installation=True, independent_checkpoint=True))[1],
             "unavailable",
         )
-        self.checkpoint.rmdir()
-        for name in (
-            FILENAME,
-            "adoption-receipts.registered",
-            FILENAME + "-journal",
-            FILENAME + "-wal",
-            FILENAME + "-shm",
-        ):
-            with self.subTest(kind=name):
-                path = self.directory.parent / name
-                path.write_bytes(b"synthetic-existing-state")
-                before = self.files()
-                self.assertEqual(
-                    (
-                        await self.control(
-                            "review", new_installation=True, independent_checkpoint=True
-                        )
-                    )[1],
-                    "unavailable",
-                )
-                self.assertFalse(self.directory.exists())
-                self.assertEqual(before, self.files())
-                path.unlink()
+        self.assertFalse(self.directory.exists())
+        self.assertEqual(before, self.files())
 
     async def test_malformed_completion_never_becomes_recovery_permission(self):
         reviewed = await self.review()
         await self.confirm(reviewed)
-        marker = self.directory / storage.COMPLETE
-        value = json.loads(marker.read_bytes())
-        value["version"] = True
-        marker.write_text(json.dumps(value), encoding="utf-8")
+
+        def corrupt_completion():
+            with closing(
+                sqlite3.connect(self.directory / storage.DATABASE, autocommit=True)
+            ) as connection:
+                connection.execute("PRAGMA ignore_check_constraints=ON")
+                connection.execute("UPDATE provisioning SET completed=2 WHERE singleton=1")
+
+        await self.execute(corrupt_completion)
         before = self.files()
         self.assertEqual((await self.control(operation=reviewed["operation"]))[1], "unavailable")
         self.assertEqual(

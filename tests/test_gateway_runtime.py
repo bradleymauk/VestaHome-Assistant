@@ -18,7 +18,6 @@ from custom_components.vestahome.gateway_runtime import (
     GatewayRuntime,
     async_setup_gateway,
 )
-from tests import test_adoption_host_control as adoption_control
 from tests import test_gateway_client_host as fixture
 from tests.test_adoption_negotiation import offer
 
@@ -34,7 +33,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
     send = fixture.ClientTransportTests.send
     prepare_resume = fixture.ClientTransportTests.prepare_resume
     attach_library = fixture.ClientTransportTests.attach_library
-    library_request = fixture.ClientTransportTests.library_request
+    library_result = fixture.ClientTransportTests.library_result
 
     async def asyncSetUp(self):
         await fixture.ClientTransportTests.asyncSetUp(self)
@@ -108,9 +107,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
         result = await self.send(self.resume_frame)
         self.assertEqual(json.loads(result[1])["kind"], "resume-result")
         await self.attach_library()
-        self.assertEqual(
-            json.loads((await self.send(self.library_request()))[1])["kind"], "categories"
-        )
+        self.assertTrue((await self.library_result("categories"))["entries"])
         self.assertTrue(manager.host.coordinator.validated_identity)
 
     async def test_configuration_is_exact_and_checkpoint_cannot_be_inside_ha_backup_tree(self):
@@ -287,17 +284,13 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(before, self.checkpoints.path.read_bytes())
         self.assertIsNotNone(manager.host.capture_record()[0].pending)
 
-    async def test_configured_provider_reaches_explicit_adoption_control_and_negotiation(self):
+    async def test_adoption_negotiation_cannot_enable_the_retired_wire(self):
         await self.configure()
         await self.activate()
         await self.send(self.resume_frame)
-        library, store = await adoption_control.AdoptionControlTests.ready(self)
+        await self.attach_library()
         self.assertEqual(json.loads((await self.send(offer()))[1])["status"], "unsupported")
-        self.assertTrue(
-            (await adoption_control.AdoptionControlTests.control(self, "enable"))[1]["enabled"]
-        )
-        self.assertEqual(json.loads((await self.send(offer()))[1])["status"], "supported")
-        self.assertEqual(library.adoption_receipts.path, store.path)
+        self.assertTrue((await self.library_result("categories"))["entries"])
 
     async def test_browser_or_client_message_cannot_supply_trusted_configuration(self):
         manager = await self.configure()

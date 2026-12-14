@@ -2,15 +2,15 @@
 
 import asyncio
 import json
-import os
 import sqlite3
 import time
 import unittest
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from custom_components.vestahome.computer_host import KEY, Computers
-from custom_components.vestahome.connected_role_store import ConnectedRoleStore
+from custom_components.vestahome.connected_role_store import ConnectedRoleStore, open_role_rows
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.gateway_approvals import ApprovalError
 from custom_components.vestahome.gateway_authorization import GatewayAuthorizationError
@@ -73,7 +73,7 @@ class CheckpointManagementTests(unittest.IsolatedAsyncioTestCase):
         self, operation="operation-unpair", *, with_computers=True, disconnect=False
     ):
         if with_computers:
-            store = ConnectedRoleStore(self.root / "roles.json")
+            store = ConnectedRoleStore(self.root / "roles.sqlite3")
             library = SimpleNamespace(
                 connected_library=SimpleNamespace(authority=SimpleNamespace(store=store)),
                 service=SimpleNamespace(_call=self.execute),
@@ -199,15 +199,16 @@ class CheckpointManagementTests(unittest.IsolatedAsyncioTestCase):
     async def test_unpair_recovery_after_lost_policy_ack_does_not_write_twice(self):
         await self.interrupt_unpair()
         computers = self.manager.computers
-        replace = os.replace
 
-        def lose_ack(source, destination):
-            replace(source, destination)
-            if destination == computers.store.path:
+        @contextmanager
+        def lose_ack(path, *args, **kwargs):
+            with open_role_rows(path, *args, **kwargs) as connection:
+                yield connection
+            if path == computers.store.path and kwargs.get("write"):
                 raise OSError("synthetic lost acknowledgement")
 
         await self.inspect()
-        with patch("custom_components.vestahome.computer_policy.os.replace", side_effect=lose_ack):
+        with patch("custom_components.vestahome.connected_role_store.open_role_rows", lose_ack):
             with self.assertRaisesRegex(LibraryError, "computer_change_unconfirmed"):
                 await self.confirm("recover")
         retired = computers.snapshot["revision"]

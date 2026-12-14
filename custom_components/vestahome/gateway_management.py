@@ -12,6 +12,7 @@ from .gateway_exchange import read_document
 from .gateway_principal import HaPrincipal
 from .gateway_reviewer import HaReviewer
 from .gateway_trusted_review import PairingReviewOwner
+from .gateway_unpair_store import validate_unpair_review
 from .refresh_changes import changed
 
 _LOGGER = logging.getLogger(__name__)
@@ -181,7 +182,9 @@ class GatewayManagement:
         ledger = await self.host.snapshot(client.principal)
         self.check()
         client.check()
-        self._validate_unpair(ledger, submission, client.principal)
+        validate_unpair_review(
+            ledger, submission, client.principal.user_id, client.principal.token_id
+        )
         denial_generation = self._denial_generation
         if self.unpair_store is not None and await self.unpair_store.async_is_denied(
             submission, client.principal
@@ -212,13 +215,7 @@ class GatewayManagement:
         pending = self.pending
         self._saving_unpair = True
         try:
-            await self.unpair_store.async_save(
-                {
-                    "request": payload.decode("utf-8"),
-                    "user": pending.principal.user_id,
-                    "token": pending.principal.token_id,
-                }
-            )
+            await self.unpair_store.async_save(submission, pending.principal)
             self.check()
         except BaseException:
             if self.pending is pending:
@@ -227,21 +224,6 @@ class GatewayManagement:
         finally:
             self._saving_unpair = False
         self._notify_unpair(True)
-
-    @staticmethod
-    def _validate_unpair(ledger, submission, principal):
-        request = submission.request
-        row = next((row for row in ledger.approvals.rows if row.client == request.client), None)
-        if (
-            any(item.operation_id == submission.operation_id for item in ledger.receipts)
-            or row is None
-            or (row.user, row.token) != (principal.user_id, principal.token_id)
-            or str(row.epoch) != request.epoch
-            or row.scopes != frozenset(request.scopes)
-            or row.boards != frozenset(request.boards)
-            or str(ledger.approvals.revision) != request.revision
-        ):
-            raise ApprovalError()
 
     async def restore_pending_unpair(self, hass, is_current):
         stored = await self.unpair_store.async_load()
@@ -252,19 +234,12 @@ class GatewayManagement:
             self.check()
             self._pairing()
             if (
-                type(stored) is not dict
-                or set(stored) != {"request", "user", "token"}
-                or any(type(value) is not str for value in stored.values())
-                or self.pending is not None
+                self.pending is not None
                 or self.computers is not None
                 and (self.computers.snapshot is None or self.computers.snapshot["restore_pending"])
             ):
                 return
-            submission = read_document(stored["request"].encode("utf-8"))
-            if submission is None or submission.kind != "mutation-request":
-                return
-            if submission.request.operation != "unpair":
-                return
+            submission = stored.submission
             lease = self.host.coordinator.capture_read(self.owner)
             if (submission.coordinator, submission.history) != (
                 lease.identity.coordinator,
@@ -272,13 +247,13 @@ class GatewayManagement:
             ):
                 return
             principal = HaPrincipal.restore_unpair(
-                hass, self.owner, is_current, stored["user"], stored["token"]
+                hass, self.owner, is_current, stored.user, stored.token
             )
             ledger = await self.host.snapshot(principal)
             self.check()
             principal.check_owner(self.owner)
             lease.check()
-            self._validate_unpair(ledger, submission, principal)
+            validate_unpair_review(ledger, submission, principal.user_id, principal.token_id)
             if await self.unpair_store.async_is_denied(submission, principal):
                 return
             self.check()
@@ -411,8 +386,6 @@ class GatewayManagement:
                 await self.checkpoint.recover_unpair(record, reviewer, retirement_revision)
                 await self.host.finish_enrollment()
                 self.check(reviewer)
-            if operation == "unpair" and self.unpair_store is not None:
-                await self.unpair_store.async_remove()
             await self.activate_settled()
             self.check(reviewer)
             self._discard()
@@ -489,6 +462,14 @@ class GatewayManagement:
                     await write
                     self._discard()
                     raise
+                except ApprovalError:
+                    if not await self.unpair_store.async_is_denied(
+                        pending.submission, pending.principal
+                    ):
+                        raise
+                    self.check(reviewer)
+                    pending.principal.check_owner(self.owner)
+                    pending.lease.check()
             finally:
                 self._saving_unpair = False
         self._discard()

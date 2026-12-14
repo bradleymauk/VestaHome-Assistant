@@ -168,10 +168,27 @@ def public(value):
 
 def dispatch(store, payload, timezone, *, now=None, is_visible=None, before_commit=None):
     request = parse(payload, maximum_bytes=NATIVE_SCHEDULE_MAX_BYTES, native_original=True)
-    snapshot = store.snapshot()
+    op = request["op"]
+    if op in MUTATIONS and op != "publish_now":
+        # The write owns the current store, policy and generation checks.
+        value = store.mutate(
+            request,
+            now or datetime.now(UTC),
+            timezone,
+            is_visible=is_visible,
+            before_commit=before_commit,
+        )
+        return encode(public(value) | {"operation_id": request["request_id"]})
+    snapshot = (
+        store.read_entries_metadata()
+        if op == "list"
+        else store.read_snapshot(
+            entry=request["id"] if op == "get" else None,
+            original=request["request"]["request_id"] if op == "original" else None,
+        )
+    )
     if "connected" in snapshot:
         raise ScheduleError("connected_policy_required")
-    op = request["op"]
     if op == "initialize":
         value = store.initialize()
     elif op == "list":
@@ -190,14 +207,16 @@ def dispatch(store, payload, timezone, *, now=None, is_visible=None, before_comm
         if before_commit is not None:
             before_commit()
         return encode(
-            public(snapshot)
-            | {
+            {
+                "state": "ready",
+                "store_id": snapshot["store_id"],
+                "generation": str(snapshot["generation"]),
                 "operation_id": operation,
                 "original_outcome": receipt["outcome"] if receipt else None,
             }
         )
     elif op == "get":
-        value = store.snapshot()
+        value = snapshot
         if (
             value.get("store_id") != request["store_id"]
             or str(value.get("generation")) != request["generation"]
@@ -214,17 +233,6 @@ def dispatch(store, payload, timezone, *, now=None, is_visible=None, before_comm
                 "entry": entry,
             }
         )
-    elif op in MUTATIONS and op != "publish_now":
-        value = store.mutate(
-            request,
-            now or datetime.now(UTC),
-            timezone,
-            is_visible=is_visible,
-            before_commit=before_commit,
-        )
     else:
         raise ScheduleError("invalid_schedule_request")
-    result = public(value)
-    if op in MUTATIONS:
-        result["operation_id"] = request["request_id"]
-    return encode(result)
+    return encode(public(value))

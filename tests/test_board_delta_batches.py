@@ -27,6 +27,26 @@ class BoardDeltaBatchTests(ConnectedLibraryFixture, unittest.TestCase):
             self.assertEqual([row[1] for row in deleted], [2] * 4)
 
         self.repository._transaction(check, access=access)
+        self.execute(
+            "alice", "delete_selected", dict(identities=identities, generation=self.generation())
+        )
+
+        def check_purge(catalog):
+            queries = []
+            catalog.connection.set_trace_callback(queries.append)
+            try:
+                with patch.object(
+                    LibraryRecords, "item", side_effect=AssertionError("Payload read")
+                ):
+                    proof = delta.capture_board_purges(catalog, identities)
+            finally:
+                catalog.connection.set_trace_callback(None)
+            self.assertEqual(sum("FROM rotation_sources WHERE" in sql for sql in queries), 1)
+            self.assertEqual(
+                proof, tuple(dict(identity=identity, revision=2) for identity in identities)
+            )
+
+        self.repository._transaction(check_purge, access=access)
 
     def test_batch_delete_ranks_once_and_single_delete_keeps_scalar_path(self):
         boards = [self.create(name=f"Rank {index}") for index in range(4)]
@@ -68,7 +88,9 @@ class BoardDeltaBatchTests(ConnectedLibraryFixture, unittest.TestCase):
         controller = self.authority.capture(self.actors["controller"])
 
         def tie(catalog):
-            catalog.connection.execute("UPDATE items SET rank=1000")
+            catalog.connection.execute(
+                "UPDATE main.items SET rank=1000 WHERE device_type='Flagship'"
+            )
             catalog.connection.execute(
                 "UPDATE catalog_overlays SET rank=1000 WHERE id=?", (CANDLE,)
             )

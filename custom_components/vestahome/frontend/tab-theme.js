@@ -49,8 +49,10 @@ export const tabThemeStyles = `
   .manage-panel .manage-tabs>button[aria-selected="true"]{background:var(--vh-surface-inset);border-bottom-color:var(--vh-text-accent);}
   .advanced-workbench .advanced-modes>button:focus:not(:focus-visible){outline:none;}
   .settings-layout [role=tab]{justify-content:flex-start;text-align:left;border:1px solid transparent;border-radius:6px;min-height:36px}
-  .settings-board-tabs{display:flex;gap:8px;flex:none;}
-  .settings-board-tabs>button[aria-selected="true"]{border-color:var(--vh-text-accent);background:var(--vh-surface-selected);}
+  :host :is(.desktop-library,.settings-layout) .library-tab-strip{display:flex;flex:none;flex-wrap:wrap;justify-content:start;min-height:44px;background:var(--vh-surface-card);border:1px solid var(--divider-color);border-radius:24px;gap:0;padding:0 12px;}
+  :host :is(.desktop-library,.settings-layout) .library-tab-strip>[role="tab"]{border:0;border-radius:0;color:var(--vh-text-primary);border-bottom:3px solid transparent;}
+  :host :is(.desktop-library,.settings-layout) .library-tab-strip>[role="tab"]:is([aria-pressed="true"],[aria-selected="true"]){background:var(--vh-surface-inset);border-bottom-color:var(--vh-text-accent);}
+  :host :is(.desktop-library,.settings-layout) .library-tab-strip>[role="tab"]:not(:focus-visible){outline:none;}
   .settings-layout [aria-selected=true]{border-color:var(--vh-text-accent);background:var(--divider-color)}
   .settings-layout [aria-selected=true],.guide-tabs [aria-selected="true"],.manage-tabs [aria-selected="true"]{background:var(--vh-surface-selected);}
   .settings-panel .sharing-tabs>button{border:0;border-bottom:2px solid transparent;background:transparent;border-radius:0;box-shadow:none;color:var(--vh-text-secondary);}

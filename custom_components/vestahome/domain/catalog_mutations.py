@@ -9,9 +9,10 @@ from contextlib import contextmanager
 from dataclasses import replace
 from itertools import islice
 
+from ._library_names import SAVED_CATEGORY_ID
 from .catalog_library import CatalogReview
 from .library import LibraryError, LibraryItem, _identity
-from .library_mutations import LibraryMutations
+from .library_mutations import BoardMutationRecord, LibraryMutations
 from .library_names import (
     LibraryNameError,
     comparison_key,
@@ -158,8 +159,12 @@ class CatalogMutations(LibraryMutations):
         return item, backup
 
     def create(self, name, category_id, message):
-        if not isinstance(message, NoteMessage) and self._original(name) is not None:
-            raise LibraryError("catalog_confirmation_required")
+        if not isinstance(message, NoteMessage) or self.catalog.note_color_field:
+            original = self._original(name)
+            if original is not None:
+                if original.preset_key == "FullColorSolid" and self.catalog.note_color_field:
+                    raise LibraryError("protected_name")
+                raise LibraryError("catalog_confirmation_required")
         return super().create(name, category_id, message)
 
     def overwrite(self, identity, revision, message):
@@ -169,25 +174,44 @@ class CatalogMutations(LibraryMutations):
 
     def rename(self, identity, revision, name):
         item = self._expected(identity, revision, trashed=False)
-        return self._edit(identity, revision, name, item.category_id, recapture=False)
+        return self._edit_record(item, name, item.category_id, recapture=False)
 
-    def _edit(self, identity, revision, name, category_id, *, recapture):
+    def edit_saved_metadata(self, identity, revision, *, name=None, category_id=None):
+        """Edit the exact active Board with the same catalog rules as full records."""
+        item = self._expected_active_metadata(identity, revision)
+        return self._edit_record(
+            item,
+            item.name if name is None else name,
+            item.category_id if category_id is None else category_id,
+            recapture=name is not None and category_id is not None,
+        )
+
+    def _expected_active_metadata(self, identity, revision):
+        mutable_board_identity(identity)
+        row = self.records.item_metadata(identity)
+        if row["trashed"] or type(revision) is not int or row["revision"] != revision:
+            raise LibraryError("stale_revision")
+        return BoardMutationRecord.from_metadata(row)
+
+    def _edit_record(self, item, name, category_id, *, recapture):
         """Edit one saved copy, including rename-away/link effects, atomically."""
-        item = self._expected(identity, revision, trashed=False)
-        if isinstance(item.message, NoteMessage):
-            return super()._edit(identity, revision, name, category_id, recapture=recapture)
+        if item.device_type == "Note":
+            if self.catalog.note_color_field and self._original(name) is not None:
+                raise LibraryError("protected_name")
+            return super()._edit_record(item, name, category_id, recapture=recapture)
         self._category(category_id)
         normalized = saved_board_name(name)
-        original, state = self._original(normalized), self.catalog.linked(identity)
+        original = self._original(normalized)
+        state = self.catalog.linked(item.id, metadata_only=isinstance(item, BoardMutationRecord))
         if original is not None and original.preset_key == "FullColorSolid":
             raise LibraryError("protected_name")
         if original is not None and (state is None or state.original_id != original.identity):
             raise LibraryError("duplicate_name")
-        self._free_name(normalized, excluding=identity)
+        self._free_name(normalized, excluding=item.id)
         if state is not None and normalized != item.name and original is None:
             self._restore_category(state.category_id)
             self.catalog.update(state, hidden=False, purged=False, replacement_id=None)
-        result = super()._edit(identity, revision, normalized, category_id, recapture=recapture)
+        result = super()._edit_record(item, normalized, category_id, recapture=recapture)
         if state is not None and result != item and original is not None:
             self.catalog.update(state)
         return result
@@ -201,29 +225,54 @@ class CatalogMutations(LibraryMutations):
 
     def move(self, identity, revision, category_id):
         previous = self._expected(identity, revision, trashed=False)
-        return self._edit(identity, revision, previous.name, category_id, recapture=False)
+        return self._edit_record(previous, previous.name, category_id, recapture=False)
 
     def restore(self, identity, revision):
         item = self._expected(identity, revision, trashed=True)
         if item.device_type == "Note":
-            return LibraryMutations.restore(self, identity, revision)
-        saved_board_name(item.name)
+            return super()._restore_record(item)
         state = self.catalog.linked(identity)
-        self._restore_category(item.category_id)
-        allowed = state.original_id if state is not None and state.hidden else None
-        result = self._write(
-            replace(
-                item,
-                name=self._recovered_name(item.name, allowed=allowed),
-                trashed=False,
-                deleted_utc=None,
-                deleted_category_name=None,
-                revision=item.revision + 1,
-            )
-        )
+        result = self._restore_catalog_record(item, state)
         if state is not None:
             self.catalog.update(state)
         return result
+
+    def _restore_catalog_record(self, item, state=None):
+        saved_board_name(item.name)
+        self._restore_category(item.category_id)
+        allowed = state.original_id if state is not None and state.hidden else None
+        return self._write_lifecycle(
+            item,
+            name=self._recovered_name(item.name, allowed=allowed),
+            trashed=False,
+            deleted_utc=None,
+            deleted_category_name=None,
+        )
+
+    def change_saved_lifecycle(self, command, metadata, revision, *, use_saved_category=False):
+        """Mutate an admitted unlinked Board using its exact metadata row."""
+        item = BoardMutationRecord.from_metadata(metadata)
+        mutable_board_identity(item.id)
+        if (
+            type(revision) is not int
+            or revision != item.revision
+            or item.trashed != (command != "delete")
+        ):
+            raise LibraryError("stale_revision")
+        if command == "delete":
+            return self._delete_record(item)
+        if command == "purge":
+            self.records.purge(item.id, item.revision + 1)
+            return None
+        if command != "restore":
+            raise LibraryError("invalid_operation")
+        if use_saved_category:
+            item = replace(item, category_id=SAVED_CATEGORY_ID)
+        return (
+            super()._restore_record(item)
+            if item.device_type == "Note"
+            else self._restore_catalog_record(item)
+        )
 
     def purge(self, identity, revision):
         self._expected(identity, revision, trashed=True)
@@ -255,63 +304,11 @@ class CatalogMutations(LibraryMutations):
             return updated
         return self.catalog.update(state, hidden=False, purged=False, replacement_id=None)
 
-    def restore_selected(self, identities, generation):
-        """Restore originals first, then user records, preserving both when linked."""
-        self.catalog.guard()
-        selected = self._recovery_selection(identities, generation)
-        original_ids = {asset.identity for asset in self.catalog.catalog.assets}
-        originals, items = [], []
-        for identity in selected:
-            if identity in original_ids:
-                state = self.catalog.get(identity)
-                if not state.hidden or state.purged:
-                    raise LibraryError("invalid_recovery_selection")
-                originals.append(state)
-            else:
-                item = self.records.item(identity)
-                if not item.trashed:
-                    raise LibraryError("invalid_recovery_selection")
-                items.append(item)
-        # Detach original associations before restoring selected user copies.
-        # A selected linked copy then receives a free recovery name rather than
-        # being restored and immediately archived again by its original.
-        for state in originals:
-            self.restore_original(state.original_id, state.revision, generation)
-        with self.restore_name_batch():
-            for item in items:
-                self.restore(item.id, item.revision)
-        return len(selected)
-
     def purge_original(self, identity, revision, generation):
         state = self.catalog._expected(identity, revision, generation)
         if not state.hidden:
             raise LibraryError("invalid_lifecycle")
         return state if state.purged else self.catalog.update(state, purged=True)
-
-    def purge_selected(self, identities, generation):
-        """Purge selected overlays/user payloads only, never active replacements."""
-        self.catalog.guard()
-        selected = self._recovery_selection(
-            identities, generation, error_code="invalid_deleted_selection"
-        )
-        original_ids = {asset.identity for asset in self.catalog.catalog.assets}
-        originals, items = [], []
-        for identity in selected:
-            if identity in original_ids:
-                state = self.catalog.get(identity)
-                if not state.hidden or state.purged:
-                    raise LibraryError("invalid_deleted_selection")
-                originals.append(state)
-            else:
-                item = self.records.item(identity)
-                if not item.trashed:
-                    raise LibraryError("invalid_deleted_selection")
-                items.append(item)
-        for state in originals:
-            self.purge_original(state.original_id, state.revision, generation)
-        for item in items:
-            self.purge(item.id, item.revision)
-        return len(selected)
 
     def hide_original(self, identity, revision, generation):
         return self.catalog.hide_original(identity, revision, generation)
@@ -369,6 +366,6 @@ class CatalogMutations(LibraryMutations):
         return category, moved
 
     def move_to_new_category(self, identity, revision, name):
-        self._expected(identity, revision, trashed=False)
+        item = self._expected_active_metadata(identity, revision)
         category = self.add_category(name)
-        return category, self.move(identity, revision, category.id)
+        return category, self._edit_record(item, item.name, category.id, recapture=False)

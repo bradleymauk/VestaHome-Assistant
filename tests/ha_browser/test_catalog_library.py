@@ -1,4 +1,4 @@
-"""Fresh installed catalog UX, separate from the explicit legacy Library suite."""
+"""Color field and catalog behavior in a fresh installed Library."""
 
 from unittest.mock import patch
 

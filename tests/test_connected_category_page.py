@@ -5,10 +5,6 @@ import unittest
 from unittest.mock import patch
 
 from custom_components.vestahome import connected_library_wire as wire
-from custom_components.vestahome.connected_library_product_upgrade import (
-    ProductConnectedLibraryCandidate,
-    copy_product_candidate,
-)
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import NoteMessage
@@ -17,10 +13,6 @@ from tests.test_connected_library import ConnectedLibraryFixture
 
 class ConnectedCategoryPageTests(ConnectedLibraryFixture, unittest.TestCase):
     def test_shared_category_lifecycle_preserves_both_products_and_original_receipt(self):
-        destination = self.directory / "category-mixed.sqlite3"
-        copy_product_candidate(self.directory / "library.sqlite3", destination, self.text)
-        self.repository = ProductConnectedLibraryCandidate(destination, self.text)
-        self.repository.validate_startup()
 
         def category(name):
             return self.execute("controller", "add_category", {"name": name})["references"][0][0]
@@ -94,10 +86,6 @@ class ConnectedCategoryPageTests(ConnectedLibraryFixture, unittest.TestCase):
 
     def test_note_observation_shares_the_board_snapshot_and_preserves_authority(self):
         self.create(name="Flagship excluded from Note counts")
-        destination = self.directory / "mixed.sqlite3"
-        copy_product_candidate(self.directory / "library.sqlite3", destination, self.text)
-        self.repository = ProductConnectedLibraryCandidate(destination, self.text)
-        self.repository.validate_startup()
         create = dict(
             command="create",
             product="Note",
@@ -201,7 +189,7 @@ class ConnectedCategoryPageTests(ConnectedLibraryFixture, unittest.TestCase):
             self.page("alice", preview_count=1)
         self.assertEqual(failure.exception.code, "connected_unauthorized")
 
-    def test_deleted_observation_includes_recovery_metadata_in_the_same_read(self):
+    def test_deleted_observation_includes_selected_recovery_permissions_in_the_same_read(self):
         record = self.create(name="Deleted snapshot")
         self.execute("alice", "delete", self.item_arguments(record))
         policy = self.request("controller", "policy")
@@ -212,7 +200,8 @@ class ConnectedCategoryPageTests(ConnectedLibraryFixture, unittest.TestCase):
                 "controller", trashed=True, observation=observation, include_permissions=True
             )
         self.assertEqual(transaction.call_count, 1)
-        self.assertEqual(page["generation"], page["deleted_originals"]["generation"])
+        self.assertNotIn("deleted_originals", page)
+        self.assertEqual(page["generation"], page["category_page"]["generation"])
         self.assertTrue(page["entries"][0]["can_restore"])
         with self.assertRaises(LibraryError) as failure:
             self.page("controller", observation=observation | {"policy_revision": "999"})

@@ -19,6 +19,10 @@ def query_scope(access, request):
         request.get("category_id"),
         [tag.key for tag in request["tags"].tags] if "tags" in request else [],
     ]
+    if request["op"] == "rotation_category_counts":
+        values.append(request.get("product", "Flagship"))
+    if request.get("sort") == "recent":
+        values.extend(("recent", request.get("product", "Flagship")))
     return hashlib.sha256(
         json.dumps(values, ensure_ascii=True, separators=(",", ":")).encode()
     ).hexdigest()

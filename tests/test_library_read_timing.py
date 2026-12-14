@@ -58,7 +58,7 @@ class LibraryReadTimingTests(unittest.IsolatedAsyncioTestCase):
                 actual = await scheduled_read(
                     schedule,
                     lambda result=result: result,
-                    json.dumps(dict(op=op, command="rotation_move", arguments="PRIVATE")),
+                    dict(op=op, command="rotation_move", arguments="PRIVATE"),
                     read=False,
                     ready=ready,
                 )
@@ -122,9 +122,7 @@ class LibraryReadTimingTests(unittest.IsolatedAsyncioTestCase):
             value = await scheduled_read(
                 schedule,
                 lambda: "unchanged",
-                json.dumps(
-                    dict(op="execute", command="rotation_restore_selected", arguments="PRIVATE")
-                ),
+                dict(op="execute", command="rotation_restore_selected", arguments="PRIVATE"),
                 read=False,
                 ready=None,
             )
@@ -146,7 +144,7 @@ class LibraryReadTimingTests(unittest.IsolatedAsyncioTestCase):
             actual = await scheduled_read(
                 schedule,
                 lambda: result,
-                '{"op":"execute","command":"delete"}',
+                dict(op="execute", command="delete"),
                 read=False,
                 ready=None,
             )
@@ -166,7 +164,7 @@ class LibraryReadTimingTests(unittest.IsolatedAsyncioTestCase):
                 actual = await scheduled_read(
                     schedule,
                     lambda result=result: result,
-                    json.dumps(dict(op=op, command="delete", arguments="PRIVATE")),
+                    dict(op=op, command="delete", arguments="PRIVATE"),
                     read=False,
                     ready=None,
                 )
@@ -198,8 +196,8 @@ class LibraryReadTimingTests(unittest.IsolatedAsyncioTestCase):
         from custom_components.vestahome.connected_library_host import read_only_request
 
         for op in ("metadata_capabilities", "metadata_get", "metadata_items", "metadata_tags"):
-            self.assertTrue(read_only_request(json.dumps(dict(op=op))))
-        self.assertFalse(read_only_request('{"op":"metadata_update"}'))
+            self.assertTrue(read_only_request(dict(op=op)))
+        self.assertFalse(read_only_request(dict(op="metadata_update")))
 
     async def test_queue_and_worker_time_preserve_admission_and_result(self):
         events = []
@@ -222,7 +220,7 @@ class LibraryReadTimingTests(unittest.IsolatedAsyncioTestCase):
             patch(f"{LOGGER}.perf_counter", side_effect=[1, 1.2, 1.23]),
         ):
             actual = await scheduled_read(
-                schedule, call, '{"op":"library_metadata"}', read=True, ready=ready
+                schedule, call, dict(op="library_metadata"), read=True, ready=ready
             )
         self.assertIs(actual, result)
         self.assertEqual(events, ["admitted", "worker"])
@@ -237,11 +235,10 @@ class LibraryReadTimingTests(unittest.IsolatedAsyncioTestCase):
             return "unchanged"
 
         for enabled, payload in (
-            (False, '{"op":"policy"}'),
-            (True, '{"op":"private-name"}'),
-            (True, '{"op":[]}'),
-            (True, "null"),
-            (True, "malformed-private-content"),
+            (False, dict(op="policy")),
+            (True, dict(op="private-name")),
+            (True, dict(op=[])),
+            (True, None),
         ):
             with (
                 patch(f"{LOGGER}._LOGGER.isEnabledFor", return_value=enabled),
@@ -264,7 +261,7 @@ class LibraryReadTimingTests(unittest.IsolatedAsyncioTestCase):
                 await scheduled_read(
                     schedule,
                     lambda: self.fail("Worker ran"),
-                    '{"op":"policy"}',
+                    dict(op="policy"),
                     read=True,
                     ready=None,
                 )

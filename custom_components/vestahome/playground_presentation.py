@@ -35,6 +35,21 @@ def board_display_name(hass, entry):
     )
 
 
+def playground_devices(entry):
+    """Return the two service devices owned by one HA Playground entry."""
+    return (playground_device(entry), playground_note_device())
+
+
+def playground_device(entry):
+    return entry.entry_id, entry.title, "Playground"
+
+
+def playground_note_device():
+    from .domain.history import NOTE_HISTORY_TARGET
+
+    return NOTE_HISTORY_TARGET, "Playground Assistant Note", "Playground Note"
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class AssistantPlaygroundTarget:
     """Trusted local descriptor, not a physical board profile or wire capability."""

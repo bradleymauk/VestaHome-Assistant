@@ -4,7 +4,6 @@ import asyncio
 import hashlib
 import json
 import time
-from contextlib import nullcontext
 from datetime import UTC, datetime
 from functools import partial
 from uuid import uuid4
@@ -68,7 +67,7 @@ def arguments(value):
             )
             validator(**options)
             if result["target"] == VIRTUAL_NOTE_PLAYBACK_TARGET_ID:
-                if type(result["message"]) is not NoteMessage or options:
+                if type(result["message"]) is not NoteMessage:
                     raise ValueError()
                 result["note_revision"] = counter(value.get("note_revision"))
             elif "note_revision" in value:
@@ -89,7 +88,12 @@ class ConnectedPublication:
     """Short-lived permits with durable single-board outcomes."""
 
     def __init__(
-        self, connected, resolve=None, *, clock=lambda: datetime.now(UTC), timer=time.monotonic
+        self,
+        connected,
+        resolve=None,
+        *,
+        clock=lambda: datetime.now(UTC),
+        timer=time.monotonic,
     ):
         self.connected, self.resolve = connected, resolve
         self.clock, self.timer = clock, timer
@@ -108,7 +112,7 @@ class ConnectedPublication:
     def check(self, row, admission):
         admission()
         library = self.connected.library
-        from .execution_targets import NoteRotationTarget
+        from .execution_targets import VirtualNoteExecutionTarget
 
         if (
             self.closed
@@ -125,38 +129,78 @@ class ConnectedPublication:
             != row["receipt"]["quiet_blocked"]
         ):
             raise LibraryError("publication_changed")
-        if isinstance(row.get("target_binding"), NoteRotationTarget):
-            row["target_binding"].check(library, self.resolve)
+        target = row["target_binding"]
+        if isinstance(target, VirtualNoteExecutionTarget):
+            target.check(library, self.resolve)
         else:
             self._check_native(row, library)
 
-    def _check_native(self, row, library):
-        from .execution_targets import publication_visibility_stamp, publication_visible
+    def check_target(self, row, admission):
+        from .execution_targets import VirtualNoteExecutionTarget
 
+        self.check(row, admission)
+        target = row["target_binding"]
+        if not isinstance(target, VirtualNoteExecutionTarget):
+            target.check(self.connected.library, self.resolve)
         if (
-            library.board_provisioning is not row["private"]
-            or row["private"].host.current_bindings() is not row["binding"]
-            or library.board_configuration.pending is not None
-            or library.board_configuration.backup_held
-            or self.resolve is None
-            or self.resolve(row["native"]) is not row["coordinator"]
-            or row["coordinator"].closed
-            or not publication_visible(library, row["native"])
-            or publication_visibility_stamp(library, row["native"]) != row["visibility_stamp"]
+            "virtual_revision" in row
+            and row["coordinator"].current_revision != row["virtual_revision"]
         ):
             raise LibraryError("publication_changed")
 
-    def check_target(self, row, admission):
-        self.check(row, admission)
-        row["target_binding"].check(self.connected.library, self.resolve)
+    def _check_native(self, row, library):
+        from .execution_targets import native_target_is_current
 
-    async def request(self, access, request, admission, fence=None, register_check=None):
-        if request.get("product") == "Note":
-            if fence is None or register_check is None:
-                raise LibraryError("connected_unauthorized")
-            return await self._virtual(access, request, admission, fence, register_check)
-        if request["op"] == "publish_prepare":
-            return await self.prepare(access, request, admission)
+        if not native_target_is_current(
+            library,
+            self.resolve,
+            provisioning=row["private"],
+            binding=row["binding"],
+            native=row["native"],
+            coordinator=row["coordinator"],
+            visibility_stamp=row["visibility_stamp"],
+        ):
+            raise LibraryError("publication_changed")
+
+    async def claim_execution(self, row, access, admission, confirmed):
+        """Claim the same reviewed operation exactly once before either adapter writes."""
+        self.check_target(row, admission)
+        await self.connected._call(access.check)
+        receipt = row["receipt"]
+        try:
+            self.check_target(row, admission)
+            if receipt["state"] != "prepared":
+                return False
+            if receipt["quiet_blocked"] and not confirmed:
+                raise LibraryError("publication_confirmation_required")
+        except LibraryError as error:
+            if receipt["state"] == "prepared" and row["coordinator"] is not None:
+                from .publication_events import refused
+
+                refused(row["coordinator"], error)
+            raise
+        receipt["state"] = "publishing"
+        return True
+
+    @staticmethod
+    async def run_execution(row, commit):
+        """Retain one admitted writer until settlement, even if its reply is lost."""
+        task = asyncio.create_task(commit, name="vestahome-connected-publish")
+        row["task"] = task
+        try:
+            # Waiting on the task does not transfer caller cancellation to the writer.
+            await asyncio.wait((task,))
+        except asyncio.CancelledError:
+            task.add_done_callback(ConnectedPublication._observe_settlement)
+            raise
+        return task.result()
+
+    @staticmethod
+    def _observe_settlement(task):
+        if not task.cancelled():
+            task.exception()
+
+    def _operation_permit(self, access, request):
         row = self.permits.get(request["permit"])
         if row is not None and (
             row["actor"] != access.actor.digest
@@ -164,46 +208,43 @@ class ConnectedPublication:
             or row["receipt"]["collection"] != request["collection"]
         ):
             raise LibraryError("connected_unauthorized")
+        return row
+
+    async def request(self, access, request, admission, fence=None, register_check=None):
+        if request["op"] == "publish_prepare":
+            return await self.prepare(access, request, admission)
+        row = self._operation_permit(access, request)
         if row is None or request["op"] == "publish_original":
             result = (
-                await self._read_original(access, request) if row is None else dict(row["receipt"])
+                await self.read_original(access, request)
+                if row is None or (row["durable"] and row["receipt"]["state"] == "uncertain")
+                else dict(row["receipt"])
             )
             # A discarded role can still own a stored original. Delivery requires live authority.
             await self.connected._call(access.check, read=True)
             admission()
             return result
         receipt = row["receipt"]
-        if "note_revision" in row:
-            raise LibraryError("invalid_publication")
         if receipt["state"] != "prepared":
             return dict(receipt)
         if self.timer() >= row["expires"]:
             receipt["state"] = "expired"
             return dict(receipt)
-        authorized = False
         try:
-            self.check_target(row, admission)
-            await self.connected._call(access.check)
-            authorized = True
-            self.check_target(row, admission)
-            if receipt["state"] != "prepared":
+            if "note_revision" in row:
+                if fence is None or register_check is None:
+                    raise LibraryError("connected_unauthorized")
+            if not await self.claim_execution(row, access, admission, request["confirmed"]):
                 return dict(receipt)
-            if receipt["quiet_blocked"] and not request["confirmed"]:
-                raise LibraryError("publication_confirmation_required")
-        except LibraryError as error:
+        except LibraryError:
             if receipt["state"] == "prepared":
                 receipt["state"] = "blocked"
-                if authorized:
-                    from .publication_events import refused
-
-                    refused(row["coordinator"], error)
             return dict(receipt)
+        if "note_revision" in row:
+            register_check(lambda: self.check_target(row, lambda: None))
         # No await between consuming the permit and retaining its only publisher.
         # A cancelled/lost request can read the original but cannot dispatch again.
-        receipt["state"] = "publishing"
-        task = asyncio.create_task(self.publish(row, admission), name="vestahome-connected-publish")
-        row["task"] = task
-        await asyncio.shield(task)
+        await self.run_execution(row, self.publish(row, admission, fence=fence))
         return dict(receipt)
 
     @property
@@ -225,123 +266,41 @@ class ConnectedPublication:
 
         return await self.connected._call(read, read=True)
 
-    async def _read_original(self, access, request):
+    async def read_original(self, access, request):
         receipt = await self._find_durable(access, request)
         if receipt is not None and receipt["permit"] != request["permit"]:
             raise LibraryError("connected_unauthorized")
         return receipt
 
-    async def _virtual(self, access, request, admission, fence, register_check):
-        owner = getattr(self.connected.library, "note_playground", None)
-        if owner is None:
-            raise LibraryError("publication_target_unavailable")
+    async def has_recovery_binding(self, access, request):
+        """Prove a live or durable permit without starting or settling a publication."""
+        row = self._operation_permit(access, request)
+        receipt = row["receipt"] if row is not None else await self.read_original(access, request)
+        if receipt is not None and receipt["target"] != request["target"]:
+            raise LibraryError("connected_unauthorized")
+        return receipt is not None
 
-        prepared = None
+    async def capture_source_saver(self, access, identity, message):
+        from .connected_board_savers import capture_from_library
 
-        def check_owner():
-            if getattr(self.connected.library, "note_playground", None) is not owner:
-                raise LibraryError("publication_target_unavailable")
-            if (
-                request["op"] in {"publish_execute", "board_settings_update"}
-                and self.connected.library.service.backup_paused
-            ):
-                raise LibraryError("library_busy")
-            if prepared is not None:
-                self.check_target(prepared, lambda: None)
+        return await self.connected._call(
+            partial(
+                capture_from_library,
+                self.connected.repository,
+                access,
+                identity,
+                message,
+            ),
+            read=True,
+        )
 
-        if request["op"] == "publish_execute":
-            prepared = self._reviewed_note_permit(access, request)
-        register_check(check_owner)
-
-        async def check():
-            admission()
-            policy = await self.connected._call(
-                partial(self.connected.repository.query, access, {"op": "policy"})
-            )
-            admission()
-            if policy["collection"] != request["collection"]:
-                raise LibraryError("connected_library_changed")
-
-        def before_commit():
-            access.check()
-            try:
-                fence.claim()
-            except ApprovalError:
-                raise LibraryError("connected_unauthorized") from None
-            access.check()
-
-        try:
-            check_owner()
-            result = await owner.publication(
-                request,
-                access.actor.digest.hex(),
-                check,
-                publisher=access.actor.user
-                if access.actor.controller
-                else computer_actor(access.actor.client),
-                saver=prepared["saver"] if prepared is not None else None,
-                before_commit=before_commit,
-            )
-            if (
-                request["op"] == "board_settings_original"
-                and result["receipt"] is None
-                and evaluate(access.principal, "ManageDevices", Resource("SharedSettings"))
-                != "Allowed"
-            ):
-                raise LibraryError("connected_unauthorized")
-            return result
-        except LibraryError:
-            raise
-        except OSError, ValueError:
-            raise LibraryError("publication_target_unavailable") from None
-        finally:
-            if prepared is not None:
-                self.permits.pop(request["permit"], None)
-
-    def _reviewed_note_permit(self, access, request):
-        prepared = self.permits.get(request.get("permit"))
-        if (
-            prepared is None
-            or prepared.get("note_revision") != request["revision"]
-            or prepared["receipt"]["state"] != "prepared"
-            or prepared["receipt"]["target"] != VIRTUAL_NOTE_PLAYBACK_TARGET_ID
-            or prepared["receipt"]["operation"] != request["operation"]
-            or prepared["receipt"]["collection"] != request["collection"]
-            or prepared["actor"] != access.actor.digest
-            or prepared["message"] != request["frame"]
-        ):
-            raise LibraryError("publication_changed")
-        if prepared["receipt"]["quiet_blocked"] and not request["confirmed"]:
-            raise LibraryError("publication_confirmation_required")
-        prepared["receipt"]["state"] = "publishing"
-        return prepared
-
-    async def _source_saver(self, access, identity, message):
-        from .connected_board_savers import capture
-
-        repository = self.connected.repository
-
-        def read():
-            if type(message) is NoteMessage and not hasattr(repository, "note_scope"):
-                raise LibraryError("unsupported_connected_library")
-            scope = repository.note_scope() if type(message) is NoteMessage else nullcontext()
-            with scope:
-                return repository._transaction(
-                    lambda catalog: capture(
-                        catalog, access, identity, message, require_public=access.actor.controller
-                    ),
-                    access=access,
-                )
-
-        return await self.connected._call(read, read=True)
-
-    async def publish(self, row, admission):
+    async def publish(self, row, admission, *, fence=None):
         from .publication_events import operation
 
         with operation(row["coordinator"]):
-            await self._publish(row, admission)
+            await self._publish(row, admission, fence=fence)
 
-    async def _publish(self, row, admission):
+    async def _publish(self, row, admission, *, fence=None):
         entered = False
 
         def current():
@@ -349,25 +308,38 @@ class ConnectedPublication:
             self.check_target(row, admission)
             entered = True
 
-        if row.get("required_source") is not None:
-            access = row["access"]
-            await self._source_saver(access, row["required_source"], row["message"])
-            self.check_target(row, admission)
-
         from .publication_scope import PublicationScope, publication_scope
 
+        original = None
+        if row["durable"] and (
+            "note_revision" in row
+            or getattr(row["coordinator"], "virtual", False)
+            or getattr(row["coordinator"], "retains_publication_original", False)
+        ):
+            original = (
+                self.originals,
+                row["actor"].hex(),
+                dict(row["receipt"], state="published"),
+            )
         scope = PublicationScope(
             row["access"],
             preflight=lambda: self.check_target(row, admission),
             saver=row.get("saver"),
+            original=original,
         )
         try:
+            if row.get("required_source") is not None:
+                access = row["access"]
+                await self.capture_source_saver(access, row["required_source"], row["message"])
+                self.check_target(row, admission)
             if row["durable"]:
 
                 def reserve():
                     row["access"].check()
                     return self.originals.retain(
-                        row["actor"].hex(), dict(row["receipt"], state="uncertain"), first=True
+                        row["actor"].hex(),
+                        dict(row["receipt"], state="uncertain"),
+                        first=True,
                     )
 
                 old = await self.connected._call(reserve)
@@ -382,9 +354,12 @@ class ConnectedPublication:
                 row["reserved"] = True
             self.check_target(row, admission)
             with publication_scope(row["publisher"], scope):
-                await row["coordinator"].async_publish(
-                    row["message"], admission=current, **row["options"]
-                )
+                if "note_revision" in row:
+                    await self._publish_reviewed_note(row, scope, fence, current)
+                else:
+                    await row["coordinator"].async_publish(
+                        row["message"], admission=current, **row["options"]
+                    )
             row["receipt"]["state"] = "published"
         except BaseException as error:
             from .publication_events import current as event_current
@@ -394,7 +369,10 @@ class ConnectedPublication:
             # Once provider admission was entered, delivery may have occurred.
             row["receipt"]["state"] = "uncertain" if entered else "blocked"
         finally:
-            if row.get("reserved") and row["receipt"]["state"] in {"published", "blocked"}:
+            state = row["receipt"]["state"]
+            if row.get("reserved") and (
+                state == "blocked" or state == "published" and original is None
+            ):
                 try:
                     await self.connected._call(
                         partial(
@@ -410,11 +388,51 @@ class ConnectedPublication:
             row.pop("message", None)
             row.pop("options", None)
 
+    @staticmethod
+    async def _publish_reviewed_note(row, scope, fence, current):
+        from .activity import CONTEXT, publication_source
+
+        def before_commit():
+            scope.access.check()
+            try:
+                fence.claim()
+            except ApprovalError:
+                raise LibraryError("connected_unauthorized") from None
+            scope.access.check()
+
+        async def check():
+            scope.preflight()
+
+        receipt = row["receipt"]
+        await row["coordinator"].publication(
+            dict(
+                op="publish_execute",
+                collection=receipt["collection"],
+                operation=receipt["operation"],
+                revision=row["note_revision"],
+                frame=row["message"],
+            ),
+            row["actor"].hex(),
+            check,
+            publisher=row["publisher"],
+            saver=scope.saver,
+            permit_original=scope.original,
+            admission=current,
+            before_commit=before_commit,
+            activity_source=publication_source() or "manual",
+            activity_context=CONTEXT.get(),
+            rotation_options=row["options"],
+        )
+
     async def prepare(self, access, request, admission):
         library = self.connected.library
         await self.connected._call(access.check)
         if (
-            evaluate(access.principal, "Publish", Resource("LibraryItem", access.principal.group))
+            evaluate(
+                access.principal,
+                "Publish",
+                Resource("LibraryItem", access.principal.group),
+            )
             != "Allowed"
         ):
             raise LibraryError("connected_unauthorized")
@@ -425,9 +443,10 @@ class ConnectedPublication:
         settings, private = library.shared_settings, library.board_provisioning
         settings_epoch = settings.host.execution_epoch
         value = await settings.host.read(admission)
-        durable = "rotation_product" not in request and "note_revision" not in request
+        durable = "rotation_product" not in request
         product = request.get(
-            "rotation_product", "Note" if type(request["message"]) is NoteMessage else "Flagship"
+            "rotation_product",
+            "Note" if type(request["message"]) is NoteMessage else "Flagship",
         )
         virtual_note = product == "Note" and request["target"] == VIRTUAL_NOTE_PLAYBACK_TARGET_ID
         if value.context[2] != request["collection"] or (
@@ -444,17 +463,26 @@ class ConnectedPublication:
         document = value.document()
         from .execution_targets import (
             capture,
-            capture_note_rotation,
+            capture_virtual_note_target,
             publication_visibility_stamp,
             publication_visible,
         )
 
         target_binding = (
-            await capture_note_rotation(library, target)
+            await capture_virtual_note_target(library, target)
             if virtual_note
             else capture(library, document, binding, target, self.resolve, product=product)
         )
         native, coordinator = target_binding.native, target_binding.coordinator
+        from .playground_presentation import AssistantPlaygroundTarget
+
+        virtual_revision = (
+            coordinator.current_revision
+            if durable
+            and not virtual_note
+            and isinstance(target_binding.descriptor, AssistantPlaygroundTarget)
+            else None
+        )
         if not virtual_note and not publication_visible(library, native):
             raise LibraryError("publication_target_unavailable")
         visibility_stamp = None if virtual_note else publication_visibility_stamp(library, native)
@@ -463,7 +491,11 @@ class ConnectedPublication:
         blocked = is_quiet(quiet, self.clock(), zone)
         if (
             blocked
-            and evaluate(access.principal, "ApproveQuietHoursOverride", Resource("SharedSettings"))
+            and evaluate(
+                access.principal,
+                "ApproveQuietHoursOverride",
+                Resource("SharedSettings"),
+            )
             != "ConfirmationRequired"
         ):
             raise LibraryError("quiet_hours_active")
@@ -474,6 +506,7 @@ class ConnectedPublication:
                     json.loads(request["message"].to_json()),
                     request["options"],
                     request.get("source_id"),
+                    *([request["note_revision"]] if "note_revision" in request else []),
                 ],
                 sort_keys=True,
                 separators=(",", ":"),
@@ -521,10 +554,14 @@ class ConnectedPublication:
         )
         source = request.get("source_id")
         saver = (
-            await self._source_saver(access, source, request["message"])
+            await self.capture_source_saver(access, source, request["message"])
             if source is not None
             else None
         )
+        if access.actor.controller:
+            publisher = access.actor.user if "note_revision" in request else ASSISTANT_ACTOR
+        else:
+            publisher = computer_actor(access.actor.client)
         row = dict(
             target_binding=target_binding,
             receipt=receipt,
@@ -532,9 +569,7 @@ class ConnectedPublication:
             required_source=source if access.actor.controller else None,
             actor=access.actor.digest,
             access=access,
-            publisher=ASSISTANT_ACTOR
-            if access.actor.controller
-            else computer_actor(access.actor.client),
+            publisher=publisher,
             settings=settings,
             settings_epoch=settings_epoch,
             role_epoch=self.connected.authority.store.execution_epoch,
@@ -551,6 +586,8 @@ class ConnectedPublication:
         )
         if "note_revision" in request:
             row["note_revision"] = request["note_revision"]
+        if virtual_revision is not None:
+            row["virtual_revision"] = virtual_revision
         self.check_target(row, admission)
         self.permits[receipt["permit"]] = row
         return dict(receipt)

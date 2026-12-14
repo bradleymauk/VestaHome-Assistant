@@ -15,7 +15,7 @@ from .frontend_targets import shared_execution_required
 from .library_database import LibraryStorageError
 from .library_host import DATA_KEY
 from .library_websocket import _RequestLease
-from .note_schedule_request import note_schedule_request
+from .note_schedule_request import execute_note_schedule
 from .publication_author import ASSISTANT_ACTOR
 from .schedule_runtime import ScheduleRuntime
 from .schedule_wire import NATIVE_SCHEDULE_MAX_BYTES, decode_request, encode, validate_request
@@ -38,19 +38,7 @@ def setup_schedules(hass, owner):
         elif getattr(owner, "connected_library", None) is not None:
             raise ScheduleError("quiet_hours_unavailable")
 
-    async def dispatch_note(now, *, started):
-        async def review(rows):
-            connected = owner.connected_library
-            if connected is None:
-                raise ScheduleError("connected_policy_required")
-            return await connected.review_note_schedule_execution(rows)
-
-        await note.dispatch_schedules(
-            now, started=started, review_owned=review if shared_execution_required(owner) else None
-        )
-
     if owner.scheduler is None:
-        note = getattr(owner, "note_playground", None)
         owner.scheduler = ScheduleRuntime(
             owner.service,
             resolve,
@@ -59,7 +47,7 @@ def setup_schedules(hass, owner):
             prepare_shared_settings=prepare_settings,
             target_visible=lambda identity: board_visible(hass, identity),
             target_visibility_stamp=lambda identity: board_visibility_stamp(hass, identity),
-            dispatch_additional_target=dispatch_note if note is not None else None,
+            virtual_note_host=owner,
             direct_note_allowed=lambda: not shared_execution_required(owner),
         )
         from .native_rotation_host import NativeRotationHost
@@ -176,12 +164,14 @@ async def websocket_schedules(hass, connection, msg):
                 else:
                     if "collection" in request:
                         raise ScheduleError("connected_policy_required")
-                    result = await note_schedule_request(
-                        note,
-                        request,
-                        hass.config.time_zone,
-                        note_admission,
-                        user_id=getattr(user, "id", None),
+                    result = encode(
+                        await execute_note_schedule(
+                            note,
+                            request,
+                            hass.config.time_zone,
+                            note_admission,
+                            actor_id=getattr(user, "id", None),
+                        )
                     )
                 note_admission()
             elif request.get("op") in (

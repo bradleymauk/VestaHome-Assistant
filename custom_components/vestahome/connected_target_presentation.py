@@ -2,14 +2,17 @@
 
 import unicodedata
 
+from .domain.history import NOTE_HISTORY_TARGET
 from .domain.library import LibraryError
 
 
-def capture(native, icons=None):
-    """Read native device assignments, preserving actual room display names."""
+def capture(native, icons=None, *, appearance_for=None, read_display_names=None):
+    """Read native room and name overrides without changing the saved profile."""
     areas = {row["area_id"]: row["name"] for row in native.areas()}
+    boards = native.capture()
+    names = read_display_names(boards) if read_display_names is not None else {}
     result = {}
-    for row in native.capture():
+    for row in boards:
         if row.area_id is not None and row.area_id not in areas:
             raise LibraryError("shared_board_registry_changed")
         location = "" if row.area_id is None else areas[row.area_id]
@@ -28,7 +31,17 @@ def capture(native, icons=None):
             or any(unicodedata.category(char) in {"Cc", "Cs"} for char in icon)
         ):
             icon = None
-        result[row.entry_id] = ("playground" if row.virtual else "physical", location, icon)
+        presentation = ("playground" if row.virtual else "physical", location, icon)
+        appearance = appearance_for(row.entry_id) if appearance_for is not None else None
+        appearance = appearance if appearance in ("Black", "White") else None
+        name = names.get(row.entry_id)
+        if name is not None:
+            presentation = (*presentation, appearance, name)
+        elif appearance is not None:
+            presentation = (*presentation, appearance)
+        result[row.entry_id] = presentation
+    if NOTE_HISTORY_TARGET in names:
+        result[NOTE_HISTORY_TARGET] = ("playground", "", None, None, names[NOTE_HISTORY_TARGET])
     return result
 
 
@@ -38,6 +51,13 @@ def row(snapshot, native, kind):
     if value is None or value[0] != kind:
         raise LibraryError("publication_target_unavailable")
     result = dict(kind=kind, location=value[1])
-    if len(value) == 3 and value[2] is not None:
+    if len(value) >= 3 and value[2] is not None:
         result["location_icon"] = value[2]
+    if len(value) >= 4 and value[3] is not None:
+        result["appearance"] = value[3]
     return result
+
+
+def display_name(snapshot, native, fallback):
+    value = snapshot.get(native) if snapshot is not None else None
+    return value[4] if value is not None and len(value) == 5 else fallback

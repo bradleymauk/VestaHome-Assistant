@@ -10,15 +10,49 @@ export const libraryMoveFloor=(product,kind)=>product==='Note'
   ?kind==='rotations'?'note_rotations':'notes'
   :kind;
 
+export const libraryBoardEditFloor=product=>product==='Note'?'note_edits':'board_edits';
+export const libraryRotationChangeFloor=product=>product==='Note'?'note_rotation_changes':'rotation_changes';
+
 function matchesPeerDelta(delta,base,policy){
   return delta?.format===1&&delta.collection===policy.collection
     &&delta.policy_revision===policy.policy_revision&&delta.base_generation===base
     &&delta.generation===policy.generation&&delta.category_order===null&&delta.categories===undefined;
 }
 
+// A committed edit can retain a frame only when the receipt proves the exact
+// reviewed row and this same authority has observed the next generation.
+export function verifiedSavedBoardEdit(result,base,policy,prior,expected,product){
+  const delta=result?.delta,reference=result?.references?.[0];
+  if(!prior||prior.is_original===true||result?.status!=='committed'||result.affected!=null
+    ||result.references?.length!==1||!matchesPeerDelta(delta,base,policy)||result.generation!==policy.generation
+    ||peerGenerationGap(policy,base)!==1n||Object.keys(delta).length!==7
+    ||!Array.isArray(delta.entries)||delta.entries.length!==1)return null;
+  const [row]=delta.entries;
+  if(!row||row.id!==prior.id||row.id!==reference.id||!stamp(prior.revision)||!stamp(row.revision)
+    ||row.revision!==reference.revision||BigInt(row.revision)!==BigInt(prior.revision)+1n
+    ||row.name!==expected.name||row.category_id!==expected.category||row.device_type!==product
+    ||row.is_original!==false||row.trashed!==false||row.frame_unchanged!==true||Object.hasOwn(row,'message'))return null;
+  return row;
+}
+
 export function peerGenerationGap(policy,base){
   if(!stamp(policy?.generation)||!stamp(base))return 0n;
   return BigInt(policy.generation)-BigInt(base);
+}
+
+export function verifiedRotationPeerRows(delta,base,policy,{note=false}={}){
+  const gap=peerGenerationGap(policy,base);
+  if(gap<1n||gap>128n||!matchesPeerDelta(delta,base,policy)||delta.product!==(note?'Note':undefined)
+    ||Object.keys(delta).length!==(note?10:9)||!Array.isArray(delta.entries)||delta.entries.length
+    ||!Array.isArray(delta.rotations)||!Array.isArray(delta.rotation_categories))return null;
+  const {rotations,rotation_categories:categories}=delta;
+  if(!rotations.length&&!categories.length||rotations.length+categories.length>32||categories.length>gap)return null;
+  const identities=new Set();
+  for(const row of [...rotations,...categories]){
+    if(typeof row?.id!=='string'||!stamp(row.revision)||row.revision==='0'||identities.has(row.id))return null;
+    identities.add(row.id);
+  }
+  return {rotations,categories};
 }
 
 export function verifiedBoardRenameRows(delta,base,policy,{note=false}={}){
@@ -33,6 +67,24 @@ export function verifiedBoardRenameRows(delta,base,policy,{note=false}={}){
     if(typeof row?.id!=='string'||typeof row.category_id!=='string'||!stamp(row.revision)||row.revision==='0'
       ||row.trashed!==false||typeof row.name!=='string'||Object.keys(row).length!==5||seen.has(row.id))return null;
     seen.add(row.id);
+  }
+  return rows;
+}
+
+export function verifiedBoardEditRows(delta,base,policy,{note=false}={}){
+  if(!matchesPeerDelta(delta,base,policy)||delta.product!==(note?'Note':undefined)
+    ||Object.keys(delta).length!==(note?10:9)||!Array.isArray(delta.entries)||delta.entries.length
+    ||!Array.isArray(delta.board_edits))return null;
+  const gap=peerGenerationGap(policy,base),rows=delta.board_edits;
+  if(gap<1n||gap>128n||rows.length>32||rows.length>gap)return null;
+  const seen=new Set(),positions=new Set();
+  for(const row of rows){
+    if(typeof row?.id!=='string'||typeof row.category_id!=='string'||!stamp(row.revision)||row.revision==='0'
+      ||row.trashed!==false||typeof row.name!=='string'||Object.keys(row).length!==8||seen.has(row.id)
+      ||typeof row.captured_utc!=='string'||!Number.isFinite(Date.parse(row.captured_utc))
+      ||!Number.isSafeInteger(row.position)||row.position<0||positions.has(row.position)
+      ||!Array.isArray(row.tags)||row.tags.length>5||row.tags.some(tag=>typeof tag!=='string'||tag.length===0))return null;
+    seen.add(row.id);positions.add(row.position);
   }
   return rows;
 }
@@ -124,6 +176,25 @@ export function projectBoardPeerWindow(previous,categories,generation,delta,{cat
     return entries&&{entries,categories:{...categories,generation},retainsBoardWindow:true};
   }
   if(!delta?.counts)return null;
+  if(delta.edits){
+    if(trashed)return {entries:previous,categories:{...categories,generation},retainsBoardWindow:true};
+    if(categories.counts.active!==delta.counts.active)return null;
+    const byId=new Map(previous.map(row=>[row.id,row]));
+    // A recaptured Board may jump over a cursor. Let the scoped read supply
+    // the new anchors instead of carrying obsolete page positions forward.
+    if(delta.edits.some(edit=>{
+      const row=byId.get(edit.id);
+      return row?edit.captured_utc!==row.captured_utc:!category||edit.category_id===category;
+    }))return null;
+    const moves=delta.edits.map(({id,category_id,revision})=>({id,category_id,revision}));
+    const next=projectBoardMovePresentation(previous,categories,category,savedId,generation,{rows:moves,counts:delta.counts},false);
+    if(!next||hasContinuation&&!next.retainsBoardWindow)return null;
+    const edits=new Map(delta.edits.map(edit=>[edit.id,edit]));
+    return {...next,entries:next.entries.map(row=>{
+      const edit=edits.get(row.id);
+      return edit?{...row,name:edit.name,tags:edit.tags}:row;
+    })};
+  }
   const next=projectBoardMovePresentation(previous,categories,category,savedId,generation,delta,trashed);
   return next&&(!hasContinuation||next.retainsBoardWindow)?next:null;
 }

@@ -1,7 +1,7 @@
 """Independent shared color-field math; no HA, SQL, entropy or provider access."""
 
 from .graphic_catalog import COLORS
-from .message import LogicalMessage
+from .message import NOTE_COLUMNS, NOTE_ROWS, LogicalMessage, NoteMessage
 from .values import COLUMNS, ROWS
 
 _MODULUS = 2147483647
@@ -49,8 +49,8 @@ class _Stream:
         return value * (1.0 / _MODULUS)
 
 
-def create_color_pattern(color, random_colors, density, seed):
-    """Return all 132 logical cells for one explicit seed and finite density."""
+def create_color_pattern(color, random_colors, density, seed, *, product="Flagship"):
+    """Return a complete product-sized frame for one seed and finite density."""
     if (
         type(color) is not str
         or color not in COLORS
@@ -59,16 +59,18 @@ def create_color_pattern(color, random_colors, density, seed):
         or not 0 <= density <= 1
         or type(seed) is not int
         or not -(2**31) <= seed < 2**31
+        or product not in ("Flagship", "Note")
     ):
         raise ColorPatternError()
     placement, paint = _Stream(seed), _Stream(_signed(seed ^ 0x9E3779B9))
+    row_count, column_count = (NOTE_ROWS, NOTE_COLUMNS) if product == "Note" else (ROWS, COLUMNS)
     rows = []
-    for _row in range(ROWS):
+    for _row in range(row_count):
         cells = []
-        for _column in range(COLUMNS):
+        for _column in range(column_count):
             if placement.sample() < density:
                 cells.append(COLORS[int(paint.sample() * 8)] if random_colors else color)
             else:
                 cells.append("Blank")
         rows.append(cells)
-    return LogicalMessage(rows)
+    return NoteMessage(rows) if product == "Note" else LogicalMessage(rows)

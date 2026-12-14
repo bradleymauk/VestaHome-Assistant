@@ -14,14 +14,17 @@ class LibraryShutdown:
         self.rotations = ()
         self.native_rotations = None
         self.configuration = None
-        self.adoption = None
         self.native_metadata = None
         self.native_metadata_task = None
+        self.activity_task = None
 
     def begin(self):
         owner = self.owner
         # Publish completion before callbacks; no caller cancellation owns this task.
         owner._stop_task = asyncio.create_task(self.drain(), name="vestahome-stop")
+        activity_delivery = getattr(owner.service, "publication_activity", None)
+        if activity_delivery is not None:
+            self.activity_task = self.call(activity_delivery.begin_close)
         changes = getattr(owner, "refresh_changes", None)
         if changes is not None:
             self.call(changes.close)
@@ -30,9 +33,7 @@ class LibraryShutdown:
             self.native_metadata_task = self.native_metadata.task
             self.call(self.native_metadata.begin_close)
         self.configuration = getattr(owner.board_configuration, "pending", None)
-        self.adoption = getattr(owner.adoption, "_task", None)
         self.call(owner.board_configuration.begin_close)
-        self.call(owner.adoption.disable)
         for participant in (owner.shared_settings, owner.board_provisioning):
             if participant is not None:
                 host = participant.host
@@ -84,6 +85,7 @@ class LibraryShutdown:
 
     async def drain(self):
         owner = self.owner
+        await self.settle((self.activity_task,))
         if self.native_metadata is not None:
             await self.attempt(self.native_metadata.stop)
             await self.settle((self.native_metadata_task,))
@@ -101,8 +103,6 @@ class LibraryShutdown:
         if self.native_rotations is not None:
             await self.attempt(self.native_rotations.close)
         await self.settle(self.rotations, allow_cancelled=True)
-        await self.attempt(owner.adoption.drain)
-        await self.settle((self.adoption,))
         for participant, pending in self.participants:
             await self.attempt(participant.stop)
             await self.settle((pending,))

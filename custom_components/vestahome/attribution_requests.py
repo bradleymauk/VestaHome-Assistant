@@ -2,38 +2,24 @@
 
 from .attribution_store import COMPUTER_ACTOR, attributed
 from .author_presentation import present
-from .library_wire import parse, token
 
 
-def request(call, store, actor, payload, *, schedule=False, computer=None, library=None):
-    def project():
-        encoded = call()
-        scope = library.validate_startup().collection_id if library is not None else None
-        return present(encoded, store, scope=scope)
-
+def schedule(call, store, actor, payload, *, computer=None):
     if store is None or actor is None:
-        return project()
-    if schedule:
-        from .schedule_wire import parse as parse_schedule
+        return present(call(), store)
+    from .schedule_wire import parse
 
-        value = parse_schedule(payload, native_original=True)
-    else:
-        value = parse(payload)
+    value = parse(payload, native_original=True)
     op = value.get("op") if type(value) is dict else None
-    if schedule and op in ("create", "edit", "delete", "quiet"):
-        action, subject = (
-            "schedule_" + op,
-            (value["id"] + ":" if "id" in value else "") + value["request_id"],
-        )
-        creator = value.get("id") if op == "create" else None
-    elif not schedule and op == "execute":
-        action, subject, creator = value.get("command"), token(value.get("token")).nonce, None
-    else:
-        return project()
+    if op not in ("create", "edit", "delete", "quiet"):
+        return present(call(), store)
+    action = "schedule_" + op
+    subject = (value["id"] + ":" if "id" in value else "") + value["request_id"]
+    creator = value["id"] if op == "create" else None
     with attributed(store, actor, action, subject, creator=creator):
         current = COMPUTER_ACTOR.set(computer)
         try:
-            return project()
+            return present(call(), store)
         finally:
             COMPUTER_ACTOR.reset(current)
 

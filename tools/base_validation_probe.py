@@ -47,8 +47,8 @@ def measure(count):
             for mode in order:
                 _immutable_baseline.cache_clear()
                 selects = 0
-                owner = InstallationRepository(
-                    fixture.repository.database._path, connected_fresh=True
+                owner = InstallationRepository.for_catalog_fixture(
+                    fixture.repository.database._path
                 )
                 with (
                     patch.object(

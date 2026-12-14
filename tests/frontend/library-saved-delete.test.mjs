@@ -47,22 +47,6 @@ test('Deleted Ctrl-toggle back to one board revalidates the remaining board for 
   await assert.rejects(value.selectDeletedItem(entries[1],{ctrlKey:true}),{code:'stale_revision'});assert.equal(value.selected,null);
 });
 
-test('Named Cancel-first review captures immutable exact IDs without mutation or payload reads',()=>documentRows(async()=>{
-  const {value,nodes,events,entries}=fixture();value.client.get=()=>assert.fail('Review is metadata-only');
-  await value.openSavedDeletion();assert.deepEqual(value.bulkCapture.entries.map(entry=>entry.id),['one','two']);assert.equal(value.bulkCapture.command,'delete_selected');assert.equal(value.purgeMode,'delete-selected');
-  assert.deepEqual(nodes.get('[data-recovery-items]').children.map(row=>row.textContent),['Board one','Board two']);assert.match(nodes.get('p').textContent,/Deleted/);assert.equal(events.at(-1),'cancel-focus');assert.equal(events.some(event=>event.command),false);
-  entries[0].name='Newer name';value.savedSelection=new Set(['three']);assert.equal(value.bulkCapture.entries[0].name,'Board one');assert.ok(Object.isFrozen(value.bulkCapture.entries[0]));
-  await value.deleteBulkSelection();assert.deepEqual(events.find(event=>event.command),{command:'delete_selected',args:{identities:['one','two'],generation:'8'}});assert.equal(value.undo.length,0);assert.equal(value.bulkCapture,null);
-}));
-
-test('Off-page, original, stale-generation and unresolved captures cannot acquire deletion consent',()=>documentRows(async()=>{
-  for(const mode of ['offpage','original','generation','unresolved','wrong-view']){
-    const {value,events}=fixture();if(mode==='offpage')value.savedSelection.add('offpage');if(mode==='original')value.pageEntries[0].is_original=true;if(mode==='generation')value.client.page=async()=>({generation:'9'});if(mode==='unresolved')value.client.unresolved=true;if(mode==='wrong-view')value.view='boards';
-    if(['unresolved','wrong-view'].includes(mode))await value.openSavedDeletion();else await assert.rejects(value.openSavedDeletion(),{code:mode==='generation'?'stale_generation':'invalid_saved_selection'});
-    assert.equal(value.bulkCapture,undefined);assert.equal(events.includes('show'),false);assert.equal(events.some(event=>event.command),false);
-  }
-}));
-
 test('Committed batch refresh failure and recovered receipt never resubmit deletion',async()=>{
   const {value,nodes,events}=fixture();value.items=async()=>{throw {code:'library_unavailable'};};
   await value.finishBulkDeletion({affected:'2'},()=>{});assert.match(nodes.get('[data-error]').textContent,/committed.*do not repeat/);assert.equal(value.savedSelection.size,0);

@@ -6,7 +6,7 @@ import {LiveBoardFavorite} from '../../custom_components/vestahome/frontend/live
 import {boardIdentityStyles} from '../../custom_components/vestahome/frontend/board-identity.js';
 
 function fixture({favorite=null}={}){
-  const before={version:1,revision:'2',preferred_entry_id:favorite,boards:[{entry_id:'one',name:'One',virtual:true,available:true,appearance:'Black'},{entry_id:'two',name:'Two',virtual:false,available:true,appearance:'White'}]};
+  const before={version:2,revision:'2',baseline:'a'.repeat(64),areas:[],recovery:null,preferred_entry_id:favorite,boards:[{entry_id:'one',name:'One',virtual:true,available:true,appearance:'Black',device_id:null,area_id:null,polling:false},{entry_id:'two',name:'Two',virtual:false,available:true,appearance:'White',device_id:null,area_id:null,polling:false}]};
   const calls=[],attrs={},button={setAttribute:(key,value)=>attrs[key]=value};let release;
   const workspace={isConnected:true,entryId:'one',capabilities:{boards:before.boards,preferred_entry_id:favorite},hass:{connection:{connected:true},user:{id:'synthetic-admin',is_admin:true}},shadowRoot:{querySelector:()=>button}};
   workspace.hass.callWS=async command=>{calls.push(command);return command.action==='read'?structuredClone(before):new Promise(resolve=>release=resolve);};
@@ -14,11 +14,11 @@ function fixture({favorite=null}={}){
   return {owner,workspace,calls,attrs,before,complete:(entry='one')=>release({...before,revision:'3',preferred_entry_id:entry})};
 }
 
-test('Main favorite saves only the startup preference with an exact settings revision and unchanged appearances',async()=>{
+test('Main favorite sends only the startup target and reviewed management baseline',async()=>{
   const f=fixture(),draft={retained:true};f.workspace.draft=draft;
   const saving=f.owner.save();await Promise.resolve();await Promise.resolve();
   assert.equal(f.owner.busy,true);assert.equal(f.owner.button.disabled,true);await f.owner.save();assert.equal(f.calls.length,2);
-  assert.deepEqual(JSON.parse(f.calls[1].settings),{revision:'2',preferred_entry_id:'one',appearances:[{entry_id:'one',appearance:'Black'},{entry_id:'two',appearance:'White'}]});
+  assert.deepEqual(f.calls[1],{type:'vestahome/board_management',action:'set_startup',settings:JSON.stringify({revision:'2',baseline:'a'.repeat(64),preferred_entry_id:'one'})});
   f.complete();await saving;assert.equal(f.attrs['aria-pressed'],'true');assert.equal(f.workspace.entryId,'one');assert.equal(f.workspace.draft,draft);assert.equal(f.owner.failures,undefined);assert.equal(f.owner.client.uncertain,false);
 });
 
@@ -28,7 +28,7 @@ test('A physical Note uses the same startup favorite command and reviewed revisi
   f.workspace.notePlayground={active:true,physicalTarget:physical};
   const saving=f.owner.button.onclick();
   await Promise.resolve();await Promise.resolve();
-  assert.deepEqual(f.calls.map(call=>call.type),['vestahome/board_settings','vestahome/board_settings']);
+  assert.deepEqual(f.calls.map(call=>call.type),['vestahome/board_management','vestahome/board_management']);
   assert.equal(JSON.parse(f.calls[1].settings).preferred_entry_id,'two');
   f.complete('two');await saving;
   assert.equal(f.attrs['aria-pressed'],'true');
@@ -40,7 +40,7 @@ test('Virtual Note and Flagship use one startup preference and a hidden Note can
   const note=f.workspace.notePlayground={active:true,canBrowse:true,snapshot:{visible:true}};
   const saving=f.owner.button.onclick();
   await Promise.resolve();await Promise.resolve();
-  assert.deepEqual(f.calls.map(call=>call.type),['vestahome/board_settings','vestahome/board_settings']);
+  assert.deepEqual(f.calls.map(call=>call.type),['vestahome/board_management','vestahome/board_management']);
   assert.equal(JSON.parse(f.calls[1].settings).preferred_entry_id,VIRTUAL_NOTE_STARTUP_ENTRY_ID);
   f.complete(VIRTUAL_NOTE_STARTUP_ENTRY_ID);await saving;
   assert.equal(f.attrs['aria-pressed'],'true');
@@ -121,11 +121,11 @@ test('Reopening a target after dispatch requires a verified favorite read and ne
   assert.equal(f.attrs['aria-pressed'],'false');
   assert.equal(f.owner.needsReview,true);
   await f.owner.save();
-  assert.deepEqual(f.calls.map(call=>call.action),['read','save']);
+  assert.deepEqual(f.calls.map(call=>call.action),['read','set_startup']);
 });
 
 test('A lost favorite reply retains uncertainty and repeated clicks cannot resend',async()=>{
-  const f=fixture();f.workspace.hass.callWS=async command=>{f.calls.push(command);if(command.action==='save')throw new Error('synthetic transport loss');return f.before;};
+  const f=fixture();f.workspace.hass.callWS=async command=>{f.calls.push(command);if(command.action==='set_startup')throw new Error('synthetic transport loss');return f.before;};
   await f.owner.save();await f.owner.save();assert.equal(f.calls.length,2);assert.equal(f.owner.client.uncertain,true);assert.equal(f.owner.failures,1);assert.equal(f.attrs['aria-pressed'],'false');
 });
 
@@ -159,7 +159,7 @@ test('A dispatched favorite stays bound to its original admin across an actor ch
   f.workspace.hass={...f.workspace.hass,user:originalAdmin};
   assert.equal(f.owner.needsReview,true);
   await f.owner.save();
-  assert.deepEqual(f.calls.map(call=>call.action),['read','save']);
+  assert.deepEqual(f.calls.map(call=>call.action),['read','set_startup']);
 });
 
 test('Board type and finish reserve the same left-aligned column',()=>{
@@ -175,4 +175,17 @@ test('Checking an uncertain favorite reads current settings without replaying a 
 test('Failed favorite review keeps uncertainty and the popup available',async()=>{
   const f=fixture();f.owner.client.uncertain=true;f.owner.reviewActors.add(f.workspace.hass.user.id);f.workspace.hass.callWS=async()=>{throw new Error('synthetic failure');};const feedback={textContent:''};let closed=0;
   f.owner.dialog={close:()=>closed++,querySelector:()=>feedback};await f.owner.check();assert.equal(f.owner.client.uncertain,true);assert.equal(closed,0);assert.match(feedback.textContent,/Check the connection/);
+});
+
+test('A pending Board Settings save blocks startup writes and keeps the review open',async()=>{
+  const f=fixture(),feedback={textContent:''};
+  f.before.recovery={can_finish:true,requested:{preferred_entry_id:null,boards:[]}};
+  await f.owner.save();
+  assert.deepEqual(f.calls.map(call=>call.action),['read']);
+  assert.equal(f.owner.needsReview,true);
+  f.owner.dialog={close:()=>assert.fail('Pending save still needs review'),querySelector:()=>feedback};
+  await f.owner.check();
+  assert.deepEqual(f.calls.map(call=>call.action),['read','read']);
+  assert.equal(f.owner.needsReview,true);
+  assert.match(feedback.textContent,/pending Board Settings save/);
 });

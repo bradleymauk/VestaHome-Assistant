@@ -41,7 +41,7 @@ class RotationProfile(BulkProfile):
             for owner, name, label in (
                 (rotation_records, "read", "rotation.decode"),
                 (rotation_records, "write", "rotation.full_write"),
-                (SavedRotation, "to_json", "rotation.encode"),
+                (SavedRotation, "to_storage_json", "rotation.encode"),
                 (saved_rotation, "_decode_saved_rotation", "rotation.from_json"),
             ):
                 stack.enter_context(

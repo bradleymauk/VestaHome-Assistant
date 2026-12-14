@@ -1,4 +1,4 @@
-import {rotationCategoryOptions,rotationCategoryDisplayName,rotationDisplayCategories} from './rotation-metadata.js';
+import {groupRotationsByCategory,rotationCategoryOptions,rotationCategoryDisplayName,rotationDisplayCategories} from './rotation-metadata.js';
 import {ROTATION_LABELS} from './board-labels.js';
 import {recordNavigationIndex} from './record-navigation.js';
 import {beginLibraryTiming} from './library-timing.js';
@@ -33,7 +33,7 @@ export class RotationNavigation{
     if(unchanged)return;
     this.categories=categories;this.items=items;this.options=rotationCategoryOptions(categories);
     if(this.order&&collection)this.options=this.order.project(collection,this.options,categories.find(row=>row.parent===null)?.id);
-    this.byCategory=new Map();for(const item of items){let group=this.byCategory.get(item.category_id);if(!group){group=[];this.byCategory.set(item.category_id,group);}group.push(item);}
+    this.byCategory=groupRotationsByCategory(items);
     if(this.selected!==''&&!categories.some(row=>row.id===this.selected))this.selected='';
     this.render();
   }
