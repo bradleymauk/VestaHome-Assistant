@@ -168,7 +168,7 @@ async def test_virtual_publish_refresh_reload_never_contacts_a_provider(hass, pl
         assert refreshed["result"]["playground_transition"] is None
         owner = hass.data[DATA_KEY]
         items = (await connected(owner, "items"))["entries"]
-        assert len(items) == 30 and all(item["is_original"] for item in items)
+        assert [(item["name"], item["is_original"]) for item in items] == [("Color field", True)]
         assert await hass.config_entries.async_reload(playground.entry_id)
         assert playground.runtime_data.data == target
         assert playground.runtime_data.visual_transition is None

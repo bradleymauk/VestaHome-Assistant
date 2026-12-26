@@ -49,14 +49,13 @@ async def prepare_creation(hass, client, responses):
 
 async def test_browser_admission_denial_is_not_reported_as_storage_failure(hass, library):
     client, responses = connection(hass)
-    with (
-        patch.object(library, "connected_library", object()),
-        patch(
-            "custom_components.vestahome.connected_library_browser.request",
-            new=AsyncMock(side_effect=LibraryError("unauthorized")),
-        ),
-    ):
+    assert library.connected_library is not None
+    with patch(
+        "custom_components.vestahome.connected_library_browser.request",
+        new=AsyncMock(side_effect=LibraryError("unauthorized")),
+    ) as denied:
         reply = await call(hass, client, responses, payload={"version": 2, "op": "policy"})
+    denied.assert_awaited_once()
     assert reply["success"] is False
     assert reply["error"]["code"] == "unauthorized"
 
