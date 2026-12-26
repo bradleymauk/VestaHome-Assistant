@@ -262,6 +262,10 @@ async def test_native_publication_listener_updates_only_on_ha_loop(hass, playgro
     from custom_components.vestahome.native_status import owner
 
     status = owner(hass, playground)
+    # The initial metadata refresh also notifies listeners. Let it settle
+    # before counting notifications from a single publication.
+    await hass.async_block_till_done()
+    assert status.published is None
     loop_thread = threading.get_ident()
     calls = []
 
