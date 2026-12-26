@@ -246,6 +246,39 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
             row,
         )
 
+    async def test_empty_installed_ledger_needs_no_handoff_for_native_reads(self):
+        from custom_components.vestahome.domain.library import LibraryError
+
+        hass, owner, _ = self.fixture()
+        binding = NS(available=("target",), native={"target": "virtual"})
+        owner.connected_schedules = NS(bindings=lambda: binding)
+        checks = []
+        access = NS(check=lambda: checks.append(True))
+        owner.connected_library = NS(authority=NS(capture=lambda _actor: access))
+        owner.service._startup_collection = "current"
+        store = owner.service._schedules
+        empty = dict(state="ready", entries=[], has_existing_data=False)
+        store.snapshot = lambda: empty
+        store.read_active_virtual_note = store.snapshot
+        read = NativeRead(hass)
+        for note in (False, True):
+            for status in (False, True):
+                rows, _ = await read.schedules(
+                    calendar=not status, virtual_note=note, active_for=("virtual",), status=status
+                )
+                self.assertEqual(rows, [])
+        self.assertEqual(len(checks), 4)
+        for change in (
+            dict(has_existing_data=True),
+            dict(note_entries=[]),
+            dict(note_receipts=[]),
+            dict(connected=dict(collection="different")),
+            dict(state="failed"),
+        ):
+            store.snapshot = lambda value=empty | change: value
+            with self.assertRaisesRegex(LibraryError, "native_metadata_unavailable"):
+                await read.schedules(status=True)
+
     async def test_calendar_expansion_runs_on_worker_and_closes_current_scope(self):
         hass, owner, row = self.fixture()
         entered, release = threading.Event(), threading.Event()

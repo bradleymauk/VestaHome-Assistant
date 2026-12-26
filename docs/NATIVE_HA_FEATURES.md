@@ -161,6 +161,13 @@ Rotation. **None scheduled** means there is no upcoming public publication
 for that board. Otherwise, Next scheduled publication shows the due time in
 Home Assistant's local time zone. A failed check can still show Unavailable.
 
+Playground setup can register the publication database before an administrator
+enables shared scheduling. During this interval, native calendars and status
+may report an empty schedule only when the validated ledger has no occurrences
+or receipts for either product. An empty page for one target is insufficient.
+A different collection or an unbound ledger with existing records still fails
+closed. A native read never enables scheduling or transfers ownership.
+
 For time-based automations, use the **Next scheduled publication time**
 diagnostic. It retains the original timestamp entity and is hidden by default
 on new devices. If visible, its value is Unknown when there is no timestamp.

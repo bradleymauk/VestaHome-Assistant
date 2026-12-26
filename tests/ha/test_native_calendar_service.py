@@ -20,7 +20,6 @@ from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers import entity_registry
 from homeassistant.util import dt as dt_util
 
-from custom_components.vestahome.board_settings_host import board_visibility_stamp
 from custom_components.vestahome.const import DOMAIN
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.domain.scheduling import default_quiet
@@ -35,6 +34,12 @@ async def native_calendar(hass, playground, monkeypatch):
     assert directory.is_relative_to(Path(__file__).resolve().parents[2] / "artifacts/ha-tests")
     library = hass.data[DATA_KEY]
     assert library.connected_library is not None
+    # Drain startup reads before changing discovery. A late first refresh must
+    # not race a calendar request or capture the fixture's replacement bindings.
+    await hass.async_block_till_done()
+    status = status_owner(hass, playground)
+    await status.async_refresh()
+    assert status.last_update_success
     target = str(uuid4())
     binding = NS(available=(), native={})
     virtual = NS(identity=target, native=playground.entry_id)
@@ -58,12 +63,6 @@ async def native_calendar(hass, playground, monkeypatch):
         changes.setattr(library.service._schedules, "read_active_targets", read_active_targets)
         changes.setattr(playground.runtime_data, "async_publish", forbidden)
         changes.setattr(playground.runtime_data, "async_request_refresh", forbidden)
-        status_owner(hass, playground).async_set_updated_data(
-            {
-                "next_publication": None,
-                "visibility_stamp": board_visibility_stamp(hass, playground.entry_id),
-            }
-        )
         registry = entity_registry.async_get(hass)
         state.entity_id = registry.async_get_entity_id(
             "calendar", DOMAIN, f"{playground.entry_id}_schedule"
@@ -241,16 +240,16 @@ async def sql_calendar(hass, native_calendar, monkeypatch):
     )
 
     def seed():
-        store.initialize(
-            connected=dict(
+        def populate(value):
+            # Installed Note setup already registered the shared ledger. Bind
+            # that empty ledger in place before adding connected occurrences.
+            assert "connected" not in value and not value["entries"] and not value["receipts"]
+            value["connected"] = dict(
                 collection=library.service._startup_collection,
                 executor=str(uuid4()),
                 zone="UTC",
-            ),
-            quiet=default_quiet(),
-        )
-
-        def populate(value):
+            )
+            value["quiet"] = default_quiet()
             for private, local in ((False, "2030-01-01T12:00"), (True, "2030-01-01T13:00")):
                 identity = str(uuid4())
                 value["entries"].append(

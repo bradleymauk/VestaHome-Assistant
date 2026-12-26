@@ -12,6 +12,21 @@ from .domain.library import LibraryError
 _EMPTY_STATUS = (None, False, None)
 
 
+def _empty_before_handoff(state):
+    # Note registers the ledger before an admin enables sharing. The manifest
+    # counts even out-of-scope ordinary rows. Note keys survive if either Note
+    # table has rows, including receipts and occurrences outside this page.
+    return (
+        state["state"] == "ready"
+        and "connected" not in state
+        and state.get("has_existing_data") is False
+        and not state["entries"]
+        and not state.get("receipts")
+        and "note_entries" not in state
+        and "note_receipts" not in state
+    )
+
+
 class NativeScopeChanged(ValueError):
     """A read's captured owners retired; its result must never be reused."""
 
@@ -104,7 +119,9 @@ class NativeRead:
                 state = store.read_active_virtual_note()
             else:
                 state = store.read_active_targets(targets)
-            if state["state"] == "uninitialized":
+            if state["state"] == "uninitialized" or (
+                self.connected is not None and _empty_before_handoff(state)
+            ):
                 rows = []
             elif state["state"] != "ready":
                 raise LibraryError("native_metadata_unavailable")

@@ -96,7 +96,9 @@ async def native_carrier(hass, playground, monkeypatch):
     binding = NS(available=(), native={})
     virtual = NS(identity=target, native=playground.entry_id)
     with monkeypatch.context() as changes:
-        changes.setattr(owner, "connected_library", NS(request=request, library=owner))
+        # Background Library work still binds refresh listeners to the real repository
+        # and authority store while these service calls use the synthetic transport.
+        changes.setattr(owner.connected_library, "request", request)
         changes.setattr(owner, "connected_schedules", NS(bindings=lambda: binding))
         changes.setattr(owner, "assistant_playground", lambda: virtual, raising=False)
         yield state
