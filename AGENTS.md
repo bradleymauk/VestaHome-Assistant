@@ -1,5 +1,10 @@
 # VestaHome Assistant contributor instructions
 
+For a requested cross-product consolidation pass, maintainers with access
+should follow `docs/CONSOLIDATION_DIRECTIVE.md` in the VestaHome parent
+checkout. Keep internal review evidence and planning in private tracking.
+Standalone Assistant contributions follow the instructions here.
+
 Read README.md, docs/DEVELOPMENT.md, docs/ARCHITECTURE.md, and TODO.md before changes.
 Repository GitHub Issues own live work/backlog status; TODO.md is an index and
 historical evidence archive. Use the one private VestaHome Development Project

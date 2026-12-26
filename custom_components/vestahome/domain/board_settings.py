@@ -106,18 +106,18 @@ class BoardSettings:
     def is_visible(self, entry_id):
         return entry_id not in self.hidden
 
-    def clear_hidden_note_startup(self):
-        """Clear only the reviewed virtual Note startup preference on Hide."""
-        if self.preferred != VIRTUAL_NOTE_STARTUP_ENTRY_ID:
-            return self
-        if self.revision == MAX_REVISION:
-            raise BoardSettingsError("board_settings_limit")
-        return replace(self, revision=self.revision + 1, preferred=None, note_startup_revision=0)
-
     def select_startup(self, expected_revision, target, *, available, note_revision=None):
         """Change only the startup preference after the host verifies its target."""
         if revision(expected_revision) != self.revision:
             raise BoardSettingsError("stale_board_settings")
+        if target is None:
+            if self.preferred is None:
+                return self
+            if self.revision == MAX_REVISION:
+                raise BoardSettingsError("board_settings_limit")
+            return replace(
+                self, revision=self.revision + 1, preferred=None, note_startup_revision=0
+            )
         target = identity(target)
         if not self.is_visible(target) or (
             (type(note_revision) is not int or not 0 <= note_revision <= MAX_REVISION)

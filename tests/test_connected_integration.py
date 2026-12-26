@@ -57,7 +57,7 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
             host = LibraryHost(
                 self.open_installation(directory / "library.sqlite3"),
                 self.worker,
-                history=HistoryInstallation(directory / "history.sqlite3"),
+                history=HistoryInstallation(directory / "publication.sqlite3"),
             )
             await host.async_start()
             self.addAsyncCleanup(host.async_stop, None)
@@ -339,7 +339,17 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
             value="#A855F7",
         )
         await asyncio.wait_for(delivered.wait(), 1)
-        profile_scopes = frozenset({"computers", "history", "library", "schedules"})
+        profile_scopes = frozenset(
+            {
+                "computers",
+                "history",
+                "library",
+                "schedules",
+                "note_library",
+                "note_history",
+                "note_schedules",
+            }
+        )
         self.assertEqual(signals, [profile_scopes])
         delivered.clear()
         await self.send(
@@ -353,13 +363,7 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         await asyncio.sleep(0)
         self.assertEqual(signals, [profile_scopes])
 
-        authority_scopes = profile_scopes | {
-            "boards",
-            "note_library",
-            "note_history",
-            "note_schedules",
-            "note_current",
-        }
+        authority_scopes = profile_scopes | {"boards", "note_current"}
         await self.manage("role", "alice", "alice", role="Owner")
         await asyncio.wait_for(delivered.wait(), 1)
         self.assertEqual(signals, [profile_scopes, authority_scopes])
@@ -1033,7 +1037,10 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         target = self.directory / "bundle"
         snapshot = await self.worker(partial(content_backup.backup, self.directory, target))
         self.assertIsNotNone(snapshot.roles)
-        self.assertEqual(json.loads((target / content_backup.COMPLETE).read_bytes())["version"], 11)
+        self.assertEqual(
+            json.loads((target / content_backup.COMPLETE).read_bytes())["version"],
+            content_backup.BACKUP_VERSION,
+        )
         roles = ConnectedRoleStore(target / "roles.sqlite3")
         after = await self.worker(roles.read)
         self.assertEqual(after, before)
@@ -1041,12 +1048,6 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         self.assertIsNotNone(await self.send("bob", "get", identity=board["id"]))
 
     async def test_content_backup_retains_the_physical_publication_original(self):
-        from custom_components.vestahome.publication_originals import (
-            DATABASE,
-            REGISTRATION,
-            PublicationOriginals,
-        )
-
         operation = str(uuid4())
         actor = "a" * 64
         collection = (await self.send("alice", "policy"))["collection"]
@@ -1061,55 +1062,71 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
             fingerprint="b" * 64,
             state="uncertain",
         )
-        source = PublicationOriginals(self.directory)
-        await self.worker(partial(source.retain, actor, receipt, first=True))
+        history_path = self.directory / "publication.sqlite3"
+        source = HistoryInstallation(history_path)
+        self.assertIsNone(await self.worker(partial(source.read_publication_original, operation)))
+        self.assertFalse(history_path.exists())
+        await self.worker(partial(source.retain_publication_original, actor, receipt, first=True))
+        state, entries = await self.worker(source.list_metadata)
+        self.assertEqual((state.revision, entries), (0, ()))
         target = self.directory / "bundle"
         await self.worker(partial(content_backup.backup, self.directory, target))
         manifest = json.loads((target / content_backup.COMPLETE).read_bytes())
-        self.assertEqual(manifest["version"], 11)
-        self.assertIn(DATABASE, manifest["files"])
-        self.assertIn(REGISTRATION, manifest["files"])
-        copies = PublicationOriginals(target)
+        self.assertEqual(manifest["version"], content_backup.BACKUP_VERSION)
+        self.assertIn(history_path.name, manifest["files"])
+        self.assertIn("publication.sqlite3.registered", manifest["files"])
+        self.assertNotIn("publication-originals.sqlite3", manifest["files"])
+        self.assertNotIn("publication-originals.registered", manifest["files"])
+        copies = HistoryInstallation(target / history_path.name)
         self.assertEqual(
-            await self.worker(partial(copies.read, operation)), dict(actor=actor, receipt=receipt)
+            await self.worker(partial(copies.read_publication_original, operation)),
+            dict(actor=actor, receipt=receipt),
         )
 
-        manifest["version"] = 6
+        manifest["version"] = content_backup.BACKUP_VERSION - 1
         (target / content_backup.COMPLETE).write_bytes(content_backup._encode(manifest))
         with self.assertRaisesRegex(content_backup.BackupError, "invalid_content_backup"):
             await self.worker(partial(content_backup.validate_backup, target))
 
-        (target / REGISTRATION).unlink()
+        marker = target / "publication.sqlite3.registered"
+        marker.unlink()
         with self.assertRaisesRegex(LibraryError, "publication_original_unavailable"):
-            await self.worker(copies.admit)
-        self.assertFalse((target / REGISTRATION).exists())
+            await self.worker(
+                partial(
+                    HistoryInstallation(target / history_path.name).read_publication_original,
+                    operation,
+                )
+            )
+        self.assertFalse(marker.exists())
 
         with patch("custom_components.vestahome.publication_originals.MAXIMUM_ORIGINALS", 1):
             with self.assertRaisesRegex(LibraryError, "publication_original_capacity"):
                 await self.worker(
-                    partial(source.retain, actor, dict(receipt, operation=str(uuid4())), first=True)
+                    partial(
+                        source.retain_publication_original,
+                        actor,
+                        dict(receipt, operation=str(uuid4())),
+                        first=True,
+                    )
                 )
             self.assertEqual(
-                await self.worker(partial(source.read, operation)),
+                await self.worker(partial(source.read_publication_original, operation)),
                 dict(actor=actor, receipt=receipt),
             )
 
-        source.path.unlink()
+        history_path.unlink()
         await self.library.async_stop(None)
         self.library = LibraryHost(
             self.open_installation(self.directory / "library.sqlite3"),
             self.worker,
+            history=HistoryInstallation(history_path),
         )
         self.addAsyncCleanup(self.library.async_stop, None)
         await self.library.async_start()
-        with self.assertLogs(
-            "custom_components.vestahome.connected_library_host", level="ERROR"
-        ) as logged:
-            await self.library.async_attach_existing_connected(live)
-        self.assertIn("publication_original_unavailable", logged.output[0])
+        await self.library.async_attach_existing_connected(live)
         self.assertEqual((await self.send("alice", "policy"))["collection"], collection)
         with self.assertRaisesRegex(LibraryError, "publication_original_unavailable"):
-            await self.worker(partial(source.read, operation))
+            await self.worker(partial(source.read_publication_original, operation))
         with self.assertRaises(content_backup.BackupError):
             await self.worker(
                 partial(content_backup.backup, self.directory, self.directory / "incomplete")

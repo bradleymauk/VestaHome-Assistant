@@ -4,6 +4,7 @@ import asyncio
 import subprocess
 import sys
 import unittest
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -79,7 +80,7 @@ class ScheduleLivenessTests(unittest.TestCase):
     def test_signalled_wake_yields_during_activation_running_and_composition(self):
         # The parent watchdog can kill an event-loop starvation regression;
         # an asyncio timeout inside the starved loop could never fire.
-        for state in ("activation_pending", "running", "composing"):
+        for state in ("activation_pending", "_scanner", "composing"):
             with self.subTest(state=state):
                 result = subprocess.run(
                     [sys.executable, "-B", "-W", "error", "-c", CHILD, state],
@@ -103,13 +104,15 @@ class ScheduleDiagnosticTests(unittest.IsolatedAsyncioTestCase):
         calls = []
         entered, release = asyncio.Event(), asyncio.Event()
 
-        async def dispatch(active, *, started, review_owned, admission):
-            self.assertIsNone(review_owned)
+        @asynccontextmanager
+        async def review(active, *, review_active, admission):
+            self.assertFalse(review_active)
             admission()
-            self.assertEqual(started, now)
             calls.append(active)
             entered.set()
             await release.wait()
+            admission()
+            yield None
 
         def snapshot(observed):
             self.assertEqual(observed, now)
@@ -126,19 +129,23 @@ class ScheduleDiagnosticTests(unittest.IsolatedAsyncioTestCase):
             lambda: "UTC",
             clock=lambda: now,
             virtual_note_host=SimpleNamespace(
-                note_playground=SimpleNamespace(dispatch_schedules=dispatch), connected_library=None
+                note_playground=SimpleNamespace(review_scheduled_frame=review),
+                connected_library=None,
             ),
         )
         self.addAsyncCleanup(runtime.close)
         tick = asyncio.create_task(runtime.tick())
         try:
             await asyncio.wait_for(entered.wait(), timeout=3)
-            self.assertIsNone(await runtime.tick())
-            self.assertEqual(calls, [now])
+            self.assertTrue(await runtime.tick())
+            self.assertEqual(calls, ["shared snapshot", now, "shared snapshot"])
+            runtime.invalidate()
         finally:
             release.set()
-            await tick
-        self.assertEqual(calls, [now, "shared snapshot"])
+            self.assertIsNone(await tick)
+        self.assertEqual(calls, ["shared snapshot", now, "shared snapshot"])
+        self.assertTrue(await runtime.tick())
+        self.assertEqual(calls, ["shared snapshot", now, "shared snapshot", "shared snapshot", now])
 
     async def test_rotation_source_backpressure_reports_code_then_complete_tick_recovery(self):
         snapshot_read = asyncio.Event()

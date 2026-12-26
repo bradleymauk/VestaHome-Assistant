@@ -1,15 +1,17 @@
 """Native HA adapters with synthetic auth/state only; never a live HA or board."""
 
-import ast
 import asyncio
+import importlib.util
 import io
 import json
+import sqlite3
 import struct
 import sys
 import threading
 import unittest
+from contextlib import closing
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -34,6 +36,7 @@ from custom_components.vestahome.native_projection import (
     schedule_occurrences,
 )
 from custom_components.vestahome.native_read import NativeRead, calendar_events
+from custom_components.vestahome.playground_presentation import board_display_name
 from custom_components.vestahome.publication_events import PublicationEvents
 from tests import test_connected_playground_publication as virtual_fixture
 from tests import test_rotation_runtime as runtime_fixture
@@ -103,7 +106,7 @@ class NativeProjectionTests(unittest.TestCase):
         self.assertEqual(result[0]["end"] - result[0]["start"], timedelta(minutes=1))
         private = next(row for row in result if row["private"])
         self.assertTrue(private["uid"].startswith("private:"))
-        self.assertEqual(private["author"], "Scheduler")
+        self.assertIsNone(private["author"])
 
     def test_daily_weekly_recurrence_jumps_to_window_without_replaying_history(self):
         row = {**job(), "local": "2020-01-01T12:00", "repeat": "daily"}
@@ -466,7 +469,7 @@ class NativeActionTests(unittest.IsolatedAsyncioTestCase):
 class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
     loop_factory = SocketFreeTestLoop
 
-    async def test_native_registration_declares_optional_results_and_surfaces_failures(self):
+    def register_services(self, hass):
         registered = {}
 
         def register(_hass, domain, name, handler, _schema, **options):
@@ -474,28 +477,24 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(options["supports_response"], "optional")
             registered[name] = handler
 
-        execute = AsyncMock(return_value={"outcome": "published"})
-        namespace = dict(
-            __package__="custom_components.vestahome",
-            SERVICES=native_actions.SERVICES,
-            DOMAIN="vestahome",
-            execute=execute,
-            uuid4=uuid4,
-            asyncio=__import__("asyncio"),
-            LibraryError=LibraryError,
-        )
-        setup = production_body(ROOT / "native_actions.py", "setup", namespace)
         modules = {
-            "probatio": NS(Required=lambda key: key, Schema=lambda fields: fields),
+            "probatio": NS(
+                Required=lambda key: key, Optional=lambda key: key, Schema=lambda fields: fields
+            ),
             "homeassistant.core": NS(SupportsResponse=NS(OPTIONAL="optional")),
             "homeassistant.exceptions": NS(HomeAssistantError=RuntimeError),
             "homeassistant.helpers.service": NS(async_register_admin_service=register),
         }
-        with patch.dict(sys.modules, modules):
-            hass = NS(data={})
-            setup(hass)
-            self.assertEqual(set(registered), native_actions.SERVICES)
-            handler = registered["publish_saved_board"]
+        self.enterContext(patch.dict(sys.modules, modules))
+        native_actions.setup(hass)
+        self.assertEqual(set(registered), native_actions.SERVICES)
+        return registered
+
+    async def test_native_registration_declares_optional_results_and_surfaces_failures(self):
+        handler = self.register_services(NS(data={}))["publish_saved_board"]
+        with patch.object(
+            native_actions, "execute", return_value={"outcome": "published"}
+        ) as execute:
             self.assertEqual((await handler(NS(return_response=True)))["outcome"], "published")
             execute.side_effect = OSError("Synthetic private exception")
             result = await handler(NS(return_response=True))
@@ -505,44 +504,231 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(RuntimeError):
                 await handler(NS(return_response=False))
 
-    async def test_trigger_is_device_entry_scoped_and_uses_native_event_attachment(self):
-        tree = ast.parse((ROOT / "device_trigger.py").read_text())
-        tree.body = [
-            node for node in tree.body if not isinstance(node, ast.Import | ast.ImportFrom)
-        ]
+    def trigger_devices(self):
+        from custom_components.vestahome.board_native import register_playground_device
+        from custom_components.vestahome.const import CONF_PLAYGROUND, PLAYGROUND_UNIQUE_ID
+
+        off = dict.fromkeys(activity.DEFAULTS, False)
+        entry = NS(
+            entry_id="entry",
+            domain="vestahome",
+            title="Synthetic Playground",
+            data={CONF_PLAYGROUND: True},
+            unique_id=PLAYGROUND_UNIQUE_ID,
+            options={activity.OPTION: off, activity.NOTE_OPTION: off},
+        )
+        devices, by_id = {}, {}
+
+        def register(*, config_entry_id, identifiers, entry_type, name, **_):
+            self.assertEqual(config_entry_id, entry.entry_id)
+            self.assertEqual(entry_type, "service")
+            ((domain, target),) = identifiers
+            self.assertEqual(domain, entry.domain)
+            if target in devices:
+                devices[target].name = name
+                return devices[target]
+            row = NS(
+                id=str(uuid4()),
+                identifiers=identifiers,
+                config_entries={config_entry_id},
+                name=name,
+            )
+            devices[target] = by_id[row.id] = row
+            return row
+
+        registry = NS(
+            async_get_or_create=register,
+            async_get=by_id.get,
+            async_get_device_by_identifier=lambda identity, owner: (
+                devices.get(identity[1]) if owner == entry.entry_id else None
+            ),
+        )
+        hass = NS(
+            config_entries=NS(
+                async_get_entry={"entry": entry}.get, async_entries=lambda _: [entry]
+            ),
+            data={},
+            bus=NS(async_fire=Mock()),
+        )
         attached = AsyncMock(return_value="unsubscribe")
         event = NS(TRIGGER_SCHEMA=lambda value: value, async_attach_trigger=attached)
-        device = NS(identifiers={("vestahome", "entry")}, config_entries={"entry"})
-        namespace = dict(
-            probatio=NS(Required=lambda value: value, In=lambda value: value, Invalid=ValueError),
-            DEVICE_TRIGGER_BASE_SCHEMA=NS(extend=lambda _: None),
-            event=event,
-            dr=NS(async_get=lambda _: NS(async_get=lambda _: device)),
-            DOMAIN="vestahome",
-            EVENT=native_board_events.EVENT,
+        # Import the complete adapter. Only the native HA schema and attachment seams are fake.
+        self.enterContext(
+            patch.dict(
+                sys.modules,
+                {
+                    "probatio": NS(
+                        Required=lambda value: value, In=lambda value: value, Invalid=ValueError
+                    ),
+                    "homeassistant.components.device_automation": NS(
+                        DEVICE_TRIGGER_BASE_SCHEMA=NS(extend=lambda _: lambda value: value)
+                    ),
+                    "homeassistant.components.homeassistant.triggers": NS(event=event),
+                    "homeassistant.helpers": NS(
+                        device_registry=NS(
+                            async_get=lambda _: registry, DeviceEntryType=NS(SERVICE="service")
+                        )
+                    ),
+                },
+            )
         )
-        exec(compile(tree, str(ROOT / "device_trigger.py"), "exec"), namespace)
-        hass = NS(config_entries=NS(async_get_entry=lambda _: NS(domain="vestahome")))
-        triggers = await namespace["async_get_triggers"](hass, "device")
-        self.assertIn("published", [row["type"] for row in triggers])
-        for kind, event_type in [
-            ("published", "vestahome_published"),
-            ("observed", native_board_events.EVENT),
-        ]:
-            config = dict(device_id="device", type=kind)
+        register_playground_device(hass, entry)
+        spec = importlib.util.spec_from_file_location(
+            "custom_components.vestahome.device_trigger", ROOT / "device_trigger.py"
+        )
+        adapter = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(adapter)
+        self.services = self.register_services(hass)
+        return adapter, hass, entry, devices, attached
+
+    async def test_registered_refresh_checks_exact_sibling_before_and_after_dispatch(self):
+        from custom_components.vestahome.domain.history import NOTE_HISTORY_TARGET
+        from custom_components.vestahome.library_host import DATA_KEY
+
+        _, hass, entry, devices, _ = self.trigger_devices()
+        handler = self.services["refresh_board"]
+        admin = NS(is_admin=True, is_active=True)
+        hass.auth = NS(async_get_user=AsyncMock(return_value=admin))
+        note = NS(visibility_epoch=1, snapshot=AsyncMock(return_value={"visible": True}))
+        hass.data[DATA_KEY] = NS(
+            _stop_task=None,
+            service=NS(backup_paused=False),
+            connected_library=None,
+            note_playground=note,
+        )
+        primary = NS(virtual=True, async_request_refresh=AsyncMock(), last_update_success=True)
+        websocket = NS(
+            _loaded_board=lambda _, key: (entry, primary) if key == entry.entry_id else None
+        )
+        self.enterContext(
+            patch.dict(sys.modules, {"custom_components.vestahome.websocket": websocket})
+        )
+
+        async def refresh(**data):
+            response = await handler(
+                NS(
+                    service="refresh_board",
+                    data=data,
+                    return_response=True,
+                    context=NS(user_id="synthetic"),
+                )
+            )
+            return response["outcome"]
+
+        sibling = devices[NOTE_HISTORY_TARGET]
+        self.assertEqual(await refresh(device_id=sibling.id), "refreshed")
+        note.snapshot.assert_awaited_once()
+        primary.async_request_refresh.assert_not_awaited()
+        self.assertEqual(await refresh(device_id=devices[entry.entry_id].id), "refreshed")
+        self.assertEqual(await refresh(config_entry_id=entry.entry_id), "refreshed")
+        self.assertEqual(await refresh(), "blocked")
+        self.assertEqual(
+            await refresh(device_id=sibling.id, config_entry_id=entry.entry_id), "blocked"
+        )
+        self.assertEqual(await refresh(device_id="unknown"), "blocked")
+        admin.is_admin = False
+        self.assertEqual(await refresh(device_id=sibling.id), "blocked")
+        note.snapshot.assert_awaited_once()
+        admin.is_admin = True
+
+        async def retired():
+            sibling.config_entries.clear()
+            return {"visible": True}
+
+        note.snapshot.side_effect = retired
+        self.assertEqual(await refresh(device_id=sibling.id), "blocked")
+        self.assertEqual(note.snapshot.await_count, 2)
+        self.assertEqual(primary.async_request_refresh.await_count, 2)
+        hass.bus.async_fire.assert_not_called()
+
+    async def test_trigger_is_device_entry_scoped_and_uses_native_event_attachment(self):
+        from custom_components.vestahome.board_native import register_playground_device
+        from custom_components.vestahome.domain.history import NOTE_HISTORY_TARGET
+        from custom_components.vestahome.publication_activity import PublicationActivity
+
+        adapter, hass, entry, devices, attached = self.trigger_devices()
+        self.assertEqual(set(devices), {"entry", NOTE_HISTORY_TARGET})
+        rules = {}
+        publication = {"published", "publish_blocked", "publish_failed"}
+        for target, device in devices.items():
+            triggers = await adapter.async_get_triggers(hass, device.id)
             self.assertEqual(
-                await namespace["async_attach_trigger"](hass, config, "action", "info"),
-                "unsubscribe",
+                {item["type"] for item in triggers}, publication | native_board_events.KINDS
             )
-            data = attached.await_args.args[1]
-            self.assertEqual(data["event_type"], event_type)
-            self.assertEqual(data["event_data"]["entry_id"], "entry")
-        device.config_entries.clear()
-        self.assertEqual(await namespace["async_get_triggers"](hass, "device"), [])
-        with self.assertRaises(ValueError):
-            await namespace["async_attach_trigger"](
-                hass, {"device_id": "device", "type": "published"}, "action", "info"
+            for item in triggers:
+                self.assertEqual(await adapter.async_validate_trigger_config(hass, item), item)
+                unsubscribe = await adapter.async_attach_trigger(hass, item, "action", "info")
+                self.assertEqual(unsubscribe, "unsubscribe")
+                rules[target, item["type"]] = attached.await_args.args[1]
+        # Re-register with the same IDs while a saved automation still owns
+        # its original filters. Equal aliases must never join the two routes.
+        identities = {target: device.id for target, device in devices.items()}
+        for device in devices.values():
+            device.name_by_user = "Shared alias"
+        entry.title = "Changed entry"
+        register_playground_device(hass, entry)
+        self.assertEqual({target: device.id for target, device in devices.items()}, identities)
+        self.assertEqual(devices[entry.entry_id].name, "Changed entry")
+        self.assertEqual(devices[NOTE_HISTORY_TARGET].name, "Playground Assistant Note")
+        for note in (False, True):
+            retained = PublicationActivity(
+                str(uuid4()), entry.entry_id, note, "manual", datetime.now(UTC).isoformat()
             )
+            self.assertTrue(activity.deliver_publication(hass, retained))
+        hass.bus.async_fire.assert_not_called()
+        origin = object()
+        context = activity.CONTEXT.set(origin)
+        self.addCleanup(activity.CONTEXT.reset, context)
+        for target, kind in rules:
+            hass.bus.async_fire.reset_mock()
+            note = target == NOTE_HISTORY_TARGET
+            if kind in publication:
+                PublicationEvents(hass, target, virtual=True).emit(
+                    str(uuid4()), kind, activity=False
+                )
+            else:
+                activity.emit(hass, target, kind, context=origin, note=note)
+            hass.bus.async_fire.assert_called_once()
+            fired = hass.bus.async_fire.call_args
+            self.assertIs(fired.kwargs["context"], origin)
+            event_type, data = fired.args
+            self.assertEqual(
+                event_type,
+                "vestahome_" + kind
+                if not note and kind in publication
+                else native_board_events.EVENT,
+            )
+            self.assertEqual(data["entry_id"], target)
+            if note:
+                self.assertEqual(data["config_entry_id"], entry.entry_id)
+                self.assertEqual(
+                    rules[target, kind]["event_data"]["config_entry_id"], entry.entry_id
+                )
+            matching = [
+                key
+                for key, rule in rules.items()
+                if rule["event_type"] == event_type and rule["event_data"].items() <= data.items()
+            ]
+            self.assertEqual(matching, [(target, kind)])
+
+    async def test_device_triggers_reject_detached_ambiguous_or_foreign_targets(self):
+        from custom_components.vestahome.domain.history import NOTE_HISTORY_TARGET
+
+        adapter, hass, entry, devices, attached = self.trigger_devices()
+        primary, note = devices[entry.entry_id], devices[NOTE_HISTORY_TARGET]
+        primary.config_entries.clear()
+        note.identifiers.update(primary.identifiers)
+        for device_id in ("missing", primary.id, note.id):
+            config = {"device_id": device_id, "type": "published"}
+            self.assertEqual(await adapter.async_get_triggers(hass, device_id), [])
+            with self.assertRaises(ValueError):
+                await adapter.async_validate_trigger_config(hass, config)
+            with self.assertRaises(ValueError):
+                await adapter.async_attach_trigger(hass, config, "action", "info")
+        note.identifiers.difference_update(primary.identifiers)
+        entry.data.clear()
+        self.assertEqual(await adapter.async_get_triggers(hass, note.id), [])
+        attached.assert_not_awaited()
 
     async def test_calendar_is_read_only_and_filters_native_board(self):
         class Coordinator:
@@ -561,7 +747,8 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
                 f"{translation_domain}:{translation_key}"
             ),
             device_info=lambda _: {},
-            owner=lambda *_, **__: NS(last_update_success=True),
+            owner=lambda *_, **__: NS(last_update_success=True, data={"next_publication": None}),
+            board_display_name=board_display_name,
             calendar_events=AsyncMock(
                 return_value=schedule_occurrences(
                     [
@@ -586,8 +773,18 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
             ),
         )
         calendar = production_body(ROOT / "calendar.py", "BoardScheduleCalendar", namespace)
-        entry = NS(entry_id="native", title="Test board", runtime_data=NS(closed=False))
-        entity = calendar(NS(data={}), entry)
+        entry = NS(entry_id="native", title="Test board", data={}, runtime_data=NS(closed=False))
+        device = NS(name_by_user=None)
+        settings = BoardSettingsHost(None)
+        settings.management = NS(
+            transaction=NS(hiding=frozenset(), visibility_generation={}),
+            native=NS(devices=NS(async_get_device_by_identifier=lambda *_: device)),
+        )
+        hass = NS(data={BOARD_SETTINGS_KEY: settings})
+        entity = calendar(hass, entry)
+        entity.coordinator.data["visibility_stamp"] = board_visibility_stamp(hass, entry.entry_id)
+        self.assertTrue(entity._attr_has_entity_name)
+        self.assertIsNone(entity._attr_name)
         start = datetime(2026, 11, 25, tzinfo=UTC)
         events = await entity.async_get_events(None, start, start + timedelta(days=1))
         self.assertEqual(events[0].summary, "Scheduled board publication")
@@ -598,7 +795,7 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(events[1].summary, "Private scheduled publication")
         self.assertEqual(
             events[1].description,
-            "Target board: Test board\nScheduled by: Private scheduler\nRepeats: Daily",
+            "Target board: Test board\nRepeats: Daily",
         )
         self.assertEqual(
             events[2].description,
@@ -606,9 +803,100 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(entity._attr_supported_features, 0)
         self.assertFalse(hasattr(entity, "async_create_event"))
+        device.name_by_user = "Hallway"
+        renamed = await entity.async_get_events(None, start, start + timedelta(days=1))
+        self.assertEqual(renamed[1].description.splitlines()[0], "Target board: Hallway")
+        self.assertEqual([row.uid for row in events], [row.uid for row in renamed])
         entry.runtime_data = object()
         with self.assertRaisesRegex(RuntimeError, "^vestahome:schedule_calendar_unavailable$"):
             await entity.async_get_events(None, start, start + timedelta(days=1))
+
+    async def test_calendar_labels_follow_current_scope_without_inventing_events(self):
+        class Coordinator:
+            def __init__(self, coordinator, **_kwargs):
+                self.coordinator = coordinator
+                self.entity_id = "calendar.test"
+
+        start = datetime.now(UTC) - timedelta(seconds=8)
+        future = start + timedelta(days=2)
+        note = NS(visibility_epoch=1)
+        board = NS(entry_id="same-entry", runtime_data=NS(closed=False))
+        state = NS(last_update_success=True, data={})
+        registry_row = NS(hidden_by=None, translation_key="schedule", name="User name")
+        update = Mock(side_effect=lambda _, **changes: vars(registry_row).update(changes))
+        registry = NS(async_get=lambda _: registry_row, async_update_entity=update)
+        calendar = production_body(
+            ROOT / "calendar.py",
+            "BoardScheduleCalendar",
+            dict(
+                CoordinatorEntity=Coordinator,
+                CalendarEntity=object,
+                CalendarEvent=lambda **fields: NS(**fields),
+                device_info=lambda _: {},
+                note_device_info=lambda: {},
+                owner=lambda *_, **__: state,
+                callback=lambda function: function,
+                er=NS(async_get=lambda _: registry, RegistryEntryHider=NS(INTEGRATION="auto")),
+                datetime=datetime,
+                UTC=UTC,
+                timedelta=timedelta,
+                board_visible=board_visible,
+                board_visibility_stamp=board_visibility_stamp,
+                NOTE_HISTORY_TARGET="virtual-note",
+                STORAGE_KEY="note",
+            ),
+        )
+        for virtual_note in (False, True):
+            hass = NS(data={"note": note})
+            entity = calendar(hass, board, note=virtual_note)
+            identity = entity._attr_unique_id
+            data = state.data = dict(
+                next_publication=None,
+                visible=True,
+                visibility_stamp=entity._visibility_stamp(),
+                rotation="idle",
+            )
+
+            def verify(label, *, data=data, entity=entity, identity=identity, **values):
+                data.update(values)
+                entity._sync_visibility(write_state=False)
+                expected = "schedule" if label == "none_scheduled" else f"schedule_{label}"
+                self.assertEqual(registry_row.translation_key, expected)
+                self.assertEqual(entity.extra_state_attributes, {"schedule_status": label})
+                self.assertEqual(registry_row.name, "User name")
+                self.assertEqual(entity._attr_unique_id, identity)
+                update.reset_mock()
+                entity._sync_visibility(write_state=False)
+                update.assert_not_called()
+
+            verify("none_scheduled")
+            self.assertIsNone(entity.event)
+            verify("paused", all_paused=True)
+            self.assertIsNone(entity.event)
+            verify("scheduled", all_paused=False, next_publication=future)
+            self.assertEqual(entity.event.start, future)
+            verify("in_progress", current_start=start)
+            self.assertEqual(entity.event.start, start)
+            self.assertEqual(entity.event.end, start + timedelta(minutes=1))
+            verify("scheduled", current_start=start - timedelta(minutes=1))
+            self.assertEqual(entity.event.start, future)
+            verify("in_progress", current_start=None, rotation="running", next_publication=None)
+            self.assertIsNone(entity.event)
+            if virtual_note:
+                verify("hidden", visible=False, next_publication=future)
+                self.assertIsNone(entity.event)
+                self.assertEqual(await entity.async_get_events(hass, start, future), [])
+                self.assertEqual(registry_row.hidden_by, "auto")
+                verify("scheduled", visible=True, rotation="idle")
+                self.assertIsNone(registry_row.hidden_by)
+                note.visibility_epoch += 1
+                self.assertFalse(entity.available)
+                self.assertIsNone(entity.event)
+            state.last_update_success = False
+            self.assertFalse(entity.available)
+            self.assertIsNone(entity.event)
+            self.assertEqual(entity.extra_state_attributes["schedule_status"], "unavailable")
+            state.last_update_success = True
 
     async def test_calendar_follows_board_visibility_and_retires_held_events(self):
         class Coordinator:
@@ -621,7 +909,7 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
             async def async_added_to_hass(self):
                 pass
 
-        start = datetime(2026, 11, 25, tzinfo=UTC)
+        start = datetime.now(UTC) + timedelta(days=1)
         end = start + timedelta(days=1)
         integration, user = object(), object()
         settings = BoardSettingsHost(None)
@@ -629,11 +917,13 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
         settings.management = NS(transaction=transaction)
         hass = NS(data={BOARD_SETTINGS_KEY: settings})
         entry = NS(entry_id="native", runtime_data=NS(closed=False))
-        registry_entry = NS(hidden_by=None)
+        registry_entry = NS(hidden_by=None, translation_key="schedule")
+        hass.async_create_task = asyncio.create_task
 
-        def update(entity_id, *, hidden_by):
+        def update(entity_id, **changes):
             self.assertEqual(entity_id, "calendar.renamed_board")
-            registry_entry.hidden_by = hidden_by
+            self.assertLessEqual(set(changes), {"hidden_by", "translation_key"})
+            vars(registry_entry).update(changes)
 
         registry = NS(async_get=lambda _: registry_entry, async_update_entity=update)
         entered, release = asyncio.Event(), asyncio.Event()
@@ -656,6 +946,7 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
         read = AsyncMock(side_effect=held)
         status = NS(
             last_update_success=True,
+            async_request_refresh=AsyncMock(),
             data={
                 "next_publication": start,
                 "visibility_stamp": board_visibility_stamp(hass, entry.entry_id),
@@ -677,6 +968,8 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
                     RegistryEntryHider=NS(INTEGRATION=integration, USER=user),
                 ),
                 calendar_events=read,
+                datetime=datetime,
+                UTC=UTC,
                 board_visible=board_visible,
                 board_visibility_stamp=board_visibility_stamp,
                 listen_board_visibility=listen_board_visibility,
@@ -701,15 +994,23 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
         try:
             await settings.run_management(lambda: set_hidden(True))
             self.assertIs(registry_entry.hidden_by, integration)
-            self.assertFalse(entity.available)
+            self.assertTrue(entity.available)
+            self.assertEqual(entity.extra_state_attributes["schedule_status"], "hidden")
+            self.assertEqual(registry_entry.translation_key, "schedule_hidden")
             self.assertIsNone(entity.event)
             self.assertEqual(await entity.async_get_events(hass, start, end), [])
             read.assert_awaited_once()
             await settings.run_management(lambda: set_hidden(False))
             self.assertIsNone(registry_entry.hidden_by)
-            self.assertTrue(entity.available)
+            self.assertFalse(entity.available)
             self.assertIsNone(entity.event)
             self.assertEqual(entity.async_write_ha_state.call_count, 2)
+            await asyncio.sleep(0)
+            status.async_request_refresh.assert_awaited_once()
+            status.data["visibility_stamp"] = board_visibility_stamp(hass, entry.entry_id)
+            entity._sync_visibility(write_state=False)
+            self.assertTrue(entity.available)
+            self.assertEqual(registry_entry.translation_key, "schedule_scheduled")
         finally:
             release.set()
         self.assertEqual(await task, [])
@@ -727,7 +1028,9 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
         reloaded = calendar(hass, entry)
         await reloaded.async_added_to_hass()
         self.assertIs(registry_entry.hidden_by, integration)
-        self.assertFalse(reloaded.available)
+        self.assertEqual(reloaded.extra_state_attributes["schedule_status"], "hidden")
+        self.assertIsNone(reloaded.event)
+        self.assertEqual(await reloaded.async_get_events(hass, start, end), [])
 
     async def test_status_values_are_content_free_cached_and_retire_with_the_board(self):
         class Coordinator:
@@ -743,6 +1046,7 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
             SensorEntity=object,
             SensorDeviceClass=NS(TIMESTAMP="timestamp", ENUM="enum"),
             EntityCategory=NS(DIAGNOSTIC="diagnostic"),
+            as_local=lambda instant: instant.astimezone(timezone(timedelta(hours=-5), "EST")),
             device_info=lambda _: {},
             note_device_info=lambda: {"model": "Playground Note"},
         )
@@ -765,6 +1069,7 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
                 "last_publication",
                 "rotation",
                 "next_publication",
+                "next_publication_summary",
             )
         }
         self.assertEqual(values["connection_status"].native_value, "ready")
@@ -774,6 +1079,20 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(values["last_publication"].native_value, observed)
         self.assertEqual(values["rotation"].native_value, "running")
         self.assertIs(values["next_publication"].native_value, observed)
+        self.assertEqual(values["next_publication_summary"].native_value, "2026-11-24 19:00 EST")
+        self.assertEqual(values["next_publication"]._attr_unique_id, "board_next_publication")
+        self.assertEqual(values["next_publication"]._attr_device_class, "timestamp")
+        self.assertEqual(values["next_publication"]._attr_entity_category, "diagnostic")
+        self.assertFalse(values["next_publication"]._attr_entity_registry_visible_default)
+        status.data["next_publication"] = None
+        self.assertIsNone(values["next_publication"].native_value)
+        self.assertEqual(values["next_publication_summary"].native_value, "None scheduled")
+        status.last_update_success = False
+        self.assertFalse(values["next_publication_summary"].available)
+        self.assertIsNone(values["next_publication_summary"].native_value)
+        status.last_update_success = True
+        del status.data["next_publication"]
+        self.assertIsNone(values["next_publication_summary"].native_value)
         self.assertTrue(
             all(not hasattr(row, "_attr_extra_state_attributes") for row in values.values())
         )
@@ -800,9 +1119,39 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(note_values["last_publication"].native_value, observed)
         self.assertEqual(note_values["rotation"].native_value, "idle")
         self.assertIs(note_values["next_publication"].native_value, observed)
+        summary = note_values["next_publication_summary"]
+        self.assertEqual(summary.native_value, "2026-11-24 19:00 EST")
+        status.data["next_publication"] = None
+        self.assertEqual(summary.native_value, "None scheduled")
+        self.assertIsNone(note_values["next_publication"].native_value)
         note.visibility_epoch += 1
         self.assertEqual(note_values["connection_status"].native_value, "unavailable")
         self.assertIsNone(note_values["next_publication"].native_value)
+        self.assertIsNone(summary.native_value)
+
+    def test_native_empty_status_labels_preserve_the_idle_enum(self):
+        for path in ("strings.json", "translations/en.json"):
+            entities = json.loads((ROOT / path).read_text(encoding="utf-8"))["entity"]
+            calendar = entities["calendar"]["schedule"]
+            self.assertNotIn("name", calendar)
+            for key, label in (
+                ("schedule", "None scheduled"),
+                ("schedule_scheduled", "Scheduled"),
+                ("schedule_in_progress", "In progress"),
+                ("schedule_paused", "Paused"),
+                ("schedule_hidden", "Hidden"),
+            ):
+                item = entities["calendar"][key]
+                self.assertNotIn("name", item)
+                self.assertEqual(item["state"]["off"], label)
+                self.assertEqual(
+                    item["state"]["on"], "Hidden" if label == "Hidden" else "In progress"
+                )
+            sensors = entities["sensor"]
+            self.assertEqual(sensors["rotation"]["state"]["idle"], "None active")
+            self.assertEqual(
+                sensors["next_publication_summary"]["name"], "Next scheduled publication"
+            )
 
     async def test_connection_sensor_updates_card_visibility_without_changing_health(self):
         settings = BoardSettingsHost(None)
@@ -852,7 +1201,7 @@ class NativeRotationOwnerTests(
     async def test_real_schedule_store_state_projects_to_calendar_and_next_timestamp(self):
         from custom_components.vestahome.schedule_store import ScheduleStore
 
-        store = ScheduleStore(self.path.with_name("schedules.sqlite3"))
+        store = ScheduleStore(self.path.with_name("publication.sqlite3"))
         state = await self.call(store.initialize)
         payload = schedule_fixture.request(
             state,
@@ -888,7 +1237,8 @@ class NativeRotationOwnerTests(
         binding = NS(available={str(self.run.target)}, native={str(self.run.target): "native"})
         access = NS(check=Mock(), decision=lambda *_: "Allowed")
 
-        def transaction(operation, *, access, write=False, before_commit=None):
+        def transaction(operation, *, access, rotation, write=False, before_commit=None):
+            self.assertTrue(rotation)
             return self.transaction(
                 lambda records: operation(NS(records=records)),
                 write=write,
@@ -917,6 +1267,69 @@ class NativeRotationOwnerTests(
         return await native_actions.stop_rotation(
             owner, object(), check, str(self.run.target), collection, str(uuid4()), "native", board
         )
+
+    async def test_cold_status_uses_exact_connected_targets_without_creating_publication(self):
+        from custom_components.vestahome.domain.assistant_playground import (
+            VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
+        )
+        from custom_components.vestahome.domain.history import NOTE_HISTORY_TARGET
+
+        owner, *_ = self.native_owner()
+        owner._stop_task = None
+        owner.service.backup_paused = False
+        host = owner.connected_rotations
+        host.store = self.store
+        queried = []
+
+        async def read_only(call, *, read):
+            self.assertTrue(read)
+            queried.append(str(call.args[0]))
+            return await self.call(call)
+
+        host.connected._call = read_only
+        owner.assistant_playground = lambda: NS(identity=virtual_id, native="virtual")
+        virtual_id = str(uuid4())
+        reader = NativeRead(NS(data={"vestahome_library": owner}))
+        publication = self.path.with_name("publication.sqlite3")
+        self.assertFalse(publication.exists())
+        for entry in ("native", "virtual", NOTE_HISTORY_TARGET):
+            self.assertEqual(await reader.rotation_status(entry), "idle")
+        self.assertIsNone(await reader.rotation_status("unbound"))
+        self.assertEqual(
+            queried, [str(self.run.target), virtual_id, VIRTUAL_NOTE_PLAYBACK_TARGET_ID]
+        )
+        self.assertFalse(publication.exists())
+        self.assertFalse(self.runtime.initialized)
+        self.assertEqual(self.sent, [])
+
+    async def test_cold_status_does_not_resume_interrupt_or_hide_a_retained_claim(self):
+        from custom_components.vestahome.domain.rotation_execution import RunStatus
+
+        owner, *_ = self.native_owner()
+        owner._stop_task = None
+        owner.service.backup_paused = False
+        host = owner.connected_rotations
+        host.store = self.store
+
+        async def read_only(call, *, read):
+            self.assertTrue(read)
+            return await self.call(call)
+
+        host.connected._call = read_only
+        reader = NativeRead(NS(data={"vestahome_library": owner}))
+        await self.runtime.start(self.run)
+        self.assertEqual(await reader.rotation_status("native"), "running")
+        await self.call(self.store.claim, self.run.id, 5 * runtime_fixture.TICKS_PER_MINUTE)
+        host.runtime = NS(initialized=False, closed=False)
+        original = await self.call(self.store.original, self.run.id)
+        self.assertIsNone(await reader.rotation_status("native"))
+        self.assertEqual(await self.call(self.store.original, self.run.id), original)
+        uncertain = await self.call(self.store.end, self.run.id, RunStatus.INTERRUPTED)
+        self.assertIsNone(await reader.rotation_status("native"))
+        host.runtime = self.runtime
+        self.assertEqual(await reader.rotation_status("native"), "uncertain")
+        self.assertEqual(await self.call(self.store.original, self.run.id), uncertain)
+        self.assertEqual(len(self.sent), 1)
 
     async def test_active_status_is_metadata_only_and_does_not_hydrate_definition(self):
         from custom_components.vestahome import rotation_run_records
@@ -977,12 +1390,19 @@ class NativeRotationOwnerTests(
         self.addAsyncCleanup(service.async_close)
         await service.async_start()
 
-        def corrupt(records):
-            records.connection.execute(
-                "UPDATE rotation_runs SET record=json_set(record,'$.status','invalid-synthetic')"
-            )
+        def corrupt_publication_run():
+            publication_uri = self.path.with_name("publication.sqlite3").as_uri()
+            with closing(
+                sqlite3.connect(publication_uri + "?mode=rw", uri=True, autocommit=True)
+            ) as connection:
+                # Simulate on-disk corruption after write-time validation.
+                connection.execute("PRAGMA ignore_check_constraints=ON")
+                return connection.execute(
+                    "UPDATE rotation_runs SET status='invalid-synthetic' WHERE id=?",
+                    (str(self.run.id),),
+                ).rowcount
 
-        await self.call(self.transaction, corrupt, write=True)
+        self.assertEqual(await self.call(corrupt_publication_run), 1)
         with self.assertRaisesRegex(LibraryStorageError, "invalid_library_store"):
             await service._read(partial(self.store.active_status, self.run.target))
         self.assertEqual(service.state, "failed")
@@ -1243,7 +1663,8 @@ class NativePublicationOwnerTests(ConnectedLibraryFixture, unittest.IsolatedAsyn
         from tests.test_connected_library import live
 
         target = await self.virtual()
-        self.library.service._schedules = ScheduleStore(self.directory / "native-schedules.sqlite3")
+        history = self.library.service._history
+        self.library.service._schedules = ScheduleStore(history._store._path, history=history)
         self.library.scheduler = ScheduleRuntime(
             self.library.service, self.host.resolve, lambda: "UTC", clock=self.host.clock
         )

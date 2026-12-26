@@ -237,7 +237,7 @@ async def scheduled_read(schedule, call, value, *, read, ready):
         label = _PREPARATIONS.get(value["command"])
         if label is None:
             return await schedule(call, read=read, ready=ready)
-    elif not read and op == "execute" and type(value.get("command")) is str:
+    elif not read and op in ("execute", "direct") and type(value.get("command")) is str:
         label = _EXECUTIONS.get(value["command"])
         if label is None:
             return await schedule(call, read=read, ready=ready)
@@ -302,7 +302,7 @@ def current_policy(repository, authority, actor, request):
     return result
 
 
-def execute(repository, access, request, *, before_commit, include_category_delta):
+def execute(repository, authority, actor, request, *, before_commit, include_category_delta):
     """Record a closed reason code for a category commit failure before it propagates."""
     label = _EXECUTIONS.get(request["command"])
     measured = label is not None and _LOGGER.isEnabledFor(logging.DEBUG)
@@ -314,7 +314,8 @@ def execute(repository, access, request, *, before_commit, include_category_delt
             else nullcontext()
         ):
             return repository.execute(
-                access,
+                authority,
+                actor,
                 **request,
                 before_commit=before_commit,
                 include_category_delta=include_category_delta,
@@ -354,13 +355,18 @@ def encode(op, result):
 
 def encode_with(op, serialize):
     """Measure one complete encoding operation, including bounded prefix selection."""
-    measured = op in _OPERATIONS | {"prepare", "execute"} and _LOGGER.isEnabledFor(logging.DEBUG)
+    measured = op in _OPERATIONS | {
+        "prepare",
+        "execute",
+        "direct",
+        "reconcile_direct",
+    } and _LOGGER.isEnabledFor(logging.DEBUG)
     started = perf_counter() if measured else 0
     response = serialize()
     if measured:
         _debug(
             "Library %s %s: encoding %.1f ms",
-            "write" if op in {"prepare", "execute"} else "read",
+            "write" if op in {"prepare", "execute", "direct", "reconcile_direct"} else "read",
             op,
             (perf_counter() - started) * 1000,
         )

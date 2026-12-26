@@ -5,6 +5,7 @@ import json
 import logging
 import math
 import sqlite3
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from functools import partial
 
@@ -13,7 +14,7 @@ from .domain.library import LibraryError
 from .domain.library_names import LibraryNameError
 from .domain.message import LogicalMessage
 from .domain.publication import PublishStatus
-from .history_installation import HistoryInstallation
+from .history_installation import PUBLICATION_DATABASE, HistoryInstallation
 from .history_publication import publish_playground as publish_with_history
 from .library_catalog_repository import CatalogRepository
 from .library_database import LibraryStorageError
@@ -86,7 +87,15 @@ class _Outcome:
 
 
 def _publish_with_history(
-    repository, history, record, current_revision, history_revision, attribution, schedule, activity
+    repository,
+    history,
+    record,
+    current_revision,
+    history_revision,
+    attribution,
+    schedule,
+    activity,
+    replacement,
 ):
     owner, authority = _playground_owner(repository, history)
     return publish_with_history(
@@ -99,6 +108,7 @@ def _publish_with_history(
         attribution=attribution,
         schedule=schedule,
         activity=activity,
+        replacement=replacement,
     )
 
 
@@ -146,7 +156,6 @@ def _start_repository(repository):
 def _backup_content(
     repository,
     history,
-    templates,
     schedules,
     destination,
     timeout,
@@ -154,17 +163,14 @@ def _backup_content(
 ):
     from .content_backup import BackupError, backup
     from .schedule_store import ScheduleStore
-    from .template_store import TemplateStore
 
     directory = repository.database._path.parent
     if (
         type(history) is not HistoryInstallation
-        or type(templates) is not TemplateStore
         or type(schedules) is not ScheduleStore
         or repository.database._path != directory / "library.sqlite3"
-        or history._store._path != directory / "history.sqlite3"
-        or templates.path != directory / "templates.sqlite3"
-        or schedules.path != directory / "schedules.sqlite3"
+        or history._store._path != directory / PUBLICATION_DATABASE
+        or schedules.path != history._store._path
         or (
             attribution is not None and attribution.path != directory / "action-attribution.sqlite3"
         )
@@ -271,13 +277,13 @@ class LibraryService:
         executor,
         *,
         history=None,
-        templates=None,
         schedules=None,
     ):
         self._repository, self._executor = repository, executor
         self._startup_collection = None
         self._history = history
-        self._templates = templates
+        if isinstance(repository, (CatalogRepository, InstallationRepository)):
+            repository._rotation_history_resolver = self._configured_rotation_history
         self._schedules = schedules
         self.attribution_store = None
         self._loop = None
@@ -290,10 +296,21 @@ class LibraryService:
         )
         self._state = "new"
         self._shutdown_tasks = None
-        self._publication_tasks = set()
+        self._publication_tasks = {}
         self._history_tasks = set()
+        self._publication_idle = asyncio.Event()
+        self._publication_idle.set()
+        self._backup_owner = None
         self._gateway_fences = set()
         self.backup_paused = False
+
+    def _configured_rotation_history(self):
+        from .history_installation import HistoryInstallation
+        from .schedule_store import ScheduleStore
+
+        if isinstance(self._history, HistoryInstallation):
+            return self._history
+        return self._schedules.history if isinstance(self._schedules, ScheduleStore) else None
 
     @property
     def history_configured(self):
@@ -318,35 +335,66 @@ class LibraryService:
         """Reject external work, retaining exact admitted receipt/capture owners."""
         self._on_loop()
         if self._shutdown_tasks is None:
-            self._shutdown_tasks = frozenset(tasks) | self._publication_tasks | self._history_tasks
+            self._shutdown_tasks = (
+                frozenset(tasks) | frozenset(self._publication_tasks) | self._history_tasks
+            )
         self._retire_gateway_fences()
 
+    @property
+    def publications_blocked(self):
+        return (
+            self._backup_owner is not None
+            or self.backup_paused
+            or self._shutdown_tasks is not None
+            or self._state in ("closing", "closed")
+        )
+
     def begin_publication_history(self):
-        """Register the exact physical publisher before it can dispatch."""
+        """Keep an admitted provider or Rotation slot through its last settlement."""
         self._on_loop()
-        self._check_shutdown()
-        if self._state in ("closing", "closed"):
+        if self._shutdown_tasks is not None or self._state in ("closing", "closed"):
             raise LibraryStorageError("library_closed")
+        if self.publications_blocked:
+            raise LibraryStorageError("library_busy")
         task = asyncio.current_task()
-        self._publication_tasks.add(task)
+        self._publication_idle.clear()
+        # The original reservation may outlive the coordinator's provider
+        # scope while recording that a pre-dispatch refusal was never sent.
+        self._publication_tasks[task] = self._publication_tasks.get(task, 0) + 1
 
     def end_publication_history(self):
-        self._publication_tasks.discard(asyncio.current_task())
+        task = asyncio.current_task()
+        remaining = self._publication_tasks[task] - 1
+        if remaining:
+            self._publication_tasks[task] = remaining
+        else:
+            del self._publication_tasks[task]
+        self._check_publication_idle()
+
+    def _check_publication_idle(self):
+        if not self._publication_tasks and not self._history_tasks:
+            self._publication_idle.set()
+
+    def _capture_finished(self, task):
+        self._history_tasks.discard(task)
+        self._check_publication_idle()
 
     def retain_history_capture(self, task):
         """Only an already admitted physical publisher may add a late ACK writer."""
-        if self._shutdown_tasks is not None:
+        if self.publications_blocked:
             if asyncio.current_task() not in self._publication_tasks or self._state == "closed":
                 task.cancel()
                 raise LibraryStorageError("library_closed")
+        if self._shutdown_tasks is not None:
             self._shutdown_tasks |= {task}
+        self._publication_idle.clear()
         self._history_tasks.add(task)
-        task.add_done_callback(self._history_tasks.discard)
+        task.add_done_callback(self._capture_finished)
 
     async def drain_publication_history(self):
-        """Wait parents first, then all ACK writers they retained; never cancel SQL."""
-        while tasks := self._publication_tasks | self._history_tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
+        """Join publication scopes and late settlement children, not their callers' lifetimes."""
+        while self._publication_tasks or self._history_tasks:
+            await self._publication_idle.wait()
 
     def watch_gateway_commit(self, fence):
         """Loop-owned retirement on Library shutdown, never authority by itself."""
@@ -545,8 +593,31 @@ class LibraryService:
         if self._state != "ready":
             raise LibraryStorageError("library_not_ready")
 
+    @asynccontextmanager
+    async def publication_backup_barrier(self):
+        """Fence new dispatch before changing role authority or pausing storage."""
+        self._on_loop()
+        self._check_shutdown()
+        owner = asyncio.current_task()
+        if self.publications_blocked or self._state != "ready" or owner in self._publication_tasks:
+            raise LibraryStorageError("library_not_ready")
+        self._backup_owner = owner
+        try:
+            await self.drain_publication_history()
+            self._check_shutdown()
+            yield
+        finally:
+            self._backup_owner = None
+
     async def async_pause_for_backup(self):
-        """Close new SQL admission, retire permits, and drain the actual retained worker."""
+        """Preserve the publication fence across the transition to a full SQL pause."""
+        if self._backup_owner is not asyncio.current_task():
+            async with self.publication_backup_barrier():
+                await self._pause_sql()
+        else:
+            await self._pause_sql()
+
+    async def _pause_sql(self):
         self._on_loop()
         self._check_shutdown()
         if self.backup_paused or self._state != "ready":
@@ -608,6 +679,7 @@ class LibraryService:
         self._admit()
         if type(payload) is not str or not 1 <= len(payload) <= 8192:
             raise HistoryError("invalid_history_request")
+        authors = getattr(self, "history_authors", None)
         return await self._wait(
             self._launch(
                 partial(
@@ -615,7 +687,7 @@ class LibraryService:
                     self._history_owner(),
                     payload,
                     self.attribution_store,
-                    getattr(self, "history_author", None),
+                    authors() if authors is not None else None,
                     before_commit=before_commit,
                 )
             )
@@ -625,29 +697,10 @@ class LibraryService:
         """Read one captured logical message at the displayed History revision."""
         return await self._read(self._history_owner().get, identity, revision)
 
-    async def async_templates_request(self, payload):
-        """Read/render or explicitly mutate starter metadata on the shared worker."""
-        from .domain.template_presets import PresetError
-        from .template_wire import dispatch
-
-        self._admit()
-        if self._templates is None or type(payload) is not str or not 1 <= len(payload) <= 8192:
-            raise PresetError("templates_unavailable")
-        return await self._wait(
-            self._launch(
-                partial(
-                    dispatch,
-                    self._templates,
-                    payload,
-                )
-            )
-        )
-
     async def async_record_history(
         self,
         record,
         status,
-        revision,
         *,
         original=None,
         schedule=None,
@@ -656,13 +709,11 @@ class LibraryService:
         """Internal acknowledged-capture admission; never sends or retries a board."""
         if schedule is not None and schedule.store is not self._schedules:
             raise HistoryError("invalid_history_publication")
-        record, status, revision = _freeze(record), _freeze(status), _freeze(revision)
         return await self._call(
             partial(
                 self._history_owner().append,
-                record,
-                status,
-                revision,
+                _freeze(record),
+                _freeze(status),
                 original=original,
                 attribution=self.attribution_store,
                 schedule=schedule,
@@ -673,27 +724,26 @@ class LibraryService:
     async def async_schedule_request(
         self, payload, timezone, *, actor=None, computer=None, is_visible=None, before_commit=None
     ):
-        """Strict scheduling codecs and SQL stay on the existing retained worker."""
-        from .schedule_wire import dispatch
+        """Accept a bounded socket request or decode a direct request on the worker."""
+        from .schedule_wire import NATIVE_SCHEDULE_MAX_BYTES, NativeSchedulePayload, dispatch
 
-        if self._schedules is None or type(payload) is not str or len(payload) > 16384:
+        if self._schedules is None:
             raise LibraryError("schedules_unavailable")
-        from .attribution_requests import schedule
+        if type(payload) is not NativeSchedulePayload and (
+            type(payload) is not str or len(payload) > NATIVE_SCHEDULE_MAX_BYTES
+        ):
+            raise LibraryError("invalid_schedule_request")
 
         return await self._call(
             partial(
-                schedule,
-                partial(
-                    dispatch,
-                    self._schedules,
-                    payload,
-                    timezone,
-                    is_visible=is_visible,
-                    before_commit=before_commit,
-                ),
-                self.attribution_store,
-                actor,
+                dispatch,
+                self._schedules,
                 payload,
+                timezone,
+                is_visible=is_visible,
+                before_commit=before_commit,
+                attribution=self.attribution_store,
+                actor=actor,
                 computer=computer,
             )
         )
@@ -710,6 +760,7 @@ class LibraryService:
         *,
         schedule=None,
         activity=(),
+        replacement=None,
     ):
         """Retain one atomic virtual Current/History commit through cancellation."""
         if schedule is not None and schedule.store is not self._schedules:
@@ -731,6 +782,7 @@ class LibraryService:
                 self.attribution_store,
                 schedule,
                 activity,
+                replacement,
             ),
         )
 
@@ -741,7 +793,6 @@ class LibraryService:
                 _backup_content,
                 self._repository,
                 self._history,
-                self._templates,
                 self._schedules,
                 attribution=self.attribution_store,
             ),

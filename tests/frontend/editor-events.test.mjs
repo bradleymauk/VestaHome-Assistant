@@ -1,8 +1,10 @@
 import test from 'node:test';
+import './library-session.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {Draft,EDIT_TEXT} from '../../custom_components/vestahome/frontend/editor.js';
-import {boardDisplayName} from '../../custom_components/vestahome/frontend/board-identity.js';
+import {CurrentVisual,Draft,EDIT_TEXT} from '../../custom_components/vestahome/frontend/editor.js';
+import {applyWorkspaceTargets,boardDisplayName,workspaceTargets} from '../../custom_components/vestahome/frontend/board-identity.js';
+import {RotationTargetPreview} from '../../custom_components/vestahome/frontend/rotation-target-preview.js';
 import {flagshipPreviewGeometry,previewBitFace} from '../../custom_components/vestahome/frontend/preview-geometry.js';
 import {prepareDashboardCard,retireDashboardCard} from '../../custom_components/vestahome/frontend/dashboard-handoff.js';
 import {recordNode,withRecordDom} from './record-test-dom.mjs';
@@ -35,7 +37,7 @@ test('Picker fallback only selects a verified visible virtual Note and cannot ov
     workspace.selectEditorTarget=target=>selected.push(target);
     const pending=workspace.selectVisibleVirtualNoteFallback(workspace.capabilities,fallback.entry_id);
     if(mode==='retired')workspace.entryId='manually-selected';
-    response.resolve({target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:1,visible:mode!=='hidden',favorite:false,
+    response.resolve({target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:1,visible:mode!=='hidden',
       frame:{version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))}});
     await pending;
     assert.deepEqual(selected,mode==='retired'?[]:
@@ -43,18 +45,37 @@ test('Picker fallback only selects a verified visible virtual Note and cannot ov
   }
 });
 
-test('Physical Note settings preserve verified publish routing through Hide and Show',()=>{
-  const workspace=Object.create(Workspace.prototype);
-  const board={entry_id:'physical-note',product:'Note',name:'Note',available:true,visible:true};
-  const first={note_boards:[{...board,publication_mode:'connected',shared_board:'verified-target'}]};
-  workspace.capabilities={...first};
-  workspace.applyPhysicalNoteMetadata({boards:[{...board,visible:false}]},first);
-  assert.deepEqual(workspace.capabilities.note_boards,[]);
-  const hidden=workspace.capabilities;
-  workspace.capabilities={...hidden};
-  workspace.applyPhysicalNoteMetadata({boards:[{...board,name:'Shown Note'}]},hidden);
-  assert.deepEqual(workspace.capabilities.note_boards,
-    [{...board,name:'Shown Note',publication_mode:'connected',shared_board:'verified-target'}]);
+for(const product of ['Flagship','Note'])test(product+' Hide, Show and rebind read the current Settings route, including an initially hidden target',()=>{
+  const workspace={capabilities:{boards:[],note_boards:[]}};
+  const board={entry_id:'physical',product,name:'Desk',available:true,publication_mode:'connected'};
+  const preview=Object.assign(Object.create(RotationTargetPreview.prototype),{editor:{owner:{workspace}}});
+  const choices=()=>product==='Note'?preview.noteChoices():preview.flagshipChoices();
+  for(const binding of [null,'first',null,'second']){
+    applyWorkspaceTargets(workspace,{boards:[binding?{...board,shared_board:binding}:{...board,visible:false}]});
+    assert.deepEqual(choices().map(row=>row.shared_board),binding?[binding]:[]);
+    assert.deepEqual(workspaceTargets(workspace),choices());
+  }
+});
+
+test('A delayed Rotation capabilities read cannot undo Hide or replace a newer verified binding',async()=>{
+  const pending=Promise.withResolvers();
+  const workspace={_hass:{connection:{connected:true},callWS:()=>pending.promise},capabilities:{boards:[]}};
+  const preview=Object.assign(Object.create(RotationTargetPreview.prototype),{editor:{owner:{workspace}}});
+  const read=preview.refreshTargets(()=>{});
+  applyWorkspaceTargets(workspace,{boards:[{entry_id:'peer',available:true,shared_board:'current'}]});
+  pending.resolve({boards:[{entry_id:'hidden'},{entry_id:'peer',shared_board:'stale'}]});
+  await assert.rejects(read,error=>error.code==='library_session_changed');
+  assert.deepEqual(preview.flagshipChoices().map(row=>row.shared_board),['current']);
+});
+
+test('A selected physical Note never supplies virtual peer name, finish or visibility to the picker and Rotation',()=>{
+  const workspace={capabilities:{boards:[]},notePlayground:{available:true,physicalTarget:{entry_id:'desk'},snapshot:{visible:true,name:'Physical'}}};
+  const preview=Object.assign(Object.create(RotationTargetPreview.prototype),{editor:{owner:{workspace}}});
+  const board={entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,product:'Note',name:'Virtual peer',virtual:true,available:true,appearance:'White',target_revision:4};
+  for(const visible of [false,true,false]){
+    applyWorkspaceTargets(workspace,{boards:[{...board,visible}]});
+    for(const rows of [workspaceTargets(workspace),preview.noteChoices()])assert.deepEqual(rows.map(row=>[row.name,row.appearance]),visible?[['Virtual peer','White']]:[]);
+  }
 });
 
 test('Flagship quiet-hours approval only sends the reviewed target and draft once',async()=>{
@@ -89,11 +110,11 @@ for(const outcome of ['acknowledged','quiet_hours'])test(
       async subscribeMessage(callback){callbacks.push(callback);return ()=>{};}};
     let resolvePrevious,rejectPrevious,blocked=false;
     const previous=new Promise((resolve,reject)=>{resolvePrevious=resolve;rejectPrevious=reject;});
-    const hass={connection,async callWS(command){
+    const hass={connection,user:{is_admin:true,id:'test'},async callWS(command){
       commands.push(command);
       if(command.entry_id==='previous')return previous;
       if(!blocked){blocked=true;throw Object.assign(new Error('Quiet Hours'),{code:'quiet_hours'});}
-      return {publish_status:'acknowledged'};
+      return {publish_status:'acknowledged',operation:command.operation};
     }};
     Object.assign(workspace,{draft,session,capabilities:{boards:[{entry_id:'next',name:'Next board'}]},error:{},
       readTransition:()=>({strategy:''}),stopPreview(){},
@@ -165,6 +186,21 @@ test('Replacing the workspace connection retires an open Schedule and its pendin
   assert.equal(preview.working,false);
 });
 
+test('Only the selected Current session receives refresh and a retired read cannot acknowledge an original',async()=>{
+  for(const product of ['Note','Flagship']){
+    const workspace=Object.create(Workspace.prototype),release=Promise.withResolvers();
+    const selected={ready:true,generation:1,refresh:async confirm=>{await release.promise;return confirm({});}};
+    const other={refresh:()=>assert.fail('Inactive Current received a refresh')};
+    Object.assign(workspace,{isConnected:true,refresh:{},shadowRoot:{},_hass:{connection:{connected:true}},
+      session:product==='Note'?other:selected,notePlayground:product==='Note'?{...selected,active:true}:other,
+      confirmMissingOriginal:()=>assert.fail('Stale original reached review')});
+    const pending=workspace.refreshCurrent();
+    workspace.notePlayground.active=product!=='Note';
+    release.resolve();
+    await pending;
+  }
+});
+
 test('The workspace reports verified virtual and physical status from the selected product',()=>{
   const workspace=Object.create(Workspace.prototype);
   workspace.current={dataset:{}};
@@ -203,8 +239,9 @@ test('Shared board picker selects Note, preserves the Flagship draft and drops a
   Object.assign(workspace,{_hass:hass,isConnected:true,draft:flagship,notePlayground:note,input:editor,picker,capabilities,entryId:'flagship',
     session:{entryId:'flagship',ready:true,setNotice(){},disconnect(){},async connect(_hass,target){connections.push(target);this.entryId=target;}},
     shadowRoot:root,preview:{getBoundingClientRect:()=>({left:0,top:0,width:100,height:100})},
-    libraryPanel:{library:{},save:{},closeNoteLibrary(){},disconnect(){}},managePanel:{dialog:{},closeNoteHistory(){},retire(){}},
+    libraryPanel:{library:{},save:{},closeNoteLibrary(){},disconnect(){}},managePanel:{dialog:{},closeEditor(){},retire(){}},
     stopPreview(){},stopCurrentMotion(){},startCurrentMotion(){},applyBoardAppearance(){},update(){this.syncEditorTarget();}});
+  workspace.boardSettings={boards:[{entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,product:'Note',name:VIRTUAL_NOTE_DISPLAY_NAME,virtual:true,appearance:'Black',visible:true,target_revision:0}]};
   workspace.updatePicker();
   const dropdown=workspace.boardPicker;
   const trigger=dropdown.querySelector('.area-trigger');
@@ -242,7 +279,7 @@ test('Shared board picker selects Note, preserves the Flagship draft and drops a
   assert.equal(workspace.draft,note.draft);
   const second=dropdown.querySelectorAll('[data-area-value]').find(row=>row.dataset.areaValue==='second');
   second.onclick();
-  release({target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:2,visible:true,favorite:false,frame:note.draft.message()});
+  release({target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:2,visible:true,frame:note.draft.message()});
   await held;
   assert.deepEqual(connections,['second']);
   assert.equal(note.snapshot,undefined);
@@ -250,8 +287,15 @@ test('Shared board picker selects Note, preserves the Flagship draft and drops a
   assert.equal(workspace.draft,flagship);
   assert.equal(workspace.draft.cells[0],'A');
   assert.equal(trigger.focused,true);
+  workspace.boardSettings={boards:[{entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,name:VIRTUAL_NOTE_DISPLAY_NAME,
+    product:'Note',virtual:true,visible:false,target_revision:3}]};
+  workspace.capabilities={...capabilities,boards:[{...capabilities.boards[0],visible:false},capabilities.boards[1]]};
+  workspace.updatePicker();
+  assert.deepEqual([...picker.options].map(row=>row.value),['second']);
   workspace.load=()=>{workspace.capabilities=capabilities;workspace.updatePicker();};
   workspace.hass={...hass,user:{id:'viewer',is_admin:false}};
+  assert.equal(workspace.draft,null);
+  assert.equal(note.draft.cells[0],'Blank');
   assert.equal(picker.options.some(row=>row.value===VIRTUAL_NOTE_WORKSPACE_TARGET_ID),false);
   assert.equal(workspace.boardPicker.querySelectorAll('[data-area-value]').some(row=>row.dataset.areaValue===VIRTUAL_NOTE_WORKSPACE_TARGET_ID),false);
 }));
@@ -339,7 +383,7 @@ test('An open dashboard editor removes hidden targets and leaves the saved card 
   const connection={connected:true,async subscribeMessage(handler){subscription=handler;return ()=>{};},async sendMessagePromise(){}};
   const hass={connection,user:{id:'owner',is_admin:true},async callWS(request){
     if(request.type==='vestahome/current')return {target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:1,visible:noteVisible,
-      favorite:false,frame:noteFrame,...(noteProfile?{profile:noteProfile}:{})};
+      frame:noteFrame,...(noteProfile?{profile:noteProfile}:{})};
     boardReads++;
     return {boards:physicalVisible?[visible]:[],logical_values:['Blank'],observation_version:1};
   }};
@@ -409,7 +453,7 @@ test('Dashboard board choice reuses workspace identity and popover while emittin
   trigger.onkeydown({key:'ArrowDown',preventDefault(){}});assert.equal(picker.querySelector('.area-options').hidden,false);
   choices[1].onclick();assert.equal(editor.boardPicker,picker);assert.equal(editor.config.entry_id,'two');
   assert.deepEqual(events,[{type:'custom:vestahome-board-card',entry_id:'two'}]);
-  assert.equal(trigger.querySelector('strong').textContent,'Playground Assistant');
+  assert.equal(trigger.querySelector('strong').textContent,'Virtual board');
   assert.equal(trigger.querySelector('.board-identity-details').textContent,'Flagship\nBlack');
   assert.equal(trigger.querySelector('.board-identity-bit').dataset.virtual,'true');
   editor.disconnectedCallback();choices[0].onclick();assert.equal(events.length,1);assert.equal(editor.boardPicker,null);
@@ -441,6 +485,34 @@ test('Native card picker uses the verified selected-board stub and its editor co
   assert.deepEqual(await Card.getStubConfig(hass),{});assert.deepEqual(calls,[{type:'vestahome/capabilities'}]);retireDashboardCard();
 });
 
+test('Current tracks only the selected device name without repainting or replacing the draft',()=>withRecordDom(()=>{
+  for(const product of ['Flagship','Note'])for(const virtual of [false,true]){
+    const w=workspace(),note=product==='Note',id=note&&virtual?VIRTUAL_NOTE_WORKSPACE_TARGET_ID:'physical-or-flagship';
+    const board={entry_id:id,product,virtual,name:'Registered board',special_bit:'Degree'};
+    const connection={},device={identifiers:[['vestahome',id]],name:board.name};
+    Object.assign(w,{entryId:note?'other':id,_hass:{connection,devices:{device}},
+      capabilities:{boards:note?[]:[board],display:{A:'A'}},session:{state:{virtual}},
+      notePlayground:note?{active:true,snapshot:{name:board.name},physicalTarget:virtual?null:board}:null,
+      current:recordNode(),send:recordNode('button')});
+    const cells=Array(note?45:132).fill('Blank');
+    cells.splice(0,3,'A','Red',note?'Heart':'Degree');
+    w.currentVisual=new CurrentVisual(bits=>w.paintCurrentVisual(bits));
+    w.currentVisual.accept(cells,{product,context:'initial',animate:false});
+    const draft=w.draft,original=w.current.getAttribute('aria-label'),first=w.current.children[0];
+    assert.ok(original.startsWith(board.name+'. '),product);
+    assert.ok(original.includes(note?'♥':'°'));
+    w.paintCurrentVisual=()=>assert.fail('Registry metadata must not repaint Current');
+    for(const alias of ['Library. North','Window',null]){
+      w.hass={connection,devices:{device:{...device,name_by_user:alias},other:{identifiers:[['vestahome','other']],name_by_user:'Other'}}};
+      const expected=alias??board.name;
+      assert.equal(w.current.getAttribute('aria-label'),expected+original.slice(board.name.length));
+      assert.ok(w.send.title.includes(expected));
+      assert.equal(w.current.children[0],first);assert.equal(w.draft,draft);
+      assert.deepEqual(w.currentVisual.cells,cells);
+    }
+  }
+}));
+
 test('a device registry rename updates the board label without changing its identity or registration name',()=>{
   const board={entry_id:'entry-a',name:'Registered name'};
   const View=registry.get('vestahome-board-card');
@@ -462,7 +534,9 @@ test('a device registry rename updates the board label without changing its iden
     assert.equal(boardDisplayName(board,{devices:{device:{...device,name_by_user:invalid}}}),'Registered name');
   view.hass={connection,devices:{device:{...device,name_by_user:null}}};
   assert.equal(view.name.textContent,'Registered name');
-  assert.equal(boardDisplayName({...board,virtual:true},view.hass),'Playground Assistant');
+  assert.equal(boardDisplayName({...board,virtual:true},view.hass),'Registered name');
+  view.hass={connection,devices:{device:{...device,name:'Renamed in Services',name_by_user:null}}};
+  assert.equal(view.name.textContent,'Renamed in Services');
 });
 function workspace(){
   const w=Object.create(Workspace.prototype);w.draft=new Draft({A:'A',R:'R',' ':'Blank'});w.capabilities={display:{}};w.shadowRoot={querySelector:()=>null};

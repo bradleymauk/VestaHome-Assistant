@@ -2,11 +2,35 @@
 
 from dataclasses import replace
 
-from . import rotation_records as records
 from .domain.connected_access import Resource
 from .domain.library import LibraryError
 from .domain.library_names import comparison_key
 from .domain.saved_rotation import ROOT_ID
+from .library_database import LibraryStorageError
+
+
+def removal_counts(store, access, identity):
+    """Review all direct members under the category manager's current authority."""
+    folders = store.connection.execute(
+        "SELECT COUNT(*) FROM rotation_categories WHERE parent_id=?", (identity,)
+    ).fetchone()[0]
+    rotations = 0
+    for owner, private, deleted, size in store.connection.execute(
+        "SELECT owner_group,private,deleted,definition_bytes FROM rotations WHERE category_id=?",
+        (identity,),
+    ):
+        if size <= 0:
+            raise LibraryStorageError("invalid_library_store")
+        # Reparenting changes a deleted member's destination without restoring it.
+        # Apply the lifecycle to visibility, then check ownership of that placement.
+        placement = Resource("LibraryItem", access.owner(owner), bool(private))
+        if (
+            access.decision("View", replace(placement, deleted=bool(deleted))) != "Allowed"
+            or access.decision("Recategorize", placement) != "Allowed"
+        ):
+            raise LibraryError("connected_unauthorized")
+        rotations += 1
+    return folders, rotations
 
 
 class RotationCategories:
@@ -36,18 +60,10 @@ class RotationCategories:
                 raise LibraryError("stale_revision")
         if command == "rotation_delete_category":
             self.check_reparented_children(identity, previous[1])
-            for (rotation_id,) in self.records.connection.execute(
-                "SELECT id FROM rotations WHERE category_id=?", (identity,)
-            ):
-                value = records.read(self.records, rotation_id, product=None)
-                # Folder removal cannot give an administrator edit rights to
-                # another user's private definitions, including those in Trash.
-                self.owner.require(
-                    "Recategorize",
-                    Resource(
-                        "LibraryItem", self.owner.context.owner(value.owner_group), value.private
-                    ),
-                )
+            self.owner.rotation_category_counts = removal_counts(
+                self.records, self.owner.context, identity
+            )
+            self.owner.warning |= any(self.owner.rotation_category_counts)
             return self.owner.warning
         parent, visited = args["parent"], {identity}
         if parent != ROOT_ID and (command == "rotation_add_category" or parent != previous[1]):
@@ -97,19 +113,15 @@ class RotationCategories:
             )
         else:
             _, parent, revision = self.row(identity)
-            for (rotation_id,) in connection.execute(
-                "SELECT id FROM rotations WHERE category_id=?", (identity,)
-            ).fetchall():
-                value = records.read(self.records, rotation_id, product=None)
-                creator, lineage = connection.execute(
-                    "SELECT creator,lineage FROM rotations WHERE id=?", (rotation_id,)
-                ).fetchone()
-                records.write(
-                    self.records,
-                    replace(value, category_id=parent, revision=value.revision + 1),
-                    creator=creator,
-                    lineage=lineage,
-                )
+            # Admission reviewed every direct member in this transaction. This
+            # includes deleted members and never materializes their Board frames.
+            changed = connection.execute(
+                "UPDATE rotations SET category_id=?,revision=revision+1 "
+                "WHERE category_id=? AND definition_bytes>0",
+                (parent, identity),
+            )
+            if changed.rowcount != self.owner.rotation_category_counts[1]:
+                raise LibraryStorageError("invalid_library_store")
             connection.execute(
                 "UPDATE rotation_categories SET parent_id=?,revision=revision+1 WHERE parent_id=?",
                 (parent, identity),

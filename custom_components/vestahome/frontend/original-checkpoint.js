@@ -23,10 +23,19 @@ export function readOriginalCheckpoint(key,limit=512){
   }catch{return null;}
 }
 
-export function retainOriginalCheckpoint(key,original){
-  if(!key)return;
-  try{globalThis.sessionStorage?.setItem(key,JSON.stringify(original));}
-  catch{/* The live owner still retains the original in memory. */}
+export function retainOriginalCheckpoint(key,original,{exclusive=false,limit=512}={}){
+  if(!key)return false;
+  try{
+    const storage=globalThis.sessionStorage,encoded=JSON.stringify(original);
+    if(!storage||exclusive&&(storage.getItem(key)!=null||encoded.length>limit))return false;
+    storage.setItem(key,encoded);
+    return !exclusive||storage.getItem(key)===encoded;
+  }catch{return false;}
+}
+
+export function requireOriginalCheckpoint(key,original,limit){
+  if(!retainOriginalCheckpoint(key,original,{exclusive:true,limit}))
+    throw Object.assign(new Error('Cannot save the recovery reference. No change was sent.'),{code:'checkpoint_unavailable'});
 }
 
 export function forgetOriginalCheckpoint(key,identityOf,identity,limit=512){
@@ -35,6 +44,54 @@ export function forgetOriginalCheckpoint(key,identityOf,identity,limit=512){
     try{globalThis.sessionStorage?.removeItem(key);}
     catch{/* A later session may check the same original again. */}
   }
+}
+
+// The admin, target and product own a single tab checkpoint. A read of
+// Current alone can never resolve a send, even when the frame matches.
+export function directPublication(hass,entry,product){
+  const user=hass?.user,connection=hass?.connection;
+  const key=user?.is_admin===true&&user.id&&entry
+    ?'vestahome.direct-publication.'+JSON.stringify([user.id,product,entry]):null;
+  const pending=()=>readOriginalCheckpoint(key)?.operation;
+  const forget=operation=>forgetOriginalCheckpoint(key,value=>value.operation,operation);
+  return {
+    pending,
+    async send(request,current){
+      const operation=createUuid();
+      requireOriginalCheckpoint(key,{operation});
+      try{
+        if(!current()||connection?.connected===false){
+          forget(operation);
+          throw new Error('Retired publication.');
+        }
+        const reply=await hass.callWS({...request,operation});
+        if(!current()||pending()!==operation||reply?.operation!==operation||reply.publish_status!=='acknowledged')
+          throw new Error('Unverified publication acknowledgement.');
+        forget(operation);
+        return reply;
+      }catch(error){
+        if(current()&&['quiet_hours','connected_policy_required','target_unavailable','board_unavailable',
+          'invalid_request','invalid_message','invalid_transition'].includes(error?.code))forget(operation);
+        throw error;
+      }
+    },
+    async check(current){
+      const operation=pending();
+      if(!operation||!current())throw new Error('Publication reference unavailable.');
+      const reply=await hass.callWS({type:'vestahome/current',entry_id:entry,operation,...(product==='Note'?{product}:{})});
+      if(!current()||pending()!==operation||reply?.operation!==operation||reply.entry_id!==entry
+        ||!['published','blocked','uncertain',null].includes(reply.state))throw new Error('Unverified publication outcome.');
+      return {operation,state:reply.state,finish:()=>{if(current())forget(operation);}};
+    },
+    async resolve(original,current,confirmMissing){
+      const valid=()=>current()&&pending()===original.operation;
+      if(!valid())return false;
+      if(['published','blocked'].includes(original.state)){original.finish();return true;}
+      if(!confirmMissing)return false;
+      return settleReviewedOriginal({current:valid,confirm:confirmMissing,read:()=>this.check(valid),
+        settle:fresh=>{if(fresh.state!==original.state)return false;fresh.finish();return true;}});
+    },
+  };
 }
 
 // A closing read must still belong to the original and the view that was approved.

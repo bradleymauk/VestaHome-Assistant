@@ -23,6 +23,7 @@ _STORAGE_KEYS = {
     "note_receipts": ("schedule_originals", NOTE_ORIGINAL),
 }
 GROUPS = tuple(_STORAGE_KEYS)
+STATUS_METADATA = "status_metadata"
 MAXIMUM_ROWS = 4 * LIMIT + 512
 MAXIMUM_BYTES = 2_228_224
 RECEIPT_LIMIT = 256
@@ -159,9 +160,10 @@ def read_rows(
         ordinary_found |= kind in ("entries", "receipts")
         note_found |= kind in ("note_entries", "note_receipts")
         if payload is not None:
+            status_row = metadata_group == STATUS_METADATA and kind in ("entries", "note_entries")
             row = (
                 _decode_entry_metadata(payload, digest, fields, decode)
-                if kind == metadata_group
+                if kind == metadata_group or status_row
                 else _decode_row(kind, payload, definition, digest, fields, decode)
             )
             if _key(kind, row) != key:
@@ -194,6 +196,28 @@ def due_occurrences(connection, schema, *, before, virtual_note=False):
 
 def due_ids(connection, schema, *, before):
     return [row[0] for row in due_occurrences(connection, schema, before=before)]
+
+
+def privacy_review_ids(connection, schema, *, groups, kind, source):
+    """Open only pending public occurrences belonging to the linked creating group."""
+    return [
+        row[0]
+        for row in connection.execute(
+            f"""SELECT o.id FROM {schema}.schedule_occurrences o
+                WHERE o.occurrence_state IN ('active','paused')
+                AND json_extract(o.payload,'$.ownership.private')=0
+                AND json_extract(o.payload,'$.ownership.group') IN (SELECT value FROM json_each(?))
+                AND CASE WHEN ?='rotation' THEN
+                    o.content_kind='rotation' AND json_extract(o.payload,'$.saved_rotation_id')=?
+                WHEN o.content_kind='board' THEN json_extract(o.payload,'$.saved_board_id')=?
+                ELSE EXISTS (
+                    SELECT 1 FROM {schema}.schedule_definitions d,
+                        json_each(d.payload,'$.message.definition.entries') e
+                    WHERE d.id=o.definition_id AND json_extract(e.value,'$.board')=?
+                ) END""",  # noqa: S608 -- caller admits schema
+            (json.dumps(groups), kind, source, source, source),
+        )
+    ]
 
 
 def rotation_source_ids(connection, schema):
@@ -234,16 +258,17 @@ def note_board_ids_for_rotation_claim(connection, schema, *, occurrence):
     ]
 
 
-def active_target_occurrence_ids(connection, schema, *, targets):
+def target_occurrence_ids(connection, schema, *, targets, status=False):
     """Use the target/state index to avoid loading unrelated Schedule frames."""
+    states = ("active", "paused", "claimed", "uncertain") if status else ("active",)
     return [
         row[0]
         for row in connection.execute(
             f"""SELECT id FROM {schema}.schedule_occurrences
-                WHERE occurrence_state='active'
+                WHERE occurrence_state IN (SELECT value FROM json_each(?))
                   AND target_id IN
                     (SELECT value FROM json_each(?))""",  # noqa: S608 -- caller admits schema
-            (json.dumps(sorted(targets)),),
+            (json.dumps(states), json.dumps(sorted(targets))),
         )
     ]
 
@@ -263,7 +288,7 @@ def _read_records(
         selected if selected is not None else (None, False, None, None, None)
     )
     complete = selected is None
-    if metadata_group is not None:
+    if metadata_group is not None and metadata_group != STATUS_METADATA:
         entry_kind, entries = metadata_group, True
     definition = (
         "CASE WHEN o.selected THEN d.payload END"

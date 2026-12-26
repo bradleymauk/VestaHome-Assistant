@@ -17,7 +17,7 @@ test('The existing dashboard card paints and retires only the admitted Note fram
     Object.defineProperty(globalThis,name,{value,configurable:true,writable:true});
     t.after(()=>previous?Object.defineProperty(globalThis,name,previous):delete globalThis[name]);
   }
-  const {VestaHomeCard}=await import('../../custom_components/vestahome/frontend/dashboard-card.js');
+  const {VestaHomeCard,VestaHomeCardEditor}=await import('../../custom_components/vestahome/frontend/dashboard-card.js');
   await withRecordDom(async()=>{
     const card=Object.create(VestaHomeCard.prototype);
     const connection={connected:true},reloads=[];
@@ -30,7 +30,7 @@ test('The existing dashboard card paints and retires only the admitted Note fram
     assert.deepEqual(reloads,[2]);
     const calls=[];
     const frame={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('A'))};
-    const reply={target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:1,visible:true,favorite:false,frame,
+    const reply={target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:1,visible:true,frame,
       profile:{appearance:'White',area_id:'office'}};
     const hass={connection:{connected:true},user:{id:'admin',is_admin:true},areas:{office:{name:'Office'}},callWS:async request=>{
       calls.push(request);
@@ -44,6 +44,16 @@ test('The existing dashboard card paints and retires only the admitted Note fram
     await card.refreshNoteCard();
     assert.deepEqual(calls,[{type:'vestahome/current',product:'Note',entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID}]);
     assert.equal(card.name.textContent,VIRTUAL_NOTE_DISPLAY_NAME);
+    const devices={note:{identifiers:[['vestahome',VIRTUAL_NOTE_WORKSPACE_TARGET_ID]],name_by_user:'Studio'}};
+    card.hass={...hass,devices};
+    assert.equal(card.name.textContent,'Studio');
+    assert.equal(card.config.entry_id,VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
+    card.hass=hass;
+    assert.equal(card.name.textContent,VIRTUAL_NOTE_DISPLAY_NAME);
+    const editor=Object.assign(Object.create(VestaHomeCardEditor.prototype),{boards:[],status:{},render(){}});
+    editor.showNoteChoice({...reply,name:'Before'});
+    editor.showNoteChoice({...reply,name:'After'});
+    assert.equal(editor.boards[0].name,'After');
     assert.equal(card.current.dataset.finish,'White');
     assert.equal(card.cardRoom.children[0].children[1].textContent,'Office');
     assert.equal(card.current.children.length,45);
@@ -289,4 +299,15 @@ test('Card room refresh uses current public area names/icons and text-only label
   assert.equal(boardRoom(board,hass).children[1].textContent,'Office');
   const next=boardRoom(board,{areas:{room:{name:'<Kitchen>',icon:'mdi:faucet'}}});
   assert.equal(next.children[1].textContent,'<Kitchen>');assert.equal(next.children[0].getAttribute('icon'),'mdi:faucet');assert.equal(next.children[0].getAttribute('aria-hidden'),'true');
+}));
+
+test('Cards source the room and alias from the same device when both Playgrounds share an entry',()=>withRecordDom(()=>{
+  const device=(target,area_id,name_by_user)=>({identifiers:[['vestahome',target]],config_entries:['shared'],area_id,name_by_user});
+  const devices={note:device(VIRTUAL_NOTE_WORKSPACE_TARGET_ID,'office','Desk'),flagship:device('shared','lounge','Wall')};
+  const hass={devices,areas:{office:{name:'Office'},lounge:{name:'Lounge'}}};
+  const room=id=>boardIdentity({entry_id:id},hass).querySelector('.board-identity-room').children[1].textContent;
+  assert.equal(room('shared'),'Lounge');
+  assert.equal(room(VIRTUAL_NOTE_WORKSPACE_TARGET_ID),'Office');
+  delete devices.flagship;
+  assert.equal(room('shared'),boardRoom({entry_id:'missing'},hass).children[1].textContent);
 }));

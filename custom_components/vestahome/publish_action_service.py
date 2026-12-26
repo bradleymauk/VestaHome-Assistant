@@ -20,17 +20,46 @@ async def publish_from_action(hass, owner, call):
     if (
         owner.dispatcher.closed
         or not owner.dispatcher.originated(call.context)
-        or set(call.data) != {"entry_id", "message"}
+        or set(call.data)
+        not in ({"entry_id", "message", "operation"}, {"entry_id", "operation", "original_only"})
     ):
         raise PublishActionError("unauthorized")
     board = _loaded_board(hass, call.data["entry_id"])
     if board is None or getattr(board[1], "virtual", False):
         raise PublishActionError("publish_action_board_unavailable")
     entry, coordinator = board
+    product = getattr(coordinator, "product", "Flagship")
+    if "original_only" in call.data:
+        from .board_settings_host import board_visible
+        from .native_publication import capture_native_publication_context, is_current_target
+        from .native_publication_original import lookup
+
+        installation, _, current = capture_native_publication_context(hass)
+        if call.data["original_only"] is not True or not board_visible(hass, entry.entry_id):
+            raise PublishActionError("unauthorized")
+        state = await lookup(
+            installation.service,
+            call.data["operation"],
+            ASSISTANT_ACTOR,
+            entry.entry_id,
+            product,
+            False,
+        )
+        current()
+        if (
+            owner.dispatcher.closed
+            or not owner.dispatcher.originated(call.context)
+            or not board_visible(hass, entry.entry_id)
+            or not is_current_target(
+                lambda: _loaded_board(hass, entry.entry_id), entry, coordinator, product
+            )
+            or state != "published"
+        ):
+            raise PublishActionError("publication_not_confirmed")
+        return
     payload = call.data["message"]
     if type(payload) is dict:
         payload = json.dumps(payload, allow_nan=False)
-    product = getattr(coordinator, "product", "Flagship")
     codec = NoteMessage if product == "Note" else LogicalMessage
     message = codec.from_json(payload)
     from .publication_events import operation
@@ -62,6 +91,7 @@ async def _publish_validated_action(hass, owner, call, entry, coordinator, produ
             lookup=lambda: _loaded_board(hass, entry.entry_id),
             authorize=authorize,
             actor=ASSISTANT_ACTOR,
+            operation=call.data["operation"],
         )
     finally:
         CONTEXT.reset(activity_context)

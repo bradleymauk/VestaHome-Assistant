@@ -1,4 +1,4 @@
-"""Run the installed mixed recovery transaction on a disposable schema-17 Library."""
+"""Run the installed mixed recovery transaction on a disposable Library."""
 
 import json
 import subprocess
@@ -20,7 +20,12 @@ from tests.test_connected_library import ROOT, ConnectedLibraryFixture, live
 class ConnectedMixedRecoveryTests(ConnectedLibraryFixture, unittest.TestCase):
     def setUp(self):
         super().setUp()
-        self.templates = TemplateStore(self.directory / "templates.sqlite3")
+        self.enable_templates()
+
+    def enable_templates(self):
+        self.templates = TemplateStore(
+            self.repository, self.authority.capture(self.actors["controller"]), live
+        )
         state = self.templates.initialize()
         self.templates.mutate("hide", str(uuid4()), state["store_id"], 0, ["warm-welcome"])
 
@@ -49,9 +54,7 @@ class ConnectedMixedRecoveryTests(ConnectedLibraryFixture, unittest.TestCase):
         if token is not None:
             request["token"] = token
         return json.loads(
-            dispatch(
-                self.repository, self.templates, self.authority, self.actors[actor], request, commit
-            )
+            dispatch(self.repository, self.authority, self.actors[actor], request, commit)
         )
 
     def arguments(self, product, board, *, command="restore"):
@@ -67,7 +70,7 @@ class ConnectedMixedRecoveryTests(ConnectedLibraryFixture, unittest.TestCase):
             "confirm": command == "purge",
         }
 
-    def test_each_product_binds_original_and_recovers_without_the_template_file(self):
+    def test_each_product_binds_original_and_recovers_without_reading_template_rows(self):
         for product in ("Flagship", "Note"):
             with self.subTest(product=product):
                 board = self.deleted_board(product)
@@ -89,9 +92,10 @@ class ConnectedMixedRecoveryTests(ConnectedLibraryFixture, unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "lost reply"):
                         self.mixed("execute", arguments, token)
                 state = self.templates.snapshot()
-                retained = self.templates.path.with_suffix(".held")
-                self.templates.path.rename(retained)
-                try:
+                with patch(
+                    "custom_components.vestahome.template_store.read_rows",
+                    side_effect=AssertionError("Original lookup cannot restage a template"),
+                ):
                     result = self.mixed("reconcile", arguments, token)
                     self.assertEqual(
                         result,
@@ -103,9 +107,7 @@ class ConnectedMixedRecoveryTests(ConnectedLibraryFixture, unittest.TestCase):
                         },
                     )
                     self.assertEqual(self.mixed("execute", arguments, token), result)
-                    self.assertFalse(self.templates.path.exists())
-                finally:
-                    retained.rename(self.templates.path)
+                self.assertFalse((self.directory / "templates.sqlite3").exists())
                 if command == "restore":
                     self.templates.mutate(
                         "hide",
@@ -115,21 +117,19 @@ class ConnectedMixedRecoveryTests(ConnectedLibraryFixture, unittest.TestCase):
                         ["warm-welcome"],
                     )
 
-    def test_precommit_retirement_rolls_back_both_stores_and_leaves_original_pending(self):
+    def test_precommit_retirement_rolls_back_both_selections_and_leaves_original_pending(self):
         from custom_components.vestahome.gateway_approvals import ApprovalError
 
         arguments = self.arguments("Flagship", self.deleted_board("Flagship"))
         token = self.mixed("prepare", arguments)
-        before = self.repository.database._path.read_bytes(), self.templates.path.read_bytes()
+        before = self.repository.database._path.read_bytes()
 
         def retired():
             raise ApprovalError()
 
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
             self.mixed("execute", arguments, token, commit=retired)
-        self.assertEqual(
-            before, (self.repository.database._path.read_bytes(), self.templates.path.read_bytes())
-        )
+        self.assertEqual(before, self.repository.database._path.read_bytes())
         self.assertEqual(self.mixed("reconcile", arguments, token), {"status": "pending"})
         self.assertEqual(self.mixed("execute", arguments, token)["status"], "committed")
 
@@ -137,20 +137,14 @@ class ConnectedMixedRecoveryTests(ConnectedLibraryFixture, unittest.TestCase):
         for product in ("Flagship", "Note"):
             board = self.deleted_board(product)
             arguments = self.arguments(product, board)
-            before = self.repository.database._path.read_bytes(), self.templates.path.read_bytes()
+            before = self.repository.database._path.read_bytes()
             for invalid in (board, [], [board, board], [str(uuid4()) for _ in range(64)]):
                 with self.subTest(product=product, selection=invalid):
                     with self.assertRaisesRegex(LibraryError, "invalid_mixed_recovery"):
                         self.mixed("prepare", arguments | {"board_ids": invalid})
-                    self.assertEqual(
-                        before,
-                        (
-                            self.repository.database._path.read_bytes(),
-                            self.templates.path.read_bytes(),
-                        ),
-                    )
+                    self.assertEqual(before, self.repository.database._path.read_bytes())
 
-    def test_process_exit_before_and_after_commit_keeps_both_stores_and_exact_original(self):
+    def test_process_exit_before_and_after_commit_keeps_both_selections_and_exact_original(self):
         with tempfile.TemporaryDirectory(prefix="vestahome-connected-mixed-") as directory:
             root = Path(directory)
             self.repository = self.create_repository(root / "library.sqlite3", self.text)
@@ -166,8 +160,7 @@ class ConnectedMixedRecoveryTests(ConnectedLibraryFixture, unittest.TestCase):
                 live,
             )
             self.authority = ConnectedAuthority(self.roles)
-            self.templates.path.replace(root / "templates.sqlite3")
-            self.templates = TemplateStore(root / "templates.sqlite3")
+            self.enable_templates()
             arguments = self.arguments("Note", self.deleted_board("Note"))
             token = self.mixed("prepare", arguments)
             before_templates = self.templates.snapshot()

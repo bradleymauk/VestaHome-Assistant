@@ -1,5 +1,5 @@
-// Private authenticated Library client. No browser persistence, board commands or
-// automatic mutation replay. One unresolved action survives modal close/reconnect.
+// Only a same-tab original lookup reference survives reload. No saved content,
+// prepared request, board command or automatic mutation replay is retained.
 import {unpackBoardDetailFrame,validateMessage} from './editor.js';
 import {OwnedLibraryWriter} from './owned-library-writer.js';
 import {beginLibraryTiming,beginLibraryReadTiming,libraryTurnTiming} from './library-timing.js';
@@ -7,6 +7,7 @@ import {ROTATION_BLANK_ID,ROTATION_COLOR_FIELD_ID,validateRotationBlank} from '.
 import {libraryBoardEditFloor,libraryMoveFloor,libraryRotationChangeFloor,onlyLibraryMovesSince,peerGenerationGap,verifiedBoardEditRows,verifiedBoardRenameRows,verifiedMoveRows,verifiedRotationPeerRows} from './library-move-projection.js';
 import {captureBrowserAuthority,compareLibraryProjection,libraryReadFailure,sameBrowserAuthority} from './record-read-scope.js';
 import {BrowserOriginals,browserOriginalActor} from './original-checkpoint.js';
+import {readRotationReview} from './rotation-metadata.js';
 
 const MAX_BYTES=256*1024;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -18,7 +19,10 @@ CODES.add('owned_read_only');
 CODES.add('unsupported_connected_library');
 for(const code of ['owned_cancelled','connected_unauthorized','stale_policy','stale_collection','connected_warning_required'])CODES.add(code);
 for(const code of ['protected_name','catalog_confirmation_required','catalog_reconciliation_required','stale_catalog_review','invalid_catalog_review','original_missing','original_gone','invalid_lifecycle','invalid_recovery_selection','invalid_deleted_selection','invalid_saved_selection']){ROLLED_BACK.add(code);CODES.add(code);}
-export function libraryError(code) {const error=new Error(CODES.has(code)?code:'library_unavailable');error.code=error.message;return error;}
+export function libraryError(code) {
+  if(code==='connected_policy_changed')code='stale_policy';
+  const error=new Error(CODES.has(code)?code:'library_unavailable');error.code=error.message;return error;
+}
 function boardCursorKey(cursor){
   return JSON.stringify(cursor?.identity?[cursor.collection_id,cursor.generation,cursor.identity,cursor.position]:cursor);
 }
@@ -80,13 +84,16 @@ export async function readLibraryBoardProjection(client,policy,check,{readPage,r
   check();
   return {...window,categories,catalog};
 }
-// Product adapters own the write and the confirmation UI. The admission
-// fence covers the same lookup and reviewed submission for either frame.
-export async function submitLibraryBoard({lookup,create,overwrite,check}){
+// An editor supplies its exact read scope and receipt adopter. Only this
+// boundary turns a reviewed name collision into an overwrite command.
+export async function submitLibraryBoard({client,name,category,message,generation,check,write,confirm,reviewExisting}){
   check();
-  const existing=await lookup(check);
+  const existing=await client.find(name,check,generation);
   check();
-  return existing?overwrite(existing,check):create(check);
+  if(!existing)return write('create',{name,category_id:category,message});
+  if(reviewExisting)return reviewExisting(existing,check);
+  return write('overwrite',{identity:existing.id,revision:existing.revision,message},
+    createBoardOverwriteReview(existing,check,confirm),existing);
 }
 
 export function createBoardOverwriteReview(existing,check,confirm){
@@ -229,6 +236,8 @@ export function createLibraryBoardFrameReader(client,rows,generation,authority,c
 }
 
 CODES.add('library_review_limit');
+CODES.add('library_checkpoint_unavailable');
+export const checkpointFailure='The Library could not keep a recovery reference in this tab. This request was not sent. Check browser storage before trying again.';
 CODES.add('bulk_selection_limit');
 const READ_OPERATIONS=new Set(['policy','library_peer_delta','page_categories','page_items','get','get_boards','get_original','get_category','deleted_originals','get_original_variant','find_name','rotation_categories','rotation_category_counts','rotation_category_review','rotation_items','rotation_metadata','rotation_metadata_batch','rotation_find_name','rotation_get','rotation_get_batch','rotation_blank_source']);
 READ_OPERATIONS.add('board_category_counts');
@@ -298,7 +307,7 @@ export class LibraryClient {
   }
   get unresolved() {return this.pending!==null&&this.pending.phase!=='committed'||this.externalPending?.()===true;}
   savedMoveTransport(payload){
-    if(!this.owned||!['policy','prepare','execute'].includes(payload.op))throw libraryError('invalid_library_request');
+    if(!this.owned||!['policy','prepare','execute','direct'].includes(payload.op))throw libraryError('invalid_library_request');
     // The owned writer serializes this lane. Native socket admission and the
     // server's exact-generation transaction checks still apply.
     return this.transport('request',payload,true,true);
@@ -323,7 +332,10 @@ export class LibraryClient {
       require(object(reply)&&typeof reply.payload==='string'&&bytes(reply.payload)<=MAX_BYTES);
       const finishDecode=beginLibraryTiming('response-decode');
       try{const decoded=JSON.parse(reply.payload);if(this.owned){require(object(decoded)&&Object.keys(decoded).length===2&&decoded.version===2&&Object.hasOwn(decoded,'result'));return decoded.result;}return decoded;}catch{throw libraryError('invalid_library_response');}finally{finishDecode();}
-    } catch(error) {throw libraryError(error?.code);} finally {finishResponse();if(!concurrent){this.busy=false;if(this.idleTask===idleTask)this.idleTask=null;}release();}
+    } catch(error) {
+      if(generation!==this.generation||!currentAuthority(this.hass)||hass.connection?.connected===false)throw libraryError('library_session_changed');
+      throw libraryError(error?.code);
+    } finally {finishResponse();if(!concurrent){this.busy=false;if(this.idleTask===idleTask)this.idleTask=null;}release();}
   }
   status(retry=false) {return this.transport(retry?'retry':'status');}
   rotationProduct(payload){
@@ -344,7 +356,7 @@ export class LibraryClient {
     let reading=this.reads.get(key);
     if(!reading){
       if(this.reads.size>=32)throw libraryError('library_busy');
-      const observedRotation=request.op==='rotation_items'&&Object.hasOwn(request,'observation_policy_revision');
+      const observedRotation=request.op==='rotation_items'||request.op==='rotation_categories';
       const exactPreview=request.op==='rotation_get'&&Object.hasOwn(request,'preview_revision');
       const pointPreview=preview&&this.owned&&['get','get_original'].includes(request.op);
       const boardPresentation=this.owned&&['policy','page_items','page_categories','get_boards'].includes(request.op);
@@ -633,6 +645,7 @@ export class LibraryClient {
     check?.();
     if(visible&&reply?.status==='stale'&&Object.keys(reply).length===1)throw libraryError('stale_page');
     require(object(reply)&&count(reply.generation)&&Array.isArray(reply.entries)&&reply.entries.length===expected.length);
+    if(Object.hasOwn(reply,'remaining_ids'))require(Array.isArray(reply.remaining_ids)&&!reply.remaining_ids.length);
     if(reply.generation!==generation)throw libraryError('stale_page');
     return reply.entries.map((wire,index)=>{
       if(metadataOnly)return this.validateBoardMetadata(wire,expected[index]);
@@ -644,6 +657,107 @@ export class LibraryClient {
       require(row.id===expected[index].id&&Boolean(row.is_original)===expected[index].is_original);
       return row;
     });
+  }
+  async readOriginalReview(policy,check,scope){
+    // Share one request, byte and time budget across both products and every
+    // affected row. A partial review can never authorize acknowledgment.
+    const deadline=performance.now()+30000,encoder=new TextEncoder();
+    let requests=0,bytes=0;
+    const read=async operation=>{
+      check();
+      if(++requests>1024||performance.now()>deadline)throw libraryError('library_review_limit');
+      const value=await operation();
+      check();
+      bytes+=encoder.encode(JSON.stringify(value)).length;
+      if(bytes>32*1024*1024||performance.now()>deadline)throw libraryError('library_review_limit');
+      return value;
+    };
+    const clients=[this],shared=scope.endsWith('Categories');
+    if(shared){
+      // Never borrow the peer's selection, cached rail or pending write.
+      require(policy.note_library_version===1);
+      const peer=new LibraryClient(this.values,this.product==='Note'?null:'Note');
+      peer.connect(this.hass);peer.owned=peer.catalog=true;
+      clients.push(peer);
+    }
+    const items=[],rotations=[];
+    let categories;
+    for(const client of clients){
+      const product=client.product??'Flagship';
+      let folders;
+      if(scope.startsWith('rotation')){
+        const review=await readRotationReview(client,check,policy,read);
+        rotations.push(...review.rotations);
+        folders=review.categories;
+      }else{
+        const review=await client.readBoardReview(policy,check,read,shared||scope==='boardMembership');
+        for(const item of review.items)items.push({...item,product});
+        folders=review.categories;
+      }
+      if(categories&&JSON.stringify(categories)!==JSON.stringify(folders))throw libraryError('stale_page');
+      categories=folders;
+    }
+    return {scope,items,boards:items.length,rotations,categories:shared?categories:[]};
+  }
+  async readBoardReview(policy,check,read,withMembership){
+    // A single category page proves both visibility-filtered totals. For a
+    // category mutation also show the entire current rail, including empty rows.
+    const categories=[];
+    let totals;
+    await walkLibraryBoardPages(async cursor=>{
+      const page=await read(()=>this.page('page_categories',{limit:withMembership?64:1,include_counts:true,cursor},check));
+      const proof=compareLibraryProjection(policy,{pages:[page],product:this.product});
+      if(proof==='authority')throw libraryError('connected_unauthorized');
+      if(proof==='stale')throw libraryError('stale_generation');
+      if(totals)require(totals.active===page.counts?.active&&totals.deleted===page.counts?.deleted);
+      totals=page.counts;
+      return page;
+    },page=>{
+      if(!withMembership)return false;
+      if(page.next_cursor)require(page.next_cursor.identity===page.entries.at(-1)?.id);
+      for(const row of page.entries){
+        identity(row);require(name(row.name));
+        categories.push({id:row.id,name:row.name,revision:row.revision});
+      }
+    },{limit:64});
+    const labels=new Map(categories.map(row=>[row.id,row.name]));
+    if(withMembership)require(labels.size>0);
+    require(count(totals?.active)&&count(totals?.deleted));
+    const items=[],identities=new Set(),limit=64,product=this.product??'Flagship';
+    for(const trashed of [false,true]){
+      let cursor=null,remaining=BigInt(trashed?totals.deleted:totals.active);
+      do{
+        const page=await read(()=>readLibraryBoardPage(this,{trashed,limit,cursor,include_details:withMembership&&trashed},check,policy));
+        admitLibraryBoardPage(page,identities,cursor,limit,{rowError:'invalid_library_response',cursorError:'invalid_page_cursor'});
+        remaining-=BigInt(page.entries.length);
+        // A valid cursor shape alone cannot prove that the server returned
+        // every row. Reject a gap before reading or presenting its frames.
+        if(remaining===0n)require(page.next_cursor===null);
+        else require(remaining>0n&&page.entries.length>0&&page.next_cursor?.identity===page.entries.at(-1).id);
+        if(cursor||page.previous_cursor)require(cursor&&page.previous_cursor?.identity===page.entries[0]?.id);
+        for(let offset=0;offset<page.entries.length;offset+=16){
+          const rows=page.entries.slice(offset,offset+16);
+          for(const row of rows){
+            identity(row);
+            require(name(row.name)&&id(row.category_id));
+            if(product==='Note')require(row.is_original===undefined||row.is_original===false);
+          }
+          const details=await read(()=>this.boardDetails(rows,policy.generation,check));
+          require(Array.isArray(details)&&details.length===rows.length);
+          for(const [index,item] of details.entries()){
+            const row=rows[index];
+            if(item?.revision!==row.revision)throw libraryError('stale_revision');
+            require(matchesLibraryBoardRecord(row,item,{trashed,product})&&item.name===row.name&&!item.purged);
+            if(row.ownership)require(Object.keys(row.ownership).every(key=>item.ownership?.[key]===row.ownership[key]));
+            const categoryName=labels.get(row.category_id)??(trashed?row.category_name:null);
+            if(withMembership)require(name(categoryName));
+            items.push(withMembership?{...item,categoryName}:item);
+          }
+        }
+        cursor=page.next_cursor;
+      }while(cursor);
+    }
+    return {items,categories};
   }
   async rotationBlankSource(check=null,policy=null){
     const {collection}=policy??await this.ownedPolicy(false,check);

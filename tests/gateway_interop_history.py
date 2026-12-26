@@ -10,10 +10,11 @@ from custom_components.vestahome.domain.history import HistoryRecord, HistorySum
 from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
 from custom_components.vestahome.domain.publication import PublishStatus
 from custom_components.vestahome.domain.rotation_json import to_data
-from custom_components.vestahome.history_repository import HistoryRepository
+from custom_components.vestahome.history_installation import HistoryInstallation
 from custom_components.vestahome.library_host import DATA_KEY
 from custom_components.vestahome.note_history_store import NoteHistoryStore
 from custom_components.vestahome.note_playground import NotePlayground
+from custom_components.vestahome.schedule_store import ScheduleStore
 from tests.test_note_playground import ACTOR
 from tests.test_rotation_publication import RotationPublicationTests
 from tests.test_shared_settings import BOARD
@@ -26,19 +27,28 @@ class HistoryFixture(RotationPublicationTests):
         self.note = note
         self.product = {"product": "Note"} if note else {}
         self.definition = await self.physical_note() if note else (await self.rotation())[0]
-        history = HistoryRepository(self.directory / "history-interop.sqlite3")
-        await self.worker(history.create)
+        history = await self.open_history()
         if note:
             adapter = NoteHistoryStore(
-                history, self.library.service._schedules, execute=self.worker
+                await self.worker(lambda: history.repository),
+                self.library.service._schedules,
+                execute=self.worker,
             )
             await self.worker(adapter.initialize_note_target)
             self.library.note_playground = NotePlayground(adapter)
-        self.library.service._history = history
         self.collection = (await self.send("admin", "policy"))["collection"]
         self.writes = 0
         self.lookups = 0
         return {"collection": self.collection}
+
+    async def open_history(self):
+        service = self.library.service
+        history_path = service._schedules.path
+        history = HistoryInstallation(history_path)
+        await self.worker(history.validate_startup)
+        service._history = history
+        service._schedules = ScheduleStore(history_path, history=history)
+        return history
 
     async def close(self):
         while self._cleanups:

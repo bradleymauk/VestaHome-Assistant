@@ -37,7 +37,6 @@ async def attach(hass, library):
             native,
             icons,
             appearance_for=lambda entry: appearances.get(entry) or native.appearance(entry),
-            read_display_names=native.display_name_overrides,
         )
 
     library.target_presentation = target_presentation
@@ -89,6 +88,12 @@ async def attach(hass, library):
             if not row.virtual and row.product in ("Flagship", "Note")
         ]
 
+    def native_revision():
+        owner = hass.data.get(DATA_KEY)
+        if owner is None or owner.closed or not owner.ready:
+            raise LibraryError("shared_settings_unavailable")
+        return owner.state.revision
+
     def rooms():
         from homeassistant.helpers import area_registry, floor_registry
 
@@ -111,6 +116,7 @@ async def attach(hass, library):
         capture,
         context,
         {zone},
+        native_revision=native_revision,
         rooms=rooms,
         apply=lambda target, admission: library.board_configuration.apply(
             hass, target, admission, metadata_only=True

@@ -44,7 +44,7 @@ class ValidationRotationScanTests(unittest.TestCase):
                     rotation,
                 ),
                 (
-                    "UPDATE rotations SET payload=json_set(payload,'$.tags',json('[]')) WHERE id=?",
+                    "UPDATE rotation_definitions SET payload=json_set(payload,'$.tags',json('[]')) WHERE rotation_id=?",
                     rotation,
                 ),
                 ("UPDATE items SET category_id='missing-category' WHERE id=?", board),
@@ -79,20 +79,25 @@ class ValidationRotationScanTests(unittest.TestCase):
 
     def test_both_paths_reject_last_batch_payload_metadata_ownership_and_indexes(self):
         changes = (
-            "UPDATE rotations SET payload='{}' WHERE id=?",
+            "UPDATE rotation_definitions SET payload='{}' WHERE rotation_id=?",
+            "UPDATE rotations SET entry_count=entry_count+1 WHERE id=?",
+            "UPDATE rotations SET definition_bytes=definition_bytes+1 WHERE id=?",
+            "DELETE FROM rotation_definitions WHERE rotation_id=?",
             "UPDATE rotations SET name_key=x'0102' WHERE id=?",
-            "UPDATE rotations SET revision=revision+1 WHERE id=?",
+            "UPDATE rotations SET revision=0 WHERE id=?",
             "UPDATE rotations SET product='Note' WHERE id=?",
             "UPDATE rotations SET lineage='invalid' WHERE id=?",
             "DELETE FROM rotation_sources WHERE rotation_id=?",
             "INSERT INTO rotation_tag_keys SELECT id,'wrong','Extra',0 FROM rotations WHERE id=?",
             "INSERT INTO rotation_tag_keys SELECT id,'extra','Extra',5 FROM rotations WHERE id=?",
-            "UPDATE rotations SET payload=json_set(payload,'$.tags',json('[]')) WHERE id=?",
+            "UPDATE rotation_definitions SET payload=json_set(payload,'$.tags',json('[]')) WHERE rotation_id=?",
         )
         for sql in changes:
             fixture = Fixture(130)
             try:
                 with closing(fixture.repository.database._connect(readonly=False)) as connection:
+                    # Corrupt a disposable database below the live FK and CHECK guards.
+                    connection.execute("PRAGMA foreign_keys=OFF")
                     connection.execute("PRAGMA ignore_check_constraints=ON")
                     identity = tuple(connection.execute("SELECT id FROM rotations"))[-1][0]
                     connection.execute(sql, (identity,))

@@ -10,16 +10,16 @@ from .attribution_store import PUBLICATION_ACTOR
 from .connected_library_repository import is_connected_repository
 from .domain.library import LibraryError
 from .domain.message import LogicalMessage, NoteMessage
-from .domain.rotation_execution import RunError, RunRecord, RunStatus, SlotOutcome
+from .domain.rotation_execution import RunError, RunRecord, RunStatus
 from .domain.rotation_sources import CAPTURED_BOARD_SOURCE_ID, is_blank_source
 from .domain.scheduling import ScheduleError
-from .errors import DeliveryUncertain
 from .gateway_approvals import ApprovalError
 from .gateway_commit_fence import CommitFence
 from .library_installation import InstallationRepository
 from .publication_author import assistant_group
 from .rotation_run_records import RotationConflict, RotationRuns
 from .rotation_runtime import RotationRuntime, finish_rotation_work
+from .rotation_settlement import scheduled_result
 from .rotation_slot_publication import coordinator_send, publish_slot
 
 
@@ -55,6 +55,7 @@ class NativeRotationHost:
             scheduler.call,
             self.publish,
             self.authorize,
+            publication_service=scheduler.service,
             activity=self.activity,
             recovered=self.refresh_recovered_current,
             **({"monotonic_ticks": monotonic_ticks} if monotonic_ticks is not None else {}),
@@ -138,13 +139,7 @@ class NativeRotationHost:
             scheduled=scheduled,
             authority=authority,
         )
-        if result.status == RunStatus.UNCERTAIN:
-            raise DeliveryUncertain()
-        if result.status == RunStatus.BLOCKED:
-            raise RotationConflict(result.id)
-        if result.status == RunStatus.INTERRUPTED:
-            raise ScheduleError("rotation_minimum")
-        return result.last is not None and result.last.outcome == SlotOutcome.PUBLISHED
+        return scheduled_result(result, captured)
 
     async def start_now(
         self, identity, operation, definition, actor, admission, authority, *, confirmed
@@ -334,10 +329,13 @@ class NativeRotationHost:
             virtual=getattr(coordinator, "virtual", False),
         )
 
-    async def tick(self):
-        if self.runtime.clocks:
+    async def tick(self, scheduled=None, *, dispatch=None):
+        if self.runtime.clocks or scheduled:
             try:
-                await self.runtime.tick()
+                await self.runtime.tick(
+                    {self.target_key(key): work for key, work in (scheduled or {}).items()},
+                    dispatch=dispatch,
+                )
             finally:
                 self.prune()
 

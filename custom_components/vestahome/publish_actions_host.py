@@ -49,14 +49,20 @@ class PublishActionsHost:
         )
 
     def snapshot(self):
-        from .playground_presentation import board_display_name, playground_note_device
+        from .playground_presentation import board_display_name
 
         targets = [
             (entry.entry_id, entry, board_display_name(self.hass, entry))
             for entry in self.configured_entries()
         ]
         if (note_entry := self.entry(NOTE_HISTORY_TARGET)) is not None:
-            targets.append((NOTE_HISTORY_TARGET, note_entry, playground_note_device()[1]))
+            targets.append(
+                (
+                    NOTE_HISTORY_TARGET,
+                    note_entry,
+                    board_display_name(self.hass, note_entry, note=True),
+                )
+            )
         configured = {identity for identity, _, _ in targets}
         self.volatile_outcomes = {
             key: value for key, value in self.volatile_outcomes.items() if key in configured

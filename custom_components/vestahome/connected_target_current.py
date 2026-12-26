@@ -1,6 +1,5 @@
 """Read the existing target coordinator through the ordinary owned carrier."""
 
-import json
 from functools import partial
 
 from .domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
@@ -30,43 +29,47 @@ async def read(host, access, request, admission, register_check):
         recovering = "operation" in request and await host.publications.has_recovery_binding(
             access, request
         )
-        content = await _virtual_note(
-            host.library, request["target"], register_check, recovering=recovering
-        )
+        frame, metadata, current = await _virtual_note(host.library, request["target"], recovering)
     else:
-        content = await _coordinator(host, access, request, admission, register_check)
+        frame, metadata, current = await _coordinator(host, access, request, admission)
+    # Recheck the reviewed target across the final policy read and through handoff.
+    current()
+    register_check(current)
     await check()
-    return dict(format=1, collection=request["collection"], target=request["target"], **content)
+    current()
+    return dict(
+        format=1,
+        collection=request["collection"],
+        target=request["target"],
+        message=frame.to_data(),
+        **metadata,
+    )
 
 
-async def _virtual_note(library, identity, register_check, *, recovering=False):
+async def _virtual_note(library, identity, recovering):
     target = review_virtual_note_target(library, identity, presentation=True)
-    register_check(partial(target.check, library, None))
+    current = partial(target.check, library, None)
     try:
         if recovering:
             snapshot = await target.owner.snapshot()
-            target.check(library, None)
+            current()
         else:
             snapshot = await target.check_visible(library)
     except OSError, ValueError:
         raise LibraryError("publication_target_unavailable") from None
     if not snapshot["visible"]:
         # The exact terminal original remains available without reopening access to hidden content.
-        return {
-            "message": NoteMessage.blank().to_data(),
-            "note": {"revision": snapshot["revision"], "favorite": False, "visible": False},
-        }
-    return {
-        "message": snapshot["frame"],
-        "note": {
-            key: snapshot[key]
-            for key in ("revision", "favorite", "profile", "rotation_transition")
-            if key in snapshot
-        },
+        note = {"revision": snapshot["revision"], "visible": False}
+        return NoteMessage.blank(), {"note": note}, current
+    note = {
+        key: snapshot[key]
+        for key in ("revision", "profile", "rotation_transition")
+        if key in snapshot
     }
+    return NoteMessage.from_data(snapshot["frame"]), {"note": note}, current
 
 
-async def _coordinator(host, access, request, admission, register_check):
+async def _coordinator(host, access, request, admission):
     from .connected_targets import read as catalog
 
     before = await catalog(host, access, request, admission, include_note=True)
@@ -105,8 +108,6 @@ async def _coordinator(host, access, request, admission, register_check):
     if request["op"] == "target_current":
         await target.coordinator.async_request_refresh()
     after = await catalog(host, access, request, admission, include_note=True)
-    current()
-    register_check(current)
     if before != after:
         raise LibraryError("publication_target_unavailable")
-    return {"message": json.loads(target.coordinator.data.to_json())}
+    return target.coordinator.data, {}, current

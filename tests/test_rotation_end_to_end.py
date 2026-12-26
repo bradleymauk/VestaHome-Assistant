@@ -5,12 +5,14 @@ import json
 import unittest
 from datetime import timedelta
 from functools import partial
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
+from custom_components.vestahome import rotation_storage
 from custom_components.vestahome.domain import rotation_json
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.publication_content import encode
-from custom_components.vestahome.domain.rotation_execution import RunStatus
+from custom_components.vestahome.domain.rotation_execution import RunStatus, SlotOutcome
 from tests import test_connected_rotations as metadata
 from tests import test_rotation_publication as publication
 from tests.test_connected_library import ConnectedLibraryFixture, live
@@ -86,14 +88,12 @@ class RotationEndToEndTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
             revision=saved["revision"],
         )
         self.assertEqual(self.sends, [])
-        await self.api(
-            "alice",
-            "rotation_publish_execute",
-            operation=operation,
-            permit=prepared["permit"],
-            confirmed=False,
-        )
-        await self.worker(partial(self.execute, "alice", "delete", self.item_arguments(private)))
+        await self.retire_source_during_first_acknowledgement(host, private, operation, prepared)
+        first = await host.call(host.store.original, UUID(operation))
+        self.assertEqual(len(first.slots), 1)
+        self.assertEqual(first.last.entry_index, 0)
+        self.assertEqual(first.last.outcome, SlotOutcome.PUBLISHED)
+        self.assertEqual(len(self.sends), 1)
         retired = await self.worker(
             partial(self.query, "alice", "rotation_get", identity=saved["id"])
         )
@@ -102,14 +102,16 @@ class RotationEndToEndTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         self.assertEqual(
             [entry["board"] for entry in retired["definition"]["entries"]], [public["id"]]
         )
-        deleted = await self.worker(partial(self.request, "alice", "get", identity=private["id"]))
-        await self.worker(partial(self.execute, "alice", "restore", self.item_arguments(deleted)))
         ticks[0] = 2 * 600_000_000
         await self.library.scheduler.tick()
         run = await host.call(host.store.original, UUID(operation))
-        self.assertEqual(run.last.entry_index, 0)
+        self.assertEqual(run.slots, first.slots)
         self.assertEqual(run.status, RunStatus.INTERRUPTED)
         self.assertEqual(len(run.definition.entries), 3)
+        recovered = await self.api("alice", "rotation_publish_original", operation=operation)
+        self.assertEqual(recovered["state"], "interrupted")
+        self.assertEqual(recovered["acknowledged_slots"], 1)
+        self.assertEqual(len(self.sends), 1)
         with self.assertRaisesRegex(LibraryError, "invalid_schedule"):
             await self.schedule("alice", retired["definition"])
         await self.schedule("alice", self.definition(public, public))
@@ -125,7 +127,82 @@ class RotationEndToEndTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
             evidence = await host.call(host.store.original, UUID(row["id"]))
             self.assertEqual(evidence.publisher, run.publisher)
 
-    async def schedule(self, actor, definition, repeat="once", saved_rotation=None):
+    async def retire_source_during_first_acknowledgement(self, host, source, operation, prepared):
+        entered, release = asyncio.Event(), asyncio.Event()
+        publish = self.target.async_publish
+
+        async def hold_acknowledgement(*args, **kwargs):
+            await publish(*args, **kwargs)
+            entered.set()
+            await release.wait()
+
+        self.target.async_publish = hold_acknowledgement
+        execution = asyncio.create_task(
+            self.api(
+                "alice",
+                "rotation_publish_execute",
+                operation=operation,
+                permit=prepared["permit"],
+                confirmed=False,
+            )
+        )
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            claimed = await host.call(host.store.original, UUID(operation))
+            self.assertEqual(claimed.last.outcome, SlotOutcome.CLAIMED)
+            with patch.object(
+                rotation_storage, "attach_history", wraps=rotation_storage.attach_history
+            ) as attach:
+                await self.worker(
+                    partial(self.execute, "alice", "delete", self.item_arguments(source))
+                )
+                deleted = await self.worker(
+                    partial(self.request, "alice", "get", identity=source["id"])
+                )
+                await self.worker(
+                    partial(self.execute, "alice", "restore", self.item_arguments(deleted))
+                )
+            self.assertFalse(any(call.kwargs["write"] for call in attach.call_args_list))
+        finally:
+            self.target.async_publish = publish
+            release.set()
+            await execution
+
+    async def test_public_schedule_rechecks_the_saved_rotations_privacy_at_execution(self):
+        board = await self.worker(partial(self.create, "alice"))
+        saved = await self.worker(partial(self.save, "alice", board))
+        source = self.item_arguments(saved)
+        identity = await self.schedule(
+            "alice", saved["definition"], saved_rotation=source, private=False
+        )
+        row = (await self.worker(self.store.snapshot))["entries"][0]
+        self.assertEqual((row["id"], row["saved_rotation_id"]), (identity, saved["id"]))
+        args = source | {
+            "name": saved["name"],
+            "category_id": saved["category_id"],
+            "definition": saved["definition"],
+            "private": True,
+        }
+        await self.worker(partial(self.execute, "alice", "rotation_save", args))
+        updated = await self.worker(
+            partial(self.query, "alice", "rotation_get", identity=saved["id"])
+        )
+        self.assertTrue(updated["private"])
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            await self.schedule(
+                "alice",
+                updated["definition"],
+                saved_rotation=self.item_arguments(updated),
+                private=False,
+            )
+        self.now += timedelta(minutes=5)
+        await self.library.scheduler.tick()
+        await self.library.scheduler.tick()
+        self.assertEqual(self.sends, [])
+
+    async def schedule(
+        self, actor, definition, repeat="once", saved_rotation=None, *, private=True
+    ):
         page = await self.send(actor, "schedules")
         identity = str(uuid4())
         change = dict(
@@ -147,7 +224,7 @@ class RotationEndToEndTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
             actor,
             "schedule_rotation_change",
             change=change,
-            private=True,
+            private=private,
             confirmed=False,
             **source,
         )

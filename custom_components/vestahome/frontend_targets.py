@@ -12,8 +12,9 @@ def shared_execution_required(owner):
         policy = library.authority.store.snapshot
         if (
             policy is not None
-            # Provisioning writes the empty role store as revision 1.
-            and policy["revision"] == 1
+            # Backup arming and release also advance the revision. Enrollment
+            # leaves durable groups and computers even after revocation.
+            and policy["revision"] >= 1
             and not policy["restore_pending"]
             and not policy["computers"]
             and not policy["groups"]
@@ -41,6 +42,21 @@ def publication_execution_owner(owner):
     ):
         raise LibraryError("connected_policy_required")
     return rotations
+
+
+def workspace_routes(hass):
+    """Capture routing once per roster, including boards that just became visible."""
+    bindings = native_target_identities(hass)
+    owner = hass.data.get("vestahome_library")
+    mode = "connected" if shared_execution_required(owner) else "direct"
+
+    def route(entry_id, virtual):
+        row = {} if virtual else {"publication_mode": mode}
+        if entry_id in bindings:
+            row["shared_board"] = bindings[entry_id]
+        return row
+
+    return route
 
 
 def native_target_identities(hass):

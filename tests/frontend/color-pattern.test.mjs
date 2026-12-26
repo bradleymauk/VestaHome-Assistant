@@ -4,9 +4,22 @@ import {readFileSync} from 'node:fs';
 import {PATTERN_COLORS,createColorPattern,ColorPatternState} from '../../custom_components/vestahome/frontend/color-pattern.js';
 
 const vectors=JSON.parse(readFileSync(new URL('../../contracts/spec/test-vectors/color-pattern-v1.json',import.meta.url),'utf8'));
-test('Browser generator independently matches all seventeen shared complete-board cases',()=>{
+// The pin supplies inputs, placement and solid colors. Retire these frozen draws
+// with the authenticated import of the seven-color vectors.
+const draws=JSON.parse(readFileSync(new URL('../fixtures/color-pattern-random.json',import.meta.url),'utf8'));
+test('Browser generator independently matches every cell of both products in all seventeen cases',()=>{
   assert.equal(vectors.schemaVersion,1);assert.deepEqual(PATTERN_COLORS,vectors.palette);assert.equal(vectors.cases.length,17);
-  for(const entry of vectors.cases){const {color,randomColors,density,seed}=entry,message=createColorPattern({color,randomColors,density,seed});assert.deepEqual(message,{version:1,rows:6,columns:22,bits:entry.rows.map(row=>[...row].map(symbol=>vectors.legend[symbol]))},entry.id);assert.equal(Object.isFrozen(message.bits[0]),true);}
+  for(const {id,color,randomColors,density,seed,rows:pattern} of vectors.cases){
+    let draw=0;
+    const expected=[...pattern.join('')].map(symbol=>vectors.legend[randomColors&&symbol!=='.'?draws[seed][draw++]:symbol]);
+    if(randomColors)assert.equal(expected.includes('Black'),false);
+    for(const [product,rows,columns] of [['Flagship',6,22],['Note',3,15]]){
+      const message=createColorPattern({color,randomColors,density,seed},product);
+      const bits=Array.from({length:rows},(_,row)=>expected.slice(row*columns,(row+1)*columns));
+      assert.deepEqual(message,{version:1,rows,columns,bits},id);
+      assert.equal(Object.isFrozen(message.bits[0]),true);
+    }
+  }
 });
 test('Pattern inputs reject coercion, non-finite or out-of-range values and unknown members',()=>{
   const base={color:'Blue',randomColors:false,density:.5,seed:42};

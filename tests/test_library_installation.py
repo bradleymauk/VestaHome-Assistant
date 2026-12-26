@@ -21,8 +21,10 @@ from custom_components.vestahome.connected_library_wire import dispatch
 from custom_components.vestahome.connected_role_store import ConnectedRoleStore
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.connected_access import COLOR_FIELD
+from custom_components.vestahome.domain.history import HistoryError
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
+from custom_components.vestahome.history_installation import HistoryInstallation
 from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.library_installation import (
     InstallationRepository,
@@ -61,9 +63,28 @@ class InstallationSelectionTests(unittest.TestCase):
         for table in (
             "connected_board_savers",
             "connected_board_deletions",
-            "rotation_history_savers",
         ):
             self.assertEqual(sum(sql.startswith(f"CREATE TABLE {table}(") for sql in statements), 1)
+        execution_tables = (
+            "rotation_runs",
+            "rotation_run_definitions",
+            "rotation_run_slots",
+            "rotation_run_originals",
+            "rotation_run_removed",
+            "rotation_execution_targets",
+            "rotation_history_savers",
+            "rotation_delivery_feed",
+        )
+        self.assertFalse(
+            any(
+                sql.startswith(f"CREATE TABLE {table}(")
+                for sql in statements
+                for table in execution_tables
+            )
+        )
+        self.assertTrue(
+            any(sql.startswith("CREATE TABLE rotation_source_retirements(") for sql in statements)
+        )
         self.assertFalse(any(sql.startswith("DROP INDEX") for sql in statements))
         self.assertFalse(any(sql.startswith("CREATE TABLE playground ") for sql in statements))
         authority = ConnectedAuthority(ConnectedRoleStore(self.path.parent / "roles.sqlite3"))
@@ -326,7 +347,6 @@ class InstallationSelectionTests(unittest.TestCase):
         for table in (
             "connected_board_savers",
             "connected_board_deletions",
-            "rotation_history_savers",
         ):
             with self.subTest(table=table):
                 path = self.path.parent.parent / table / "library.sqlite3"
@@ -337,6 +357,23 @@ class InstallationSelectionTests(unittest.TestCase):
                 with self.assertRaisesRegex(LibraryStorageError, "invalid_library_store"):
                     InstallationRepository(path).validate_startup()
                 self.assertEqual(path.read_bytes(), before)
+
+    def test_required_rotation_saver_table_cannot_be_recreated_by_history_startup(self):
+        self.owner.validate_startup()
+        history = self.path.with_name("publication.sqlite3")
+        HistoryInstallation(history).initialize()
+        with closing(sqlite3.connect(history, autocommit=True)) as connection:
+            self.assertEqual(
+                connection.execute(
+                    "SELECT count(*) FROM sqlite_schema WHERE name='rotation_history_savers'"
+                ).fetchone(),
+                (1,),
+            )
+            connection.execute("DROP TABLE rotation_history_savers")
+        before = history.read_bytes()
+        with self.assertRaisesRegex(HistoryError, "invalid_history_store"):
+            HistoryInstallation(history).validate_startup()
+        self.assertEqual(history.read_bytes(), before)
 
     def test_package_failure_does_not_reserve_a_store_or_enable_catalog(self):
         with patch.object(Path, "open", side_effect=PermissionError("private package path")):

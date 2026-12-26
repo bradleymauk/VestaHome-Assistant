@@ -9,7 +9,7 @@ from .domain.history import HistoryError, identity
 from .domain.library import LibraryError
 from .domain.publication_content import decode, product
 from .domain.rotations import BoardRotation
-from .domain.scheduling import ScheduleError, definition
+from .domain.scheduling import ScheduleError, definition_content
 from .errors import LocalApiError
 from .frontend_targets import shared_execution_required
 from .library_database import LibraryStorageError
@@ -18,7 +18,7 @@ from .library_websocket import _RequestLease
 from .note_schedule_request import execute_note_schedule
 from .publication_author import ASSISTANT_ACTOR
 from .schedule_runtime import ScheduleRuntime
-from .schedule_wire import NATIVE_SCHEDULE_MAX_BYTES, decode_request, encode, validate_request
+from .schedule_wire import NativeSchedulePayload, encode
 from .websocket import _loaded_board
 
 LEASE = "vestahome_schedule_request"
@@ -146,7 +146,8 @@ async def websocket_schedules(hass, connection, msg):
 
         result, failure = None, None
         try:
-            request = decode_request(msg["payload"], NATIVE_SCHEDULE_MAX_BYTES)
+            payload = NativeSchedulePayload(msg["payload"])
+            request = payload.value
             if request.get("product") == "Note":
                 if note is None:
                     raise ScheduleError("schedules_unavailable")
@@ -239,7 +240,7 @@ async def websocket_schedules(hass, connection, msg):
                 admission()
                 result = encode({"target_id": target_id, "original": result})
             else:
-                validate_request(request, native_original=True)
+                request = payload.schedule
                 if shared_execution_required(owner):
                     raise LibraryError("connected_policy_required")
                 computer_check = execution_guard(
@@ -249,12 +250,12 @@ async def websocket_schedules(hass, connection, msg):
                 )
                 target = None
                 if request["op"] in ("create", "edit"):
-                    fields = definition(request["definition"])
+                    fields = request["definition"]
+                    frame = definition_content(fields)
                     target_id = fields["target_id"]
                     target = _loaded_board(hass, target_id)
                     if target is None or not board_visible(hass, target_id):
                         raise LibraryError("target_unavailable")
-                    frame = decode(fields["message"])
                     if product(frame) != getattr(target[1], "product", "Flagship"):
                         raise LibraryError("target_unavailable")
                     if type(frame) is BoardRotation:
@@ -292,11 +293,11 @@ async def websocket_schedules(hass, connection, msg):
 
                 if request["op"] == "publish_now":
                     result = await scheduler.manual(
-                        msg["payload"], admission=direct_admission, publisher=ASSISTANT_ACTOR
+                        payload, admission=direct_admission, publisher=ASSISTANT_ACTOR
                     )
                 else:
                     result = await owner.service.async_schedule_request(
-                        msg["payload"],
+                        payload,
                         hass.config.time_zone,
                         actor=ASSISTANT_ACTOR,
                         computer=connection.refresh_token_id

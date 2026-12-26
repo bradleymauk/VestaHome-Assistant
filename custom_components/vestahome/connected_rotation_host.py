@@ -5,6 +5,7 @@ provider, native binding or maintenance identity. Constructors perform no I/O.
 """
 
 import asyncio
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
@@ -15,12 +16,11 @@ from .connected_library_authority import ServerActor
 from .connected_library_commands import ConnectedCommands
 from .domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
 from .domain.connected_access import Resource, evaluate
-from .domain.connected_scheduling import approved, quiet_from_shared
+from .domain.connected_scheduling import QuietHoursConsent, quiet_from_shared
 from .domain.library import LibraryError
-from .domain.rotation_execution import RunRecord, RunStatus, SlotOutcome
+from .domain.rotation_execution import RunError, RunRecord
 from .domain.rotations import BoardRotation
 from .domain.scheduling import ScheduleError, is_quiet
-from .errors import DeliveryUncertain
 from .execution_targets import (
     VirtualNoteExecutionTarget,
     capture_virtual_note_target,
@@ -28,9 +28,20 @@ from .execution_targets import (
 )
 from .publication_author import ASSISTANT_ACTOR, assistant_group, computer_actor
 from .rotation_commands import RotationCommands
-from .rotation_run_records import RotationConflict, RotationRuns
+from .rotation_run_records import RotationReplacement, RotationRuns
 from .rotation_runtime import RotationRuntime
+from .rotation_settlement import scheduled_result
 from .rotation_slot_publication import coordinator_send, publish_slot
+
+
+def _private_rotation(records, identity):
+    """A captured definition survives renames but cannot relax its source privacy."""
+    if identity is None:
+        return False
+    row = records.connection.execute(
+        "SELECT 1 FROM rotations WHERE id=? AND private=1", (identity,)
+    ).fetchone()
+    return row is not None
 
 
 @dataclass(repr=False)
@@ -46,11 +57,20 @@ class RotationBinding:
     quiet: dict
     zone: str
     scheduled: bool
-    quiet_approved: bool
+    consent: QuietHoursConsent
     source_generation: int | None = None
+    public_schedule: bool = False
+    saved_rotation_id: str | None = None
     target_binding: object = None
     visibility_stamp: object = None
     initial_admission: object = None
+
+    @property
+    def delivery_source(self):
+        virtual = isinstance(self.target_binding, VirtualNoteExecutionTarget) or getattr(
+            self.coordinator, "virtual", False
+        )
+        return "playground" if virtual else "physical"
 
     def check_target(self, host, *, slot=None):
         self.check(host, slot=slot)
@@ -73,7 +93,11 @@ class RotationBinding:
             or self.settings.host.paused
             or self.settings.host.execution_epoch != self.policy_epoch
             or host.connected.authority.store.execution_epoch != self.role_epoch
-            or (not self.quiet_approved or slot is not None and slot.slot != 0)
+            or (
+                not self.consent.permits(scheduled=self.scheduled)
+                or slot is not None
+                and slot.slot != 0
+            )
             and is_quiet(self.quiet, host.clock(), self.zone)
         ):
             raise LibraryError("rotation_execution_changed")
@@ -123,6 +147,7 @@ class ConnectedRotationHost:
             self.call,
             self.publish,
             self.authorize,
+            publication_service=connected.library.service,
             activity=self.activity,
             recovered=self.refresh_recovered_current,
             **options,
@@ -170,6 +195,7 @@ class ConnectedRotationHost:
             access=access,
             write=write,
             before_commit=commit if write else None,
+            rotation=True,
         )
 
     def available(self, records, run):
@@ -180,12 +206,19 @@ class ConnectedRotationHost:
         from .library_catalog_records import CatalogRecords
 
         repository = self.connected.repository
-        catalog = CatalogRecords(records, repository.text, now=repository.now)
+        catalog = CatalogRecords.from_records(records, repository.text, now=repository.now)
         commands = RotationCommands(
             ConnectedCommands(catalog, access, new_id=repository.new_id, now=repository.now)
         )
+        from .rotation_run_records import retired_sources
+
+        retired = retired_sources(records, run, records.rotation_schema)
+        if binding.public_schedule and _private_rotation(records, binding.saved_rotation_id):
+            return set()
         result = set()
         for entry in run.definition.entries:
+            if entry.board_id in retired:
+                continue
             if (
                 binding.source_generation is not None
                 and records.connection.execute(
@@ -196,10 +229,12 @@ class ConnectedRotationHost:
             ):
                 continue
             try:
-                commands.source_privacy(
+                private = commands.source_privacy(
                     BoardRotation((entry,), run.definition.timing), access.principal.group
                 )
             except LibraryError as error:
+                if binding.public_schedule and error.code == "connected_unauthorized":
+                    return set()
                 if error.code not in {
                     "unavailable_rotation_source",
                     "item_missing",
@@ -208,6 +243,9 @@ class ConnectedRotationHost:
                 }:
                     raise
             else:
+                if binding.public_schedule and private:
+                    # Do not move another Board into a slot that lost its privacy approval.
+                    return set()
                 result.add(entry.board_id)
         return result
 
@@ -245,7 +283,7 @@ class ConnectedRotationHost:
             first_admission=binding.initial_admission,
             read_available=partial(self.call, self.available_for, run),
             scope=PublicationScope(binding.access, scheduled=binding.scheduled),
-            virtual=virtual_note or getattr(binding.coordinator, "virtual", False),
+            virtual=run.source == "playground",
             virtual_note=virtual_note,
         )
 
@@ -372,18 +410,50 @@ class ConnectedRotationHost:
                 await self.call(authorize)
 
         await preflight()
-        group = scope.access.principal.group if scope is not None else None
-        if group is None:
-            group = str(assistant_group(settings.host.store.context[2]))
+        return await self.publish_reviewed(
+            matches[0], send, scope, preflight, virtual=virtual is not None
+        )
+
+    async def publish_reviewed(self, target, send, scope, preflight, *, virtual):
+        group = (
+            assistant_group(self.connected.library.service._startup_collection)
+            if scope is None or scope.access.actor.controller
+            else UUID(scope.access.principal.group)
+        )
         return await self.runtime.publish_single(
-            UUID(matches[0]),
-            UUID(group),
+            UUID(target),
+            group,
             send,
             expected=scope.expected_run if scope is not None else None,
             confirmed=scope.confirmed if scope is not None else False,
             scheduled=scope.scheduled if scope is not None else False,
             preflight=preflight,
+            virtual=virtual,
         )
+
+    @asynccontextmanager
+    async def scheduled_note_window(self):
+        target = UUID(VIRTUAL_NOTE_PLAYBACK_TARGET_ID)
+        async with self.runtime.publication_window(target) as run:
+            replacement = None
+
+            def review(group):
+                nonlocal replacement
+                try:
+                    predecessor = self.runtime.publication_predecessor(
+                        run, UUID(group) if group else None, scheduled=True
+                    )
+                except RunError:
+                    return False
+                if predecessor is not None and replacement is None:
+                    replacement = RotationReplacement(target, predecessor)
+                return True
+
+            try:
+                yield review, lambda: replacement
+            finally:
+                if replacement is not None and replacement.committed is not None:
+                    self.runtime._observe_end(target, replacement.committed)
 
     async def capture(
         self,
@@ -392,7 +462,7 @@ class ConnectedRotationHost:
         admission,
         *,
         scheduled=False,
-        quiet_approved=False,
+        consent=QuietHoursConsent.NONE,
         product="Flagship",
     ):
         library = self.connected.library
@@ -436,7 +506,7 @@ class ConnectedRotationHost:
             quiet_from_shared(policy),
             policy["time_zone"],
             scheduled,
-            quiet_approved,
+            consent,
             target_binding=target_binding,
             visibility_stamp=None
             if virtual_note
@@ -466,11 +536,18 @@ class ConnectedRotationHost:
             self.starts.discard(task)
             self.start_operations.discard(operation)
 
-    async def validate_sources(self, access, definition):
-        await self.call(self.validate_sources_on_worker, access, definition)
+    async def validate_sources(self, access, definition, binding=None):
+        _, private = await self.call(
+            self.validate_sources_on_worker,
+            access,
+            definition,
+            public_schedule=binding is not None and binding.public_schedule,
+            saved_rotation_id=binding.saved_rotation_id if binding else None,
+        )
+        return private
 
-    def check_saved_source(self, access, definition, name, source):
-        from . import rotation_records
+    def check_saved_source(self, access, definition, name, source, *, public_schedule=False):
+        from . import rotation_metadata, rotation_records
 
         fresh = self.connected.authority.capture(access.actor)
         if fresh.principal != access.principal or fresh.aliases != access.aliases:
@@ -478,25 +555,24 @@ class ConnectedRotationHost:
         identity, revision = source
 
         def check(catalog):
-            saved = rotation_records.read(catalog.records, identity, product=definition.product)
+            metadata = rotation_metadata.read(catalog, fresh, identity, product=definition.product)
             automation = fresh.actor.client is None and fresh.actor.user == ASSISTANT_ACTOR
-            resource = Resource("LibraryItem", fresh.owner(saved.owner_group), saved.private)
-            if (
-                saved.deleted
-                or (automation and saved.private)
-                or evaluate(fresh.principal, "View", resource) != "Allowed"
-            ):
+            if metadata["trashed"] or ((automation or public_schedule) and metadata["private"]):
                 raise LibraryError("connected_unauthorized")
-            if (
-                saved.revision != revision
-                or saved.definition != definition
-                or (name is not None and saved.name != name)
+            if metadata["revision"] != str(revision) or (
+                name is not None and metadata["name"] != name
             ):
                 raise LibraryError("stale_revision")
+            saved = rotation_records.read(catalog.records, identity, product=definition.product)
+            if saved.definition != definition:
+                raise LibraryError("stale_revision")
+            return metadata["private"]
 
-        self.connected.repository._transaction(check, access=fresh)
+        return self.connected.repository._transaction(check, access=fresh)
 
-    def validate_sources_on_worker(self, access, definition):
+    def validate_sources_on_worker(
+        self, access, definition, *, public_schedule=False, saved_rotation_id=None
+    ):
         """Recheck on the retained worker immediately before another store commits."""
         fresh = self.connected.authority.capture(access.actor)
         if fresh.principal != access.principal or fresh.aliases != access.aliases:
@@ -507,8 +583,12 @@ class ConnectedRotationHost:
             commands = ConnectedCommands(
                 catalog, fresh, new_id=repository.new_id, now=repository.now
             )
-            RotationCommands(commands).source_privacy(definition, fresh.principal.group)
-            return catalog.records.generation
+            private = RotationCommands(commands).source_privacy(definition, fresh.principal.group)
+            if public_schedule and (
+                private or _private_rotation(catalog.records, saved_rotation_id)
+            ):
+                raise LibraryError("connected_unauthorized")
+            return catalog.records.generation, private
 
         return self.connected.repository._transaction(check, access=fresh)
 
@@ -524,22 +604,27 @@ class ConnectedRotationHost:
         expected=None,
         confirmed=False,
         scheduled=False,
-        quiet_approved=False,
+        consent=QuietHoursConsent.NONE,
         saved_source=None,
         _publisher=None,
         _group=None,
         _source_generation=None,
         _savers=None,
+        _public_schedule=False,
+        _saved_rotation_id=None,
+        _display_name=None,
     ):
         binding, group = await self.capture(
             access,
             target,
             admission,
             scheduled=scheduled,
-            quiet_approved=quiet_approved,
+            consent=consent,
             product=definition.product,
         )
         binding.source_generation = _source_generation
+        binding.public_schedule = _public_schedule
+        binding.saved_rotation_id = _saved_rotation_id
         publisher = (
             ASSISTANT_ACTOR if access.actor.controller else computer_actor(access.actor.client)
         )
@@ -548,7 +633,14 @@ class ConnectedRotationHost:
         if _group is not None:
             group = _group
         run = RunRecord(
-            UUID(operation), UUID(target), publisher, group, name, definition, self.clock()
+            UUID(operation),
+            UUID(target),
+            publisher,
+            group,
+            _display_name or name,
+            definition,
+            self.clock(),
+            source=binding.delivery_source,
         )
         original = await self.call(self.store.original, run.id)
         if original is not None:
@@ -579,7 +671,7 @@ class ConnectedRotationHost:
                     )
                 )
             )
-        await self.validate_sources(binding.access, eligible)
+        await self.validate_sources(binding.access, eligible, binding)
         admission()
         binding.check(self)
         binding.initial_admission = admission
@@ -601,10 +693,13 @@ class ConnectedRotationHost:
             )
         finally:
             binding.initial_admission = None
+            binding.consent = QuietHoursConsent.NONE
             self.starting.discard(run.id)
             await self.prune()
 
-    async def start_scheduled(self, captured, definition, *, admission, scheduled, execution):
+    async def start_scheduled(
+        self, captured, definition, *, admission, scheduled, execution, consent
+    ):
         if execution is None:
             raise ScheduleError("target_unavailable")
         execution.check()
@@ -617,30 +712,26 @@ class ConnectedRotationHost:
             captured["claim"],
             admission,
             scheduled=scheduled,
-            quiet_approved=approved(captured),
+            consent=consent,
             _publisher=PUBLICATION_ACTOR.get(),
             _source_generation=captured.get("source_generation", 0),
+            _public_schedule=not captured["ownership"]["private"],
+            _saved_rotation_id=captured.get("saved_rotation_id"),
             _savers=captured.get("rotation_savers"),
             _group=UUID(execution.access.owner(captured["ownership"]["group"]))
             if captured.get("ownership", {}).get("group") is not None
             else None,
         )
-        if result.status == RunStatus.UNCERTAIN:
-            raise DeliveryUncertain()
-        if result.status == RunStatus.BLOCKED:
-            raise RotationConflict(result.id)
-        if result.status == RunStatus.EMPTY:
-            raise ScheduleError("rotation_empty")
-        if result.status == RunStatus.INTERRUPTED:
-            raise ScheduleError("rotation_minimum")
-        return result.last is not None and result.last.outcome == SlotOutcome.PUBLISHED
+        return scheduled_result(result, captured)
 
-    async def tick(self):
+    async def tick(self, scheduled=None, *, dispatch=None):
         if self.closed:
             return
         await self.runtime.initialize()
         try:
-            await self.runtime.tick()
+            await self.runtime.tick(
+                {UUID(key): work for key, work in (scheduled or {}).items()}, dispatch=dispatch
+            )
         finally:
             await self.prune()
 

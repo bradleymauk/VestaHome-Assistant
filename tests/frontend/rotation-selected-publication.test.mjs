@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {LibraryClient} from '../../custom_components/vestahome/frontend/library-client.js';
 import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID} from '../../custom_components/vestahome/frontend/note-board-settings.js';
 import {RotationEditor} from '../../custom_components/vestahome/frontend/rotation-editor.js';
-import {CAPTURED_NOTE_SOURCE_ID} from '../../custom_components/vestahome/frontend/rotation-blank-source.js';
+import {CAPTURED_BOARD_SOURCE_ID} from '../../custom_components/vestahome/frontend/rotation-blank-source.js';
 
 function fixture(){
   const calls=[],capture={id:'saved',revision:'7',name:'Saved name',available:true,definition:{entries:[{id:'saved-one'},{id:'saved-two'}]}},status={textContent:'',setAttribute(){}},editor=Object.assign(Object.create(RotationEditor.prototype),{owner:{working:false,workspace:{}},entries:[{id:'draft-one'}],target:{value:'board'},savedSelect:{value:capture.id},host:{querySelector:()=>status},browser:{current:row=>row===capture},
@@ -71,7 +71,7 @@ for(const product of ['Note','Flagship'])test(`A direct ${product} uses captured
   editor.definition=()=>({...product==='Note'?{version:2,product}:{version:1},entries:editor.entries});
   editor.validate=value=>value;
   editor.addNativeBoard(false);editor.addNativeBoard(true);
-  assert.deepEqual(editor.entries.map(row=>row.board),[CAPTURED_NOTE_SOURCE_ID,CAPTURED_NOTE_SOURCE_ID]);
+  assert.deepEqual(editor.entries.map(row=>row.board),[CAPTURED_BOARD_SOURCE_ID,CAPTURED_BOARD_SOURCE_ID]);
   assert.notEqual(editor.entries[0].message,frame);
   editor.activateTarget=()=>assert.fail('Native Schedule attempted to activate portable execution');
   editor.layout={scheduleTiming:{local:{value:'2027-01-01T12:00',reportValidity:()=>true},repeat:{value:'once'}}};
@@ -104,6 +104,24 @@ test('Inline rotation modes retain timing and fill the shared publication area w
   local.value='2027-01-02T12:00';editor.setPublicationMode(false);editor.setPublicationMode(true);
   assert.equal(local.value,'2027-01-02T12:00');assert.equal(syncs,3);
   editor.owner.working=true;editor.setPublicationMode(false);assert.equal(editor.scheduleMode,true);
+});
+
+test('Inline schedules retain the privacy of a saved Rotation, loaded draft or included Board',async()=>{
+  for(const kind of ['saved','draft','occurrence','public']){
+    const {editor,capture}=fixture();editor.scheduleMode=true;
+    editor.layout={scheduleTiming:{local:{value:'2027-01-01T12:00',reportValidity:()=>true},repeat:{value:'once'}}};
+    editor.entries=[{id:'first'},{id:'second'}];
+    editor.definition=()=>({version:1,entries:editor.entries});
+    capture.private=kind==='saved';
+    editor.saved={private:kind==='draft'};
+    editor.occurrencePresentation=new Map([['second',{private:kind==='occurrence'}]]);
+    let sent;
+    editor.owner.workspace.schedulePanel={async createRotationInline(_definition,valid,_feedback,_target,source,privacy){
+      valid();sent={source,privacy};
+    }};
+    await editor.schedule(kind==='saved'?capture:null);
+    assert.deepEqual(sent,{source:kind==='saved'?{identity:capture.id,revision:capture.revision}:null,privacy:kind!=='public'});
+  }
 });
 
 test('Inline rotation schedule owns the captured draft and rejects changed draft, timing, mode, target or retired editor',async()=>{

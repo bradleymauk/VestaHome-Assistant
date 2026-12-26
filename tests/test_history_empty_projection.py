@@ -16,7 +16,7 @@ from tests.test_history_repository import capture
 class EmptyHistoryProjectionTests(unittest.TestCase):
     def test_empty_projection_admits_once_and_does_not_read_attribution(self):
         with TemporaryDirectory() as directory:
-            owner = HistoryRepository(Path(directory) / "history.sqlite3")
+            owner = HistoryRepository(Path(directory) / "publication.sqlite3")
             owner.create()
             with (
                 patch.object(owner, "_run", wraps=owner._run) as reads,
@@ -32,7 +32,7 @@ class EmptyHistoryProjectionTests(unittest.TestCase):
 
     def test_nonempty_projection_still_resolves_imported_authors(self):
         with TemporaryDirectory() as directory:
-            owner = HistoryRepository(Path(directory) / "history.sqlite3")
+            owner = HistoryRepository(Path(directory) / "publication.sqlite3")
             state = owner.create()
             record = capture()
             owner.append(record, PublishStatus.ACKNOWLEDGED, state.revision)

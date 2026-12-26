@@ -122,6 +122,8 @@ class NativeBoardEdit:
         coordinator = self.library.connected_library.publications.resolve(target)
         if selected is None or coordinator is None or coordinator.closed:
             raise LibraryError("shared_board_unavailable")
+        if request.get("expected_name", selected.name) != selected.name:
+            raise LibraryError("shared_board_registry_changed")
         room = request["room"]
         prefill = room == "current"
         if prefill:
@@ -129,6 +131,7 @@ class NativeBoardEdit:
             # and entity overrides cannot identify its native Room.
             if profile != old:
                 raise LibraryError("shared_board_changed")
+            profile["name"] = selected.name
             room = (
                 None
                 if selected.area_id is None
@@ -240,10 +243,12 @@ class NativeBoardEdit:
 
     async def request(self, access, request, admission, fence, register_check):
         admission = configuration_admission(self.library, access, admission, register_check)
-        if request["op"].startswith("native_board_edit_visibility_"):
-            from .connected_board_visibility import request_visibility
+        if request["op"].startswith(("native_board_edit_visibility_", "native_board_edit_name_")):
+            from .connected_board_target_edit import request_target_edit
 
-            return await request_visibility(self, access, request, admission, fence, register_check)
+            return await request_target_edit(
+                self, access, request, admission, fence, register_check
+            )
         shared, rooms = await self.state(access, request, admission)
         if request["op"] == "native_board_edit_original":
             result = await self.original(access, request, admission)
@@ -440,6 +445,7 @@ class NativeBoardEdit:
                         admission,
                         metadata_only=True,
                         room=None if request["room"] is None else request["room"]["id"],
+                        reviewed=before,
                     )
                 finally:
                     transaction.execute = execute

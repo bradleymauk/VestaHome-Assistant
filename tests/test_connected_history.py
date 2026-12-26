@@ -4,6 +4,7 @@ import asyncio
 import json
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
@@ -14,7 +15,7 @@ from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.domain.publication import PublishStatus
 from custom_components.vestahome.gateway_shared_settings import BoardBindings
-from custom_components.vestahome.history_repository import HistoryRepository
+from custom_components.vestahome.history_installation import HistoryInstallation
 from custom_components.vestahome.library_host import LibraryHost
 from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.publication_author import computer_actor
@@ -34,12 +35,13 @@ class ConnectedHistoryTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
     async def asyncSetUp(self):
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.addCleanup(self.pool.shutdown, wait=True)
-        self.history = HistoryRepository(self.directory / "history.sqlite3")
-        await self.worker(self.history.create)
+        installation = HistoryInstallation(self.directory / "publication.sqlite3")
+        await self.worker(installation.initialize)
+        self.history = await self.worker(lambda: installation.repository)
         self.library = LibraryHost(
             InstallationRepository.for_catalog_fixture(self.repository.database._path),
             self.worker,
-            history=self.history,
+            history=installation,
         )
         await self.library.async_start()
         await self.library.async_attach_connected_library(self.roles, live)
@@ -69,7 +71,7 @@ class ConnectedHistoryTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
             LogicalMessage.blank(),
             computer_actor("alice"),
         )
-        await self.library.service.async_record_history(self.record, PublishStatus.ACKNOWLEDGED, 0)
+        await self.library.service.async_record_history(self.record, PublishStatus.ACKNOWLEDGED)
 
     async def send(self, op="history_list", *, caller="alice", admission=live, **values):
         values.setdefault("collection", self.collection)
@@ -157,6 +159,47 @@ class ConnectedHistoryTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         self.assertEqual(point["record"]["message"], NoteMessage.blank().to_data())
         self.assertEqual([row["id"] for row in (await self.send())["entries"]], [self.identity])
 
+    async def test_history_role_reads_do_not_grow_with_publishers_or_rows(self):
+        with patch.object(self.roles, "read_authority", wraps=self.roles.read_authority) as reads:
+            await self.send()
+            one_row = reads.call_count
+        self.assertGreater(one_row, 0)
+        for actor in ("alice", "bob", "owner"):
+            other = HistoryRecord(
+                replace(self.record.summary, identity=str(uuid4())),
+                self.record.message,
+                computer_actor(actor),
+            )
+            await self.library.service.async_record_history(other, PublishStatus.ACKNOWLEDGED)
+        with patch.object(self.roles, "read_authority", wraps=self.roles.read_authority) as reads:
+            self.assertEqual(len((await self.send())["entries"]), 4)
+            self.assertEqual(reads.call_count, one_row)
+            reads.reset_mock()
+            for _ in range(2):
+                native = await self.library.service.async_history_request('{"op":"list"}')
+                self.assertEqual(len(json.loads(native)["entries"]), 4)
+            self.assertEqual(reads.call_count, 2)
+
+    async def test_role_loss_during_history_projection_blocks_the_response(self):
+        from custom_components.vestahome import author_presentation
+
+        present = author_presentation.present
+
+        def revoke(*args, **kwargs):
+            value = present(*args, **kwargs)
+            self.roles.change(
+                self.roles.read()["revision"],
+                lambda document: document["computers"]["alice"].update(approved=False),
+                live,
+            )
+            return value
+
+        with (
+            patch.object(author_presentation, "present", revoke),
+            self.assertRaisesRegex(LibraryError, "connected_unauthorized"),
+        ):
+            await self.send()
+
     async def test_originating_user_uses_current_name_and_accent_without_rewriting_history(self):
         def customize(name, accent):
             current = self.roles.read()
@@ -198,6 +241,31 @@ class ConnectedHistoryTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         )
         with self.assertRaises(LibraryError):
             await self.send()
+
+    async def test_history_rejects_rebound_target_on_either_product_before_return(self):
+        loop = asyncio.get_running_loop()
+        original = self.history.list_metadata
+        bindings = BoardBindings({self.portable: "native_secret"}, frozenset())
+
+        def on_loop():
+            self.assertIs(asyncio.get_running_loop(), loop)
+            return bindings
+
+        def replace_binding():
+            nonlocal bindings
+            result = original()
+            bindings = BoardBindings({str(uuid4()): "native_secret"}, frozenset())
+            return result
+
+        self.library.board_provisioning.host.current_bindings = on_loop
+        for product in ("Flagship", "Note"):
+            with (
+                self.subTest(product=product),
+                patch.object(self.history, "list_metadata", replace_binding),
+                # The common retention transaction rejects the changed map at its commit fence.
+                self.assertRaisesRegex(LibraryError, "connected_unauthorized"),
+            ):
+                await self.send(product=product)
 
     async def test_missing_native_mapping_preserves_history_without_private_id(self):
         self.library.board_provisioning = None

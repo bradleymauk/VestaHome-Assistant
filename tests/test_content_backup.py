@@ -11,6 +11,7 @@ from contextlib import closing
 from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -23,10 +24,18 @@ from custom_components.vestahome.board_provisioning_store import BoardProvisioni
 from custom_components.vestahome.board_settings_store import BoardSettingsStore
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.library import LibraryError
+from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
+from custom_components.vestahome.domain.rotation_execution import RunRecord, RunStatus, SlotOutcome
+from custom_components.vestahome.domain.rotations import (
+    BoardRotation,
+    RotationEntry,
+    RotationTiming,
+)
 from custom_components.vestahome.history_installation import HistoryInstallation
 from custom_components.vestahome.history_publication import publish_playground
 from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.native_playground_authority import access
+from custom_components.vestahome.rotation_run_records import RotationRuns
 from custom_components.vestahome.schedule_store import ScheduleStore
 from custom_components.vestahome.shared_settings_store import SharedSettingsStore
 from custom_components.vestahome.template_store import TemplateStore
@@ -41,17 +50,84 @@ def current_installation(directory):
     return InstallationRepository(directory / "library.sqlite3")
 
 
+def archived_templates(directory):
+    archive = current_installation(directory)
+    archive.validate_existing()
+    return TemplateStore(archive.repository, access(archive.repository), lambda: None)
+
+
+def rotation_execution(owner):
+    def transaction(operation, *, write):
+        return owner.repository._run(
+            lambda connection, _: operation(
+                SimpleNamespace(connection=connection, generation=0, rotation_schema="main")
+            ),
+            write=write,
+            original_only=True,
+        )
+
+    return RotationRuns(
+        transaction, lambda _, run: {entry.board_id for entry in run.definition.entries}
+    )
+
+
 class ContentBackupTests(unittest.TestCase):
-    def test_bundle_without_board_settings_slot_is_refused_without_rewriting(self):
+    def test_pending_events_require_delivery_validity_before_sealing_and_after_repair(self):
+        from custom_components.vestahome.publication_activity import PAGE_SIZE, pending_rows
+
+        self.populate()
+        identities = [str(uuid4()) for _ in range(PAGE_SIZE + 2)]
+        occurred = "2026-12-01T12:00:00+00:00"
+        with closing(sqlite3.connect(self.data / "publication.sqlite3", autocommit=True)) as db:
+            db.executemany(
+                "INSERT INTO publication_activity VALUES(?,?,'office',0,'manual',?)",
+                [(n, key, occurred) for n, key in enumerate(identities, 1)],
+            )
+            for change in (
+                {"sequence": 0},
+                {"sequence": -1},
+                {"id": "x" * 36},
+                {"entry_id": "a\nb"},
+                {"occurred_utc": "bad"},
+                {"occurred_utc": "2026-12-01T12:00:00+01:00"},
+            ):
+                field, value = next(iter(change.items()))
+                with self.subTest(field=field):
+                    db.execute(
+                        f"UPDATE publication_activity SET {field}=? WHERE sequence=?",
+                        (value, PAGE_SIZE + 1),
+                    )
+                    with self.assertRaisesRegex(backup.BackupError, "invalid_publication_activity"):
+                        self.seal()
+                    self.assertFalse(self.destination.exists())
+                    db.execute(
+                        "UPDATE publication_activity SET sequence=?,id=?,entry_id='office',"
+                        "occurred_utc=? WHERE sequence=?",
+                        (
+                            PAGE_SIZE + 1,
+                            identities[PAGE_SIZE],
+                            occurred,
+                            change.get("sequence", PAGE_SIZE + 1),
+                        ),
+                    )
         self.seal()
-        manifest = self.destination / backup.COMPLETE
-        retired = json.loads(manifest.read_bytes()) | {"version": 10}
-        del retired["stores"][backup.BOARD_SETTINGS_DATABASE]
-        encoded = json.dumps(retired, sort_keys=True, separators=(",", ":")).encode("ascii")
-        manifest.write_bytes(encoded)
-        with self.assertRaisesRegex(backup.BackupError, "invalid_content_backup"):
-            backup.validate_backup(self.destination)
-        self.assertEqual(manifest.read_bytes(), encoded)
+        backup.validate_backup(self.destination)
+        with closing(sqlite3.connect(self.destination / "publication.sqlite3")) as db:
+            self.assertEqual(
+                [row.identity for _, row in pending_rows(db, lambda: None)], identities
+            )
+
+    def test_settings_and_originals_travel_in_the_registered_publication_file(self):
+        settings = BoardSettingsStore(self.data)
+        initial = settings.load()
+        saved = settings.save(initial, initial.edit(board_settings_draft(), {"board-a"}))
+        exported = self.seal()
+        self.assertEqual(exported.board_settings[0], saved)
+        self.assertEqual(BoardSettingsStore(self.destination).load(), saved)
+        contents = json.loads((self.destination / backup.COMPLETE).read_bytes())
+        self.assertEqual(contents["stores"][backup.PUBLICATION_DATABASE], "ready")
+        self.assertFalse((self.destination / "board-settings").exists())
+        self.assertEqual(backup.validate_backup(self.destination), exported)
 
     def test_backup_refuses_retired_adoption_files_without_omitting_originals(self):
         for name in ("adoption-receipts.sqlite3", "adoption-receipts.registered"):
@@ -68,7 +144,7 @@ class ContentBackupTests(unittest.TestCase):
         merge.enroll(self.library)
         value = merge.proposal(self.collection)
         outcome = merge.exchange(self.library, value) | {"identity": str(uuid4())}
-        path = self.data / backup.DATABASES[0]
+        path = self.data / backup.LIBRARY_DATABASE
         with closing(sqlite3.connect(path, autocommit=True)) as connection:
             connection.execute(
                 "UPDATE owned_merge_operations SET result=? WHERE operation=?",
@@ -161,7 +237,7 @@ class ContentBackupTests(unittest.TestCase):
         self.assertFalse((self.destination / "credentials.private").exists())
         self.assertFalse((self.destination / "board-provisioning").exists())
         self.assertEqual(
-            json.loads((self.destination / backup.COMPLETE).read_bytes())["version"], 11
+            json.loads((self.destination / backup.COMPLETE).read_bytes())["version"], 16
         )
         archived = SharedSettingsStore(self.destination / "shared-settings", before.context)
         self.assertEqual(archived.snapshot(), settings.snapshot())
@@ -201,9 +277,9 @@ class ContentBackupTests(unittest.TestCase):
         self.collection = installation.validate_startup().collection_id
         self.library = installation.repository
         self.actor = access(self.library)
-        self.history = HistoryInstallation(self.data / "history.sqlite3")
-        self.templates = TemplateStore(self.data / "templates.sqlite3")
-        self.schedules = ScheduleStore(self.data / "schedules.sqlite3")
+        self.history = HistoryInstallation(self.data / "publication.sqlite3")
+        self.templates = TemplateStore(self.library, self.actor, self.actor.check)
+        self.schedules = ScheduleStore(self.data / "publication.sqlite3", history=self.history)
         self.destination = self.root / "backup"
         self.restored = self.root / "restored"
 
@@ -227,7 +303,8 @@ class ContentBackupTests(unittest.TestCase):
             before_commit=self.actor.check,
         )
         self.result = self.library.execute(
-            self.actor,
+            self.actor.authority,
+            self.actor.actor,
             self.token,
             "create",
             args,
@@ -250,7 +327,156 @@ class ContentBackupTests(unittest.TestCase):
     def seal(self):
         return backup.backup(self.data, self.destination)
 
-    def test_all_four_stores_preserve_payloads_current_and_receipts_in_export(self):
+    def retain_rotation_claims(self):
+        state = self.history.initialize()
+        with closing(sqlite3.connect(self.data / "library.sqlite3", autocommit=True)) as connection:
+            connection.execute(
+                "INSERT INTO rotation_history_registration VALUES(1,?)", (state.store_id,)
+            )
+        self.history.repository._run(
+            lambda connection, _: connection.execute(
+                "INSERT INTO rotation_execution_registration VALUES(1,?)", (self.collection,)
+            ),
+            write=True,
+            original_only=True,
+        )
+        store = rotation_execution(self.history)
+
+        def candidate(frame):
+            return RunRecord(
+                uuid4(),
+                uuid4(),
+                "synthetic-publisher",
+                uuid4(),
+                "Backup retention check",
+                BoardRotation(
+                    tuple(RotationEntry(uuid4(), uuid4(), frame) for _ in range(3)),
+                    RotationTiming(5, 25),
+                ),
+                NOW,
+            )
+
+        flagship, note = candidate(LogicalMessage.blank()), candidate(NoteMessage.blank())
+        store.admit(flagship, savers={})
+        claim = store.claim(flagship.id, 0)
+        store.settle(flagship.id, 0, SlotOutcome.PUBLISHED, claim=claim)
+        with patch(
+            "custom_components.vestahome.rotation_run_records.RETAINED_TERMINAL_PAYLOADS", 0
+        ):
+            store.end(flagship.id, RunStatus.COMPLETED)
+        store.admit(
+            note,
+            savers={str(note.definition.entries[0].id): ("synthetic-saver", NOW.isoformat())},
+        )
+        return flagship.id, store.claim(note.id, 0), store
+
+    def test_history_export_preserves_pending_slot_and_archived_rotation_original(self):
+        flagship, note, source = self.retain_rotation_claims()
+        retired = str(note.definition.entries[0].board_id)
+        with closing(sqlite3.connect(self.data / "library.sqlite3", autocommit=True)) as connection:
+            connection.execute("UPDATE collection SET generation=1 WHERE singleton=1")
+            connection.execute(
+                "INSERT INTO rotation_source_retirements(board,generation) VALUES(?,1)",
+                (retired,),
+            )
+        expected = self.seal()
+        self.assertIsNotNone(expected.rotation_execution)
+        copied = HistoryInstallation(self.destination / "publication.sqlite3")
+        copied.validate_startup()
+        reopened = rotation_execution(copied)
+        self.assertEqual(reopened.original(note.id), note)
+        self.assertEqual(reopened.original(note.id).last.outcome, SlotOutcome.CLAIMED)
+        with closing(sqlite3.connect(self.destination / "library.sqlite3")) as connection:
+            self.assertEqual(
+                connection.execute(
+                    "SELECT generation FROM rotation_source_retirements WHERE board=?", (retired,)
+                ).fetchone(),
+                (1,),
+            )
+        original = source.original_evidence(flagship)
+        self.assertEqual(reopened.original_evidence(flagship), original)
+        self.assertIsNotNone(original[1])
+        self.assertEqual(
+            copied.repository._run(
+                lambda connection, _: connection.execute(
+                    "SELECT actor FROM rotation_history_savers WHERE run=?", (str(note.id),)
+                ).fetchone(),
+                original_only=True,
+            ),
+            ("synthetic-saver",),
+        )
+        self.assertEqual(backup.validate_backup(self.destination), expected)
+
+    def test_backup_refuses_rotation_admitted_after_the_library_generation(self):
+        _, note, _ = self.retain_rotation_claims()
+        with closing(
+            sqlite3.connect(self.data / "publication.sqlite3", autocommit=True)
+        ) as connection:
+            connection.execute(
+                "UPDATE rotation_runs SET admitted_generation=1 WHERE id=?", (str(note.id),)
+            )
+        with self.assertRaisesRegex(backup.BackupError, "content_store_changed"):
+            self.seal()
+        self.assertFalse(self.destination.exists())
+
+    def test_backup_refuses_copy_that_changes_a_valid_rotation_admission_generation(self):
+        _, note, _ = self.retain_rotation_claims()
+        with closing(sqlite3.connect(self.data / "library.sqlite3", autocommit=True)) as connection:
+            connection.execute("UPDATE collection SET generation=1 WHERE singleton=1")
+
+        def alter(destination, name):
+            if name == "publication.sqlite3":
+                with closing(sqlite3.connect(destination / name, autocommit=True)) as connection:
+                    connection.execute(
+                        "UPDATE rotation_runs SET admitted_generation=1 WHERE id=?", (str(note.id),)
+                    )
+
+        with patch.object(backup, "_phase", side_effect=alter):
+            with self.assertRaisesRegex(backup.BackupError, "content_backup_incomplete"):
+                self.seal()
+        self.assertFalse((self.destination / backup.COMPLETE).exists())
+
+    def test_backup_refuses_copy_that_changes_an_archived_rotation_original(self):
+        flagship, _, _ = self.retain_rotation_claims()
+
+        def alter(destination, name):
+            if name == "publication.sqlite3":
+                with closing(sqlite3.connect(destination / name, autocommit=True)) as connection:
+                    connection.execute(
+                        "UPDATE rotation_run_originals SET request_key=zeroblob(32) WHERE id=?",
+                        (str(flagship),),
+                    )
+
+        with patch.object(backup, "_phase", side_effect=alter):
+            with self.assertRaisesRegex(backup.BackupError, "content_backup_incomplete"):
+                self.seal()
+        self.assertFalse((self.destination / backup.COMPLETE).exists())
+
+    def test_history_rotation_registration_must_match_the_backed_up_library(self):
+        self.retain_rotation_claims()
+        with closing(
+            sqlite3.connect(self.data / "publication.sqlite3", autocommit=True)
+        ) as connection:
+            connection.execute(
+                "UPDATE rotation_execution_registration SET collection_id=?",
+                (str(uuid4()),),
+            )
+        with self.assertRaisesRegex(backup.BackupError, "content_store_changed"):
+            self.seal()
+        self.assertFalse(self.destination.exists())
+
+    def test_library_rotation_registration_cannot_point_to_a_different_history_store(self):
+        self.retain_rotation_claims()
+        with closing(sqlite3.connect(self.data / "library.sqlite3", autocommit=True)) as connection:
+            connection.execute(
+                "UPDATE rotation_history_registration SET store_id=?",
+                (str(uuid4()),),
+            )
+        with self.assertRaisesRegex(backup.BackupError, "content_store_changed"):
+            self.seal()
+        self.assertFalse(self.destination.exists())
+
+    def test_export_preserves_payloads_current_and_receipts_in_shared_history(self):
         self.populate()
         expected = self.seal()
         self.assertEqual(backup.validate_backup(self.destination), expected)
@@ -262,36 +488,48 @@ class ContentBackupTests(unittest.TestCase):
         self.assertEqual(original, self.library.reconcile(self.actor, self.token))
         board = archived.query(actor, {"op": "get", "identity": self.result.references[0][0]})
         self.assertEqual(board["message"], json.loads(self.record.message.to_json()))
-        history = HistoryInstallation(self.destination / "history.sqlite3")
+        history = HistoryInstallation(self.destination / "publication.sqlite3")
         history.validate_startup()
         self.assertEqual(history.get_playground(), self.current)
         self.assertEqual(history.get(self.record.summary.identity, 1), self.record)
-        templates = TemplateStore(self.destination / "templates.sqlite3")
+        templates = TemplateStore(archived, actor, actor.check)
+        self.assertFalse((self.destination / "templates.sqlite3").exists())
+        with closing(archived.database._connect(readonly=True)) as db:
+            original = db.execute(
+                "SELECT generation FROM template_receipts WHERE request_id=?",
+                (self.template_request,),
+            ).fetchone()
+        self.assertEqual(original, (1,))
         self.assertEqual(templates.snapshot(), self.templates.snapshot())
-        schedules = ScheduleStore(self.destination / "schedules.sqlite3")
+        schedules = ScheduleStore(self.destination / "publication.sqlite3", history=history)
         self.assertEqual(schedules.snapshot(), self.schedules.snapshot())
+        self.assertFalse((self.destination / "schedules.sqlite3").exists())
+        self.assertFalse((self.destination / "schedules.registered").exists())
         self.assertEqual(backup.validate_backup(self.destination), expected)
 
     def test_optional_uninitialized_stores_stay_absent_in_export(self):
         self.seal()
         self.assertEqual(
-            TemplateStore(self.destination / "templates.sqlite3").snapshot(),
+            archived_templates(self.destination).snapshot(),
             {"state": "uninitialized"},
         )
         self.assertEqual(
-            ScheduleStore(self.destination / "schedules.sqlite3").snapshot(),
+            ScheduleStore(self.destination / "publication.sqlite3").snapshot(),
             {"state": "uninitialized"},
         )
-        self.assertFalse((self.destination / "history.sqlite3").exists())
+        self.assertFalse((self.destination / "publication.sqlite3").exists())
 
     def test_each_optional_store_combination_is_explicit_and_not_initialized_by_backup(self):
         for mask in range(1, 8):
             data = self.root / f"optional-{mask}"
-            current_installation(data).validate_startup()
+            installation = current_installation(data)
+            installation.validate_startup()
+            library = installation.repository
+            history = HistoryInstallation(data / "publication.sqlite3")
             owners = (
-                HistoryInstallation(data / "history.sqlite3"),
-                TemplateStore(data / "templates.sqlite3"),
-                ScheduleStore(data / "schedules.sqlite3"),
+                history,
+                TemplateStore(library, access(library), lambda: None),
+                ScheduleStore(data / "publication.sqlite3", history=history),
             )
             for index, owner in enumerate(owners):
                 if mask & (1 << index):
@@ -300,10 +538,30 @@ class ContentBackupTests(unittest.TestCase):
             snapshot = backup.backup(data, destination)
             self.assertEqual(backup.validate_backup(destination), snapshot)
             manifest = json.loads((destination / backup.COMPLETE).read_bytes())
-            for index, name in enumerate(backup.DATABASES[1:]):
-                self.assertEqual(
-                    manifest["stores"][name], "ready" if mask & (1 << index) else "uninitialized"
-                )
+            self.assertEqual(
+                manifest["stores"]["publication.sqlite3"], "ready" if mask & 5 else "uninitialized"
+            )
+            self.assertNotIn("templates.sqlite3", manifest["stores"])
+            self.assertEqual(
+                archived_templates(destination).snapshot()["state"],
+                "ready" if mask & 2 else "uninitialized",
+            )
+            self.assertEqual(
+                ScheduleStore(destination / "publication.sqlite3").snapshot()["state"],
+                "ready" if mask & 4 else "uninitialized",
+            )
+            self.assertNotIn("schedules.sqlite3", manifest["stores"])
+
+    def test_retired_schedule_files_cause_backup_to_fail_closed(self):
+        for name in ("schedules.sqlite3", "schedules.registered"):
+            with self.subTest(name=name):
+                old = self.data / name
+                old.write_bytes(b"synthetic")
+                with self.assertRaisesRegex(backup.BackupError, "content_store_missing"):
+                    self.seal()
+                self.assertFalse(self.destination.exists())
+                self.assertEqual(old.read_bytes(), b"synthetic")
+                old.unlink()
 
     def test_manual_claim_and_original_survive_backup_and_same_install_reopen(self):
         self.populate()
@@ -318,8 +576,8 @@ class ContentBackupTests(unittest.TestCase):
         )
         self.schedules.claim(self.schedule_request["id"], 1, manual=True, request=manual)
         self.seal()
-        archived = ScheduleStore(self.destination / "schedules.sqlite3").snapshot()
-        store = ScheduleStore(self.data / "schedules.sqlite3")
+        archived = ScheduleStore(self.destination / "publication.sqlite3").snapshot()
+        store = ScheduleStore(self.data / "publication.sqlite3")
         state = store.snapshot()
         self.assertEqual(archived, state)
         self.assertEqual(state["entries"][0]["state"], "claimed")
@@ -328,14 +586,16 @@ class ContentBackupTests(unittest.TestCase):
         reviewed = store.snapshot()
         self.assertTrue(any(entry["state"] == "uncertain" for entry in reviewed["entries"]))
         self.assertEqual(reviewed["receipts"][-1]["outcome"], "interrupted")
-        self.assertEqual(ScheduleStore(self.destination / "schedules.sqlite3").snapshot(), archived)
+        self.assertEqual(
+            ScheduleStore(self.destination / "publication.sqlite3").snapshot(), archived
+        )
 
     def test_registration_replacement_between_copies_invalidates_whole_backup(self):
         self.populate()
 
         def replace(_directory, name):
             if name == "library.sqlite3":
-                self.schedules.marker.write_bytes(b"00000000-0000-0000-0000-000000000123\n")
+                self.history._marker.write_bytes(b"00000000-0000-0000-0000-000000000123\n")
 
         with patch.object(backup, "_phase", side_effect=replace):
             with self.assertRaises(backup.BackupError):
@@ -349,7 +609,9 @@ class ContentBackupTests(unittest.TestCase):
         def attempt(_directory, name):
             if name != "library.sqlite3":
                 return
-            for path in (self.data / n for n in backup.DATABASES):
+            for path in (
+                self.data / n for n in (backup.LIBRARY_DATABASE, backup.PUBLICATION_DATABASE)
+            ):
                 with closing(sqlite3.connect(path, autocommit=True, timeout=0.01)) as connection:
                     connection.execute("BEGIN IMMEDIATE")
                     with self.assertRaises(sqlite3.OperationalError):
@@ -374,14 +636,14 @@ class ContentBackupTests(unittest.TestCase):
             self.seal()
         self.assertEqual(sentinel.read_bytes(), b"synthetic")
         self.destination = self.root / "new-backup"
-        self.schedules.marker.unlink()
+        self.history._marker.unlink()
         with self.assertRaises(backup.BackupError):
             self.seal()
         self.assertFalse(self.destination.exists())
 
     def test_missing_marker_partial_store_and_unsafe_journal_refuse_whole_bundle(self):
         self.populate()
-        for name in backup.DATABASES:
+        for name in (backup.LIBRARY_DATABASE, backup.PUBLICATION_DATABASE):
             path = self.data / name
             with closing(sqlite3.connect(path, autocommit=True)) as connection:
                 connection.execute("PRAGMA journal_mode=WAL")
@@ -390,7 +652,8 @@ class ContentBackupTests(unittest.TestCase):
                 self.assertEqual(connection.execute("PRAGMA journal_mode").fetchone(), ("wal",))
                 connection.execute("PRAGMA journal_mode=DELETE")
             self.assertFalse(self.destination.exists())
-        (self.data / "templates.sqlite3").write_bytes(b"interrupted first use")
+        with closing(self.library.database._connect(readonly=False)) as connection:
+            connection.execute("DELETE FROM template_states WHERE id='warm-welcome'")
         with self.assertRaises(backup.BackupError):
             self.seal()
         self.assertFalse(self.destination.exists())
@@ -432,14 +695,15 @@ class ContentBackupTests(unittest.TestCase):
         with patch.object(asyncio, "get_running_loop", return_value=object()):
             with self.assertRaisesRegex(Exception, "blocking_library_call"):
                 self.seal()
-        (self.destination / "templates.sqlite3").write_bytes(b"damaged")
+        with closing(sqlite3.connect(self.destination / "library.sqlite3", autocommit=True)) as db:
+            db.execute("DELETE FROM template_receipts")
         with self.assertRaises(backup.BackupError):
             backup.validate_backup(self.destination)
         self.assertEqual(backup.backup(self.data, self.root / "another"), expected)
 
-    def test_backup_child_exits_never_accept_partial_four_store_bundle(self):
+    def test_backup_child_exits_never_accept_partial_bundle(self):
         self.populate()
-        settings = BoardSettingsStore.for_content(self.data)
+        settings = BoardSettingsStore(self.data)
         initial = settings.load()
         settings.save(initial, initial.edit(board_settings_draft(), {"board-a"}))
         environment = {
@@ -447,7 +711,7 @@ class ContentBackupTests(unittest.TestCase):
         }
         environment.update(TEMP=str(self.root), TMP=str(self.root))
         for index, phase in enumerate(
-            (*backup.DATABASES, backup.BOARD_SETTINGS_DATABASE, "complete")
+            (backup.LIBRARY_DATABASE, backup.PUBLICATION_DATABASE, "complete")
         ):
             target = self.root / f"crash-{index}"
             result = subprocess.run(

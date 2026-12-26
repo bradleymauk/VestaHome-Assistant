@@ -4,9 +4,38 @@ import {withRecordDom,recordNode} from './record-test-dom.mjs';
 import {refreshFixture,withRefreshClock,refreshId,observe} from './rotation-refresh-fixture.mjs';
 import {LibraryClient,libraryError} from '../../custom_components/vestahome/frontend/library-client.js';
 import {RotationComposerLayout} from '../../custom_components/vestahome/frontend/rotation-composer-layout.js';
+import {RotationEditor} from '../../custom_components/vestahome/frontend/rotation-editor.js';
 import {readPresentedRotations} from '../../custom_components/vestahome/frontend/rotation-metadata.js';
 
 const run=action=>withRecordDom(()=>withRefreshClock(action));
+
+test('Rotation editor deletion retains its captured scope and resets only on commit',async()=>{
+  for(const product of ['Note','Flagship']){
+    for(const status of ['committed','uncertain']){
+      const target={id:refreshId(515),revision:'3'};
+      const scope={collection:refreshId(516),generation:'8',policyRevision:'5'};
+      let resets=0,refreshes=0,writes=0;
+      const editor={saved:target,savedSelect:{value:target.id},navigation:{...scope},
+        run:action=>action(()=>{}),resetDraft(){resets++;},async refreshSources(){refreshes++;},
+        client:{product,async mutate(command,args,options){
+          writes++;
+          assert.equal(command,'rotation_delete');
+          assert.deepEqual(args,{identity:target.id,revision:target.revision});
+          assert.deepEqual([options.expectedCollection,options.expectedGeneration,options.expectedPolicyRevision],
+            [scope.collection,scope.generation,scope.policyRevision]);
+          options.checkCurrent();
+          return {status};
+        }},
+      };
+      await RotationEditor.prototype.delete.call(editor);
+      const committed=status==='committed';
+      assert.equal(writes,1);
+      assert.equal(editor.saved,committed?null:target);
+      assert.equal(resets,Number(committed));
+      assert.equal(refreshes,Number(committed));
+    }
+  }
+});
 
 test('Note and Flagship adopt verified passive Rotation lifecycle and category edits without rereading pages',async()=>{
   for(const product of ['Flagship','Note']){
@@ -570,7 +599,7 @@ test('Rotation metadata and Board counts can finish while a peer preview is held
   try{
     const counts=await client.boardCategoryCounts(panel.pageScope.authority,check);
     const metadata=await client.readRequest({version:2,op:'rotation_items',collection,tags:[],match_all:false,
-      trashed:false,limit:256,cursor:null,observation_policy_revision:state.revision},check);
+      trashed:false,sort:'recent',limit:256,cursor:null,observation_policy_revision:state.revision},check);
     assert.equal(counts.generation,state.generation);
     assert.equal(metadata.entries[0].id,savedId);
   }finally{held.resolve();await preview;}

@@ -15,7 +15,7 @@ from custom_components.vestahome.domain.message import NoteMessage
 from custom_components.vestahome.domain.publication_content import encode
 from custom_components.vestahome.domain.shared_settings import SharedSettings
 from custom_components.vestahome.gateway_shared_settings import BoardBindings
-from custom_components.vestahome.native_read import NativeScopeChanged, calendar_events
+from custom_components.vestahome.native_read import NativeRead, NativeScopeChanged, calendar_events
 from custom_components.vestahome.note_playground import STORAGE_KEY
 from custom_components.vestahome.shared_settings_host import SharedSettingsHost
 from custom_components.vestahome.shared_settings_store import SharedSettingsStore
@@ -41,7 +41,7 @@ class ConnectedCalendarReadTests(ConnectedLibraryFixture, unittest.IsolatedAsync
         await self.send("alice", "schedule_change", change=change, private=private, confirmed=False)
         return change["id"]
 
-    async def test_connected_sql_calendar_shows_scheduler_of_public_and_private_slots(self):
+    async def test_connected_sql_calendar_shows_scheduler_only_for_public_slots(self):
         await self.verify_calendar_privacy_and_attribution()
 
     async def test_connected_note_calendar_shares_privacy_and_attribution(self):
@@ -133,12 +133,9 @@ class ConnectedCalendarReadTests(ConnectedLibraryFixture, unittest.IsolatedAsync
         )
         from custom_components.vestahome.domain.rotation_sources import BLANK_SOURCE_ID
         from custom_components.vestahome.domain.rotations import BoardRotation, RotationEntry
-        from custom_components.vestahome.history_installation import HistoryInstallation
         from custom_components.vestahome.note_history_store import open_installed_note
 
-        self.library.service._history = HistoryInstallation(
-            self.directory / "calendar-history.sqlite3"
-        )
+        self.library.service._history = self.store.history
         note = self.library.note_playground = await open_installed_note(self.library.service)
         start = (datetime.now(UTC) + timedelta(days=2)).replace(
             hour=0, minute=0, second=0, microsecond=0
@@ -185,6 +182,10 @@ class ConnectedCalendarReadTests(ConnectedLibraryFixture, unittest.IsolatedAsync
         hass = NS(data={"vestahome_library": self.library, STORAGE_KEY: note})
         end = start + timedelta(days=1)
         with patch.object(self.store, "snapshot", side_effect=AssertionError("full Schedule read")):
+            self.assertEqual(
+                (await NativeRead(hass).note_schedule_status())[2:],
+                (start + timedelta(hours=11), False, None),
+            )
             rows = await calendar_events(hass, NOTE_HISTORY_TARGET, start, end)
             self.assertEqual(
                 {
@@ -197,6 +198,9 @@ class ConnectedCalendarReadTests(ConnectedLibraryFixture, unittest.IsolatedAsync
         self.assertEqual(self.store.path.read_bytes(), before)
         await note.set_preferences((await note.snapshot())["revision"], visible=False)
         self.assertEqual(await calendar_events(hass, NOTE_HISTORY_TARGET, start, end), [])
+        self.assertFalse((await NativeRead(hass).note_schedule_status())[0])
+        await note.set_preferences((await note.snapshot())["revision"], visible=True)
+        self.assertEqual((await NativeRead(hass).note_schedule_status())[2:], (None, True, None))
         self.assertEqual(self.sends, [])
 
     async def verify_calendar_privacy_and_attribution(self):
@@ -228,7 +232,7 @@ class ConnectedCalendarReadTests(ConnectedLibraryFixture, unittest.IsolatedAsync
         self.assertEqual(result[0]["publication_type"], "board")
         self.assertTrue(result[1]["uid"].startswith(private + ":"))
         self.assertTrue(result[1]["private"])
-        self.assertEqual(result[1]["author"], "Alex")
+        self.assertIsNone(result[1]["author"])
         self.assertEqual(result[1]["repeat"], "daily")
         self.assertIsNone(result[1]["publication_type"])
         self.assertEqual(
@@ -276,8 +280,8 @@ class ConnectedCalendarReadTests(ConnectedLibraryFixture, unittest.IsolatedAsync
 
         def corrupt():
             with closing(self.store._connect(readonly=False)) as connection:
-                connection.execute("UPDATE state SET digest=?", ("0" * 64,))
-                return connection.execute("SELECT payload,digest FROM state").fetchone()
+                connection.execute("UPDATE schedule_state SET digest=?", ("0" * 64,))
+                return connection.execute("SELECT payload,digest FROM schedule_state").fetchone()
 
         damaged = await self.worker(corrupt)
         start = datetime(2026, 11, 25, tzinfo=UTC)
@@ -295,7 +299,7 @@ class ConnectedCalendarReadTests(ConnectedLibraryFixture, unittest.IsolatedAsync
 
         def raw():
             with closing(self.store._connect(readonly=True)) as connection:
-                return connection.execute("SELECT payload,digest FROM state").fetchone()
+                return connection.execute("SELECT payload,digest FROM schedule_state").fetchone()
 
         self.assertEqual(await self.worker(raw), damaged)
         self.assertEqual(self.sends, [])

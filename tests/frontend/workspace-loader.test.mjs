@@ -27,7 +27,8 @@ test('Panel stays visible across manifest and module failures and mounts once wi
     assert.match(panel.shadowRoot.innerHTML,/href="\/config\/logs\?filter=vestahome"[^>]*>Open logs<\/a>/);
     assert.match(panel.shadowRoot.innerHTML,/href="\/config\/integrations\/integration\/vestahome"[^>]*>Integration settings<\/a>/);
     await new Promise(resolve=>setImmediate(resolve));
-    assert.equal(timers.size,1);await step();assert.equal(dialog.open,true);
+    assert.equal(timers.size,1);assert.equal([...timers.values()][0].delay,1000);
+    await step();assert.equal(dialog.open,true);assert.equal([...timers.values()][0].delay,2000);
     panel.hass={connection:'after'};
     await step();
     assert.deepEqual(imports,['/vestahome-static/'+revision+'/index.js','/vestahome-static/'+revision+'-retry-1/index.js']);

@@ -1,20 +1,50 @@
 """Transaction-local ownership and group-scoped naming over existing records."""
 
 from contextlib import contextmanager
+from dataclasses import dataclass, field
+from itertools import batched
 
 from .domain.connected_access import Resource
 from .domain.connected_ownership import Ownership
 from .domain.library import LibraryError
-from .domain.library_names import mutable_board_identity
+from .domain.library_names import comparison_key, mutable_board_identity
 from .domain.rotation_sources import BLANK_SOURCE_ID
 from .library_database import LibraryStorageError
-from .library_records import LibraryRecords, _name_probe_keys
+from .library_records import (
+    ITEM_METADATA_COLUMNS,
+    LibraryRecords,
+    _name_probe_keys,
+    category_metadata_fields,
+    item_metadata_fields,
+)
+
+_EDIT_COLUMNS = ",".join(f"i.{name}" for name in ITEM_METADATA_COLUMNS.split(","))
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _BoardEdit:
+    metadata: dict
+    category: tuple
+    ownership: Ownership
+    original_id: str | None
+    generation: int
+    saver: tuple | None
+
+
+@dataclass(slots=True, repr=False)
+class _BoardReads:
+    editing: bool = False
+    target: _BoardEdit | None = None
+    items: dict = field(default_factory=dict)
+    owners: dict = field(default_factory=dict)
+    categories: dict = field(default_factory=dict)
 
 
 class ConnectedRecords(LibraryRecords):
     def __init__(self, connection, generation, *, products=False):
         super().__init__(connection, generation, products=products)
         self.product_scope = "Flagship"
+        self.shared_categories_changed = False
         self.name_owner = None
         self.resolve_owner = lambda group: group
         self.owner_scope = lambda group: (group,)
@@ -35,7 +65,7 @@ class ConnectedRecords(LibraryRecords):
             self.shared_category = None
 
     @contextmanager
-    def board_mutation_read_scope(self):
+    def board_mutation_read_scope(self, *, edit=False):
         """Reuse one target's reads only until any SQL change in this transaction."""
         if (
             self._detail_read_cache is not None
@@ -43,7 +73,7 @@ class ConnectedRecords(LibraryRecords):
             or not self.connection.in_transaction
         ):
             raise LibraryStorageError("invalid_library_store")
-        self._mutation_read_cache = (self.connection.total_changes, ({}, {}, {}))
+        self._mutation_read_cache = (self.connection.total_changes, _BoardReads(editing=edit))
         try:
             yield
         finally:
@@ -65,7 +95,7 @@ class ConnectedRecords(LibraryRecords):
         """Reuse validated immutable values only within one bounded read transaction."""
         if self._detail_read_cache is not None or self._mutation_read_cache is not None:
             raise LibraryStorageError("invalid_library_store")
-        self._detail_read_cache = ({}, {}, {})
+        self._detail_read_cache = _BoardReads()
         try:
             yield
         finally:
@@ -75,7 +105,7 @@ class ConnectedRecords(LibraryRecords):
         cache = self._board_read_cache()
         if cache is None:
             return super().item(identity)
-        items = cache[0]
+        items = cache.items
         if identity not in items:
             items[identity] = super().item(identity)
         return items[identity]
@@ -84,23 +114,75 @@ class ConnectedRecords(LibraryRecords):
         cache = self._board_read_cache()
         if cache is None:
             return super().category_state(identity)
-        categories = cache[2]
+        categories = cache.categories
         if identity not in categories:
             categories[identity] = super().category_state(identity)
         return categories[identity]
 
     def ownership(self, identity):
         cache = self._board_read_cache()
-        if cache is not None and identity in cache[1]:
-            return cache[1][identity]
+        if cache is not None and identity in cache.owners:
+            return cache.owners[identity]
         row = self.connection.execute(
             "SELECT owner_group,creator_computer,private,lineage FROM item_ownership WHERE id=?",
             (identity,),
         ).fetchone()
         self._validated_ownership(row)
         if cache is not None:
-            cache[1][identity] = row
+            cache.owners[identity] = row
         return row
+
+    @property
+    def reviewed_edit(self):
+        cache = self._board_read_cache()
+        return cache.target if cache is not None else None
+
+    def item_metadata(self, identity):
+        cache = self._board_read_cache()
+        if cache is None or not cache.editing:
+            return super().item_metadata(identity)
+        if cache.target is None:
+            target = self.read_board_edit(identity)
+            cache.target = target
+            owner = target.ownership
+            cache.owners[identity] = (
+                owner.owner_group,
+                owner.creator_computer,
+                int(owner.private),
+                owner.lineage,
+            )
+            cache.categories[target.metadata["category_id"]] = target.category
+        if identity != cache.target.metadata["id"]:
+            return super().item_metadata(identity)
+        # Wire projection removes order and adds flags. Never mutate the reviewed facts.
+        return cache.target.metadata.copy()
+
+    def read_board_edit(self, identity, *, presentation=False):
+        """Read current, product-scoped policy and edit evidence without reading a frame."""
+        saver = "s.actor,s.saved_utc" if presentation else "NULL,NULL"
+        join = " LEFT JOIN connected_board_savers s ON s.id=i.id" if presentation else ""
+        row = self.connection.execute(
+            f"SELECT {_EDIT_COLUMNS},c.id,c.name,c.revision,c.position,c.active,c.name_key,"
+            "o.owner_group,o.creator_computer,o.private,o.lineage,a.id,"
+            f"(SELECT generation FROM collection WHERE singleton=1),{saver} "
+            "FROM main.items i LEFT JOIN categories c ON c.id=i.category_id "
+            "LEFT JOIN main.item_ownership o ON o.id=i.id "
+            "LEFT JOIN catalog_overlays a ON a.replacement_id=i.id"
+            f"{join} WHERE i.id=? AND i.device_type=?",
+            (identity, self.product_scope),
+        ).fetchone()
+        if row is None:
+            self._missing_item(identity)
+        item = item_metadata_fields(row[:11], products=self.products)
+        if row[11] is None:
+            raise LibraryError("category_missing")
+        category = category_metadata_fields(row[11:17])
+        ownership = self._validated_ownership(row[17:21])
+        if type(self.generation) is not int or self.generation != row[22]:
+            raise LibraryError("stale_generation")
+        return _BoardEdit(
+            item, category, ownership, row[21], row[22], row[23:] if row[23] is not None else None
+        )
 
     def page_ownership(self, identities):
         """Read ownership for one already-admitted page in its transaction."""
@@ -117,6 +199,22 @@ class ConnectedRecords(LibraryRecords):
         if result.keys() != set(identities):
             raise LibraryStorageError("invalid_library_store")
         return result
+
+    def active_rotation_sources(self, identities, product):
+        """Read only ownership, in bounded sets scoped independently of the worker view."""
+        for batch in batched(identities, 128, strict=False):
+            marks = ",".join("?" for _ in batch)
+            rows = self.connection.execute(
+                "SELECT i.id,o.owner_group,o.creator_computer,o.private,o.lineage "
+                "FROM main.items i LEFT JOIN main.item_ownership o ON o.id=i.id "
+                f"WHERE i.id IN ({marks}) AND i.device_type=? AND i.trashed=0",
+                (*batch, product),
+            )
+            by_id = {row[0]: row[1:] for row in rows}
+            for identity in batch:
+                if identity not in by_id:
+                    raise LibraryError("unavailable_rotation_source")
+                yield self._validated_ownership(by_id[identity])
 
     @staticmethod
     def _validated_ownership(row):
@@ -186,13 +284,30 @@ class ConnectedRecords(LibraryRecords):
     def _item_resource(self, catalog, identity, trashed, *, metadata_only=False):
         owner, _creator, private, _lineage = self.ownership(identity)
         linked = catalog.linked(identity, metadata_only=metadata_only)
+        return self.saved_resource(owner, private, trashed, linked.original_id if linked else None)
+
+    def saved_resource(self, owner, private, trashed, original_id):
         return Resource(
             "LibraryItem",
             self.resolve_owner(owner),
             bool(private),
             trashed,
-            linked.original_id if linked else None,
+            original_id,
         )
+
+    def find_active_board_names(self, product, key, owners, *, limit, excluding=""):
+        """Use the same product and owner namespace as the mutation collision check."""
+        if product != "Flagship" and not (self.products and product == "Note"):
+            raise LibraryError("invalid_product")
+        if not owners:
+            return []
+        owner_clause = " OR ".join("o.owner_group IS ?" for _ in owners)
+        return self.connection.execute(
+            "SELECT i.id FROM items i JOIN item_ownership o ON o.id=i.id "
+            f"WHERE i.device_type=? AND i.trashed=0 AND i.name_key=? AND ({owner_clause}) "
+            "AND i.id!=? ORDER BY i.id LIMIT ?",
+            (product, key, *owners, excluding, limit),
+        ).fetchall()
 
     def name_exists(self, key, *, category=False, excluding=None, product="Flagship"):
         if product != "Flagship" and not (self.products and product == "Note"):
@@ -200,24 +315,26 @@ class ConnectedRecords(LibraryRecords):
         if category:
             return super().name_exists(key, category=True, excluding=excluding)
         if excluding is not None:
-            original = self.connection.execute(
-                "SELECT name_key FROM items WHERE id=?", (excluding,)
-            ).fetchone()
-            if original is not None and original[0] == key.encode("utf-8"):
+            reviewed = self.reviewed_edit
+            if reviewed is not None and reviewed.metadata["id"] == excluding:
+                unchanged = comparison_key(reviewed.metadata["name"]) == key
+            else:
+                original = self.connection.execute(
+                    "SELECT name_key FROM items WHERE id=?", (excluding,)
+                ).fetchone()
+                unchanged = original is not None and original[0] == key.encode("utf-8")
+            if unchanged:
                 # Lossless future linking may retain duplicate titles. Editing
                 # an existing ID without changing its name adds no collision.
                 return False
-        scope = self.owner_scope(self.name_owner)
-        clauses = " OR ".join("o.owner_group IS ?" for _ in scope)
-        return (
-            self.connection.execute(
-                "SELECT 1 FROM items i JOIN item_ownership o ON o.id=i.id "
-                "WHERE i.device_type=? AND i.trashed=0 AND i.name_key=? AND ("
-                + clauses
-                + ") AND i.id!=? LIMIT 1",
-                (product, key.encode("utf-8"), *scope, excluding or ""),
-            ).fetchone()
-            is not None
+        return bool(
+            self.find_active_board_names(
+                product,
+                key.encode("utf-8"),
+                self.owner_scope(self.name_owner),
+                excluding=excluding or "",
+                limit=1,
+            )
         )
 
     @property

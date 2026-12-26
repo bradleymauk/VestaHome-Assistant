@@ -1,8 +1,9 @@
 """Trusted HA execution adapters behind one portable connected-target interface."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .domain.assistant_playground import (
+    ASSISTANT_PLAYGROUND_NOTE_NAME,
     VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
     assistant_playground_identity,
 )
@@ -73,7 +74,7 @@ class VirtualNoteExecutionTarget:
     presentation: bool = False
     identity = VIRTUAL_NOTE_PLAYBACK_TARGET_ID
     native = NOTE_HISTORY_TARGET
-    name = "Playground Assistant Note"
+    name: str = field(default=ASSISTANT_PLAYGROUND_NOTE_NAME, compare=False)
 
     @property
     def coordinator(self):
@@ -101,7 +102,9 @@ def review_virtual_note_target(library, identity, *, presentation=False):
     if identity != VIRTUAL_NOTE_PLAYBACK_TARGET_ID or owner is None:
         raise LibraryError("publication_target_unavailable")
     epoch = owner.target_presentation_epoch if presentation else owner.visibility_epoch
-    return VirtualNoteExecutionTarget(owner, epoch, presentation)
+    return VirtualNoteExecutionTarget(
+        owner, epoch, presentation, getattr(owner, "display_name", ASSISTANT_PLAYGROUND_NOTE_NAME)
+    )
 
 
 async def capture_virtual_note_target(library, identity):

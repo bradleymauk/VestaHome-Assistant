@@ -5,11 +5,120 @@ from datetime import UTC, datetime
 from unittest.mock import patch
 
 from custom_components.vestahome import library_catalog_pages
+from custom_components.vestahome.connected_board_savers import capture_from_library
 from custom_components.vestahome.domain.connected_access import Resource, evaluate
+from custom_components.vestahome.domain.library import LibraryError
+from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
+from custom_components.vestahome.library_records import LibraryRecords
 from tests.test_connected_library import ConnectedLibraryFixture
 
 
 class ConnectedLibraryProjectionTests(ConnectedLibraryFixture, unittest.TestCase):
+    def test_archive_permissions_match_exact_visibility_and_write_admission_for_both_products(
+        self,
+    ):
+        from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
+
+        for frame, scope in (
+            (LogicalMessage.blank(), {}),
+            (NoteMessage.blank(), {"product": "Note"}),
+        ):
+            with self.subTest(product=scope.get("product", "Flagship")):
+                self._check_archive_permissions(frame, scope, SAVED_CATEGORY_ID)
+
+    def _check_archive_permissions(self, frame, scope, category):
+        def mutate(command, arguments, actor="alice", *, prepared_only=False):
+            request = dict(command=command, arguments=arguments, generation=self.generation())
+            permit = self.request(actor, "prepare", **request, **scope)
+            if prepared_only:
+                return permit
+            receipt = self.request(
+                actor, "execute", token=permit["token"], confirmed=False, **request, **scope
+            )
+            return receipt, permit["token"]
+
+        created, _ = mutate(
+            "create",
+            dict(
+                name="Private archive", category_id=category, message=frame.to_data(), private=True
+            ),
+        )
+        identity, revision = created["references"][0]
+        deleted, _ = mutate("delete", dict(identity=identity, revision=revision))
+        identity, revision = deleted["references"][0]
+        page = dict(trashed=True, include_details=True, include_permissions=True)
+        if not scope:
+            page.update(presentation=True, users_only=True)
+
+        def row(actor):
+            return next(
+                (
+                    entry
+                    for entry in self.request(actor, "items", **page, **scope)["entries"]
+                    if entry["id"] == identity
+                ),
+                None,
+            )
+
+        owner = row("alice")
+        self.assertEqual(owner["revision"], revision)
+        for action in ("privacy", "restore", "purge"):
+            self.assertTrue(owner["can_" + action])
+        for action in ("rename", "recategorize", "delete", "copy", "set_tags"):
+            self.assertFalse(owner["can_" + action])
+        self.assertIsNone(row("bob"))
+        self.assertIsNone(row("admin"))
+        self.assertFalse(row("controller")["can_privacy"])
+        exact = dict(identity=identity, expected_revision=revision)
+        arguments = dict(identity=identity, revision=revision, private=False)
+        for actor in ("bob", "admin"):
+            with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                self.request(actor, "get", **exact, **scope)
+        for actor in ("bob", "admin", "controller"):
+            with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                mutate("set_privacy", arguments, actor, prepared_only=True)
+        self.assertEqual(self.request("alice", "get", **exact, **scope)["message"], frame.to_data())
+
+        receipt, token = mutate("set_privacy", arguments)
+        self.assertEqual(self.request("alice", "reconcile", token=token, **scope), receipt)
+        self.assertEqual(row("admin")["revision"], receipt["references"][0][1])
+        self.assertFalse(row("admin")["can_privacy"])
+
+    def test_saved_source_attribution_checks_authority_before_reading_either_frame(self):
+        from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
+
+        owner = self.authority.capture(self.actors["alice"])
+        peer = self.authority.capture(self.actors["bob"])
+        controller = self.authority.capture(self.actors["controller"])
+        for product, message, fields in (
+            ("Flagship", LogicalMessage.blank(), {}),
+            ("Note", NoteMessage.blank(), {"product": "Note"}),
+        ):
+            with self.subTest(product=product):
+                arguments = dict(
+                    name=f"Private {product}",
+                    category_id=SAVED_CATEGORY_ID,
+                    message=message.to_data(),
+                    private=True,
+                )
+                request = dict(command="create", arguments=arguments, generation=self.generation())
+                permit = self.request("alice", "prepare", **request, **fields)
+                committed = self.request(
+                    "alice", "execute", token=permit["token"], confirmed=False, **request, **fields
+                )
+                identity = committed["references"][0][0]
+                with patch.object(
+                    LibraryRecords, "item", side_effect=AssertionError("Unauthorized frame read")
+                ):
+                    self.assertIsNone(
+                        capture_from_library(self.repository, peer, identity, message)
+                    )
+                    with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                        capture_from_library(self.repository, controller, identity, message)
+                self.assertIsNotNone(
+                    capture_from_library(self.repository, owner, identity, message)
+                )
+
     def test_controller_can_review_and_delete_private_saved_boards(
         self,
     ):
@@ -48,6 +157,30 @@ class ConnectedLibraryProjectionTests(ConnectedLibraryFixture, unittest.TestCase
         )
         self.assertEqual(variant["color"], "Red")
 
+    def test_group_change_before_attribution_retires_the_private_reply(self):
+        from tests.test_connected_library import live
+
+        item = self.create("alice", "Private before group change", True)
+        query = self.repository.query
+
+        def move_computer(access, request):
+            result = query(access, request)
+            self.assertEqual(result["message"], item["message"])
+
+            def change(document):
+                document["computers"]["alice"]["group"] = document["computers"]["bob"]["group"]
+
+            self.roles.change(access.revision, change, live)
+            return result
+
+        with (
+            patch.object(self.repository, "query", side_effect=move_computer),
+            self.assertRaisesRegex(LibraryError, "connected_policy_changed"),
+        ):
+            self.request("alice", "get", identity=item["id"])
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            self.request("alice", "get", identity=item["id"])
+
     def test_linked_aliases_change_visibility_without_rewriting_the_creator(self):
         from tests.test_connected_library import live
 
@@ -82,10 +215,10 @@ class ConnectedLibraryProjectionTests(ConnectedLibraryFixture, unittest.TestCase
             with self.subTest(actor=actor):
                 access = self.authority.capture(self.actors[actor])
                 for deleted in (False, True):
-                    raw = self.request(actor, "items", trashed=deleted, limit=64)
+                    all_rows = self.request("controller", "items", trashed=deleted, limit=64)
                     expected = set()
                     saved = 0
-                    for entry in raw["entries"]:
+                    for entry in all_rows["entries"]:
                         ownership = entry["ownership"]
                         resource = Resource(
                             "CatalogOriginal" if entry["is_original"] else "LibraryItem",
@@ -97,6 +230,8 @@ class ConnectedLibraryProjectionTests(ConnectedLibraryFixture, unittest.TestCase
                         if evaluate(access.principal, "View", resource) == "Allowed":
                             expected.add(entry["id"])
                             saved += not entry["is_original"]
+                    raw = self.request(actor, "items", trashed=deleted, limit=64)
+                    self.assertEqual({row["id"] for row in raw["entries"]}, expected)
                     found, cursor = set(), None
                     while True:
                         page = self.request(

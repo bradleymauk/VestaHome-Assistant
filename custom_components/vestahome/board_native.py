@@ -1,10 +1,9 @@
 """HA native board settings and authenticated verification of changed addresses."""
 
-import unicodedata
 from contextlib import contextmanager
 
 from .const import CONF_PLAYGROUND, CONF_PRODUCT, DOMAIN, POLL_INTERVAL_OPTION, board_poll_interval
-from .domain.board_save import NativeBoardSettings, native_boards
+from .domain.board_save import NativeBoardSettings, board_name, native_boards
 from .domain.board_settings import MAX_BOARDS, BoardSettingsError, identity
 from .domain.hardware_identity import identity_key
 
@@ -111,15 +110,29 @@ class NativeBoards:
             raise BoardSettingsError("board_settings_changed")
 
     def capture(self):
+        from .domain.history import NOTE_HISTORY_TARGET
+        from .playground_presentation import (
+            device_name_override,
+            entry_board_name,
+            playground_note_device,
+        )
+
         rows = []
         for entry in self.entries():
             device = self.devices.async_get_device_by_identifier(
                 (DOMAIN, entry.entry_id), entry.entry_id
             )
+            note = (
+                self.devices.async_get_device_by_identifier(
+                    (DOMAIN, NOTE_HISTORY_TARGET), entry.entry_id
+                )
+                if entry.data.get(CONF_PLAYGROUND) is True
+                else None
+            )
             rows.append(
                 NativeBoardSettings(
                     identity(entry.entry_id),
-                    entry.title,
+                    device_name_override(device) or entry_board_name(entry),
                     entry.data.get(CONF_PLAYGROUND) is True,
                     device.id if device else None,
                     device.area_id if device else None,
@@ -130,32 +143,12 @@ class NativeBoards:
                     getattr(entry, "options", {}).get("subscribe_to_updates", True),
                     board_poll_interval(getattr(entry, "options", {})),
                     entry.data.get(CONF_PRODUCT, "Flagship"),
-                ).document()
+                    getattr(note, "id", None),
+                    getattr(note, "area_id", None),
+                    (device_name_override(note) or playground_note_device()[1]) if note else None,
+                ).document(registry=True)
             )
         return native_boards(rows)
-
-    def display_name_overrides(self, boards):
-        """Read bounded HA device labels separately from saved board names."""
-        from .domain.history import NOTE_HISTORY_TARGET
-
-        names = {}
-        for board in boards:
-            targets = (board.entry_id, NOTE_HISTORY_TARGET) if board.virtual else (board.entry_id,)
-            for target in targets:
-                device = self.devices.async_get_device_by_identifier(
-                    (DOMAIN, target), board.entry_id
-                )
-                name = getattr(device, "name_by_user", None)
-                if type(name) is not str:
-                    continue
-                name = name.strip()
-                if (
-                    name
-                    and not any(unicodedata.category(char) in {"Cc", "Cs"} for char in name)
-                    and len(name.encode("utf-16-le")) <= 200
-                ):
-                    names[target] = name
-        return names
 
     def areas(self):
         rows = [
@@ -185,6 +178,8 @@ class NativeBoards:
         for row in rows:
             if row.entry_id in proposed and row.product != proposed[row.entry_id].product:
                 raise BoardSettingsError("board_settings_changed")
+            if row.entry_id in proposed and row.name != proposed[row.entry_id].name:
+                board_name(row.name)
         proposed.update({row.entry_id: row for row in rows})
         physical = [row for row in proposed.values() if not row.virtual]
         names = [row.name.strip().casefold() for row in physical]
@@ -202,8 +197,9 @@ class NativeBoards:
         ):
             raise BoardSettingsError("invalid_board_settings")
         for row in rows:
-            if row.area_id is not None and self.area_registry.async_get_area(row.area_id) is None:
-                raise BoardSettingsError("board_settings_changed")
+            for area in (row.area_id, row.note_area_id):
+                if area is not None and self.area_registry.async_get_area(area) is None:
+                    raise BoardSettingsError("board_settings_changed")
 
     def apply(self, old, new):
         self.check_fence()
@@ -224,7 +220,7 @@ class NativeBoards:
         ):
             self.hass.config_entries.async_update_entry(
                 entry,
-                title=new.name,
+                **({"title": new.name} if current.name != new.name else {}),
                 pref_disable_polling=not new.polling,
                 **(
                     {"data": {**entry.data, "origin": new.origin}}
@@ -257,8 +253,35 @@ class NativeBoards:
         current = {row.entry_id: row for row in self.capture()}.get(old.entry_id)
         if current is None or not old.accepts_intermediate(current, new):
             raise BoardSettingsError("board_settings_changed")
-        if current.area_id != new.area_id:
-            self.devices.async_update_device(new.device_id, area_id=new.area_id)
+        # An existing HA alias takes precedence over the entry title. Only an
+        # explicit rename may replace it. The sibling has no entry of its own.
+        for device_id, area, previous_area, name, previous_name in (
+            (new.device_id, new.area_id, current.area_id, new.name, current.name),
+            (
+                new.note_device_id,
+                new.note_area_id,
+                current.note_area_id,
+                new.note_name,
+                current.note_name,
+            ),
+        ):
+            changes = {}
+            if previous_area != area:
+                changes["area_id"] = area
+            if previous_name != name:
+                changes["name_by_user"] = board_name(name)
+            if changes:
+                self.check_fence()
+                observed = next(
+                    (row for row in self.capture() if row.entry_id == old.entry_id), None
+                )
+                if (
+                    device_id is None
+                    or observed is None
+                    or not old.accepts_intermediate(observed, new)
+                ):
+                    raise BoardSettingsError("board_settings_changed")
+                self.devices.async_update_device(device_id, **changes)
 
     async def verify_changes(self, before, after, admission):
         for old, new in zip(before, after, strict=True):

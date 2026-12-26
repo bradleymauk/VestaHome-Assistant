@@ -26,7 +26,7 @@ def main():
         raise RuntimeError("Use the repository-pinned Python.")
     sys.addaudithook(deny_network)
     with TemporaryDirectory(prefix="vestahome-empty-history-probe-") as directory:
-        owner = HistoryRepository(Path(directory) / "history.sqlite3")
+        owner = HistoryRepository(Path(directory) / "publication.sqlite3")
         owner.create()
         paths = (lambda: prior(owner), lambda: _history_request(owner, '{"op":"list"}'))
         expected = paths[0]()

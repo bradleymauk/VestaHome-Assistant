@@ -41,7 +41,7 @@ class HistoryTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory(prefix="vestahome-history-test-")
         self.addCleanup(directory.cleanup)
-        self.path = Path(directory.name) / "history.sqlite3"
+        self.path = Path(directory.name) / "publication.sqlite3"
         self.store = HistoryRepository(self.path)
         self.initial = self.store.create()
 
@@ -84,7 +84,7 @@ class HistoryTests(unittest.TestCase):
     def test_physical_note_capture_preserves_product_and_target_after_reopen(self):
         from custom_components.vestahome.domain.message import NoteMessage
 
-        path = self.path.with_name("typed-history.sqlite3")
+        path = self.path.with_name("typed-publication.sqlite3")
         store = HistoryRepository(path)
         admitted = store.create()
         flagship = capture()

@@ -1,11 +1,13 @@
 """Server-only publication context, independent of physical transport options."""
 
+import asyncio
 from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
 from functools import partial
 
 from .attribution_store import PUBLICATION_ACTOR
+from .publication_originals import VirtualOriginal
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -16,13 +18,30 @@ class PublicationScope:
     confirmed: bool = False
     preflight: object = None
     saver: tuple[str, str] | None = None
-    original: tuple | None = None
+    original: tuple | VirtualOriginal | None = None
 
 
 PUBLICATION_SCOPE = ContextVar("vestahome_publication_scope", default=None)
 SCHEDULE_PUBLICATION_COMMIT = ContextVar("vestahome_schedule_publication_commit", default=None)
 ROTATION_SLOT = ContextVar("vestahome_rotation_slot", default=False)
 ROTATION_DELIVERY = ContextVar("vestahome_rotation_delivery", default=None)
+
+
+async def drain_publication_task(task, *, retire=None, cancellation=None):
+    """Hold admission through the worker's decision, even on repeated cancellation."""
+    while not task.done():
+        try:
+            await asyncio.wait((task,))
+        except asyncio.CancelledError as error:
+            if retire is not None:
+                retire()
+            if cancellation is None:
+                cancellation = error
+    try:
+        return task.result()
+    finally:
+        if cancellation is not None:
+            raise cancellation from None
 
 
 class RotationDelivery:

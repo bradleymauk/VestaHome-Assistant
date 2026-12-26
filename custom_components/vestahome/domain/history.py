@@ -44,7 +44,9 @@ class HistorySummary:
     def __post_init__(self) -> None:
         identity(self.identity)
         if self.product not in ("Flagship", "Note") or (
-            self.product == "Note" and self.source not in {"physical", "observed"}
+            self.product == "Note"
+            and self.source not in {"physical", "observed"}
+            and not (self.source == "unknown" and self.target_id is None)
         ):
             raise HistoryError("invalid_history_record")
         if (

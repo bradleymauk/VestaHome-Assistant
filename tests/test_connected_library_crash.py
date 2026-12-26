@@ -283,6 +283,7 @@ class ConnectedLibraryCrashTests(unittest.TestCase):
             ):
                 with self.subTest(product=product, command=command):
                     before = self.items(product, deleted=True)
+                    retired_before = self.rotation_retirements()
                     request = self.prepare(
                         command,
                         {"identities": identities, "generation": self.read("policy")["generation"]},
@@ -292,13 +293,27 @@ class ConnectedLibraryCrashTests(unittest.TestCase):
                     self.reopen()
                     self.assertIsNone(self.original(request))
                     self.assertEqual(self.items(product, deleted=True), before)
+                    self.assertEqual(self.rotation_retirements(), retired_before)
                     self.child("after", request)
                     self.reopen()
                     receipt = self.original(request)
                     self.assertEqual(receipt["affected"], len(identities))
+                    retired = self.rotation_retirements()
+                    if command == "delete_selected":
+                        self.assertEqual(
+                            {source for source, _ in retired[len(retired_before) :]},
+                            set(identities),
+                        )
                     self.assertEqual(self.send(request), receipt)
+                    self.assertEqual(self.rotation_retirements(), retired)
                     self.assertEqual(len(self.items(product, deleted=True)), expected_deleted)
             self.assertFalse(any(row["id"] in identities for row in self.items(product)))
+
+    def rotation_retirements(self):
+        with closing(sqlite3.connect(self.path)) as connection:
+            return connection.execute(
+                "SELECT board,generation FROM rotation_source_retirements ORDER BY sequence"
+            ).fetchall()
 
     def test_category_delete_and_category_recreation_restore_roll_back_together(self):
         self.reopen()

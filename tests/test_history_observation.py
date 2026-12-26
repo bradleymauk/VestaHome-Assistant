@@ -18,7 +18,7 @@ from tests.test_animation_player import SocketFreeTestLoop
 class ObservationStorageTests(unittest.TestCase):
     def test_matching_read_after_publish_is_quiet_but_external_changes_are_retained(self):
         with TemporaryDirectory(prefix="vestahome-observed-") as name:
-            store = HistoryRepository(Path(name) / "history.sqlite3")
+            store = HistoryRepository(Path(name) / "publication.sqlite3")
             store.create()
             published = store.append(capture(0), PublishStatus.ACKNOWLEDGED, 0)
             self.assertEqual(store.observe(capture(0, source="observed"), 1), published)
@@ -27,7 +27,7 @@ class ObservationStorageTests(unittest.TestCase):
 
     def test_observation_is_typed_and_cannot_be_claimed_as_acknowledged(self):
         with TemporaryDirectory(prefix="vestahome-observed-") as name:
-            path = Path(name) / "history.sqlite3"
+            path = Path(name) / "publication.sqlite3"
             store = HistoryRepository(path)
             store.create()
             record = capture(source="observed")
@@ -42,7 +42,7 @@ class ObservationStorageTests(unittest.TestCase):
 
     def test_observation_and_reopen_preserve_the_exact_original_deletion(self):
         with TemporaryDirectory(prefix="vestahome-observed-history-") as name:
-            path = Path(name) / "history.sqlite3"
+            path = Path(name) / "publication.sqlite3"
             store = HistoryRepository(path)
             initial = store.create()
             record = capture()
@@ -161,8 +161,8 @@ class ObservationCaptureTests(unittest.IsolatedAsyncioTestCase):
         async def observe(record, revision):
             calls.append((record, revision))
 
-        async def publish(record, status, revision):
-            calls.append((record, revision))
+        async def publish(record, status):
+            calls.append((record, status))
 
         service = SimpleNamespace(
             async_prepare_history_capture=metadata,

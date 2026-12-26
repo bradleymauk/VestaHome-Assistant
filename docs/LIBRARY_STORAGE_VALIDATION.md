@@ -17,7 +17,7 @@ Use the pinned CPython/locked tools from README, from the repository root:
 On Linux use the pinned `python`. The separate required scale gate runs twelve
 cases on Windows and Linux. At 1,000, 2,000 and 2,500 user Boards it exercises
 Saved and Deleted browsing and concentrated category ordering for both Flagship
-and Note. Each case creates an owned Library schema 18 (optimized) store with the packaged Color Field.
+and Note. Each case creates an owned Library schema 24 (optimized) store with the packaged Color Field.
 The gate forbids socket and DNS activity and emits counts, timings, allocations
 and database sizes. It accepts only internally generated temporary paths.
 
@@ -223,12 +223,12 @@ is rejected. No application DML or manual journal parsing/editing/deletion occur
 
 ## Remaining admission and deployment gates
 
-1. Verify the integration-owned first-use/stop adapter in isolated HA, then wire
-   authenticated command lifetimes, revocation, invalidation and UI draft/result ownership. The demo remains memory
-   only. Do not expose direct unreceipted mutation primitives to clients.
+1. Verify first use, shutdown, authenticated command lifetimes, revocation,
+   invalidation and UI draft/result ownership in isolated HA. Disposable
+   storage results do not qualify installed HA behavior.
 2. No schema migration, whole-store restore/reset, physical disk-full/damaged-media,
    native/whole-process memory or power-loss testing is implemented by this probe.
    Native SQLITE_FULL quota coverage above is narrower evidence, not certification.
-3. Separately approved HA Green installation/backup-inclusion/restore and hardware
-   timing checks remain before live readiness. No real credentials/device are
-   required for the current offline pass.
+3. Qualify fresh setup, same-installation restart, host backup inclusion,
+   restored-host approval review and hardware timing separately. The offline
+   pass uses no real credentials or devices.

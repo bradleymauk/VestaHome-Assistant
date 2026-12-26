@@ -14,9 +14,9 @@ from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.vestahome import async_setup_entry, async_unload_entry
-from custom_components.vestahome.const import DOMAIN, POLL_INTERVAL_SECONDS
+from custom_components.vestahome.const import CONF_PRODUCT, DOMAIN, POLL_INTERVAL_SECONDS
 from custom_components.vestahome.coordinator import BoardCoordinator
-from custom_components.vestahome.domain.message import LogicalMessage
+from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
 from custom_components.vestahome.errors import CannotConnect
 
 VERIFY = "custom_components.vestahome.coordinator.async_verify_connection"
@@ -27,14 +27,16 @@ CHANGED = LogicalMessage(tuple(("A",) * 22 for _ in range(6)))
 
 @pytest.fixture
 async def loaded(hass, request):
+    parameter = getattr(request, "param", None)
+    product = parameter if isinstance(parameter, str) else None
     entry = MockConfigEntry(
         domain=DOMAIN,
         title="Test board",
-        data=DATA,
-        pref_disable_polling=getattr(request, "param", None),
+        data=DATA if product is None else DATA | {CONF_PRODUCT: product},
+        pref_disable_polling=parameter if product is None else None,
     )
     entry.add_to_hass(hass)
-    with patch(VERIFY, return_value=BLANK) as read:
+    with patch(VERIFY, return_value=NoteMessage.blank() if product == "Note" else BLANK) as read:
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
         yield entry, read

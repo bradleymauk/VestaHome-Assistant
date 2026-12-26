@@ -76,7 +76,7 @@ class SharedBoardApplicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.devices.writes, [])
         self.assertFalse(entry.pref_disable_polling)
         self.assertEqual(self.entries.reloads, ["board-a"])
-        self.assertTrue(self.journal.value.completed)
+        self.assertTrue(self.store.intent.completed)
 
     async def test_removal_unloads_without_using_or_restoring_old_credentials(self):
         self.assertEqual(

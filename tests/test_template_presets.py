@@ -15,19 +15,24 @@ from uuid import uuid4
 
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.template_presets import PRESETS, render_preset
+from custom_components.vestahome.library_installation import InstallationRepository
+from custom_components.vestahome.native_playground_authority import access
 from custom_components.vestahome.template_store import TemplateStore
-from custom_components.vestahome.template_wire import dispatch
+from custom_components.vestahome.template_wire import decode, dispatch
 
 
 class TemplatePresetTests(unittest.TestCase):
     def setUp(self):
         directory = TemporaryDirectory(prefix="vestahome-starters-")
         self.addCleanup(directory.cleanup)
-        self.path = Path(directory.name) / "templates.sqlite3"
-        self.store = TemplateStore(self.path)
+        self.path = Path(directory.name) / "content" / "library.sqlite3"
+        owner = InstallationRepository(self.path)
+        owner.validate_startup()
+        self.repository = owner.repository
+        self.store = TemplateStore(self.repository, access(self.repository), lambda: None)
 
     def call(self, **request):
-        return json.loads(dispatch(self.store, json.dumps(request)))
+        return json.loads(dispatch(self.store, decode(json.dumps(request))))
 
     def mutation(self, command, keys, **extra):
         state = self.store.snapshot()
@@ -84,6 +89,7 @@ class TemplatePresetTests(unittest.TestCase):
         )
 
     def test_browsing_and_parameter_preview_never_create_or_persist_data(self):
+        before = self.path.read_bytes()
         state = self.call(op="status")
         self.assertEqual(state["state"], "uninitialized")
         self.assertEqual(len(state["catalog"]), 4)
@@ -96,7 +102,7 @@ class TemplatePresetTests(unittest.TestCase):
         )
         self.assertEqual(result["warning_count"], 4)
         self.assertEqual(len(result["message"]["bits"]), 6)
-        self.assertFalse(self.path.exists())
+        self.assertEqual(self.path.read_bytes(), before)
         self.call(op="initialize")
         before = self.path.read_bytes()
         state = self.call(op="status")
@@ -115,7 +121,7 @@ class TemplatePresetTests(unittest.TestCase):
         before = self.path.read_bytes()
         self.assertEqual(self.call(op="initialize"), first)
         self.assertEqual(self.path.read_bytes(), before)
-        with closing(self.store._connection(write=True)) as connection:
+        with closing(self.repository.database._connect(readonly=False)) as connection:
             connection.execute("PRAGMA user_version=99")
         before = self.path.read_bytes()
         for op in ("status", "initialize"):
@@ -132,10 +138,13 @@ class TemplatePresetTests(unittest.TestCase):
             generation=state["generation"],
             identities=["warm-welcome"],
         )
-        with patch.object(self.store, "_after_commit", side_effect=OSError("private reply")):
+        with patch.object(self.repository, "_after_commit", side_effect=OSError("private reply")):
             with self.assertRaises(LibraryError):
                 self.call(**request)
-        self.store = TemplateStore(self.path)
+        owner = InstallationRepository(self.path)
+        owner.validate_existing()
+        self.repository = owner.repository
+        self.store = TemplateStore(self.repository, access(self.repository), lambda: None)
         state = self.call(op="status")
         self.assertTrue(state["entries"][0]["hidden"])
         before = self.path.read_bytes()
@@ -150,7 +159,7 @@ class TemplatePresetTests(unittest.TestCase):
         self.call(op="initialize")
         before = self.path.read_bytes()
         with patch.object(
-            self.store, "_before_commit", side_effect=sqlite3.OperationalError("private")
+            self.repository, "_before_commit", side_effect=sqlite3.OperationalError("private")
         ):
             with self.assertRaises(LibraryError):
                 self.mutation("hide", ["warm-welcome", "meeting-reminder"])
@@ -187,7 +196,7 @@ class TemplatePresetTests(unittest.TestCase):
             " " * 8193,
         ):
             with self.assertRaises(LibraryError):
-                dispatch(self.store, payload)
+                dispatch(self.store, decode(payload))
         for parameters in (
             {},
             {"heading": "A", "message": "B", "source": "X"},
@@ -229,7 +238,7 @@ class TemplatePresetTests(unittest.TestCase):
                 "error",
                 str(Path(__file__).resolve().parents[1] / "tools/template_crash_child.py"),
                 phase,
-                str(self.path.parent),
+                str(self.path.parent.parent),
             ],
             input=json.dumps(request).encode(),
             capture_output=True,
@@ -248,10 +257,12 @@ class TemplatePresetTests(unittest.TestCase):
             identities=["warm-welcome"],
         )
         self.run_child("before", **args)
+        self.repository.validate_startup()
         state = self.store.snapshot()
         self.assertEqual(state["generation"], "0")
         self.assertFalse(state["entries"][0]["hidden"])
         self.run_child("after", **args)
+        self.repository.validate_startup()
         state = self.store.snapshot()
         self.assertEqual(state["generation"], "1")
         self.assertTrue(state["entries"][0]["hidden"])
@@ -259,13 +270,12 @@ class TemplatePresetTests(unittest.TestCase):
         self.assertEqual(self.store.mutate(**args)["generation"], "1")
         self.assertEqual(self.path.read_bytes(), before)
 
-    def test_interrupted_initialization_is_retained_not_reset(self):
+    def test_interrupted_enable_rolls_back_without_replacing_the_library(self):
+        metadata = self.repository.validate_startup()
         self.run_child("initialize")
-        self.assertTrue(self.path.exists())
-        before = self.path.read_bytes()
-        with self.assertRaises(LibraryError):
-            self.store.initialize()
-        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(self.repository.validate_startup(), metadata)
+        self.assertEqual(self.store.snapshot(), {"state": "uninitialized"})
+        self.assertEqual(self.store.initialize()["generation"], "0")
 
     def test_receipts_are_bounded_and_evicted_originals_cannot_reexecute(self):
         state = self.call(op="initialize")
@@ -279,8 +289,9 @@ class TemplatePresetTests(unittest.TestCase):
         self.store.mutate(**original)
         for index in range(257):
             self.mutation("restore" if index % 2 == 0 else "hide", ["warm-welcome"])
-        with closing(self.store._connection()) as connection:
-            self.assertEqual(connection.execute("SELECT count(*) FROM receipts").fetchone(), (256,))
+        with closing(self.repository.database._connect(readonly=True)) as connection:
+            total = connection.execute("SELECT count(*) FROM template_receipts").fetchone()
+            self.assertEqual(total, (256,))
         before = self.path.read_bytes()
         with self.assertRaisesRegex(LibraryError, "stale_templates"):
             self.store.mutate(**original)

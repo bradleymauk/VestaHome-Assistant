@@ -1,10 +1,24 @@
 # VestaHome Assistant work status
 
-Live task status is in [Assistant Issues](https://github.com/bradleymauk/VestaHome-Assistant/issues).
-The one private [Development Project](https://github.com/users/bradleymauk/projects/1)
-is a cross-product view. The parent VestaHome TODO provides the Issue migration
-index. Existing BACK/ENG/HA IDs and acceptance boundaries are preserved.
-See [FRONTEND.md](docs/FRONTEND.md) for implementation ownership.
+Use [Assistant Issues](https://github.com/bradleymauk/VestaHome-Assistant/issues)
+for status, decisions and dependencies. The [beta milestone](https://github.com/bradleymauk/VestaHome-Assistant/milestone/1)
+shows the selected work. [Candidate approval](https://github.com/bradleymauk/VestaHome-Assistant/issues/14)
+links the blocking checks and records the final decision. The public repository
+and preparation pages do not establish that a beta package is available.
+
+| If you are checking | Start with |
+| --- | --- |
+| Permissions, notices, dependencies and public guidance | [Rights](https://github.com/bradleymauk/VestaHome-Assistant/issues/3), [inventory](https://github.com/bradleymauk/VestaHome-Assistant/issues/7), [privacy and support](https://github.com/bradleymauk/VestaHome-Assistant/issues/4) |
+| Package and release controls | [Marketplace](https://github.com/bradleymauk/VestaHome-Assistant/issues/8) |
+| Library response and paired moves | [Measurements](https://github.com/bradleymauk/VestaHome-Assistant/issues/5), [73-item acceptance](https://github.com/bradleymauk/VestaHome-Assistant/issues/6) |
+| Fresh installation, recovery and capacity | [Host backup and updates](https://github.com/bradleymauk/VestaHome-Assistant/issues/9), [Library startup](https://github.com/bradleymauk/VestaHome-Assistant/issues/19), [attribution](https://github.com/bradleymauk/VestaHome-Assistant/issues/20) |
+| Installed behavior | [Native HA](https://github.com/bradleymauk/VestaHome-Assistant/issues/10), [desktop](https://github.com/bradleymauk/VestaHome-Assistant/issues/11), [paired lifecycle](https://github.com/bradleymauk/VestaHome-Assistant/issues/12), [hardware](https://github.com/bradleymauk/VestaHome-Assistant/issues/13) |
+
+The [developer guide](docs/DEVELOPMENT.md) lists offline checks.
+[Library startup](docs/CATALOG_UPGRADE.md) and [content backup](docs/CONTENT_BACKUP.md)
+describe the supported storage boundaries. Keep established BACK, ENG and HA
+identifiers when linking new evidence. Use [frontend ownership](docs/FRONTEND.md)
+for browser implementation details.
 
 ## Historical evidence archive — live tracking moved 2026-12-06
 

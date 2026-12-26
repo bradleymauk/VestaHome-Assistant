@@ -57,8 +57,8 @@ class PolicyProfile(Profile):
         with ExitStack() as stack:
             stack.enter_context(super().instrument(fixture))
             for owner, name, label in (
-                (ConnectedAuthority, "capture", "authority.capture"),
-                (AccessContext, "check", "authority.verify"),
+                (ConnectedAuthority, "_capture", "authority.capture"),
+                (AccessContext, "verified_roles", "authority.verify"),
                 (CatalogRecords, "__init__", "catalog.setup"),
                 (library_catalog_records, "baseline", "catalog.baseline"),
                 (ConnectedLibraryRepository, "_query", "query"),

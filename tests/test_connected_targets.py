@@ -12,7 +12,7 @@ from custom_components.vestahome.domain.assistant_playground import (
     VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
     assistant_playground_identity,
 )
-from custom_components.vestahome.domain.history import NOTE_HISTORY_TARGET, HistoryError
+from custom_components.vestahome.domain.history import NOTE_HISTORY_TARGET
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.gateway_shared_settings import BoardBindings
 from custom_components.vestahome.history_installation import HistoryInstallation
@@ -37,7 +37,7 @@ class ConnectedTargetsTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         identity = assistant_playground_identity(self.value["coordinator"])
         virtual = AssistantPlaygroundTarget(identity, "native_virtual", "Degree")
         self.library.assistant_playground = lambda: virtual
-        self.library.service._history = HistoryInstallation(self.directory / "history.sqlite3")
+        self.library.service._history = HistoryInstallation(self.directory / "publication.sqlite3")
         before = await self.library.service.async_get_playground()
         generation = (await self.send("alice", "policy"))["generation"]
         result = await self.catalog()
@@ -129,8 +129,15 @@ class ConnectedTargetsTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         virtual = AssistantPlaygroundTarget(identity, "native_virtual", "Degree")
         self.library.assistant_playground = lambda: virtual
         self.library.note_playground = SimpleNamespace(
-            target_presentation=AsyncMock(return_value=(7, True, {})),
+            target_presentation=AsyncMock(return_value=(7, True, {"area_id": "note-area"})),
             target_presentation_epoch=7,
+            native_area=lambda: "note-area",
+        )
+        self.library.connected_board_settings = SimpleNamespace(
+            rooms=lambda: {
+                "floors": [],
+                "rooms": [{"id": "note-area", "name": "Desk", "icon": "mdi:desk", "floor": None}],
+            }
         )
         self.library.target_presentation = lambda: {
             "synthetic": ("physical", "Native room", "mdi:sofa", None, "Front hall"),
@@ -148,6 +155,11 @@ class ConnectedTargetsTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         self.assertEqual(rows[BOARD]["name"], "Front hall")
         self.assertEqual(rows[identity]["name"], "Flagship virtual")
         self.assertEqual(rows[VIRTUAL_NOTE_PLAYBACK_TARGET_ID]["name"], "Note virtual")
+        self.assertEqual(rows[VIRTUAL_NOTE_PLAYBACK_TARGET_ID]["location"], "Desk")
+        self.assertEqual(rows[VIRTUAL_NOTE_PLAYBACK_TARGET_ID]["location_icon"], "mdi:desk")
+        self.library.note_playground.native_area = lambda: None
+        with self.assertRaisesRegex(LibraryError, "publication_target_unavailable"):
+            await self.catalog(format=2)
         self.assertNotIn("location_icon", rows[identity])
         legacy = await self.catalog()
         self.assertEqual(legacy["format"], 1)
@@ -177,9 +189,7 @@ class ConnectedTargetsTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
             await self.catalog(format=2)
 
     async def test_unavailable_note_storage_does_not_block_verified_flagship_targets(self):
-        class UnavailableStore:
-            async def async_load(self):
-                raise HistoryError("invalid_note_schedule_ledger")
+        from custom_components.vestahome.note_history_store import UnavailableNoteStore
 
         identity = assistant_playground_identity(self.value["coordinator"])
         self.library.assistant_playground = lambda: AssistantPlaygroundTarget(
@@ -189,7 +199,7 @@ class ConnectedTargetsTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
             "synthetic": ("physical", "Native room"),
             "native_virtual": ("playground", "Office"),
         }
-        self.library.note_playground = NotePlayground(UnavailableStore())
+        self.library.note_playground = NotePlayground(UnavailableNoteStore())
 
         self.assertEqual(
             {row["id"] for row in (await self.catalog(format=2))["targets"]},

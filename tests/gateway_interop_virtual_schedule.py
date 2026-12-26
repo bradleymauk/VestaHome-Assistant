@@ -3,11 +3,12 @@
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
+from custom_components.vestahome.history_repository import HistoryRepository
 from custom_components.vestahome.note_history_store import NoteHistoryStore
 from custom_components.vestahome.note_playground import NotePlayground
 from custom_components.vestahome.schedule_runtime import ScheduleRuntime
-from custom_components.vestahome.schedule_store import ScheduleStore
 from tests.gateway_interop_virtual_rotation import VirtualRotationFixture
+from tests.schedule_due_fixture import review_due
 
 
 class VirtualScheduleFixture(VirtualRotationFixture):
@@ -48,46 +49,46 @@ class VirtualScheduleFixture(VirtualRotationFixture):
             patch.object(store, "async_save_with_history", interrupt_after_commit),
             self.assertRaisesRegex(OSError, "after atomic settlement"),
         ):
-            await owner.dispatch_schedules(self.due, review_owned=review)
-        history = self.library.service._history
-        schedules = ScheduleStore(self.library.service._schedules.path)
+            await review_due(owner, self.due, review_owned=review)
+        history = await self.open_history()
+        repository = await self.worker(lambda: history.repository)
         reopened = self.library.note_playground = NotePlayground(
-            NoteHistoryStore(history, schedules, execute=self.worker)
+            NoteHistoryStore(repository, self.library.service._schedules, execute=self.worker)
         )
-        await reopened.dispatch_schedules(self.due, review_owned=review)
-        await reopened.dispatch_schedules(self.due, review_owned=review)
+        await review_due(reopened, self.due, review_owned=review)
+        await review_due(reopened, self.due, review_owned=review)
         after = await reopened.snapshot()
         _, rows = await self.worker(history.list_metadata)
         assert after["revision"] == before["revision"] + 1
         assert attempts == len(rows) == 1
-        return {"attempts": attempts, "history": len(rows), "state": "completed"}
+        return {"attempts": attempts, "history": len(rows)}
 
     async def interrupt_flagship(self, identity):
         runtime = self.library.scheduler
         await runtime.tick()
         self.now = self.due
-        store, call = runtime.store, runtime.call
-
-        async def interrupt_before_finish(method, *args, **kwargs):
-            if method == store.finish:
-                raise OSError("Synthetic interruption before occurrence settlement")
-            return await call(method, *args, **kwargs)
-
+        service = self.library.service
+        before = await service.async_get_playground()
+        # Lose the reply from the real joint commit, keeping History and
+        # predecessor admission active on the same connection.
         with (
-            patch.object(runtime, "call", interrupt_before_finish),
-            self.assertRaisesRegex(OSError, "before occurrence settlement"),
+            patch.object(HistoryRepository, "_after_commit", side_effect=OSError) as lost,
+            self.assertLogs("custom_components.vestahome.history_capture", "WARNING") as failure,
         ):
             await runtime.tick()
-        frozen = await self.worker(store.snapshot)
-        assert next(row for row in frozen["entries"] if row["id"] == identity)["state"] == "claimed"
+        lost.assert_called_once()
+        self.assertEqual(len(failure.records), 1)
+        self.assertIn("VH-HISTORY-FAILED stage=virtual_commit ", failure.records[0].getMessage())
         await runtime.close()
-        self.library.service._schedules = ScheduleStore(store.path)
+        history = await self.open_history()
         reopened = self.library.scheduler = ScheduleRuntime(
-            self.library.service, runtime.resolve, runtime.timezone, clock=lambda: self.now
+            service, runtime.resolve, runtime.timezone, clock=lambda: self.now
         )
         await reopened.tick()
         await reopened.tick()
         settled = await self.worker(reopened.store.snapshot)
-        row = next(row for row in settled["entries"] if row["id"] == identity)
-        assert self.attempts == len(self.sends) == 1
-        return {"attempts": self.attempts, "state": row["state"]}
+        assert all(row["id"] != identity for row in settled["entries"])
+        _, rows = await self.worker(history.list_metadata)
+        assert (await service.async_get_playground()).revision == before.revision + 1
+        assert self.attempts == len(rows) == 1
+        return {"attempts": self.attempts, "history": len(rows)}

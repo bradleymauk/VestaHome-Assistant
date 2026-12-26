@@ -9,7 +9,6 @@ from uuid import uuid4
 
 from custom_components.vestahome.attribution_store import PUBLICATION_ACTOR, AttributionStore
 from custom_components.vestahome.board_management import BoardManagement
-from custom_components.vestahome.board_save_journal import BoardSaveJournal
 from custom_components.vestahome.board_save_transaction import CombinedBoardSave
 from custom_components.vestahome.board_settings_host import (
     DATA_KEY,
@@ -63,6 +62,7 @@ class FlagshipFixture(NativeBoardEditTests):
         self.virtual = assistant_playground_identity(self.page["snapshot"]["coordinator"])
         self.hardware.hass.config_entries.rows["virtual-a"] = SimpleNamespace(
             entry_id="virtual-a",
+            modified_at=0,
             title="Playground",
             domain="vestahome",
             data={"playground": True},
@@ -98,9 +98,8 @@ class FlagshipFixture(NativeBoardEditTests):
                 else:
                     self.coordinators[target].current_revision += 1
                     if scope is not None and not scope.scheduled and scope.saver is not None:
-                        state, _ = await service.async_history_metadata()
                         await service.async_record_history(
-                            history.prepare(frame), PublishStatus.ACKNOWLEDGED, state.revision
+                            history.prepare(frame), PublishStatus.ACKNOWLEDGED
                         )
                 if scope is not None and not scope.scheduled and scope.saver is not None:
                     self.saved_deliveries.append((target, PUBLICATION_ACTOR.get(), scope.saver))
@@ -109,8 +108,6 @@ class FlagshipFixture(NativeBoardEditTests):
                 closed=False, virtual=not physical, current_revision=0, async_publish=publish
             )
         self.now = NOW
-        self.schedule_path = self.directory / "schedules.sqlite3"
-        self.library.service._schedules = ScheduleStore(self.schedule_path)
         await self.worker(self.library.service._schedules.initialize)
         await self.reopen()
         await self.library.async_attach_connected_schedules(lambda: None)
@@ -167,10 +164,12 @@ class FlagshipFixture(NativeBoardEditTests):
     async def open_history(self, directory, *, initialize=False):
         service = self.library.service
         attribution = AttributionStore(directory / "action-attribution.sqlite3")
-        history = HistoryInstallation(directory / "history.sqlite3", attribution=attribution)
+        history_path = directory / "publication.sqlite3"
+        history = HistoryInstallation(history_path, attribution=attribution)
         await self.worker(history.initialize if initialize else history.validate_startup)
         service.attribution_store = attribution
         service._history = history
+        service._schedules = ScheduleStore(history_path, history=history)
 
     async def publication_attribution(self, target):
         native = "board-a" if target == self.physical else "virtual-a"
@@ -191,11 +190,12 @@ class FlagshipFixture(NativeBoardEditTests):
         }
 
     async def reopen(self):
-        self.library.service._schedules = ScheduleStore(self.schedule_path)
         if self.library.scheduler is not None:
             await self.library.scheduler.close()
+        service = self.library.service
+        service._schedules = ScheduleStore(service._schedules.path, history=service._history)
         runtime = self.library.scheduler = ScheduleRuntime(
-            self.library.service,
+            service,
             self.coordinators.get,
             lambda: "UTC",
             clock=lambda: self.now,
@@ -204,15 +204,12 @@ class FlagshipFixture(NativeBoardEditTests):
                 self.hardware.hass, target
             ),
         )
-        runtime.startup = False
-        store = BoardSettingsStore(self.directory / "visibility-settings")
-        journal = BoardSaveJournal(store.directory)
+        store = BoardSettingsStore(self.directory)
         owner = BoardSettingsHost(store)
         owner.management = BoardManagement(
             owner,
             CombinedBoardSave(
                 store,
-                journal,
                 self.worker,
                 self.hardware,
                 settle_visibility=lambda targets, intent, admission: runtime.pause_for_visibility(
@@ -233,7 +230,6 @@ class FlagshipFixture(NativeBoardEditTests):
         self.library = LibraryHost(
             InstallationRepository(self.directory / "library.sqlite3"),
             self.worker,
-            schedules=ScheduleStore(self.schedule_path),
         )
         self.addAsyncCleanup(self.library.async_stop, None)
         await self.library.async_start()

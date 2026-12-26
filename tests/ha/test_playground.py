@@ -4,6 +4,7 @@ import asyncio
 import json
 import threading
 from unittest.mock import patch
+from uuid import uuid4
 
 import pytest
 from homeassistant.config_entries import SOURCE_RECONFIGURE, SOURCE_USER, ConfigEntryState
@@ -14,7 +15,6 @@ from custom_components.vestahome.const import CONF_PLAYGROUND, PLAYGROUND_UNIQUE
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.errors import OperationBusy
 from custom_components.vestahome.library_host import DATA_KEY
-from custom_components.vestahome.playground_room_setup import COMPLETE
 from custom_components.vestahome.websocket import (
     CAPABILITIES_COMMAND,
     REFRESH_COMMAND,
@@ -100,7 +100,7 @@ async def test_playground_flow_has_no_credentials_and_creates_exactly_one_entry(
         assert result["type"] is FlowResultType.CREATE_ENTRY
         entry = result["result"]
         assert entry.data == {CONF_PLAYGROUND: True}
-        assert entry.options[COMPLETE] is False
+        assert "playground_room_setup_complete" not in entry.options
         assert entry.unique_id == PLAYGROUND_UNIQUE_ID
         assert entry.state is ConfigEntryState.LOADED
         menu = await hass.config_entries.flow.async_init(
@@ -142,6 +142,7 @@ async def test_virtual_publish_refresh_reload_never_contacts_a_provider(hass, pl
             {
                 "id": 1,
                 "type": SEND_COMMAND,
+                "operation": str(uuid4()),
                 "entry_id": playground.entry_id,
                 "message": target.to_json(),
                 "strategy": "row",
@@ -189,6 +190,7 @@ async def test_virtual_nonadmin_and_invalid_transition_cannot_change_current(has
             {
                 "id": 1,
                 "type": SEND_COMMAND,
+                "operation": str(uuid4()),
                 "entry_id": playground.entry_id,
                 "message": LogicalMessage.blank().to_json(),
                 **updates,
@@ -232,6 +234,7 @@ async def test_virtual_lost_commit_reply_requires_explicit_refresh_not_replay(ha
             {
                 "id": 1,
                 "type": SEND_COMMAND,
+                "operation": str(uuid4()),
                 "entry_id": playground.entry_id,
                 "message": target.to_json(),
             },

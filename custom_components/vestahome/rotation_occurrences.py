@@ -13,7 +13,7 @@ def project(catalog, access, definition, cache):
         if is_blank_source(identity) or identity in cache or identity in sources:
             continue
         try:
-            resource = catalog.records.resource(catalog, identity)
+            resource, _revision = catalog.records.board_admission(catalog, identity)
             if access.decision("View", resource) != "Allowed":
                 cache[identity] = None
                 continue

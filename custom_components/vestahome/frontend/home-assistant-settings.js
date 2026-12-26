@@ -1,13 +1,12 @@
 import {HA_SETTINGS_TEXT as T,TRIGGER_COPY_TEXT as C,ACTIVITY_TOOLTIP_TEXT as A,CALENDAR_SETTINGS_TEXT,ACTIVITY_ROWS,AUTOMATION_EVENTS} from './home-assistant-settings-text.js';
 import {discoverAutomations,settingsReply} from './automation-discovery.js';
-import {boardDisplayName,visibleConfiguredTargets} from './board-identity.js';
+import {boardDisplayName,workspaceTargets} from './board-identity.js';
 import {themedTooltip} from './themed-tooltip.js';
 import {savedFeedback} from './dialog-chrome.js';
 import {LIBRARY_EXPANDER_ICON,LIBRARY_COPY_ICON} from './library-icons.js';
 import {writeCopy} from './editor.js';
 import {installTabNavigation} from './tab-theme.js';
 import {externalLink} from './external-link.js';
-import {VIRTUAL_NOTE_WORKSPACE_TARGET_ID,noteBoardIdentity} from './note-board-settings.js';
 
 const node=(tag,text)=>{const value=document.createElement(tag);if(text!==undefined)value.textContent=text;return value;};
 const expanderSummary=label=>{const summary=node('summary');summary.className='settings-expander-summary';summary.innerHTML=LIBRARY_EXPANDER_ICON;summary.append(node('span',label));return summary;};
@@ -107,8 +106,7 @@ export class HomeAssistantSettings{
   }
   syncNativeLabels(){
     if(!this.value||this.settings.pageName!=='home-assistant')return;
-    const targets=new Map(visibleConfiguredTargets(this.workspace.capabilities).map(board=>[board.entry_id,board]));
-    targets.set(VIRTUAL_NOTE_WORKSPACE_TARGET_ID,noteBoardIdentity(this.workspace.notePlayground?.snapshot));
+    const targets=new Map(workspaceTargets(this.workspace).map(board=>[board.entry_id,board]));
     for(const option of this.scope.children){
       const board=targets.get(option.value);
       if(!board)continue;

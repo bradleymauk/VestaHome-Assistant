@@ -1,13 +1,20 @@
 """Role-checked command admission over the established catalog mutation owner."""
 
+from contextlib import nullcontext
 from dataclasses import replace
 
 from .domain._library_names import SAVED_CATEGORY_ID
 from .domain.catalog_mutations import CatalogMutations
-from .domain.connected_access import COLOR_FIELD, Resource
+from .domain.connected_access import (
+    COLOR_FIELD,
+    Resource,
+    supports_board_privacy,
+    supports_board_tags,
+)
 from .domain.library import LibraryError
 from .domain.library_names import mutable_board_identity
 
+BOARD_METADATA_EDITS = frozenset({"rename", "move", "edit"})
 ITEM_ACTIONS = {
     "overwrite": "Overwrite",
     "rename": "Rename",
@@ -36,12 +43,20 @@ BATCH_ACTIONS = {
 
 
 class ConnectedCommands:
+    @staticmethod
+    def edit_read_scope(catalog, command):
+        """Share the exact admitted Board only within its own pre-write transaction."""
+        if command in BOARD_METADATA_EDITS:
+            return catalog.records.board_mutation_read_scope(edit=True)
+        return nullcontext()
+
     def __init__(self, catalog, context, *, new_id, now):
         self.catalog, self.records, self.context = catalog, catalog.records, context
         self.records.resolve_owner = context.owner
         self.records.owner_scope = context.owners
         self.commands = CatalogMutations(catalog, new_id=new_id, now=now)
         self.warning = False
+        self.rotation_category_counts = None
 
     def require(self, action, resource):
         decision = self.context.decision(action, resource)
@@ -80,17 +95,29 @@ class ConnectedCommands:
         self.require("View", resource)
         return resource, metadata
 
-    def admit(self, command, arguments):
+    def mutation(self, command):
+        """Select once so admission and mutation share one transaction's evidence."""
         if type(command) is str and command.startswith("rotation_"):
+            if command in {
+                "rotation_add_category",
+                "rotation_update_category",
+                "rotation_delete_category",
+            }:
+                from .rotation_categories import RotationCategories
+
+                return RotationCategories(self)
             from .rotation_commands import RotationCommands
 
-            return RotationCommands(self).admit(command, arguments)
+            return RotationCommands(self)
+        return self
+
+    def admit(self, command, arguments):
         principal = self.context.principal
         self.records.name_owner = principal.group
         if command == "set_tags":
             identity = arguments["identity"]
             resource = self.item(identity, "Overwrite", arguments["revision"])
-            if resource.kind != "LibraryItem" or resource.catalog_asset is not None:
+            if not supports_board_tags(resource):
                 raise LibraryError("connected_unauthorized")
         elif command == "create":
             self.require(
@@ -102,26 +129,29 @@ class ConnectedCommands:
             )
             if resource.kind != "LibraryItem" and command != "copy":
                 raise LibraryError("invalid_operation")
+            if command == "purge":
+                self.warning = True
             if (
                 command == "overwrite"
                 and arguments.get("transfer_ownership")
                 and self._transfers_ownership(resource)
             ):
                 self.records.name_owner = principal.group
-                self.commands._free_name(self.records.item(arguments["identity"]).name)
+                row = self.records.item_metadata(arguments["identity"])
+                self.commands._free_name(row["name"], product=row["device_type"])
             if command == "edit":
                 self.require("Recategorize", resource)
             if command == "move_to_new_category":
                 self.require("ManageCategories", Resource("SharedSettings"))
-            if (
-                command == "set_privacy"
-                and arguments["private"]
-                and resource.catalog_asset is not None
+            if command == "set_privacy" and not supports_board_privacy(
+                resource, arguments["private"]
             ):
                 raise LibraryError("catalog_confirmation_required")
             if command == "copy":
-                private = resource.private
-                private = arguments.get("private", private)
+                if principal.controller and resource.private:
+                    # A controller copy would be system-owned and therefore public.
+                    raise LibraryError("connected_unauthorized")
+                private = arguments.get("private", resource.private)
                 self.require("Create", Resource("LibraryItem", principal.group, private))
                 self.records.name_owner = principal.group
         elif command in CATALOG_ACTIONS:
@@ -142,7 +172,7 @@ class ConnectedCommands:
             self.records.name_owner = None
         elif command in BATCH_ACTIONS:
             self._admit_board_batch(command, arguments)
-            if self.records.product_scope == "Note" and command == "purge_selected":
+            if command == "purge_selected":
                 self.warning = True
         elif command == "add_category":
             self.require("CreateCategory", Resource("SharedSettings"))
@@ -199,11 +229,7 @@ class ConnectedCommands:
         return self._execute(command, arguments)
 
     def _execute(self, command, arguments):
-        if command.startswith("rotation_"):
-            from .rotation_commands import RotationCommands
-
-            return RotationCommands(self).execute(command, arguments)
-        if command in {"rename", "move", "edit"}:
+        if command in BOARD_METADATA_EDITS:
             return self.commands.edit_saved_metadata(**arguments)
         args = dict(arguments)
         private = args.pop("private", None) if command in {"create", "copy"} else None

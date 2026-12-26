@@ -8,8 +8,28 @@ for(const action of ['delete','restore'])test(`Fenced ${action} batches keep fre
   await f.recovery.executeOwnedBulk(f.capture,()=>{});
   assert.equal(f.state.executes,4);
   assert.equal(f.state.frames.filter(row=>row.op==='policy').length,8);
-  assert.equal(f.state.frames.filter(row=>row.op==='prepare').length,4);
+  const prepares=f.state.frames.filter(row=>row.op==='prepare');
+  assert.equal(prepares.length,4);
+  assert.ok(prepares.every(row=>row.policy_revision===f.capture.scope.policyRevision));
   assert.equal(f.visible.size,1);assert.equal(f.client.unresolved,false);
+});
+
+test('A role change immediately before the next bulk Prepare leaves that suffix unsent',async()=>{
+  const f=await bulkBoardFixture(128,{action:'restore',projection:true}),carrier=f.client.hass.callWS;
+  let prepares=0;
+  f.client.hass.callWS=async frame=>{
+    const request=JSON.parse(frame.payload);
+    if(request.op==='prepare'){
+      assert.equal(request.policy_revision,'1');
+      if(++prepares===2)f.state.revision='2';
+      if(request.policy_revision!==f.state.revision)throw Object.assign(new Error(),{code:'connected_policy_changed'});
+    }
+    return carrier(frame);
+  };
+  await assert.rejects(f.recovery.executeOwnedBulk(f.capture,()=>{}),{code:'stale_policy'});
+  assert.equal(prepares,2);
+  assert.equal(f.state.executes,1);
+  assert.equal(f.client.unresolved,false);
 });
 
 for(const missing of ['expectedGeneration','expectedCollection','expectedPolicyRevision','requestDelta'])test(`Missing ${missing} retains the separate policy fence`,async()=>{

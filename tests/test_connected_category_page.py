@@ -86,6 +86,7 @@ class ConnectedCategoryPageTests(ConnectedLibraryFixture, unittest.TestCase):
 
     def test_note_observation_shares_the_board_snapshot_and_preserves_authority(self):
         self.create(name="Flagship excluded from Note counts")
+        self.create(name="Second Flagship excluded from Note counts")
         create = dict(
             command="create",
             product="Note",
@@ -113,6 +114,18 @@ class ConnectedCategoryPageTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertEqual([row["id"] for row in page["entries"]], [identity])
         self.assertEqual(page["category_page"]["counts"]["active"], "1")
         self.assertNotIn("deleted_originals", page)
+        for product, saved_count in (({}, "2"), ({"product": "Note"}, "1")):
+            with self.subTest(product=product):
+                rail = self.request(
+                    "controller", "board_category_counts", **(observation | product)
+                )
+                categories = self.request("controller", "categories", limit=64, **product)
+                self.assertEqual(rail["generation"], page["generation"])
+                self.assertEqual(rail["saved_active"], saved_count)
+                self.assertEqual(
+                    rail["entries"],
+                    {row["id"]: row["active_count"] for row in categories["entries"]},
+                )
         for who, proof in (
             ("alice", observation),
             ("controller", observation | {"policy_revision": "999"}),
@@ -270,6 +283,31 @@ class ConnectedCategoryPageTests(ConnectedLibraryFixture, unittest.TestCase):
         ]
         self.assertEqual(combined["entries"], first["entries"] + second["entries"])
         self.assertIsNone(combined["next_cursor"])
+
+        from dataclasses import replace
+
+        from custom_components.vestahome import library_catalog_pages
+
+        read_categories = library_catalog_pages.categories
+
+        def changed(catalog, **options):
+            page = read_categories(catalog, **options)
+            return replace(page, generation=page.generation + 1) if options["cursor"] else page
+
+        for product in ({"presentation": True, "users_only": True}, {"product": "Note"}):
+            with (
+                self.subTest(product=product),
+                patch.object(library_catalog_pages, "categories", side_effect=changed),
+                self.assertRaises(LibraryError) as stale,
+            ):
+                self.request(
+                    "controller",
+                    "items",
+                    observation=observation,
+                    include_categories=True,
+                    **product,
+                )
+            self.assertEqual(stale.exception.code, "stale_generation")
 
     def test_carrier_budget_returns_explicit_null_without_changing_board_page(self):
         expected = self.request("alice", "items", presentation=True)

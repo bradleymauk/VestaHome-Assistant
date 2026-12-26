@@ -14,23 +14,39 @@ from .domain.catalog_library import CatalogOverlay
 from .domain.library import LibraryError, _identity
 from .domain.library_names import comparison_key, mutable_board_identity
 from .library_catalog_schema import CATALOG_ID, asset_row, baseline
-from .library_database import LibraryDatabase, LibraryStorageError, _off_loop
+from .library_database import LibraryDatabase, LibraryMetadata, LibraryStorageError, _off_loop
+from .library_read_timing import policy_stage
 
 
 class CatalogRecords:
     """Point reads and metadata writes over the caller's owned transaction."""
 
-    def __init__(self, records, text, *, now=lambda: datetime.now(UTC)):
+    def __init__(self, connection, text, *, records_factory, now=lambda: datetime.now(UTC)):
         _off_loop()
-        self.records, self.connection = records, records.connection
-        self.now = now
-        if not self.connection.in_transaction:
+        if not connection.in_transaction:
             raise LibraryStorageError("catalog_transaction_required")
-        metadata = LibraryDatabase._metadata(
-            self.connection, integrity=False, expected_version=OPERATION_PRODUCT_VERSION
-        )
-        if records.generation != metadata.generation:
+        self.connection, self.now = connection, now
+        with policy_stage("metadata"):
+            self.metadata: LibraryMetadata = LibraryDatabase._metadata(
+                connection, integrity=False, expected_version=OPERATION_PRODUCT_VERSION
+            )
+        self.records = records_factory(connection, self.metadata.generation)
+        if self.records.connection is not connection or not connection.in_transaction:
+            raise LibraryStorageError("catalog_transaction_required")
+        if (
+            type(self.records.generation) is not int
+            or self.records.generation != self.metadata.generation
+        ):
             raise LibraryError("stale_generation")
+        with policy_stage("catalog_setup"):
+            self._load_catalog(text)
+
+    @classmethod
+    def from_records(cls, records, text, *, now=lambda: datetime.now(UTC)):
+        """Revalidate existing records after intervening work in their transaction."""
+        return cls(records.connection, text, records_factory=lambda *_: records, now=now)
+
+    def _load_catalog(self, text):
         self.catalog, digest = baseline(text)
         self.note_color_field = "Note" in self.catalog.products
         self.has_mutable_originals = any(
@@ -51,7 +67,12 @@ class CatalogRecords:
         _off_loop()
         if not self.connection.in_transaction:
             raise LibraryStorageError("catalog_transaction_required")
-        current = self.connection.execute("SELECT generation FROM collection").fetchone()[0]
+        reviewed = self.records.reviewed_edit
+        current = (
+            reviewed.generation
+            if reviewed is not None
+            else self.connection.execute("SELECT generation FROM collection").fetchone()[0]
+        )
         if type(self.records.generation) is not int or self.records.generation != current:
             raise LibraryError("stale_generation")
 
@@ -121,6 +142,11 @@ class CatalogRecords:
         """Probe the unique replacement association without scanning user payloads."""
         self.guard()
         _identity(identity)
+        reviewed = self.records.reviewed_edit
+        if reviewed is not None and reviewed.metadata["id"] == identity:
+            if reviewed.original_id is None:
+                return None
+            return self.get(reviewed.original_id, metadata_only=metadata_only)
         row = self.connection.execute(
             "SELECT CASE WHEN length(id)=36 THEN id END FROM catalog_overlays WHERE replacement_id=?",
             (identity,),

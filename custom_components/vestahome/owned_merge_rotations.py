@@ -54,7 +54,7 @@ def remap(catalog, request, definition):
             raise LibraryError("merge_rotation_source")
         entries.append(replace(occurrence, board_id=UUID(source_id)))
 
-    return BoardRotation(tuple(entries), definition.timing)
+    return BoardRotation(tuple(entries), definition.timing, definition.product)
 
 
 def create(catalog, repository, access, request):
@@ -87,29 +87,17 @@ def create(catalog, repository, access, request):
     retired = association(catalog, request, "rotation_retired", request["identity"])
     if retired:
         return retired[0], "rotation", None
-    value = SavedRotation.from_json(json.dumps(entry))
+    value = SavedRotation.from_json(json.dumps(entry), product=None)
     parent = category_identity(catalog, request, value.category_id)
-    groups = access.owners(access.principal.group)
-    clause = "deleted=0 AND (" + " OR ".join("owner_group IS ?" for _ in groups) + ")"
-
-    def occupied(key):
-        return (
-            catalog.connection.execute(
-                "SELECT 1 FROM rotations WHERE " + clause + " AND name_key=? LIMIT 1",
-                (*groups, key.encode()),
-            ).fetchone()
-            is not None
-        )
-
-    count = catalog.connection.execute(
-        "SELECT COUNT(*) FROM rotations WHERE " + clause, groups
-    ).fetchone()[0]
-    profile = resolve(computer_actor(access.actor.client), access.authority.store.read())
-    name = (
-        value.name
-        if value.deleted
-        else allocate(value.name, None if profile is None else profile["name"], occupied, count)
+    names = rotation_records.ActiveRotationNames(
+        catalog.connection, value.definition.product, access.owners(access.principal.group)
     )
+    name = value.name
+    if not value.deleted and names.occupied(comparison_key(name)):
+        profile = resolve(computer_actor(access.actor.client), access.authority.store.read())
+        name = allocate(
+            name, None if profile is None else profile["name"], names.occupied, names.count()
+        )
     definition = remap(catalog, request, value.definition)
     from .connected_library_commands import ConnectedCommands
     from .rotation_commands import RotationCommands

@@ -137,9 +137,7 @@ class BoardBulkLifecycleTests(ConnectedLibraryFixture, unittest.TestCase):
                 self.assertEqual(deleted["message"], first["message"])
                 self.commit("delete_selected", scope=scope, **self.batch(scope, ids[64:]))
                 args = self.batch(scope, ids[:64])
-                result, original = self.commit(
-                    "purge_selected", actor="controller", scope=scope, **args
-                )
+                result, original = self.confirm_purge(scope, args)
                 self.assertEqual((result["affected"], result["references"]), (64, []))
                 self.assertEqual(
                     result["delta"]["removed"],
@@ -152,3 +150,18 @@ class BoardBulkLifecycleTests(ConnectedLibraryFixture, unittest.TestCase):
                 remaining = self.request("alice", "items", **options, trashed=True, limit=64)
                 self.assertIn(ids[-1], [row["id"] for row in remaining["entries"]])
                 self.assertTrue(set(ids[:64]).isdisjoint(row["id"] for row in remaining["entries"]))
+
+    def confirm_purge(self, scope, arguments):
+        request = self.prepare_change(scope, "purge_selected", arguments)
+        approval = self.request("controller", "prepare", **request)
+        self.assertTrue(approval["confirmation_required"])
+        original = approval["token"]
+        before = self.path.read_bytes()
+        with self.assertRaisesRegex(LibraryError, "connected_confirmation_required"):
+            self.request("controller", "execute", **request, token=original, confirmed=False)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertIsNone(self.request("controller", "reconcile", **scope, token=original))
+        result = self.request(
+            "controller", "execute", **request, token=original, confirmed=True, delta=1
+        )
+        return result, original

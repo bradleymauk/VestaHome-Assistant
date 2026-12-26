@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {browserUser} from './library-session.mjs';
 import assert from 'node:assert/strict';
 import {LibraryClient} from '../../custom_components/vestahome/frontend/library-client.js';
 import {acceptsPreparedOwnedIntent,createOwnedLibraryConsent} from '../../custom_components/vestahome/frontend/owned-library-ui.js';
@@ -29,7 +30,8 @@ test('Exactly fenced no-dialog rotation moves use fresh transactional execution 
   const {client,state}=fixture({advance:true});await client.status();
   await client.mutate('rotation_move',{identity,revision:'1',category_id:nonce},
     {requestDelta:true,expectedGeneration:'1',expectedCollection:collection,expectedPolicyRevision:'1'});
-  assert.deepEqual(state.frames.map(frame=>frame.op),['policy','prepare','execute']);
+  assert.deepEqual(state.frames.map(frame=>frame.op),['policy','direct']);
+  assert.equal(state.frames[1].policy_revision,'1');
   assert.equal(state.executes,1);assert.equal(client.pending.outcome.generation,'2');
 });
 
@@ -42,12 +44,12 @@ test('The production immediate-intent owner shares the bounded move fence; delay
     };
     await client.mutate('rotation_move',{identity,revision:'1',category_id:nonce},
       {requestDelta:true,expectedGeneration:'1',expectedCollection:collection,expectedPolicyRevision:'1'});
-    assert.equal(state.frames.filter(row=>row.op==='policy').length,delayed?2:1);
+    assert.equal(state.frames.filter(row=>row.op==='policy').length,delayed?3:2);
     assert.equal(state.frames.at(-1).confirmed,true);
   }
 });
 
-test('Reviewed or incompletely fenced rotation moves keep the pre-execute policy request',async()=>{
+test('Direct moves bind fresh policy and only a verified warning leads to a separate review',async()=>{
   for(const mode of ['warning','generation','collection','revision','delta','destination']){
     const {client,state}=fixture({warning:mode==='warning',advance:true});await client.status();client.confirmOwnedChange=async()=>true;
     const options={requestDelta:true,expectedGeneration:'1',expectedCollection:collection,expectedPolicyRevision:'1'};
@@ -56,8 +58,24 @@ test('Reviewed or incompletely fenced rotation moves keep the pre-execute policy
     if(mode==='revision')delete options.expectedPolicyRevision;
     if(mode==='delta')options.requestDelta=false;
     await client.mutate('rotation_move',{identity,revision:'1',category_id:mode==='destination'?'not-an-id':nonce},options);
-    assert.deepEqual(state.frames.map(frame=>frame.op),['policy','prepare','policy','execute'],mode);
+    assert.deepEqual(state.frames.map(frame=>frame.op),mode==='warning'?
+      ['policy','direct','policy','prepare','policy','execute']:['policy','direct'],mode);
   }
+});
+
+test('An unrelated refusal cannot clear an original or trigger a second request',async()=>{
+  const {client,state}=fixture();await client.status();
+  const call=client.hass.callWS;
+  client.hass.callWS=async message=>{
+    const response=await call(message);
+    if(JSON.parse(message.payload).op!=='direct')return response;
+    return {payload:JSON.stringify({version:2,result:{nonce,rejection:'connected_confirmation_required'}})};
+  };
+  await assert.rejects(client.mutate('rename',{identity,revision:'1',name:'New'}),{code:'invalid_library_response'});
+  assert.equal(client.pending.phase,'unknown');
+  assert.deepEqual(state.frames.map(frame=>frame.op),['policy','direct']);
+  assert.equal((await client.reconcile()).status,'committed');
+  assert.equal(state.executes,1);
 });
 
 test('Fenced rotation moves retain uncertain originals on lost replies or changed authority without replay',async()=>{
@@ -69,16 +87,16 @@ test('Fenced rotation moves retain uncertain originals on lost replies or change
     if(['library_unavailable','connected_policy_changed','connected_unauthorized'].includes(failure)){
       assert.equal(client.pending.phase,'unknown');state.failure=null;state.generation='2';
       assert.equal((await client.reconcile()).status,'committed');assert.equal(state.executes,1);
-      assert.equal(state.frames.filter(row=>row.op==='prepare').length,1);
+      assert.equal(state.frames.filter(row=>row.op==='prepare').length,0);
     }
   }
 });
 
 test('An explicit ordinary action accepts only its exact current prepared intent without an extra dialog',async()=>{
-  for(const command of ['overwrite','rotation_move','rotation_save','set_privacy']){
-    const {client,state}=fixture({warning:true,advance:command==='rotation_move'});await client.status();let confirmations=0;
+  for(const command of ['overwrite','rotation_move','rotation_rename','rotation_save','set_privacy']){
+    const {client,state}=fixture({warning:true,advance:command==='rotation_move'||command==='rotation_rename'});await client.status();let confirmations=0;
     client.confirmOwnedChange=descriptor=>{confirmations++;assert.equal(acceptsPreparedOwnedIntent(client,{...descriptor}),false);return acceptsPreparedOwnedIntent(client,descriptor);};
-    await client.mutate(command,{identity,revision:'1',name:'Reviewed action'});
+    await client.mutate(command,{identity,revision:'1',name:'Reviewed action'},{expectedArchive:false});
     assert.equal(confirmations,1);assert.equal(state.executes,1);assert.equal(state.frames.at(-1).confirmed,true);
     assert.equal(state.frames.at(-1).token.nonce,nonce);
   }
@@ -99,19 +117,44 @@ test('Prepared-intent consent cannot approve a purge, stale authority or a lost 
   await assert.rejects(lost.client.mutate('overwrite',{identity,revision:'1'}),{code:'library_action_pending'});assert.equal(lost.state.executes,1);
 });
 function signal(){let release;const promise=new Promise(resolve=>{release=resolve;});return {promise,release};}
-function fixture({warning=false,drop=false,committed=true,failure=null,advance=false}={}){
+function fixture({warning=false,drop=false,committed=true,failure=null,advance=false,archivesRotation=false}={}){
   const state={generation:'1',revision:'1',frames:[],executes:0,failure,committed},client=new LibraryClient(new Set(['Blank']));let prepared;
   state.prepared=new Promise(resolve=>{prepared=resolve;});
-  const outcome=()=>({generation:state.generation,references:[[identity,advance?'2':'1']],affected:null});
-  const hass=()=>({connection:{connected:true},async callWS(message){
+  let original;
+  function outcome(request){
+    const {command,arguments:args,generation}=request;
+    const value={generation:String(BigInt(generation)+1n),references:[],affected:null};
+    if(command.startsWith('rotation_')&&command.endsWith('_category'))value.affected=1;
+    else if(command==='create'||command==='add_category')value.references.push([identity,'1']);
+    else if(command!=='reorder_categories'){
+      value.references.push([args.identity,String(BigInt(args.revision)+1n)]);
+      if(command==='overwrite'||command==='rotation_save'&&archivesRotation)value.references.push([nonce,'1']);
+    }
+    return value;
+  }
+  const user=browserUser(),hass=()=>({user,connection:{connected:true},async callWS(message){
     if(message.action!=='request')return {state:'ready',error:null,catalog:true,connected:true};
     const request=JSON.parse(message.payload);state.frames.push(request);let result;
     switch(request.op){
-      case 'policy':result={collection,generation:state.generation,policy_revision:state.revision,group:null,role:null,aliases:{}};break;
+      case 'policy':result={collection:state.collection??collection,generation:state.generation,policy_revision:state.revision,group:null,role:null,aliases:{}};break;
       case 'prepare':assert.equal(request.version,2);result={token:{collection_id:collection,sequence:'1',nonce},confirmation_required:warning};prepared();break;
-      case 'execute':state.executes++;if(drop||state.failure)throw Object.assign(Error('synthetic rejection'),{code:state.failure||'library_unavailable'});if(advance)state.generation=String(BigInt(state.generation)+1n);result=outcome();break;
-      case 'reconcile':result=state.committed?outcome():null;break;
-      case 'categories':case 'items':case 'page_categories':case 'page_items':result={generation:state.generation,entries:[],next_cursor:null};break;
+      case 'direct':
+        if(warning){result={nonce:request.nonce,rejection:'connected_confirmation_required'};break;}
+        assert.equal(request.policy_revision,state.revision);
+        // Unwarned direct commands exercise the same receipt shape.
+      case 'execute':
+        state.executes++;original=outcome(request);
+        if(drop||state.failure)throw Object.assign(Error('synthetic rejection'),{code:state.failure||'library_unavailable'});
+        if(advance)state.generation=original.generation;result=original;break;
+      case 'reconcile_direct':
+        assert.equal(request.nonce,state.frames.find(frame=>frame.op==='direct').nonce);
+      case 'reconcile':result=state.committed?original:null;break;
+      case 'rotation_category_counts':result={format:1,generation:state.generation,next:null,
+        entries:[{id:identity,name:'Root',revision:'1',parent:null,active_count:0,deleted_count:0}]};break;
+      case 'rotation_items':result={format:1,generation:state.generation,entries:[],next:null};break;
+      case 'categories':result={generation:state.generation,entries:[],next_cursor:null,
+        counts:{active:'0',deleted:'0',saved_active:'0',saved_deleted:'0'}};break;
+      case 'items':result={generation:state.generation,entries:[],next_cursor:null};break;
       case 'find_name':result={generation:state.generation,entry:null};break;
       case 'find_original':result=null;break;
       default:assert.fail('Unexpected synthetic owned operation: '+request.op);
@@ -162,24 +205,39 @@ test('Owned creation uses a current policy and translates strict v2 committed me
   assert.equal(await client.find('New name'),null);assert.equal(await client.originalReview('New name',true),null);
 });
 
-test('Lost reply survives reload as an actor-scoped receipt without redispatching the write',async()=>{
+for(const product of ['Flagship','Note'])for(const [command,args] of [
+  ['rotation_save',{identity,revision:'0',name:'Private draft',definition:{entries:[]}}],
+  ['rotation_rename',{identity,revision:'2',name:'New name',category_id:nonce}],
+  ['rotation_move',{identity,revision:'2',category_id:nonce}],
+  ['rotation_delete',{identity,revision:'2'}],
+])test(`${product} ${command} lost reply survives reload as an actor-scoped receipt without redispatching the write`,async()=>{
   const storage=new Map(),previous=Object.getOwnPropertyDescriptor(globalThis,'sessionStorage');
   Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:{
     getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key),
   }});
   try{
-    const {client,state}=fixture({drop:true});client.hass.user={id:'owner'};await client.status();
-    await assert.rejects(client.mutate('rotation_save',{identity,name:'Private draft',definition:{entries:[]}}),{code:'library_unavailable'});
+    const {client,state}=fixture({drop:true});client.product=product;client.hass.user={id:'owner'};await client.status();
+    await assert.rejects(client.mutate(command,args),{code:'library_unavailable'});
     assert.equal(storage.size,1);
-    assert.deepEqual(JSON.parse([...storage.values()][0]),{collection_id:collection,sequence:'1',nonce});
-    const other=new LibraryClient(client.values);
+    const direct=['rotation_rename','rotation_move'].includes(command);
+    const change=state.frames.find(frame=>frame.op===(direct?'direct':'execute'));
+    const reserved=direct?{collection_id:collection,direct:true,nonce:change.nonce}:{collection_id:collection,sequence:'1',nonce};
+    assert.deepEqual(JSON.parse([...storage.values()][0]),{reserved,
+      expectation:{generation:'1',identity,revision:args.revision},scope:'rotations'});
+    const other=new LibraryClient(client.values,product);
     other.connect({...client.hass,user:{id:'other'}});await other.status();await other.ownedPolicy();
     assert.equal(other.pending,null);
-    const reloaded=new LibraryClient(client.values);reloaded.connect(client.hass);await reloaded.status();
+    const reloaded=new LibraryClient(client.values,product);reloaded.connect(client.hass);await reloaded.status();
     await assert.rejects(reloaded.mutate('create',{name:'Another draft'}),{code:'library_action_pending'});
     assert.equal(reloaded.pending.phase,'unknown');
-    assert.equal((await reloaded.reconcile()).status,'committed');
-    assert.equal(state.executes,1);assert.equal(state.frames.filter(frame=>frame.op==='prepare').length,1);
+    const recovered=await reloaded.reconcile();
+    assert.equal(recovered.status,'committed');
+    assert.deepEqual(recovered.references,[{id:identity,revision:String(Number(args.revision)+1)}]);
+    const originals=state.frames.filter(frame=>frame.op===(direct?'reconcile_direct':'reconcile'));
+    assert.equal(originals.length,1);assert.equal(originals[0].product??'Flagship',product);
+    if(direct)assert.deepEqual([originals[0].nonce,originals[0].collection,originals[0].generation],[change.nonce,collection,'1']);
+    else assert.deepEqual(originals[0].token,change.token);
+    assert.equal(state.executes,1);assert.equal(state.frames.filter(frame=>frame.op==='prepare').length,direct?0:1);
     assert.equal(storage.size,0);
   }finally{
     if(previous)Object.defineProperty(globalThis,'sessionStorage',previous);
@@ -196,7 +254,7 @@ test('A mismatched rotation receipt leaves the original available for lookup',as
     const envelope=JSON.parse(response.payload);envelope.result.references=[[nonce,'1']];
     return {payload:JSON.stringify(envelope)};
   };
-  await assert.rejects(client.mutate('rotation_save',{identity}),{code:'invalid_library_response'});
+  await assert.rejects(client.mutate('rotation_save',{identity,revision:'0'}),{code:'invalid_library_response'});
   assert.equal(client.pending.phase,'unknown');
   assert.deepEqual((await client.reconcile()).references,[{id:identity,revision:'1'}]);
   assert.equal(state.executes,1);
@@ -207,8 +265,8 @@ test('A rotation move requires the exact next revision and recovers the original
   const call=client.hass.callWS;
   client.hass.callWS=async message=>{
     const response=await call(message),{op}=JSON.parse(message.payload);
-    if(op!=='execute'&&op!=='reconcile')return response;
-    const receipt={generation:'2',references:[[identity,op==='execute'?'3':'2']],affected:null};
+    if(op!=='direct'&&op!=='reconcile_direct')return response;
+    const receipt={generation:'2',references:[[identity,op==='direct'?'3':'2']],affected:null};
     return {payload:JSON.stringify({version:2,result:receipt})};
   };
   await assert.rejects(client.mutate('rotation_move',{identity,revision:'1',category_id:nonce}),{code:'invalid_library_response'});
@@ -218,16 +276,16 @@ test('A rotation move requires the exact next revision and recovers the original
 });
 
 test('A duplicate rotation archive reference cannot settle the original',async()=>{
-  const {client,state}=fixture();await client.status();
+  const {client,state}=fixture({archivesRotation:true});await client.status();
   const call=client.hass.callWS;
   client.hass.callWS=async message=>{
     const response=await call(message);
     if(JSON.parse(message.payload).op!=='execute')return response;
     const envelope=JSON.parse(response.payload);
-    envelope.result.references.push([identity,'1']);
+    envelope.result.references[1]=[identity,'1'];
     return {payload:JSON.stringify(envelope)};
   };
-  await assert.rejects(client.mutate('rotation_save',{identity}),{code:'invalid_library_response'});
+  await assert.rejects(client.mutate('rotation_save',{identity,revision:'1'},{expectedArchive:true}),{code:'invalid_library_response'});
   assert.equal(client.pending.phase,'unknown');
   assert.equal((await client.reconcile()).status,'committed');
   assert.equal(state.executes,1);
@@ -235,7 +293,7 @@ test('A duplicate rotation archive reference cannot settle the original',async()
 
 for(const mode of ['review','acknowledgment','lookup'])test('A delayed '+mode+' cannot alter an original resolved by another request',async()=>{
   const {client,state}=fixture({drop:true});await client.status();
-  await assert.rejects(client.mutate('rotation_save',{identity}),{code:'library_unavailable'});
+  await assert.rejects(client.mutate('rotation_save',{identity,revision:'0'}),{code:'library_unavailable'});
   const writer=client.ownedWriter,original=client.pending,review=await writer.review();
   const held=signal(),entered=signal(),policy=client.ownedPolicy.bind(client);
   let first=true;
@@ -253,7 +311,6 @@ for(const mode of ['review','acknowledgment','lookup'])test('A delayed '+mode+' 
   await assert.rejects(late,{code:'library_action_pending'});
   assert.equal(client.pending,original);
   assert.equal(original.phase,'committed');
-  assert.equal(writer.originals.length,0);
   assert.equal(state.frames.filter(frame=>frame.op==='reconcile').length,1);
   assert.equal(state.executes,1);
 });
@@ -289,6 +346,8 @@ test('Board and category writes wait for a local read before their one execute d
     for(const disconnect of [false,true]){
       const {client,state}=fixture();await client.status();
       const held=signal(),reading=signal(),call=client.hass.callWS,policy=client.ownedPolicy.bind(client);
+      const wait=client.waitForIdle.bind(client),waiting=signal();
+      client.waitForIdle=()=>{waiting.release();return wait();};
       let checks=0,read;
       client.hass.callWS=async message=>{
         if(JSON.parse(message.payload).op==='items'){reading.release();await held.promise;}
@@ -296,11 +355,12 @@ test('Board and category writes wait for a local read before their one execute d
       };
       client.ownedPolicy=async()=>{
         const proof=await policy();
-        if(++checks===2)read=client.transport('request',{version:2,op:'items'},true);
+        if(++checks===(command==='move'?1:2))read=client.transport('request',{version:2,op:'items'},true);
         return proof;
       };
       const write=client.mutate(command,args);
       await reading.promise;
+      await waiting.promise;
       assert.equal(client.pending.phase,'prepared');
       assert.equal(state.executes,0);
       if(disconnect)client.disconnect();
@@ -313,7 +373,7 @@ test('Board and category writes wait for a local read before their one execute d
       }else{
         await read;
         assert.equal((await write).status,'committed');
-        assert.deepEqual(state.frames.map(frame=>frame.op),['policy','prepare','policy','items','execute']);
+        assert.deepEqual(state.frames.map(frame=>frame.op),command==='move'?['policy','items','direct']:['policy','prepare','policy','items','execute']);
         assert.equal(state.executes,1);
       }
     }
@@ -329,6 +389,76 @@ test('Authority retirement while execute is admitted preserves the unknown origi
   await assert.rejects(client.mutate('add_category',{name:'Never replayed'}),{code:'library_action_pending'});assert.equal(state.executes,1);
 });
 
+function holdReply(client,op,rejection=null){
+  const held=signal(),admitted=signal(),call=client.hass.callWS;
+  client.hass.callWS=async message=>{
+    const response=await call(message);
+    if(message.action==='request'&&JSON.parse(message.payload).op===op){
+      admitted.release();
+      await held.promise;
+      if(rejection)throw Object.assign(Error('late rejection'),{code:rejection});
+    }
+    return response;
+  };
+  return {admitted:admitted.promise,release:held.release};
+}
+
+test('A delayed prepare cannot bind a reviewed delete to a different active collection',async()=>{
+  const {client,state}=fixture();await client.status();
+  const held=holdReply(client,'prepare');
+  const operation=client.mutate('delete',{identity,revision:'1'},{
+    requestDelta:true,expectedCollection:collection,expectedGeneration:'1',expectedPolicyRevision:'1',
+  });
+  await held.admitted;
+  state.collection='44444444-4444-4444-8444-444444444444';
+  await client.ownedPolicy(false,()=>{},'policy-total',true);
+  held.release();
+  await assert.rejects(operation,{code:'library_session_changed'});
+  assert.equal(client.pending,null);assert.equal(state.executes,0);
+});
+
+test('A late validation error after an authority change cannot release the original',async()=>{
+  const {client,state}=fixture();await client.status();
+  const held=holdReply(client,'direct','stale_revision');
+  const operation=client.mutate('rename',{identity,revision:'1',name:'Reviewed'});
+  await held.admitted;
+  const actor=client.hass.user;
+  client.hass.user=browserUser();
+  held.release();
+  await assert.rejects(operation,{code:'library_session_changed'});
+  assert.equal(client.pending.phase,'unknown');
+  const reloaded=new LibraryClient(client.values);reloaded.connect({...client.hass,user:actor});await reloaded.status();
+  assert.equal((await reloaded.reconcile()).status,'committed');
+  assert.equal(state.executes,1);
+});
+
+for(const product of ['Flagship','Note'])for(const command of ['move','rotation_move'])
+test(`${product} ${command} retains its exact original when another collection becomes active before the reply`,async()=>{
+  const {client,state}=fixture({advance:true});client.product=product;await client.status();
+  const held=holdReply(client,'direct');
+  const operation=client.mutate(command,{identity,revision:'1',category_id:nonce},{
+    savedMove:true,checkCurrent(){},expectedCollection:collection,expectedGeneration:'1',expectedPolicyRevision:'1',
+  });
+  await held.admitted;
+  const original=client.pending;
+  state.collection='44444444-4444-4444-8444-444444444444';
+  await client.ownedPolicy();
+  assert.equal(client.pending,null);
+  await assert.rejects(client.mutate('rename',{identity,revision:'1',name:'Blocked'}),{code:'library_action_pending'});
+  held.release();
+  await assert.rejects(operation,{code:'library_action_pending'});
+  assert.equal(client.pending,null);
+  assert.equal(original.phase,'unknown');
+  state.collection=collection;
+  const reloaded=new LibraryClient(client.values,product);reloaded.connect(client.hass);await reloaded.status();
+  const recovered=await reloaded.reconcile();
+  assert.deepEqual(recovered.references,[{id:identity,revision:'2'}]);
+  const lookups=state.frames.filter(frame=>frame.op==='reconcile_direct');
+  assert.deepEqual(lookups.map(row=>[row.nonce,row.collection,row.generation,row.product??'Flagship']),
+    [[original.reserved.nonce,collection,'1',product]]);
+  assert.equal(state.executes,1);
+});
+
 test('Captured collection and authority revision fence prepare without adding wire fields',async()=>{
   for(const options of [{expectedCollection:'33333333-3333-4333-8333-333333333333'},{expectedPolicyRevision:'2'}]){
     const {client,state}=fixture();await client.status();await assert.rejects(client.mutate('rotation_add_category',{identity,name:'New',parent:identity},options),{code:'library_session_changed'});assert.deepEqual(state.frames.map(frame=>frame.op),['policy']);assert.equal(client.pending,null);
@@ -339,7 +469,36 @@ test('Captured collection and authority revision fence prepare without adding wi
 test('A captured category-count generation fences prepare before a newly occupied category can be removed',async()=>{
   const {client,state}=fixture();await client.status();state.generation='2';
   await assert.rejects(client.mutate('rotation_delete_category',{identity,revision:'1'},{expectedGeneration:'1'}),{code:'stale_generation'});assert.deepEqual(state.frames.map(frame=>frame.op),['policy']);assert.equal(state.executes,0);assert.equal(client.unresolved,false);
-  await client.mutate('rotation_delete_category',{identity,revision:'1'},{expectedGeneration:'2'});assert.equal(state.executes,1);assert.equal(state.frames.find(frame=>frame.op==='prepare').generation,'2');
+  const options={expectedGeneration:'2',expectedCollection:collection,expectedPolicyRevision:'1',checkCurrent(){}};
+  await assert.rejects(client.mutate('rotation_delete_category',{identity,revision:'1'},options),{code:'invalid_library_request'});
+  await client.mutate('rotation_delete_category',{identity,revision:'1'},{...options,review:(_descriptor,required)=>!required});
+  assert.equal(state.executes,1);
+  const prepared=state.frames.find(frame=>frame.op==='prepare');
+  assert.equal(prepared.generation,'2');assert.equal(prepared.policy_revision,'1');
+  assert.equal(state.frames.at(-1).confirmed,false);
+});
+
+test('Rotation removal never accepts a generic prepared warning or a stale approved review',async()=>{
+  for(const mode of ['empty','generation','authority','retired','confirmed']){
+    const {client,state}=fixture({warning:true});await client.status();
+    client.confirmOwnedChange=()=>assert.fail('Category review cannot use generic consent');
+    const options={expectedGeneration:'1',expectedCollection:collection,expectedPolicyRevision:'1',
+      checkCurrent(){if(mode==='retired'&&state.frames.some(frame=>frame.op==='prepare'))throw Object.assign(Error(),{code:'owned_cancelled'});},
+      review:(_descriptor,required)=>{
+        assert.equal(required,true);
+        if(mode==='generation')state.generation='2';
+        if(mode==='authority')state.revision='2';
+        return mode!=='empty';
+      }};
+    const pending=client.mutate('rotation_delete_category',{identity,revision:'1'},options);
+    if(mode==='confirmed'){
+      await pending;assert.equal(state.executes,1);assert.equal(state.frames.at(-1).confirmed,true);
+    }else{
+      await assert.rejects(pending,{code:['retired','empty'].includes(mode)?'owned_cancelled':'stale_generation'});
+      assert.equal(state.executes,0);
+    }
+    assert.equal(client.unresolved,false);
+  }
 });
 
 test('Definitive owned validation rejections release only their matching pending action',async()=>{
@@ -395,9 +554,11 @@ test('Unknown originals require a complete fresh review and an unchanged policy 
   assert.equal((await client.reconcile()).status,'pending');assert.equal(client.pending.phase,'unknown');
   const review=await client.ownedWriter.review();state.generation='2';
   await assert.rejects(client.ownedWriter.acknowledge(review),{code:'stale_generation'});assert.equal(client.unresolved,true);
-  const current=await client.ownedWriter.review();await client.ownedWriter.acknowledge(current);
-  assert.equal(client.pending,null);assert.equal(state.executes,1);assert.equal(client.ownedWriter.originals[0].state,'acknowledged');
-  assert.deepEqual(Object.keys(client.ownedWriter.originals[0]).sort(),['state','token']);
+  const current=await client.ownedWriter.review();
+  assert.deepEqual(await client.ownedWriter.acknowledge(current),{status:'acknowledged'});
+  assert.equal(client.pending,null);assert.equal(state.executes,1);
+  assert.equal(sessionStorage.getItem(current.pending.receiptKey),null);
+  await assert.rejects(client.ownedWriter.acknowledge(current),{code:'library_action_pending'});
 });
 
 for(const outcome of ['cancelled','retired','committed','acknowledged'])test('Shared original review '+outcome+' never resends',async()=>{
@@ -415,7 +576,7 @@ for(const outcome of ['cancelled','retired','committed','acknowledged'])test('Sh
   assert.equal(client.unresolved,!settled);
   assert.equal(state.frames.filter(frame=>frame.op==='reconcile').length,outcome==='acknowledged'?2:1);
   assert.equal(confirmations,outcome==='committed'?0:1);
-  if(outcome==='committed')assert.equal(state.frames.some(frame=>['page_categories','page_items','get_boards'].includes(frame.op)),false);
+  if(outcome==='committed')assert.equal(state.frames.some(frame=>['categories','items','get_boards'].includes(frame.op)),false);
   assert.equal(state.executes,1);
 });
 

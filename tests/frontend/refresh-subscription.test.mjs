@@ -15,6 +15,25 @@ class Connection{
 }
 const workspace=connection=>({isConnected:true,hass:{connection},capabilities:{observation_version:1}});
 
+test('Shared folder commits reach both product subscriptions once and skip unrelated views',async()=>{
+  const clients=['library','note_library'].map(scope=>{
+    const connection=new Connection(),reads=[];
+    const active=watchRefresh(workspace(connection),{scope,read:()=>reads.push(scope)});
+    const other=watchRefresh(workspace(connection),{scope:'history',read:()=>reads.push('history')});
+    return {connection,reads,scope,active,other};
+  });
+  try{
+    await settle();
+    for(const [index,scopes] of [['library','note_library'],['note_library','library']].entries()){
+      for(const {connection} of clients)connection.data(index+1,scopes);
+      await settle();
+      for(const {reads,scope} of clients)assert.deepEqual(reads.splice(0),[scope]);
+    }
+  }finally{
+    for(const {active,other} of clients){active.stop();other.stop();}
+  }
+});
+
 test('A replacement waits for asynchronous unsubscribe and ignores retired packets',async()=>{
   const connection=new Connection(),release=held();let attempts=0,active=false,reads=0,closed=0;
   connection.subscribeMessage=async callback=>{

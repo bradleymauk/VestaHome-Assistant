@@ -6,7 +6,7 @@ from functools import wraps
 from unittest.mock import patch
 
 from custom_components.vestahome import computer_host
-from custom_components.vestahome.board_save_journal import BoardSaveJournal
+from custom_components.vestahome.board_settings_store import BoardSettingsStore
 
 
 def failure_record(site, error):
@@ -45,9 +45,13 @@ def observe_storage_failures():
 
     with (
         patch.object(computer_host, "policy_call", observed("policy", computer_host.policy_call)),
-        patch.object(BoardSaveJournal, "load", observed("journal_read", BoardSaveJournal.load)),
         patch.object(
-            BoardSaveJournal, "replace", observed("journal_replace", BoardSaveJournal.replace)
+            BoardSettingsStore, "inspect", observed("settings_read", BoardSettingsStore.inspect)
+        ),
+        patch.object(
+            BoardSettingsStore,
+            "replace_intent",
+            observed("journal_replace", BoardSettingsStore.replace_intent),
         ),
     ):
         try:

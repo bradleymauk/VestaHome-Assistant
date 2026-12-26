@@ -58,10 +58,10 @@ Loading a saved item, saving a draft, and publishing it are separate actions.
 The installation button will be activated after the beta is approved. It will
 open VestaHome Assistant in the Marketplace of your own Home Assistant.
 
-Follow [installation and upgrades](docs/INSTALLATION.md). If you already use a
-manual/Samba installation, use its documented transition procedure rather than
-deleting the integration or its data. A public repository or installation link
-alone does not establish package availability or searchable catalog inclusion.
+Follow the [installation guide](docs/INSTALLATION.md). The current candidate
+requires a fresh installation. If you use an earlier development build, keep its
+data separate. There is no in-place migration. A public repository or installation
+link alone does not establish package availability or searchable catalog inclusion.
 
 <!-- ha-marketplace:exclude-end -->
 

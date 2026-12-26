@@ -15,7 +15,6 @@ from custom_components.vestahome.board_settings_host import DATA_KEY, BoardSetti
 from custom_components.vestahome.const import DOMAIN
 from custom_components.vestahome.domain.board_settings import BoardSettingsError, parse_request
 from tests.test_animation_player import SocketFreeTestLoop
-from tests.test_board_save import MemoryJournal
 from tests.test_board_settings import MemoryStore, draft
 from tests.test_schedule_authority import production_body
 
@@ -67,15 +66,19 @@ class Devices:
         self.writes = []
 
     def async_get_device_by_identifier(self, identifier, entry_id):
-        if identifier == (DOMAIN, "urn:vestahome:assistant-playground:note:v1"):
+        from custom_components.vestahome.playground_presentation import playground_note_device
+
+        if identifier == (DOMAIN, playground_note_device()[0]):
             return getattr(self, "note_device", None)
         assert identifier == (DOMAIN, entry_id)
         return self.device
 
     def async_update_device(self, device_id, **fields):
-        assert device_id == self.device.id
+        target = self.device if device_id == self.device.id else self.note_device
+        assert device_id == target.id
         self.writes.append(fields)
-        self.device.area_id = fields["area_id"]
+        for key, value in fields.items():
+            setattr(target, key, value)
 
 
 def native_fixture():
@@ -99,14 +102,17 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
     loop_factory = SocketFreeTestLoop
 
     async def asyncSetUp(self):
-        self.store, self.journal = MemoryStore(), MemoryJournal()
+        await ManagementTests.open_settings(self)
+
+    async def open_settings(self):
+        self.store = MemoryStore()
         self.native, self.entries, self.devices = native_fixture()
 
         async def execute(call):
             return call()
 
         self.owner = BoardSettingsHost(self.store)
-        self.transaction = CombinedBoardSave(self.store, self.journal, execute, self.native)
+        self.transaction = CombinedBoardSave(self.store, execute, self.native)
         self.manager = self.owner.management = BoardManagement(
             self.owner, self.transaction, self.native
         )
@@ -145,9 +151,52 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved["preferred_entry_id"], "board-a")
         self.assertIsNone(saved["recovery"])
         self.assertEqual(self.entries.reloads, ["board-a"])
-        self.assertTrue(self.journal.value.completed)
+        self.assertTrue(self.store.intent.completed)
         self.assertEqual(set(self.entries.writes[0]), {"title", "pref_disable_polling"})
         self.assertEqual(self.devices.writes, [{"area_id": "area-a"}])
+
+    async def test_workspace_rechecks_current_publication_binding_after_show(self):
+        async def settle(targets, intent, admission):
+            admission()
+            self.assertEqual(targets, {"board-a"})
+            self.store.save(intent.before, intent.after)
+
+        bindings = SimpleNamespace(native={}, available=set())
+        owner = SimpleNamespace(
+            connected_required=True,
+            board_provisioning=SimpleNamespace(
+                host=SimpleNamespace(current_bindings=lambda: bindings)
+            ),
+        )
+        for product in ("Flagship", "Note"):
+            if product == "Note":
+                await self.open_settings()
+            self.manager.hass = SimpleNamespace(data={"vestahome_library": owner})
+            self.transaction.settle_visibility = settle
+            self.entries.entry.data = {"product": product}
+            for binding in ("before", "after"):
+                bindings.native = {binding: "board-a"}
+                bindings.available = {binding}
+                read = await self.request("read_workspace")
+                row = read["boards"]["boards"][0]
+                self.assertEqual(row["shared_board"], binding)
+                self.assertEqual(row["publication_mode"], "connected")
+                for visible in (False, True):
+                    state = read["boards"]
+                    read = await self.request(
+                        "save_target",
+                        dict(
+                            baseline=state["baseline"],
+                            revision=state["revision"],
+                            entry_id="board-a",
+                            visible=visible,
+                        ),
+                    )
+                    self.assertEqual(read, await self.request("read_workspace"))
+                    self.assertEqual(
+                        read["boards"]["boards"][0].get("shared_board"),
+                        binding if visible else None,
+                    )
 
     async def test_visible_registered_note_uses_shared_workspace_favorite(self):
         self.entries.entry.data = {"product": "Note"}
@@ -166,7 +215,7 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved["preferred_entry_id"], "board-a")
         self.assertEqual((await self.request())["preferred_entry_id"], "board-a")
         self.assertEqual(self.entries.writes, [])
-        self.assertTrue(self.journal.value.completed)
+        self.assertTrue(self.store.intent.completed)
 
     async def test_poll_interval_is_per_entry_and_reloads_only_the_changed_board(self):
         second = copy.copy(self.entries.entry)
@@ -189,7 +238,7 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.entries.reloads, ["board-a"])
         self.assertEqual(result["boards"][0]["poll_interval_minutes"], 45)
         self.assertNotIn("poll_interval_minutes", result["boards"][1])
-        self.assertEqual(self.journal.value.native_after[0].poll_interval_minutes, 45)
+        self.assertEqual(self.store.intent.native_after[0].poll_interval_minutes, 45)
 
     async def test_confirmed_native_removal_after_completed_save_is_not_interrupted_save(self):
         await self.request("save", await self.edit())
@@ -214,7 +263,7 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         self.devices.device.area_id = "area-b"
         after = tuple(self.native.capture())
         self.assertTrue(await self.manager.observe_external_rooms(before, after, lambda: None))
-        self.assertIsNone(self.journal.value)
+        self.assertIsNone(self.store.intent)
         self.assertEqual(self.store.load(), state)
         self.assertIsNone((await self.request())["recovery"])
         self.assertEqual(self.devices.writes, [{"area_id": "area-a"}])
@@ -224,11 +273,11 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         before = tuple(self.native.capture())
         self.devices.device.area_id = "area-b"
         after = tuple(self.native.capture())
-        receipt = self.journal.value
+        receipt = self.store.intent
         self.transaction._room_proof = None
         self.assertFalse(await self.manager.observe_external_rooms(before, after, lambda: None))
-        self.assertEqual(self.journal.value, receipt)
-        self.journal.value = replace(receipt, completed=False)
+        self.assertEqual(self.store.intent, receipt)
+        self.store.intent = replace(receipt, completed=False)
         self.assertFalse(await self.manager.observe_external_rooms(before, after, lambda: None))
         self.assertIsNotNone((await self.request())["recovery"])
 
@@ -236,9 +285,9 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         before = tuple(self.native.capture())
         await self.request("save", await self.edit())
         after = tuple(self.native.capture())
-        receipt = self.journal.value
+        receipt = self.store.intent
         self.assertFalse(await self.manager.observe_external_rooms(before, after, lambda: None))
-        self.assertEqual(self.journal.value, receipt)
+        self.assertEqual(self.store.intent, receipt)
         self.devices.device.area_id = None
         self.assertTrue(
             await self.manager.observe_external_rooms(
@@ -251,19 +300,19 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         before = tuple(self.native.capture())
         self.devices.device.area_id = "area-b"
         after = tuple(self.native.capture())
-        receipt, original = self.journal.value, self.journal.replace
+        receipt, original = self.store.intent, self.store.replace_intent
 
         def changed(expected, proposed):
             original(expected, proposed)
             if proposed is None:
                 self.entries.entry.title = "Concurrent native rename"
 
-        self.journal.replace = changed
+        self.store.replace_intent = changed
         self.assertFalse(await self.manager.observe_external_rooms(before, after, lambda: None))
-        self.assertEqual(self.journal.value, receipt)
+        self.assertEqual(self.store.intent, receipt)
         self.assertIsNotNone((await self.request())["recovery"])
 
-    async def test_room_observer_preserves_name_and_identity_recovery_guards(self):
+    async def test_registry_observer_admits_rename_but_holds_replaced_identity(self):
         for field, value in (("name", "Native rename"), ("device_id", "replacement")):
             await self.asyncSetUp()
             await self.request("save", await self.edit())
@@ -274,8 +323,13 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
                 self.devices.device.id = value
             self.devices.device.area_id = "area-b"
             after = tuple(self.native.capture())
-            self.assertFalse(await self.manager.observe_external_rooms(before, after, lambda: None))
-            self.assertIsNotNone(self.journal.value)
+            observed = await self.manager.observe_external_rooms(before, after, lambda: None)
+            if field == "name":
+                self.assertTrue(observed)
+                self.assertIsNone((await self.request())["recovery"])
+                continue
+            self.assertFalse(observed)
+            self.assertIsNotNone(self.store.intent)
             self.assertIsNotNone((await self.request())["recovery"])
 
     async def test_virtual_note_startup_uses_shared_journal_and_survives_readback(self):
@@ -296,7 +350,7 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaisesRegex(BoardSettingsError, "board_settings_changed"):
             await choose()
-        self.assertIsNone(self.journal.value)
+        self.assertIsNone(self.store.intent)
 
         visibility = 0
         self.owner.note_startup_revision = lambda: visibility
@@ -308,18 +362,18 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
             return visibility, admission
 
         self.manager.verify_note_startup = verify_note
-        saved = await choose()
+        saved = (await choose())["boards"]
         self.assertEqual(saved["preferred_entry_id"], target)
-        self.assertEqual(self.journal.value.after.preferred, target)
-        self.assertEqual(self.journal.value.after.profiles, ())
+        self.assertEqual(self.store.intent.after.preferred, target)
+        self.assertEqual(self.store.intent.after.profiles, ())
         self.assertEqual((await self.request())["preferred_entry_id"], target)
         self.assertEqual(self.entries.writes, [])
         visibility = None
         self.assertIsNone((await self.request())["preferred_entry_id"])
         visibility = 4
         self.assertIsNone((await self.request())["preferred_entry_id"])
-        selected = await choose()
-        self.assertEqual(self.journal.value.after.note_startup_revision, 4)
+        selected = (await choose())["boards"]
+        self.assertEqual(self.store.intent.after.note_startup_revision, 4)
         self.assertEqual(int(selected["revision"]), int(saved["revision"]) + 1)
         self.assertEqual((await self.request())["preferred_entry_id"], target)
 
@@ -331,21 +385,98 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
                 before = await self.request()
                 change = {key: before[key] for key in ("baseline", "revision")}
                 change["preferred_entry_id"] = "board-a"
-                after = await self.request("set_startup", change)
+                receipt = await self.request("set_startup", change)
+                self.assertEqual(receipt, await self.request("read_workspace"))
+                after = receipt["boards"]
                 self.assertEqual(after["preferred_entry_id"], "board-a")
                 self.assertEqual(after["boards"], before["boards"])
                 self.assertEqual(self.store.load().profiles, ())
-                self.assertEqual(self.journal.value.native_before, self.journal.value.native_after)
-                original = self.journal.value
+                self.assertEqual(self.store.intent.native_before, self.store.intent.native_after)
+                original = self.store.intent
                 with self.assertRaisesRegex(BoardSettingsError, "board_settings_changed"):
                     await self.request("set_startup", change)
                 repeated = {key: after[key] for key in ("baseline", "revision")}
                 repeated["preferred_entry_id"] = "board-a"
-                self.assertEqual(await self.request("set_startup", repeated), after)
-                self.assertIs(self.journal.value, original)
+                self.assertEqual(await self.request("set_startup", repeated), receipt)
+                self.assertIs(self.store.intent, original)
+                cleared = await self.request("set_startup", repeated | {"preferred_entry_id": None})
+                self.assertIsNone(cleared["boards"]["preferred_entry_id"])
+                self.assertEqual(cleared["boards"]["boards"], before["boards"])
+                self.assertEqual(self.store.load().profiles, ())
                 self.assertEqual(
                     self.entries.writes + self.devices.writes + self.entries.reloads, []
                 )
+
+    async def test_held_workspace_pairs_the_live_note_area_with_its_review_token(self):
+        from custom_components.vestahome.note_playground import STORAGE_KEY
+
+        self.entries.entry.data = {"playground": True}
+        self.devices.note_device = SimpleNamespace(id="native-note", area_id="area-a")
+
+        async def metadata():
+            return {"revision": 1, "profile": {"appearance": "White", "area_id": "area-a"}}
+
+        self.manager.hass = SimpleNamespace(
+            data={STORAGE_KEY: SimpleNamespace(settings_snapshot=metadata)}
+        )
+        original = await self.request("read_workspace")
+        inspect = self.transaction.inspect
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def held(admission):
+            entered.set()
+            await release.wait()
+            return await inspect(admission)
+
+        self.transaction.inspect = held
+        pending = asyncio.create_task(self.request("read_workspace"))
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=5)
+            self.devices.note_device.area_id = "area-b"
+        finally:
+            release.set()
+        result = await pending
+        self.assertEqual(result["note"]["profile"]["area_id"], "area-b")
+        self.assertNotEqual(result["boards"]["baseline"], original["boards"]["baseline"])
+        self.assertEqual(result, await self.request("read_workspace"))
+
+        entered.clear()
+        release.clear()
+        pending = asyncio.create_task(self.request("read_workspace"))
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=5)
+            self.manager.hass.data[STORAGE_KEY] = object()
+        finally:
+            release.set()
+        with self.assertRaisesRegex(BoardSettingsError, "settings_closed"):
+            await pending
+
+    async def test_virtual_flagship_edit_uses_reviewed_target_and_preserves_selection(self):
+        self.entries.entry.data = {"playground": True}
+        before = (await self.request("read_workspace"))["boards"]
+        startup = await self.request(
+            "set_startup",
+            {
+                "preferred_entry_id": "board-a",
+                "revision": before["revision"],
+                "baseline": before["baseline"],
+            },
+        )
+        change = {
+            "entry_id": "board-a",
+            "revision": startup["boards"]["revision"],
+            "baseline": startup["boards"]["baseline"],
+            "profile": {"appearance": "White", "area_id": "area-a", "special_bit": "Degree"},
+        }
+        saved = await self.request("save_target", change)
+        self.assertEqual(saved, await self.request("read_workspace"))
+        self.assertEqual(saved["boards"]["preferred_entry_id"], "board-a")
+        board = saved["boards"]["boards"][0]
+        self.assertEqual({key: board[key] for key in change["profile"]}, change["profile"])
+        with self.assertRaisesRegex(BoardSettingsError, "board_settings_changed"):
+            await self.request("save_target", change)
+        self.assertEqual(len(self.devices.writes), 1)
+        self.assertEqual(await self.request("read_workspace"), saved)
 
     async def test_special_bit_edit_is_native_metadata_and_can_return_to_heart(self):
         change = await self.edit()
@@ -374,7 +505,7 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
                 request["api_key"] = "synthetic-private"
             with self.subTest(change=change), self.assertRaises(BoardSettingsError):
                 await self.request("save", request)
-            self.assertIsNone(self.journal.value)
+            self.assertIsNone(self.store.intent)
             self.assertEqual(self.entries.writes, [])
 
     async def test_native_credential_revision_change_fences_stale_draft_without_reading_data(self):
@@ -382,21 +513,21 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         self.entries.entry.modified_at += 1
         with self.assertRaisesRegex(BoardSettingsError, "board_settings_changed"):
             await self.request("save", request)
-        self.assertIsNone(self.journal.value)
+        self.assertIsNone(self.store.intent)
 
     async def test_native_entry_replacement_during_prepare_leaves_receipt_without_effect(self):
         request = await self.edit()
-        original = self.journal.replace
+        original = self.store.replace_intent
 
         def replaced(expected, proposed):
             result = original(expected, proposed)
             self.entries.rows["board-a"] = copy.copy(self.entries.entry)
             return result
 
-        self.journal.replace = replaced
+        self.store.replace_intent = replaced
         with self.assertRaises(BoardSettingsError):
             await self.request("save", request)
-        self.assertIsNotNone(self.journal.value)
+        self.assertIsNotNone(self.store.intent)
         self.assertEqual(self.entries.writes, [])
 
     async def test_partial_native_failure_requires_explicit_reviewed_recovery(self):
@@ -430,11 +561,11 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kept["boards"][0]["name"], "External change")
         self.assertIsNone(kept["recovery"])
         self.assertEqual(len(self.entries.writes), writes)
-        self.assertIsNone(self.journal.value)
+        self.assertIsNone(self.store.intent)
 
     async def test_deleted_area_disables_finish_instead_of_offering_a_failing_recovery(self):
         await self.request("save", await self.edit())
-        self.journal.value = replace(self.journal.value, completed=False)
+        self.store.intent = replace(self.store.intent, completed=False)
         self.native.area_registry.async_get_area = lambda key: None
         read = await self.request()
         self.assertFalse(read["recovery"]["can_finish"])
@@ -454,7 +585,7 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.assertRaises(BoardSettingsError):
                 await self.request("keep_current", value)
-        self.assertIsNotNone(self.journal.value)
+        self.assertIsNotNone(self.store.intent)
 
     async def test_metadata_read_is_side_effect_free_and_never_reads_keys(self):
         read = await self.request()
@@ -462,7 +593,7 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(read["areas"]), 2)
         self.assertEqual(self.entries.writes, [])
         self.assertEqual(self.devices.writes, [])
-        self.assertEqual(self.journal.writes, 0)
+        self.assertEqual(self.store.intent_writes, 0)
         self.assertNotIn("api_key", json.dumps(read))
 
     async def test_failed_startup_read_leaves_editor_and_preference_writes_unavailable(self):
@@ -480,7 +611,7 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(BoardSettingsError, "invalid_board_settings"):
             await self.request("set_startup", startup)
         self.assertEqual(self.store.writes, 0)
-        self.assertEqual(self.journal.writes, 0)
+        self.assertEqual(self.store.intent_writes, 0)
         self.assertEqual(self.entries.writes, [])
 
     async def test_cancelled_request_retains_gate_and_permission_loss_stops_before_native_mutation(
@@ -511,7 +642,7 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         admitted = False
         release.set()
         await self.owner._pending
-        self.assertIsNotNone(self.journal.value)
+        self.assertIsNotNone(self.store.intent)
         self.assertEqual(self.entries.writes, [])
         self.assertFalse(self.owner.busy)
 
@@ -546,14 +677,13 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(BoardSettingsError):
             await task
         await repeated
-        self.assertIsNotNone(self.journal.value)
+        self.assertIsNotNone(self.store.intent)
         self.assertEqual(self.entries.writes, [])
 
     async def test_admin_websocket_body_rechecks_connection_owner_and_role(self):
         path = (
             Path(__file__).parents[1] / "custom_components/vestahome/board_management_websocket.py"
         )
-        old = Path(__file__).parents[1] / "custom_components/vestahome/board_settings_websocket.py"
         namespace = dict(
             __package__="custom_components.vestahome",
             asyncio=asyncio,
@@ -565,8 +695,8 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         from custom_components.vestahome.board_settings_host import ERRORS
 
         namespace["ERRORS"] = ERRORS
-        namespace["_Lease"] = production_body(old, "_Lease", namespace)
-        namespace["_error"] = production_body(old, "_error", namespace)
+        namespace["_Lease"] = production_body(path, "_Lease", namespace)
+        namespace["_error"] = production_body(path, "_error", namespace)
         body = production_body(path, "websocket_board_management", namespace)
         replies = []
         user = SimpleNamespace(is_admin=True)
@@ -584,12 +714,16 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         from custom_components.vestahome.note_playground import STORAGE_KEY
 
         request = {"id": 2, "type": "vestahome/board_management", "action": "read_workspace"}
-        note = {"revision": 2}
+        note = {
+            "revision": 2,
+            "device_id": None,
+            "profile": {"appearance": "Black", "area_id": None},
+        }
 
         async def note_snapshot():
             return note
 
-        hass.data[STORAGE_KEY] = SimpleNamespace(snapshot=note_snapshot)
+        hass.data[STORAGE_KEY] = SimpleNamespace(settings_snapshot=note_snapshot)
         await body(hass, client, request)
         self.assertEqual(replies[-1][1][1], {"boards": replies[0][1][1], "note": note})
         self.assertEqual(client.subscriptions, {})
@@ -597,7 +731,7 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         async def unavailable_note():
             raise OSError()
 
-        hass.data[STORAGE_KEY] = SimpleNamespace(snapshot=unavailable_note)
+        hass.data[STORAGE_KEY] = SimpleNamespace(settings_snapshot=unavailable_note)
         await body(hass, client, request)
         self.assertEqual(replies[-1][1][1], {"boards": replies[0][1][1], "note": None})
 
@@ -605,7 +739,7 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
             hass.data[STORAGE_KEY] = object()
             return note
 
-        hass.data[STORAGE_KEY] = SimpleNamespace(snapshot=retired_note)
+        hass.data[STORAGE_KEY] = SimpleNamespace(settings_snapshot=retired_note)
         await body(hass, client, request)
         self.assertEqual(replies[-1][1][1], "settings_closed")
         self.assertEqual(client.subscriptions, {})

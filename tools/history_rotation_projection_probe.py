@@ -10,34 +10,48 @@ from uuid import UUID
 
 from custom_components.vestahome.domain.history_identity import history_key
 from custom_components.vestahome.rotation_mixed_history import _RUN_METADATA, _visible_runs
+from custom_components.vestahome.rotation_run_records import schema_statements
 from tools.validate import deny_network
 
 
 def seed(count, hidden):
-    """The seam represents already admitted runs; it does not test admission."""
+    """Represent already admitted runs in the in-memory History database."""
     connection = sqlite3.connect(":memory:")
-    connection.executescript(
-        "CREATE TABLE rotation_runs(id TEXT PRIMARY KEY,target TEXT,record TEXT);"
-        "CREATE TABLE rotation_history_hidden(id TEXT PRIMARY KEY);"
-    )
-    record = json.dumps(
-        dict(
-            revision=1,
-            name="Synthetic",
-            publisher=None,
-            slots=[dict(outcome="published", atUtc="2026-11-25T00:00:00Z", slot=0)],
-            definition=[[["Blank"] * 22 for _ in range(6)]] * 8,
-        )
-    )
+    for statement in schema_statements():
+        connection.execute(statement)
+    definition = json.dumps([[["Blank"] * 22 for _ in range(6)]] * 8)
     for index in range(count):
         identity = str(UUID(int=index + 1))
-        connection.execute("INSERT INTO rotation_runs VALUES(?,?,?)", (identity, "target", record))
+        connection.execute(
+            "INSERT INTO rotation_runs(id,target,request_key,group_id,publisher,name,product,"
+            "started_utc,revision,status,source) VALUES(?,?,?,?,?,?,?,?,?,?,'physical')",
+            (
+                identity,
+                "target",
+                bytes(32),
+                identity,
+                None,
+                "Synthetic",
+                "Flagship",
+                "2026-11-25T00:00:00Z",
+                1,
+                "completed",
+            ),
+        )
+        connection.execute(
+            "INSERT INTO rotation_run_definitions VALUES(?,?)",
+            (identity, definition),
+        )
+        connection.execute(
+            "INSERT INTO rotation_run_slots VALUES(?,?,?,?,?,?)",
+            (identity, 0, identity, 0, "published", "2026-11-25T00:00:00Z"),
+        )
         if index < hidden:
             connection.execute(
                 "INSERT INTO rotation_history_hidden VALUES(?)",
                 (history_key("rotation", identity),),
             )
-    return SimpleNamespace(connection=connection)
+    return SimpleNamespace(connection=connection, rotation_schema="main")
 
 
 def prior(records):

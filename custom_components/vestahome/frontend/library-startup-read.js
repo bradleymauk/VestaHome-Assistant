@@ -12,7 +12,7 @@ export async function waitForLibraryStartup(hass,current,signal,clock={set:(fn,m
     try{value=await boundary(hass.callWS({type:'vestahome/library',action:'status'}),5000,true);}
     catch(error){if(error?.code!=='library_not_ready')throw error;value={state:'starting'};}
     if(signal?.aborted||!current())throw failed();
-    if(value?.state==='ready')return;
+    if(value?.state==='ready')return value;
     if(!['new','starting'].includes(value?.state))throw failed();
     await boundary(null,delay,false);
   }

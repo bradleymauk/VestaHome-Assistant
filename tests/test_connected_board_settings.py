@@ -22,6 +22,7 @@ class ConnectedBoardSettingsTests(ConnectedLibraryFixture, unittest.IsolatedAsyn
     send = host_tests.ConnectedLibraryHostTests.send
 
     def setup_settings(self, product="Flagship"):
+        self.native_revision = 1
         self.native = [
             dict(
                 native="native-board",
@@ -41,6 +42,7 @@ class ConnectedBoardSettingsTests(ConnectedLibraryFixture, unittest.IsolatedAsyn
             lambda: list(self.native),
             lambda: ("test-coordinator", "test-history"),
             {"UTC"},
+            native_revision=lambda: self.native_revision,
         )
 
     async def test_room_catalog_is_current_admin_metadata_without_initializing_settings(self):
@@ -101,7 +103,7 @@ class ConnectedBoardSettingsTests(ConnectedLibraryFixture, unittest.IsolatedAsyn
         from custom_components.vestahome.schedule_store import ScheduleStore
 
         self.setup_settings()
-        schedules = ScheduleStore(self.directory / "normal-schedules.sqlite3")
+        schedules = ScheduleStore(self.directory / "publication.sqlite3")
         await self.worker(schedules.initialize)
         self.library.service._schedules = schedules
         scheduler = ScheduleRuntime(
@@ -128,7 +130,7 @@ class ConnectedBoardSettingsTests(ConnectedLibraryFixture, unittest.IsolatedAsyn
 
         self.setup_settings()
         await self.initialize()
-        schedules = ScheduleStore(self.directory / "drained-schedules.sqlite3")
+        schedules = ScheduleStore(self.directory / "publication.sqlite3")
         await self.worker(schedules.initialize)
         self.library.service._schedules = schedules
         scheduler = ScheduleRuntime(
@@ -161,7 +163,7 @@ class ConnectedBoardSettingsTests(ConnectedLibraryFixture, unittest.IsolatedAsyn
         )
 
         async def finish():
-            scheduler.manual_task = asyncio.current_task()
+            scheduler._begin_pass()
             await scheduler._finish_pass()
 
         task = asyncio.create_task(finish())
@@ -176,7 +178,7 @@ class ConnectedBoardSettingsTests(ConnectedLibraryFixture, unittest.IsolatedAsyn
             release.set()
             await scheduler.wait_closed({task})
         self.assertFalse(scheduler.composing)
-        self.assertIsNone(scheduler.manual_task)
+        self.assertTrue(scheduler.idle.is_set())
 
     async def call(self, actor="controller", op="board_settings", **values):
         collection = (await self.send(actor, "policy"))["collection"]
@@ -270,6 +272,63 @@ class ConnectedBoardSettingsTests(ConnectedLibraryFixture, unittest.IsolatedAsyn
             with self.assertRaises(LibraryStorageError):
                 await adapter.load_existing()
 
+    async def test_late_native_editor_cannot_replace_the_newer_shared_name(self):
+        self.setup_settings()
+        ready = await self.initialize()
+        before = ready["snapshot"]["boards"][0]
+        first = before | dict(name="Earlier editor")
+        second = before | dict(name="Later editor")
+        self.native_revision = 2
+        self.native[0]["name"] = second["name"]
+        await self.call(
+            op="board_settings_update",
+            entry_id="native-board",
+            native_revision="2",
+            operation=str(uuid4()),
+            revision="1",
+            profile=second,
+            confirmed=True,
+        )
+        # The first browser refreshes shared state only after the second write landed.
+        refreshed = await self.call()
+        for binding in (
+            {},
+            dict(entry_id="native-board", native_revision="1"),
+            dict(entry_id="native-board", native_revision="2"),
+            dict(entry_id="different-board", native_revision="2"),
+        ):
+            with self.assertRaisesRegex(LibraryError, "shared_board_registry_changed"):
+                await self.call(
+                    op="board_settings_update",
+                    operation=str(uuid4()),
+                    revision=refreshed["snapshot"]["revision"],
+                    profile=first,
+                    confirmed=True,
+                    **binding,
+                )
+        self.assertEqual(await self.call(), refreshed)
+
+    async def test_native_profile_preview_is_bound_to_review_and_current_registry(self):
+        self.setup_settings()
+        ready = await self.initialize()
+        profile = ready["snapshot"]["boards"][0]
+        request = dict(entry_id="native-board", native_revision="1", revision="1")
+        self.native[0]["name"] = "First name"
+        first = await self.call(op="board_settings_native", board=profile["board"], **request)
+        self.assertEqual(first, profile | dict(name="First name"))
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            await self.call("admin", "board_settings_native", board=profile["board"], **request)
+        self.native[0]["name"] = "Second name"
+        with self.assertRaisesRegex(LibraryError, "shared_board_registry_changed"):
+            await self.call(
+                op="board_settings_update",
+                operation=str(uuid4()),
+                profile=first,
+                confirmed=True,
+                **request,
+            )
+        self.assertEqual(await self.call(), ready)
+
     async def test_controller_edit_preserves_quiet_hours_and_original_lookup_never_replays(self):
         await self.verify_controller_edit_original("Flagship")
 
@@ -293,8 +352,11 @@ class ConnectedBoardSettingsTests(ConnectedLibraryFixture, unittest.IsolatedAsyn
                 profile=profile,
                 confirmed=True,
             )
+        self.native[0].update(name=profile["name"], special_bit=profile["special_bit"])
         result = await self.call(
             op="board_settings_update",
+            entry_id="native-board",
+            native_revision="1",
             operation=operation,
             revision="1",
             profile=profile,
@@ -303,6 +365,7 @@ class ConnectedBoardSettingsTests(ConnectedLibraryFixture, unittest.IsolatedAsyn
         self.assertEqual(result["snapshot"]["boards"][0], profile)
         self.assertEqual(result["snapshot"]["quiet_hours"], current["quiet_hours"])
         self.assertEqual(result["snapshot"]["preferred"], current["preferred"])
+        self.native_revision += 1
         self.assertEqual(result, await self.call(op="board_settings_original", operation=operation))
         self.assertEqual((await self.call())["snapshot"]["revision"], "2")
         with self.assertRaises(LibraryError):

@@ -1,12 +1,23 @@
 """Strict version-one owned import shape on the admitted version-two carrier."""
 
-import json
 from datetime import datetime
 
 from . import library_wire as wire
 from .domain.library import LibraryError, _identity
 from .domain.library_names import normalize_name
-from .domain.message import LogicalMessage
+from .domain.message import LogicalMessage, NoteMessage
+from .domain.publication_content import PublicationContentError, decode
+
+
+def board_frame(entry):
+    """A merge carries a single typed frame, never a Rotation or inferred geometry."""
+    try:
+        frame = decode(entry["message"])
+    except PublicationContentError:
+        raise LibraryError("invalid_operation") from None
+    if not isinstance(frame, (LogicalMessage, NoteMessage)):
+        raise LibraryError("invalid_operation")
+    return frame
 
 
 def _parse_origins(value):
@@ -132,5 +143,5 @@ def parse(value):
                 datetime.fromisoformat(text)
             except ValueError:
                 raise LibraryError("invalid_operation") from None
-        LogicalMessage.from_json(json.dumps(entry["message"]))
+        board_frame(entry)
     return result

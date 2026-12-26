@@ -6,6 +6,7 @@ from functools import partial
 from .connected_target_presentation import display_name
 from .connected_target_presentation import row as presentation_row
 from .domain.assistant_playground import (
+    ASSISTANT_PLAYGROUND_NOTE_NAME,
     VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
     assistant_playground_identity,
 )
@@ -120,7 +121,7 @@ async def read(host, access, request, admission, *, include_note=False):
         targets.append(
             dict(
                 id=identity,
-                name=display_name(snapshot, NOTE_HISTORY_TARGET, "Playground Assistant Note"),
+                name=display_name(snapshot, NOTE_HISTORY_TARGET, ASSISTANT_PLAYGROUND_NOTE_NAME),
                 product="Note",
                 special_bit="Heart",
                 kind="playground",
@@ -151,6 +152,8 @@ async def read(host, access, request, admission, *, include_note=False):
         and note_presentation is not None
         and (
             note.target_presentation_epoch != note_epoch
+            or getattr(note, "native_area", None) is not None
+            and note.native_area() != area
             or _note_room(library, request["collection"], area) != room
         )
         or any(

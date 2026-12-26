@@ -5,6 +5,7 @@ from .message import NOTE_COLUMNS, NOTE_ROWS, LogicalMessage, NoteMessage
 from .values import COLUMNS, ROWS
 
 _MODULUS = 2147483647
+_RANDOM_COLORS = tuple(color for color in COLORS if color != "Black")
 
 
 class ColorPatternError(ValueError):
@@ -69,7 +70,11 @@ def create_color_pattern(color, random_colors, density, seed, *, product="Flagsh
         cells = []
         for _column in range(column_count):
             if placement.sample() < density:
-                cells.append(COLORS[int(paint.sample() * 8)] if random_colors else color)
+                cells.append(
+                    _RANDOM_COLORS[int(paint.sample() * len(_RANDOM_COLORS))]
+                    if random_colors
+                    else color
+                )
             else:
                 cells.append("Blank")
         rows.append(cells)

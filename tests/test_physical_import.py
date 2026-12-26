@@ -11,13 +11,13 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 from custom_components.vestahome.board_management import BoardManagement
-from custom_components.vestahome.board_save_journal import BoardSaveJournal
 from custom_components.vestahome.board_save_transaction import CombinedBoardSave
 from custom_components.vestahome.board_settings_host import DATA_KEY, BoardSettingsHost
 from custom_components.vestahome.board_settings_store import BoardSettingsStore
 from custom_components.vestahome.connected_library_wire import parse as parse_connected
 from custom_components.vestahome.domain.configuration import ConnectionDraft
 from custom_components.vestahome.domain.library import LibraryError
+from custom_components.vestahome.history_installation import HistoryInstallation
 from custom_components.vestahome.physical_import import (
     OPTION,
     PhysicalBoardImport,
@@ -45,6 +45,7 @@ class PhysicalImportFixture(ConnectedLibraryFixture):
 
     async def setup_import(self, *, playground_only=False):
         self.setup_settings()
+        self.library.service._history = HistoryInstallation(self.directory / "publication.sqlite3")
         self.hardware, self.entries, self.devices = native_fixture()
         self.entries.entry.data = dict(
             board_id="hardware-board", origin="http://192.0.2.1", api_key="existing-private-key"
@@ -69,19 +70,27 @@ class PhysicalImportFixture(ConnectedLibraryFixture):
         self.importer = self.library.physical_board_import = PhysicalBoardImport(
             self.library, self.hardware
         )
-        native_store = BoardSettingsStore(self.directory / "native-settings")
-        self.native_journal = BoardSaveJournal(native_store.directory)
-        native_owner = BoardSettingsHost(native_store)
-        transaction = CombinedBoardSave(
-            native_store, self.native_journal, self.worker, self.hardware
-        )
+        self.native_store = BoardSettingsStore(self.directory)
+        native_owner = BoardSettingsHost(self.native_store)
+        transaction = CombinedBoardSave(self.native_store, self.worker, self.hardware)
         native_owner.management = BoardManagement(native_owner, transaction, self.hardware)
         self.hardware.hass.data = {DATA_KEY: native_owner}
         if playground_only:
+            from custom_components.vestahome.playground_presentation import playground_note_device
+
             self.entries.entry.title = "Playground"
             self.entries.entry.data = {"playground": True}
             self.entries.entry.options = {}
             self.coordinators["board-a"].virtual = True
+            note = playground_note_device()[0]
+            self.device_rows[note] = SimpleNamespace(id="native-note", area_id="area-b")
+
+            def device(identifier, key):
+                if identifier == ("vestahome", note) and key == self.entries.entry.entry_id:
+                    return self.device_rows[note]
+                return self.device_rows.get(key) if identifier == ("vestahome", key) else None
+
+            self.devices.async_get_device_by_identifier = device
         await native_owner.read()
         await self.initialize()
         self.collection = (await self.send("alice", "policy"))["collection"]
@@ -566,9 +575,14 @@ class PhysicalImportTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCas
         self.assertEqual(len(snapshot["boards"]), 1)
         self.assertEqual(snapshot["boards"][0]["board_id"], "second-hardware")
         self.assertEqual(self.entries.entry.data, {"playground": True})
-        journal = await self.worker(self.native_journal.load)
+        journal = await self.worker(self.native_store.load_intent)
         self.assertTrue(journal.completed)
         self.assertEqual(dict(journal.after.profiles)["board-a"], "Black")
+        playground = next(row for row in journal.native_after if row.virtual)
+        self.assertEqual((playground.device_id, playground.area_id), ("device-a", "area-a"))
+        self.assertEqual(
+            (playground.note_device_id, playground.note_area_id), ("native-note", "area-b")
+        )
 
     async def test_ready_original_does_not_attach_to_a_replaced_or_different_product_target(self):
         await self.setup_import()
@@ -606,7 +620,7 @@ class PhysicalImportTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCas
         owner = self.hardware.hass.data[DATA_KEY]
         owner.management = BoardManagement(
             owner,
-            CombinedBoardSave(owner.store, self.native_journal, self.worker, self.hardware),
+            CombinedBoardSave(owner.store, self.worker, self.hardware),
             self.hardware,
         )
         self.device_rows["created-board"].area_id = None

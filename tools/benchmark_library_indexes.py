@@ -5,6 +5,7 @@ import json
 import sqlite3
 import sys
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 from statistics import median
 from time import perf_counter
@@ -33,32 +34,26 @@ def measure(call, repeats=9):
 
 def seed(fixture):
     categories = [ROOT_ID, str(UUID(int=701)), str(UUID(int=702))]
+
+    def prepared(index, value):
+        deleted = index % 4 == 0
+        return replace(
+            value,
+            category_id=categories[2 if index % 100 == 99 else 1 if index % 100 >= 90 else 0],
+            created_utc=f"2026-01-01T00:00:{index % 60:02}Z",
+            deleted=deleted,
+            deleted_utc="2026-01-02T00:00:00Z" if deleted else None,
+        )
+
     with closing(fixture.repository.database._connect(readonly=False)) as connection:
+        connection.execute("BEGIN IMMEDIATE")
         for index, identity in enumerate(categories[1:]):
             name = f"Probe category {index}"
             connection.execute(
                 "INSERT INTO rotation_categories VALUES(?,?,?,?,1)",
                 (identity, name, comparison_key(name).encode(), ROOT_ID),
             )
-        rows = connection.execute("SELECT id FROM rotations ORDER BY id").fetchall()
-        for index, (identity,) in enumerate(rows):
-            category = categories[2 if index % 100 == 99 else 1 if index % 100 >= 90 else 0]
-            deleted = int(index % 4 == 0)
-            stamp = f"2026-01-01T00:00:{index % 60:02}Z"
-            connection.execute(
-                "UPDATE rotations SET category_id=?,created_utc=?,deleted=?,payload=json_set("
-                "payload,'$.categoryId',?,'$.createdUtc',?,'$.isDeleted',json(?),'$.deletedUtc',?) WHERE id=?",
-                (
-                    category,
-                    stamp,
-                    deleted,
-                    category,
-                    stamp,
-                    str(bool(deleted)).lower(),
-                    "2026-01-02T00:00:00Z" if deleted else None,
-                    identity,
-                ),
-            )
+        fixture.rewrite_rotations(connection, prepared)
         for index, identity in enumerate(fixture.ids):
             deleted = int(index % 4 == 0 and index < len(fixture.ids) - 4)
             connection.execute(

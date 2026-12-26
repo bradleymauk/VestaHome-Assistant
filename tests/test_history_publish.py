@@ -30,7 +30,7 @@ class HistoryPublishTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.pool.shutdown, wait=True)
         path = Path(directory.name) / "content"
         self.library = InstallationRepository(path / "library.sqlite3")
-        self.history = HistoryInstallation(path / "history.sqlite3")
+        self.history = HistoryInstallation(path / "publication.sqlite3")
         self.host = LibraryHost(self.library, self.worker, history=self.history)
         self.service = self.host.service
         self.addAsyncCleanup(self.service.async_close)
@@ -71,7 +71,14 @@ class HistoryPublishTests(unittest.IsolatedAsyncioTestCase):
             entered.set()
             try:
                 await acknowledge.wait()
-                self.assertTrue(await publisher.acknowledged(capture))
+                loop = asyncio.get_running_loop()
+                factory = loop.get_task_factory()
+                loop.set_task_factory(asyncio.eager_task_factory)
+                try:
+                    writer = publisher.acknowledged(capture)
+                finally:
+                    loop.set_task_factory(factory)
+                self.assertTrue(await writer)
             finally:
                 self.service.end_publication_history()
 

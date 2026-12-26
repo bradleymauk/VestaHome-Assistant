@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
+from custom_components.vestahome.board_provisioning_host import BoardProvisioningHost
 from custom_components.vestahome.domain.shared_settings import (
     SharedSettings,
     SharedSettingsCache,
@@ -419,8 +420,135 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.store.lookup(first, "admin-a"), next_state(self.before))
 
 
+class HeldSettingsWorker:
+    """Synthetic store with one controlled worker boundary for competing callers."""
+
+    def __init__(self):
+        self.entered = asyncio.Event()
+        self.release = asyncio.Event()
+        self.calls = []
+        self.state = initial()
+
+    async def execute(self, call):
+        self.entered.set()
+        await self.release.wait()
+        return call()
+
+    def read(self):
+        self.calls.append("read")
+        return self.state
+
+    def update(self, *_args):
+        self.calls.append("write")
+
+    def write(self, owner):
+        return owner.update(
+            str(uuid4()),
+            "admin-a",
+            self.state,
+            next_state(self.state),
+            BOARDS,
+            ZONES,
+            Permit(),
+            lambda: None,
+        )
+
+
 class HostTests(unittest.IsolatedAsyncioTestCase):
     loop_factory = SocketFreeTestLoop
+
+    async def test_overlapping_policy_reads_share_only_inflight_immutable_settings(self):
+        worker = HeldSettingsWorker()
+        owner = SharedSettingsHost(worker, worker.execute)
+        first = asyncio.create_task(owner.read(lambda: None))
+        await worker.entered.wait()
+        second = asyncio.create_task(owner.read(lambda: None))
+        await asyncio.sleep(0)
+        worker.release.set()
+        left, right = await asyncio.gather(first, second)
+        self.assertEqual(worker.calls, ["read"])
+        self.assertEqual(left, right)
+        left.document()["quiet_hours"]["enabled"] = True
+        self.assertFalse(right.document()["quiet_hours"]["enabled"])
+        worker.state = next_state(worker.state)
+        self.assertEqual(await owner.read(lambda: None), worker.state)
+        self.assertEqual(worker.calls, ["read", "read"])
+        await owner.stop()
+
+    async def test_starter_revocation_before_worker_does_not_deny_an_authorized_peer(self):
+        worker = HeldSettingsWorker()
+        worker.release.set()
+        owner = SharedSettingsHost(worker, worker.execute)
+        revoked = asyncio.Event()
+
+        def admit_starter():
+            if revoked.is_set():
+                raise SharedSettingsError("unauthorized")
+
+        # The peer joins and the starter loses access before the queued worker runs.
+        first = asyncio.create_task(owner.read(admit_starter))
+        peer = asyncio.create_task(owner.read(lambda: None))
+        asyncio.get_running_loop().call_soon(revoked.set)
+        with self.assertRaisesRegex(SharedSettingsError, "unauthorized"):
+            await first
+        self.assertEqual(await peer, worker.state)
+        self.assertEqual(worker.calls, ["read"])
+        await owner.stop()
+
+    async def test_policy_reader_cancellation_and_revocation_are_per_caller(self):
+        for cancelled in (0, 1):
+            with self.subTest(cancelled=cancelled):
+                await self.check_independent_readers(cancelled)
+
+    async def check_independent_readers(self, cancelled):
+        worker = HeldSettingsWorker()
+        owner = SharedSettingsHost(worker, worker.execute)
+        authorized = [True] * 3
+
+        def admit(index):
+            if not authorized[index]:
+                raise SharedSettingsError("unauthorized")
+
+        tasks = [asyncio.create_task(owner.read(lambda: admit(0)))]
+        await worker.entered.wait()
+        for index in (1, 2):
+            tasks.append(asyncio.create_task(owner.read(lambda i=index: admit(i))))
+        await asyncio.sleep(0)
+        revoked = 1 - cancelled
+        authorized[revoked] = False
+        tasks[cancelled].cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await tasks[cancelled]
+        with self.assertRaisesRegex(SharedSettingsError, "unauthorized"):
+            await owner.read(lambda: admit(revoked))
+        worker.release.set()
+        with self.assertRaisesRegex(SharedSettingsError, "unauthorized"):
+            await tasks[revoked]
+        self.assertEqual(await tasks[2], initial())
+        self.assertEqual(worker.calls, ["read"])
+        await owner.stop()
+
+    async def test_provisioning_reads_and_settings_writes_remain_exclusive(self):
+        for host_type in (BoardProvisioningHost, SharedSettingsHost):
+            with self.subTest(owner=host_type.__name__):
+                worker = HeldSettingsWorker()
+                owner = host_type(worker, worker.execute)
+                private = host_type is BoardProvisioningHost
+                task = asyncio.create_task(
+                    owner.read(lambda: None) if private else worker.write(owner)
+                )
+                await worker.entered.wait()
+                try:
+                    async with asyncio.timeout(2):
+                        with self.assertRaisesRegex(SharedSettingsError, "busy"):
+                            await owner.read(lambda: None)
+                        with self.assertRaisesRegex(SharedSettingsError, "busy"):
+                            await worker.write(owner)
+                finally:
+                    worker.release.set()
+                    await task
+                    await owner.stop()
+                self.assertEqual(worker.calls, ["read" if private else "write"])
 
     async def test_backup_pause_drains_retained_worker_and_blocks_admission_until_explicit_resume(
         self,

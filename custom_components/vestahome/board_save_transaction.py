@@ -12,10 +12,8 @@ from .domain.board_settings import BoardSettingsError
 class CombinedBoardSave:
     """Explicit recovery only; there is no startup replay or implicit overwrite."""
 
-    def __init__(
-        self, store, journal, execute, native, record_attribution=None, settle_visibility=None
-    ):
-        self.store, self.journal, self.execute, self.native = store, journal, execute, native
+    def __init__(self, store, execute, native, record_attribution=None, settle_visibility=None):
+        self.store, self.execute, self.native = store, execute, native
         self.settle_visibility = settle_visibility
         self.hiding = frozenset()
         self.visibility_generation = {}
@@ -56,12 +54,19 @@ class CombinedBoardSave:
         self._pending.add_done_callback(lambda task: None if task.cancelled() else task.exception())
         return await asyncio.shield(self._pending)
 
-    async def inspect(self, admission=lambda: None):
-        """Read the two documents without repairing or executing an incomplete save."""
+    async def inspect(self, admission=lambda: None, *, visibility_owner=None, rename_owner=None):
+        """Read the current save and optionally one paired result without executing it."""
 
         async def operation():
-            intent = await self.execute(self.journal.load)
-            state = await self.execute(self.store.load)
+            if rename_owner is not None:
+                result = await self.execute(lambda: self.store.inspect_rename(rename_owner))
+                state, intent, _ = result
+            elif visibility_owner is None:
+                state, intent = await self.execute(self.store.inspect)
+                result = state, intent
+            else:
+                result = await self.execute(lambda: self.store.inspect_visibility(visibility_owner))
+                state, intent, _ = result
             admission()
             if self.closed:
                 raise BoardSettingsError("settings_closed")
@@ -73,16 +78,15 @@ class CombinedBoardSave:
                 and intent.retains_native_values(rows)
             ):
                 self._room_proof = state, intent, rows
-            return state, intent
+            return result
 
         return await self._run(operation, admission)
 
     async def observe_external_rooms(self, before, after, admission):
-        """Retire only a completed receipt proved healthy before a Room-only edit."""
+        """Retire a verified completed receipt after an external room or name edit."""
 
         async def operation():
-            intent = await self.execute(self.journal.load)
-            state = await self.execute(self.store.load)
+            state, intent = await self.execute(self.store.inspect)
             admission()
             if self.closed:
                 raise BoardSettingsError("settings_closed")
@@ -107,7 +111,14 @@ class CombinedBoardSave:
                 or before == after
                 or len(before) != len(after)
                 or any(
-                    replace(old, area_id=new.area_id) != new
+                    replace(
+                        old,
+                        area_id=new.area_id,
+                        note_area_id=new.note_area_id,
+                        name=new.name,
+                        note_name=new.note_name,
+                    )
+                    != new
                     for old, new in zip(before, after, strict=True)
                 )
             ):
@@ -118,11 +129,11 @@ class CombinedBoardSave:
             # owners and shared owned-operation receipts are untouched.
             self.native.validate(after)
             admission()
-            await self.execute(lambda: self.journal.replace(intent, None))
+            await self.execute(lambda: self.store.replace_intent(intent, None))
             if tuple(self.native.capture()) != after:
                 # Native HA can edit while filesystem persistence yields. Restore
                 # the exact completed evidence before releasing this sole owner.
-                await self.execute(lambda: self.journal.replace(None, intent))
+                await self.execute(lambda: self.store.replace_intent(None, intent))
                 self._room_proof = None
                 return False
             admission()
@@ -138,8 +149,7 @@ class CombinedBoardSave:
             admitted = BoardSaveIntent.from_document(intent.document())
             if admitted.completed:
                 raise BoardSettingsError("invalid_board_settings")
-            previous = await self.execute(self.journal.load)
-            state = await self.execute(self.store.load)
+            state, previous = await self.execute(self.store.inspect)
             current = self.native.capture()
             admission()
             if previous is not None and (
@@ -160,7 +170,7 @@ class CombinedBoardSave:
                 self.visibility_generation[target] = self.visibility_generation.get(target, 0) + 1
 
             if before_prepare is None:
-                await self.execute(lambda: self.journal.replace(previous, admitted))
+                await self.execute(lambda: self.store.replace_intent(previous, admitted))
             else:
                 writing = False
 
@@ -168,7 +178,7 @@ class CombinedBoardSave:
                     nonlocal writing
                     before_prepare()
                     writing = True
-                    self.journal.replace(previous, admitted)
+                    self.store.replace_intent(previous, admitted)
 
                 try:
                     await self.execute(prepare)
@@ -185,7 +195,7 @@ class CombinedBoardSave:
         value = {
             "state": state.document(),
             "intent": None if intent is None else intent.document(),
-            "native": [row.document() for row in self.native.capture()],
+            "native": [row.document(registry=True) for row in self.native.capture()],
             "generation": getattr(self.native, "generation", lambda: None)(),
         }
         return hashlib.sha256(
@@ -196,10 +206,9 @@ class CombinedBoardSave:
         """Only an explicitly confirmed recovery can finish the recorded intent."""
 
         async def operation():
-            intent = await self.execute(self.journal.load)
+            state, intent = await self.execute(self.store.inspect)
             if intent is None:
                 raise BoardSettingsError("board_settings_changed")
-            state = await self.execute(self.store.load)
             admission()
             if self.closed:
                 raise BoardSettingsError("settings_closed")
@@ -210,7 +219,7 @@ class CombinedBoardSave:
                     raise BoardSettingsError("invalid_board_settings")
                 if not intent.completed and intent.before.hidden != intent.after.hidden:
                     raise BoardSettingsError("board_save_recovery_required")
-                await self.execute(lambda: self.journal.replace(intent, None))
+                await self.execute(lambda: self.store.replace_intent(intent, None))
                 from .refresh_changes import changed
 
                 changed(self, "boards")
@@ -245,6 +254,9 @@ class CombinedBoardSave:
             if self.settle_visibility is None:
                 raise BoardSettingsError("board_save_recovery_required")
             await self.settle_visibility(hidden, intent, admission)
+        elif intent.visibility_owner is not None:
+            await check()
+            await self.execute(lambda: self.store.settle_show(intent))
         else:
             state = await check()
             await self.execute(lambda: self.store.save(state, intent.after))
@@ -262,10 +274,14 @@ class CombinedBoardSave:
         admission()
         if self.record_attribution is not None:
             await self.record_attribution(intent)
+            if intent.note_profile is not None:
+                await check()
         # Native HA owners debounce persistence. Retain the complete receipt so
         # restart can detect/recover a lost native write. An in-memory readback
         # is not a native filesystem durability fence.
-        await self.execute(lambda: self.journal.replace(intent, replace(intent, completed=True)))
+        completed = replace(intent, completed=True)
+        await self.execute(lambda: self.store.replace_intent(intent, completed))
+        self._room_proof = state, completed, completed.native_after
         from .refresh_changes import changed
 
         changed(self, "boards")

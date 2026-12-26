@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {browserUser} from './library-session.mjs';
 import assert from 'node:assert/strict';
 import {withRecordDom,recordNode} from './record-test-dom.mjs';
 import {LibraryClient} from '../../custom_components/vestahome/frontend/library-client.js';
@@ -16,13 +17,18 @@ const flush=async()=>{for(let i=0;i<100;i++)await Promise.resolve();};
 async function fixture(action){return withRecordDom(async document=>{
   const message={version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))},definition={version:1,frequency_minutes:5,duration_minutes:20,entries:[1,2].map(n=>({id:id(n+10),board:id(20),message,transition:null}))};
   const state={collection,generation:8,policyRevision:'4',categories:[{id:root,name:'Rotations',parent:null,revision:'1'},{id:folder,name:'Family',parent:root,revision:'2'}],source:{id:source,revision:'5',name:'Existing',category_id:folder,can_edit:true,trashed:false,private:false,tags:['preserved'],definition,ownership:{owner_group:null}},mode:null,hook:null},frames=[];let sequence=0;
-  const client=new LibraryClient(new Set(['Blank'])),hass={connection:{connected:true},async callWS(frame){if(frame.action!=='request')return {state:'ready',error:null,catalog:true,connected:true};const request=JSON.parse(frame.payload);frames.push(request);await state.hook?.(request);let result;
+  const client=new LibraryClient(new Set(['Blank'])),hass={user:browserUser(),connection:{connected:true},async callWS(frame){if(frame.action!=='request')return {state:'ready',error:null,catalog:true,connected:true};const request=JSON.parse(frame.payload);frames.push(request);await state.hook?.(request);let result;
     switch(request.op){
       case 'policy':result={collection:state.collection,generation:String(state.generation),policy_revision:state.policyRevision,group:null,role:null,aliases:{}};break;
       case 'rotation_categories':result={format:1,generation:String(state.generation),entries:[...state.categories].sort((a,b)=>a.id.localeCompare(b.id)),next:null};break;
       case 'rotation_items':result={format:1,generation:String(state.generation),entries:[state.source],next:null};break;
       case 'rotation_category_review':{
         assert.equal(request.generation,String(state.generation));assert.equal(request.policy_revision,state.policyRevision);
+        if(!request.source){
+          result={collection:state.collection,generation:request.generation,policy_revision:request.policy_revision,
+            category:state.categories.find(row=>row.id===request.category_id),rotations:1,folders:0};
+          break;
+        }
         assert.equal(request.source,state.source.id);
         const {id,revision,category_id,can_edit,trashed}=state.source;
         result={collection:state.collection,generation:String(state.generation),policy_revision:state.policyRevision,
@@ -34,10 +40,17 @@ async function fixture(action){return withRecordDom(async document=>{
         result={generation:String(state.generation),policy_revision:state.policyRevision,blocked:false,
           entry:request.name.toLowerCase()===row.name.toLowerCase()&&request.editing!==row.id?{...row,kind:'rotation'}:null};break;
       }
-      case 'rotation_get':result=state.source;break;
-      case 'prepare':result={token:{collection_id:state.collection,sequence:String(++sequence),nonce:id(100+sequence)},confirmation_required:state.mode==='role-cancel'};break;
-      case 'execute':{
+      case 'rotation_metadata':result=state.source;break;
+      case 'rotation_get':result=request.preview_revision!==undefined
+        ?{policy_revision:state.policyRevision,entry:state.source}:state.source;break;
+      case 'prepare':result={token:{collection_id:state.collection,sequence:String(++sequence),nonce:id(100+sequence)},confirmation_required:state.mode==='role-cancel'||request.command==='rotation_delete_category'};break;
+      case 'direct':case 'execute':{
         const args=request.arguments;if(state.mode==='deny')throw Object.assign(Error('denied'),{code:'unauthorized'});
+        if(request.command==='rotation_delete_category'){
+          assert.equal(request.confirmed,true);
+          result={generation:String(++state.generation),references:[],affected:1};
+          break;
+        }
         if(request.command==='rotation_add_category')state.categories.push({id:args.identity,name:args.name,parent:args.parent,revision:'1'});
         else if(request.command==='rotation_save')state.source={...state.source,...args,id:args.identity,revision:String(Number(args.revision)+1)};
         else if(request.command==='rotation_move')state.source={...state.source,category_id:args.category_id,revision:String(Number(args.revision)+1)};
@@ -78,9 +91,56 @@ async function fixture(action){return withRecordDom(async document=>{
   await action({editor,state,frames,check,openSave,fields,chooseAdd,client});
 });}
 
+for(const product of ['Flagship','Note'])for(const mode of ['stale','retired'])
+  test(product+' paged category rename stops before dispatch when '+mode,()=>fixture(async({editor,state,frames,client})=>{
+    client.product=product;
+    editor.navigation.window={};
+    const category=editor.navigation.categories.find(row=>row.id===folder);
+    if(mode==='stale')state.generation++;
+    else state.hook=request=>{if(request.op==='prepare')editor.epoch++;};
+    await assert.rejects(editor.categories.changeCategory({
+      command:'rotation_update_category',args:{identity:category.id,name:'Changed',revision:category.revision,parent:root},
+    },()=>{if(editor.epoch!==1)throw Error('retired');}),mode==='stale'?{code:'stale_generation'}:/retired/);
+    assert.deepEqual(frames.filter(row=>row.command).map(row=>row.op),mode==='stale'?[]:['prepare']);
+    assert.equal(client.unresolved,false);
+  }));
+
+for(const product of ['Flagship','Note'])for(const choice of ['cancel','stale','remove'])
+  test(product+' category removal when only the other product has a member: '+choice,()=>fixture(async({editor,state,frames,client})=>{
+    client.product=product;
+    editor.navigation.update(state.categories,[],{collection,generation:'8',policyRevision:'4'});
+    editor.navigation.selected=folder;
+    const draft=editor.draftSnapshot();
+    const deleting=editor.categories.remove(editor.navigation.categories.find(row=>row.id===folder));await flush();
+    const dialog=editor.reviewDialog;
+    assert.match(dialog.querySelector('p').textContent,/1 rotation.*both products.*Deleted/);
+    assert.equal(frames.some(frame=>frame.command),false);
+    if(choice==='stale')state.generation++;
+    await dialog.querySelector('footer').children[choice==='cancel'?0:1].click();
+    if(choice==='stale')await assert.rejects(deleting,{code:'stale_generation'});
+    else await deleting;
+    assert.equal(editor.draftSnapshot(),draft);
+    if(choice!=='remove')assert.equal(editor.navigation.selected,folder);
+    const operations=frames.filter(frame=>frame.op!=='policy');
+    assert.deepEqual(operations.map(frame=>frame.op),choice==='remove'
+      ?['rotation_category_review','prepare','execute']:['rotation_category_review']);
+    for(const frame of operations){
+      assert.equal(frame.generation,'8');assert.equal(frame.collection,collection);
+      assert.equal(frame.product,product==='Note'?'Note':undefined);
+      if(frame.op!=='execute')assert.equal(frame.policy_revision,'4');
+      if(frame.command)assert.deepEqual(frame.arguments,{identity:folder,revision:'2'});
+    }
+    assert.equal(editor.refreshes??0,choice==='remove'?1:0);
+  }));
+
 for(const mode of ['verified','paginated','stale-cursor','invalid-delta','replaced-cursor','replaced-rail',
   'replaced-navigation','archive','missing-archive','wrong-archive'])test('Rotation Save '+mode+' updates the editor and verifies Boards pagination',()=>fixture(async({editor,state,frames,fields})=>{
   state.mode=mode;editor.rotationsNav.open=false;editor.boardsNav.open=true;
+  const archives=['archive','missing-archive','wrong-archive'].includes(mode);
+  if(archives){
+    editor.saved={id:state.source.id,revision:state.source.revision,category_id:folder};
+    editor.host.querySelector('[data-frequency]').value='10';
+  }
   editor.carousel={render(){}};editor.transition={show(){}};
   Object.assign(editor.owner,{view:'boards',pageScope:{generation:'8',category_id:null,authority:{collection,policy_revision:'4'}},categoryPage:{generation:'8'}});
   const previous={collection_id:collection,generation:'8',position:'10',identity:id(20),scope:['catalog-items',null,false]};
@@ -105,7 +165,7 @@ for(const mode of ['verified','paginated','stale-cursor','invalid-delta','replac
     assert.equal(editor.refreshes,undefined);
     assert.equal(editor.owner.pageScope.generation,'9');
     assert.equal(editor.navigation.generation,'9');
-    assert.ok(editor.navigation.items.some(row=>row.id===state.source.id&&row.revision==='1'));
+    assert.ok(editor.navigation.items.some(row=>row.id===state.source.id&&row.revision===(archives?'6':'1')));
     assert.ok(editor.navigation.items.every(row=>row.id!==id(41)));
     assert.deepEqual(frames.slice(execute+1).map(row=>row.op),['policy']);
     if(mode==='paginated'){
@@ -157,7 +217,7 @@ async function gesture(editor){await editor.browser.read(()=>{});const row=edito
 
 test('Drop onto Add checks scoped payload only on drop, creates then moves once and preserves the draft',()=>fixture(async({editor,state,frames})=>{
   const before=editor.draftSnapshot(),data=await gesture(editor);editor.categories.name=async()=> 'New destination';let hoverReads=0;const get=data.getData;data.getData=()=>{hoverReads++;return get.call(data);};const event={target:editor.categories.add,dataTransfer:data,preventDefault(){},stopPropagation(){}};editor.categories.add.ondragover(event);assert.equal(hoverReads,0);assert.equal(editor.categories.add.dataset.rotationDrop,'');await editor.categories.add.ondrop(event);
-  const created=state.categories.find(row=>row.name==='New destination');assert.equal(state.source.category_id,created.id);assert.equal(editor.navigation.selected,'');assert.equal(editor.draftSnapshot(),before);assert.equal(editor.refreshes,1);assert.deepEqual(frames.filter(row=>row.op==='execute').map(row=>row.command),['rotation_add_category','rotation_move']);assert.deepEqual(state.source.tags,['preserved']);assert.equal(editor.browser.drag,null);assert.equal(editor.categories.add.dataset.rotationDrop,undefined);
+  const created=state.categories.find(row=>row.name==='New destination');assert.equal(state.source.category_id,created.id);assert.equal(editor.navigation.selected,'');assert.equal(editor.draftSnapshot(),before);assert.equal(editor.refreshes,1);assert.deepEqual(frames.filter(row=>['execute','direct'].includes(row.op)).map(row=>[row.op,row.command]),[['execute','rotation_add_category'],['direct','rotation_move']]);assert.deepEqual(state.source.tags,['preserved']);assert.equal(editor.browser.drag,null);assert.equal(editor.categories.add.dataset.rotationDrop,undefined);
   assert.equal(frames.filter(row=>row.op==='rotation_category_review').length,1);
   assert.equal(frames.some(row=>row.op==='rotation_items'),false);
 }));

@@ -33,19 +33,19 @@ class NativePlaygroundStorageTests(unittest.TestCase):
         self.repository = self.installation.repository
 
     def history(self):
-        history = HistoryRepository(self.directory / "history.sqlite3")
+        history = HistoryRepository(self.directory / "publication.sqlite3")
         history.create()
         return history
 
     def test_native_current_requires_history_and_existing_policy(self):
-        history = HistoryInstallation(self.directory / "history.sqlite3")
+        history = HistoryInstallation(self.directory / "publication.sqlite3")
         message = LogicalMessage(tuple(("A",) * 22 for _ in range(6)))
         with self.assertRaisesRegex(HistoryError, "history_not_configured"):
             _get_playground(self.installation, None)
         with self.assertRaisesRegex(HistoryError, "history_not_configured"):
             _publish_playground_current(self.installation, None, message, 0)
         self.assertEqual(_get_playground(self.installation, history).revision, 0)
-        self.assertFalse((self.directory / "history.sqlite3").exists())
+        self.assertFalse((self.directory / "publication.sqlite3").exists())
         current = _publish_playground_current(self.installation, history, message, 0)
         self.assertEqual((current.message, current.revision), (message, 1))
         self.assertEqual(_get_playground(self.installation, history), current)
@@ -83,7 +83,7 @@ class NativePlaygroundStorageTests(unittest.TestCase):
         self.assertEqual(history.validate_startup().revision, 1)
 
     def test_current_only_rollback_and_lost_reply_leave_library_unchanged(self):
-        path = self.directory / "history.sqlite3"
+        path = self.directory / "publication.sqlite3"
         history = HistoryInstallation(path)
         history.initialize()
         library_path = self.repository.database._path
@@ -109,7 +109,7 @@ class NativePlaygroundStorageTests(unittest.TestCase):
         self.assertEqual(library_path.read_bytes(), catalog_before)
 
     def test_registered_current_rejects_corrupt_frame_on_reopen(self):
-        path = self.directory / "history.sqlite3"
+        path = self.directory / "publication.sqlite3"
         message = LogicalMessage(tuple(("A",) * 22 for _ in range(6)))
         _publish_playground_current(self.installation, HistoryInstallation(path), message, 0)
         with closing(sqlite3.connect(path, autocommit=True)) as connection:

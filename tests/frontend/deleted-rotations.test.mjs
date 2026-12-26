@@ -29,8 +29,8 @@ for(const saved of [true,false])for(const knownBoardScope of [true,false])test(`
   assert.equal(state.executions,0);
 }));
 
-for(const bulk of [false,true])test(`Verified Saved rotation ${bulk?'bulk':'single'} deletion preserves the draft without rereading its deleted saved link`,()=>withRecordDom(async document=>{
-  const {view,owner,state,initialize,client}=await deletedFixture(document,2);
+for(const product of [null,'Note'])for(const bulk of [false,true])test(`${product??'Flagship'} verified Saved rotation ${bulk?'bulk':'single'} deletion preserves the draft without rereading its deleted saved link`,()=>withRecordDom(async document=>{
+  const {view,owner,state,initialize,client}=await deletedFixture(document,2,product);
   owner.view='saved';for(const row of state.entries)Object.assign(row,{trashed:false,deleted_utc:null});
   await initialize();await view.selectSection('rotations');
   const target=view.filtered()[0],editor=owner.rotation;
@@ -42,7 +42,7 @@ for(const bulk of [false,true])test(`Verified Saved rotation ${bulk?'bulk':'sing
   owner.items=async(_cursor,check)=>{const capture=editor.draftRefresh.begin({retainPixels:true});await editor.draftRefresh.validate(capture,await client.ownedPolicy(),check);};
   state.mode='omit-delta';
   const work=view.lifecycle('delete',bulk?view.filtered().map(row=>row.id):[target.id]);
-  if(bulk){await deletedFlush();view.review.querySelector('footer').children.at(-1).click();}
+  await deletedFlush();view.review.querySelector('footer').children.at(-1).click();
   await work;
   assert.equal(state.entries.find(row=>row.id===target.id).trashed,true);
   assert.equal(owner.library.querySelector('[data-error]').textContent,'');
@@ -63,13 +63,13 @@ test('Deletion detachment never adopts another identity or revision and leaves s
   await assert.rejects(refresh.validate(capture,await client.ownedPolicy(),()=>{}),{code:'connected_unauthorized'});
 }));
 
-test('Lost delete reply retains the saved binding until verified original-only recovery without replay',()=>withRecordDom(async document=>{
-  const f=await deletedFixture(document,1);f.owner.view='saved';const row=f.state.entries[0];Object.assign(row,{trashed:false,deleted_utc:null});
+for(const product of [null,'Note'])test(`${product??'Flagship'} lost delete reply retains the saved binding until verified original-only recovery without replay`,()=>withRecordDom(async document=>{
+  const f=await deletedFixture(document,1,product);f.owner.purge={open:false};f.owner.view='saved';const row=f.state.entries[0];Object.assign(row,{trashed:false,deleted_utc:null});
   await f.initialize();await f.view.selectSection('rotations');
   const editor=f.owner.rotation;editor.saved={id:row.id,revision:row.revision};editor.savedSelect={value:row.id};
   f.state.mode='unknown';f.state.failAt=1;
-  await f.view.lifecycle('delete',[row.id]);assert.equal(f.client.unresolved,true);assert.equal(editor.saved.revision,'2');
-  const call=f.client.hass.callWS;f.client.hass.callWS=async frame=>JSON.parse(frame.payload).op==='reconcile'?{payload:JSON.stringify({version:2,result:{generation:String(f.state.generation),references:[[row.id,row.revision]],affected:null}})}:call(frame);
+  const work=f.view.lifecycle('delete',[row.id]);await deletedFlush();f.view.review.querySelector('footer').children.at(-1).click();
+  await work;assert.equal(f.client.unresolved,true);assert.equal(editor.saved.revision,'2');
   const result=await f.client.reconcile();f.owner.recordResult=()=>{};
   await new LibraryRecovery(f.owner).confirmRecovered(f.owner.library,result,()=>{});
   assert.equal(editor.saved,null);assert.equal(editor.savedSelect.value,'');assert.equal(f.state.executions,1);
@@ -208,9 +208,10 @@ test('Category switches paint replacement metadata before previews and still sho
   await view.selectSection('rotations');let release;state.hook=request=>request.op==='rotation_get_batch'?new Promise(resolve=>release=resolve):null;const pending=view.selectCategory(folder);await deletedFlush();assert.equal(view.category,folder);assert.equal(view.rows.size,20);assert.ok(view.payloads.size<20);state.hook=null;release();await pending;assert.equal(view.payloads.size,LIBRARY_RECORD_INITIAL_PREVIEW_COUNT);await view.selectCategory(empty);assert.equal(view.rows.size,0);assert.equal(view.payloads.size,0);assert.equal(view.list.children[0].textContent,'no Flagship rotations in this category');
 }));
 
-test('Metadata pagination includes all records without loading their definitions eagerly',()=>fixture(async({view,state})=>{
-  assert.equal(view.rows.size,125);assert.equal(state.requests.filter(row=>row.op==='rotation_items').length,2);assert.equal(state.requests.filter(row=>row.op==='rotation_get_batch').length,0);
-},125));
+test('Opening a large metadata window stops at its first cursor and defers definitions',()=>fixture(async({view,state})=>{
+  assert.equal(view.rows.size,256);assert.equal(state.requests.filter(row=>row.op==='rotation_items').length,1);assert.equal(state.requests.filter(row=>row.op==='rotation_get_batch').length,0);
+  assert.ok(view.catalog.window.next);
+},301));
 
 test('Restore captures selected metadata and preserves an unrelated editor draft without hydrating more definitions',()=>fixture(async({owner,view,state})=>{
   await view.selectSection('rotations');const draft=owner.editorDraft,entries=view.filtered();view.select(entries[30]);view.select(entries[31],{ctrlKey:true});const gets=state.requests.filter(row=>row.op==='rotation_get_batch').length;await view.lifecycle('restore');const writes=state.requests.filter(row=>row.op==='execute');assert.equal(writes.length,1);assert.equal(writes[0].command,'rotation_restore_selected');assert.deepEqual(writes[0].arguments.targets.map(row=>row.identity),[entries[30].id,entries[31].id]);assert.equal(state.requests.filter(row=>row.op==='rotation_get_batch').length,gets);assert.equal(owner.editorDraft,draft);assert.equal(owner.refreshes,0);assert.equal(view.payloads.size,LIBRARY_RECORD_INITIAL_PREVIEW_COUNT);assert.equal(view.scope.generation,'101');assert.equal(view.rows.size,38);assert.equal(owner.library.querySelector('[data-status]').textContent,'');

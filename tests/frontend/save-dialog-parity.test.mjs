@@ -3,14 +3,41 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {LibraryPanel} from '../../custom_components/vestahome/frontend/library-panel.js';
 
+for(const product of ['Note','Flagship'])test(product+' verifies the same Save admission before and after draft or connection changes',()=>{
+  const draft={revision:3},capture={draft,revision:3,load:4},hass={connection:{connected:true}};
+  const submit={},controls={'[data-library-name]':{value:'Welcome'},'[data-submit]':submit};
+  const panel=Object.assign(Object.create(LibraryPanel.prototype),{
+    workspace:{draft,loadGeneration:4,notePlayground:{active:product==='Note',canBrowse:true}},
+    client:{hass},capture,openButton:{},saveButton:{},save:{querySelector:key=>controls[key]},
+    overwrite:{querySelector:()=>({})},names:{normalize:value=>value},
+  });
+  if(product==='Note'){
+    panel.noteLibraryOpener={};
+    capture.records=panel.boardPresentation={epoch:5,client:{hass}};
+    capture.epoch=5;
+  }
+  panel.syncSaveAvailability();assert.equal(submit.disabled,false);
+  hass.connection.connected=false;
+  panel.syncSaveAvailability();
+  assert.ok(submit.disabled&&panel.openButton.disabled&&panel.saveButton.disabled);
+  hass.connection.connected=true;
+  (capture.records??panel).client.unresolved=true;
+  panel.syncSaveAvailability();assert.equal(submit.disabled,true);
+  (capture.records??panel).client.unresolved=false;
+  panel.workspace.draft={revision:3};
+  panel.syncSaveAvailability();assert.equal(submit.disabled,true);
+  panel.workspace.draft=draft;draft.revision++;
+  panel.syncSaveAvailability();assert.equal(submit.disabled,true);
+});
+
 test('Save retains its submitted name and category and rejects a replaced draft after a held lookup',async()=>{
   for(const replace of [false,true]){
     const held=Promise.withResolvers(),entered=Promise.withResolvers(),writes=[];
     const controls={'[data-library-name]':{value:'Original'},'[data-category]':{value:'source-category'}};
-    const frame={bits:[]},capture={revision:1,load:1,message:frame};
+    const frame={bits:[]},capture={revision:1,load:1,message:frame,draft:{revision:1}};
     const panel=Object.assign(Object.create(LibraryPanel.prototype),{
       save:{querySelector:key=>controls[key]},capture,names:{normalize:value=>value},
-      workspace:{draft:{revision:1},loadGeneration:1},
+      workspace:{draft:capture.draft,loadGeneration:1},
       client:{owned:true,find:()=>{entered.resolve();return held.promise;}},
       run:(_dialog,action)=>action(()=>{}),
       mutation:async(command,args)=>{writes.push({command,args});},saved(){},

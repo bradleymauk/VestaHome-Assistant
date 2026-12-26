@@ -18,7 +18,6 @@ from uuid import uuid4
 from custom_components.vestahome import native_attribution as native
 from custom_components.vestahome.attribution_store import NATIVE_ACTOR, AttributionStore
 from custom_components.vestahome.board_management import BoardManagement
-from custom_components.vestahome.board_save_journal import BoardSaveJournal
 from custom_components.vestahome.board_save_transaction import CombinedBoardSave
 from custom_components.vestahome.board_settings_store import BoardSettingsStore
 from custom_components.vestahome.domain.board_save import BoardSaveIntent
@@ -177,21 +176,18 @@ class NativeAttributionTests(unittest.IsolatedAsyncioTestCase):
     @storage_failure_evidence
     async def test_native_save_failure_retains_original_actor_for_explicit_restart_recovery(self):
         value = replace(intent(), actor_id="original-user", operation_id=str(uuid4()))
-        store = BoardSettingsStore(self.root / "settings")
-        journal = BoardSaveJournal(store.directory)
+        store = BoardSettingsStore(self.root)
         adapter = NativeOwner(value)
         record = AsyncMock(side_effect=OSError("private synthetic disk failure"))
-        transaction = CombinedBoardSave(store, journal, self.execute, adapter, record)
+        transaction = CombinedBoardSave(store, self.execute, adapter, record)
         with self.assertRaises(BoardSettingsError):
             await transaction.save(value)
-        pending = await self.execute(journal.load)
+        pending = await self.execute(store.load_intent)
         self.assertFalse(pending.completed)
         self.assertEqual(pending.actor_id, "original-user")
-        self.assertEqual(journal.path, store.path)
         self.assertEqual(adapter.rows, value.native_after)
         transaction = CombinedBoardSave(
             store,
-            journal,
             self.execute,
             adapter,
             lambda recorded: native.record_save(None, recorded),
@@ -205,7 +201,7 @@ class NativeAttributionTests(unittest.IsolatedAsyncioTestCase):
         rows = await self.execute(self.audit.snapshot)
         self.assertTrue(rows)
         self.assertEqual({row[3] for row in rows}, {"original-user"})
-        self.assertTrue((await self.execute(journal.load)).completed)
+        self.assertTrue((await self.execute(store.load_intent)).completed)
         self.assertEqual(len(rows), len(set(rows)))
 
     @storage_failure_evidence
@@ -213,13 +209,12 @@ class NativeAttributionTests(unittest.IsolatedAsyncioTestCase):
         self,
     ):
         value = replace(intent(), actor_id="original-user", operation_id=str(uuid4()))
-        store = BoardSettingsStore(self.root / "settings")
-        journal = BoardSaveJournal(store.directory)
+        store = BoardSettingsStore(self.root)
         adapter = NativeOwner(value)
         transaction = CombinedBoardSave(
-            store, journal, self.execute, adapter, lambda saved: native.record_save(None, saved)
+            store, self.execute, adapter, lambda saved: native.record_save(None, saved)
         )
-        replace_journal = journal.replace
+        replace_journal = store.replace_intent
 
         def fail_completion(expected, proposed):
             if proposed is not None and proposed.completed:
@@ -230,20 +225,20 @@ class NativeAttributionTests(unittest.IsolatedAsyncioTestCase):
                     return replace_journal(expected, proposed)
             return replace_journal(expected, proposed)
 
-        with patch.object(journal, "replace", side_effect=fail_completion):
+        with patch.object(store, "replace_intent", side_effect=fail_completion):
             with self.assertRaisesRegex(BoardSettingsError, "^settings_unavailable$"):
                 await transaction.save(value)
-        pending = await self.execute(journal.load)
+        pending = await self.execute(store.load_intent)
         self.assertFalse(pending.completed)
         self.assertEqual(pending.actor_id, "original-user")
         self.assertEqual(adapter.rows, value.native_after)
         self.assertEqual(await self.execute(store.load), value.after)
         before = await self.execute(self.audit.snapshot)
         self.assertTrue(before)
-        retained = journal.path.read_bytes()
+        retained = store.path.read_bytes()
         self.assertNotIn(b"synthetic private filesystem failure", retained)
         transaction = CombinedBoardSave(
-            store, journal, self.execute, adapter, lambda saved: native.record_save(None, saved)
+            store, self.execute, adapter, lambda saved: native.record_save(None, saved)
         )
         token = NATIVE_ACTOR.set("recovering-admin")
         try:
@@ -251,7 +246,7 @@ class NativeAttributionTests(unittest.IsolatedAsyncioTestCase):
             await transaction.recover()
         finally:
             NATIVE_ACTOR.reset(token)
-        self.assertTrue((await self.execute(journal.load)).completed)
+        self.assertTrue((await self.execute(store.load_intent)).completed)
         self.assertEqual(await self.execute(self.audit.snapshot), before)
         self.assertEqual({row[3] for row in before}, {"original-user"})
 

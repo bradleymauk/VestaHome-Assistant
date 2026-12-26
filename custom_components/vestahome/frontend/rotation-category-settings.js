@@ -1,10 +1,10 @@
 import {CategorySettingsPanel} from './category-settings-panel.js';
-import {readRotationCategoryReview,rotationCategoryOptions,rotationDisplayCategories,rotationMetadataPages} from './rotation-metadata.js';
+import {reviewRotationCategoryRemoval,rotationCategoryOptions,rotationDisplayCategories,rotationMetadataPages} from './rotation-metadata.js';
 import {libraryError} from './library-client.js';
-import {createUuid} from './original-checkpoint.js';
+import {addRotationCategory,renameRotationCategory,writeRotation} from './rotation-commands.js';
 import {savedFeedback} from './dialog-chrome.js';
 import {categoryDeleteReview} from './category-delete-review.js';
-import {UI_LABELS,ROTATION_LABELS,rotationCategoryDeleteHelp} from './board-labels.js';
+import {UI_LABELS,ROTATION_LABELS} from './board-labels.js';
 import {rotationCategoryOrder,reorderedRotationCategories} from './rotation-category-order.js';
 
 const COMMANDS=new Set(['rotation_add_category','rotation_update_category','rotation_delete_category']);
@@ -35,33 +35,33 @@ export class RotationCategorySettings extends CategorySettingsPanel{
     await super.read(null,valid);
   }
   metadata(valid){return this.snapshot(valid);}
-  async commit(command,args,valid,generation=this.page?.generation){
+  async commit(change,valid){
+    const {command}=change;
     if(this.client.unresolved)throw libraryError('library_action_pending');
     if(command!=='rotation_add_category'&&this.page?.canManage===false)throw libraryError('connected_unauthorized');
-    const result=await this.client.mutate(command,args,{expectedGeneration:generation,expectedCollection:this.page?.collection,expectedPolicyRevision:this.page?.policyRevision});valid();
+    const result=await writeRotation(this.client,this.page,valid,change);valid();
     if(result.status!=='committed')throw libraryError('library_action_pending');
     this.library.recordResult(command,result);return result;
   }
   add(){if(this.locked()||!this.create.open)return;return this.run(async valid=>{
     const name=this.library.names.normalize(this.create.querySelector('input').value),root=this.page?.entries.find(row=>row.parent===null);
     if(!root)throw libraryError('stale_page');
-    await this.commit('rotation_add_category',{identity:createUuid(),name,parent:root.id},valid);await this.read(null,valid);this.create.close();
+    await this.commit(addRotationCategory(root,name),valid);await this.read(null,valid);this.create.close();
   });}
   rename(entry,value){if(this.locked()||!entry.parent)return;return this.run(async valid=>{
     const name=this.library.names.normalize(value),button=[...this.q('[data-category-rows]').querySelectorAll('button')].find(button=>button.textContent===UI_LABELS.Save);
-    await this.commit('rotation_update_category',{identity:entry.id,revision:entry.revision,name,parent:entry.parent},valid);await savedFeedback(button);valid();await this.read(null,valid);
+    await this.commit(renameRotationCategory(entry,name),valid);await savedFeedback(button);valid();await this.read(null,valid);
   });}
   beginRemove(entry){if(this.locked()||!entry.parent)return;this.editing=null;this.draw();return this.run(async valid=>{
     const policy=await this.client.ownedPolicy(true);valid();
-    if(this.page?.collection!==policy.collection||this.page.policyRevision!==policy.policy_revision)throw libraryError('stale_generation');
-    const review=await readRotationCategoryReview(
+    const options=await reviewRotationCategoryRemoval(
       (op,args)=>this.client.readRequest({version:2,op,collection:policy.collection,...args},valid),
-      policy,entry,valid);
-    if(review.rotations&&!await this.confirmRemoval({...review.category,active_count:review.rotations})){valid();return;}valid();
-    await this.commit('rotation_delete_category',{identity:entry.id,revision:entry.revision},valid,policy.generation);await this.read(null,valid);
+      policy,entry,this.page,valid,this.confirmRemoval.bind(this));
+    valid();if(!options)return;
+    await this.commit(options,valid);await this.read(null,valid);
   });}
-  confirmRemoval(entry){
-    return categoryDeleteReview(this,ROTATION_LABELS.DeleteCategoryHeading.replace('{0}',entry.name),rotationCategoryDeleteHelp(entry.active_count),[[ROTATION_LABELS.RemoveRotationCategory,'remove','Primary']]);
+  confirmRemoval(title,help){
+    return categoryDeleteReview(this,title,help,[[ROTATION_LABELS.RemoveRotationCategory,'remove','Primary']]);
   }
   reorder(entry,direction,drop=null){
     if(this.locked()||!this.page||entry.id===this.protectedId)return;

@@ -13,6 +13,7 @@ from custom_components.vestahome.library_installation import InstallationReposit
 from custom_components.vestahome.note_history_store import open_installed_note
 from custom_components.vestahome.note_playground import TARGET_ID
 from custom_components.vestahome.schedule_store import ScheduleStore
+from tests.schedule_due_fixture import review_due
 from tests.test_note_playground import frame_with
 
 START = datetime(2026, 12, 1, 12, tzinfo=UTC)
@@ -91,8 +92,20 @@ def reopen_settings(peer, settings):
     )
 
 
+async def reopen_note(peer):
+    """Reopen SQLite participants without discarding HA's synthetic registry."""
+    note = await open_installed_note(peer.library.service)
+    native = getattr(peer, "note_native_registry", None)
+    if native is not None:
+        from custom_components.vestahome.board_management import note_device
+
+        note.native_area = lambda: note_device(native.capture())[1]
+    peer.library.note_playground = note
+    return note
+
+
 async def step(peer, operation):
-    if operation == "note-preferences-admin":
+    if operation == "grant-client-admin":
         roles = peer.library.connected_library.authority.store
 
         def grant():
@@ -104,12 +117,13 @@ async def step(peer, operation):
         return {"role": "Admin"}
     note = peer.library.note_playground
     if operation == "note-profile":
-        current = await note.snapshot()
-        return await note.set_preferences(
-            current["revision"], profile={"appearance": "White", "area_id": "office"}
-        )
-    elif operation == "note-preferences-reopen":
-        note = peer.library.note_playground = await open_installed_note(peer.library.service)
+        from tests.note_history_fixture import edit_note_profile, note_editor
+
+        editor = note_editor(note)
+        native = peer.note_native_registry = editor.management.native
+        native.area_registry.async_list_areas()[1].id = "office"
+        await edit_note_profile(editor, "White", "office")
+        return await note.snapshot() | {"committed": True}
     elif operation == "note-library-reopen":
         return await reopen_current_library(peer)
     elif operation in {"note-paired-inspect", "note-paired-move-back"}:
@@ -261,12 +275,12 @@ async def step(peer, operation):
                 proposed=frame,
             )
     elif operation == "note-schedule-restart":
-        note = peer.library.note_playground = await open_installed_note(peer.library.service)
-        await note.dispatch_schedules(REOPEN, started=REOPEN)
+        note = await reopen_note(peer)
+        await review_due(note, REOPEN, started=REOPEN)
     elif operation == "note-schedule-show":
         current = await note.snapshot()
         await note.set_preferences(current["revision"], visible=True)
-        await note.dispatch_schedules(REOPEN, started=REOPEN)
+        await review_due(note, REOPEN, started=REOPEN)
     elif operation == "note-schedule-resume":
         current = await note.schedules()
         once = next(row["id"] for row in current["entries"] if row["repeat"] == "once")
@@ -281,12 +295,12 @@ async def step(peer, operation):
         else:
             raise AssertionError("An expired one-time occurrence was accepted.")
         await note.change_schedule(current["revision"], "resume", REOPEN, row_id=daily)
-        await note.dispatch_schedules(REOPEN, started=REOPEN)
+        await review_due(note, REOPEN, started=REOPEN)
     elif operation == "note-schedule-due":
         due = REOPEN.replace(minute=2)
-        await note.dispatch_schedules(due, started=REOPEN)
+        await review_due(note, due, started=REOPEN)
         current = await note.schedules()
-        await note.dispatch_schedules(due, started=REOPEN)
+        await review_due(note, due, started=REOPEN)
         if await note.schedules() != current or (await note.read())[0] != frame_with("Blue"):
             raise AssertionError("A settled occurrence was applied again.")
         await note.change_schedule(
@@ -299,7 +313,7 @@ async def step(peer, operation):
             proposed=frame_with("Red"),
         )
         overdue = REOPEN.replace(minute=5)
-        await note.dispatch_schedules(overdue, started=REOPEN)
+        await review_due(note, overdue, started=REOPEN)
         terminal = await note.schedules()
         missed = next(row["id"] for row in terminal["entries"] if row["state"] == "missed")
         try:
@@ -311,8 +325,8 @@ async def step(peer, operation):
                 raise
         else:
             raise AssertionError("A terminal missed occurrence was resumed.")
-        note = peer.library.note_playground = await open_installed_note(peer.library.service)
-        await note.dispatch_schedules(overdue.replace(minute=6), started=overdue)
+        note = await reopen_note(peer)
+        await review_due(note, overdue.replace(minute=6), started=overdue)
         if await note.schedules() != terminal or (await note.read())[0] != frame_with("Blue"):
             raise AssertionError("A missed occurrence was replayed.")
     else:
@@ -331,11 +345,13 @@ async def reopen_current_library(peer):
     await asyncio.sleep(0)
     fixture.connection.subscriptions.clear()
     await peer.library.async_stop(None)
+    history_path = directory / "publication.sqlite3"
+    history = HistoryInstallation(history_path)
     peer.library = LibraryHost(
         InstallationRepository(directory / "library.sqlite3"),
         fixture.execute,
-        history=HistoryInstallation(directory / "history.sqlite3"),
-        schedules=ScheduleStore(directory / "schedules.sqlite3"),
+        history=history,
+        schedules=ScheduleStore(history_path, history=history),
     )
     fixture.hass.data[DATA_KEY] = peer.library
     await peer.library.async_start()
@@ -343,5 +359,5 @@ async def reopen_current_library(peer):
     if peer.library.error is not None or not peer.library.connected_required:
         raise AssertionError("Normal Library startup did not admit the fresh-schema store.")
     reopen_settings(peer, settings)
-    peer.library.note_playground = await open_installed_note(peer.library.service)
+    await reopen_note(peer)
     return {"schema_version": peer.library.connected_library.repository.schema_version}

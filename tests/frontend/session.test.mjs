@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {browserUser} from './library-session.mjs';
 import assert from 'node:assert/strict';
 import { Draft } from '../../custom_components/vestahome/frontend/editor.js';
 import { BoardSession } from '../../custom_components/vestahome/frontend/session.js';
@@ -10,7 +11,7 @@ const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{reso
 function fake() {
   const handlers=new Map(),callbacks=[],commands=[]; let removed=0;
   const connection={connected:true,addEventListener:(n,f)=>handlers.set(n,f),removeEventListener:(n,f)=>{if(handlers.get(n)===f)handlers.delete(n);},subscribeMessage:async cb=>{callbacks.push(cb);return()=>{removed++;};}};
-  const hass={connection,callWS:async command=>{commands.push(command);return{publish_status:'acknowledged'};}};
+  const hass={connection,user:{...browserUser(),is_admin:true},callWS:async command=>{commands.push(command);return{publish_status:'acknowledged',operation:command.operation};}};
   return{hass,handlers,callbacks,commands,get removed(){return removed;}};
 }
 
@@ -149,7 +150,7 @@ test('one send binds a complete snapshot and suppresses duplicates',async()=>{
   f.hass.callWS=command=>{f.commands.push(command);return pending.promise;};
   const board=draft();board.write('A');const sending=session.send(board,'row');
   await session.send(board,'row');board.select(2);board.write('A');
-  pending.resolve({publish_status:'acknowledged'});await sending;
+  pending.resolve({publish_status:'acknowledged',operation:f.commands[0].operation});await sending;
   assert.equal(f.commands.length,1);assert.equal(JSON.parse(f.commands[0].message).bits[0][2],'Blank');
   assert.match(session.notice,/Newer edits/);assert.equal(session.state.current.bits[0][0],'Blank');session.disconnect();
 });
@@ -159,7 +160,7 @@ test('send snapshots explicit tuning and omits every option for Classic',async()
     const f=fake(),pending=deferred(),session=new BoardSession(()=>{});await session.connect(f.hass,'board',values);
     f.callbacks[0]({sequence:1,state:state()});f.hass.callWS=command=>{f.commands.push(command);return pending.promise;};
     const tuning={step_size:2,step_interval_ms:100};const work=session.send(draft(),strategy,tuning);tuning.step_size=99;
-    pending.resolve({});await work;
+    pending.resolve({publish_status:'acknowledged',operation:f.commands[0].operation});await work;
     if(strategy) {assert.equal(f.commands[0].step_size,2);assert.equal(f.commands[0].step_interval_ms,100);}
     else for(const field of ['strategy','step_size','step_interval_ms'])assert.equal(Object.hasOwn(f.commands[0],field),false);
     session.disconnect();
@@ -194,9 +195,74 @@ test('A send retired by stream loss leaves the reconnect notice and releases its
     f.hass.connection.connected=true;
     f.handlers.get('ready')();
     f.callbacks[1]({sequence:1,state:state()});
-    assert.equal(session.canSend,true);
+    assert.equal(session.canSend,false);
     assert.equal(f.commands.length,1);
+    const operation=f.commands[0].operation;
+    f.hass.callWS=async command=>{
+      f.commands.push(command);
+      return command.operation?{operation,entry_id:'board',state:'published'}:state();
+    };
+    assert.equal(await session.refresh(),true);
+    assert.equal(session.canSend,true);
+    assert.deepEqual(f.commands.map(c=>c.type),['vestahome/send','vestahome/current','vestahome/refresh']);
+    assert.equal(f.commands[1].operation,operation);
   }finally{session.disconnect();}
+});
+
+for(const virtual of [false,true])test('A lost direct reply on reload checks one original, without resend, virtual='+virtual,async()=>{
+  const f=fake(),first=new BoardSession(()=>{}),reopened=new BoardSession(()=>{});
+  try{
+    await first.connect(f.hass,'board',values);
+    f.callbacks[0]({sequence:1,state:{...state(),virtual}});
+    f.hass.callWS=async command=>{f.commands.push(command);throw new Error('lost');};
+    await first.send(draft(),'');
+    first.disconnect();
+    await reopened.connect(f.hass,'board',values);
+    f.callbacks[1]({sequence:1,state:{...state(),virtual}});
+    assert.equal(reopened.canSend,false);
+    const {operation}=f.commands[0];
+    assert.equal(reopened.pendingPublication,operation);
+    f.hass.callWS=async command=>{
+      f.commands.push(command);
+      return command.operation?{operation,entry_id:'board',state:'published'}:{...state(),virtual};
+    };
+    assert.ok(await reopened.refresh());
+    assert.equal(reopened.canSend,true);
+    assert.deepEqual(f.commands.map(c=>c.type),['vestahome/send','vestahome/current','vestahome/refresh']);
+    assert.equal(f.commands[1].operation,operation);
+  }finally{first.disconnect();reopened.disconnect();}
+});
+
+test('Matching Current cannot retire an uncertain original without review and a second exact check',async()=>{
+  const f=fake(),session=new BoardSession(()=>{});
+  try{
+    await session.connect(f.hass,'board',values);f.callbacks[0]({sequence:1,state:state()});
+    f.hass.callWS=async command=>{
+      f.commands.push(command);
+      if(command.type==='vestahome/send')throw new Error('lost');
+      return command.operation?{operation:command.operation,entry_id:'board',state:'uncertain'}:state();
+    };
+    await session.send(draft(),'');
+    assert.equal(await session.refresh(async()=>false),false);
+    assert.equal(session.canSend,false);
+    assert.ok(await session.refresh(async()=>true));
+    assert.equal(session.canSend,true);
+    assert.equal(f.commands.filter(c=>c.type==='vestahome/send').length,1);
+    assert.deepEqual(f.commands.filter(c=>c.type==='vestahome/current').map(c=>c.operation),Array(3).fill(f.commands[0].operation));
+  }finally{session.disconnect();}
+});
+
+test('Blocked, occupied and unreadable tab storage each prevent direct dispatch',async()=>{
+  const f=fake(),session=new BoardSession(()=>{}),previous=globalThis.sessionStorage;
+  try{
+    await session.connect(f.hass,'board',values);f.callbacks[0]({sequence:1,state:state()});
+    for(const getItem of [()=>{throw new Error('denied');},()=>'{invalid',()=>null]){
+      globalThis.sessionStorage={getItem,setItem(){}};
+      await session.send(draft(),'');
+      assert.match(session.notice,/No change was sent/);
+    }
+    assert.deepEqual(f.commands,[]);
+  }finally{session.disconnect();globalThis.sessionStorage=previous;}
 });
 
 test('disconnect prevents send, reconnect resubscribes only, errors never retry',async()=>{

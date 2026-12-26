@@ -1,23 +1,27 @@
 import {LibraryClient,libraryError} from '../../custom_components/vestahome/frontend/library-client.js';
 import {LibraryRecovery} from '../../custom_components/vestahome/frontend/library-recovery.js';
 import {recordNode} from './record-test-dom.mjs';
+import {browserUser} from './library-session.mjs';
 
 export const bulkId=n=>n.toString(16).padStart(8,'0')+'-1111-4111-8111-111111111111';
 // Only the authenticated transport and DOM boundary are fake. The metadata
 // reader, continuation, LibraryClient and receipt-owning writer are production.
-export async function bulkBoardFixture(count,{dropAt=0,action='delete',projection=false,deleteDeltaAfter=null}={}){
-  const collection=bulkId(10000),category=bulkId(10001),state={generation:1,revision:'1',frames:[],executes:0,afterCommit:null,dropAt,receipts:new Map()},client=new LibraryClient(new Set(['Blank']));
+export async function bulkBoardFixture(count,{dropAt=0,action='delete',projection=false,deleteDeltaAfter=null,product=null}={}){
+  const collection=bulkId(10000),category=bulkId(10001),state={generation:1,revision:'1',frames:[],executes:0,afterCommit:null,dropAt,receipts:new Map()},client=new LibraryClient(new Set(['Blank']),product);
   const entries=Array.from({length:count+1},(_,i)=>({id:bulkId(i+1),name:'Synthetic board '+i,revision:'1',category_id:category,category_name:'Synthetic category',captured_utc:'2026-11-20T12:00:00.000001Z',deleted_utc:action==='delete'?null:'2026-11-20T12:00:00.000001Z',is_original:false,ownership:{owner_group:null,creator_computer:null,private:false,lineage:bulkId(i+1)},can_delete:action==='delete',can_restore:action!=='delete',can_purge:action!=='delete'}));
   for(const entry of entries)Object.assign(entry,{category_name:'Saved',captured_utc:'2026-11-20T12:00:00.000001Z'});
   if(action==='delete')for(const entry of entries)delete entry.deleted_utc;
   state.entries=entries;let sequence=0;
-  client.connect({connection:{connected:true},async callWS(frame){
+  client.connect({user:browserUser(),connection:{connected:true},async callWS(frame){
     if(frame.action!=='request')return {state:'ready',error:null,catalog:true,connected:true};
     const request=JSON.parse(frame.payload);state.frames.push(request);let result;
     if(request.op==='policy')result={collection,generation:String(state.generation),policy_revision:state.revision,group:null,role:null,aliases:{}};
     else if(request.op==='items'){
       const all=state.entries.filter(row=>(row.deleted_utc!=null)===request.trashed),start=request.cursor?all.findIndex(row=>row.id===request.cursor.identity)+1:0,rows=all.slice(start,start+request.limit);
-      result={generation:String(state.generation),entries:rows,next_cursor:start+rows.length<all.length?{collection_id:collection,generation:String(state.generation),position:String(start+rows.length),identity:rows.at(-1).id,scope:[(request.users_only?'catalog-user-items':'catalog-items')+(request.recent?'-recent':''),category,request.trashed]}:null};
+      const note=product==='Note',kind=note?(request.include_originals?'catalog-items':'items'):request.users_only?'catalog-user-items':'catalog-items';
+      const scope=[kind+(request.recent?'-recent':''),category,request.trashed,...(note?[product]:[])];
+      result={generation:String(state.generation),entries:rows,...(note?{product,policy_revision:state.revision}:{}),
+        next_cursor:start+rows.length<all.length?{collection_id:collection,generation:String(state.generation),position:String(start+rows.length),identity:rows.at(-1).id,scope}:null};
       if(request.include_categories)result.category_page=null;
       if(deleteDeltaAfter!==null&&!request.include_permissions)result.entries=rows.map(({can_delete,can_restore,can_purge,...row})=>row);
     }else if(request.op==='prepare'){

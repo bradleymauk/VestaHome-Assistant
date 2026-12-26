@@ -1,4 +1,4 @@
-"""Execution evidence inside the existing serialized Library transaction.
+"""Execution evidence in the registered History database.
 
 The host supplies the transaction and current source/authority reader. This
 module never opens an independent database, timer or provider connection.
@@ -10,9 +10,11 @@ from datetime import timedelta
 from functools import lru_cache
 from uuid import UUID
 
+from .domain import rotation_json
 from .domain import rotation_run_json as codec
 from .domain.rotation_execution import (
     RunError,
+    RunRecord,
     RunSlot,
     RunStatus,
     SlotOutcome,
@@ -36,26 +38,101 @@ class RotationOriginalArchived(RunError):
 
 
 RETAINED_TERMINAL_PAYLOADS = 100
+SOURCE_RETIREMENTS = (
+    "CREATE TABLE rotation_source_retirements(sequence INTEGER PRIMARY KEY,board TEXT NOT NULL,"
+    "generation INTEGER NOT NULL CHECK(generation>0),UNIQUE(board,generation)) STRICT"
+)
+SCHEMA_NAMES = (
+    "rotation_execution_registration",
+    "rotation_run_originals",
+    "rotation_runs",
+    "rotation_run_definitions",
+    "rotation_runs_recent",
+    "rotation_runs_open",
+    "rotation_run_slots",
+    "rotation_run_slots_published",
+    "rotation_execution_targets",
+    "rotation_run_removed",
+    "rotation_history_hidden",
+    "rotation_history_deletions",
+)
 
 
 def schema_statements():
     return (
+        "CREATE TABLE rotation_execution_registration(singleton INTEGER PRIMARY KEY CHECK(singleton=1),collection_id TEXT NOT NULL) STRICT",
         "CREATE TABLE rotation_run_originals(id TEXT PRIMARY KEY,target TEXT NOT NULL,group_id TEXT NOT NULL,publisher TEXT,revision INTEGER NOT NULL CHECK(revision>0),outcome TEXT NOT NULL,request_key BLOB NOT NULL CHECK(length(request_key)=32)) STRICT",
-        "CREATE TABLE rotation_runs(id TEXT PRIMARY KEY,target TEXT NOT NULL,request_key BLOB NOT NULL CHECK(length(request_key)=32),record TEXT NOT NULL CHECK(length(CAST(record AS BLOB))<=311296)) STRICT",
+        "CREATE TABLE rotation_runs(id TEXT PRIMARY KEY,target TEXT NOT NULL,request_key BLOB NOT NULL CHECK(length(request_key)=32),"
+        "group_id TEXT NOT NULL,publisher TEXT,name TEXT NOT NULL,product TEXT NOT NULL CHECK(product IN ('Flagship','Note')),"
+        "source TEXT NOT NULL CHECK(source IN ('physical','playground')),"
+        "started_utc TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),"
+        "admitted_generation INTEGER NOT NULL DEFAULT 0 CHECK(admitted_generation>=0),status TEXT NOT NULL "
+        "CHECK(status IN ('active','completed','replaced','interrupted','uncertain','empty','blocked','acknowledged'))) STRICT",
+        "CREATE TABLE rotation_run_definitions(run_id TEXT PRIMARY KEY REFERENCES rotation_runs(id),"
+        f"payload TEXT NOT NULL CHECK(length(CAST(payload AS BLOB)) BETWEEN 1 AND {codec.MAX_DEFINITION_BYTES})) STRICT, WITHOUT ROWID",
+        "CREATE INDEX rotation_runs_recent ON rotation_runs(started_utc DESC,id)",
+        "CREATE INDEX rotation_runs_open ON rotation_runs(status,started_utc DESC,id)",
+        "CREATE TABLE rotation_run_slots(run_id TEXT NOT NULL REFERENCES rotation_runs(id),"
+        "slot INTEGER NOT NULL CHECK(slot BETWEEN 0 AND 119),entry_id TEXT NOT NULL,"
+        "entry_index INTEGER NOT NULL CHECK(entry_index BETWEEN 0 AND 119),"
+        "outcome TEXT NOT NULL CHECK(outcome IN ('claimed','published','uncertain','blocked','skipped')),"
+        "at_utc TEXT NOT NULL,PRIMARY KEY(run_id,slot)) STRICT, WITHOUT ROWID",
+        "CREATE INDEX rotation_run_slots_published ON rotation_run_slots(run_id,slot,at_utc) "
+        "WHERE outcome='published'",
         "CREATE TABLE rotation_execution_targets(target TEXT PRIMARY KEY,run TEXT NOT NULL REFERENCES rotation_runs(id)) STRICT",
         "CREATE TABLE rotation_run_removed(run TEXT NOT NULL REFERENCES rotation_runs(id),board TEXT NOT NULL,PRIMARY KEY(run,board)) STRICT",
-        "CREATE TABLE rotation_source_retirements(board TEXT PRIMARY KEY,generation INTEGER NOT NULL CHECK(generation>0)) STRICT",
         "CREATE TABLE rotation_history_hidden(id TEXT PRIMARY KEY) STRICT",
         "CREATE TABLE rotation_history_deletions(operation TEXT PRIMARY KEY,fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64)) STRICT",
     )
 
 
-def read(records, identity, *, target=False, _decode=None, schema="main"):
-    row = records.connection.execute(
-        f"SELECT r.id,r.target,r.record FROM {schema}.rotation_execution_targets t "  # noqa: S608 -- admitted schema
-        f"JOIN {schema}.rotation_runs r ON r.id=t.run WHERE t.target=?"
+def _decode_record(row, slots):
+    (
+        identity,
+        target,
+        group,
+        publisher,
+        name,
+        product,
+        started,
+        revision,
+        status,
+        source,
+        definition,
+    ) = row
+    return RunRecord(
+        rotation_json.identity(identity),
+        codec.target(target),
+        publisher,
+        rotation_json.identity(group),
+        name,
+        rotation_json.from_json(definition, product=product),
+        codec.date(started),
+        revision,
+        RunStatus(status),
+        tuple(
+            RunSlot(
+                slot, rotation_json.identity(entry), ordinal, SlotOutcome(outcome), codec.date(at)
+            )
+            for slot, entry, ordinal, outcome, at in slots
+        ),
+        source,
+    )
+
+
+def read(records, identity, *, target=False, _decode=None, schema=None, project=True):
+    schema = schema or records.rotation_schema
+    if schema is None:
+        return None
+    join = (
+        f"JOIN {schema}.rotation_execution_targets t ON r.id=t.run WHERE t.target=?"
         if target
-        else f"SELECT id,target,record FROM {schema}.rotation_runs WHERE id=?",
+        else "WHERE r.id=?"
+    )
+    row = records.connection.execute(
+        f"SELECT r.id,r.target,r.group_id,r.publisher,r.name,r.product,r.started_utc,r.revision,"  # noqa: S608 -- admitted schema
+        f"r.status,r.source,d.payload FROM {schema}.rotation_runs r "
+        f"LEFT JOIN {schema}.rotation_run_definitions d ON r.id=d.run_id {join}",
         (str(identity),),
     ).fetchone()
     if row is None:
@@ -68,26 +145,96 @@ def read(records, identity, *, target=False, _decode=None, schema="main"):
                 raise RotationOriginalArchived(original)
         return None
     try:
-        decoder = codec.from_json if _decode is None else _decode
-        value = decoder(row[2])
-        if (str(value.id), str(value.target)) != row[:2]:
+        slots = tuple(
+            records.connection.execute(
+                f"SELECT slot,entry_id,entry_index,outcome,at_utc FROM {schema}.rotation_run_slots "  # noqa: S608 -- admitted schema
+                "WHERE run_id=? ORDER BY slot",
+                (row[0],),
+            )
+        )
+        decoder = _decode_record if _decode is None else _decode
+        value = decoder(row, slots)
+        if target and str(value.target) != str(identity):
             raise RunError()
-        return value
+        return effective_source_status(records, value, schema=schema) if project else value
     except ValueError, TypeError:
         raise LibraryStorageError("invalid_library_store") from None
 
 
-def write(records, value, *, schema="main"):
+def insert_run(records, value, fingerprint):
+    records.connection.execute(
+        "INSERT INTO rotation_runs(id,target,request_key,group_id,publisher,name,product,"
+        "started_utc,revision,status,admitted_generation,source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            str(value.id),
+            str(value.target),
+            fingerprint,
+            str(value.group),
+            value.publisher,
+            value.name,
+            value.definition.product,
+            value.started_utc.isoformat(),
+            value.revision,
+            value.status.value,
+            records.generation,
+            value.source,
+        ),
+    )
+    records.connection.execute(
+        "INSERT INTO rotation_run_definitions VALUES(?,?)",
+        (str(value.id), rotation_json.to_json(value.definition)),
+    )
+
+
+def write(records, previous, value, *, schema=None):
+    schema = schema or records.rotation_schema
+    if value.id != previous.id or value.revision != previous.revision + 1:
+        raise RunError()
     if (
         records.connection.execute(
             f"UPDATE {schema}.rotation_runs SET rowid=(SELECT COALESCE(MAX(rowid),0)+1 "  # noqa: S608 -- admitted schema
-            f"FROM {schema}.rotation_runs),record=? WHERE id=?",
-            (codec.to_json(value), str(value.id)),
+            f"FROM {schema}.rotation_runs),revision=?,status=? WHERE id=? AND revision=?",
+            (value.revision, value.status.value, str(value.id), previous.revision),
         ).rowcount
         != 1
     ):
         raise RunError()
+    if value.slots != previous.slots:
+        _write_slot(records.connection, schema, previous, value)
     return value
+
+
+def _write_slot(connection, schema, previous, value):
+    slot = value.last
+    if slot is None:
+        raise RunError()
+    if value.slots[:-1] == previous.slots and slot.outcome == SlotOutcome.CLAIMED:
+        connection.execute(
+            f"INSERT INTO {schema}.rotation_run_slots VALUES(?,?,?,?,?,?)",  # noqa: S608 -- admitted schema
+            (
+                str(value.id),
+                slot.slot,
+                str(slot.entry),
+                slot.entry_index,
+                slot.outcome.value,
+                slot.at_utc.isoformat(),
+            ),
+        )
+        return
+    if (
+        previous.last is None
+        or previous.last.outcome != SlotOutcome.CLAIMED
+        or slot.outcome == SlotOutcome.CLAIMED
+        or replace(slot, outcome=SlotOutcome.CLAIMED) != previous.last
+        or value.slots[:-1] != previous.slots[:-1]
+        or connection.execute(
+            f"UPDATE {schema}.rotation_run_slots SET outcome=? "  # noqa: S608 -- admitted schema
+            "WHERE run_id=? AND slot=? AND outcome='claimed'",
+            (slot.outcome.value, str(value.id), slot.slot),
+        ).rowcount
+        != 1
+    ):
+        raise RunError()
 
 
 def remove_source(records, source):
@@ -96,33 +243,112 @@ def remove_source(records, source):
     if is_blank_source(source):
         return
     records.connection.execute(
-        "INSERT INTO rotation_source_retirements VALUES(?,?) ON CONFLICT(board) DO UPDATE SET generation=excluded.generation",
+        "INSERT INTO rotation_source_retirements(board,generation) VALUES(?,?) ON CONFLICT DO NOTHING",
         (str(source), records.generation + 1),
     )
-    # Permanent for this run: restoring the Library item cannot reenroll it.
-    records.connection.execute(
-        "INSERT INTO rotation_run_removed SELECT r.id,? FROM rotation_runs r WHERE json_extract(r.record,'$.status')='active' AND EXISTS(SELECT 1 FROM json_each(r.record,'$.definition.entries') e WHERE json_extract(e.value,'$.board')=?) ON CONFLICT DO NOTHING",
-        (str(source), str(source)),
-    )
+
+
+def effective_source_status(records, run, *, schema):
+    # A previously claimed physical send remains settleable by its exact original.
+    if (
+        getattr(records, "source_retirement_schema", None) is None
+        or run.status != RunStatus.ACTIVE
+        or run.last is not None
+        and run.last.outcome == SlotOutcome.CLAIMED
+    ):
+        return run
+    retirements = retirement_events(records, run, schema)
+    if not retirements:
+        return run
+    available = {entry.board_id for entry in run.definition.entries}
+    available -= execution_removed_sources(records, run, schema)
+    # Later Library operations cannot change an already terminal original,
+    # even when no execution write has yet materialized its status.
+    for source in retirements:
+        if source in available:
+            available.remove(source)
+            status = membership_status(run.definition, available)
+            if status != RunStatus.ACTIVE:
+                return replace(run, status=status, revision=run.revision + 1)
+    return run
+
+
+class RotationReplacement:
+    """Retain the exact reviewed run through the virtual Board transaction."""
+
+    def __init__(self, target, run):
+        self.target = str(target)
+        self.run = run
+        self.committed = None
+
+    def settle(self, connection):
+        from .library_records import LibraryRecords
+
+        records = LibraryRecords(connection, 0)
+        records.rotation_schema = "main"
+        current = read(records, self.target, target=True, project=False)
+        if self.run is None:
+            if current is not None and current.status in (RunStatus.ACTIVE, RunStatus.UNCERTAIN):
+                raise RunError()
+            return None
+        if current != self.run:
+            raise RunError()
+        replaced = write(
+            records,
+            current,
+            replace(current, revision=current.revision + 1, status=RunStatus.REPLACED),
+        )
+        archive_payloads(records)
+        return replaced
+
+
+def reconcile_source_retirements(records):
+    """Persist terminal status only when the execution owner opens a write."""
+    schema = records.rotation_schema
     terminated = False
     for (identity,) in records.connection.execute(
-        "SELECT run FROM rotation_run_removed WHERE board=?", (str(source),)
+        "SELECT r.id FROM rotation_runs r WHERE r.status='active' AND EXISTS("
+        "SELECT 1 FROM main.rotation_source_retirements s WHERE s.generation>r.admitted_generation)"
     ).fetchall():
-        run = read(records, identity)
-        if run.status != RunStatus.ACTIVE or run.last and run.last.outcome == SlotOutcome.CLAIMED:
-            continue
-        available = {entry.board_id for entry in run.definition.entries} - removed_sources(
-            records, run
-        )
-        status = membership_status(run.definition, available)
-        if status != run.status:
-            write(records, replace(run, status=status, revision=run.revision + 1))
+        previous = read(records, identity, project=False)
+        current = effective_source_status(records, previous, schema=schema)
+        if current != previous:
+            write(records, previous, current, schema=schema)
             terminated = True
     if terminated:
-        archive_payloads(records)
+        archive_payloads(records, schema=schema)
 
 
-def removed_sources(records, run, *, schema="main"):
+def retired_sources(records, run, schema):
+    return set(retirement_events(records, run, schema))
+
+
+def retirement_events(records, run, schema):
+    source_schema = getattr(records, "source_retirement_schema", None)
+    if source_schema is None:
+        return ()
+    sources = {str(entry.board_id) for entry in run.definition.entries}
+    if not sources:
+        return ()
+    marks = ",".join("?" for _ in sources)
+    rows = records.connection.execute(
+        f"SELECT r.admitted_generation,s.board FROM {schema}.rotation_runs r "  # noqa: S608 -- admitted schema
+        f"LEFT JOIN {source_schema}.rotation_source_retirements s "
+        f"ON s.board IN ({marks}) AND s.generation>r.admitted_generation WHERE r.id=? "
+        "ORDER BY s.generation,s.sequence",
+        (*sorted(sources), str(run.id)),
+    ).fetchall()
+    if rows and rows[0][0] > records.generation:
+        raise LibraryStorageError("invalid_library_store")
+    return tuple(UUID(board) for _, board in rows if board is not None)
+
+
+def removed_sources(records, run, *, schema=None):
+    schema = schema or records.rotation_schema
+    return execution_removed_sources(records, run, schema) | retired_sources(records, run, schema)
+
+
+def execution_removed_sources(records, run, schema):
     return {
         UUID(row[0])
         for row in records.connection.execute(
@@ -132,13 +358,8 @@ def removed_sources(records, run, *, schema="main"):
     }
 
 
-def validate(records, check):
+def validate_source_retirements(records, check):
     from .domain.rotation_json import identity as validate_identity
-
-    # Existing startup checks reread retained runs through the same snapshot.
-    # Reuse only a successful immutable decode of the exact stored bytes.
-    # The row identity/target and all relational checks still run on each read.
-    decode = lru_cache(maxsize=8)(codec.from_json)
 
     for board, generation in records.connection.execute(
         "SELECT board,generation FROM rotation_source_retirements"
@@ -147,6 +368,13 @@ def validate(records, check):
         validate_identity(board)
         if not 0 < generation <= records.generation:
             raise LibraryStorageError("invalid_library_store")
+
+
+def validate(records, check):
+    from .domain.rotation_json import identity as validate_identity
+
+    # Reuse immutable decodes while checking each retained row and target link.
+    decode = lru_cache(maxsize=8)(_decode_record)
     for (identity,) in records.connection.execute("SELECT id FROM rotation_history_hidden"):
         check()
         validate_identity(identity)
@@ -218,16 +446,17 @@ def validate(records, check):
             raise LibraryStorageError("invalid_library_store")
 
 
-def archive_payloads(records, *, schema="main"):
+def archive_payloads(records, *, schema=None):
+    schema = schema or records.rotation_schema
     connection = records.connection
     rows = connection.execute(
-        f"SELECT record,request_key FROM {schema}.rotation_runs "  # noqa: S608 -- admitted schema
-        "WHERE json_extract(record,'$.status') NOT IN ('active','uncertain') "
+        f"SELECT id,request_key FROM {schema}.rotation_runs "  # noqa: S608 -- admitted schema
+        "WHERE status NOT IN ('active','uncertain') "
         "ORDER BY rowid DESC LIMIT -1 OFFSET ?",
         (RETAINED_TERMINAL_PAYLOADS,),
     ).fetchall()
-    for encoded, key in rows:
-        run = codec.from_json(encoded)
+    for identity, key in rows:
+        run = read(records, identity, schema=schema)
         connection.execute(
             f"INSERT INTO {schema}.rotation_run_originals VALUES(?,?,?,?,?,?,?)",  # noqa: S608 -- admitted schema
             (
@@ -244,6 +473,12 @@ def archive_payloads(records, *, schema="main"):
             f"DELETE FROM {schema}.rotation_execution_targets WHERE run=?", (str(run.id),)
         )
         connection.execute(f"DELETE FROM {schema}.rotation_run_removed WHERE run=?", (str(run.id),))
+        # Remove the evidence in dependency order.
+        connection.execute(f"DELETE FROM {schema}.rotation_run_slots WHERE run_id=?", (identity,))
+        connection.execute(f"DELETE FROM {schema}.rotation_history_savers WHERE run=?", (identity,))
+        connection.execute(
+            f"DELETE FROM {schema}.rotation_run_definitions WHERE run_id=?", (identity,)
+        )
         connection.execute(f"DELETE FROM {schema}.rotation_runs WHERE id=?", (str(run.id),))
 
 
@@ -266,9 +501,10 @@ def check_claim(run, claim, outcome):
         raise RunError()
 
 
-def settle_claim(records, identity, slot, outcome, *, claim=None, schema="main"):
+def settle_claim(records, identity, slot, outcome, *, claim=None, schema=None):
     """Settle the original claim inside its caller's admitted transaction."""
-    run = read(records, identity, schema=schema)
+    schema = schema or records.rotation_schema
+    run = read(records, identity, schema=schema, project=False)
     if (
         run is None
         or run.last is None
@@ -313,6 +549,7 @@ def settle_claim(records, identity, slot, outcome, *, claim=None, schema="main")
         status = membership_status(run.definition, available)
     settled = write(
         records,
+        run,
         replace(
             run,
             revision=run.revision + 1,
@@ -363,21 +600,27 @@ class RotationRuns:
         return self.transaction(lambda records: read(records, target, target=True), write=False)
 
     def active_status(self, target):
-        """Read only the admitted active status, without hydrating source payloads."""
+        """Avoid hydrating a definition unless a newer Library retirement can affect it."""
 
         def project(records):
+            if records.rotation_schema is None:
+                return None
             row = records.connection.execute(
-                "SELECT json_extract(r.record,'$.status') FROM rotation_execution_targets t JOIN rotation_runs r ON r.id=t.run WHERE t.target=?",
+                "SELECT r.status,r.admitted_generation, EXISTS(SELECT 1 FROM main.rotation_source_retirements s "
+                "WHERE s.generation>r.admitted_generation) "
+                "FROM rotation_execution_targets t JOIN rotation_runs r ON r.id=t.run WHERE t.target=?",
                 (str(target),),
             ).fetchone()
             if row is None:
                 return None
+            if row[1] > records.generation:
+                raise LibraryStorageError("invalid_library_store")
             try:
                 status = RunStatus(row[0])
             except ValueError, TypeError:
                 raise LibraryStorageError("invalid_library_store") from None
-            # Target links retain the latest terminal original until replacement
-            # or archival. Valid finished evidence means idle, not corruption.
+            if status == RunStatus.ACTIVE and row[2]:
+                status = read(records, target, target=True).status
             return status if status in {RunStatus.ACTIVE, RunStatus.UNCERTAIN} else None
 
         return self.transaction(project, write=False)
@@ -432,7 +675,7 @@ class RotationRuns:
                 if (
                     previous is None or previous.status != RunStatus.ACTIVE
                 ) and records.connection.execute(
-                    "SELECT COUNT(*) FROM rotation_runs WHERE json_extract(record,'$.status') IN ('active','uncertain')"
+                    "SELECT COUNT(*) FROM rotation_runs WHERE status IN ('active','uncertain')"
                 ).fetchone()[0] >= 100:
                     raise RunError()
                 available = self.available(records, candidate)
@@ -443,15 +686,13 @@ class RotationRuns:
                 if status == RunStatus.ACTIVE and previous and previous.status == RunStatus.ACTIVE:
                     write(
                         records,
+                        previous,
                         replace(
                             previous, status=RunStatus.REPLACED, revision=previous.revision + 1
                         ),
                     )
             value = replace(candidate, status=status, revision=1)
-            connection.execute(
-                "INSERT INTO rotation_runs VALUES(?,?,?,?)",
-                (str(value.id), str(value.target), fingerprint, codec.to_json(value)),
-            )
+            insert_run(records, value, fingerprint)
             for board in removed:
                 connection.execute(
                     "INSERT INTO rotation_run_removed VALUES(?,?)", (str(value.id), str(board))
@@ -487,14 +728,9 @@ class RotationRuns:
                 return None
             if not run.definition.sources_eligible:
                 return write(
-                    records, replace(run, status=RunStatus.BLOCKED, revision=run.revision + 1)
+                    records, run, replace(run, status=RunStatus.BLOCKED, revision=run.revision + 1)
                 )
-            removed = {
-                UUID(row[0])
-                for row in records.connection.execute(
-                    "SELECT board FROM rotation_run_removed WHERE run=?", (str(run.id),)
-                )
-            }
+            removed = removed_sources(records, run)
             available = set(self.available(records, run)) - removed
             available &= {entry.board_id for entry in run.definition.entries}
             status = membership_status(run.definition, available)
@@ -504,6 +740,7 @@ class RotationRuns:
             ):
                 return write(
                     records,
+                    run,
                     replace(
                         run,
                         status=status if status != RunStatus.ACTIVE else RunStatus.COMPLETED,
@@ -522,7 +759,7 @@ class RotationRuns:
                 run.started_utc + timedelta(microseconds=elapsed_ticks // 10),
             )
             return write(
-                records, replace(run, revision=run.revision + 1, slots=(*run.slots, claim))
+                records, run, replace(run, revision=run.revision + 1, slots=(*run.slots, claim))
             )
 
         return self._write(apply)
@@ -533,12 +770,12 @@ class RotationRuns:
             maintenance=True,
         )
 
-    def confirmed_claim(self, claim):
+    def confirmed_claim(self, claim, outcome=SlotOutcome.PUBLISHED):
         def verify(records):
             run = read(records, claim.id)
-            if run is None or run.last is None or run.last.outcome != SlotOutcome.PUBLISHED:
+            if run is None or run.last is None or run.last.outcome != outcome:
                 return None
-            check_claim(run, claim, SlotOutcome.PUBLISHED)
+            check_claim(run, claim, outcome)
             return run
 
         return self._maintenance(verify, write=False)
@@ -559,6 +796,7 @@ class RotationRuns:
                 return run
             return write(
                 records,
+                run,
                 replace(
                     run,
                     revision=run.revision + 1,
@@ -586,6 +824,7 @@ class RotationRuns:
                 slots = (*slots[:-1], replace(run.last, outcome=SlotOutcome.UNCERTAIN))
             result = write(
                 records,
+                run,
                 replace(run, revision=run.revision + 1, status=RunStatus.ACKNOWLEDGED, slots=slots),
             )
             if admission is not None:
@@ -597,7 +836,7 @@ class RotationRuns:
     def interrupt(self):
         def apply(records):
             identities = records.connection.execute(
-                "SELECT id FROM rotation_runs WHERE json_extract(record,'$.status')='active'"
+                "SELECT id FROM rotation_runs WHERE status='active'"
             ).fetchall()
             group = self.interrupt_group() if self.interrupt_group is not None else None
             interrupted = 0
@@ -608,6 +847,7 @@ class RotationRuns:
                 interrupted += 1
                 write(
                     records,
+                    run,
                     replace(
                         run,
                         revision=run.revision + 1,
@@ -621,15 +861,18 @@ class RotationRuns:
         return self._write(apply, maintenance=True)
 
     def history(self, limit):
-        if type(limit) is not int or not 1 <= limit <= 1000:
-            raise RunError()
-        return self.transaction(
-            lambda records: tuple(
-                read(records, row[0])
-                for row in records.connection.execute(
-                    "SELECT id FROM rotation_runs ORDER BY json_extract(record,'$.startedUtc') DESC,id LIMIT ?",
-                    (limit,),
-                )
-            ),
-            write=False,
+        return self.transaction(lambda records: history(records, limit), write=False)
+
+
+def history(records, limit):
+    if type(limit) is not int or not 1 <= limit <= 1000:
+        raise RunError()
+    if records.rotation_schema is None:
+        return ()
+    return tuple(
+        read(records, row[0])
+        for row in records.connection.execute(
+            "SELECT id FROM rotation_runs ORDER BY started_utc DESC,id LIMIT ?",
+            (limit,),
         )
+    )

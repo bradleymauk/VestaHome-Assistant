@@ -4,6 +4,7 @@ import asyncio
 import json
 import threading
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
@@ -113,6 +114,7 @@ class ConnectedBoardRegistrationTests(ConnectedLibraryFixture, unittest.Isolated
         page = await self.candidate()
         current = initial["snapshot"]["boards"][0] | dict(name="Changed shared name")
         await self.call(
+            "admin",
             op="board_settings_update",
             operation=str(uuid4()),
             revision="1",
@@ -122,6 +124,27 @@ class ConnectedBoardRegistrationTests(ConnectedLibraryFixture, unittest.Isolated
         with self.assertRaises((LibraryError, SharedSettingsError)):
             await self.register(page)
         self.assertEqual(len((await self.call())["snapshot"]["boards"]), 1)
+
+    async def test_registration_refuses_cross_volume_private_binding_before_writes(self):
+        initial = await self.setup_registration()
+        page = await self.candidate()
+        private = self.library.board_provisioning.host
+        before = (await private.read(live)).private_bytes()
+        operation = str(uuid4())
+        original = Path.stat
+
+        def other_volume(path, **options):
+            info = original(path, **options)
+            if path == private.store.path and options.get("follow_symlinks", True):
+                return SimpleNamespace(st_dev=-1)
+            return info
+
+        with patch.object(Path, "stat", other_volume):
+            with self.assertRaises((LibraryError, SharedSettingsError)):
+                await self.register(page, operation=operation)
+        self.assertEqual((await self.call())["snapshot"], initial["snapshot"])
+        self.assertEqual((await private.read(live)).private_bytes(), before)
+        self.assertIsNone(await self.call(op="board_settings_original", operation=operation))
 
     async def test_commit_failure_rolls_back_both_databases_and_original(self):
         initial = await self.setup_registration()

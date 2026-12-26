@@ -15,7 +15,8 @@ class HistoryMetadataScanTests(unittest.TestCase):
             statements = []
             records.connection.set_trace_callback(statements.append)
             self.assertEqual(sorted(_visible_runs(records)), expected)
-            metadata = [row for row in statements if "json_extract(r.record" in row]
+            self.assertFalse(any("rotation_run_definitions" in row for row in statements))
+            metadata = [row for row in statements if "SELECT r.id,r.target,r.revision" in row]
             if count and count == hidden:
                 self.assertEqual(metadata, [])
             for statement in metadata:

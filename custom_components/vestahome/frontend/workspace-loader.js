@@ -2,7 +2,7 @@
 // the versioned workspace or any of its dependencies have loaded.
 const WORKSPACE='vestahome-workspace';
 const revisions=new Map();
-const DELAYS=[1000,2000,4000,8000,...Array(8).fill(10000)];
+const DELAYS=[1000,...Array(47).fill(2000)]; // Keep the 95-second retry window.
 const IMPORT_ATTEMPTS=4;
 
 export class WorkspaceLoader extends HTMLElement{

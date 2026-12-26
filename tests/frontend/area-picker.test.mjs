@@ -16,7 +16,7 @@ test('HA configured registry order and icons survive grouping, independently of 
 });
 
 test('Missing room icons use the WPF marker fallback without replacing configured registry tokens',()=>{
-  const rows=areaGroups(null,[{area_id:'missing',name:'Missing'},{area_id:'explicit',name:'Explicit'}]);
+  const rows=areaGroups(null,[{area_id:'missing',name:'Kitchen'},{area_id:'explicit',name:'<unsafe>'}]);
   assert.equal(rows[0].name,'Rooms without a floor');
   assert(rows[0].areas.every(row=>row.icon==='mdi:map-marker-outline'));
   const native={areas:{explicit:{area_id:'explicit',name:'Explicit',icon:'mdi:fan'}},floors:{}};

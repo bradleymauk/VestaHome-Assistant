@@ -148,6 +148,8 @@ class ComputerBackupTests(unittest.IsolatedAsyncioTestCase):
         async def pause():
             return None
 
+        from contextlib import nullcontext
+
         hass = SimpleNamespace(
             data={},
             is_stopping=False,
@@ -162,7 +164,10 @@ class ComputerBackupTests(unittest.IsolatedAsyncioTestCase):
                     _call=call, authority=SimpleNamespace(store=store)
                 ),
                 service=SimpleNamespace(
-                    _call=call, _backup_call=call, async_pause_for_backup=pause
+                    _call=call,
+                    _backup_call=call,
+                    publication_backup_barrier=nullcontext,
+                    async_pause_for_backup=pause,
                 ),
             ),
         )

@@ -13,6 +13,7 @@ from custom_components.vestahome import content_admin as admin
 from custom_components.vestahome import content_backup
 from custom_components.vestahome.history_installation import HistoryInstallation
 from custom_components.vestahome.library_installation import InstallationRepository
+from custom_components.vestahome.native_playground_authority import access
 from custom_components.vestahome.schedule_store import ScheduleStore
 from custom_components.vestahome.template_store import TemplateStore
 from tests.library_header_fixture import seed_retired_library_header
@@ -26,10 +27,12 @@ class ContentAdminTests(unittest.TestCase):
         self.root = Path(temporary.name)
         self.data = self.root / "original"
         self.bundle = self.root / "bundle"
-        InstallationRepository(self.data / "library.sqlite3").validate_startup()
-        HistoryInstallation(self.data / "history.sqlite3").initialize()
-        TemplateStore(self.data / "templates.sqlite3").initialize()
-        ScheduleStore(self.data / "schedules.sqlite3").initialize()
+        library = InstallationRepository(self.data / "library.sqlite3")
+        library.validate_startup()
+        history = HistoryInstallation(self.data / "publication.sqlite3")
+        history.initialize()
+        TemplateStore(library.repository, access(library.repository), lambda: None).initialize()
+        ScheduleStore(self.data / "publication.sqlite3", history=history).initialize()
         self.flags = ["--host-stopped", "--clients-closed"]
 
     def run_admin(self, *arguments, success=True):
@@ -119,11 +122,11 @@ class ContentAdminTests(unittest.TestCase):
         root = self.root / "no-history"
         library = InstallationRepository(root / "library.sqlite3")
         library.validate_startup()
-        before = HistoryInstallation(root / "history.sqlite3").get_playground()
+        before = HistoryInstallation(root / "publication.sqlite3").get_playground()
         snapshot = content_backup.backup(root, self.bundle)
         self.assertEqual(snapshot.current, before)
         self.assertEqual(before.revision, 0)
-        self.assertFalse((self.bundle / "history.sqlite3").exists())
+        self.assertFalse((self.bundle / "publication.sqlite3").exists())
 
     def test_existing_output_is_not_replaced_by_the_operator_entry_point(self):
         self.bundle.mkdir()

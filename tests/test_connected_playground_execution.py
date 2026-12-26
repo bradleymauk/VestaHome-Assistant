@@ -30,7 +30,9 @@ class ConnectedPlaygroundExecutionTests(ConnectedLibraryFixture, unittest.Isolat
 
     async def virtual(self):
         self.host = self.library.connected_library.publications
-        target = await virtual_tests.ConnectedPlaygroundPublicationTests.virtual(self)
+        target = await virtual_tests.ConnectedPlaygroundPublicationTests.virtual(
+            self, history=self.store.history
+        )
         self.library.scheduler.resolve = self.host.resolve
         rotations = self.library.connected_rotations
         rotations.resolve = self.host.resolve
@@ -57,11 +59,27 @@ class ConnectedPlaygroundExecutionTests(ConnectedLibraryFixture, unittest.Isolat
         )
 
     async def test_scheduled_virtual_publication_uses_the_single_existing_executor(self):
+        self.library.target_presentation = lambda: {
+            "synthetic": ("physical", "", None, None, "Kitchen")
+        }
+        physical = await self.send("alice", "schedules")
+        self.assertEqual(
+            [(row["id"], row["name"]) for row in physical["targets"]], [(BOARD, "Kitchen")]
+        )
         target = await self.virtual()
         page = await self.schedule()
         self.assertIn(
             dict(id=self.descriptor.identity, name="Playground Assistant", special_bit="Heart"),
             page["targets"],
+        )
+        self.library.target_presentation = lambda: {
+            self.descriptor.native: ("playground", "", None, None, "Gallery"),
+        }
+        reread = await self.send("alice", "schedules")
+        self.assertEqual(reread["entries"], page["entries"])
+        self.assertEqual(
+            {row["id"]: row["name"] for row in reread["targets"]},
+            {self.descriptor.identity: "Gallery"},
         )
         self.assertEqual((await self.library.service.async_get_playground()).revision, 0)
         await self.library.scheduler.tick()

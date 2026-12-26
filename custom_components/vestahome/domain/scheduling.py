@@ -88,6 +88,20 @@ def validate_timing(value):
 def definition(
     value, *, allow_empty=False, allow_pruned=False, allow_ineligible=False, note_board=False
 ):
+    content = definition_content(
+        value,
+        allow_empty=allow_empty,
+        allow_pruned=allow_pruned,
+        allow_ineligible=allow_ineligible,
+        note_board=note_board,
+    )
+    return value | {"message": content.to_data()} if note_board else value
+
+
+def definition_content(
+    value, *, allow_empty=False, allow_pruned=False, allow_ineligible=False, note_board=False
+):
+    """Return the validated content for target admission without decoding it again."""
     if type(value) is not dict or set(value) != {
         "target_id",
         "local",
@@ -108,7 +122,7 @@ def definition(
         if target != VIRTUAL_NOTE_PLAYBACK_TARGET_ID or value["options"] != {}:
             raise ScheduleError("invalid_schedule")
         try:
-            return value | {"message": NoteMessage.from_data(value["message"]).to_data()}
+            return NoteMessage.from_data(value["message"])
         except ValueError, TypeError:
             raise ScheduleError("invalid_schedule") from None
 
@@ -145,10 +159,10 @@ def definition(
         validator(**value["options"])
     except ValueError, TypeError, InvalidTransition:
         raise ScheduleError("invalid_schedule") from None
-    return value
+    return content
 
 
-def due_slots(entries, now, target):
+def _due_slots(entries, now):
     """Group active occurrences by target and resolved instant in ledger order."""
     slots = {}
     for entry in entries:
@@ -161,26 +175,35 @@ def due_slots(entries, now, target):
                 continue
         elif when > now:
             continue
-        key = (target(entry), when) if when is not None else (entry["id"], None)
+        key = (entry["target_id"], when) if when is not None else (entry["id"], None)
         slots.setdefault(key, []).append(entry)
     return slots
 
 
-def dispatch_miss(due, now, *, startup=False, started=None):
+def dispatch_miss(due, now, *, started=None):
     """Classify a due clock before a device or virtual frame can be touched."""
     if due is None:
         return "invalid_local_time"
-    if startup or (started is not None and due < started):
+    if started is not None and due < started:
         return "startup_overdue"
     return "late" if now - due > DISPATCH_GRACE else None
 
 
-def allocate_due_slot(group, due, now, *, startup=False, started=None, reserved=False):
-    """Order one due slot and identify whether its first occurrence can execute."""
-    ranked = sorted(group, key=collision_priority)
-    return ranked, not reserved and dispatch_miss(
-        due, now, startup=startup, started=started
-    ) is None
+def plan_due_slots(entries, observed, clock, *, started=None):
+    """Yield due occurrence decisions, with collision losers before delivery."""
+    slots = _due_slots(entries, observed).items()
+    for (_, due), rows in sorted(slots, key=lambda pair: (pair[0][1] is None, pair[0][1])):
+        now = clock()
+        # Neither a delayed review nor a backward adjustment can reopen a
+        # deadline that had already expired at the shared observation.
+        miss = dispatch_miss(due, max(observed, now), started=started)
+        if miss is None and now < due:
+            continue
+        if miss is not None:
+            yield tuple((row, due, miss) for row in rows)
+            continue
+        winner, *losers = sorted(rows, key=collision_priority)
+        yield (*((row, due, "schedule_conflict") for row in losers), (winner, due, None))
 
 
 def retain_missed(entries):
@@ -226,6 +249,12 @@ def future_instant(local, timezone, now):
     """Resolve a wall-clock minute only when its first instant is still future."""
     when = instant(local, timezone)
     return when if when is not None and when > now else None
+
+
+def require_reviewed_zone(entry, timezone):
+    """A zone change needs explicit wall-clock review, even for controller schedules."""
+    if entry["zone"] != timezone:
+        raise ScheduleError("schedule_zone_review_required")
 
 
 def resume_local(item, replacement, now):

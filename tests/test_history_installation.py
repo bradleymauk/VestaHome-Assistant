@@ -29,7 +29,7 @@ class HistoryInstallationTests(unittest.TestCase):
             with self.subTest(database=database, marker=marker):
                 directory = self.root / f"partial-{database}-{marker}"
                 directory.mkdir()
-                owner = HistoryInstallation(directory / "history.sqlite3")
+                owner = HistoryInstallation(directory / "publication.sqlite3")
                 if database:
                     owner._store._path.write_bytes(b"Existing private database")
                 if marker:
@@ -47,7 +47,7 @@ class HistoryInstallationTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory(prefix="vestahome-history-crash-")
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
-        self.path = self.root / "history.sqlite3"
+        self.path = self.root / "publication.sqlite3"
         self.owner = HistoryInstallation(self.path)
 
     def child(self, phase):
@@ -84,6 +84,11 @@ class HistoryInstallationTests(unittest.TestCase):
         self.assertFalse(self.owner._marker.exists())
         state = self.owner.initialize()
         self.assertEqual(state.schema_version, TYPED_HISTORY_VERSION)
+        self.assertEqual(self.owner._marker.name, "publication.sqlite3.registered")
+        self.assertEqual(
+            self.owner._marker.read_bytes(),
+            f"VestaHome Publication 1\n{state.store_id}\n".encode("ascii"),
+        )
         record = capture()
         self.owner.append(record, PublishStatus.ACKNOWLEDGED, 0)
         reopened = HistoryInstallation(self.path)
@@ -106,7 +111,11 @@ class HistoryInstallationTests(unittest.TestCase):
     def test_missing_or_corrupt_marker_never_adopts_existing_store(self):
         self.owner.initialize()
         before = self.path.read_bytes()
-        for contents in (b"", b"private" * 1000, b"VestaHome History 1\n" + b"X" * 36 + b"\n"):
+        for contents in (
+            b"",
+            b"private" * 1000,
+            b"VestaHome Publication 1\n" + b"X" * 36 + b"\n",
+        ):
             self.owner._marker.write_bytes(contents)
             with self.assertRaisesRegex(HistoryError, "invalid_history_registration"):
                 self.owner.validate_startup()
@@ -127,6 +136,16 @@ class HistoryInstallationTests(unittest.TestCase):
         before = self.path.read_bytes()
         with self.assertRaisesRegex(HistoryError, "history_store_changed"):
             HistoryInstallation(self.path).validate_startup()
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_mismatched_marker_prefix_never_admits_the_database(self):
+        state = self.owner.initialize()
+        before = self.path.read_bytes()
+        foreign = f"Other Registration 1\n{state.store_id}\n".encode("ascii")
+        self.owner._marker.write_bytes(foreign)
+        with self.assertRaisesRegex(HistoryError, "invalid_history_registration"):
+            HistoryInstallation(self.path).validate_startup()
+        self.assertEqual(self.owner._marker.read_bytes(), foreign)
         self.assertEqual(self.path.read_bytes(), before)
 
     def test_failed_initialization_preserves_partial_registration_for_recovery(self):
@@ -198,7 +217,7 @@ class HistoryInstallationTests(unittest.TestCase):
                     previous, self.root = self.root, Path(directory)
                     try:
                         self.child(phase)
-                        path = self.root / "history.sqlite3"
+                        path = self.root / "publication.sqlite3"
                         owner = HistoryInstallation(path)
                         if phase == "initialize-complete":
                             self.assertEqual(owner.validate_startup().revision, 0)
@@ -219,7 +238,7 @@ class HistoryInstallationTests(unittest.TestCase):
             ):
                 previous, self.root = self.root, Path(name)
                 try:
-                    path = self.root / "history.sqlite3"
+                    path = self.root / "publication.sqlite3"
                     owner = HistoryInstallation(path)
                     state = owner.initialize()
                     record = capture()
@@ -261,14 +280,14 @@ class HistoryInstallationTests(unittest.TestCase):
         library_path = self.root / "library.sqlite3"
         library = InstallationRepository(library_path)
         library._create_catalog()
-        owner = HistoryInstallation(self.root / "history.sqlite3")
+        owner = HistoryInstallation(self.root / "publication.sqlite3")
         owner.initialize()
         for revision in range(30):
             owner.append(capture(revision), PublishStatus.ACKNOWLEDGED, revision)
         prior = owner.list_metadata()
         self.child(phase)
         if phase in ("history", "before"):
-            journal = owner._store._path.with_name("history.sqlite3-journal")
+            journal = owner._store._path.with_name("publication.sqlite3-journal")
             self.assertTrue(journal.is_file())
             self.assertGreater(journal.stat().st_size, 512)
         reopened = HistoryInstallation(owner._store._path)

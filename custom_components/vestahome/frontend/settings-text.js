@@ -22,9 +22,8 @@ export const DIAGNOSTIC_TEXT=Object.freeze({
   "boardRecords": "Boards",
   "rotationRecords": "Rotations",
   "storeLabels": Object.freeze([
-    ["library","Library"],["attribution","Attribution"],["history","History"],
-    ["schedules","Schedules"],["templates","Templates"],["adoption","Adoption receipts"],
-    ["settings","Shared settings"]
+    ["library","Library"],["publication","Publication, Schedule and History"],
+    ["attribution","Attribution"],["settings","Shared settings"],["roles","Roles"]
   ]),
   "observation": "Observation",
   "publication": "Publication",

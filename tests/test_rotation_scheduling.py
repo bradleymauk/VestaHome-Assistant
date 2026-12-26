@@ -6,6 +6,7 @@ from functools import partial
 from unittest.mock import patch
 from uuid import uuid4
 
+from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.publication_content import encode
 from custom_components.vestahome.domain.rotation_execution import RunStatus
 from custom_components.vestahome.domain.rotations import BoardRotation, RotationEntry
@@ -248,7 +249,14 @@ class RotationSchedulingTests(ConnectedRotationTests):
         self.assertEqual(1, len(self.sends))
 
     async def add_rotation(
-        self, actor="alice", private_source=False, mixed=False, *, local=None, confirmed=False
+        self,
+        actor="alice",
+        private_source=False,
+        mixed=False,
+        *,
+        local=None,
+        confirmed=False,
+        private=True,
     ):
         self.library.connected_rotations.clock = lambda: self.now
         definition, _, _ = await self.rotation(actor, private=private_source)
@@ -275,10 +283,88 @@ class RotationSchedulingTests(ConnectedRotationTests):
             ),
         )
         page = await self.send(
-            actor, "schedule_rotation_change", change=change, private=True, confirmed=confirmed
+            actor, "schedule_rotation_change", change=change, private=private, confirmed=confirmed
         )
         await self.library.scheduler.tick()
         return identity, page, change
+
+    async def test_public_rotation_schedule_is_visible_and_tightened_board_stops_dispatch(self):
+        identity, page, change = await self.add_rotation(private=False)
+        self.assertFalse(page["entries"][0]["private"])
+        peer = await self.send("admin", "schedules")
+        self.assertFalse(peer["entries"][0]["redacted"])
+        point = await self.send(
+            "admin", "schedule_rotation_get", id=identity, generation=peer["generation"]
+        )
+        self.assertEqual(point["entry"]["message"], change["definition"]["message"])
+
+        def tighten():
+            source = change["definition"]["message"]["definition"]["entries"][0]["board"]
+            item = self.request("alice", "get", identity=source)
+            self.execute("alice", "set_privacy", self.item_arguments(item) | {"private": True})
+
+        await self.worker(tighten)
+        self.now += timedelta(minutes=5)
+        await self.library.scheduler.tick()
+        await self.library.scheduler.tick()
+        self.assertEqual(self.sends, [])
+
+    async def test_private_source_rejects_public_schedule_before_commit(self):
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            await self.add_rotation(private_source=True, private=False)
+        self.assertEqual((await self.send("alice", "schedules"))["entries"], [])
+
+    async def test_public_assistant_schedule_is_visible_to_linked_groups_and_runs_once(self):
+        _, page, _ = await self.add_rotation("controller", private=False)
+        self.assertFalse(page["entries"][0]["private"])
+        row = (await self.send("alice", "schedules"))["entries"][0]
+        self.assertFalse(row["redacted"])
+        self.assertEqual(row["author"], "VestaHome Assistant")
+        self.now += timedelta(minutes=5)
+        await self.library.scheduler.tick()
+        await self.library.scheduler.tick()
+        self.assertEqual(len(self.sends), 1)
+
+    async def test_private_next_source_cannot_be_replaced_by_a_public_sibling_on_tick(self):
+        from custom_components.vestahome.domain.rotations import TICKS_PER_MINUTE
+
+        elapsed = [0]
+        self.library.connected_rotations.runtime.clock = lambda: elapsed[0]
+        _, _, change = await self.add_rotation(private=False, mixed=True)
+        self.now += timedelta(minutes=5)
+        await self.library.scheduler.tick()
+        self.assertEqual(len(self.sends), 1)
+
+        def tighten():
+            source = change["definition"]["message"]["definition"]["entries"][1]["board"]
+            item = self.request("alice", "get", identity=source)
+            self.execute("alice", "set_privacy", self.item_arguments(item) | {"private": True})
+
+        await self.worker(tighten)
+        self.now += timedelta(minutes=5)
+        elapsed[0] = 5 * TICKS_PER_MINUTE
+        await self.library.scheduler.tick()
+        await self.library.scheduler.tick()
+        self.assertEqual(len(self.sends), 1)
+
+    async def test_optional_private_rotation_retains_its_floor_and_only_exposes_timing(self):
+        _, page, change = await self.add_rotation(private=True)
+        for actor in ("admin", "controller"):
+            row = (await self.send(actor, "schedules"))["entries"][0]
+            self.assertTrue(row["redacted"])
+            self.assertEqual(row["local"], change["definition"]["local"])
+            self.assertFalse({"message", "frame_fingerprint", "content_kind"}.intersection(row))
+            for key in ("author", "author_accent", "creator_computer"):
+                self.assertIsNone(row[key])
+        change.update(
+            op="edit",
+            request_id=str(uuid4()),
+            generation=page["generation"],
+        )
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            await self.send(
+                "alice", "schedule_rotation_change", change=change, private=False, confirmed=False
+            )
 
     async def test_schedule_quiet_hours_approval_admits_only_the_initial_rotation_slot(self):
         from custom_components.vestahome.domain.rotation_execution import SlotOutcome

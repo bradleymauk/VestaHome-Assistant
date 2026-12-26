@@ -58,28 +58,49 @@ def _identity(value):
 
 
 def _page(connection, _state, after):
+    # The first page must surface corrupt zero/negative sequence numbers.
+    # Exhaust the bounded cursor before validation. A retained error traceback
+    # must not hold a read lock while an operator repairs a malformed row.
     rows = connection.execute(
         "SELECT sequence,id,entry_id,note,source,occurred_utc FROM publication_activity "
-        "WHERE sequence>? ORDER BY sequence LIMIT ?",
-        (after, PAGE_SIZE),
-    )
+        + ("WHERE sequence>? " if after else "")
+        + "ORDER BY sequence LIMIT ?",
+        (after, PAGE_SIZE) if after else (PAGE_SIZE,),
+    ).fetchall()
     result = []
     for sequence, identity, entry_id, note, source, occurred in rows:
         try:
             parsed = datetime.fromisoformat(occurred)
             if (
-                not _identity(identity)
+                sequence <= 0
+                or not _identity(identity)
+                or not 1 <= len(entry_id) <= 128
                 or not entry_id.isascii()
                 or not entry_id.isprintable()
+                or note not in (0, 1)
+                or source not in (None, "manual", "schedule", "script", "rotation")
                 or parsed.utcoffset() != UTC.utcoffset(None)
+                or parsed.isoformat() != occurred
             ):
                 raise ValueError()
-        except ValueError:
+        except AttributeError, TypeError, ValueError:
             raise HistoryError("invalid_publication_activity") from None
         result.append(
             (sequence, PublicationActivity(identity, entry_id, bool(note), source, occurred))
         )
     return result
+
+
+def pending_rows(connection, check):
+    """Read the same bounded, verified pages as the dispatcher without delivering events."""
+    after = 0
+    while True:
+        check()
+        rows = _page(connection, None, after)
+        if not rows:
+            return
+        yield from rows
+        after = rows[-1][0]
 
 
 def _delete(connection, _state, identities):
@@ -172,7 +193,10 @@ class PublicationActivityDelivery:
                     self.accepted.clear()
         except HistoryError as error:
             # Startup can precede first-use History initialization.
-            if error.code not in {"history_not_admitted", "history_not_configured"}:
+            if error.code == "invalid_publication_activity":
+                retry = True
+                _LOGGER.error("Pending publication Activity needs repair. Events were retained.")
+            elif error.code not in {"history_not_admitted", "history_not_configured"}:
                 retry = True
                 _LOGGER.warning("Committed publication Activity delivery will retry.")
         except Exception:

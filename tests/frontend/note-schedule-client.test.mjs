@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {browserUser} from './library-session.mjs';
 import {ScheduleClient} from '../../custom_components/vestahome/frontend/schedule-panel.js';
 import {VIRTUAL_NOTE_SCHEDULE_STORE_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from '../../custom_components/vestahome/frontend/note-board-settings.js';
 
@@ -13,7 +14,8 @@ test('reviewed virtual Note actions use the connected Schedule carrier and recov
   const store=VIRTUAL_NOTE_SCHEDULE_STORE_ID;
   const entry={id,series_id:id,target_id:store,revision:4,local:row.local,repeat:row.repeat,state:row.state,zone:row.zone,
     reason:'',private:false,redacted:false,own_group:true,can_edit:true,can_cancel:true,quiet_conflict:false,quiet_approved:false,
-    author:null,author_accent:null,creator_computer:null,frame_fingerprint:'a'.repeat(64)};
+    author:'Alex',author_accent:'#ffaa11',creator_computer:'paired-a',
+    last_saver:{name:'Casey',accent:'#11aaff',saved_utc:'2026-12-01T12:00:00Z'},frame_fingerprint:'a'.repeat(64)};
   const page={collection,generation:'4',entries:[entry],state:'ready',store_id:store,executor:store,
     targets:[{id:store,name:'Playground Assistant Note',special_bit:'Heart',product:'Note'}],time_zone:'UTC',policy_revision:'2'};
   let settled=false;
@@ -32,7 +34,11 @@ test('reviewed virtual Note actions use the connected Schedule carrier and recov
   }};
   const client=new ScheduleClient(()=>hass,new Set(['Blank']));
   const reviewed=await client.list({note:true});
-  assert.deepEqual((await client.request({op:'get',id},{page:reviewed,current:()=>true})).message,frame);
+  const detail=await client.request({op:'get',id},{page:reviewed,current:()=>true});
+  assert.deepEqual(detail.message,frame);
+  assert.equal(reviewed.entries[0].author,'Alex');
+  assert.equal(reviewed.entries[0].author_accent,'#ffaa11');
+  assert.deepEqual(reviewed.entries[0].last_saver,entry.last_saver);
   await assert.rejects(client.change({op:'delete',id,confirm:true,store_id:reviewed.store_id,
     generation:reviewed.generation,request_id:operation},{page:reviewed,current:()=>true}));
   assert.equal((await client.reconcile({note:true,current:()=>true})).generation,5);
@@ -159,6 +165,19 @@ test('shared Schedule reads only reviewed Note frames and never retries an uncer
   assert.deepEqual(calls.at(-2),{product:'Note',op:'original',store_id:VIRTUAL_NOTE_SCHEDULE_STORE_ID,operation});
   assert.deepEqual(calls.at(-1),{product:'Note',op:'list'});
   assert.equal(client.pendingNoteSchedule,null);
+});
+
+test('Note cancellation remains unsent if the tab cannot retain its original',async()=>{
+  const hass={user:{...browserUser(),is_admin:true},connection:{},callWS:async()=>assert.fail('unsent')};
+  const client=new ScheduleClient(()=>hass,new Set(['Blank']));
+  const page={note:true,generation:4,store_id:VIRTUAL_NOTE_SCHEDULE_STORE_ID};
+  const set=sessionStorage.setItem;
+  try{
+    sessionStorage.setItem=()=>{throw new Error('synthetic storage denial');};
+    await assert.rejects(client.change({op:'delete',id,confirm:true,store_id:page.store_id,
+      generation:4,request_id:operation},{page}),{code:'schedule_checkpoint_unavailable'});
+    assert.equal(client.pendingNoteSchedule,null);
+  }finally{sessionStorage.setItem=set;}
 });
 
 test('a reloaded checkpoint requires review of the latest page when the receipt is missing',async()=>{

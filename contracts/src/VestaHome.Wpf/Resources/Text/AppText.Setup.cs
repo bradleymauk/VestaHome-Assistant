@@ -63,6 +63,8 @@ public static partial class AppText
     public const string SetupAcquiring = "Obtaining and saving the Local API key…";
     public const string SetupVerifying = "Validating board access before saving…";
     public const string SetupCompleted = "Connection verified and board registered.";
+    public const string SetupNoteName = "Vestaboard Note";
+    public const string SetupWrongProduct = "The board returned a frame for a different product. Check the address and board type.";
     public const string SetupKeyReady = "Local API key obtained. Validate board communication and save the board settings.";
     public const string SetupCopyConfirmationFailed = "Copy confirmation could not be updated.";
     public const string SetupKeyExported = "API key backup saved. Keep the unencrypted file private.";

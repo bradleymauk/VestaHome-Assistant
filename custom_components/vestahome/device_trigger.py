@@ -6,7 +6,7 @@ from homeassistant.components.homeassistant.triggers import event
 from homeassistant.helpers import device_registry as dr
 
 from .const import DOMAIN
-from .native_board_events import EVENT
+from .native_board_events import EVENT, device_scope, event_scope
 
 TYPES = {
     "published": ("vestahome_published", None),
@@ -25,20 +25,7 @@ TRIGGER_SCHEMA = DEVICE_TRIGGER_BASE_SCHEMA.extend({probatio.Required("type"): p
 
 def entry_for(hass, device_id):
     device = dr.async_get(hass).async_get(device_id)
-    if device is None:
-        return None
-    entries = [
-        identity
-        for domain, identity in device.identifiers
-        if domain == DOMAIN
-        and (
-            getattr(device, "config_entry_id", None) == identity
-            or identity in getattr(device, "config_entries", ())
-        )
-        and (entry := hass.config_entries.async_get_entry(identity)) is not None
-        and entry.domain == DOMAIN
-    ]
-    return entries[0] if len(entries) == 1 else None
+    return device_scope(hass, device)
 
 
 async def async_get_triggers(hass, device_id):
@@ -61,7 +48,10 @@ async def async_attach_trigger(hass, config, action, trigger_info):
     if identity is None:
         raise probatio.Invalid("The VestaHome device is unavailable.")
     event_type, kind = TYPES[config["type"]]
-    data = {"entry_id": identity}
+    if identity[0] != identity[1]:
+        # The v1 publication bus addresses the primary config-entry board only.
+        event_type, kind = EVENT, config["type"]
+    data = event_scope(*identity)
     if kind:
         data["kind"] = kind
     event_config = event.TRIGGER_SCHEMA(

@@ -115,9 +115,16 @@ class InstalledLibraryWindowTests(ConnectedLibraryFixture, unittest.TestCase):
                 alternate = PRODUCTS[0] if product else PRODUCTS[1]
                 with self.assertRaisesRegex(LibraryError, "invalid_page_cursor"):
                     self.read(alternate, limit=1, cursor=anchor, backwards=True)
+                with self.assertRaisesRegex(LibraryError, "invalid_page_cursor"):
+                    self.read(alternate, "categories", cursor=category)
+                with self.assertRaisesRegex(LibraryError, "invalid_page_cursor"):
+                    self.read(product, cursor=category)
+                with self.assertRaisesRegex(LibraryError, "invalid_page_cursor"):
+                    self.read(product, "categories", cursor=anchor)
                 for override in (
                     {"category_id": SAVED_CATEGORY_ID},
                     {"trashed": True},
+                    {"recent": True},
                     {"combined": True},
                     {"cursor": anchor | {"collection_id": str(uuid4())}},
                     {"cursor": anchor | {"position": "0"}},
@@ -149,3 +156,22 @@ class InstalledLibraryWindowTests(ConnectedLibraryFixture, unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(LibraryError, "stale_page"):
                             self.read(product, op, **options)
+
+    def test_embedded_category_rail_uses_the_admitted_product_and_original_scope(self):
+        visible = [self.board(product, "Visible sample") for product in PRODUCTS]
+        for product in PRODUCTS:
+            self.board(product, "Another group's private Board", actor="bob")
+
+        with patch.object(LibraryRecords, "item", side_effect=AssertionError("Frame read")):
+            for product, identity in zip(PRODUCTS, visible, strict=True):
+                for combined in (False, True):
+                    with self.subTest(product=product, combined=combined):
+                        page = self.read(product, combined=combined, include_categories=True)
+                        rail = self.read(product, "categories", combined=combined)
+                        self.assertEqual(page["category_page"], rail)
+                        self.assertEqual(page["generation"], rail["generation"])
+                        self.assertCountEqual(
+                            [row["id"] for row in page["entries"]],
+                            [identity, COLOR_FIELD] if combined else [identity],
+                        )
+                        self.assertEqual(rail["counts"]["active"], str(1 + combined))

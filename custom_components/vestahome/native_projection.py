@@ -43,7 +43,7 @@ def schedule_occurrences(entries, targets, start, end):
                         end=due + timedelta(minutes=1),
                         target=targets[entry["target_id"]],
                         private=private,
-                        author=entry.get("author"),
+                        author=None if private else entry.get("author"),
                         repeat=entry["repeat"],
                         publication_type=None if private else entry.get("publication_type"),
                     )
@@ -73,14 +73,27 @@ def next_scheduled_publication(rows, targets, entry_id, now):
     )
 
 
-def next_scheduled_publications(rows, targets, now):
-    """One scalar-only pass for simultaneous status readers, not a result cache."""
+def schedule_statuses(rows, targets, now):
+    """Project next time, all-paused evidence and a retained active calendar minute."""
     result = {}
     for row in rows:
         native = targets.get(row["target_id"])
-        if native is None or row["state"] != "active":
+        if native is None or row["state"] == "missed":
             continue
-        due = instant(row["local"], row["zone"])
-        if due is not None and due >= now and (native not in result or due < result[native]):
-            result[native] = due
+        if row["state"] == "paused":
+            result.setdefault(native, (None, True, None))
+            continue
+        # A claim, an uncertain outcome or an overdue active occurrence is
+        # neither a future time nor evidence that all schedules are paused.
+        next_due, _, current_start = result.get(native, (None, False, None))
+        if row["state"] == "active":
+            due = instant(row["local"], row["zone"])
+            if due is not None:
+                if due >= now and (next_due is None or due < next_due):
+                    next_due = due
+                # Only a retained event can describe its one-minute calendar
+                # interval. Do not infer delivery from a past or missing row.
+                if due <= now and now - due < timedelta(minutes=1):
+                    current_start = due
+        result[native] = (next_due, False, current_start)
     return result

@@ -2,6 +2,7 @@ import {ROTATION_LABELS,UI_LABELS} from './board-labels.js';
 import {buttonFamily} from './button-families.js';
 import {dialogChrome,savedFeedback,syncDialogChrome,confirmDialogOnEnter} from './dialog-chrome.js';
 import {rotationCategoryOptions,rotationMetadataPages} from './rotation-metadata.js';
+import {rotationMetadataChange,writeRotation} from './rotation-commands.js';
 import {RotationCarousel} from './rotation-components.js';
 import {validateRotation} from './rotation-definition.js';
 import {createUuid} from './original-checkpoint.js';
@@ -10,8 +11,9 @@ import {installCategoryAddOption} from './library-layout.js';
 
 // Transient decisions only. The editor owns the draft and the existing writer
 // owns authority, exact revisions and uncertain outcomes; closing never replays.
-const noteDefinitionIdentity=definition=>[definition.frequency_minutes,definition.duration_minutes,
-  definition.entries.map(entry=>[entry.id,entry.board,entry.message.bits])];
+const definitionIdentity=definition=>[definition.frequency_minutes,definition.duration_minutes,
+  definition.entries.map(({id,board,message,transition})=>[id,board,message.bits,
+    transition===null?null:[transition.strategy,transition.step_interval_ms,transition.step_size]])];
 const matchesPolicy=(scope,policy)=>scope.collection===policy?.collection&&scope.policyRevision===policy.policy_revision;
 const requestPolicy=scope=>({collection:scope.collection,policy_revision:scope.policyRevision});
 const changed=()=>new Error('Rotation Library changed.');
@@ -75,12 +77,19 @@ export class RotationDraftReview {
     if(result.blocked)return result;
     const row=result.entry;
     if(row!==null&&(row.kind!=='rotation'||typeof row.id!=='string'||row.id===original?.id||typeof row.category_id!=='string'
-      ||typeof row.revision!=='string'||!/^([1-9][0-9]*)$/.test(row.revision)||row.trashed!==false||row.can_edit!==true
+      ||typeof row.private!=='boolean'||typeof row.revision!=='string'||!/^([1-9][0-9]*)$/.test(row.revision)||row.trashed!==false||row.can_edit!==true
       ||editor.owner.names.key(row.name)!==editor.owner.names.key(name)))throw changed();
     return result;
   }
   async save(check,{refresh=false}={}){
-    const editor=this.editor,definition=structuredClone(editor.definition()),snapshot=editor.draftSnapshot(),saved=editor.saved;
+    const editor=this.editor,snapshot=editor.draftSnapshot(),saved=editor.saved,copy=editor.copyMetadata;
+    // A linked clean draft already represents the reviewed revision. Only
+    // content saves and collision reviews need to materialize its definition.
+    const clean=saved&&snapshot===editor.cleanDraft;
+    const checkDraft=()=>{
+      check();
+      if(editor.draftSnapshot()!==snapshot||editor.saved!==saved||editor.copyMetadata!==copy)throw new Error('Rotation draft changed.');
+    };
     let categories=await this.readSaveCategories(check);check();
     const original=saved?await editor.request('rotation_metadata',{identity:saved.id},requestPolicy(categories),check):null;check();
     if(saved&&(editor.saved!==saved||original?.id!==saved.id||original.revision!==saved.revision
@@ -124,31 +133,41 @@ export class RotationDraftReview {
               [[UI_LABELS.Cancel,'cancel'],[UI_LABELS.Overwrite,'overwrite','Primary']],previous);check();editor.reviewDialog=dialog;
             if(approved!=='overwrite'){lock(false);name.focus();return;}
             const fresh=(await this.readSaveCollision(normalized,original,categories,check)).entry;
-            if(fresh?.id!==target.id||fresh.revision!==target.revision||fresh.category_id!==target.category_id||fresh.name!==target.name)throw changed();
+            if(fresh?.id!==target.id||fresh.revision!==target.revision||fresh.category_id!==target.category_id||fresh.name!==target.name||fresh.private!==target.private)throw changed();
           }
-          if(editor.draftSnapshot()!==snapshot||editor.saved!==saved)throw new Error('Rotation draft changed.');
+          checkDraft();
           const args={identity:target?.id??original?.id??createUuid(),revision:target?.revision??original?.revision??'0',
-            name:target?.name??normalized,category_id:target?.category_id??category.value,private:original?.private===true||target?.private===true,definition};
+            name:target?.name??normalized,category_id:target?.category_id??category.value};
           if(!target&&!categories.entries.some(row=>row.id===category.value))throw new Error('Rotation category changed.');
-          let expectedArchive;
-          if(editor.note&&args.revision!=='0'){
+          const edit=original&&!target?rotationMetadataChange(original,args.name,args.category_id):null;
+          let metadata=clean?edit:null,expectedArchive;
+          const definition=metadata?null:structuredClone(editor.definition());
+          if(!metadata&&args.revision!=='0'){
             previous??=await this.readReviewedDefinition(original,categories,check);
-            expectedArchive=JSON.stringify(noteDefinitionIdentity(previous))!==JSON.stringify(noteDefinitionIdentity(definition));
+            expectedArchive=JSON.stringify(definitionIdentity(previous))!==JSON.stringify(definitionIdentity(definition));
+            if(!expectedArchive)metadata=edit;
           }
+          checkDraft();
+          const privacy=original?.private===true||target?.private===true||copy?.private===true;
+          const change=metadata??{command:'rotation_save',args:{...args,private:privacy,
+            ...(copy&&args.revision==='0'?{tags:[...copy.tags]}:{}),definition}};
           editor.committingSaveDialog=dialog;
-          const result=await (editor.client??editor.owner.client).mutate('rotation_save',args,{expectedGeneration:categories.generation,
-            expectedCollection:categories.collection,expectedPolicyRevision:categories.policyRevision,expectedArchive,...(refresh?{requestDelta:true}:{})});check();
+          const result=await writeRotation(editor.client??editor.owner.client,categories,checkDraft,change,
+            {...(!metadata?{expectedArchive}:{}),...(refresh?{requestDelta:true}:{})});checkDraft();
           if(result.status!=='committed'){finish(false);return;}
           const [receipt]=result.references;
-          if(!receipt||receipt.id!==args.identity||result.references.length>2)throw new Error('Rotation save not confirmed.');
+          if(!receipt||receipt.id!==args.identity||result.references.length>2||metadata&&(
+            result.references.length!==1||receipt.revision!==String(BigInt(args.revision)+1n)))throw new Error('Rotation save not confirmed.');
           let projected=false;
           try{
-            editor.saved={id:args.identity,revision:receipt.revision,category_id:args.category_id};
+            editor.copyMetadata=null;
+            editor.saved={id:args.identity,revision:receipt.revision,category_id:args.category_id,
+              private:privacy};
             editor.host.querySelector('[data-rotation-name]').value=args.name;
             const savedCategory=editor.host.querySelector('[data-rotation-category]');
             savedCategory.replaceChildren?.(...options(categories.entries).map(row=>new Option(row.label,row.id)));
             savedCategory.value=args.category_id;editor.markDraftClean();
-            if(refresh)projected=await editor.applyRotationSaveReceipt(result,{categories,args},check);
+            if(refresh)projected=await editor.applyRotationSaveReceipt(result,{categories,args,prior:metadata?original:null},check);
           }catch{
             // The receipt is verified. Presentation failures can only require a fresh read.
             check();

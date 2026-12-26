@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {styles} from '../../custom_components/vestahome/frontend/styles.js';
-import {roomIcon} from '../../custom_components/vestahome/frontend/library-icons.js';
 
 // Source regressions complement rendered review; they do not prove browser paint or focus.
 const source=name=>readFileSync(new URL('../../custom_components/vestahome/frontend/'+name,import.meta.url),'utf8');
@@ -25,9 +24,6 @@ test('Settings cards keep location at the header edge and counts right aligned w
   assert.match(styles,/\.settings-board-identity\{[^}]*justify-content:space-between/);
   assert.match(styles,/\.settings-category-row>\.muted\{[^}]*text-align:right;[^}]*tabular-nums/);
   assert.ok(!source('category-settings-panel.js').includes('Categories loaded.'));
-  assert.ok(roomIcon(' Kitchen ').includes('M3,2 L3,8 Q3,11'));
-  assert.equal(roomIcon('<unsafe>'),roomIcon('Living room'));
-  assert.ok(!roomIcon('<unsafe>').includes('<unsafe>'));
 });
 
 test('Saved row focus includes its category, edit mode suppresses group outlines and Add looks like a button',()=>{

@@ -71,18 +71,3 @@ export function libraryTrashButtons(root) {
   for(const button of root?.querySelectorAll('[data-delete],[data-purge],[data-delete-selected],[data-purge-selected],[data-category-remove],[data-saved-action="delete"],[data-deleted-action="purge"],[data-template-delete],[data-template-purge]')||[])
     trashButton(button,button.getAttribute('aria-label')||button.title||button.textContent,{iconOnly:true});
 }
-
-// Original VestaHome room geometries, shared visually with WPF RoomIcons.
-const roomPaths=Object.freeze({
-  living:'M3,13 L3,20 21,20 21,13 18,13 18,9 6,9 6,13 Z M6,13 L6,16 18,16 18,13 M5,20 L5,23 M19,20 L19,23',
-  kitchen:'M3,2 L3,8 Q3,11 7,11 Q11,11 11,8 L11,2 M7,2 L7,23 M19,2 Q15,7 15,13 L19,13 19,23 M19,2 L19,13',
-  office:'M2,3 L22,3 22,16 2,16 Z M12,16 L12,21 M7,21 L17,21 M4,7 L20,7',
-  studio:'M4,18 L4,6 L18,3 L18,15 M4,6 L18,3 M1,18 A3,2 0 1 0 7,18 A3,2 0 1 0 1,18 M15,15 A3,2 0 1 0 21,15 A3,2 0 1 0 15,15',
-  basement:'M2,3 L8,3 8,9 14,9 14,15 20,15 20,21 23,21 M2,7 L2,23 23,23',
-  bedroom:'M2,5 L2,23 M2,17 L22,17 22,23 M2,11 L8,11 8,17 M8,11 L19,11 Q22,11 22,14 L22,17 M4,8 L7,8 7,11 4,11 Z',
-  bar:'M3,3 L21,3 12,13 Z M12,13 L12,22 M7,22 L17,22 M7,7 L17,7',
-});
-export function roomIcon(location){
-  const key=location?.trim().toLowerCase(),path=Object.hasOwn(roomPaths,key)?roomPaths[key]:roomPaths.living;
-  return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
-}

@@ -6,11 +6,11 @@ from custom_components.vestahome.domain.assistant_playground import (
     VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
     assistant_playground_identity,
 )
-from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.domain.rotation_json import to_data
 from custom_components.vestahome.errors import DeliveryUncertain
 from custom_components.vestahome.playground_presentation import AssistantPlaygroundTarget
 from tests.gateway_interop_history import HistoryFixture
+from tests.test_connected_playground_publication import playground_type
 
 
 class VirtualRotationFixture(HistoryFixture):
@@ -30,14 +30,22 @@ class VirtualRotationFixture(HistoryFixture):
             identity = assistant_playground_identity(coordinator)
             descriptor = AssistantPlaygroundTarget(identity, "interop-virtual-flagship", "Heart")
             self.library.assistant_playground = lambda: descriptor
-            self.target.virtual = True
-            self.target.data = LogicalMessage.blank()
-            self.target.last_update_success = True
-            self.target.async_publish = self.observe(self.target.async_publish)
+            self.virtual_flagship = target = playground_type()(
+                self.library, target_id=descriptor.native, name=lambda: "Interop virtual Flagship"
+            )
+            await target.async_start()
+            self.addAsyncCleanup(target.async_shutdown)
+            dispatch = target._async_publish_captured
+
+            async def delivered(message, **options):
+                await dispatch(message, **options)
+                self.sends.append(message)
+
+            target._async_publish_captured = self.observe(delivered)
             resolve = host.resolve
 
             def route(native):
-                return self.target if native == descriptor.native else resolve(native)
+                return target if native == descriptor.native else resolve(native)
 
             host.resolve = route
             host.publications.context.resolve = route

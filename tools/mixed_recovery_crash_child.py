@@ -15,7 +15,6 @@ from custom_components.vestahome.connected_library_authority import (  # noqa: E
 from custom_components.vestahome.connected_library_repository import ConnectedLibraryRepository  # noqa: E402
 from custom_components.vestahome.connected_mixed_recovery import dispatch  # noqa: E402
 from custom_components.vestahome.connected_role_store import ConnectedRoleStore  # noqa: E402
-from custom_components.vestahome.template_store import TemplateStore  # noqa: E402
 from tools.validate import deny_network  # noqa: E402
 
 
@@ -36,12 +35,9 @@ def main():
     if phase == "before":
 
         def spill(connection):
-            for schema, table, column in (
-                ("main", "items", "revision"),
-                ("recovery_templates", "states", "revision"),
-            ):
-                connection.execute(f"PRAGMA {schema}.cache_size=1")
-                connection.execute(f"UPDATE {schema}.{table} SET {column}={column}")
+            connection.execute("PRAGMA cache_size=1")
+            connection.execute("UPDATE main.items SET revision=revision")
+            connection.execute("UPDATE template_states SET revision=revision")
             crash()
 
         library._before_commit = spill
@@ -50,9 +46,7 @@ def main():
     else:
         raise ValueError("Unknown fixture phase")
     request = json.loads(sys.stdin.read(65536))
-    dispatch(
-        library, TemplateStore(root / "templates.sqlite3"), roles, actor, request, lambda: None
-    )
+    dispatch(library, roles, actor, request, lambda: None)
     raise AssertionError("Crash phase not reached")
 
 

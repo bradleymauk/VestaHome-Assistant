@@ -8,6 +8,14 @@ from .domain.history import identity
 MAX_REVISION = 2**63 - 1
 
 
+def unique_fields(values):
+    """Reject duplicate members before validating an original or a native save intent."""
+    result = dict(values)
+    if len(result) != len(values):
+        raise ValueError("Invalid original fields.")
+    return result
+
+
 def original_key(owner):
     actor, collection, operation = owner
     if type(actor) is not str or re.fullmatch(r"[a-f0-9]{64}", actor) is None:
@@ -24,7 +32,7 @@ def document(row, *, settings):
         fields.add("kind")
     if (
         set(row) != fields
-        or (kind in ("favorite", "visibility")) != settings
+        or (kind == "visibility") != settings
         or type(row["owner"]) is not list
         or len(row["owner"]) != 3
         or type(row["committed"]) is not bool

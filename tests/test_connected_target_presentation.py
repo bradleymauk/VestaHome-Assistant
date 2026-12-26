@@ -15,19 +15,23 @@ class TargetPresentationTests(unittest.TestCase):
         native, entries, devices = native_fixture()
         entry = entries.entry
         devices.device.name_by_user = "  Front hall  "
-        devices.note_device = SimpleNamespace(name_by_user="Desk Note")
-        physical = capture(native, read_display_names=native.display_name_overrides)
+        devices.note_device = SimpleNamespace(id="note", area_id=None, name_by_user="Desk Note")
+        physical = capture(native)
         self.assertEqual(display_name(physical, entry.entry_id, entry.title), "Front hall")
         self.assertNotIn(NOTE_HISTORY_TARGET, physical)
         for name in ("😀" * 51, "Bad\x00name", "\ud800", "   "):
             with self.subTest(name=repr(name)):
                 devices.device.name_by_user = name
-                projected = capture(native, read_display_names=native.display_name_overrides)
+                projected = capture(native)
                 self.assertEqual(display_name(projected, entry.entry_id, entry.title), entry.title)
         entry.data = {CONF_PLAYGROUND: True}
-        virtual = capture(native, read_display_names=native.display_name_overrides)
+        virtual = capture(native)
         self.assertEqual(display_name(virtual, NOTE_HISTORY_TARGET, "Note"), "Desk Note")
         self.assertEqual(native.capture()[0].name, entry.title)
+        devices.device.name_by_user = "Kitchen"
+        virtual = capture(native)
+        self.assertEqual(display_name(virtual, entry.entry_id, "Primary"), "Kitchen")
+        self.assertEqual(display_name(virtual, NOTE_HISTORY_TARGET, "Note"), "Desk Note")
         self.assertEqual(devices.writes, [])
         self.assertEqual(entries.writes, [])
 

@@ -16,6 +16,10 @@ if TYPE_CHECKING:
 @diagnose_setup("integration")
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register commands once; no entry content or credentials are captured."""
+    from .domain.hashtags import load_hashtag_rules
+
+    await hass.async_add_executor_job(load_hashtag_rules)
+
     from homeassistant.components import websocket_api
 
     from .activity_websocket import websocket_activity_settings
@@ -37,7 +41,6 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     from .library_websocket import websocket_library
     from .note_playground_websocket import setup_note_playground
     from .platform_setup import BOARD_PLATFORMS, PLAYGROUND_PLATFORMS, prepare
-    from .playground_room_setup_websocket import websocket_playground_room_setup
     from .profile_websocket import websocket_profile
     from .publish_actions_host import setup_publish_actions
     from .publish_actions_websocket import websocket_publish_actions
@@ -78,7 +81,6 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     await async_set_discovery_ready(hass, False)
     websocket_api.async_register_command(hass, websocket_send)
     websocket_api.async_register_command(hass, websocket_board_management)
-    websocket_api.async_register_command(hass, websocket_playground_room_setup)
     websocket_api.async_register_command(hass, websocket_get)
     websocket_api.async_register_command(hass, websocket_subscribe)
     websocket_api.async_register_command(hass, websocket_capabilities)
@@ -146,6 +148,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: VestaHomeConfigEntry) ->
     from .domain.configuration import ConnectionDraft, InvalidCredential, InvalidOrigin
     from .entity import PLATFORMS
     from .native_attribution import project
+    from .playground_presentation import sync_entry_device_name
     from .setup_diagnostics import setup_stage
 
     setup_stage("configuration")
@@ -158,6 +161,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: VestaHomeConfigEntry) ->
 
     setup_stage("attribution")
     await project(hass, entry)
+    entry.async_on_unload(entry.add_update_listener(sync_entry_device_name))
 
     if entry.data.get(CONF_PLAYGROUND) is True:
         from homeassistant.const import EVENT_HOMEASSISTANT_STOP

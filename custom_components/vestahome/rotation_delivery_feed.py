@@ -1,4 +1,4 @@
-"""Bounded confirmed delivery journal, owned by the Library transaction."""
+"""Bounded confirmed delivery journal in History."""
 
 from uuid import uuid4
 
@@ -58,6 +58,14 @@ def append(connection, run, *, schema="main"):
         f"DELETE FROM {schema}.rotation_delivery_feed WHERE sequence BETWEEN 1 AND ?",
         (sequence - WINDOW,),
     )
+
+
+def empty(collection, request):
+    """Use the installation cursor before its first durable execution write."""
+    gap = request["after"] is not None and (
+        request["after"] != 0 or request["epoch"] != collection or request["token"] != collection
+    )
+    return dict(epoch=collection, position=0, token=collection, gap=gap, more=False, deliveries=[])
 
 
 def read(connection, request):

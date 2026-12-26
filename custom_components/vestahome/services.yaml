@@ -2,11 +2,11 @@ publish_saved_board:
   name: Publish saved board
   description: Publish a public saved board through VestaHome's existing authorization, Quiet Hours and delivery recovery. Requires an HA administrator or an internal HA automation. Never retries uncertain delivery.
   fields:
-    config_entry_id:
+    device_id:
       name: Board
       required: true
       selector:
-        config_entry:
+        device:
           integration: vestahome
     saved_board_id:
       name: Saved board
@@ -20,11 +20,11 @@ start_rotation:
   name: Start saved rotation
   description: Start a public saved rotation. Quiet Hours or an existing run requiring confirmation must be reviewed in VestaHome. Starting does not mean the rotation has finished.
   fields:
-    config_entry_id:
+    device_id:
       name: Board
       required: true
       selector:
-        config_entry:
+        device:
           integration: vestahome
     rotation_id:
       name: Saved rotation
@@ -37,26 +37,37 @@ stop_rotation:
   name: Stop rotation
   description: Stop future members of a rotation started by HA. This does not undo the displayed board, cancel already dispatched animation or acknowledge uncertain delivery.
   fields:
-    config_entry_id:
+    device_id:
       name: Board
       required: true
       selector:
-        config_entry:
+        device:
           integration: vestahome
 refresh_board:
   name: Refresh board
   description: Request a read through the existing coordinator. This does not publish or change the board.
   fields:
-    config_entry_id:
+    device_id:
       name: Board
       required: true
       selector:
-        config_entry:
+        device:
           integration: vestahome
 publish_from_action:
   name: Publish from selected action
   description: Publish a logical board from a script or automation selected in VestaHome Assistant. Existing admission and rotation rules apply. Follow-up publish actions are suppressed. Other call contexts are rejected.
   fields:
+    operation:
+      name: Publication operation ID
+      description: Unique UUID for this one delivery. Retain it to check delivery after a lost reply.
+      required: true
+      selector:
+        text:
+    original_only:
+      name: Check original outcome
+      description: Omit the message and enable this to check a previous operation without publishing.
+      selector:
+        boolean:
     entry_id:
       name: Vestaboard entry ID
       required: true
@@ -64,7 +75,6 @@ publish_from_action:
         text:
     message:
       name: Logical board message
-      description: A complete six-by-twenty-two logical message in the VestaHome message JSON format.
-      required: true
+      description: Required to publish. Supply a complete logical Flagship or Note message in the VestaHome message JSON format.
       selector:
         object:

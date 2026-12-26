@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -47,6 +48,18 @@ from tests.test_board_settings import draft
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 
 NOW = datetime(2026, 10, 19, 12, tzinfo=UTC)
+
+
+def original_reference(payload):
+    return {
+        "op": "original",
+        "request": {
+            "op": payload["op"],
+            "store_id": payload["store_id"],
+            "request_id": payload["request_id"],
+            "fingerprint": hashlib.sha256(encode(payload).encode()).hexdigest(),
+        },
+    }
 
 
 def board():
@@ -115,7 +128,7 @@ class ScheduleStoreTests(unittest.TestCase):
     def setUp(self):
         directory = TemporaryDirectory(prefix="vestahome-schedules-")
         self.addCleanup(directory.cleanup)
-        self.path = Path(directory.name) / "schedules.sqlite3"
+        self.path = Path(directory.name) / "publication.sqlite3"
         self.store = ScheduleStore(self.path)
         self.state = self.store.initialize()
 
@@ -140,6 +153,27 @@ class ScheduleStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ScheduleError, "schedule_operation_reused"):
             self.store.mutate(altered, NOW, "UTC")
 
+    def test_native_quiet_settings_reopen_with_original_and_reject_stale_policy(self):
+        policy = default_quiet()
+        policy["enabled"] = True
+        policy["periods"][6] = {"enabled": True, "start": "22:30", "end": "06:15"}
+        change = request(self.state, "quiet", quiet=policy)
+        with patch.object(self.store, "_after_commit", side_effect=ScheduleError("lost_reply")):
+            with self.assertRaisesRegex(ScheduleError, "lost_reply"):
+                dispatch(self.store, encode(change), "UTC")
+
+        reopened = ScheduleStore(self.path)
+        receipt = json.loads(dispatch(reopened, encode(original_reference(change)), "UTC"))
+        self.assertEqual(receipt["original_outcome"], "committed")
+        self.assertEqual(receipt["operation_id"], change["request_id"])
+        stale = request(self.state, "quiet", quiet=default_quiet())
+        with self.assertRaisesRegex(ScheduleError, "stale_schedules"):
+            dispatch(reopened, encode(stale), "UTC")
+        current = json.loads(dispatch(reopened, '{"op":"list"}', "UTC"))
+        self.assertEqual(current["generation"], str(int(change["generation"]) + 1))
+        self.assertEqual(current["quiet"], policy)
+        self.assertEqual(len(reopened.snapshot()["receipts"]), 1)
+
     def test_visibility_admission_reads_only_active_matching_occurrences(self):
         target = self.create(repeat="daily")
         inactive = self.create(target="paused")
@@ -148,6 +182,13 @@ class ScheduleStoreTests(unittest.TestCase):
         candidate = self.store.read_active_targets({"synthetic", "paused"})
         self.assertEqual([entry["id"] for entry in candidate["entries"]], [target["id"]])
         self.assertEqual(candidate["receipts"], [])
+        with patch.object(schedule_rows, "_decode_row", side_effect=AssertionError("full read")):
+            public = self.store.read_status_targets({"synthetic", "paused"})
+        self.assertEqual(
+            {entry["id"]: entry["state"] for entry in public["entries"]},
+            {target["id"]: "active", inactive["id"]: "paused"},
+        )
+        self.assertEqual(public["receipts"], [])
         self.assertEqual(
             next(row for row in self.store.snapshot()["entries"] if row["id"] == inactive["id"])[
                 "state"
@@ -207,6 +248,23 @@ class ScheduleStoreTests(unittest.TestCase):
         self.assertEqual(decode.call_count, 2)
         self.assertEqual(scope["receipts"], [])
         self.assertEqual(scope["note_receipts"], [])
+        with patch.object(
+            schedule_rows, "_decode_row", side_effect=AssertionError("list opened a frame")
+        ):
+            listed = json.loads(dispatch(self.store, '{"op":"list"}', "UTC"))
+            status = self.store.read_status_targets({VIRTUAL_NOTE_PLAYBACK_TARGET_ID})
+        self.assertEqual([row["id"] for row in status["entries"]], [selected["id"]])
+        self.assertEqual([row["state"] for row in status["note_entries"]], ["active", "paused"])
+        self.assertTrue(
+            all("message" not in item for item in status["entries"] + status["note_entries"])
+        )
+        self.assertEqual(status["receipts"], [])
+        self.assertEqual(status["note_receipts"], [])
+        self.assertEqual(
+            {entry["id"]: entry["content_kind"] for entry in listed["entries"]}[selected["id"]],
+            "rotation",
+        )
+        self.assertTrue(all("message" not in entry for entry in listed["entries"]))
         self.assertNotIn(board_id, [row["id"] for row in self.store.read_due(NOW)["entries"]])
         with closing(self.store._connect(readonly=True)) as connection:
             rows = connection.execute(
@@ -263,7 +321,7 @@ class ScheduleStoreTests(unittest.TestCase):
         before = self.store.snapshot()
         with (
             patch.object(
-                self.store, "_read_checked_payload", wraps=self.store._read_checked_payload
+                self.store, "_read_checked_state", wraps=self.store._read_checked_state
             ) as ledgers,
             patch.object(schedule_rows, "_decode_row", wraps=schedule_rows._decode_row) as decode,
         ):
@@ -279,18 +337,18 @@ class ScheduleStoreTests(unittest.TestCase):
 
         rollback = sqlite3.OperationalError("synthetic read-only rollback")
         rollback.sqlite_errorcode = sqlite3.SQLITE_READONLY_ROLLBACK
-        original_read = self.store._read_checked_payload
+        original_read = self.store._read_checked_state
         recovered = []
 
-        def read_after_rollback(connection, schema):
-            recovered.append(schema)
+        def read_after_rollback(connection, *, optional=False):
+            recovered.append(connection.execute("PRAGMA query_only").fetchone())
             if len(recovered) == 1:
                 raise rollback
-            return original_read(connection, schema)
+            return original_read(connection, optional=optional)
 
-        with patch.object(self.store, "_read_checked_payload", side_effect=read_after_rollback):
+        with patch.object(self.store, "_read_checked_state", side_effect=read_after_rollback):
             self.assertIsNone(self.store.claim(create["id"], 1, review_only=True)[0])
-        self.assertEqual(recovered, ["main", "main"])
+        self.assertEqual(recovered, [(0,), (0,)])
         self.assertEqual(ScheduleStore(self.path).snapshot(), before)
 
     def test_schedule_reads_existing_note_occurrence_and_original_without_rewriting(self):
@@ -405,7 +463,7 @@ class ScheduleStoreTests(unittest.TestCase):
         recovered = json.loads(
             dispatch(
                 ScheduleStore(self.path),
-                json.dumps({"op": "original", "request": json.loads(payload)}),
+                json.dumps(original_reference(json.loads(payload))),
                 "UTC",
             )
         )
@@ -480,6 +538,35 @@ class ScheduleStoreTests(unittest.TestCase):
                 self.store.mutate(payload, NOW, "UTC")
         reopened = ScheduleStore(self.path)
         self.assertEqual(len(reopened.mutate(payload, NOW, "UTC")["entries"]), 1)
+        manual = request(
+            reopened.snapshot(),
+            "publish_now",
+            id=payload["id"],
+            revision=1,
+            override_quiet=False,
+            confirm=True,
+        )
+        captured, _ = reopened.claim(payload["id"], 1, manual=True, request=manual)
+        pending = reopened.snapshot()
+
+        def interrupt_receipt(connection, _schema, kind, key, *_):
+            self.assertEqual((kind, key), ("receipts", manual["request_id"]))
+            self.assertIsNone(
+                connection.execute(
+                    "SELECT id FROM schedule_occurrences WHERE id=?", (payload["id"],)
+                ).fetchone()
+            )
+            raise ScheduleError("synthetic")
+
+        with (
+            patch.object(schedule_rows, "_write_row", side_effect=interrupt_receipt) as fault,
+            self.assertRaisesRegex(ScheduleError, "synthetic"),
+        ):
+            reopened.finish(captured, "published", NOW)
+        fault.assert_called_once()
+        self.assertEqual(ScheduleStore(self.path).snapshot(), pending)
+        self.assertEqual(pending["receipts"][-1]["outcome"], "pending")
+        self.assertEqual(pending["entries"][0]["state"], "claimed")
 
     def test_missing_registered_file_corruption_and_replacement_never_reset(self):
         self.path.unlink()
@@ -491,7 +578,7 @@ class ScheduleStoreTests(unittest.TestCase):
 
     def test_corrupt_digest_is_rejected_unchanged(self):
         with closing(sqlite3.connect(self.path, autocommit=True)) as connection:
-            connection.execute("UPDATE state SET digest=?", ("0" * 64,))
+            connection.execute("UPDATE schedule_state SET digest=?", ("0" * 64,))
         before = self.path.read_bytes()
         with self.assertRaises(ScheduleError):
             ScheduleStore(self.path).snapshot()
@@ -516,7 +603,7 @@ class ScheduleStoreTests(unittest.TestCase):
                     self.subTest(kind=kind, moment=moment),
                     TemporaryDirectory(prefix="vestahome-schedule-crash-") as root,
                 ):
-                    path = Path(root) / "schedules.sqlite3"
+                    path = Path(root) / "publication.sqlite3"
                     store = ScheduleStore(path)
                     state = store.initialize()
                     payload = request(state, id=str(uuid4()), definition=definition())
@@ -616,7 +703,7 @@ class ScheduleRuntimeTests(unittest.IsolatedAsyncioTestCase):
         state = await self.worker(self.store.snapshot)
         payload = request(state, id=str(uuid4()), definition=body)
         await self.worker(lambda: dispatch(self.store, json.dumps(payload), "UTC", now=NOW))
-        original = {"op": "original", "request": payload}
+        original = original_reference(payload)
         with patch(
             "custom_components.vestahome.schedule_rows._decode_row",
             wraps=schedule_rows._decode_row,
@@ -627,21 +714,19 @@ class ScheduleRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(receipt["original_outcome"], "committed")
         self.assertNotIn("entries", receipt)
         self.assertEqual(self.sends, [])
-        self.runtime.startup = False
         self.now += timedelta(minutes=1)
         await self.runtime.tick()
         await self.runtime.tick()
         self.assertEqual(self.sends, [(frame, {"strategy": "column"})])
-        mismatch = original | {"request": payload | {"id": str(uuid4())}}
+        mismatch = original_reference(payload | {"id": str(uuid4())})
         with self.assertRaisesRegex(ScheduleError, "schedule_operation_reused"):
             await self.worker(lambda: dispatch(self.store, json.dumps(mismatch), "UTC"))
-        missing = original | {"request": payload | {"request_id": str(uuid4())}}
+        missing = original_reference(payload | {"request_id": str(uuid4())})
         receipt = await self.worker(lambda: dispatch(self.store, json.dumps(missing), "UTC"))
         self.assertIsNone(json.loads(receipt)["original_outcome"])
         self.assertEqual(len(self.sends), 1)
 
     async def test_direct_physical_note_schedule_fences_shared_policy_and_wrong_product(self):
-        self.runtime.startup = False
         self.runtime.direct_note_allowed = lambda: False
         frame = encode_content(NoteMessage.blank())
         for product in ("Note", "Flagship"):
@@ -694,7 +779,6 @@ class ScheduleRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.service.attribution_store = AttributionStore(audit.path)
         self.service._schedules = ScheduleStore(self.store.path)
         self.runtime.resolve = targets.get
-        self.runtime.startup = False
         self.now = NOW + timedelta(minutes=1)
         await self.runtime.tick()
         await self.runtime.tick()
@@ -705,15 +789,16 @@ class ScheduleRuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         directory = TemporaryDirectory(prefix="vestahome-schedule-runtime-")
         self.addCleanup(directory.cleanup)
-        root = Path(directory.name)
+        # Library startup must exclusively create the shared storage directory.
+        root = Path(directory.name) / "content"
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.addCleanup(self.pool.shutdown, wait=True)
-        self.library = InstallationRepository(root / "content" / "library.sqlite3")
-        self.store = ScheduleStore(root / "schedules.sqlite3")
-        await self.worker(self.store.initialize)
+        self.library = InstallationRepository(root / "library.sqlite3")
+        self.store = ScheduleStore(root / "publication.sqlite3")
         self.service = LibraryService(self.library, self.worker, schedules=self.store)
         self.addAsyncCleanup(self.service.async_close)
         await self.service.async_start()
+        await self.worker(self.store.initialize)
         self.now = NOW
         self.sends = []
         self.failure = None
@@ -743,6 +828,196 @@ class ScheduleRuntimeTests(unittest.IsolatedAsyncioTestCase):
         await self.worker(lambda: self.store.mutate(payload, NOW, "UTC"))
         return payload
 
+    async def test_held_note_frame_review_cannot_stall_an_independent_due_board(self):
+        from contextlib import asynccontextmanager
+
+        release, reviewing, published = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        @asynccontextmanager
+        async def review(*_args, **_kwargs):
+            reviewing.set()
+            await release.wait()
+            yield None
+
+        async def publish(_message, *, admission, **_options):
+            admission()
+            published.set()
+
+        self.runtime.virtual_note_host = SimpleNamespace(
+            note_playground=SimpleNamespace(review_scheduled_frame=review),
+            connected_library=None,
+        )
+        self.target.async_publish = publish
+        await self.create(target="physical")
+        await self.create(target="another", local="2026-10-19T12:02")
+        self.now += timedelta(minutes=1)
+        task = asyncio.create_task(self.runtime.tick())
+        try:
+            await asyncio.wait_for(reviewing.wait(), 5)
+            await asyncio.wait_for(published.wait(), 5)
+            published.clear()
+            self.now += timedelta(minutes=1)
+            await asyncio.wait_for(self.runtime.tick(), 5)
+            self.assertTrue(published.is_set())
+            self.assertFalse(task.done())
+        finally:
+            release.set()
+            await task
+        self.assertEqual((await self.worker(self.store.snapshot))["entries"], [])
+
+    async def test_real_clock_observes_next_minute_during_an_earlier_delivery(self):
+        entered, release, other = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        sent = []
+
+        def target(name):
+            async def publish(_message, *, admission, **_options):
+                admission()
+                sent.append(name)
+                if name == "first":
+                    entered.set()
+                    await release.wait()
+                else:
+                    other.set()
+
+            return SimpleNamespace(closed=False, virtual=False, async_publish=publish)
+
+        self.runtime.resolve = {name: target(name) for name in ("first", "second")}.get
+        await self.create(target="first")
+        await self.create(target="second", local="2026-10-19T12:02")
+        self.now += timedelta(minutes=1)
+        self.runtime.start()
+        try:
+            await asyncio.wait_for(entered.wait(), 5)
+            self.now += timedelta(minutes=1)
+            self.runtime.wake.set()
+            await asyncio.wait_for(other.wait(), 5)
+            await self.runtime.tick()
+            self.assertEqual(sent, ["first", "second"])
+            self.assertFalse(self.runtime.idle.is_set())
+            self.now += timedelta(minutes=1, seconds=2)
+        finally:
+            release.set()
+            await asyncio.wait_for(self.runtime.idle.wait(), 5)
+        self.service._schedules = ScheduleStore(self.store.path)
+        await self.runtime.tick()
+        self.assertEqual(sent, ["first", "second"])
+        self.assertEqual((await self.worker(self.runtime.store.snapshot))["entries"], [])
+
+    async def test_held_manual_schedule_reserves_only_its_own_target(self):
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def hold(_message, *, admission, **_options):
+            admission()
+            entered.set()
+            await release.wait()
+
+        first = SimpleNamespace(closed=False, virtual=False, async_publish=hold)
+        self.runtime.resolve = {"first": first, "second": self.target}.get
+        created = await self.create(target="first")
+        await self.create(target="second")
+        state = await self.worker(self.store.snapshot)
+        row = next(row for row in state["entries"] if row["id"] == created["id"])
+        payload = json.dumps(
+            request(
+                state,
+                "publish_now",
+                id=row["id"],
+                revision=row["revision"],
+                override_quiet=False,
+                confirm=True,
+            )
+        )
+        task = asyncio.create_task(self.runtime.manual(payload))
+        try:
+            await asyncio.wait_for(entered.wait(), 5)
+            self.now += timedelta(minutes=1)
+            await self.runtime.tick()
+            self.assertEqual(len(self.sends), 1)
+            (pending,) = (await self.worker(self.store.snapshot))["entries"]
+            self.assertEqual((pending["target_id"], pending["state"]), ("first", "claimed"))
+        finally:
+            release.set()
+            response = json.loads(await task)
+        self.assertEqual(response["publication_outcome"], "published")
+        self.assertEqual(
+            (await self.worker(ScheduleStore(self.store.path).snapshot))["entries"], []
+        )
+
+    async def test_held_target_does_not_delay_eight_same_minute_peers_or_replay(self):
+        release, others = asyncio.Event(), asyncio.Event()
+        delivered, targets = [], {}
+
+        def board_for(identity):
+            async def publish(_message, *, admission, **_options):
+                admission()
+                if identity == "board-0":
+                    await release.wait()
+                delivered.append(identity)
+                if len(delivered) == 8:
+                    others.set()
+
+            return SimpleNamespace(closed=False, virtual=False, async_publish=publish)
+
+        for index in range(9):
+            identity = f"board-{index}"
+            targets[identity] = board_for(identity)
+            await self.create(target=identity)
+        self.runtime.resolve = targets.get
+        self.now += timedelta(minutes=1)
+        task = asyncio.create_task(self.runtime.tick())
+        try:
+            await asyncio.wait_for(others.wait(), 5)
+            self.assertCountEqual(delivered, list(targets)[1:])
+            self.assertFalse(task.done())
+        finally:
+            release.set()
+            await task
+        self.service._schedules = ScheduleStore(self.store.path)
+        await self.runtime.tick()
+        self.assertCountEqual(delivered, targets)
+        self.assertEqual((await self.worker(self.runtime.store.snapshot))["entries"], [])
+
+    async def test_cancelled_board_claim_drains_without_delivery_or_recovery_send(self):
+        for frame in (LogicalMessage.blank(), NoteMessage.blank()):
+            product = "Note" if type(frame) is NoteMessage else "Flagship"
+            self.target.product = product
+            state = await self.worker(self.store.snapshot)
+            payload = request(
+                state,
+                id=str(uuid4()),
+                definition=definition(target=product) | {"message": encode_content(frame)},
+            )
+            await self.worker(lambda payload=payload: self.store.mutate(payload, NOW, "UTC"))
+            self.now = NOW + timedelta(minutes=1)
+            entered, release = asyncio.Event(), asyncio.Event()
+            call = self.runtime.call
+
+            async def delay_claim(
+                method, *args, call=call, entered=entered, release=release, **kwargs
+            ):
+                result = await call(method, *args, **kwargs)
+                if method == self.store.claim:
+                    entered.set()
+                    await release.wait()
+                return result
+
+            with patch.object(self.runtime, "call", delay_claim):
+                task = asyncio.create_task(self.runtime.tick())
+                try:
+                    await asyncio.wait_for(entered.wait(), 5)
+                    task.cancel()
+                    await asyncio.sleep(0)
+                    self.assertFalse(task.done())
+                finally:
+                    release.set()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await asyncio.wait_for(task, 5)
+            self.store = self.service._schedules = ScheduleStore(self.store.path)
+            row = (await self.worker(self.store.snapshot))["entries"][-1]
+            self.assertEqual((row["state"], row["reason"]), ("missed", "target_unavailable"))
+            await self.runtime.tick()
+            self.assertEqual(self.sends, [])
+
     async def test_due_once_publishes_exactly_once_and_remains_complete_after_restart(self):
         await self.create()
         await self.runtime.tick()
@@ -751,6 +1026,78 @@ class ScheduleRuntimeTests(unittest.IsolatedAsyncioTestCase):
         await self.runtime.tick()
         self.assertEqual(len(self.sends), 1)
         self.assertEqual((await self.worker(self.store.snapshot))["entries"], [])
+
+    async def test_retired_due_window_and_worker_claim_leave_the_occurrence_active(self):
+        await self.create()
+        self.now += timedelta(minutes=1)
+        original = await self.worker(self.store.snapshot)
+        read_due = self.store.read_due
+
+        def retire_during_read(observed):
+            value = read_due(observed)
+            self.runtime.invalidate()
+            return value
+
+        with patch.object(self.store, "read_due", side_effect=retire_during_read):
+            self.assertIsNone(await self.runtime.tick())
+        self.assertEqual(await self.worker(self.store.snapshot), original)
+
+        with patch.object(
+            self.store, "_before_commit", side_effect=lambda _: self.runtime.invalidate()
+        ):
+            self.assertIsNone(await self.runtime.tick())
+        self.assertEqual(await self.worker(self.store.snapshot), original)
+        self.assertEqual(self.sends, [])
+
+        await self.runtime.tick()
+        await self.runtime.tick()
+        self.assertEqual(len(self.sends), 1)
+        self.assertEqual((await self.worker(self.store.snapshot))["entries"], [])
+
+    async def test_due_exactly_at_cutoff_delivers_both_physical_products_once(self):
+        targets = {}
+        expected = {}
+        for frame in (LogicalMessage.blank(), NoteMessage.blank()):
+            product = "Note" if type(frame) is NoteMessage else "Flagship"
+            for offset, timing in ((-1, "before"), (0, "at"), (1, "after")):
+                identity = f"{product}-{timing}"
+                due = NOW + timedelta(minutes=2 + offset)
+                state = await self.worker(self.store.snapshot)
+                payload = request(
+                    state,
+                    id=str(uuid4()),
+                    definition=definition(target=identity, local=due.strftime("%Y-%m-%dT%H:%M"))
+                    | {"message": encode_content(frame)},
+                )
+                await self.worker(lambda payload=payload: self.store.mutate(payload, NOW, "UTC"))
+
+                async def publish(message, *, admission, sent=identity):
+                    admission()
+                    self.sends.append((sent, message))
+
+                targets[identity] = SimpleNamespace(
+                    closed=False, virtual=False, product=product, async_publish=publish
+                )
+                if offset >= 0:
+                    expected[identity] = frame
+
+        self.now = NOW + timedelta(minutes=2)
+        reopened = ScheduleRuntime(self.service, targets.get, lambda: "UTC", clock=lambda: self.now)
+        self.addAsyncCleanup(reopened.close)
+        await reopened.tick()
+        await reopened.tick()
+        self.assertCountEqual(
+            self.sends, [(key, frame) for key, frame in expected.items() if key.endswith("-at")]
+        )
+        self.now += timedelta(minutes=1)
+        await reopened.tick()
+        await reopened.tick()
+        self.assertCountEqual(self.sends, list(expected.items()))
+        remaining = (await self.worker(self.store.snapshot))["entries"]
+        self.assertCountEqual(
+            [(row["target_id"], row["reason"]) for row in remaining],
+            [("Flagship-before", "startup_overdue"), ("Note-before", "startup_overdue")],
+        )
 
     async def test_physical_products_keep_the_same_due_outcome_after_a_lost_device_reply(self):
         targets = {}
@@ -797,7 +1144,6 @@ class ScheduleRuntimeTests(unittest.IsolatedAsyncioTestCase):
         await self.create(target="other")
         self.runtime.target_visible = lambda target: target != "synthetic"
         await self.runtime.pause_for_visibility({"synthetic"})
-        self.runtime.startup = False
         self.now += timedelta(minutes=1)
         await self.runtime.tick()
         self.assertEqual(len(self.sends), 1)
@@ -807,10 +1153,50 @@ class ScheduleRuntimeTests(unittest.IsolatedAsyncioTestCase):
         row = (await self.worker(self.store.snapshot))["entries"][0]
         self.assertEqual((row["id"], row["state"]), (hidden["id"], "paused"))
 
+    async def test_hide_settles_before_first_schedule_is_created(self):
+        for existing_publication in (False, True):
+            with self.subTest(existing_publication=existing_publication):
+                directory = self.store.path.parent / str(existing_publication)
+                directory.mkdir()
+                schedules = ScheduleStore(directory / "publication.sqlite3")
+                self.service._schedules = schedules
+                if existing_publication:
+                    await self.worker(schedules.history.prepare_capture)
+                store = BoardSettingsStore(directory)
+                before = BoardSettings().edit(
+                    draft(preferred="synthetic", keys=("synthetic",)), {"synthetic"}
+                )
+                await self.worker(partial(store.save, BoardSettings(), before))
+                after = before.edit(
+                    draft(before, preferred="synthetic", keys=("synthetic",)),
+                    {"synthetic"},
+                    hidden_entry_ids=["synthetic"],
+                )
+                native = (NativeBoardSettings("synthetic", "Example", True, None, None, False),)
+                intent = BoardSaveIntent(before, after, native, native)
+                await self.worker(partial(store.replace_intent, None, intent))
+
+                def revoke():
+                    raise BoardSettingsError("unauthorized")
+
+                if existing_publication:
+                    with self.assertRaisesRegex(LibraryError, "unauthorized"):
+                        await self.runtime.pause_for_visibility(
+                            {"synthetic"}, board_settings=(store, intent), admit=revoke
+                        )
+                    self.assertEqual(await self.worker(store.load), before)
+                await self.runtime.pause_for_visibility(
+                    {"synthetic"}, board_settings=(store, intent)
+                )
+                self.assertEqual(await self.worker(store.load), after)
+                self.assertIsNone(after.preferred)
+                self.assertEqual(await self.worker(schedules.snapshot), {"state": "uninitialized"})
+                self.assertEqual(self.sends, [])
+
     async def test_hide_commits_settings_and_schedule_together_and_recovers_original(self):
         published = await self.create(repeat="daily")
         unrelated = await self.create(target="other")
-        store = BoardSettingsStore(self.store.path.parent / "board-settings")
+        store = BoardSettingsStore(self.store.path.parent)
         before = BoardSettings().edit(
             draft(preferred="synthetic", keys=("synthetic",)), {"synthetic"}
         )
@@ -840,6 +1226,23 @@ class ScheduleRuntimeTests(unittest.IsolatedAsyncioTestCase):
             rows = (await self.worker(ScheduleStore(self.store.path).snapshot))["entries"]
             return current, {row["id"]: row["state"] for row in rows}
 
+        self.assertEqual(store.path, self.store.path)
+
+        def reject_after_staging(connection):
+            self.assertEqual(
+                [row[1] for row in connection.execute("PRAGMA database_list")], ["main"]
+            )
+            self.assertEqual(store._read(connection), after)
+            raise OSError("interrupted after staging")
+
+        with (
+            patch.object(self.store, "_before_commit", side_effect=reject_after_staging),
+            self.assertRaises(LibraryError),
+        ):
+            await settle(store)
+        self.assertEqual(
+            await reopened(), (before, {published["id"]: "active", unrelated["id"]: "active"})
+        )
         with self.assertRaisesRegex(LibraryError, "unauthorized"):
             await settle(store, revoke)
         self.assertEqual(authority_checks, [asyncio.get_running_loop()])
@@ -919,9 +1322,55 @@ class ScheduleRuntimeTests(unittest.IsolatedAsyncioTestCase):
         await self.runtime.tick()
         self.assertEqual(len(self.sends), 2)
 
+    async def test_late_collision_cannot_dispatch_after_clock_moves_back(self):
+        await self.create(repeat="daily")
+        await self.create(local="2026-10-20T12:01")
+        await self.runtime.tick()
+        self.now = NOW + timedelta(minutes=1)
+        await self.runtime.tick()
+        self.sends.clear()
+
+        due = self.now + timedelta(days=1)
+        late = due + timedelta(minutes=2)
+        # Move back while loading candidates, before the first planning check.
+        clock = iter((late,))
+        self.runtime.clock = lambda: next(clock, due)
+        await self.runtime.tick()
+        self.assertEqual(self.sends, [])
+        rows = (await self.worker(self.store.snapshot))["entries"]
+        self.assertEqual(
+            sorted((row["state"], row["reason"], row["local"]) for row in rows),
+            [
+                ("active", "", "2026-10-21T12:01"),
+                ("missed", "late", "2026-10-20T12:01"),
+                ("missed", "late", "2026-10-20T12:01"),
+            ],
+        )
+        await self.runtime.tick()
+        self.assertEqual(self.sends, [])
+
+    async def test_due_collision_waits_when_clock_moves_back_before_delivery(self):
+        await self.create(repeat="daily")
+        await self.create(local="2026-10-20T12:01")
+        self.now = NOW + timedelta(minutes=1)
+        await self.runtime.tick()
+        self.sends.clear()
+        due = self.now + timedelta(days=1)
+        earlier = due - timedelta(seconds=1)
+        clock = iter((due, due, earlier, earlier))
+        self.runtime.clock = lambda: next(clock, due)
+        await self.runtime.tick()
+        self.assertEqual(self.sends, [])
+        entries = (await self.worker(self.store.snapshot))["entries"]
+        self.assertEqual([row["state"] for row in entries], ["active", "active"])
+        await self.runtime.tick()
+        await self.runtime.tick()
+        self.assertEqual(len(self.sends), 1)
+
     async def test_startup_overdue_and_interrupted_claim_never_send(self):
         await self.create()
-        self.now += timedelta(minutes=1)
+        self.now += timedelta(minutes=1, seconds=1)
+        self.runtime.advance_due_cutoff()
         await self.runtime.tick()
         state = await self.worker(self.store.snapshot)
         self.assertEqual(state["entries"][0]["reason"], "startup_overdue")
@@ -1211,11 +1660,13 @@ class ScheduleRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_busy_startup_sweep_cannot_turn_overdue_work_into_an_automatic_send(self):
         await self.create()
-        self.now += timedelta(minutes=1)
+        self.now += timedelta(minutes=1, seconds=1)
+        self.runtime.advance_due_cutoff()
+        cutoff = self.runtime.started_at
         with patch.object(self.store, "claim", side_effect=ScheduleError("library_busy")):
             with self.assertRaisesRegex(LibraryError, "library_busy"):
                 await self.runtime.tick()
-        self.assertTrue(self.runtime.startup)
+        self.assertEqual(self.runtime.started_at, cutoff)
         await self.runtime.tick()
         self.assertEqual(self.sends, [])
         self.assertEqual(

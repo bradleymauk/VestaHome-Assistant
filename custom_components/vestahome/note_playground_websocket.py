@@ -6,7 +6,7 @@ from .domain.history import HistoryError, identity
 from .domain.message import NoteMessage, NoteMessageFormatError
 from .library_websocket import _RequestLease
 from .native_publication import capture_native_publication_context, native_virtual_note_publication
-from .note_history_store import open_installed_note
+from .note_history_store import UnavailableNoteStore, open_installed_note
 from .note_playground import STORAGE_KEY, TARGET_ID, NotePlayground
 
 _DATA_KEY = STORAGE_KEY
@@ -14,15 +14,13 @@ _LOGGER = logging.getLogger(__name__)
 _LEASE = "vestahome_note_playground_request"
 
 
-class UnavailableNoteStore:
-    async def async_load(self):
-        raise HistoryError("invalid_note_schedule_ledger")
-
-
 async def setup_note_playground(hass, library):
-    """Admit restored Note storage before the shared scheduler starts."""
+    """Admit Note storage before the shared scheduler starts."""
+    from uuid import uuid4
+
     from .activity import emit, note_activity_entry, update_note_publication_status
     from .publication_activity import capture
+    from .publication_events import PublicationEvents, current
     from .publish_actions_host import KEY as ACTIONS_KEY
 
     def activity(kind, **details):
@@ -31,7 +29,15 @@ async def setup_note_playground(hass, library):
     def action_provider():
         return hass.data.get(ACTIONS_KEY)
 
+    events = PublicationEvents(hass, TARGET_ID, virtual=True)
+
     def publication_status():
+        # Only a new settlement invokes this callback. Replayed outbox rows and
+        # original reads never enter the live automation bus.
+        if (attempt := current(owner)) is None:
+            events.emit(str(uuid4()), "published", activity=False)
+        else:
+            attempt.settle("published", activity=False)
         try:
             if (entry := note_activity_entry(hass)) is not None:
                 update_note_publication_status(hass, entry)
@@ -52,7 +58,26 @@ async def setup_note_playground(hass, library):
         _LOGGER.warning("Playground Assistant Note storage is unavailable.")
         owner = NotePlayground(UnavailableNoteStore())
     else:
+        owner.publication_events = events
         library.history_error = None
+    from .board_management import note_device
+    from .board_settings_host import DATA_KEY
+    from .domain.assistant_playground import ASSISTANT_PLAYGROUND_NOTE_NAME
+    from .playground_presentation import board_display_name
+
+    def native_area():
+        board_owner = hass.data.get(DATA_KEY)
+        manager = getattr(board_owner, "management", None)
+        return note_device(manager.native.capture())[1] if manager is not None else None
+
+    def native_name():
+        entry = note_activity_entry(hass)
+        if entry is None:
+            return ASSISTANT_PLAYGROUND_NOTE_NAME
+        return board_display_name(hass, entry, note=True)
+
+    owner.native_area = native_area
+    owner.native_name = native_name
     hass.data[_DATA_KEY] = owner
     return owner
 
@@ -148,6 +173,7 @@ async def _note_request(
         admission()
         if operation is None:
             result = await owner.snapshot()
+            result = result | {"name": owner.display_name}
         else:
             result = await native_virtual_note_publication(
                 owner,

@@ -20,19 +20,19 @@ test('Virtual Note startup verifies visibility and retires a held read',async()=
   const f=fixture(),hass=f.w._hass,values=new Set(['Blank']);
   hass.user={id:'synthetic-admin',is_admin:true};
   const bits=Array.from({length:3},()=>Array(15).fill('Blank'));
-  const response={target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:1,visible:true,favorite:false,frame:{version:1,rows:3,columns:15,bits}};
+  const response={target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:1,visible:true,frame:{version:1,rows:3,columns:15,bits}};
   hass.callWS=async request=>{
     assert.deepEqual(request,{type:'vestahome/current',product:'Note',entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID});
     return response;
   };
   assert.equal(await f.recovery.verifyVisibleVirtualNote(hass,values),true);
-  response.visible=false;response.favorite=false;
+  response.visible=false;
   assert.equal(await f.recovery.verifyVisibleVirtualNote(hass,values),false);
   let release;
   hass.callWS=()=>new Promise(resolve=>release=resolve);
   const held=f.recovery.verifyVisibleVirtualNote(hass,values);
   f.recovery.stop();
-  release({...response,visible:true,favorite:true});
+  release({...response,visible:true});
   assert.equal(await held,false);
   assert.equal(f.timers.size,0);
 });
@@ -74,7 +74,7 @@ test('Startup recovery discovers readiness on a slow boot without a manual reloa
     :{boards:[],setup_status:'setup_retry'};
   f.recovery.start();
   while(f.timers.size){elapsed+=[...f.timers.values()][0].ms;await f.step();}
-  assert.equal(elapsed,75000);
+  assert.equal(elapsed,71000);
   assert.deepEqual(f.adopted,['native']);
 });
 
@@ -96,8 +96,8 @@ test('Startup retry budget, denied reads and held-read deadline are bounded',asy
   const f=fixture();let reads=0,elapsed=0;
   f.w._hass.callWS=async()=>{reads++;return {boards:[],setup_status:'setup_retry'};};
   f.recovery.start();
-  while(f.timers.size){const delay=[...f.timers.values()][0].ms;assert.ok(delay<=10000);elapsed+=delay;await f.step();}
-  assert.equal(reads,12);assert.equal(elapsed,95000);
+  while(f.timers.size){const delay=[...f.timers.values()][0].ms;assert.ok(delay<=2000);elapsed+=delay;await f.step();}
+  assert.equal(reads,48);assert.equal(elapsed,95000);
   const denied=fixture();denied.w._hass.callWS=async()=>{throw {code:'unauthorized'};};denied.recovery.start();await denied.step();assert.equal(denied.timers.size,0);assert.deepEqual(denied.adopted,[]);
   const held=fixture();let release;held.w._hass.callWS=()=>new Promise(resolve=>release=resolve);held.recovery.start();const task=held.step();assert.equal([...held.timers.values()][0].ms,15000);await held.step();await task;release({boards:[{entry_id:'native'}],setup_status:'ready'});await Promise.resolve();assert.deepEqual(held.adopted,[]);assert.equal(held.timers.size,1);held.recovery.stop();
 });

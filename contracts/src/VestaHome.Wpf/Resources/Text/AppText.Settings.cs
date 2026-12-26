@@ -10,11 +10,19 @@ public static partial class AppText
         "Manage your Vestaboards and application preferences.";
     public const string SettingsApplication = "Application";
     public const string StartupBoard = "Set as startup default";
+    public const string NoPhysicalVestaboards = "no physical Vestaboards configured yet";
+    public const string NoCategories = "no categories";
 
     #endregion
 
     #region WPF only
 
+    public const string BoardNameReviewMissing = "No result was found. Review the current name in Settings. Save again to acknowledge it without sending a change.";
+    public const string BoardNameRecovered = "The earlier rename was confirmed. No new change was sent.";
+    public const string BoardNameAcknowledged = "The current name was acknowledged. No change was sent.";
+    public const string BoardNamePending = "Unconfirmed board rename";
+    public const string BoardNameCheckAgain = "No result was found. Review the current name and check again to acknowledge it without sending a change.";
+    public const string BoardNameInvalid = "Enter a board name of 1 to 100 characters on one line.";
     public const string SettingsAddBoardHelp = "Open Vestaboard setup to add a new Vestaboard.";
     public const string SettingsHeading = "Application settings";
     public const string SettingsHomeAssistant = HomeAssistantApplicationName;
@@ -38,10 +46,6 @@ public static partial class AppText
     public const string EditBoard = "edit Vestaboard";
     public const string SaveBoard = "save Vestaboard";
     public const string ConnectedBoard = Connected;
-#if LOCAL_SIMULATION
-    public const string CreateSampleBoards = "Create sample Vestaboards";
-    public const string CreateSampleBoardsHelp = "Creates three local, credential-free sample boards before a real board is configured.";
-#endif
     public const string SettingsSaveAutomatically = "changes save automatically";
     public const string BoardPollingEnabledLabel = "Enable board monitoring";
     public const string BoardPollingIntervalLabel = "Check every (minutes)";
@@ -50,6 +54,9 @@ public static partial class AppText
     public const string DeleteBoardConfirmationTitle = "Delete this Vestaboard?";
     public const string BoardDeleted = "The Vestaboard was deleted.";
     public const string DeleteBoardConfirmationBody = "This removes its protected connection settings and schedules from VestaHome. Saved boards and History are retained.";
+    public const string DeleteBoardScheduleBlocked = "Review changes to this board, its schedules and any pending publications or Rotations before deleting it.";
+    public const string DeleteBoardChanged = "This board changed. Review it again before deleting it.";
+    public const string DeleteBoardRecovery = "Restart VestaHome to verify the board removal. Publishing is paused until verification finishes.";
     public const string SettingsSaveFailedTitle = "Settings not saved";
     public const string SettingsSaveFailed = ApplicationName + " could not save your settings.";
     public const string AiModelSetupHeading = "AI Model Setup";

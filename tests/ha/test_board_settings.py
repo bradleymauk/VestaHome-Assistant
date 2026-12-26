@@ -30,10 +30,10 @@ async def request(hass, action="read", settings=None, *, admin=True):
 async def test_board_settings_require_admin_before_any_metadata_or_write(hass, loaded):
     assert await async_setup(hass, {})
     store = hass.data[DATA_KEY].store
-    before = await hass.async_add_executor_job(store.backup_snapshot)
+    before = await hass.async_add_executor_job(store._run, store.backup_snapshot)
     result = await request(hass, admin=False)
     assert result["error"]["code"] == "unauthorized"
-    assert await hass.async_add_executor_job(store.backup_snapshot) == before
+    assert await hass.async_add_executor_job(store._run, store.backup_snapshot) == before
 
 
 async def test_save_is_atomic_reopens_and_leaves_current_and_keys_unchanged(hass, loaded):
@@ -77,7 +77,9 @@ async def test_startup_selection_replaces_old_command_and_retains_appearance(has
     selection = dict(
         preferred_entry_id=loaded.entry_id, revision=before["revision"], baseline=before["baseline"]
     )
-    after = (await request(hass, "set_startup", selection))["result"]
+    receipt = (await request(hass, "set_startup", selection))["result"]
+    assert receipt == (await request(hass, "read_workspace"))["result"]
+    after = receipt["boards"]
     assert after["preferred_entry_id"] == loaded.entry_id
     assert after["boards"] == before["boards"]
     stored = await hass.async_add_executor_job(hass.data[DATA_KEY].store.load)

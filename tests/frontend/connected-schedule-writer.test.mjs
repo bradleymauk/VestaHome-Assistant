@@ -1,16 +1,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {browserUser} from './library-session.mjs';
 import {ConnectedScheduleWriter} from '../../custom_components/vestahome/frontend/connected-schedule-writer.js';
 import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID} from '../../custom_components/vestahome/frontend/note-board-settings.js';
 
 const id='11111111-1111-4111-8111-111111111111',operation='22222222-2222-4222-8222-222222222222';
 function fixture(){
-  const state={frames:[],lost:false,missing:false,changed:false},hass={connection:{}},scope={page:{collection:id,store_id:id,generation:'1',entries:[{id,can_edit:true,can_cancel:true,redacted:false,state:'active'}],targets:[{id}]},connection:hass.connection,policy:{collection:id},epoch:1};
-  const reader={scope,epoch:1,getHass:()=>hass,async check(){if(state.changed)throw new Error('Changed policy');},async policy(){return scope.policy;},async list(){return scope.page;},async exchange(frame){state.frames.push(structuredClone(frame));if(frame.op==='schedule_change'){if(state.lost)throw new Error('Lost response');return {};}assert.equal(frame.op,'schedule_original');return state.missing?null:{collection:id,operation_id:operation,outcome:'committed'};}};
+  const state={frames:[],lost:false,missing:false,changed:false},hass={connection:{},user:{...browserUser(),is_admin:true}},scope={page:{collection:id,store_id:id,generation:'1',entries:[{id,can_edit:true,can_cancel:true,redacted:false,state:'active'}],targets:[{id}]},connection:hass.connection,policy:{collection:id},epoch:1};
+  const reader={scope,epoch:1,getHass:()=>hass,async check(){if(state.changed)throw new Error('Changed policy');},async policy(){return scope.policy;},async list(){return scope.page;},async exchange(frame){state.frames.push(structuredClone(frame));if(['schedule_change','schedule_rotation_change'].includes(frame.op)){if(state.lost)throw new Error('Lost response');return {};}assert.equal(frame.op,'schedule_original');return state.missing?null:{collection:id,operation_id:operation,outcome:'committed'};}};
   const writer=new ConnectedScheduleWriter(reader),change={op:'edit',store_id:id,generation:'1',request_id:operation,id,definition:{target_id:id,message:{canary:'frozen'},options:{},local:'2027-01-01T12:00',repeat:'once'}};
   return {writer,reader,state,change};
 }
 
+test('Rotation schedules default to public, respect inherited privacy and retain private edits',async()=>{
+  for(const [op,privateSource,expected] of [['create',false,false],['create',true,true],['edit',false,true]]){
+    const {writer,reader,state,change}=fixture();
+    if(op==='create')reader.scope.page.entries=[];
+    else Object.assign(reader.scope.page.entries[0],{private:true,content_kind:'rotation'});
+    change.definition.message={kind:'rotation'};
+    await writer.change({...change,op,rotationPrivate:privateSource});
+    assert.deepEqual(state.frames.map(frame=>frame.op),['schedule_rotation_change','schedule_original']);
+    assert.equal(state.frames[0].private,expected);
+    assert.ok(!Object.hasOwn(state.frames[0].change,'rotationPrivate'));
+  }
+});
 test('One schedule write uses captured scope, confirms receipt and sends no initialization',async()=>{
   const {writer,state,change}=fixture();await writer.change(change);assert.equal(writer.pending,null);
   assert.deepEqual(state.frames.map(frame=>frame.op),['schedule_change','schedule_original']);assert.equal(state.frames[0].private,false);assert.equal(state.frames[0].confirmed,false);
@@ -91,6 +104,27 @@ test('Fresh activation requires a captured eligible scope and sends only one exp
   reader.exchange=async frame=>{state.frames.push(frame);return {};};
   await writer.initialize();assert.deepEqual(state.frames,[{op:'schedule_initialize',collection:id,store_id:null,generation:null,confirmed:true}]);
   reader.scope.page.has_existing_data=true;await assert.rejects(writer.initialize());assert.equal(state.frames.length,1);
+});
+
+test('Schedule changes stay unsent if this tab cannot verify exclusive recovery storage',async()=>{
+  const {writer,reader,state,change}=fixture(),key=writer.originals.key;
+  const storage=sessionStorage,set=storage.setItem;
+  try{
+    storage.setItem=()=>{};
+    await assert.rejects(writer.change(change),{code:'schedule_checkpoint_unavailable'});
+    assert.equal(writer.pending,null);
+  }finally{storage.setItem=set;}
+  storage.setItem(key,'unreadable');
+  await assert.rejects(writer.change(change),{code:'schedule_checkpoint_unavailable'});
+  assert.equal(storage.getItem(key),'unreadable');
+  storage.removeItem(key);
+  reader.getHass().user.is_admin=false;
+  await assert.rejects(writer.change(change));
+  assert.equal(state.frames.length,0);
+  reader.getHass().user.is_admin=true;
+  await writer.change(change);
+  assert.deepEqual(state.frames.map(frame=>frame.op),['schedule_change','schedule_original']);
+  assert.equal(storage.getItem(key),null);
 });
 
 test('A refreshed browser recovers the same administrator schedule original without a second write',async()=>{

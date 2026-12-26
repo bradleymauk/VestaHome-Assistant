@@ -13,16 +13,16 @@ test('HA workspace opens virtual Note only for a visible shared startup preferen
   const prior=Object.getOwnPropertyDescriptor(globalThis,'location');
   globalThis.location={search:''};
   try{
-    for(const [favorite,preferred,expected,visible=true] of [
-      [true,null,'playground'],[false,null,'playground'],[true,'playground','playground'],
-      [false,VIRTUAL_NOTE_STARTUP_ENTRY_ID,'virtual Note'],
-      [false,VIRTUAL_NOTE_STARTUP_ENTRY_ID,'playground',false],
+    for(const [preferred,expected,visible=true] of [
+      [null,'playground'],['playground','playground'],
+      [VIRTUAL_NOTE_STARTUP_ENTRY_ID,'virtual Note'],
+      [VIRTUAL_NOTE_STARTUP_ENTRY_ID,'playground',false],
     ]){
       const selected=[],requests=[];
       const view=Object.create(VestaHomeView.prototype);
       view._hass={connection:{connected:true},user:{id:'synthetic',is_admin:true},async callWS(request){
         requests.push(request.entry_id);
-        return {target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:0,visible,favorite,
+        return {target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:0,visible,
           frame:{version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))}};
       }};
       view.notePlayground={available:true,active:false,values:new Set(['Blank'])};

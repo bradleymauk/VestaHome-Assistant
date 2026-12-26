@@ -4,14 +4,18 @@ import os
 import stat
 
 from .domain.history import HistoryError, identity
+from .domain.library import LibraryError
 from .history_repository import HistoryRepository, _off_loop
+from .publication_originals import claim_permit, fingerprint, read_permit, settle_permit
 
-REGISTRATION_PREFIX = b"VestaHome History 1\n"
+PUBLICATION_DATABASE = "publication.sqlite3"
+PUBLICATION_REGISTRATION = PUBLICATION_DATABASE + ".registered"
+REGISTRATION_PREFIX = b"VestaHome Publication 1\n"
 REGISTRATION_BYTES = len(REGISTRATION_PREFIX) + 37
 
 
 class HistoryInstallation:
-    """Bind an explicitly initialized History store to a bounded private marker.
+    """Bind the publication store to a bounded private marker.
 
     Initialization must be explicitly requested on the serialized worker. Normal
     startup never creates directories, markers or databases. Interrupted or lost
@@ -49,6 +53,12 @@ class HistoryInstallation:
                 marker.write(REGISTRATION_PREFIX + state.store_id.encode("ascii") + b"\n")
                 marker.flush()
                 os.fsync(marker.fileno())
+                if os.name != "nt":
+                    parent = os.open(self._store._path.parent, os.O_RDONLY | os.O_DIRECTORY)
+                    try:
+                        os.fsync(parent)
+                    finally:
+                        os.close(parent)
                 self._after_registration()
             return self.validate_startup()
         except FileExistsError:
@@ -63,44 +73,33 @@ class HistoryInstallation:
         files, and any existing/partial registration still requires validation.
         """
         _off_loop()
+        if not self._admit_existing():
+            return self.initialize()
+        return None
+
+    def _admit_existing(self):
         if self._ready:
-            return
-        present = []
+            return True
         try:
             for path in (self._store._path, self._marker):
                 try:
                     path.lstat()
                 except FileNotFoundError:
-                    present.append(False)
-                else:
-                    present.append(True)
+                    continue
+                self.validate_startup()
+                return True
+            return False
         except OSError:
             raise HistoryError("history_unavailable") from None
-        if not any(present):
-            return self.initialize()
-        return self.validate_startup()
 
     def validate_startup(self):
         """Validate marker binding and store; missing/partial/foreign never resets."""
         _off_loop()
         self._ready = False
         try:
-            if not stat.S_ISREG(self._marker.lstat().st_mode) or not stat.S_ISREG(
-                self._store._path.lstat().st_mode
-            ):
+            if not stat.S_ISREG(self._store._path.lstat().st_mode):
                 raise HistoryError("invalid_history_registration")
-            with self._marker.open("rb") as source:
-                value = source.read(REGISTRATION_BYTES + 1)
-            if (
-                len(value) != REGISTRATION_BYTES
-                or not value.startswith(REGISTRATION_PREFIX)
-                or not value.endswith(b"\n")
-            ):
-                raise HistoryError("invalid_history_registration")
-            try:
-                expected = identity(value[len(REGISTRATION_PREFIX) : -1].decode("ascii"))
-            except UnicodeError, HistoryError:
-                raise HistoryError("invalid_history_registration") from None
+            expected = self._read_registration()
             state = self._store.validate_startup()
             if state.store_id != expected:
                 raise HistoryError("history_store_changed")
@@ -108,6 +107,22 @@ class HistoryInstallation:
             return state
         except OSError:
             raise HistoryError("history_unavailable") from None
+
+    def _read_registration(self):
+        if not stat.S_ISREG(self._marker.lstat().st_mode):
+            raise HistoryError("invalid_history_registration")
+        with self._marker.open("rb") as source:
+            value = source.read(REGISTRATION_BYTES + 1)
+        if (
+            len(value) != REGISTRATION_BYTES
+            or not value.startswith(REGISTRATION_PREFIX)
+            or not value.endswith(b"\n")
+        ):
+            raise HistoryError("invalid_history_registration")
+        try:
+            return identity(value[len(REGISTRATION_PREFIX) : -1].decode("ascii"))
+        except UnicodeError, HistoryError:
+            raise HistoryError("invalid_history_registration") from None
 
     def list_metadata(self):
         return self.repository.list_metadata()
@@ -117,19 +132,45 @@ class HistoryInstallation:
         from .virtual_board_current import blank_flagship, read_flagship
 
         _off_loop()
-        if not self._ready:
-            for path in (self._store._path, self._marker):
-                try:
-                    path.lstat()
-                except FileNotFoundError:
-                    continue
-                except OSError:
-                    raise HistoryError("history_unavailable") from None
-                self.validate_startup()
-                break
-            else:
-                return blank_flagship()
+        if not self._admit_existing():
+            return blank_flagship()
         return self.repository._run(read_flagship)
+
+    def read_publication_original(self, operation):
+        """Admit and read one exact permit. A wholly absent store stays absent."""
+        _off_loop()
+        try:
+            if not self._admit_existing():
+                return None
+            return self.repository._run(
+                lambda connection, _: read_permit(connection, operation), original_only=True
+            )
+        except ValueError, KeyError, TypeError:
+            raise LibraryError("publication_original_unavailable") from None
+
+    def retain_publication_original(self, actor, receipt, *, first, before_commit=None):
+        """Commit a first claim before delivery, or settle an existing reservation."""
+        _off_loop()
+        try:
+            if first:
+                self.prepare_capture()
+            retain = claim_permit if first else settle_permit
+            return self.repository._run(
+                lambda connection, _: retain(connection, actor, receipt),
+                write=True,
+                before_commit=before_commit,
+                original_only=True,
+            )
+        except LibraryError:
+            raise
+        except ValueError, KeyError, TypeError:
+            raise LibraryError("publication_original_unavailable") from None
+
+    def publication_original_fingerprint(self, check):
+        """Compare retained receipt changes even when History metadata is unchanged."""
+        return self.repository._run(
+            lambda connection, _: fingerprint(connection, check), original_only=True
+        )
 
     def get(self, record_id, revision):
         return self.repository.get(record_id, revision)
@@ -138,7 +179,7 @@ class HistoryInstallation:
         self,
         record,
         status,
-        revision,
+        revision=None,
         *,
         original=None,
         attribution=None,

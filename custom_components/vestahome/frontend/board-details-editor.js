@@ -1,3 +1,4 @@
+import {validBoardName} from './note-board-settings.js';
 import {BOARD_TEXT as T} from './board-management-text.js';
 import {UI_LABELS} from './board-labels.js';
 import {PLUG_ZAP_PATH} from './board-configuration-file.js';
@@ -19,7 +20,7 @@ export function boardDetailField(labelText,control){
 export function validateBoardDetails(fields,{adding=false,physical=true}={}){
   let valid=true;
   const check=(control,condition,message)=>{setBoardFieldError(control,condition?'':message);valid=condition&&valid;};
-  const name=fields.name.value.trim();check(fields.name,Boolean(name)&&[...name].length<=256&&!/[\x00-\x1f\x7f]/u.test(name),T.setupErrors.invalid_name);
+  const name=fields.name.value.trim();check(fields.name,validBoardName(name),T.setupErrors.invalid_name);
   if(adding){fields.boardId.value=fields.boardId.value.trim().toUpperCase();check(fields.boardId,/^[A-Z0-9_-]{1,128}$/.test(fields.boardId.value),T.setupErrors.invalid_board_id);}
   if(physical&&fields.origin.required)check(fields.origin,Boolean(fields.origin.value.trim()),T.setupErrors.invalid_origin);
   if(physical&&fields.pollInterval)check(fields.pollInterval,validBoardPollInterval(Number(fields.pollInterval.value)),T.pollIntervalInvalid);
@@ -34,7 +35,7 @@ export function applyBoardDetailsErrors(fields,values={}){
 export function boardDetailsEditor({fields,adding=false,physical=true,thumbnail,checkAddress,areas=[],hass=null,preferences=true,locationLabel=T.area,showSpecialBit=true}){
   const root=document.createElement('div');root.className='board-details-fields';root.dataset.mode=adding?'add':'edit';
   const field=(label,control)=>boardDetailField(label,control);
-  fields.name.required=true;fields.name.maxLength=256;
+  fields.name.required=true;fields.name.maxLength=100;
   const name=field(T.boardName,fields.name);
   name.dataset.boardField='name';
   if(physical){

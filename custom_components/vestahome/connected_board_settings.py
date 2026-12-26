@@ -23,13 +23,24 @@ from .shared_settings_store import SharedSettingsStore
 class ConnectedBoardSettings:
     """Trusted composition supplies native metadata/context; requests never assign bindings."""
 
-    def __init__(self, library, directory, capture, context, zones, apply=None, rooms=None):
+    def __init__(
+        self,
+        library,
+        directory,
+        capture,
+        context,
+        zones,
+        apply=None,
+        rooms=None,
+        native_revision=None,
+    ):
         self.library, self.directory = library, directory
         self.capture, self.context, self.zones = capture, context, frozenset(zones)
         self.gate = asyncio.Lock()
         self.activation_gate = asyncio.Lock()
         self.apply = apply
         self.rooms = rooms
+        self.native_revision = native_revision
 
     def review(self, context):
         return hashlib.sha256(
@@ -290,6 +301,8 @@ class ConnectedBoardSettings:
                 return dict(
                     collection=context[2], revision=str(shared.revision), application=result
                 )
+            if op == "board_settings_native":
+                return self.native_profile(access, request, participant, shared, request["board"])
             if op in {"board_settings_update", "board_settings_original"}:
                 shared = await self.change(
                     access,
@@ -299,6 +312,7 @@ class ConnectedBoardSettings:
                     admission,
                     fence,
                     register_check,
+                    sync=access.actor.controller or "entry_id" in request,
                 )
                 if shared is None:
                     return None
@@ -321,7 +335,39 @@ class ConnectedBoardSettings:
                 review=None,
             )
 
-    async def change(self, access, request, participant, shared, admission, fence, register_check):
+    def native_profile(self, access, request, participant, shared, board):
+        """Only the native controller mirrors a completed edit. Paired edits are independent."""
+        if (
+            not access.actor.controller
+            or evaluate(access.principal, "ManageDevices", Resource("SharedSettings")) != "Allowed"
+        ):
+            raise LibraryError("connected_unauthorized")
+        target = participant.bindings().native.get(board)
+        if (
+            self.library.shared_settings is not participant
+            or self.native_revision is None
+            or request.get("native_revision") != self.native_revision()
+            or not target
+            or target != request.get("entry_id")
+            or request["revision"] != shared.revision
+        ):
+            raise LibraryError("shared_board_registry_changed")
+        rows = [row for row in self.capture() if row["native"] == target]
+        old = next((row for row in shared.document()["boards"] if row["board"] == board), None)
+        if (
+            len(rows) != 1
+            or old is None
+            or rows[0]["board_id"] != old["board_id"]
+            or rows[0]["device_type"] != old["device_type"]
+        ):
+            raise LibraryError("shared_board_registry_changed")
+        return dict(
+            board=board, **{key: value for key, value in rows[0].items() if key != "native"}
+        )
+
+    async def change(
+        self, access, request, participant, shared, admission, fence, register_check, *, sync=False
+    ):
         actor = "boards_" + access.actor.digest.hex()
         original = await participant.host.lookup(request["operation"], actor, admission)
         if request["op"] == "board_settings_original":
@@ -356,11 +402,19 @@ class ConnectedBoardSettings:
             raise LibraryError("shared_board_unavailable")
 
         def current_target():
+            if sync:
+                if (
+                    self.native_profile(access, request, participant, shared, profile["board"])
+                    != profile
+                ):
+                    raise LibraryError("shared_board_registry_changed")
+                return
             if self.library.shared_settings is not participant or target not in {
                 row["native"] for row in self.capture()
             }:
                 raise LibraryError("shared_board_unavailable")
 
+        current_target()
         register_check(current_target)
         value["boards"] = [
             profile if row["board"] == profile["board"] else row for row in value["boards"]

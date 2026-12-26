@@ -159,7 +159,7 @@ class Peer:
             from tests.gateway_interop_import import ImportFixture
 
             self.native_import = ImportFixture()
-            return await self.native_import.start(self.fixture.execute)
+            return await self.native_import.start(self.fixture.execute, self.fixture.identity)
         if operation == "import-interop-browser-read":
             return await self.native_import.read_browser_settings()
         if operation == "import-interop-prepare-retirement":
@@ -232,8 +232,7 @@ class Peer:
         if value == {"op": "note-hide"}:
             note = self.library.note_playground
             current = await note.snapshot()
-            favorite = await note.set_preferences(current["revision"], favorite=True)
-            return await note.set_preferences(favorite["revision"], visible=False)
+            return await note.set_preferences(current["revision"], visible=False)
         if set(value) == {"op"} and operation in {
             "note-schedule-ready",
             "note-schedule-seed",
@@ -242,8 +241,7 @@ class Peer:
             "note-schedule-resume",
             "note-schedule-due",
             "note-profile",
-            "note-preferences-admin",
-            "note-preferences-reopen",
+            "grant-client-admin",
             "note-library-reopen",
             "note-page-seed",
             "note-page-peer-write",
@@ -352,6 +350,8 @@ class Peer:
                 "prepare",
                 "execute",
                 "reconcile",
+                "direct",
+                "reconcile_direct",
             }:
                 return await interop_reply(self.library_acceptance, request)
             if hasattr(self, "virtual_schedule") and (
@@ -376,7 +376,19 @@ class Peer:
             ):
                 return await interop_reply(self.virtual_rotation, request)
             if hasattr(self, "native_import") and (
-                request.get("op") in {"policy", "target_current", "publish_original"}
+                request.get("op")
+                in {
+                    "client_version",
+                    "customization_get",
+                    "policy",
+                    "rotation_publish_pending",
+                    "targets",
+                    "board_settings",
+                    "target_current",
+                    "publish_prepare",
+                    "publish_execute",
+                    "publish_original",
+                }
                 or request.get("op", "").startswith("physical_board_import_")
             ):
                 result = await self.native_import.exchange(request)
@@ -408,7 +420,9 @@ class Peer:
                 )
                 return {"payload": base64.b64encode(payload).decode("ascii")}
             if hasattr(self, "flagship") and (
-                request.get("op", "").startswith("native_board_edit_visibility_")
+                request.get("op", "").startswith(
+                    ("native_board_edit_visibility_", "native_board_edit_name_")
+                )
                 or request.get("op", "").startswith("publish_")
                 or request.get("op")
                 in {

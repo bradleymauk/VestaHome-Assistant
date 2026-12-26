@@ -11,6 +11,8 @@ from uuid import UUID, uuid4
 from .activity import CONTEXT, SOURCE
 from .connected_library_authority import ServerActor
 from .const import DOMAIN
+from .domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
+from .domain.history import NOTE_HISTORY_TARGET
 from .domain.library import LibraryError
 from .domain.publication import PublicationOutcome
 from .native_action_result import CAPTURE
@@ -43,7 +45,7 @@ async def resolve_publication_target(
 ):
     fields = {"format": 2} if product == "Note" else {}
     targets = await request(connected, actor, check, "targets", collection=collection, **fields)
-    identity = None
+    identity = VIRTUAL_NOTE_PLAYBACK_TARGET_ID if entry_id == NOTE_HISTORY_TARGET else None
     # Public target carriers intentionally omit native entry IDs. Resolve the
     # exact native binding instead of choosing a target by display name.
     if identity is None:
@@ -75,7 +77,8 @@ async def execute(hass, call, *, operation_id=None):
 
     if call.service not in SERVICES:
         raise LibraryError("invalid_operation")
-    expected = {"config_entry_id"} | (
+    selector = "device_id" if "device_id" in call.data else "config_entry_id"
+    expected = {selector} | (
         {"saved_board_id"}
         if call.service == "publish_saved_board"
         else {"rotation_id"}
@@ -88,20 +91,45 @@ async def execute(hass, call, *, operation_id=None):
     user = await hass.auth.async_get_user(user_id) if user_id else None
     if user_id and (user is None or not user.is_admin or not user.is_active):
         raise LibraryError("connected_unauthorized")
-    board = _loaded_board(hass, call.data["config_entry_id"])
+    selected = call.data[selector]
+
+    def resolve_device():
+        if selector == "config_entry_id":
+            return selected, selected
+        from homeassistant.helpers import device_registry
+
+        from .native_board_events import device_scope
+
+        return device_scope(hass, device_registry.async_get(hass).async_get(selected))
+
+    binding = resolve_device()
+    if binding is None:
+        raise LibraryError("publication_target_unavailable")
+    entry_id, native = binding
+    board = _loaded_board(hass, entry_id)
     library = hass.data.get(DATA_KEY)
     if board is None or library is None:
         raise LibraryError("publication_target_unavailable")
     entry, coordinator = board
-    product = getattr(coordinator, "product", "Flagship")
+    entry_product = getattr(coordinator, "product", "Flagship")
+    note = None
+    if native == NOTE_HISTORY_TARGET:
+        from .execution_targets import review_virtual_note_target
+
+        if not getattr(coordinator, "virtual", False):
+            raise LibraryError("publication_target_unavailable")
+        note = review_virtual_note_target(library, VIRTUAL_NOTE_PLAYBACK_TARGET_ID)
+    product = "Note" if note is not None else entry_product
     connected = library.connected_library
 
     def check():
         if (
             user_id
             and (not user.is_admin or not user.is_active)
+            or resolve_device() != binding
+            or entry.entry_id != entry_id
             or not is_current_target(
-                lambda: _loaded_board(hass, entry.entry_id), entry, coordinator, product
+                lambda: _loaded_board(hass, entry.entry_id), entry, coordinator, entry_product
             )
             or hass.data.get(DATA_KEY) is not library
             or library._stop_task is not None
@@ -109,30 +137,46 @@ async def execute(hass, call, *, operation_id=None):
             or library.connected_library is not connected
         ):
             raise LibraryError("connected_unauthorized")
+        if note is not None:
+            note.check(library, None)
 
     check()
     operation = operation_id or str(uuid4())
     if call.service == "refresh_board":
-        await coordinator.async_request_refresh()
+        if note is not None:
+            await note.check_visible(library)
+        else:
+            await coordinator.async_request_refresh()
         check()
         return dict(
-            outcome="refreshed" if coordinator.last_update_success else "failed",
+            outcome="refreshed"
+            if note is not None or coordinator.last_update_success
+            else "failed",
             operation_id=operation,
             retry_safe=True,
         )
-    if connected is None:
-        from .frontend_targets import shared_execution_required
+    from .frontend_targets import shared_execution_required
 
-        native = getattr(getattr(library, "scheduler", None), "native_rotations", None)
+    if call.service == "stop_rotation" and not shared_execution_required(library):
+        scheduler = getattr(library, "scheduler", None)
+        rotations = getattr(scheduler, "native_rotations", None)
         if (
-            call.service != "stop_rotation"
-            or native is None
+            rotations is None
             or getattr(coordinator, "product", None) not in ("Flagship", "Note")
             or getattr(coordinator, "virtual", False)
-            or shared_execution_required(library)
         ):
             raise LibraryError("connected_policy_required")
-        result = await native.stop(entry.entry_id, check)
+
+        def native_check():
+            check()
+            if (
+                library.scheduler is not scheduler
+                or scheduler.native_rotations is not rotations
+                or shared_execution_required(library)
+            ):
+                raise LibraryError("connected_policy_required")
+
+        result = await rotations.stop(entry.entry_id, native_check)
         return dict(
             outcome="idle"
             if result is None
@@ -142,11 +186,13 @@ async def execute(hass, call, *, operation_id=None):
             operation_id=operation,
             retry_safe=False,
         )
+    if connected is None:
+        raise LibraryError("connected_policy_required")
     actor = ServerActor(None, ASSISTANT_ACTOR, ASSISTANT_ACTOR, True)
     policy = await request(connected, actor, check, "policy")
     collection = policy["collection"]
     identity = await resolve_publication_target(
-        connected, actor, check, collection, entry.entry_id, product=product
+        connected, actor, check, collection, native, product=product
     )
     from .publish_actions_host import KEY as ACTIONS_KEY
 
@@ -160,12 +206,19 @@ async def execute(hass, call, *, operation_id=None):
         raise LibraryError("publish_action_rotation_unsupported")
     origin = ACTION_ORIGIN.set(bool(nested))
     context, source = CONTEXT.set(call.context), SOURCE.set("manual")
-    captured = {"entry_id": entry.entry_id}
+    captured = {"entry_id": native}
     capture = CAPTURE.set(captured)
     try:
         if call.service == "stop_rotation":
             return await stop_rotation(
-                library, actor, check, identity, collection, operation, entry.entry_id, coordinator
+                library,
+                actor,
+                check,
+                identity,
+                collection,
+                operation,
+                native,
+                note.owner if note is not None else coordinator,
             )
         rotation = call.service == "start_rotation"
         key = "rotation_id" if rotation else "saved_board_id"
@@ -209,6 +262,9 @@ async def execute(hass, call, *, operation_id=None):
 
                 message = encode(NoteMessage.from_data(message))
             fields.update(message=message, options={}, source_id=saved_id)
+            if note is not None:
+                snapshot = await note.check_visible(library)
+                fields["note_revision"] = str(snapshot["revision"])
         prepared = await request(connected, actor, check, prefix + "publish_prepare", **fields)
         # Automations never manufacture an interactive approval. Quiet Hours
         # and conflicting rotation review remain in the VestaHome workspace.
@@ -268,12 +324,19 @@ async def stop_rotation(
         raise LibraryError("rotation_execution_unavailable")
     target_id = UUID(identity)
     schedules = library.connected_schedules
-    binding = schedules.bindings()
+    is_note = native_entry == NOTE_HISTORY_TARGET and identity == VIRTUAL_NOTE_PLAYBACK_TARGET_ID
+    binding = None if is_note else schedules.bindings()
     provider = getattr(library, "assistant_playground", None)
     virtual = provider() if provider else None
-    physical = identity in binding.available and binding.native[identity] == native_entry
-    if not physical and not (
-        virtual and virtual.identity == identity and virtual.native == native_entry
+    physical = (
+        binding is not None
+        and identity in binding.available
+        and binding.native[identity] == native_entry
+    )
+    if (
+        not is_note
+        and not physical
+        and not (virtual and virtual.identity == identity and virtual.native == native_entry)
     ):
         raise LibraryError("publication_target_unavailable")
 
@@ -283,8 +346,9 @@ async def stop_rotation(
             host.closed
             or library.connected_rotations is not host
             or library.connected_schedules is not schedules
-            or schedules.bindings() is not binding
-            or host.resolve(native_entry) is not coordinator
+            or (not is_note and schedules.bindings() is not binding)
+            or (library.note_playground if is_note else host.resolve(native_entry))
+            is not coordinator
             or library.service._startup_collection != collection
             or getattr(library, "assistant_playground", None) is not provider
             or provider is not None
@@ -317,6 +381,7 @@ async def stop_rotation(
                         access=access,
                         write=write,
                         before_commit=commit if write else None,
+                        rotation=True,
                     )
 
                 store = RotationRuns(transaction, host.available)
@@ -406,7 +471,9 @@ def setup(hass):
                 )
             return result if call.return_response else None
 
-        fields = {probatio.Required("config_entry_id"): str}
+        # Existing entry-directed automations address the entry's primary board.
+        # The editor offers the device picker. execute() rejects both or neither.
+        fields = {probatio.Optional("device_id"): str, probatio.Optional("config_entry_id"): str}
         if name in {"publish_saved_board", "start_rotation"}:
             fields[
                 probatio.Required(

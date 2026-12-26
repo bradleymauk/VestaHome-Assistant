@@ -2,6 +2,7 @@
 import {COLOR_VALUES,ROWS,COLUMNS,NOTE_ROWS,NOTE_COLUMNS} from './editor.js';
 
 export const PATTERN_COLORS=Object.freeze(COLOR_VALUES.filter(value=>value!=='Blank'));
+export const FIELD_COLORS=Object.freeze(PATTERN_COLORS.filter(value=>value!=='Black'));
 const MODULUS=2147483647;
 function invalid(){const error=new Error('invalid_color_pattern');error.code=error.message;throw error;}
 function validSeed(seed){return Number.isInteger(seed)&&seed>=-2147483648&&seed<=2147483647;}
@@ -20,7 +21,8 @@ export function createColorPattern(options,product='Flagship'){
   if(product!=='Flagship'&&product!=='Note')invalid();
   const rows=product==='Note'?NOTE_ROWS:ROWS,columns=product==='Note'?NOTE_COLUMNS:COLUMNS;
   const placement=stream(seed),paint=stream((seed^0x9e3779b9)|0);
-  const bits=Array.from({length:rows},()=>Object.freeze(Array.from({length:columns},()=>placement()<density?(randomColors?PATTERN_COLORS[Math.floor(paint()*8)]:color):'Blank')));
+  const drawColor=()=>randomColors?FIELD_COLORS[Math.floor(paint()*FIELD_COLORS.length)]:color;
+  const bits=Array.from({length:rows},()=>Object.freeze(Array.from({length:columns},()=>placement()<density?drawColor():'Blank')));
   return Object.freeze({version:1,rows,columns,bits:Object.freeze(bits)});
 }
 

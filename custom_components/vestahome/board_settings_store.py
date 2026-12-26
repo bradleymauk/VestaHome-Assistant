@@ -2,27 +2,27 @@
 
 import hashlib
 import json
-import os
-import sqlite3
 import stat
-from contextlib import closing, contextmanager
+from dataclasses import replace
 from pathlib import Path
 
 from . import target_preferences
-from .domain.board_save import BoardSaveIntent
-from .domain.board_settings import MAX_PROFILES, BoardSettings, BoardSettingsError
+from .domain.board_save import BoardSaveIntent, board_name
+from .domain.board_settings import (
+    MAX_PROFILES,
+    VIRTUAL_NOTE_STARTUP_ENTRY_ID,
+    BoardSettings,
+    BoardSettingsError,
+)
+from .domain.history import HistoryError
+from .domain.history import identity as portable_identity
+from .history_installation import PUBLICATION_DATABASE, HistoryInstallation
 from .library_database import _off_loop
-from .note_target_settings import read_target
+from .note_target_settings import read_target, write_target
 from .revision_originals import document as revision_document
-from .revision_originals import original_key
+from .revision_originals import original_key, unique_fields
 
-APPLICATION_ID = 0x56484253
-SCHEMA_VERSION = 4
-ATTACHED_SCHEMA = "board_settings"
-BOARD_SETTINGS_DIRECTORY = "board-settings"
-BOARD_SETTINGS_DATABASE = BOARD_SETTINGS_DIRECTORY + "/settings.sqlite3"
 MAX_INTENT = 1024 * 1024
-MAX_DATABASE = 4 * MAX_INTENT
 MAX_TARGET_ORIGINALS = 4096
 NATIVE_INTENT = "native-save"
 SCHEMA = {
@@ -45,20 +45,11 @@ def _plain(path, directory=False):
     return metadata
 
 
-def _pairs(values):
-    result = {}
-    for key, value in values:
-        if key in result:
-            raise BoardSettingsError("invalid_board_settings")
-        result[key] = value
-    return result
-
-
 def _decode_intent(payload, digest):
     if type(payload) is not str or hashlib.sha256(payload.encode("ascii")).digest() != digest:
         raise BoardSettingsError("invalid_board_settings")
     # The retained before/after images are read as a single exact value.
-    value = json.loads(payload, object_pairs_hook=_pairs)
+    value = json.loads(payload, object_pairs_hook=unique_fields)
     intent = BoardSaveIntent.from_document(value)
     if _encode_intent(intent) != payload:
         raise BoardSettingsError("invalid_board_settings")
@@ -69,104 +60,80 @@ def _encode_intent(intent):
     return json.dumps(intent.document(), ensure_ascii=True, separators=(",", ":"), sort_keys=True)
 
 
+def _target_key(owner, field):
+    if len(owner) != 4:
+        raise BoardSettingsError("invalid_board_settings")
+    return f"{field}:{original_key(owner[:3])}:{portable_identity(owner[3])}"
+
+
+def _target_original(row):
+    if type(row) is dict and row.get("kind") in ("native_visibility", "native_name"):
+        field = "visible" if row["kind"] == "native_visibility" else "name"
+        if (
+            set(row) != {"kind", "owner", field}
+            or type(row["owner"]) is not list
+            or (field == "visible" and type(row["visible"]) is not bool)
+        ):
+            raise BoardSettingsError("invalid_board_settings")
+        if field == "name":
+            board_name(row["name"])
+        key = _target_key(row["owner"], "visibility" if field == "visible" else "name")
+        return key, json.dumps(row, separators=(",", ":"), sort_keys=True)
+    payload = revision_document(row, settings=True)
+    return original_key(row["owner"]), payload
+
+
 class BoardSettingsStore:
-    """Off-loop CAS operations over one settings database and one native-save slot."""
+    """Board preferences and native-save receipts on the registered publication owner."""
 
     def __init__(self, directory):
         self.directory = Path(directory)
-        self.path = self.directory / "settings.sqlite3"
+        self.path = self.directory / PUBLICATION_DATABASE
+        self._publication = HistoryInstallation(self.path)
 
-    @classmethod
-    def for_content(cls, directory):
-        return cls(Path(directory) / BOARD_SETTINGS_DIRECTORY)
-
-    def ensure(self):
-        if self._exists():
-            return
-        with self._transaction(write=True, create=True):
-            pass
-
-    def attach_note_target(self, connection, history_path):
-        if not self._exists():
-            return
-        self.attach_for_visibility(connection, history_path)
-        self._validate_schema(connection, ATTACHED_SCHEMA)
-
-    def backup_snapshot(self):
-        with self._transaction() as connection:
-            if connection is None:
-                return None
-            return (
-                self._read(connection),
-                read_target(connection, "main"),
-                self._read_intent(connection),
-                self._backup_originals(connection),
-            )
-
-    def _exists(self):
-        for parent in self.directory.parents:
-            _plain(parent, directory=True)
-        try:
-            _plain(self.directory, directory=True)
-        except FileNotFoundError:
-            return False
-        if _plain(self.path).st_size > MAX_DATABASE:
-            raise BoardSettingsError("invalid_board_settings")
-        with self.path.open("rb") as source:
-            header = source.read(100)
-        if (
-            len(header) != 100
-            or header[:16] != b"SQLite format 3\0"
-            or int.from_bytes(header[60:64], "big") != SCHEMA_VERSION
-            or int.from_bytes(header[68:72], "big") != APPLICATION_ID
-        ):
-            raise BoardSettingsError("invalid_board_settings")
-        for suffix in ("-journal", "-wal", "-shm"):
-            try:
-                auxiliary = _plain(self.path.with_name(self.path.name + suffix))
-            except FileNotFoundError:
-                continue
-            if suffix != "-journal" or auxiliary.st_size > MAX_DATABASE:
-                raise BoardSettingsError("invalid_board_settings")
-        return True
-
-    @contextmanager
-    def _transaction(self, *, write=False, create=False):
+    def _run(self, operation, *, write=False, create=False):
+        """Reuse publication admission, rollback and identity checks without reading History."""
         _off_loop()
+        owner = self._publication
         try:
-            exists = self._exists()
-            if not exists and not create:
-                yield None
-                return
-            if not exists:
-                self.directory.mkdir(mode=0o700)
-                os.close(os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-            with closing(
-                sqlite3.connect(
-                    self.path.absolute().as_uri() + "?mode=rw", uri=True, autocommit=True, timeout=1
-                )
-            ) as connection:
-                connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_INTENT + 4096)
-                connection.execute("PRAGMA trusted_schema=OFF")
-                connection.execute("PRAGMA synchronous=EXTRA")
-                if connection.execute("PRAGMA journal_mode").fetchone() != ("delete",):
+            for parent in self.directory.parents:
+                _plain(parent, directory=True)
+            _plain(self.directory, directory=True)
+            if not owner._admit_existing():
+                if not create:
+                    return operation(None)
+                owner.initialize()
+            _plain(self.path)
+            _plain(owner._marker)
+            expected = owner._read_registration()
+
+            def apply(connection, state):
+                if state.store_id != expected:
                     raise BoardSettingsError("invalid_board_settings")
-                connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
-                if not exists:
-                    connection.execute(f"PRAGMA application_id={APPLICATION_ID}")
-                    connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
-                    for statement in SCHEMA.values():
-                        connection.execute(statement)
-                    connection.execute("INSERT INTO preferences VALUES(1,0,NULL,0)")
-                self._validate_schema(connection, "main")
-                yield connection
+                result = operation(connection)
                 if write:
                     self._before_commit(connection)
-                connection.execute("COMMIT")
-                if write:
-                    self._after_commit()
-        except OSError, sqlite3.Error, ValueError, RecursionError:
+                return result
+
+            result = owner.repository._run(apply, write=write, original_only=True)
+            if write:
+                self._after_commit()
+            return result
+        except HistoryError as error:
+            if error.code != "history_unavailable":
+                raise BoardSettingsError("invalid_board_settings") from None
             raise BoardSettingsError() from None
+        except OSError, ValueError, RecursionError:
+            raise BoardSettingsError() from None
+
+    @classmethod
+    def backup_snapshot(cls, connection):
+        return (
+            cls._read(connection),
+            read_target(connection),
+            cls._read_intent(connection),
+            cls._backup_originals(connection),
+        )
 
     def _before_commit(self, connection):
         """Fault injection boundary before the durable commit."""
@@ -174,69 +141,79 @@ class BoardSettingsStore:
     def _after_commit(self):
         """Fault injection boundary after the durable commit."""
 
-    @staticmethod
-    def _validate_schema(connection, schema):
+    def demand_publication(self, connection, path):
+        """Refuse a reviewed Hide presented to another installation."""
         if (
-            connection.execute(f"PRAGMA {schema}.application_id").fetchone() != (APPLICATION_ID,)
-            or connection.execute(f"PRAGMA {schema}.user_version").fetchone() != (SCHEMA_VERSION,)
-            or dict(
-                connection.execute(
-                    f"SELECT name,sql FROM {schema}.sqlite_schema WHERE name NOT LIKE 'sqlite_%'"
-                )
-            )
-            != SCHEMA  # noqa: S608 -- fixed internal schema aliases
+            path != self.path
+            or Path(connection.execute("PRAGMA database_list").fetchone()[2]) != path
         ):
-            raise BoardSettingsError("invalid_board_settings")
-
-    def attach_for_visibility(self, connection, schedule_path):
-        """Join the Schedule writer with the prepared settings database."""
-        if not self._exists() or self.path.stat().st_dev != schedule_path.stat().st_dev:
             raise BoardSettingsError("board_save_recovery_required")
-        connection.execute(
-            f"ATTACH DATABASE ? AS {ATTACHED_SCHEMA}", (self.path.absolute().as_uri() + "?mode=rw",)
-        )
-        for schema in ("main", ATTACHED_SCHEMA):
-            if connection.execute(f"PRAGMA {schema}.journal_mode").fetchone() != ("delete",):
-                raise BoardSettingsError("board_save_recovery_required")
-            connection.execute(f"PRAGMA {schema}.synchronous=EXTRA")
+        registered = self._publication._read_registration()
+        if (
+            self._publication._ready and registered != self._publication.repository._store_id
+        ) or connection.execute("SELECT store_id FROM main.state").fetchone() != (registered,):
+            raise BoardSettingsError("board_save_recovery_required")
 
     def settle_visibility(self, connection, intent):
-        self._validate_schema(connection, ATTACHED_SCHEMA)
-        if self._read_intent(connection, ATTACHED_SCHEMA) != intent:
+        self._settle_visibility(connection, intent)
+        self._before_commit(connection)
+
+    def settle_show(self, intent):
+        """Show has no Schedule effects. Keep its result atomic with visibility."""
+        if intent.visibility_owner is None or set(intent.after.hidden) - set(intent.before.hidden):
             raise BoardSettingsError("board_save_recovery_required")
-        current = self._read(connection, ATTACHED_SCHEMA)
+        self._run(lambda connection: self._settle_visibility(connection, intent), write=True)
+
+    def _settle_visibility(self, connection, intent):
+        if connection is None or self._read_intent(connection) != intent:
+            raise BoardSettingsError("board_save_recovery_required")
+        current = self._read(connection)
         if current not in (intent.before, intent.after):
             raise BoardSettingsError("board_save_recovery_required")
-        self._save(connection, current, intent.after, ATTACHED_SCHEMA)
-        self._before_commit(connection)
+        owner = intent.visibility_owner
+        if owner is not None:
+            (target,) = set(intent.before.hidden) ^ set(intent.after.hidden)
+            visible = intent.after.is_visible(target)
+            if current == intent.after:
+                # Explicit Finish may see a durable change after a lost commit reply.
+                if self._read_visibility(connection, owner) is not visible:
+                    raise BoardSettingsError("board_save_recovery_required")
+                return
+            self.retain_target_original(
+                connection,
+                {"kind": "native_visibility", "owner": list(owner), "visible": visible},
+            )
+        self._save(connection, current, intent.after)
 
     def settle_hidden_note_startup(self, connection, previous, intent):
         """Clear the reviewed favorite in the virtual Note visibility transaction."""
-        self._validate_schema(connection, ATTACHED_SCHEMA)
+        self.demand_publication(connection, self.path)
         if (
             not intent.completed
             or intent.before == intent.after
             or intent.native_before != intent.native_after
-            or intent.before.clear_hidden_note_startup() != intent.after
-            or self._read_intent(connection, ATTACHED_SCHEMA) != previous
-            or self._read(connection, ATTACHED_SCHEMA) != intent.before
+            or intent.before.preferred != VIRTUAL_NOTE_STARTUP_ENTRY_ID
+            or intent.before.select_startup(str(intent.before.revision), None, available=())
+            != intent.after
+            or self._read_intent(connection) != previous
+            or self._read(connection) != intent.before
         ):
             raise BoardSettingsError("board_settings_changed")
-        self._save(connection, intent.before, intent.after, ATTACHED_SCHEMA)
-        self._write_intent(connection, intent, ATTACHED_SCHEMA)
+        self._save(connection, intent.before, intent.after)
+        self._write_intent(connection, intent)
         self._before_commit(connection)
 
     @staticmethod
-    def _read(connection, schema="main"):
+    def _read(connection):
         if connection is None:
             return BoardSettings()
         row = connection.execute(
-            f"SELECT revision,preferred,note_revision FROM {schema}.preferences WHERE singleton=1"
+            "SELECT revision,preferred,note_revision FROM main.preferences WHERE singleton=1"
         ).fetchone()
         if row is None:
             raise BoardSettingsError("invalid_board_settings")
         revision, preferred, note_revision = row
-        profiles = target_preferences.read_native(connection, schema, MAX_PROFILES + 1)
+        profiles = target_preferences.read_native(connection, MAX_PROFILES + 1)
         if any(hidden not in (0, 1) for _, _, hidden in profiles):
             raise BoardSettingsError("invalid_board_settings")
         return BoardSettings.from_document(
@@ -250,24 +227,23 @@ class BoardSettingsStore:
         )
 
     @staticmethod
-    def _read_intent(connection, schema="main"):
+    def _read_intent(connection):
         if connection is None:
             return None
-        row = BoardSettingsStore._read_original(connection, schema, NATIVE_INTENT)
+        row = BoardSettingsStore._read_original(connection, NATIVE_INTENT)
         return None if row is None else _decode_intent(*row)
 
     @staticmethod
-    def _read_original(connection, schema, key):
+    def _read_original(connection, key):
         return connection.execute(
-            f"SELECT payload,digest FROM {schema}.settings_originals WHERE operation=?", (key,)
+            "SELECT payload,digest FROM main.settings_originals WHERE operation=?", (key,)
         ).fetchone()
 
     @staticmethod
     def _decode_target_original(key, payload, digest):
-        row = json.loads(payload, object_pairs_hook=_pairs)
+        row = json.loads(payload, object_pairs_hook=unique_fields)
         if (
-            revision_document(row, settings=True) != payload
-            or original_key(row["owner"]) != key
+            _target_original(row) != (key, payload)
             or hashlib.sha256(payload.encode("ascii")).digest() != digest
         ):
             raise BoardSettingsError("invalid_board_settings")
@@ -285,60 +261,102 @@ class BoardSettingsStore:
         return tuple(cls._decode_target_original(*row) for row in rows)
 
     @classmethod
-    def read_target_original(cls, connection, schema, owner):
+    def read_target_original(cls, connection, owner):
         key = original_key(owner)
-        row = cls._read_original(connection, schema, key)
+        row = cls._read_original(connection, key)
         return None if row is None else cls._decode_target_original(key, *row)
 
     @staticmethod
-    def retain_target_original(connection, schema, row):
+    def _check_capacity(connection):
         count = connection.execute(
-            f"SELECT COUNT(*) FROM {schema}.settings_originals WHERE operation<>?", (NATIVE_INTENT,)
+            "SELECT COUNT(*) FROM main.settings_originals WHERE operation<>?", (NATIVE_INTENT,)
         ).fetchone()[0]
         if count >= MAX_TARGET_ORIGINALS:
             raise BoardSettingsError("board_settings_limit")
-        payload = revision_document(row, settings=True)
+
+    @classmethod
+    def retain_target_original(cls, connection, row):
+        cls._check_capacity(connection)
+        key, payload = _target_original(row)
         connection.execute(
-            f"INSERT INTO {schema}.settings_originals VALUES(?,?,?)",  # noqa: S608
-            (original_key(row["owner"]), payload, hashlib.sha256(payload.encode("ascii")).digest()),
+            "INSERT INTO main.settings_originals VALUES(?,?,?)",
+            (key, payload, hashlib.sha256(payload.encode("ascii")).digest()),
+        )
+
+    @classmethod
+    def _read_visibility(cls, connection, owner):
+        if connection is None:
+            return None
+        key = _target_key(owner, "visibility")
+        row = cls._read_original(connection, key)
+        return None if row is None else cls._decode_target_original(key, *row)["visible"]
+
+    def inspect(self):
+        """Keep native recovery evidence and the settings it describes in one SQLite snapshot."""
+        return self._run(lambda connection: (self._read(connection), self._read_intent(connection)))
+
+    def inspect_visibility(self, owner):
+        """Read the live settings, recovery intent and one exact outcome together."""
+        return self._run(
+            lambda connection: (
+                self._read(connection),
+                self._read_intent(connection),
+                self._read_visibility(connection, owner),
+            )
+        )
+
+    @classmethod
+    def _read_name(cls, connection, owner):
+        if connection is None:
+            return None
+        key = _target_key(owner, "name")
+        row = cls._read_original(connection, key)
+        return None if row is None else cls._decode_target_original(key, *row)["name"]
+
+    def inspect_rename(self, owner):
+        return self._run(
+            lambda connection: (
+                self._read(connection),
+                self._read_intent(connection),
+                self._read_name(connection, owner),
+            )
         )
 
     def load(self):
-        with self._transaction() as connection:
-            return self._read(connection)
+        return self._run(self._read)
 
     def load_intent(self):
-        with self._transaction() as connection:
-            return self._read_intent(connection)
+        return self._run(self._read_intent)
 
     def save(self, expected, proposed):
-        with self._transaction(write=True, create=proposed != expected) as connection:
+        def apply(connection):
             if self._read(connection) != expected:
                 raise BoardSettingsError("stale_board_settings")
-            self._save(connection, expected, proposed, "main")
-        return proposed
+            self._save(connection, expected, proposed)
+            return proposed
+
+        return self._run(apply, write=True, create=proposed != expected)
 
     @staticmethod
-    def _save(connection, expected, proposed, schema):
+    def _save(connection, expected, proposed):
         if proposed == expected:
             return
         BoardSettings.from_document(proposed.document())
         before_hidden, after_hidden = frozenset(expected.hidden), frozenset(proposed.hidden)
         before = {key: (appearance, key in before_hidden) for key, appearance in expected.profiles}
         after = {key: (appearance, key in after_hidden) for key, appearance in proposed.profiles}
-        target_preferences.remove(connection, schema, before.keys() - after.keys())
+        target_preferences.remove(connection, before.keys() - after.keys())
         target_preferences.save_native(
             connection,
-            schema,
             ((key, *values) for key, values in after.items() if before.get(key) != values),
         )
         connection.execute(
-            f"UPDATE {schema}.preferences SET revision=?,preferred=?,note_revision=? WHERE singleton=1",  # noqa: S608
+            "UPDATE main.preferences SET revision=?,preferred=?,note_revision=? WHERE singleton=1",
             (proposed.revision, proposed.preferred, proposed.note_startup_revision),
         )
 
     def replace_intent(self, expected, proposed):
-        with self._transaction(write=True, create=proposed is not None) as connection:
+        def apply(connection):
             if self._read_intent(connection) != expected:
                 raise BoardSettingsError("stale_board_settings")
             if proposed is None:
@@ -347,17 +365,72 @@ class BoardSettingsStore:
                         "DELETE FROM settings_originals WHERE operation=?", (NATIVE_INTENT,)
                     )
             else:
-                self._write_intent(connection, proposed, "main")
-        return proposed
+                if not proposed.completed and self._read(connection) != proposed.before:
+                    raise BoardSettingsError("board_settings_changed")
+                if proposed.note_profile is not None:
+                    # Restoring an already completed journal after a registry race
+                    # must never reapply a profile or require its old target revision.
+                    if not proposed.completed:
+                        self._settle_note_profile(connection, proposed)
+                    elif expected is not None and not expected.completed:
+                        if proposed != replace(expected, completed=True):
+                            raise BoardSettingsError("board_settings_changed")
+                        self._settle_note_profile(connection, proposed)
+                if not proposed.completed and proposed.visibility_owner is not None:
+                    self._check_capacity(connection)
+                    if self._read_visibility(connection, proposed.visibility_owner) is not None:
+                        raise BoardSettingsError("board_settings_changed")
+                if (owner := proposed.rename_owner) is not None:
+                    if not proposed.completed:
+                        self._check_capacity(connection)
+                        if self._read_name(connection, owner) is not None:
+                            raise BoardSettingsError("board_settings_changed")
+                    elif expected is not None and not expected.completed:
+                        if (
+                            proposed != replace(expected, completed=True)
+                            or self._read(connection) != proposed.before
+                        ):
+                            raise BoardSettingsError("board_settings_changed")
+                        self.retain_target_original(
+                            connection,
+                            {
+                                "kind": "native_name",
+                                "owner": list(owner),
+                                "name": proposed.renamed_value(),
+                            },
+                        )
+                self._write_intent(connection, proposed)
+            return proposed
+
+        return self._run(apply, write=True, create=proposed is not None)
 
     @staticmethod
-    def _write_intent(connection, proposed, schema):
+    def _settle_note_profile(connection, intent):
+        """Check the target at prepare and settle its color with the completion marker."""
+        row = read_target(connection)
+        revision, appearance = intent.note_profile
+        if (
+            row is None
+            or row[1]["revision"] != revision
+            or (intent.completed and BoardSettingsStore._read(connection) != intent.before)
+        ):
+            raise BoardSettingsError("board_settings_changed")
+        history, data = row
+        if intent.completed and data.get("profile", {}).get("appearance", "Black") != appearance:
+            write_target(
+                connection,
+                history,
+                data | {"revision": revision + 1, "profile": {"appearance": appearance}},
+            )
+
+    @staticmethod
+    def _write_intent(connection, proposed):
         value = BoardSaveIntent.from_document(proposed.document())
         payload = _encode_intent(value)
         if len(payload) > MAX_INTENT:
             raise BoardSettingsError("board_settings_limit")
         connection.execute(
-            f"INSERT INTO {schema}.settings_originals VALUES(?,?,?) ON CONFLICT(operation) "  # noqa: S608 -- fixed schema
+            "INSERT INTO main.settings_originals VALUES(?,?,?) ON CONFLICT(operation) "
             "DO UPDATE SET payload=excluded.payload,digest=excluded.digest",
             (NATIVE_INTENT, payload, hashlib.sha256(payload.encode("ascii")).digest()),
         )

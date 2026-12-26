@@ -16,6 +16,7 @@ from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.scheduling import ScheduleError
 from custom_components.vestahome.domain.shared_settings import SharedSettings
 from custom_components.vestahome.errors import DeliveryUncertain
+from custom_components.vestahome.gateway_commit_fence import CommitFence
 from custom_components.vestahome.gateway_shared_settings import BoardBindings
 from custom_components.vestahome.history_repository import HistoryRepository
 from custom_components.vestahome.library_host import DATA_KEY, LibraryHost
@@ -27,6 +28,7 @@ from custom_components.vestahome.schedule_store import ScheduleStore
 from custom_components.vestahome.schedule_wire import dispatch
 from custom_components.vestahome.shared_settings_host import SharedSettingsHost
 from custom_components.vestahome.shared_settings_store import SharedSettingsStore
+from tests.schedule_due_fixture import review_due
 from tests.test_connected_library import ConnectedLibraryFixture, live
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 from tests.test_note_playground import MemoryStore, frame_with
@@ -46,7 +48,7 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
     async def asyncSetUp(self):
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.addCleanup(self.pool.shutdown, wait=True)
-        self.store = ScheduleStore(self.directory / "schedules.sqlite3")
+        self.store = ScheduleStore(self.directory / "publication.sqlite3")
         await self.worker(self.store.initialize)
         self.library = LibraryHost(
             InstallationRepository.for_catalog_fixture(self.repository.database._path),
@@ -137,16 +139,115 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
     async def test_virtual_flagship_schedule_rolls_back_current_and_history_before_commit(self):
         await self.check_virtual_flagship_schedule_commit("_before_commit", committed=False)
 
+    async def test_one_due_plan_covers_both_products_and_both_target_kinds(self):
+        from custom_components.vestahome.domain.assistant_playground import (
+            VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
+        )
+        from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
+        from custom_components.vestahome.domain.publication_content import encode
+        from custom_components.vestahome.domain.scheduling import plan_due_slots
+        from custom_components.vestahome.history_installation import HistoryInstallation
+        from tests.test_connected_playground_publication import playground_type
+
+        history = HistoryInstallation(self.directory / "mixed.sqlite3")
+        store = ScheduleStore(history._store._path, history=history)
+        await self.worker(store.initialize)
+        self.library.service._history = history
+        self.library.service._schedules = store
+        self.library.service.connected_schedules = None
+        repository = await self.worker(lambda: history.repository)
+        adapter = NoteHistoryStore(repository, store, execute=self.worker)
+        await self.worker(adapter.initialize_note_target)
+        note = NotePlayground(adapter)
+        host = SimpleNamespace(note_playground=note, connected_library=None)
+        flagship = playground_type()(self.library, target_id="virtual")
+        await flagship.async_start()
+        self.addAsyncCleanup(flagship.async_shutdown)
+
+        async def publish(message, *, admission):
+            admission()
+            self.sends.append(message)
+
+        targets = {"virtual": flagship}
+        for product in ("Note", "Flagship"):
+            targets[product] = SimpleNamespace(
+                product=product, closed=False, virtual=False, async_publish=publish
+            )
+        for minute in (1, 2, 3):
+            local = f"2026-10-19T12:0{minute}"
+            for target in targets:
+                frame = frame_with("B") if target == "Note" else LogicalMessage.blank()
+                state = await self.worker(store.snapshot)
+                change = request(
+                    state,
+                    id=str(uuid4()),
+                    definition=definition(local, target=target) | {"message": encode(frame)},
+                )
+                await self.worker(partial(store.mutate, change, NOW, "UTC"))
+            await note.change_schedule(
+                (await note.schedules())["revision"],
+                "create",
+                NOW,
+                local=local,
+                repeat="once",
+                timezone="UTC",
+                proposed=frame_with("A"),
+            )
+
+        self.now = NOW + timedelta(minutes=2)
+        runtime = ScheduleRuntime(
+            self.library.service,
+            targets.get,
+            lambda: "UTC",
+            clock=lambda: self.now,
+            virtual_note_host=host,
+        )
+        self.addAsyncCleanup(runtime.close)
+        with patch(
+            "custom_components.vestahome.schedule_due.plan_due_slots", wraps=plan_due_slots
+        ) as planner:
+            await runtime.tick()
+            # The observation and planner are shared. Each target can progress
+            # independently, with all of its collision candidates in one call.
+            self.assertEqual({call.args[1] for call in planner.call_args_list}, {self.now})
+            self.assertCountEqual(
+                [[row["target_id"] for row in call.args[0]] for call in planner.call_args_list],
+                [[target] * 3 for target in (*targets, VIRTUAL_NOTE_PLAYBACK_TARGET_ID)],
+            )
+        self.assertCountEqual(self.sends, [frame_with("B"), LogicalMessage.blank()])
+        self.assertEqual((await note.read())[0], frame_with("A"))
+        self.assertEqual((await self.library.service.async_get_playground()).revision, 1)
+
+        self.now += timedelta(minutes=1)
+        read = store.read_due
+
+        def delay(*args, **kwargs):
+            result = read(*args, **kwargs)
+            self.now += timedelta(seconds=61)
+            return result
+
+        with patch.object(store, "read_due", delay):
+            await runtime.tick()
+        await runtime.tick()
+        reopened = await self.worker(ScheduleStore(store.path).snapshot)
+        self.assertEqual([row["state"] for row in reopened["note_entries"]], ["missed"] * 2)
+        self.assertCountEqual(
+            [row["reason"] for row in reopened["entries"]], ["startup_overdue", "late"] * 3
+        )
+        self.assertEqual(len(self.sends), 2)
+        self.assertEqual(sum(isinstance(frame, NoteMessage) for frame in self.sends), 1)
+        self.assertEqual(len((await self.library.service.async_history_metadata())[1]), 2)
+
     async def test_native_virtual_flagship_schedule_retains_original_after_lost_commit_reply(self):
         from custom_components.vestahome.history_installation import HistoryInstallation
         from custom_components.vestahome.publication_activity import PublicationActivity, _page
         from tests.test_connected_playground_publication import playground_type
 
-        store = ScheduleStore(self.directory / "native-schedule.sqlite3")
+        history_path = self.directory / "native-schedule-publication.sqlite3"
+        history = HistoryInstallation(history_path)
+        store = ScheduleStore(history_path, history=history)
         await self.worker(store.initialize)
-        history = HistoryInstallation(self.directory / "native-schedule-history.sqlite3")
         self.library.service._history = history
-        await self.worker(history.initialize)
         target = playground_type()(self.library, target_id="synthetic")
         await target.async_start()
         self.addAsyncCleanup(target.async_shutdown)
@@ -219,9 +320,9 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         from custom_components.vestahome.playground_presentation import AssistantPlaygroundTarget
         from tests.test_connected_playground_publication import playground_type
 
-        history = HistoryInstallation(self.directory / "history.sqlite3")
+        history = HistoryInstallation(self.store.path)
         self.library.service._history = history
-        await self.worker(history.initialize)
+        await self.worker(history.validate_startup)
         target = playground_type()(self.library, target_id="synthetic")
         await target.async_start()
         self.addAsyncCleanup(target.async_shutdown)
@@ -250,10 +351,22 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
             override_quiet=False,
             confirm=True,
         )
-        with patch.object(HistoryRepository, fault, side_effect=OSError):
-            await self.send(
+        with (
+            patch.object(HistoryRepository, fault, side_effect=OSError),
+            patch.object(self.store, "read_snapshot", wraps=self.store.read_snapshot) as read,
+            patch(
+                "custom_components.vestahome.schedule_runtime.encode", side_effect=AssertionError
+            ),
+        ):
+            response = await self.send(
                 "alice", "schedule_change", change=publish, private=False, confirmed=False
             )
+        self.assertEqual(
+            [call.kwargs for call in read.call_args_list if call.kwargs],
+            [{"entry": identity}, {"entries": True, "original": publish["request_id"]}],
+        )
+        self.assertNotIn("receipts", response)
+        self.assertEqual(response["store_id"], created["store_id"])
         original = await self.send(
             "alice",
             "schedule_original",
@@ -286,9 +399,111 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
             original,
         )
 
+    async def test_controller_note_rechecks_zone_before_delivery_and_after_edit(self):
+        await self.check_note_zone_review("controller")
+
+    async def test_group_note_rechecks_zone_before_delivery_and_after_private_retime(self):
+        await self.check_note_zone_review("alice")
+
+    async def check_note_zone_review(self, actor):
+        from datetime import timezone
+
+        from custom_components.vestahome.domain.scheduling import instant
+
+        self.enterContext(
+            patch(
+                "custom_components.vestahome.domain.scheduling.ZoneInfo",
+                return_value=timezone(timedelta(hours=-5)),
+            )
+        )
+        history = await self.worker(lambda: self.store.history.repository)
+        store = NoteHistoryStore(history, self.store, execute=self.worker)
+        await self.worker(store.initialize_note_target)
+        note = self.library.note_playground = NotePlayground(store)
+        target = VIRTUAL_NOTE_SCHEDULE_STORE_ID
+        due = (datetime.now(UTC) + timedelta(days=2)).replace(
+            hour=12, minute=0, second=0, microsecond=0
+        )
+        row = dict(id=str(uuid4()), store_id=target)
+        fields = dict(
+            target_id=target,
+            local=due.strftime("%Y-%m-%dT%H:%M"),
+            repeat="daily",
+            message=frame_with("Z").to_data(),
+            options={},
+        )
+
+        async def change(op, generation, **details):
+            return await self.send(
+                actor,
+                "schedule_change",
+                product="Note",
+                private=actor == "alice" and op == "create",
+                confirmed=False,
+                change=dict(
+                    **row, op=op, generation=generation, request_id=str(uuid4()), **details
+                ),
+            )
+
+        await change("create", "0", definition=fields)
+        policy = await self.send("admin", "quiet_hours")
+        zone = "America/New_York"
+        await self.send(
+            "admin",
+            "quiet_hours_update",
+            collection=policy["collection"],
+            operation=str(uuid4()),
+            revision=policy["revision"],
+            quiet_hours=policy["quiet_hours"] | {"time_zone": zone},
+        )
+        review = self.library.connected_library.schedule_requests.review_virtual_note_execution
+        before = await note.snapshot()
+        await review_due(note, due, review_owned=review)
+        self.assertEqual((await note.snapshot())["frame"], before["frame"])
+        self.assertEqual(len((await self.worker(history.list_metadata))[1]), 0)
+        paused = await self.send(actor, "schedules", product="Note")
+        self.assertEqual(paused["entries"][0]["state"], "paused")
+        generation = paused["generation"]
+        with self.assertRaisesRegex(LibraryError, "schedule_zone_review_required"):
+            await change("resume", generation, revision=int(generation))
+        if actor == "controller":
+            edited = await change("edit", generation, definition=fields)
+        else:
+            edited = await self.send(
+                "admin",
+                "schedule_retime",
+                **row,
+                product="Note",
+                target_id=target,
+                generation=generation,
+                revision=generation,
+                policy_revision=(await self.send("admin", "policy"))["policy_revision"],
+                operation=str(uuid4()),
+                local=fields["local"],
+                repeat="daily",
+                confirmed=False,
+            )
+            self.assertTrue(edited["entries"][0]["redacted"])
+        self.assertEqual(edited["entries"][0]["zone"], zone)
+        generation = edited["generation"]
+        resumed = await change("resume", generation, revision=int(generation))
+        self.assertEqual(resumed["entries"][0]["state"], "active")
+        self.assertEqual(resumed["entries"][0]["private"], actor == "alice")
+        when = instant(fields["local"], zone)
+        self.assertEqual(when, due + timedelta(hours=5))
+        await review_due(note, due, review_owned=review)
+        self.assertEqual(len((await self.worker(history.list_metadata))[1]), 0)
+        await review_due(note, when, review_owned=review)
+        reopened = NotePlayground(NoteHistoryStore(history, self.store, execute=self.worker))
+        self.library.note_playground = reopened
+        await review_due(reopened, when, review_owned=review)
+        self.assertEqual((await reopened.snapshot())["frame"], fields["message"])
+        self.assertEqual(len((await self.worker(history.list_metadata))[1]), 1)
+        (next_row,) = (await self.send(actor, "schedules", product="Note"))["entries"]
+        self.assertEqual(next_row["local"], (due + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M"))
+
     async def test_virtual_note_quiet_approval_retime_and_due_execution(self):
-        history = HistoryRepository(self.directory / "history.sqlite3")
-        await self.worker(history.create)
+        history = await self.worker(lambda: self.store.history.repository)
         adapter = NoteHistoryStore(history, self.store, execute=self.worker)
         await self.worker(adapter.initialize_note_target)
         note = self.library.note_playground = NotePlayground(adapter)
@@ -411,16 +626,17 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         self.assertEqual(original["committed_generation"], settled["committed_generation"])
         review = self.library.connected_library.schedule_requests.review_virtual_note_execution
         before = await note.snapshot()
-        await note.dispatch_schedules(blocked, review_owned=review)
+        await review_due(note, blocked, review_owned=review)
         self.assertEqual((await note.snapshot())["frame"], before["frame"])
         missed = next(row for row in (await note.schedules())["entries"] if row["id"] == blocked_id)
         self.assertEqual(missed["state"], "missed")
         self.assertTrue(missed["quiet_blocked"])
-        await note.dispatch_schedules(later, review_owned=review)
+        await review_due(note, later, review_owned=review)
         self.assertEqual((await note.snapshot())["frame"], frame)
 
     async def test_virtual_note_uses_group_access_and_redacts_peer_previews(self):
         note = self.install_virtual_note()
+        note.native_name = lambda: "Office Note"
         target = VIRTUAL_NOTE_SCHEDULE_STORE_ID
         row = str(uuid4())
         due = (datetime.now(UTC) + timedelta(days=1)).replace(second=0, microsecond=0)
@@ -443,8 +659,12 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
             "alice", "schedule_change", product="Note", change=create, private=True, confirmed=False
         )
         self.assertTrue(created["entries"][0]["can_edit"])
+        self.assertEqual(created["targets"][0]["name"], "Office Note")
+        note.native_name = lambda: "Renamed Note"
         for peer, can_cancel in (("bob", False), ("admin", True), ("controller", True)):
             page = await self.send(peer, "schedules", product="Note")
+            self.assertEqual(page["targets"][0]["id"], target)
+            self.assertEqual(page["targets"][0]["name"], "Renamed Note")
             self.assertTrue(page["entries"][0]["redacted"])
             self.assertFalse(page["entries"][0]["can_edit"])
             self.assertEqual(page["entries"][0]["can_cancel"], can_cancel)
@@ -485,7 +705,7 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         await self.worker(
             partial(self.roles.set_approval, roles["revision"], "alice", False, before_commit=live)
         )
-        await self.library.note_playground.dispatch_schedules(due, review_owned=review_execution)
+        await review_due(self.library.note_playground, due, review_owned=review_execution)
         paused = await self.send("bob", "schedules", product="Note")
         self.assertEqual(paused["entries"][0]["state"], "paused")
         self.assertTrue(paused["entries"][0]["can_edit"])
@@ -513,6 +733,46 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         )
         self.assertEqual(receipt["operation_id"], cancelled["operation_id"])
         self.assertEqual(receipt["committed_generation"], cancelled["committed_generation"])
+
+    async def test_virtual_note_dispatch_keeps_a_linked_creators_exact_occurrence(self):
+        note = self.install_virtual_note()
+        target = VIRTUAL_NOTE_SCHEDULE_STORE_ID
+        due = (datetime.now(UTC) + timedelta(days=1)).replace(second=0, microsecond=0)
+        frame = frame_with("A").to_data()
+        change = dict(
+            op="create",
+            store_id=target,
+            generation="0",
+            request_id=str(uuid4()),
+            id=str(uuid4()),
+            definition=dict(
+                target_id=target,
+                local=due.strftime("%Y-%m-%dT%H:%M"),
+                repeat="once",
+                message=frame,
+                options={},
+            ),
+        )
+        await self.send(
+            "alice", "schedule_change", product="Note", change=change, private=True, confirmed=False
+        )
+        captured = (await note._store.async_load())["schedules"][0]
+        review = await self.send(
+            "controller", "computer_review", kind="link", source="alice", target="bob"
+        )
+        await self.send(
+            "controller", "computer_commit", operation=str(uuid4()), review=review, confirmed=True
+        )
+        self.assertIn(
+            captured["ownership"]["group"], (await self.worker(self.roles.read))["aliases"]
+        )
+        execution = self.library.connected_library.schedule_requests.review_virtual_note_execution
+        await review_due(note, due, review_owned=execution)
+        published = await note.snapshot()
+        self.assertEqual(published["frame"], frame)
+        self.assertEqual((await note.schedules())["entries"], [])
+        await review_due(note, due, review_owned=execution)
+        self.assertEqual(await note.snapshot(), published)
 
     async def test_browser_virtual_note_schedule_uses_connected_policy_and_original(self):
         self.install_virtual_note()
@@ -658,9 +918,9 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
             self.library.connected_schedules = connected
             self.library.service.connected_schedules = connected
 
-    async def create(self, actor="alice", *, private=False, confirmed=False):
+    async def create(self, actor="alice", *, private=False, confirmed=False, target=BOARD):
         state = await self.worker(self.store.snapshot)
-        self.change = request(state, id=str(uuid4()), definition=definition(target=BOARD))
+        self.change = request(state, id=str(uuid4()), definition=definition(target=target))
         self.snapshot = await self.send(
             actor,
             "schedule_change",
@@ -669,6 +929,71 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
             confirmed=confirmed,
         )
         return self.change["id"]
+
+    async def test_two_due_targets_share_one_quiet_hours_read_and_settle_on_one_tick(self):
+        other = str(uuid4())
+        self.binding = BoardBindings(
+            {BOARD: "synthetic", other: "second"}, frozenset({BOARD, other})
+        )
+        host = self.library.shared_settings.host
+        before = await host.read(live)
+        data = before.document()
+        data["revision"] = str(before.revision + 1)
+        data["appearances"].append({"board": other, "appearance": "White"})
+        data["appearances"].sort(key=lambda row: row["board"])
+        await host.update(
+            str(uuid4()),
+            "admin-a",
+            before,
+            SharedSettings(json.dumps(data).encode()),
+            self.binding.available,
+            ZONES,
+            CommitFence(live),
+            live,
+        )
+        second_sends = []
+
+        async def publish_second(message, *, admission, **_options):
+            admission()
+            second_sends.append(message)
+
+        scheduler = self.library.scheduler
+        scheduler.resolve = {
+            "synthetic": self.target,
+            "second": SimpleNamespace(closed=False, async_publish=publish_second),
+        }.get
+        await self.create()
+        await self.create(target=other)
+        await scheduler.tick()
+        self.now += timedelta(minutes=1)
+
+        # Bring both independent workers to the policy boundary together.
+        # Keep the real host, store, authority checks, claims and settlement.
+        read = host.read
+        together = asyncio.Event()
+        arrivals = 0
+
+        async def overlap(admission):
+            nonlocal arrivals
+            arrivals += 1
+            if arrivals == 2:
+                together.set()
+            await together.wait()
+            return await read(admission)
+
+        with (
+            patch.object(host, "read", overlap),
+            patch.object(host.store, "read", wraps=host.store.read) as read_settings,
+        ):
+            async with asyncio.timeout(5):
+                await scheduler.tick()
+        self.assertEqual(arrivals, 2)
+        self.assertEqual(read_settings.call_count, 1)
+        self.assertEqual((len(self.sends), len(second_sends)), (1, 1))
+        reopened = await self.worker(ScheduleStore(self.store.path).snapshot)
+        self.assertEqual(reopened["entries"], [])
+        await scheduler.tick()
+        self.assertEqual((len(self.sends), len(second_sends)), (1, 1))
 
     async def test_private_retime_admits_admin_and_controller_without_payload_access(self):
         identity = await self.create(private=True)
@@ -855,7 +1180,7 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
                 )
             self.assertEqual(await self.worker(self.store.snapshot), state)
 
-    async def test_cancelled_fresh_commit_keeps_partial_files_held_instead_of_reinitializing(self):
+    async def test_cancelled_fresh_commit_leaves_shared_history_without_schedule_state(self):
         from custom_components.vestahome.gateway_commit_fence import CommitFence
 
         self.store = ScheduleStore(self.directory / "partial-schedule.sqlite3")
@@ -878,13 +1203,19 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         self.assertTrue(self.store.path.exists())
         self.assertTrue(self.store.marker.exists())
         retained = await self.worker(self.store.path.read_bytes)
-        with self.assertRaises((ScheduleError, LibraryError)):
-            await self.send("controller", "schedules")
-        with self.assertRaises((ScheduleError, LibraryError)):
+        page = await self.send("controller", "schedules")
+        self.assertEqual(page["state"], "uninitialized")
+        self.assertIsNone(page["store_id"])
+        with self.assertRaisesRegex((ScheduleError, LibraryError), "connected_unauthorized"):
             await self.send(
-                "controller", "schedule_initialize", confirmed=True, store_id=None, generation=None
+                "alice", "schedule_initialize", confirmed=True, store_id=None, generation=None
             )
         self.assertEqual(await self.worker(self.store.path.read_bytes), retained)
+        page = await self.send(
+            "controller", "schedule_initialize", confirmed=True, store_id=None, generation=None
+        )
+        self.assertEqual(page["entries"], [])
+        self.assertIsNotNone(page["store_id"])
         self.assertEqual(self.sends, [])
 
     async def test_settings_change_during_loop_commit_recheck_rolls_back_schedule_write(self):
@@ -943,6 +1274,33 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
             )
         self.assertEqual(self.sends, [])
 
+    async def test_schedule_projection_checks_revoke_after_redacting_private_entries(self):
+        from custom_components.vestahome import connected_schedule_host
+
+        await self.create(private=True)
+        project = connected_schedule_host.project
+        projected = []
+
+        def revoke(*args, **kwargs):
+            row = project(*args, **kwargs)
+            projected.append(row)
+            self.roles.change(
+                self.roles.read()["revision"],
+                lambda document: document["computers"]["bob"].update(approved=False),
+                live,
+            )
+            return row
+
+        with (
+            patch.object(connected_schedule_host, "project", revoke),
+            self.assertRaisesRegex(LibraryError, "connected_unauthorized"),
+        ):
+            await self.send("bob", "schedules")
+        self.assertTrue(projected[0]["redacted"])
+        self.assertIsNone(projected[0]["author"])
+        self.assertNotIn("message", projected[0])
+        self.assertFalse(self.sends)
+
     async def test_private_placeholder_own_payload_and_actor_bound_original(self):
         identity = await self.create(private=True)
         for actor in ("bob", "owner", "admin", "controller"):
@@ -970,6 +1328,40 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
             )
             with self.assertRaisesRegex((ScheduleError, LibraryError), "connected_unauthorized"):
                 await self.send("bob", "schedule_original", **args)
+        self.assertEqual(self.sends, [])
+
+    async def test_reopened_schedule_original_refuses_revocation_during_exact_read(self):
+        await self.create(private=True)
+        before = await self.worker(self.store.snapshot)
+        reopened = self.library.service._schedules = ScheduleStore(self.store.path)
+        arguments = dict(store_id=self.change["store_id"], operation=self.change["request_id"])
+        read = reopened.read_snapshot
+
+        def revoke_after_read(*, original):
+            self.assertEqual(original, arguments["operation"])
+            state = read(original=original)
+            self.roles.set_approval(
+                self.roles.read()["revision"], "alice", False, before_commit=live
+            )
+            return state
+
+        with (
+            patch.object(reopened, "read_snapshot", revoke_after_read),
+            self.assertRaisesRegex(LibraryError, "connected_unauthorized"),
+        ):
+            await self.send("alice", "schedule_original", **arguments)
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            await self.send("admin", "schedule_original", **arguments)
+        roles = await self.worker(self.roles.read)
+        await self.worker(
+            partial(self.roles.set_approval, roles["revision"], "alice", True, before_commit=live)
+        )
+        with patch.object(reopened, "read_snapshot", wraps=read) as snapshots:
+            receipt = await self.send("alice", "schedule_original", **arguments)
+        snapshots.assert_called_once_with(original=arguments["operation"])
+        self.assertEqual(receipt["operation_id"], arguments["operation"])
+        self.assertEqual(receipt["outcome"], "committed")
+        self.assertEqual(await self.worker(reopened.snapshot), before)
         self.assertEqual(self.sends, [])
 
     async def test_peer_cancel_is_admin_only_and_legacy_writes_are_closed(self):

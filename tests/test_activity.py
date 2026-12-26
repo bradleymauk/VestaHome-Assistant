@@ -309,7 +309,7 @@ class VirtualObservationTests(unittest.IsolatedAsyncioTestCase):
 
         with TemporaryDirectory() as directory:
             content = Path(directory) / "content"
-            history = HistoryInstallation(content / "history.sqlite3")
+            history = HistoryInstallation(content / "publication.sqlite3")
             owner = LibraryHost(
                 InstallationRepository(content / "library.sqlite3"), worker, history=history
             )

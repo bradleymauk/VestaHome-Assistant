@@ -7,7 +7,9 @@ export const QUIET_TEXT=Object.freeze({
   on:'Enabled',off:'Disabled',help:"An end earlier than the start is the following morning.",
   save:UI_LABELS.Save,confirm:'save shared Quiet Hours',cancel:'cancel',refresh:'refresh',original:'check original result',
   review:'Review shared Quiet Hours',reviewHelp:'Save this exact weekly policy for connected computers. Existing approved schedules retain their recorded approval. Local standalone Quiet Hours stay unchanged.',
-  readOnly:'Only Admin or Home Assistant can change shared Quiet Hours.',unavailable:'Shared Quiet Hours are unavailable. Enable shared board settings in Home Assistant, then refresh after checking the connection.',
+  readOnly:'Only Admin or Home Assistant can change shared Quiet Hours.',unavailable:'Quiet Hours are unavailable. Check the connection and refresh.',
+  admin:'A Home Assistant administrator can manage Quiet Hours.',initialize:'Enable scheduling in Schedule, then refresh Quiet Hours.',
+  schedulePending:'Resolve the pending action in Schedule before editing Quiet Hours.',
   pending:'The outcome is not confirmed. Check the original result before making another change. Nothing will be sent again.',missing:'The original result is unavailable. Nothing has been sent again.',session:'Return to the original connection to check this result.',saved:'Shared Quiet Hours saved.',
   conflict:'Quiet Hours conflict',conflictApproved:'Quiet Hours conflict · override approved',approved:'Quiet Hours override approved',approve:'approve schedule',approvalTitle:'Approve this schedule during Quiet Hours?',approvalHelp:'Approve only this captured board, target, time and recurrence. The schedule records this approval and will not prompt again at execution. A later policy change can still block an unapproved occurrence.',
 });

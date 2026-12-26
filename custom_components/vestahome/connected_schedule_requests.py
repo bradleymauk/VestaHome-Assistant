@@ -6,9 +6,11 @@ from functools import partial
 from hashlib import sha256
 
 from .connected_library_authority import ServerActor
-from .domain.connected_scheduling import quiet_from_shared
+from .connected_role_store import canonical
+from .domain.assistant_playground import ASSISTANT_PLAYGROUND_NOTE_NAME
+from .domain.connected_scheduling import quiet_from_shared, require
 from .domain.library import LibraryError
-from .domain.scheduling import ScheduleError
+from .domain.scheduling import ScheduleError, require_reviewed_zone
 from .gateway_approvals import ApprovalError
 
 
@@ -58,6 +60,20 @@ def require_schedule_collection(connected, access, collection):
         raise ScheduleError("connected_library_changed")
 
 
+def capture_scheduled_computer(authority, roles, entry):
+    """Re-establish the scheduled computer's exact authority before automatic delivery."""
+    ownership = entry["ownership"]
+    client = ownership["authorized_by"]
+    computer = roles["computers"].get(client)
+    if computer is None or canonical(roles, computer["group"]) != canonical(
+        roles, ownership["group"]
+    ):
+        raise ScheduleError("connected_unauthorized")
+    access = authority.capture(ServerActor(client, computer["user"], computer["token"]))
+    require(access, "EditSchedule", entry)
+    return access
+
+
 def _snapshot_response(request, response):
     """Compare only the metadata already projected for this approved caller."""
     if request["op"] != "schedules" or "snapshot_tag" not in request:
@@ -77,6 +93,8 @@ class ConnectedScheduleRequests:
         self.library = connected.library
 
     async def request(self, access, request, admission, fence, register_check):
+        if request["op"] == "schedule_privacy_review":
+            return await self._privacy_review(access, request, admission)
         if request.get("product") == "Note":
             result = await self._request_virtual_note(
                 access, request, admission, fence, register_check
@@ -87,6 +105,72 @@ class ConnectedScheduleRequests:
                 raise LibraryError("schedules_unavailable")
             result = await scheduler.request(access, request, admission, fence, register_check)
         return _snapshot_response(request, result)
+
+    async def _privacy_review(self, access, request, admission):
+        """Review exact sources without reconciling, claiming or changing a schedule."""
+        from . import rotation_metadata
+        from .domain.publication_content import decode
+        from .domain.publication_content import product as content_product
+
+        group = access.principal.group
+        if group is None:
+            raise ScheduleError("connected_unauthorized")
+        # Virtual Note Board schedules can precede the ordinary executor handoff.
+        repository, store = self.connected.repository, self.library.service._schedules
+        collection, product = request["collection"], request["product"]
+        kind, source = request["source_kind"], request["source_id"]
+
+        def review(catalog):
+            repository._collection(catalog, collection)
+            if store is None:
+                return []
+            try:
+                if kind == "board":
+                    owner = next(catalog.records.active_rotation_sources([source], product))
+                    if not owner.private or access.owner(owner.owner_group) != group:
+                        return []
+                else:
+                    saved = rotation_metadata.read(catalog, access, source, product=product)
+                    if (
+                        saved["trashed"]
+                        or not saved["private"]
+                        or saved["ownership"]["owner_group"] != group
+                    ):
+                        return []
+            except LibraryError as error:
+                if error.code in {
+                    "unavailable_rotation_source",
+                    "unknown_rotation",
+                    "connected_unauthorized",
+                }:
+                    return []
+                raise
+            state = store.read_privacy_candidates(access.owners(group), kind, source)
+            if "connected" in state and state["connected"]["collection"] != collection:
+                raise ScheduleError("connected_library_changed")
+            # Both ledgers validate unique occurrence IDs, including across products.
+            return sorted(
+                row["id"]
+                for key in ("entries", "note_entries")
+                for row in state.get(key, ())
+                if content_product(decode(row["message"])) == product
+            )
+
+        admission()
+        affected = await self.connected._call(
+            partial(repository._transaction, review, access=access), read=True
+        )
+        admission()
+        if self.library.service._schedules is not store:
+            raise ScheduleError("connected_policy_changed")
+        return dict(
+            collection=collection,
+            policy_revision=str(access.revision),
+            product=product,
+            source_kind=kind,
+            source_id=source,
+            affected=affected,
+        )
 
     async def _request_virtual_note(self, access, request, admission, fence, register_check):
         from .connected_board_savers import capture_from_library
@@ -157,10 +241,21 @@ class ConnectedScheduleRequests:
             confirmed=request.get("confirmed", False),
             quiet=quiet,
             board_saver=saver,
+            saved_board_id=request.get("source_id") if saver is not None else None,
         )
-        await self.connected._call(access.check)
+
+        target_name = getattr(owner, "display_name", ASSISTANT_PLAYGROUND_NOTE_NAME)
+
+        def project():
+            roles = access.verified_roles()
+            snapshot = connected_note_snapshot(
+                result, request["op"], access, roles, target_name=target_name
+            )
+            access.check()
+            return snapshot
+
+        response = await self.connected._call(project)
         admission()
-        response = connected_note_snapshot(result, request["op"])
         if original_read:
             return (
                 None
@@ -192,37 +287,32 @@ class ConnectedScheduleRequests:
 
     async def review_virtual_note_execution(self, rows):
         """Reuse connected enrollment and group ownership before delivering an occurrence."""
-        from .domain.note_scheduling import permissions
-
-        roles = self.connected.authority.store
+        authority = self.connected.authority
+        roles = authority.store
         policy = await self._read_note_schedule_policy(None, lambda: None)
 
         def review():
             epoch = roles.execution_epoch
-            computers = roles.read()["computers"]
-            denied = set()
+            snapshot = roles.read()
+            groups = {}
             for row in rows:
-                client = row["ownership"]["authorized_by"]
-                record = computers.get(client)
-                if record is None:
-                    denied.add(row["id"])
-                    continue
                 try:
-                    access = self.connected.authority.capture(
-                        ServerActor(client, record["user"], record["token"])
-                    )
-                except LibraryError:
-                    denied.add(row["id"])
+                    require_reviewed_zone(row, policy.timezone)
+                    if row.get("ownership", {}).get("group") is None:
+                        groups[row["id"]] = None
+                        continue
+                    access = capture_scheduled_computer(authority, snapshot, row)
+                except LibraryError, ScheduleError:
                     continue
-                if not permissions(row, access)["can_edit"] or row["zone"] != policy.timezone:
-                    denied.add(row["id"])
-            return epoch, denied
+                groups[row["id"]] = access.principal.group
+            return epoch, groups
 
-        epoch, denied = await self.connected._call(review)
+        epoch, groups = await self.connected._call(review)
 
         def check():
-            if epoch != roles.execution_epoch or not policy.is_current():
+            if epoch != roles.execution_epoch:
                 raise ScheduleError("connected_policy_changed")
+            policy.demand_current()
 
         check()
-        return denied, check, policy.quiet
+        return groups, check, policy.quiet

@@ -1,6 +1,7 @@
 """Offline atomic Note publication History through the shared History repository."""
 
 import asyncio
+import hashlib
 import json
 import sys
 import tempfile
@@ -18,7 +19,6 @@ from uuid import uuid4
 from custom_components.vestahome import schedule_rows
 from custom_components.vestahome.attribution_store import AttributionStore
 from custom_components.vestahome.board_management import BoardManagement
-from custom_components.vestahome.board_save_journal import BoardSaveJournal
 from custom_components.vestahome.board_save_transaction import CombinedBoardSave
 from custom_components.vestahome.board_settings_host import BoardSettingsHost
 from custom_components.vestahome.board_settings_store import BoardSettingsStore
@@ -64,9 +64,10 @@ from custom_components.vestahome.note_playground import (
 )
 from custom_components.vestahome.publication_author import computer_actor
 from custom_components.vestahome.schedule_runtime import ScheduleRuntime
-from custom_components.vestahome.schedule_store import ROW_SCHEMA_VERSION, ScheduleStore
+from custom_components.vestahome.schedule_store import ScheduleStore, encode
 from custom_components.vestahome.schedule_wire import dispatch as schedule_wire
-from tests.note_history_fixture import bind_seeded_note_partition, seed_note_preferences
+from tests.note_history_fixture import bind_seeded_note_partition
+from tests.schedule_due_fixture import review_due
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 from tests.test_note_playground import ACTOR, OTHER_ACTOR, MemoryStore, frame_with, publish_frame
 from tests.test_scheduling import definition
@@ -82,10 +83,11 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
-        self.path = Path(directory) / "history.sqlite"
-        self.history = HistoryRepository(self.path)
+        self.path = Path(directory) / "publication.sqlite3"
+        self.installation = HistoryInstallation(self.path)
         self.pool = self.enterContext(ThreadPoolExecutor(max_workers=1))
-        await self.execute(self.history.create)
+        await self.execute(self.installation.initialize)
+        self.history = await self.execute(lambda: self.installation.repository)
 
     async def execute(self, call, *args):
         future = self.pool.submit(call, *args)
@@ -94,14 +96,17 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.001)
         return future.result()
 
-    async def reopen(self, schedule_path=None, *, attribution=None):
-        self.history = HistoryRepository(self.path, attribution=attribution)
-        await self.execute(self.history.validate_startup)
-        return NotePlayground(
-            NoteHistoryStore(
-                self.history,
-                ScheduleStore(schedule_path) if schedule_path else None,
-                execute=self.execute,
+    async def reopen(self, *, attribution=None):
+        self.installation = HistoryInstallation(self.path, attribution=attribution)
+        await self.execute(self.installation.validate_startup)
+        self.history = await self.execute(lambda: self.installation.repository)
+        ledger = ScheduleStore(self.path, history=self.installation)
+        return await open_installed_note(
+            SimpleNamespace(
+                _history_owner=lambda: self.installation,
+                _schedules=ledger,
+                async_startup_read=self.execute,
+                _call=self.execute,
             )
         )
 
@@ -110,14 +115,8 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         return [await self.execute(self.history.get, row.identity, state.revision) for row in rows]
 
     async def test_batched_note_history_keeps_distinct_savers_and_rolls_back_together(self):
-        await self.execute(
-            seed_note_preferences,
-            self.history,
-            {"revision": 0, "frame": frame_with("C").to_data(), "visible": True, "schedules": []},
-        )
         attribution = AttributionStore(self.path.with_name("attribution.sqlite"))
-        await self.reopen(attribution=attribution)
-        store = NoteHistoryStore(self.history, execute=self.execute)
+        store = (await self.reopen(attribution=attribution))._store
         baseline = await store.async_load()
         now = datetime(2026, 12, 2, 12, tzinfo=UTC)
         saved = "2026-12-01T12:00:00Z"
@@ -175,7 +174,6 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
             operation=(ACTOR, operation),
             board_saver=(computer_actor("saving-computer"), "2026-12-01T12:00:00Z"),
         )
-        del before.data["schedule_revision"]
         before.data["schedules"][0]["ownership"] = dict(
             group=str(uuid4()),
             creator="making-computer",
@@ -183,7 +181,7 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
             private=False,
             approval=None,
         )
-        path = self.path.with_name("schedules.sqlite")
+        path = self.path
         ledger = ScheduleStore(path)
         await self.execute(ledger.initialize)
         await self.execute(
@@ -193,12 +191,12 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         )
         attribution = AttributionStore(self.path.with_name("attribution.sqlite"))
         await self.execute(attribution.initialize)
-        note = await self.reopen(path, attribution=attribution)
+        note = await self.reopen(attribution=attribution)
         generation = original["revision"]
         identity = original["entries"][0]["id"]
         self.assertTrue((await publish_frame(note, 1, frame_with("B")))[2])
         self.assertEqual((await note.snapshot())["revision"], 2)
-        note = await self.reopen(path, attribution=attribution)
+        note = await self.reopen(attribution=attribution)
         self.assertEqual((await note.schedules())["revision"], generation)
         self.assertEqual(
             (await note.schedule_preview(generation, identity))["frame"], frame_with("A").to_data()
@@ -209,10 +207,10 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
 
         async def review(rows):
             self.assertEqual(rows[0]["ownership"]["authorized_by"], "resuming-computer")
-            return set(), None, None
+            return {row["id"]: row["ownership"]["group"] for row in rows}, None, None
 
-        await note.dispatch_schedules(now + timedelta(minutes=1), review_owned=review)
-        after = await self.reopen(path, attribution=attribution)
+        await review_due(note, now + timedelta(minutes=1), review_owned=review)
+        after = await self.reopen(attribution=attribution)
         self.assertEqual((await after.schedules())["revision"], generation + 1)
         self.assertEqual((await after.snapshot())["frame"], frame_with("A").to_data())
         captured = next(row for row in await self.history_rows() if row.message == frame_with("A"))
@@ -230,23 +228,45 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_current_checks_the_ledger_binding_without_expanding_schedules(self):
-        ledger = ScheduleStore(self.path.with_name("schedules.sqlite"))
+        ledger = ScheduleStore(self.path)
         await self.execute(ledger.initialize)
         store = NoteHistoryStore(self.history, ledger, execute=self.execute)
         await self.execute(store.initialize_note_target)
         note = NotePlayground(store)
+        request = {
+            "op": "publish_execute",
+            "operation": str(uuid4()),
+            "collection": str(uuid4()),
+            "revision": 0,
+            "frame": frame_with("Heart"),
+        }
+        published = await note.publication(request, ACTOR, admitted)
+        lookup = request | {"op": "publish_original"}
         initial = await note.snapshot()
+
+        def replace_logical_schedule_identity():
+            with closing(ledger._connect()) as connection:
+                (payload,) = connection.execute("SELECT payload FROM schedule_state").fetchone()
+                replacement = encode(json.loads(payload) | {"store_id": str(uuid4())})
+                connection.execute(
+                    "UPDATE schedule_state SET payload=?,digest=?",
+                    (replacement, hashlib.sha256(replacement.encode()).hexdigest()),
+                )
+
         with patch.object(ledger, "_read", side_effect=AssertionError("unexpected schedule read")):
             self.assertEqual(await note.snapshot(), initial)
             frame, revision = await note.read()
             self.assertEqual(frame.to_data(), initial["frame"])
             self.assertEqual(revision, initial["revision"])
-            await self.execute(ledger.marker.write_text, f"{uuid4()}\n", "ascii")
+            self.assertEqual(await note.publication(lookup, ACTOR, admitted), published)
+            await self.execute(replace_logical_schedule_identity)
             with self.assertRaisesRegex(HistoryError, "invalid_note_schedule_ledger"):
                 await note.snapshot()
+            with self.assertRaisesRegex(HistoryError, "invalid_note_schedule_ledger"):
+                await note.publication(lookup, ACTOR, admitted)
 
     async def test_note_schedule_edit_and_dispatch_keep_unrelated_ledger_rows_opaque(self):
-        ledger = ScheduleStore(self.path.with_name("schedules.sqlite"))
+        ledger = ScheduleStore(self.path)
         now = datetime(2026, 12, 2, 12, tzinfo=UTC)
         state = await self.execute(ledger.initialize)
         unrelated = schedule_request(
@@ -294,10 +314,11 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
                 row_id=first,
                 local="2026-12-02T12:02",
                 repeat="once",
+                timezone="UTC",
                 operation=committed,
             )
             self.assertEqual([entry["id"] for entry in changed["entries"]], [first, second])
-            await note.dispatch_schedules(datetime(2026, 12, 2, 12, 2, tzinfo=UTC))
+            await review_due(note, datetime(2026, 12, 2, 12, 2, tzinfo=UTC))
             self.assertEqual(
                 (await note.schedule_original(*committed))["receipt"], changed["receipt"]
             )
@@ -310,16 +331,150 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await note.read())[0], frame_with("B"))
         self.assertEqual(len(await self.history_rows()), 1)
 
-    async def test_favorite_commit_signals_only_note_current(self):
+    async def test_note_room_edit_recovers_after_native_effect_and_tracks_external_changes(self):
+        from tests.note_history_fixture import edit_note_profile, note_editor
+
+        ledger = ScheduleStore(self.path)
+        await self.execute(ledger.initialize)
+        await self.execute(NoteHistoryStore(self.history, ledger).initialize_note_target)
         note = await self.reopen()
-        events = []
-        self.history._refresh_notify = events.append
-        with patch.object(self.history, "_before_commit", side_effect=OSError("rollback")):
-            with self.assertRaisesRegex(HistoryError, "history_unavailable"):
-                await note.set_preferences(0, favorite=True)
-        self.assertEqual(events, [])
-        await note.set_preferences(0, favorite=True)
-        self.assertEqual(events, [("note_current",)])
+        owner = note_editor(note)
+        manager = owner.management
+        native = manager.native
+        commit = manager.transaction.store.replace_intent
+
+        def crash(before, after):
+            if after.completed:
+                raise OSError("interrupted after native write")
+            return commit(before, after)
+
+        with patch.object(manager.transaction.store, "replace_intent", side_effect=crash):
+            with self.assertRaises(BoardSettingsError):
+                await edit_note_profile(owner, "White", "area-a")
+        preview = await manager.workspace(lambda: None)
+        self.assertEqual(
+            preview["note"]["profile"],
+            {"appearance": "Black", "area_id": "area-a", "name": "Playground Assistant Note"},
+        )
+        self.assertTrue(preview["boards"]["recovery"]["can_finish"])
+        self.assertEqual(
+            preview["boards"]["recovery"]["requested"]["note"],
+            {"appearance": "White", "area_id": "area-a", "name": "Playground Assistant Note"},
+        )
+        native.devices.note_device.id = "replacement"
+        with self.assertRaisesRegex(BoardSettingsError, "board_settings_changed"):
+            await manager.dispatch(
+                "finish",
+                {"baseline": preview["boards"]["baseline"], "confirm": True},
+                lambda: None,
+            )
+        conflict = (await manager.workspace(lambda: None))["boards"]["recovery"]
+        self.assertFalse(conflict["can_finish"])
+        native.devices.note_device.id = "native-note"
+        await manager.dispatch(
+            "finish", {"baseline": preview["boards"]["baseline"], "confirm": True}, lambda: None
+        )
+        self.assertEqual(len(native.devices.writes), 1)
+        self.assertIsNone(native.devices.device.area_id)
+        self.assertEqual(
+            (await note.snapshot())["profile"], {"appearance": "White", "area_id": "area-a"}
+        )
+        completed = await self.execute(owner.store.load_intent)
+        await self.execute(owner.store.replace_intent, completed, None)
+        await self.execute(owner.store.replace_intent, None, completed)
+        self.assertEqual((await note.snapshot())["revision"], 1)
+        before = native.capture()
+        native.devices.note_device.area_id = "area-b"
+        await manager.observe_external_rooms(before, native.capture(), lambda: None)
+        self.assertEqual((await note.target_presentation())[2]["area_id"], "area-b")
+        self.assertEqual(
+            (await manager.workspace(lambda: None))["note"]["profile"]["area_id"], "area-b"
+        )
+        self.assertIsNone((await manager.workspace(lambda: None))["boards"]["recovery"])
+        untouched = await edit_note_profile(owner, "White", "area-b")
+        self.assertEqual(len(native.devices.writes), 1)
+        changed = await edit_note_profile(owner, "White", None)
+        self.assertEqual(changed["note"]["revision"], untouched["note"]["revision"])
+        self.assertIsNone(changed["note"]["profile"]["area_id"])
+        self.assertIsNone(native.devices.device.area_id)
+        self.assertEqual(len(native.devices.writes), 2)
+
+    async def test_reviewed_note_edit_keeps_current_and_schedules_and_survives_lost_reply(self):
+        ledger = ScheduleStore(self.path)
+        await self.execute(ledger.initialize)
+        await self.execute(NoteHistoryStore(self.history, ledger).initialize_note_target)
+        note = await self.reopen()
+        from tests.note_history_fixture import note_editor
+
+        owner = note_editor(note)
+        manager = owner.management
+        hass = manager.hass
+        manager.native.area_registry.async_list_areas()[1].id = "office"
+
+        async def request(action="read_workspace", payload=None):
+            return await owner.run_management(
+                lambda: manager.dispatch(action, payload, lambda: None)
+            )
+
+        before = await self.execute(ledger.snapshot)
+        with patch.object(ScheduleStore, "read_target_in_transaction", side_effect=AssertionError):
+            with patch(
+                "custom_components.vestahome.note_history_store.read_frame",
+                side_effect=AssertionError,
+            ):
+                review = await request()
+            change = {
+                "entry_id": VIRTUAL_NOTE_STARTUP_ENTRY_ID,
+                "revision": review["boards"]["revision"],
+                "baseline": review["boards"]["baseline"],
+                "target_revision": review["note"]["revision"],
+                "profile": {"appearance": "White", "area_id": "office"},
+            }
+            with self.assertRaisesRegex(BoardSettingsError, "board_settings_changed"):
+                await request("save_target", change | {"target_revision": 99})
+            unchanged = await request(
+                "save_target", change | {"profile": review["note"]["profile"]}
+            )
+            self.assertEqual(unchanged, review)
+            await request("save_target", change)
+        hass.data[STORAGE_KEY] = await self.reopen()
+        with patch.object(hass.data[STORAGE_KEY], "set_preferences") as resend:
+            current = await request()
+            resend.assert_not_awaited()
+        self.assertEqual(
+            current["note"]["profile"], change["profile"] | {"name": "Playground Assistant Note"}
+        )
+        self.assertEqual(current["note"]["revision"], change["target_revision"] + 1)
+        self.assertEqual(current["boards"]["boards"], review["boards"]["boards"])
+        rename = {
+            **change,
+            "revision": current["boards"]["revision"],
+            "baseline": current["boards"]["baseline"],
+            "target_revision": current["note"]["revision"],
+            "profile": change["profile"] | {"name": "Office Note"},
+        }
+        devices = manager.native.devices
+        await request("save_target", rename)
+        hass.data[STORAGE_KEY] = await self.reopen()
+        renamed = await request()
+        self.assertIsNone(renamed["boards"]["recovery"])
+        self.assertEqual(renamed["note"]["profile"], rename["profile"])
+        self.assertEqual(renamed["note"]["revision"], current["note"]["revision"])
+        self.assertEqual(renamed["note"]["device_id"], current["note"]["device_id"])
+        self.assertEqual(renamed["boards"]["boards"], current["boards"]["boards"])
+        self.assertEqual(devices.writes, [{"area_id": "office"}, {"name_by_user": "Office Note"}])
+        with self.assertRaisesRegex(BoardSettingsError, "board_settings_changed"):
+            await request("save_target", rename)
+        self.assertEqual(len(devices.writes), 2)
+        prior = manager.native.capture()
+        devices.note_device.name_by_user = "Guest Note"
+        await manager.observe_external_rooms(prior, manager.native.capture(), lambda: None)
+        external = await request()
+        self.assertIsNone(external["boards"]["recovery"])
+        self.assertEqual(external["note"]["profile"]["name"], "Guest Note")
+        self.assertEqual(external["note"]["revision"], renamed["note"]["revision"])
+        self.assertEqual(len(devices.writes), 2)
+        self.assertEqual(await self.execute(ledger.snapshot), before)
         self.assertEqual(await self.history_rows(), [])
 
     async def test_hide_pauses_shared_note_rotations_in_the_visibility_transaction(self):
@@ -331,7 +486,7 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         from custom_components.vestahome.domain.rotation_sources import BLANK_SOURCE_ID
         from custom_components.vestahome.domain.rotations import BoardRotation, RotationEntry
 
-        path = self.path.with_name("schedules.sqlite")
+        path = self.path
         ledger = ScheduleStore(path)
         current = await self.execute(ledger.initialize)
         now = datetime(2026, 12, 2, 12, tzinfo=UTC)
@@ -347,7 +502,7 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         other = schedule_request(current, id=str(uuid4()), definition=definition(local=local))
         await self.execute(ledger.mutate, other, now, "UTC")
         await self.execute(NoteHistoryStore(self.history, ledger).initialize_note_target)
-        note = await self.reopen(path)
+        note = await self.reopen()
         before = await self.execute(ledger.snapshot)
         with self.assertRaisesRegex(ScheduleError, "note_schedule_conflict"):
             await note.change_schedule(
@@ -371,7 +526,7 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         )
         before = await self.execute(ledger.snapshot)
         revision = (await note.snapshot())["revision"]
-        settings = BoardSettingsStore.for_content(self.path.parent)
+        settings = BoardSettingsStore(self.path.parent)
         native_targets = ("physical-flagship", "physical-note", "virtual-flagship")
         empty = BoardSettings().edit(
             {
@@ -388,9 +543,13 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
             str(empty.revision), VIRTUAL_NOTE_STARTUP_ENTRY_ID, available=(), note_revision=0
         )
         prior_intent = BoardSaveIntent(empty, preferred, (), (), completed=True)
-        cleared = preferred.clear_hidden_note_startup()
+        cleared = preferred.select_startup(str(preferred.revision), None, available=())
         clear = BoardSaveIntent(preferred, cleared, (), (), completed=True)
         await self.execute(settings.save, empty, preferred)
+        self.assertNotIn("favorite", await note.snapshot())
+        self.assertEqual(
+            (await self.execute(settings.load)).preferred, VIRTUAL_NOTE_STARTUP_ENTRY_ID
+        )
         await self.execute(settings.replace_intent, None, prior_intent)
         events = []
         self.history._refresh_notify = events.append
@@ -410,12 +569,12 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(events, [])
         self.assertEqual(await self.execute(settings.load), preferred)
         original = (ACTOR, str(uuid4()), str(uuid4()))
-        native = SimpleNamespace(capture=lambda: ())
+        native = SimpleNamespace(capture=lambda: (), areas=lambda: [])
         hass = SimpleNamespace(data={STORAGE_KEY: note})
         owner = BoardSettingsHost(settings)
         manager = BoardManagement(
             owner,
-            CombinedBoardSave(settings, BoardSaveJournal(settings.directory), self.execute, native),
+            CombinedBoardSave(settings, self.execute, native),
             native,
             hass=hass,
         )
@@ -440,21 +599,22 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.execute(settings.load_intent), clear)
         self.assertEqual(events, [("note_schedules", "boards", "note_current", "schedules")])
 
-        def read_preferences():
-            with settings._transaction() as connection:
-                return connection.execute(
-                    "SELECT target_id,appearance,hidden FROM target_preferences ORDER BY target_id"
-                ).fetchall()
+        def read_preferences(connection):
+            fields = {row[1] for row in connection.execute("PRAGMA table_info(target_preferences)")}
+            self.assertTrue(fields.isdisjoint({"favorite", "area_id"}))
+            return connection.execute(
+                "SELECT target_id,appearance,hidden FROM target_preferences ORDER BY target_id"
+            ).fetchall()
 
         self.assertEqual(
             dict(
                 (key, (color, hidden))
-                for key, color, hidden in await self.execute(read_preferences)
+                for key, color, hidden in await self.execute(settings._run, read_preferences)
             ),
             {key: ("White", 0) for key in native_targets}
             | {VIRTUAL_NOTE_STARTUP_ENTRY_ID: (None, 1)},
         )
-        note = await self.reopen(path)
+        note = await self.reopen()
         self.assertFalse((await note.snapshot())["visible"])
         self.assertEqual(
             await note.review_visibility(original, lambda: None), (revision + 1, False, False)
@@ -462,18 +622,21 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await note.schedules())["entries"][0]["state"], "paused")
         hass.data[STORAGE_KEY] = note
         with patch.dict(sys.modules, {"homeassistant.helpers.dispatcher": dispatcher}):
+            review = await manager.dispatch("read_workspace", None, lambda: None)
             shown = await owner.run_management(
-                lambda: manager.virtual_settings(
+                lambda: manager.dispatch(
+                    "save_target",
                     {
-                        "target": VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
-                        "revision": revision + 1,
+                        "entry_id": VIRTUAL_NOTE_STARTUP_ENTRY_ID,
+                        "revision": review["boards"]["revision"],
+                        "baseline": review["boards"]["baseline"],
+                        "target_revision": revision + 1,
                         "visible": True,
                     },
                     lambda: None,
                 ),
-                affects_native_state=False,
             )
-        self.assertTrue(shown["visible"])
+        self.assertTrue(shown["note"]["visible"])
         self.assertEqual(notify.call_args_list, [call(hass, VISIBILITY_SIGNAL)] * 2)
         rows = {row["id"]: row for row in (await self.execute(ledger.snapshot))["entries"]}
         self.assertEqual(rows[note_row["id"]]["state"], "paused")
@@ -504,6 +667,104 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(await self.execute(ledger.snapshot), before_resume)
 
+    async def test_once_note_displaces_recurring_rotation_in_the_frame_transaction(self):
+        from custom_components.vestahome import publication_activity
+        from custom_components.vestahome.domain.message import NoteMessage
+        from custom_components.vestahome.domain.publication_content import encode
+        from custom_components.vestahome.domain.rotation_sources import BLANK_SOURCE_ID
+        from custom_components.vestahome.domain.rotations import BoardRotation, RotationEntry
+
+        now = datetime(2026, 12, 2, 12, tzinfo=UTC)
+        due = now + timedelta(minutes=1)
+        local = "2026-12-02T12:01"
+        seed = MemoryStore()
+        operation = ACTOR, str(uuid4())
+        await NotePlayground(seed).change_schedule(
+            0,
+            "create",
+            now,
+            local=local,
+            repeat="once",
+            timezone="UTC",
+            proposed=frame_with("A"),
+            operation=operation,
+            board_saver=(OTHER_ACTOR, "2026-12-01T12:00:00Z"),
+        )
+        ledger = ScheduleStore(self.path)
+        state = await self.execute(ledger.initialize)
+        rotation = BoardRotation(
+            tuple(RotationEntry(uuid4(), BLANK_SOURCE_ID, NoteMessage.blank()) for _ in range(2))
+        )
+        fields = definition(local, "daily", VIRTUAL_NOTE_PLAYBACK_TARGET_ID)
+        fields["message"] = encode(rotation)
+        change = schedule_request(state, id=str(uuid4()), definition=fields)
+        await self.execute(ledger.mutate, change, now, "UTC")
+        await self.execute(
+            bind_seeded_note_partition, NoteHistoryStore(self.history, ledger), seed.data
+        )
+        before = await self.execute(ledger.snapshot)
+        attribution = AttributionStore(self.path.with_name("attribution.sqlite"))
+        await self.execute(attribution.initialize)
+        note = await self.reopen(attribution=attribution)
+        original = await note.schedule_original(*operation)
+        event = publication_activity.PublicationActivity(
+            str(uuid4()), "synthetic", True, "schedule", due.isoformat()
+        )
+
+        def queue():
+            return self.history._run(partial(publication_activity._page, after=0))
+
+        stale = before["entries"][0] | {"id": str(uuid4())}
+        for candidates in ([], [*before["entries"], stale]):
+            with self.assertRaisesRegex(ScheduleError, "stale_note_history_state"):
+                await review_due(note, due, entries=candidates, started=now)
+            self.assertEqual(await self.execute(ledger.snapshot), before)
+
+        for target, hook in (
+            (ScheduleStore, "_before_commit"),
+            (HistoryRepository, "_append_record"),
+            (publication_activity, "append"),
+            (attribution, "write"),
+            (HistoryRepository, "_before_commit"),
+        ):
+            with self.subTest(hook=hook):
+                note._publication_activity = lambda _: event
+                with (
+                    patch.object(target, hook, side_effect=OSError("rollback")) as fault,
+                    self.assertRaises(HistoryError),
+                ):
+                    await review_due(note, due, entries=before["entries"], started=now)
+                self.assertTrue(fault.called)
+                note = await self.reopen(attribution=attribution)
+                self.assertEqual(await self.execute(ledger.snapshot), before)
+                self.assertEqual((await note.read())[0], NoteMessage.blank())
+                self.assertEqual(await self.history_rows(), [])
+                self.assertEqual(await self.execute(attribution.snapshot), ())
+                self.assertEqual(await self.execute(queue), [])
+
+        note._publication_activity = lambda _: event
+        with (
+            patch.object(self.history, "_after_commit", side_effect=OSError("lost reply")),
+            self.assertRaises(HistoryError),
+        ):
+            await review_due(note, due, entries=before["entries"], started=now)
+        reopened = await self.reopen(attribution=attribution)
+        after = await self.execute(ledger.snapshot)
+        await review_due(reopened, due, entries=after["entries"], started=now)
+        self.assertEqual(await self.execute(ledger.snapshot), after)
+        self.assertEqual(after["note_entries"], [])
+        self.assertEqual(after["receipts"], before["receipts"])
+        receipt = await reopened.schedule_original(*operation)
+        self.assertEqual(receipt["receipt"], original["receipt"])
+        self.assertEqual((await reopened.read())[0], frame_with("A"))
+        self.assertEqual([row.message for row in await self.history_rows()], [frame_with("A")])
+        self.assertTrue(await self.execute(attribution.snapshot))
+        self.assertEqual([row[1] for row in await self.execute(queue)], [event])
+        self.assertCountEqual(
+            [(row["local"], row["state"], row["reason"]) for row in after["entries"]],
+            [("2026-12-03T12:01", "active", ""), (local, "missed", "schedule_conflict")],
+        )
+
     async def test_existing_note_overlap_settles_before_rotation_claim(self):
         from custom_components.vestahome.domain.assistant_playground import (
             VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
@@ -526,7 +787,7 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
             timezone="UTC",
             proposed=frame_with("A"),
         )
-        path = self.path.with_name("schedules.sqlite")
+        path = self.path
         ledger = ScheduleStore(path)
         current = await self.execute(ledger.initialize)
         rotation = BoardRotation(
@@ -555,10 +816,10 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
             await runtime.manual(json.dumps(manual))
         self.assertEqual(await self.execute(ledger.snapshot), before)
 
-        note = await self.reopen(path)
-        await note.dispatch_schedules(due, started=now)
-        note = await self.reopen(path)
-        await note.dispatch_schedules(due, started=now)
+        note = await self.reopen()
+        await review_due(note, due, started=now, entries=before["entries"])
+        note = await self.reopen()
+        await review_due(note, due, started=now, entries=before["entries"])
         schedules = await self.execute(ledger.snapshot)
         missed, upcoming = schedules["note_entries"]
         self.assertEqual(missed["local"], local)
@@ -578,8 +839,7 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         note = await self.reopen()
         changes = []
         self.history._refresh_notify = changes.append
-        await note.set_preferences(0, favorite=True)
-        self.assertEqual(changes, [("note_current",)])
+
         frame = frame_with("Heart")
         request = {
             "op": "publish_execute",
@@ -591,7 +851,7 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.history, "_after_commit", side_effect=OSError("lost response")):
             with self.assertRaisesRegex(HistoryError, "history_unavailable"):
                 await note.publication(request, ACTOR, admitted, publisher="reviewed_user")
-        self.assertEqual(changes, [("note_current",), ("note_history", "note_current")])
+        self.assertEqual(changes, [("note_history", "note_current")])
         note = await self.reopen()
         self.history._refresh_notify = changes.append
         lookup = request | {"op": "publish_original"}
@@ -599,7 +859,7 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         original = await note.publication(lookup, ACTOR, admitted)
         self.assertTrue(original["receipt"]["committed"])
         self.assertEqual(await note.publication(request, ACTOR, admitted), original)
-        self.assertEqual(changes, [("note_current",), ("note_history", "note_current")])
+        self.assertEqual(changes, [("note_history", "note_current")])
         rows = await self.history_rows()
         self.assertEqual(len(rows), 2)
         capture = next(row for row in rows if row.summary.target_id == TARGET_ID)
@@ -607,7 +867,7 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(capture.actor_id, "reviewed_user")
         self.assertIn(flagship, rows)
         state, _ = await self.execute(self.history.list_metadata)
-        await self.execute(self.check_legacy_computer_history, state, capture, flagship)
+        await self.execute(self.check_product_scoped_computer_history, state, capture, flagship)
         await self.execute(
             self.history.delete,
             state.store_id,
@@ -640,7 +900,7 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(events, [("published", {"source": "manual", "context": None})])
 
     async def test_startup_refuses_older_history_without_rewriting_it(self):
-        path = self.path.with_name("schedules.sqlite")
+        path = self.path
         ledger = ScheduleStore(path)
         await self.execute(ledger.initialize)
         adapter = NoteHistoryStore(self.history, ledger, execute=self.execute)
@@ -661,19 +921,17 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
 
         await self.execute(mark_retired_version)
         service = SimpleNamespace(
-            _history_owner=lambda: SimpleNamespace(repository=self.history),
+            _history_owner=lambda: self.installation,
             _schedules=ledger,
             async_startup_read=self.execute,
             _call=self.execute,
         )
         history_bytes = self.path.read_bytes()
-        schedule_bytes = path.read_bytes()
         with self.assertRaisesRegex(HistoryError, "unsupported_history_schema"):
             await self.execute(HistoryRepository(self.path).validate_startup)
         with self.assertRaisesRegex(HistoryError, "unsupported_history_schema"):
             await open_installed_note(service)
         self.assertEqual(self.path.read_bytes(), history_bytes)
-        self.assertEqual(path.read_bytes(), schedule_bytes)
 
     async def test_paired_authority_loss_at_commit_rolls_back_current_receipt_and_history(self):
         note = await self.reopen()
@@ -712,10 +970,24 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(outcome["receipt"])
         self.assertEqual(await self.history_rows(), [])
 
-    def check_legacy_computer_history(self, state, capture, flagship):
+    def check_product_scoped_computer_history(self, state, capture, flagship):
         collection = str(uuid4())
+
+        def transaction(operation, *, access, rotation, write, before_commit):
+            self.assertTrue(rotation)
+            return self.history._run(
+                lambda connection, _: operation(
+                    SimpleNamespace(
+                        records=SimpleNamespace(connection=connection, rotation_schema="main")
+                    )
+                ),
+                write=write,
+                before_commit=before_commit,
+            )
+
         service = SimpleNamespace(
             _startup_collection=collection,
+            backup_paused=False,
             _history_owner=lambda: self.history,
             attribution_store=None,
         )
@@ -727,15 +999,20 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         )
         host = SimpleNamespace(
             library=library,
-            history_author=None,
-            repository=SimpleNamespace(query=lambda _access, _request: {"collection": collection}),
+            history_authors=lambda _roles: None,
+            repository=SimpleNamespace(
+                query=lambda _access, _request: {"collection": collection}, _transaction=transaction
+            ),
         )
-        access = SimpleNamespace(check=lambda: None)
+        access = SimpleNamespace(check=lambda: None, verified_roles=lambda: {})
         captured = SimpleNamespace(
             access=access, request={"collection": collection, "op": "history_list"}
         )
-        result = json.loads(computer_history(host, captured, None))["result"]
-        self.assertEqual(result["schema_version"], 4)
+        targets = {capture.summary.target_id: capture.summary.target_id}
+        fence = SimpleNamespace(claim=lambda: None)
+        result = json.loads(computer_history(host, captured, fence, targets))["result"]
+        self.assertEqual(result["schema_version"], 5)
+        self.assertEqual(result["capture_schema_version"], 4)
         self.assertEqual([row["id"] for row in result["entries"]], [flagship.summary.identity])
         captured.request.update(
             op="history_get",
@@ -744,10 +1021,10 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
             identity=capture.summary.identity,
         )
         with self.assertRaisesRegex(LibraryError, "history_unavailable"):
-            computer_history(host, captured, None)
+            computer_history(host, captured, None, targets)
         captured.request.update(identity=flagship.summary.identity, revision=state.revision - 1)
         self.assertEqual(
-            json.loads(computer_history(host, captured, None))["result"],
+            json.loads(computer_history(host, captured, None, targets))["result"],
             {
                 "collection": collection,
                 "store_id": state.store_id,
@@ -771,7 +1048,7 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(change=change), self.assertRaises(LibraryError):
                 parse(json.dumps(note_list | change))
         captured.request = parse(json.dumps(note_list | {"include_saver": True}))
-        page = json.loads(computer_history(host, captured, None))["result"]
+        page = json.loads(computer_history(host, captured, fence, targets))["result"]
         self.assertEqual(page["product"], "Note")
         self.assertEqual([entry["id"] for entry in page["entries"]], [capture.summary.identity])
         self.assertNotIn("message", page["entries"][0])
@@ -788,26 +1065,26 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
                 }
             )
         )
-        detail = json.loads(computer_history(host, captured, None))["result"]
+        detail = json.loads(computer_history(host, captured, None, targets))["result"]
         self.assertEqual(detail["record"]["message"], capture.message.to_data())
         with self.assertRaisesRegex(LibraryError, "history_unavailable"):
             captured.request["identity"] = flagship.summary.identity
-            computer_history(host, captured, None)
+            computer_history(host, captured, None, targets)
         captured.request.update(identity=capture.summary.identity, revision=state.revision - 1)
         self.assertEqual(
-            json.loads(computer_history(host, captured, None))["result"]["status"], "stale"
+            json.loads(computer_history(host, captured, None, targets))["result"]["status"], "stale"
         )
         captured.request = parse(json.dumps(note_list))
         collections = iter((collection, str(uuid4())))
         host.repository.query = lambda _access, _request: {"collection": next(collections)}
         with self.assertRaisesRegex(LibraryError, "connected_library_changed"):
-            computer_history(host, captured, None)
+            computer_history(host, captured, fence, targets)
 
-    async def test_restored_paused_schedule_and_atomic_retry_never_replay_missed_slots(self):
+    async def test_paused_schedule_and_atomic_retry_never_replay_missed_slots(self):
         previous = MemoryStore()
-        legacy = NotePlayground(previous)
+        draft = NotePlayground(previous)
         now = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
-        await legacy.change_schedule(
+        await draft.change_schedule(
             0,
             "create",
             now,
@@ -816,9 +1093,8 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
             timezone="UTC",
             proposed=frame_with("A"),
         )
-        await legacy.set_preferences(1, visible=False)
-        schedule_path = self.path.with_name("schedules.sqlite")
-        ledger = ScheduleStore(schedule_path)
+        await draft.set_preferences(1, visible=False)
+        ledger = ScheduleStore(self.path)
         initialized = await self.execute(ledger.initialize)
         incumbent = schedule_request(
             initialized, id=str(uuid4()), definition=definition(local="2026-12-02T12:10")
@@ -826,7 +1102,7 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         before = await self.execute(ledger.mutate, incumbent, now, "UTC")
         owner = NoteHistoryStore(self.history, ledger, execute=self.execute)
         with patch.object(
-            self.history, "_before_commit", side_effect=OSError("rollback migration")
+            self.history, "_before_commit", side_effect=OSError("rollback partition binding")
         ):
             with self.assertRaisesRegex(HistoryError, "history_unavailable"):
                 await self.execute(bind_seeded_note_partition, owner, previous.data)
@@ -839,10 +1115,10 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         view = await self.execute(schedule_wire, ledger, '{"op":"list"}', "UTC")
         self.assertEqual([row["id"] for row in json.loads(view)["entries"]], [incumbent["id"]])
         with self.assertRaisesRegex(HistoryError, "invalid_note_schedule_ledger"):
-            await NoteHistoryStore(self.history, execute=self.execute).async_load()
-        note = await self.reopen(schedule_path)
+            NoteHistoryStore(self.history, None, execute=self.execute)
+        note = await self.reopen()
         self.assertEqual((await note.schedules())["entries"][0]["state"], "paused")
-        await note.dispatch_schedules(now + timedelta(minutes=2))
+        await review_due(note, now + timedelta(minutes=2))
         await note.set_preferences(2, visible=True)
         schedule = await note.schedules()
         self.assertEqual(schedule["entries"][0]["state"], "paused")
@@ -862,7 +1138,7 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.history, "_before_commit", side_effect=OSError("rollback")):
             with self.assertRaisesRegex(HistoryError, "history_unavailable"):
                 await resume()
-        note = await self.reopen(schedule_path)
+        note = await self.reopen()
         checks = 0
 
         def retired_at_commit():
@@ -877,7 +1153,7 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone((await note.schedule_original(*operation))["receipt"])
         self.assertEqual((await note.schedules())["entries"][0]["state"], "paused")
         resumed = await resume()
-        note = await self.reopen(schedule_path)
+        note = await self.reopen()
         self.assertEqual(
             (await note.schedule_original(*operation))["receipt"],
             resumed["receipt"],
@@ -886,21 +1162,33 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         due = now + timedelta(minutes=3)
         changes = []
         self.history._refresh_notify = changes.append
-        with patch.object(self.history, "_before_commit", side_effect=OSError("rollback")):
-            with self.assertRaisesRegex(HistoryError, "history_unavailable"):
-                await note.dispatch_schedules(due)
+        clock = due
+
+        def expire_at_commit(_connection):
+            nonlocal clock
+            clock = due + timedelta(minutes=2)
+
+        with patch.object(self.history, "_before_commit", side_effect=expire_at_commit):
+            with self.assertRaisesRegex(ScheduleError, "late"):
+                await review_due(note, due, started=now, clock=lambda: clock)
         self.assertEqual(changes, [])
         self.assertEqual(await self.history_rows(), [])
-        note = await self.reopen(schedule_path)
+        self.assertEqual((await note.schedules())["entries"][0]["state"], "active")
+        with patch.object(self.history, "_before_commit", side_effect=OSError("rollback")):
+            with self.assertRaisesRegex(HistoryError, "history_unavailable"):
+                await review_due(note, due)
+        self.assertEqual(changes, [])
+        self.assertEqual(await self.history_rows(), [])
+        note = await self.reopen()
         self.assertEqual((await note.schedules())["entries"][0]["state"], "active")
         self.history._refresh_notify = changes.append
         with patch.object(self.history, "_after_commit", side_effect=OSError("lost reply")):
             with self.assertRaisesRegex(HistoryError, "history_unavailable"):
-                await note.dispatch_schedules(due)
+                await review_due(note, due)
         self.assertEqual(changes, [("note_history", "note_schedules", "note_current")])
-        note = await self.reopen(schedule_path)
+        note = await self.reopen()
         self.history._refresh_notify = changes.append
-        await note.dispatch_schedules(due)
+        await review_due(note, due)
         self.assertEqual(changes, [("note_history", "note_schedules", "note_current")])
         rows = await self.history_rows()
         self.assertEqual(len(rows), 1)
@@ -914,10 +1202,10 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await note.schedule_original(*operation))["receipt"], resumed["receipt"])
 
     async def test_registered_store_binds_only_fresh_state_and_reopens_without_writes(self):
-        ledger = ScheduleStore(self.path.with_name("schedules.sqlite"))
+        ledger = ScheduleStore(self.path)
         await self.execute(ledger.initialize)
         service = SimpleNamespace(
-            _history_owner=lambda: SimpleNamespace(repository=self.history),
+            _history_owner=lambda: self.installation,
             _schedules=ledger,
             async_startup_read=self.execute,
             _call=self.execute,
@@ -934,7 +1222,7 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_fresh_note_binds_shared_stores_and_recovers_original_after_restart(self):
         history = HistoryInstallation(self.path.with_name("installed.sqlite"))
-        ledger = ScheduleStore(self.path.with_name("schedules.sqlite"))
+        ledger = ScheduleStore(history._store._path, history=history)
         service = SimpleNamespace(
             _history_owner=lambda: history,
             _schedules=ledger,
@@ -965,11 +1253,11 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         publication = await opened.publication(publish_request, ACTOR, admitted)
         self.assertTrue(publication["receipt"]["committed"])
         history = HistoryInstallation(history._store._path)
-        service._schedules = ScheduleStore(ledger.path)
+        service._schedules = ScheduleStore(ledger.path, history=history)
         reopened = await open_installed_note(service)
         with patch.object(
             service._schedules,
-            "read_attached_target",
+            "read_target_in_transaction",
             side_effect=AssertionError("Publication original expanded the Schedule partition"),
         ):
             self.assertEqual(
@@ -991,14 +1279,49 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(HistoryError, "invalid_note_schedule_ledger"):
             await open_installed_note(service)
         self.assertFalse(missing.path.exists())
-        service._schedules = ScheduleStore(ledger.path)
-        settings = BoardSettingsStore.for_content(ledger.path.parent)
-        await self.execute(
-            settings.directory.rename, settings.directory.with_name("removed-settings")
-        )
+        service._schedules = ScheduleStore(ledger.path, history=history)
+
+        def drop_settings():
+            with closing(ledger._connect()) as connection:
+                connection.execute("DELETE FROM target_preferences")
+
+        await self.execute(drop_settings)
         with self.assertRaisesRegex(HistoryError, "invalid_history_store"):
             await open_installed_note(service)
-        self.assertFalse(settings.directory.exists())
+        self.assertTrue(ledger.path.is_file())
+
+    async def test_note_original_outlives_the_former_256_receipt_limit_on_restart(self):
+        from custom_components.vestahome.publication_originals import read_revision, retain_revision
+
+        note = await self.reopen()
+        request = dict(
+            op="publish_execute",
+            operation=str(uuid4()),
+            collection=str(uuid4()),
+            revision=0,
+            frame=frame_with("Heart"),
+        )
+        first = await note.publication(request, ACTOR, admitted)
+
+        def fill(connection, _state):
+            owner = (ACTOR, request["collection"], request["operation"])
+            original = read_revision(connection, owner)
+            for _ in range(256):
+                retain_revision(
+                    connection,
+                    original | {"owner": [*owner[:2], str(uuid4())], "committed": False},
+                )
+
+        await self.execute(partial(self.history._run, fill, write=True))
+        reopened = await self.reopen()
+        with patch.object(self.history, "_run", wraps=self.history._run) as lookup:
+            recovered = await reopened.publication(
+                request | {"op": "publish_original"}, ACTOR, admitted
+            )
+        lookup.assert_called_once()
+        self.assertFalse(lookup.call_args.kwargs.get("write", False))
+        self.assertEqual(recovered, first)
+        self.assertEqual(len(await self.history_rows()), 1)
 
     async def test_current_has_its_own_row_and_an_original_survives_reopen(self):
         note = await self.reopen()
@@ -1025,46 +1348,45 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
 
         frame = await self.execute(self.history._run, stored_rows)
         self.assertEqual(frame, request["frame"].to_data())
-        settings = BoardSettingsStore.for_content(self.path.parent)
-        _, (_, preferences), _, settings_originals = await self.execute(settings.backup_snapshot)
+        settings = BoardSettingsStore(self.path.parent)
+        _, (_, preferences), _, settings_originals = await self.execute(
+            settings._run, settings.backup_snapshot
+        )
         self.assertNotIn("frame", preferences)
         self.assertEqual(settings_originals, ())
         reopened = await self.reopen()
-        recovered = await reopened.publication(
-            request | {"op": "publish_original"}, ACTOR, admitted
-        )
+        with patch.object(self.history, "_run", wraps=self.history._run) as read:
+            recovered = await reopened.publication(
+                request | {"op": "publish_original"}, ACTOR, admitted
+            )
+        read.assert_called_once()
+        self.assertFalse(read.call_args.kwargs.get("write", False))
         self.assertEqual(recovered["receipt"], published["receipt"])
         self.assertEqual(len(await self.history_rows()), 1)
 
-        favorite = {
-            "op": "board_settings_update",
-            "operation": request["operation"],
-            "collection": request["collection"],
-            "revision": recovered["revision"],
-            "favorite": True,
-        }
+        original = (ACTOR, request["collection"], request["operation"])
         with self.assertRaisesRegex(ValueError, "already used"):
-            await reopened.publication(favorite, ACTOR, admitted)
-        favorite["operation"] = str(uuid4())
+            await reopened.review_visibility(original, lambda: None)
+        owner = (ACTOR, request["collection"], str(uuid4()))
         with patch.object(self.history, "_after_commit", side_effect=OSError("lost response")):
             with self.assertRaisesRegex(HistoryError, "history_unavailable"):
-                await reopened.publication(favorite, ACTOR, admitted)
+                await reopened.set_preferences(
+                    recovered["revision"],
+                    visible=False,
+                    visibility_original=owner,
+                    before_commit=lambda: None,
+                )
         reopened = await self.reopen()
-        lookup = favorite | {"op": "board_settings_original"}
-        self.assertTrue(
-            (await reopened.publication(lookup, ACTOR, admitted))["receipt"]["committed"]
-        )
-        self.assertIsNone((await reopened.publication(lookup, OTHER_ACTOR, admitted))["receipt"])
-        _, _, _, settings_originals = await self.execute(settings.backup_snapshot)
-        self.assertEqual([row["kind"] for row in settings_originals], ["favorite"])
-        self.assertEqual(
-            tuple(settings_originals[0]["owner"]),
-            (
-                ACTOR,
-                favorite["collection"],
-                favorite["operation"],
-            ),
-        )
+        with patch.object(self.history, "_run", wraps=self.history._run) as read:
+            revision, visible, retained = await reopened.review_visibility(owner, lambda: None)
+        self.assertFalse(visible)
+        self.assertFalse(retained)
+        self.assertTrue(all(not item.kwargs.get("write", False) for item in read.call_args_list))
+        other = (OTHER_ACTOR, *owner[1:])
+        self.assertIsNone((await reopened.review_visibility(other, lambda: None))[2])
+        _, _, _, settings_originals = await self.execute(settings._run, settings.backup_snapshot)
+        self.assertEqual([row["kind"] for row in settings_originals], ["visibility"])
+        self.assertEqual(tuple(settings_originals[0]["owner"]), owner)
         self.assertEqual(
             (await reopened.publication(request | {"op": "publish_original"}, ACTOR, admitted))[
                 "receipt"
@@ -1082,18 +1404,19 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
 
         snapshot = await reopened.snapshot()
         with patch.object(NoteHistoryStore, "_write_state", staticmethod(count_writes)):
-            edited = await reopened.set_preferences(snapshot["revision"], favorite=False)
-        self.assertFalse(edited["favorite"])
+            edited = await reopened.set_preferences(snapshot["revision"], visible=True)
+        self.assertTrue(edited["visible"])
+        self.assertEqual((await reopened.review_visibility(owner, lambda: None))[2], False)
         self.assertEqual(state_writes, [1])
         self.assertEqual((await reopened.snapshot())["frame"], frame)
 
     async def test_fresh_row_store_preserves_the_original_across_reopen_and_dispatch(self):
-        ledger = ScheduleStore(self.path.with_name("schedules.sqlite"))
+        ledger = ScheduleStore(self.path)
         await self.execute(ledger.initialize)
         adapter = NoteHistoryStore(self.history, ledger, execute=self.execute)
         await self.execute(adapter.initialize_note_target)
         service = SimpleNamespace(
-            _history_owner=lambda: SimpleNamespace(repository=self.history),
+            _history_owner=lambda: self.installation,
             _schedules=ledger,
             async_startup_read=self.execute,
             _call=self.execute,
@@ -1133,12 +1456,14 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         row_id = scheduled["entries"][0]["id"]
         with closing(ledger._connect(readonly=True)) as connection:
             payload = json.loads(
-                connection.execute("SELECT payload FROM state WHERE singleton=1").fetchone()[0]
+                connection.execute(
+                    "SELECT payload FROM schedule_state WHERE singleton=1"
+                ).fetchone()[0]
             )
             self.assertNotIn("virtual_note_initialized", payload)
             self.assertNotIn("row_groups", payload)
             self.assertEqual(
-                connection.execute("PRAGMA user_version").fetchone(), (ROW_SCHEMA_VERSION,)
+                connection.execute("PRAGMA user_version").fetchone(), (TYPED_HISTORY_VERSION,)
             )
             self.assertEqual(
                 connection.execute(
@@ -1183,7 +1508,7 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(
             installed._store, "_read", side_effect=AssertionError("Decoded unrelated Note rows")
         ):
-            await installed.dispatch_schedules(now - timedelta(days=2))
+            await review_due(installed, now - timedelta(days=2))
         original_current = await installed.read()
         scheduler = ScheduleRuntime(
             service,
@@ -1229,17 +1554,17 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
                     patch.object(installed._store, "async_save_with_history", stale_selection),
                     self.assertRaisesRegex(HistoryError, "stale_note_history_state"),
                 ):
-                    await installed.dispatch_schedules(due)
+                    await review_due(installed, due)
         self.assertEqual(await installed.read(), original_current)
         self.assertEqual(await self.history_rows(), [])
 
         decoded.clear()
         with patch("custom_components.vestahome.schedule_store.json.loads", side_effect=track):
-            await installed.dispatch_schedules(due)
+            await review_due(installed, due)
         self.assertNotIn(operation[1], decoded)
         self.assertNotIn(other_operation[1], decoded)
         reopened = await open_installed_note(service)
-        await reopened.dispatch_schedules(due)
+        await review_due(reopened, due)
         self.assertEqual((await reopened.read())[0], frame_with("B"))
         self.assertEqual(len(await self.history_rows()), 1)
         self.assertEqual(
@@ -1276,13 +1601,12 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(await self.history_rows()), 1)
 
     async def test_missed_occurrence_creates_no_history_after_reopen(self):
-        schedule_path = self.path.with_name("schedules.sqlite")
-        ledger = ScheduleStore(schedule_path)
+        ledger = ScheduleStore(self.path)
         await self.execute(ledger.initialize)
         await self.execute(
             NoteHistoryStore(self.history, ledger, execute=self.execute).initialize_note_target
         )
-        note = await self.reopen(schedule_path)
+        note = await self.reopen()
         now = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
         await note.change_schedule(
             0,
@@ -1293,11 +1617,11 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
             timezone="UTC",
             proposed=frame_with("B"),
         )
-        note = await self.reopen(schedule_path)
+        note = await self.reopen()
         started = now + timedelta(minutes=2)
-        await note.dispatch_schedules(started, started=started)
-        note = await self.reopen(schedule_path)
-        await note.dispatch_schedules(started + timedelta(minutes=1), started=started)
+        await review_due(note, started, started=started)
+        note = await self.reopen()
+        await review_due(note, started + timedelta(minutes=1), started=started)
         self.assertEqual((await note.schedules())["entries"][0]["state"], "missed")
         self.assertEqual(await self.history_rows(), [])
         self.assertEqual((await note.read())[0], frame_with("Blank"))

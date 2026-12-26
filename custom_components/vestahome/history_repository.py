@@ -24,7 +24,7 @@ from .domain.publication import PublishStatus
 from .domain.publication_content import decode, encode
 
 APPLICATION_ID = 0x56484853
-TYPED_HISTORY_VERSION = 10
+TYPED_HISTORY_VERSION = 16
 ACTOR_COLUMN = (
     ", actor TEXT CHECK(actor IS NULL OR ("
     f"target_id IS '{NOTE_HISTORY_TARGET}' AND length(CAST(actor AS BLOB)) BETWEEN 1 AND 128))"
@@ -64,25 +64,40 @@ METADATA = "sequence," + ",".join(
     )
 )
 PAYLOAD = "CASE WHEN length(CAST(payload AS BLOB))<=8192 THEN payload END"
-# Only the explicit canonical physical Note envelope marks a typed History row.
-PHYSICAL_NOTE_PREFIX = '{"version":1,"kind":"board","product":"Note","frame":'
+# Imported and physical Note frames share the canonical typed envelope.
+NOTE_FRAME_PREFIX = '{"version":1,"kind":"board","product":"Note","frame":'
 
 
-def _physical_note_ids(connection):
+def _typed_note_ids(connection):
     return tuple(
         row[0]
         for row in connection.execute(
             "SELECT id FROM entries WHERE substr(payload,1,?)=? ORDER BY id",
-            (len(PHYSICAL_NOTE_PREFIX), PHYSICAL_NOTE_PREFIX),
+            (len(NOTE_FRAME_PREFIX), NOTE_FRAME_PREFIX),
         )
     )
 
 
 def typed_history_schema():
+    from . import rotation_delivery_feed, rotation_history_savers, rotation_run_records
+    from .board_settings_store import SCHEMA as SETTINGS_OBJECTS
     from .owned_merge_schema import STATEMENTS
     from .publication_activity import SCHEMA as ACTIVITY_SCHEMA
+    from .publication_originals import SCHEMA as ORIGINALS_SCHEMA
+    from .schedule_schema import SCHEMA_OBJECTS as SCHEDULE_OBJECTS
 
-    return (*SCHEMA, *STATEMENTS, *VIRTUAL_BOARD_SCHEMA, ACTIVITY_SCHEMA)
+    return (
+        *SCHEMA,
+        *STATEMENTS,
+        *VIRTUAL_BOARD_SCHEMA,
+        ACTIVITY_SCHEMA,
+        ORIGINALS_SCHEMA,
+        *SCHEDULE_OBJECTS.values(),
+        *SETTINGS_OBJECTS.values(),
+        *rotation_run_records.schema_statements(),
+        rotation_history_savers.STATEMENT,
+        rotation_delivery_feed.STATEMENT,
+    )
 
 
 def note_history_authors(connection):
@@ -147,6 +162,9 @@ class HistoryRepository:
         )
         try:
             connection.execute("PRAGMA trusted_schema=OFF")
+            connection.execute("PRAGMA foreign_keys=ON")
+            if connection.execute("PRAGMA journal_mode").fetchone() != ("delete",):
+                raise HistoryError("invalid_history_store")
             if not readonly:
                 connection.execute("PRAGMA synchronous=EXTRA")
             return connection
@@ -157,6 +175,8 @@ class HistoryRepository:
     def create(self):
         """Reserve a new private file only; never reset or extend an existing file."""
         _off_loop()
+        from .rotation_delivery_feed import seed
+
         try:
             descriptor = os.open(self._path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             os.close(descriptor)
@@ -165,6 +185,8 @@ class HistoryRepository:
                 connection.execute("BEGIN IMMEDIATE")
                 for statement in typed_history_schema():
                     connection.execute(statement)
+                seed(connection)
+                connection.execute("INSERT INTO preferences VALUES(1,0,NULL,0)")
                 store_id = str(uuid4())
                 connection.execute("INSERT INTO state VALUES(1,?,0,?)", (store_id, "0" * 64))
                 connection.execute(f"PRAGMA application_id={APPLICATION_ID}")
@@ -184,13 +206,19 @@ class HistoryRepository:
         if version != TYPED_HISTORY_VERSION:
             raise HistoryError("unsupported_history_schema")
 
-    def _state(self, connection):
-        if connection.execute("PRAGMA application_id").fetchone() != (APPLICATION_ID,):
+    def _state(self, connection, *, schema="main"):
+        from .board_settings_store import SCHEMA as SETTINGS_OBJECTS
+        from .rotation_run_records import SCHEMA_NAMES
+        from .schedule_schema import SCHEMA_OBJECTS as SCHEDULE_OBJECTS
+
+        if connection.execute(f"PRAGMA {schema}.application_id").fetchone() != (APPLICATION_ID,):
             raise HistoryError("invalid_history_store")
-        version = connection.execute("PRAGMA user_version").fetchone()[0]
+        version = connection.execute(f"PRAGMA {schema}.user_version").fetchone()[0]
         self._check_schema_version(version)
         actual = dict(
-            connection.execute("SELECT name,sql FROM sqlite_master WHERE sql IS NOT NULL")
+            connection.execute(
+                f"SELECT name,sql FROM {schema}.sqlite_schema WHERE sql IS NOT NULL"  # noqa: S608 -- internal schema alias
+            )
         )
         names = (
             "state",
@@ -201,13 +229,19 @@ class HistoryRepository:
             "owned_merge_operations",
             "virtual_board_current",
             "publication_activity",
+            "publication_originals",
+            *SCHEDULE_OBJECTS,
+            *SETTINGS_OBJECTS,
+            *SCHEMA_NAMES,
+            "rotation_history_savers",
+            "rotation_delivery_feed",
         )
         expected_schema = dict(zip(names, typed_history_schema(), strict=True))
         if actual != expected_schema:
             raise HistoryError("invalid_history_store")
         rows = connection.execute(
-            "SELECT CASE WHEN length(store_id)=36 THEN store_id END,revision,"
-            "CASE WHEN length(content_hash)=64 THEN content_hash END FROM state LIMIT 2"
+            f"SELECT CASE WHEN length(store_id)=36 THEN store_id END,revision,"  # noqa: S608 -- internal schema alias
+            f"CASE WHEN length(content_hash)=64 THEN content_hash END FROM {schema}.state LIMIT 2"
         ).fetchall()
         if len(rows) != 1 or type(rows[0][1]) is not int or not 0 <= rows[0][1] < 2**63:
             raise HistoryError("invalid_history_store")
@@ -235,13 +269,14 @@ class HistoryRepository:
                 != state.content_hash
             ):
                 raise HistoryError("invalid_history_store")
-            from .owned_merge_history import capture_key
+            from .owned_merge_history import capture_key, restore_captured_target_names
 
-            notes = set(_physical_note_ids(connection))
-            summaries = (
+            notes = set(_typed_note_ids(connection))
+            summaries = tuple(
                 HistorySummary(*row[1:], product="Note" if row[1] in notes else "Flagship")
                 for row in rows
             )
+            summaries = restore_captured_target_names(connection, summaries)
             return tuple(
                 sorted(
                     summaries,
@@ -293,8 +328,8 @@ class HistoryRepository:
             ),
             note_history_authors(connection),
         ]
-        if physical_notes := _physical_note_ids(connection):
-            data.append(physical_notes)
+        if typed_notes := _typed_note_ids(connection):
+            data.append(typed_notes)
         return data
 
     @staticmethod
@@ -322,14 +357,17 @@ class HistoryRepository:
             raise HistoryError("history_missing")
         try:
             payload = row[-2]
-            physical_note = type(payload) is str and payload.startswith(PHYSICAL_NOTE_PREFIX)
-            summary = HistorySummary(*row[1:-2], product="Note" if physical_note else "Flagship")
+            typed_note = type(payload) is str and payload.startswith(NOTE_FRAME_PREFIX)
+            summary = HistorySummary(*row[1:-2], product="Note" if typed_note else "Flagship")
+            from .owned_merge_history import restore_captured_target_names
+
+            (summary,) = restore_captured_target_names(connection, (summary,))
             note = summary.target_id == NOTE_HISTORY_TARGET
             actor = row[-1]
             return HistoryRecord(
                 summary,
                 decode(json.loads(payload))
-                if physical_note
+                if typed_note
                 else decode_board_frame("Note" if note else "Flagship", payload),
                 actor,
             )
@@ -352,8 +390,49 @@ class HistoryRepository:
 
             read_frame(connection, "Note")
             read_flagship(connection, state)
+            self._validate_rotation(connection)
             connection.execute("COMMIT")
             return state
+
+    @staticmethod
+    def _validate_rotation(connection):
+        from time import monotonic
+        from types import SimpleNamespace
+
+        from . import rotation_delivery_feed, rotation_history_savers, rotation_run_records
+        from .domain.rotation_json import identity as rotation_identity
+
+        deadline = monotonic() + 30
+
+        def check():
+            if monotonic() >= deadline:
+                raise HistoryError("invalid_history_store")
+
+        try:
+            registration = connection.execute(
+                "SELECT collection_id FROM rotation_execution_registration LIMIT 2"
+            ).fetchall()
+            if registration:
+                rotation_identity(registration[0][0])
+                if len(registration) != 1:
+                    raise HistoryError("invalid_history_store")
+            elif connection.execute(
+                "SELECT EXISTS(SELECT 1 FROM rotation_runs) "
+                "OR EXISTS(SELECT 1 FROM rotation_run_originals) "
+                "OR EXISTS(SELECT 1 FROM rotation_history_hidden) "
+                "OR EXISTS(SELECT 1 FROM rotation_history_deletions) "
+                "OR EXISTS(SELECT 1 FROM rotation_delivery_feed WHERE sequence>0)"
+            ).fetchone() != (0,):
+                raise HistoryError("invalid_history_store")
+            if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                raise HistoryError("invalid_history_store")
+            rotation_run_records.validate(
+                SimpleNamespace(connection=connection, rotation_schema="main"), check
+            )
+            rotation_history_savers.validate(connection, check)
+            rotation_delivery_feed.validate(connection)
+        except ValueError, TypeError:
+            raise HistoryError("invalid_history_store") from None
 
     def _admit_recovery(self):
         # Match the Library owner's narrow SQLITE_READONLY_ROLLBACK policy.
@@ -398,6 +477,8 @@ class HistoryRepository:
         refresh_scope="history",
         publication_captures=(),
         publication_attribution=None,
+        original_only=False,
+        _retried=False,
     ):
         _off_loop()
         if not self._admitted:
@@ -406,6 +487,8 @@ class HistoryRepository:
             with closing(self._connect(readonly=not write)) as connection:
                 from . import attribution_store
 
+                # A receipt-only transaction admits the same store and exact
+                # row while leaving visible History revision and observers alone.
                 if prepare is not None:
                     prepare(connection)
                 attribution = publication_attribution or self._attribution
@@ -419,7 +502,7 @@ class HistoryRepository:
                         record.summary.target_id != NOTE_HISTORY_TARGET or record.saver is not None
                     )
                 )
-                if write:
+                if write and not original_only:
                     attribution_store.prepare(
                         connection, attribution, ensure=bool(attributed_captures)
                     )
@@ -427,11 +510,11 @@ class HistoryRepository:
                 state = self._state(connection)
                 if state.store_id != self._store_id:
                     raise HistoryError("history_store_changed")
-                summaries = self._summaries(connection, state)
+                summaries = () if original_only else self._summaries(connection, state)
                 # A list returns the exact rows just admitted in this transaction,
                 # rather than repeating metadata, receipt and hash verification.
                 result = (state, summaries) if operation is None else operation(connection, state)
-                if write:
+                if write and not original_only:
                     if self._state(connection).revision != state.revision:
                         attribution_store.commit(connection, state.store_id)
                         for capture in attributed_captures:
@@ -443,10 +526,10 @@ class HistoryRepository:
                                 capture,
                             )
                     self._before_commit(connection)
-                    if before_commit is not None:
-                        before_commit()
+                if write and before_commit is not None:
+                    before_commit()
                 connection.execute("COMMIT")
-                if write:
+                if write and not original_only:
                     from .refresh_changes import changed
 
                     scope = refresh_scope() if callable(refresh_scope) else refresh_scope
@@ -454,7 +537,23 @@ class HistoryRepository:
                         changed(self, *(scope if isinstance(scope, tuple) else (scope,)))
                     self._after_commit()
                 return result
-        except sqlite3.Error, OSError:
+        except sqlite3.Error as error:
+            if (
+                not write
+                and not _retried
+                and getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_READONLY_ROLLBACK
+            ):
+                try:
+                    self._admit_recovery()
+                    if self._startup(recover=True).store_id != self._store_id:
+                        raise HistoryError("history_store_changed")
+                except sqlite3.Error, OSError:
+                    raise HistoryError("history_unavailable") from None
+                return self._run(
+                    operation, prepare=prepare, original_only=original_only, _retried=True
+                )
+            raise HistoryError("history_unavailable") from None
+        except OSError:
             raise HistoryError("history_unavailable") from None
 
     def list_metadata(self):
@@ -476,7 +575,7 @@ class HistoryRepository:
         self,
         record,
         status,
-        expected_revision,
+        expected_revision=None,
         *,
         original=None,
         attribution=None,
@@ -485,17 +584,20 @@ class HistoryRepository:
     ):
         """Internal confirmed-publication admission, never a browser write command.
 
-        Retrying a retained capture is idempotent only with the same original
-        expected revision and exact record. Evicted/unknown stale captures fail
-        closed; never replay a physical send to repair History.
+        A fresh physical ACK has no reviewed History revision. Settlement assigns
+        its sequence after taking the writer lock. Reconciliation of a retained
+        capture still requires its exact record and original expected revision.
         """
         if (
             type(record) is not HistoryRecord
             or record.summary.source not in {"physical", "playground"}
             or type(status) is not PublishStatus
             or status != PublishStatus.ACKNOWLEDGED
-            or type(expected_revision) is not int
-            or expected_revision < 0
+            or (expected_revision is None and record.summary.source != "physical")
+            or (
+                expected_revision is not None
+                and (type(expected_revision) is not int or expected_revision < 0)
+            )
         ):
             raise HistoryError("unconfirmed_history")
 
@@ -509,7 +611,6 @@ class HistoryRepository:
             attribution=attribution,
             schedule=schedule,
             activity=activity,
-            refresh_scope=("history", "schedules") if schedule is not None else "history",
         )
 
     def observe(self, record, expected_revision):

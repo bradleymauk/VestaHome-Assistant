@@ -172,8 +172,8 @@ async def test_combined_editor_failure_and_other_admin_recovery_keep_original_ac
         result = await native.command(native.creator, "save", edit)
     assert not result["success"]
     settings_owner = native.hass.data[SETTINGS_KEY]
-    journal = settings_owner.management.transaction.journal
-    pending = await native.hass.async_add_executor_job(journal.load)
+    store = settings_owner.store
+    pending = await native.hass.async_add_executor_job(store.load_intent)
     assert not pending.completed and pending.actor_id == native.creator.id
     assert entry.title == "Synthetic renamed" and dict(entry.data) == original
     review = (await native.command(native.reviewer))["result"]
@@ -182,7 +182,7 @@ async def test_combined_editor_failure_and_other_admin_recovery_keep_original_ac
         native.reviewer, "finish", {"baseline": review["baseline"], "confirm": True}
     )
     assert result["success"] and result["result"]["recovery"] is None
-    completed = await native.hass.async_add_executor_job(journal.load)
+    completed = await native.hass.async_add_executor_job(store.load_intent)
     assert completed.completed and completed.actor_id == native.creator.id
     assert {row[3] for row in await native.rows() if row[1] == "edit_board"} == {native.creator.id}
 

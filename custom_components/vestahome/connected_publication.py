@@ -20,7 +20,6 @@ from .gateway_approvals import ApprovalError
 from .library_database import LibraryStorageError
 from .library_wire import counter
 from .publication_author import ASSISTANT_ACTOR, computer_actor
-from .publication_originals import PublicationOriginals
 from .transition_options import validate_note_transition, validate_transition
 
 
@@ -248,13 +247,14 @@ class ConnectedPublication:
         return dict(receipt)
 
     @property
-    def originals(self):
-        return PublicationOriginals(self.connected.authority.store.path.parent)
+    def history(self):
+        return self.connected.library.service._history_owner()
 
     async def _find_durable(self, access, request):
         def read():
             access.check()
-            original = self.originals.read(request["operation"])
+            original = self.history.read_publication_original(request["operation"])
+            access.check()
             if original is None:
                 return None
             if (
@@ -317,7 +317,6 @@ class ConnectedPublication:
             or getattr(row["coordinator"], "retains_publication_original", False)
         ):
             original = (
-                self.originals,
                 row["actor"].hex(),
                 dict(row["receipt"], state="published"),
             )
@@ -336,10 +335,11 @@ class ConnectedPublication:
 
                 def reserve():
                     row["access"].check()
-                    return self.originals.retain(
+                    return self.history.retain_publication_original(
                         row["actor"].hex(),
                         dict(row["receipt"], state="uncertain"),
                         first=True,
+                        before_commit=row["access"].check,
                     )
 
                 old = await self.connected._call(reserve)
@@ -376,7 +376,7 @@ class ConnectedPublication:
                 try:
                     await self.connected._call(
                         partial(
-                            self.originals.retain,
+                            self.history.retain_publication_original,
                             row["actor"].hex(),
                             dict(row["receipt"]),
                             first=False,
@@ -388,8 +388,7 @@ class ConnectedPublication:
             row.pop("message", None)
             row.pop("options", None)
 
-    @staticmethod
-    async def _publish_reviewed_note(row, scope, fence, current):
+    async def _publish_reviewed_note(self, row, scope, fence, current):
         from .activity import CONTEXT, publication_source
 
         def before_commit():
@@ -404,7 +403,9 @@ class ConnectedPublication:
             scope.preflight()
 
         receipt = row["receipt"]
-        await row["coordinator"].publication(
+        rotations = self.connected.library.connected_rotations
+        send = partial(
+            row["coordinator"].publication,
             dict(
                 op="publish_execute",
                 collection=receipt["collection"],
@@ -423,6 +424,15 @@ class ConnectedPublication:
             activity_context=CONTEXT.get(),
             rotation_options=row["options"],
         )
+        if rotations is None:
+            # Note-only installations may have no connected Rotation host.
+            from .rotation_run_records import RotationReplacement
+
+            await send(replacement=RotationReplacement(VIRTUAL_NOTE_PLAYBACK_TARGET_ID, None))
+        else:
+            await rotations.publish_reviewed(
+                VIRTUAL_NOTE_PLAYBACK_TARGET_ID, send, scope, check, virtual=True
+            )
 
     async def prepare(self, access, request, admission):
         library = self.connected.library

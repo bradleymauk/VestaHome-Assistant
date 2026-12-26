@@ -4,7 +4,7 @@ import {bulkBoardFixture} from './library-bulk-fixture.mjs';
 import {readBulkBoardSelection,VerifiedLibraryBatches} from '../../custom_components/vestahome/frontend/library-bulk-actions.js';
 import {withRecordDom,recordNode} from './record-test-dom.mjs';
 import {deletedFixture} from './deleted-rotation-fixture.mjs';
-import {libraryError} from '../../custom_components/vestahome/frontend/library-client.js';
+import {LibraryClient,libraryError} from '../../custom_components/vestahome/frontend/library-client.js';
 import {LibraryPanel} from '../../custom_components/vestahome/frontend/library-panel.js';
 
 for(const count of [64,128,200])for(const action of ['delete','restore','purge']){
@@ -26,6 +26,58 @@ test('Lost second reply stops 200-board plan; original recovery settles only tha
   assert.equal(f.state.executes,2);assert.equal(f.visible.size,73);assert.equal(f.client.unresolved,false);assert.match(f.api.library.querySelector('[data-error]').textContent,/128 of 200/);
   assert.equal(f.api.bulkSequence,null);
 });
+
+async function recoverMiddleAfterReload(client,frames,selected){
+  const checkpoint=client.pending.receiptKey,hass=client.hass;
+  assert.equal(client.pending.phase,'unknown');
+  client.disconnect();
+  const fresh=new LibraryClient(client.values,client.product);
+  fresh.connect(hass);
+  await fresh.status();
+  const receipt=await fresh.reconcile();
+  assert.equal(receipt.status,'committed');
+  assert.equal(receipt.affected,'64');
+  assert.equal(sessionStorage.getItem(checkpoint),null);
+  const changes=frames.filter(frame=>frame.op==='prepare'||frame.op==='execute');
+  assert.deepEqual(changes.map(frame=>frame.op),['prepare','execute','prepare','execute']);
+  for(const [index,frame] of changes.entries()){
+    const ids=frame.arguments.identities??frame.arguments.targets.map(row=>row.identity);
+    const start=index<2?0:64;
+    assert.deepEqual(ids,selected.slice(start,start+64));
+    assert.equal(frame.product,client.product??undefined);
+  }
+  const lookups=frames.filter(frame=>frame.op==='reconcile');
+  assert.equal(lookups.length,1);
+  assert.deepEqual(lookups[0].token,changes.at(-1).token);
+  assert.equal(lookups[0].product,client.product??undefined);
+}
+
+for(const product of [null,'Note']){
+  test(`${product??'Flagship'} stops permission reads at the last selected Board and rechecks authority`,async()=>{
+    const f=await bulkBoardFixture(200,{action:'restore',product});
+    f.capture.entries=[f.capture.entries[0],f.capture.entries[70]];
+    await f.recovery.executeOwnedBulk(f.capture,()=>{});
+    assert.equal(f.state.executes,1);
+    assert.deepEqual(f.state.frames.filter(row=>row.op==='items').map(row=>row.limit),[64,64]);
+    const lastPage=f.state.frames.findLastIndex(row=>row.op==='items');
+    assert.equal(f.state.frames[lastPage+1].op,'policy');
+    assert.deepEqual(f.state.frames.find(row=>row.op==='execute').arguments.identities,f.capture.entries.map(row=>row.id));
+  });
+  test(`${product??'Flagship'} Board reload recovers only batch two and never prepares the suffix`,async()=>{
+    const f=await bulkBoardFixture(200,{action:'restore',dropAt:2,product});
+    await assert.rejects(f.recovery.executeOwnedBulk(f.capture,()=>{}),{code:'library_unavailable'});
+    await recoverMiddleAfterReload(f.client,f.state.frames,f.capture.entries.map(row=>row.id));
+  });
+  test(`${product??'Flagship'} Rotation reload recovers only batch two and never prepares the suffix`,()=>withRecordDom(async document=>{
+    const f=await deletedFixture(document,201,product);
+    await f.initialize();await f.view.selectSection('rotations');
+    const selected=f.view.filtered().slice(0,200).map(row=>row.id);
+    f.view.selection=new Set(selected);
+    f.state.mode='unknown';f.state.failAt=2;
+    await f.view.lifecycle('restore');
+    await recoverMiddleAfterReload(f.client,f.state.requests,selected);
+  }));
+}
 
 test('Receipt recovery passes its reload reason separately from ordinary settlement',async()=>{
   const f=await bulkBoardFixture(200,{action:'restore',dropAt:2}),settle=f.api.finishBulkRecovery,flags=[];

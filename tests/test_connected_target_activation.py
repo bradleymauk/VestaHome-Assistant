@@ -3,6 +3,7 @@
 import asyncio
 import copy
 import unittest
+from datetime import timedelta
 from functools import partial
 from unittest.mock import patch
 from uuid import uuid4
@@ -31,7 +32,9 @@ class ConnectedTargetActivationTests(ConnectedLibraryFixture, unittest.IsolatedA
 
     async def setup_native(self):
         self.setup_settings()
-        self.store = ScheduleStore(self.directory / "retained-schedules.sqlite3")
+        history_path = self.directory / "publication.sqlite3"
+        history = HistoryInstallation(history_path)
+        self.store = ScheduleStore(history_path, history=history)
         state = await self.worker(self.store.initialize)
         await self.worker(
             partial(
@@ -43,7 +46,7 @@ class ConnectedTargetActivationTests(ConnectedLibraryFixture, unittest.IsolatedA
         )
         self.before = await self.worker(self.store.snapshot)
         self.library.service._schedules = self.store
-        self.library.service._history = HistoryInstallation(self.directory / "history.sqlite3")
+        self.library.service._history = history
         self.target = playground_type()(self.library, target_id="native_virtual")
         await self.target.async_start()
         self.addAsyncCleanup(self.target.async_shutdown)
@@ -86,6 +89,8 @@ class ConnectedTargetActivationTests(ConnectedLibraryFixture, unittest.IsolatedA
 
     async def test_approved_user_activation_retains_jobs_receipts_and_native_ownership(self):
         await self.setup_native()
+        handoff = NOW + timedelta(minutes=2)
+        self.scheduler.clock = lambda: handoff
         result = await self.activate()
         state = await self.worker(self.store.snapshot)
         self.assertEqual(
@@ -112,8 +117,11 @@ class ConnectedTargetActivationTests(ConnectedLibraryFixture, unittest.IsolatedA
             self.before["receipts"],
         )
         self.assertIs(self.library.scheduler, self.scheduler)
+        self.assertEqual(self.scheduler.started_at, handoff)
         self.assertEqual((await self.library.service.async_get_playground()).revision, 0)
+        self.scheduler.clock = lambda: handoff + timedelta(minutes=1)
         await self.activate()
+        self.assertEqual(self.scheduler.started_at, handoff)
         self.assertEqual(await self.worker(self.store.snapshot), state)
         self.assertEqual((await self.library.service.async_get_playground()).revision, 0)
 

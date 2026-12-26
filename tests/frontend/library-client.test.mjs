@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {browserUser} from './library-session.mjs';
 import assert from 'node:assert/strict';
 import {admitLibraryBoardPage,LibraryClient,libraryError,openLibraryPresentation,readLibraryBoardProjection,readVerifiedLibraryBoard,verifyLibraryPresentation} from '../../custom_components/vestahome/frontend/library-client.js';
 
@@ -850,7 +851,7 @@ test('Bundled recovery snapshot is bounded metadata with unique original identit
 function ownedWriteHarness(product,handler){
   const calls=[],client=new LibraryClient(new Set(['Blank']),product);
   const policy={collection:id,generation:'9',policy_revision:'1',group:null,role:null,aliases:{}};
-  client.connect({connection:{},async callWS(envelope){
+  client.connect({user:browserUser(),connection:{},async callWS(envelope){
     const request=JSON.parse(envelope.payload);calls.push(request);
     assert.equal(request.version,2);
     const value=request.op==='policy'?policy:await handler(request);
@@ -866,8 +867,10 @@ for(const product of [null,'Note'])for(const command of ['edit','purge_selected'
   const original=bulk?{generation:'10',references:[],affected:2}:{generation:'10',references:[[id,'2']],affected:null};
   const {client,calls}=ownedWriteHarness(product,async request=>{
     if(request.op==='prepare'){await gate.promise;return {token:receipt,confirmation_required:bulk};}
+    if(request.op==='direct'){await gate.promise;throw libraryError('library_unavailable');}
     if(request.op==='execute')throw libraryError('library_unavailable');
-    assert.deepEqual(request.token,receipt);
+    if(bulk)assert.deepEqual(request.token,receipt);
+    else assert.deepEqual([request.op,request.nonce,request.generation],['reconcile_direct',calls.find(row=>row.op==='direct').nonce,'9']);
     return original;
   });
   const args=bulk?{identities:[id,receipt.nonce],generation:'9'}:{identity:id,revision:'1',name:'Reviewed',category_id:receipt.nonce};
@@ -880,10 +883,10 @@ for(const product of [null,'Note'])for(const command of ['edit','purge_selected'
   const outcome=await client.reconcile();
   assert.equal(outcome.status,'committed');
   assert.equal(outcome.affected,bulk?'2':null);
-  const writes=calls.filter(request=>request.op==='prepare'||request.op==='execute');
-  assert.deepEqual(writes.map(row=>row.op),['prepare','execute']);
+  const writes=calls.filter(request=>['prepare','execute','direct'].includes(request.op));
+  assert.deepEqual(writes.map(row=>row.op),bulk?['prepare','execute']:['direct']);
   for(const request of writes)assert.deepEqual(request.arguments,expected);
-  assert.equal(writes[1].token.sequence,receipt.sequence);
+  if(bulk)assert.equal(writes[1].token.sequence,receipt.sequence);
 });
 
 test('Owned rollback releases a reservation, while malformed, pending or expired replies retain it',async()=>{

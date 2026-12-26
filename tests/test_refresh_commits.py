@@ -42,7 +42,7 @@ class RefreshCommitOwnerTests(unittest.TestCase):
         self.assertTrue(snapshot["computers"]["client-a"]["approved"])
 
     def test_history_signal_follows_real_commit_even_when_result_is_lost(self):
-        store = HistoryRepository(self.directory / "history.sqlite3")
+        store = HistoryRepository(self.directory / "publication.sqlite3")
         store._refresh_notify = self.signals.append
         store.create()
         self.assertEqual(self.signals, [("history",)])
@@ -61,7 +61,7 @@ class RefreshCommitOwnerTests(unittest.TestCase):
         self.assertEqual(store.get(record.summary.identity, 1), record)
 
     def test_schedule_initialization_and_mutation_signal_without_read_loop(self):
-        store = ScheduleStore(self.directory / "schedules.sqlite3")
+        store = ScheduleStore(self.directory / "publication.sqlite3")
         store._refresh_notify = self.signals.append
         state = store.initialize()
         self.assertEqual(self.signals, [("schedules",)])

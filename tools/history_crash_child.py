@@ -27,7 +27,7 @@ def main():
     directory = Path(directory).resolve()
     if not directory.is_dir() or not directory.name.startswith("vestahome-history-crash-"):
         raise ValueError("Disposable History fixture required")
-    installation = HistoryInstallation(directory / "history.sqlite3")
+    installation = HistoryInstallation(directory / "publication.sqlite3")
     if phase.startswith("initialize-"):
         seams = {
             "initialize-reserve": "_before_initialize",

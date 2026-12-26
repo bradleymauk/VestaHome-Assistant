@@ -1,5 +1,6 @@
 import { validateMessage, TRANSITIONS } from './editor.js';
 import {captureBrowserAuthority} from './record-read-scope.js';
+import {directPublication} from './original-checkpoint.js';
 
 const accessLost=code=>['unauthorized','not_admin','auth_invalid','board_visibility_changed'].includes(code);
 
@@ -88,6 +89,7 @@ export class BoardSession {
         if (sequence === 0 && /Connection lost|Unable to subscribe|Board unavailable|Invalid board update|No selected board is loaded|Unable to load boards|Waiting for Home Assistant/.test(this.notice)) this.setNotice('');
         sequence = event.sequence;
         this.state = event.state;
+        if(this.pendingPublication&&!this.busy)this.setNotice('Refresh to check the original publication before publishing again.',true);
         this.resumeAttempt=0;
         this.ready = true;
         this.reconnecting = false;
@@ -130,24 +132,39 @@ export class BoardSession {
   observationRequest(type) {
     return {type,entry_id:this.entryId,...(this.product==='Note'?{product:'Note'}:{})};
   }
+  get pendingPublication(){
+    return this.product!=='Note'&&directPublication(this.hass,this.entryId,this.product).pending();
+  }
   get canSend() {
-    return this.product!=='Note' && this.ready && this.authority?.(this.hass) && this.connection?.connected !== false && !this.busy && this.state?.read_success &&
+    return this.product!=='Note' && this.ready && this.authority?.(this.hass) && this.connection?.connected !== false && !this.busy && !this.pendingPublication && this.state?.read_success &&
       this.state.publish_status !== 'sending' && this.state.readback_status !== 'pending';
   }
-  async refresh() {
+  async refresh(confirmMissing=null) {
     if (this.busy || !this.authority?.(this.hass) || this.connection?.connected === false) return false;
-    const generation = this.generation;
+    const {generation,stream}=this;
+    const current=()=>generation===this.generation&&stream===this.stream&&this.authority(this.hass);
     this.busy = true; this.changed();
     try {
+      const publication=directPublication(this.hass,this.entryId,this.product);
+      const original=this.pendingPublication?await publication.check(current):null;
+      if(!current())return false;
       const state = await this.hass.callWS(this.observationRequest('vestahome/refresh'));
-      if (generation !== this.generation || !this.authority(this.hass)) return false;
+      if(!current())return false;
       validateState(state, this.values, this.product);
       // The stream is the observation owner. A queued promise continuation must
       // not replace a newer event from the same WebSocket message batch.
-      this.setNotice('');
+      if(original){
+        const observed=this.state;
+        const resolved=await publication.resolve(original,()=>current()&&this.state===observed,
+          confirmMissing&&(()=>confirmMissing(observed)));
+        if(!current())return false;
+        this.setNotice(!['published','blocked'].includes(original.state)?'The original outcome is unknown. No publication was retried.':
+          original.state==='published'?'Original publication confirmed.':'Original publication blocked.',original.state!=='published');
+        return resolved;
+      }else this.setNotice('');
       return true;
     } catch {
-      if (generation === this.generation) this.setNotice('Refresh failed. Last observed board retained.',true);
+      if (current()) this.setNotice('Refresh failed. Last observed board retained.',true);
       return false;
     } finally {
       if (generation === this.generation) { this.busy = false; this.changed(); }
@@ -166,11 +183,12 @@ export class BoardSession {
     this.busy = true; this.setNotice(this.state?.virtual ? 'Publishing to Playground…' : 'Sending…'); this.changed();
     try {
       if(!current())return;
-      await hass.callWS(request);
+      await directPublication(hass,entryId,this.product).send(request,current);
       if(!current())return;
       this.quietBlocked=false;
       this.setNotice(this.state?.virtual ? (draft.revision === revision ? 'Published locally to Playground. No hardware contacted.' : 'Previous draft published locally to Playground. Newer edits remain unsent.') : draft.revision === revision ? 'Acknowledged. Waiting for observed readback.' : 'Previous draft acknowledged. Newer edits remain unsent.');
     } catch(error) {
+      if(current()&&error?.code==='checkpoint_unavailable'){this.setNotice(error.message,true);return;}
       if(current()){this.quietBlocked=error?.code==='quiet_hours';this.setNotice(this.quietBlocked?'Quiet hours blocked publication. Choose Publish again to review a one-publication override.':this.state?.virtual ? 'Playground publication not confirmed. Refresh local Current before retrying.' : 'Delivery not confirmed. Do not retry automatically; refresh before deciding.',true);}
     } finally {
       // A retired stream still releases its action slot on the same target.

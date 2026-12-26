@@ -5,6 +5,14 @@ import {libraryReadFailure} from './record-read-scope.js';
 
 export const LIBRARY_BATCH_SIZE=64;
 export const LIBRARY_SELECTION_LIMIT=5000;
+export function selectionBudget(){
+  const deadline=performance.now()+30000;
+  let bytes=0;
+  return page=>{
+    bytes+=new TextEncoder().encode(JSON.stringify(page)).length;
+    if(bytes>16*1024*1024||performance.now()>deadline)throw libraryError('bulk_selection_limit');
+  };
+}
 const sameAuthority=(a,b)=>a.collection===b.collection&&a.policyRevision===b.policyRevision;
 export const bulkScope=policy=>({collection:policy.collection,policyRevision:policy.policy_revision,generation:policy.generation});
 export function boardBatchArguments(rows,generation){
@@ -12,6 +20,38 @@ export function boardBatchArguments(rows,generation){
   return {identities:rows.map(row=>row.id),generation,revisions:rows.map(row=>row.revision)};
 }
 export const isBoardRemovalBatch=command=>['delete_selected','restore_selected','purge_selected'].includes(command);
+
+// Verify every selected ID before filtering out protected originals.
+export function selectedBoardRows(entries,selection,command){
+  const rows=entries.filter(row=>selection?.has(row.id));
+  if(!rows.length||rows.length!==selection.size||rows.length>LIBRARY_SELECTION_LIMIT
+    ||new Set(rows.map(row=>row.id)).size!==rows.length)return null;
+  if(command==='delete_selected'&&rows.some(row=>row.is_original===true))return null;
+  const eligible=command==='purge_selected'?rows.filter(row=>row.is_original!==true):rows;
+  return eligible.length?eligible:null;
+}
+
+export function boardLifecycleBatches(client,{command,check,filters,projection,refreshScope,write,settle,reviewed=false}){
+  if(!isBoardRemovalBatch(command))throw libraryError('invalid_library_request');
+  const action=command.split('_')[0];
+  return new VerifiedLibraryBatches(client,{
+    command,check,reviewed,settle,
+    validate:async(current,remaining,valid,first)=>{
+      // Only the first chunk can rebase an exact Deleted review. Subsequent
+      // chunks must follow the preceding receipt's generation.
+      const policy=first?await refreshScope?.(current,valid):undefined;
+      const admitted=policy??current,visible=projection();
+      if(!visible||!await verifiedBulkBoardProjection(visible,admitted,filters,remaining,action,valid,policy))
+        verifyBulkBoardTargets(await readBulkBoardSelection(client,admitted,filters,valid,policy,remaining),remaining,action);
+      return admitted;
+    },
+    write:(batch,base)=>write(command,boardBatchArguments(batch,base.generation),{
+      expectedGeneration:base.generation,expectedCollection:base.collection,
+      expectedPolicyRevision:base.policyRevision,checkCurrent:check,
+      requestDelta:command==='purge_selected'||batch.every(row=>!row.is_original),
+    }),
+  });
+}
 
 // Compact lifecycle receipts remove reviewed rows from a complete window.
 // A cross-record change (such as a Rotation prune) uses the verified read path.
@@ -133,26 +173,29 @@ export class VerifiedLibraryBatches{
   }
 }
 
-export async function readBulkBoardSelection(client,scope,filters,check,policy){
+export async function readBulkBoardSelection(client,scope,filters,check,policy,targets=null){
   const before=policy??bulkScope(await client.ownedPolicy(false,check,'validation-policy'));check();
   if(!sameAuthority(before,scope))throw libraryError('connected_unauthorized');
   if(before.generation!==scope.generation)throw libraryError('stale_generation');
-  const entries=[],deadline=performance.now()+30000;let bytes=0;
+  // Select All needs the entire category. A fixed selection only needs pages
+  // through its last target, followed by the same closing authority check.
+  const entries=[],charge=selectionBudget(),missing=targets&&new Set(targets.map(row=>row.id));
   await walkLibraryBoardPages(async cursor=>{
     const page=await readLibraryBoardPage(client,{...filters,limit:64,cursor,include_details:true,include_permissions:true},check);
     if(page.generation!==scope.generation)throw libraryError('stale_generation');
     if(page.policy_revision!==undefined&&page.policy_revision!==scope.policyRevision||
       page.next_cursor?.collection_id!==undefined&&page.next_cursor.collection_id!==scope.collection)
       throw libraryError('connected_unauthorized');
-    bytes+=new TextEncoder().encode(JSON.stringify(page)).length;
-    if(bytes>16*1024*1024||performance.now()>deadline)throw libraryError('bulk_selection_limit');
+    charge(page);
     return page;
   },page=>{
     for(const row of page.entries){
       if(entries.length>=LIBRARY_SELECTION_LIMIT)throw libraryError('bulk_selection_limit');
       for(const action of ['delete','restore','purge'])if(typeof row['can_'+action]!=='boolean')throw libraryError('invalid_library_response');
       entries.push(row);
+      missing?.delete(row.id);
     }
+    return missing?.size!==0;
   },{limit:64,rowError:'invalid_library_response',cursorError:'invalid_page_cursor'});
   const after=bulkScope(await client.ownedPolicy(false,check,'validation-policy'));check();
   if(!sameAuthority(after,scope))throw libraryError('connected_unauthorized');
@@ -160,35 +203,42 @@ export async function readBulkBoardSelection(client,scope,filters,check,policy){
   return entries;
 }
 
-const pendingBoardSelections=new WeakMap();
+const pendingCategorySelections=new WeakMap();
+
+export function selectLibraryBoardCategory(client,scope,filters,options){
+  return selectLibraryCategory({
+    ...options,read:check=>readBulkBoardSelection(client,scope,filters,check),
+    permitted:row=>filters.trashed?row.can_restore||row.can_purge:row.can_delete
+  });
+}
 
 // Category-wide selection is a read owned by the originating list and focus.
 // It must not replace a newer selection or take admission away from navigation.
-export async function selectLibraryBoardCategory(client,scope,filters,{
-  list,surface,root=list.getRootNode?.(),current,stillVisible,publish,failed}){
+export async function selectLibraryCategory({
+  list,surface,root=list.getRootNode?.(),current,stillVisible,publish,failed,read,permitted}){
   const focused=root?.activeElement;
   let retired=false;
   const focusLeft=()=>{retired=true;};
   const active=()=>!retired&&current()&&root?.activeElement===focused;
-  if(pendingBoardSelections.get(list)?.())return false;
-  pendingBoardSelections.set(list,active);
+  if(pendingCategorySelections.get(list)?.())return false;
+  pendingCategorySelections.set(list,active);
   list.addEventListener('focusout',focusLeft);
-  const check=()=>{if(pendingBoardSelections.get(list)!==active||!active())throw libraryError('owned_cancelled');};
+  const check=()=>{if(pendingCategorySelections.get(list)!==active||!active())throw libraryError('owned_cancelled');};
   try{
-    const entries=await readBulkBoardSelection(client,scope,filters,check);
+    const entries=await read(check);
     check();
-    const permitted=entries.filter(row=>filters.trashed?row.can_restore||row.can_purge:row.can_delete);
+    const allowed=entries.filter(permitted);
     const restoreViewport=captureLibraryBoardViewport(list,surface,root);
-    await publish(entries,new Set(permitted.map(row=>row.id)),permitted[0]?.id??null);
-    if(pendingBoardSelections.get(list)===active&&stillVisible())restoreViewport();
+    await publish(entries,new Set(allowed.map(row=>row.id)),allowed[0]?.id??null);
+    if(pendingCategorySelections.get(list)===active&&stillVisible())restoreViewport();
     return true;
   }catch(error){
     const failure=libraryReadFailure(error.code);
-    if(pendingBoardSelections.get(list)===active&&active()&&failure!=='retired')failed(failure);
+    if(pendingCategorySelections.get(list)===active&&active()&&failure!=='retired')failed(failure,error);
     return false;
   }finally{
     list.removeEventListener('focusout',focusLeft);
-    if(pendingBoardSelections.get(list)===active)pendingBoardSelections.delete(list);
+    if(pendingCategorySelections.get(list)===active)pendingCategorySelections.delete(list);
   }
 }
 
@@ -207,7 +257,7 @@ export function verifyBulkBoardTargets(rows,expected,command){
 
 // Only the current admitted UI projection qualifies. A fresh global generation
 // proves unchanged remaining revisions after our verified target-only delta.
-// Ordinary page refreshes lack permission flags and deliberately use full reads.
+// Ordinary page refreshes lack permission flags and require a verified read.
 export async function verifiedBulkBoardProjection(api,scope,filters,expected,command,check,livePolicy){
   const page=api.pageEntries,context=api.pageScope;
   if(!context?.authority||!Array.isArray(page)||expected.some(row=>row.is_original===true)

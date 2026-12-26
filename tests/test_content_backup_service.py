@@ -16,7 +16,6 @@ from custom_components.vestahome.history_installation import HistoryInstallation
 from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.library_service import LibraryService
 from custom_components.vestahome.schedule_store import ScheduleStore
-from custom_components.vestahome.template_store import TemplateStore
 from tests import owned_merge_backup_fixture as merge
 from tests.queued_work import assert_queued
 from tests.test_animation_player import SocketFreeTestLoop
@@ -33,12 +32,12 @@ class ContentBackupServiceTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.pool.shutdown, wait=True)
         self.directory = self.root / "data"
         self.repository = current_installation(self.directory)
+        history = HistoryInstallation(self.directory / "publication.sqlite3")
         self.service = LibraryService(
             self.repository,
             self.worker,
-            history=HistoryInstallation(self.directory / "history.sqlite3"),
-            templates=TemplateStore(self.directory / "templates.sqlite3"),
-            schedules=ScheduleStore(self.directory / "schedules.sqlite3"),
+            history=history,
+            schedules=ScheduleStore(self.directory / "publication.sqlite3", history=history),
         )
         self.addAsyncCleanup(self.service.async_close)
         await self.service.async_start()
@@ -62,7 +61,7 @@ class ContentBackupServiceTests(unittest.IsolatedAsyncioTestCase):
 
         def held(_directory, name):
             self.assertNotEqual(threading.get_ident(), self.main_thread)
-            if name == backup.DATABASES[0]:
+            if name == backup.LIBRARY_DATABASE:
                 entered.set()
                 if not release.wait(5):
                     raise RuntimeError("Synthetic backup release timeout.")
@@ -106,12 +105,20 @@ class ContentBackupServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(await self.worker(lambda: backup.validate_backup(archive)))
 
     async def test_wrong_owner_paths_and_backup_failures_do_not_disable_library(self):
-        self.service._templates = TemplateStore(self.root / "wrong.sqlite3")
+        schedules = self.service._schedules
+        self.service._schedules = ScheduleStore(self.root / "wrong.sqlite3")
         with self.assertRaisesRegex(LibraryError, "invalid_content_backup_owners"):
             await self.service.async_backup_content(str(self.root / "backup"))
         self.assertEqual(self.service.state, "ready")
-        self.service._templates = TemplateStore(self.directory / "templates.sqlite3")
-        await self.worker(lambda: (self.directory / "templates.sqlite3").write_bytes(b"partial"))
+        self.service._schedules = schedules
+
+        def damage():
+            from contextlib import closing
+
+            with closing(self.repository.database._connect(readonly=False)) as db:
+                db.execute("DELETE FROM template_metadata")
+
+        await self.worker(damage)
         with self.assertRaisesRegex(LibraryError, "content_backup_unavailable"):
             await self.service.async_backup_content(str(self.root / "backup"))
         self.assertEqual(self.service.state, "ready")

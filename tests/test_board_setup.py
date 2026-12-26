@@ -10,6 +10,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from urllib.parse import urlsplit
 
 from custom_components.vestahome.board_native import apply_initial_settings, setup_appearance
+from custom_components.vestahome.domain.board_save import board_name
+from custom_components.vestahome.domain.board_settings import BoardSettingsError
 from custom_components.vestahome.domain.configuration import (
     ConnectionDraft,
     InvalidCredential,
@@ -129,6 +131,8 @@ def flow_fixture(verify=None, activate=None):
         ConfigurationFileError=ConfigurationFileError,
         parse_configuration_file=parse_configuration_file,
         board_identity=board_identity,
+        board_name=board_name,
+        BoardSettingsError=BoardSettingsError,
         identity_key=identity_key,
         urlsplit=urlsplit,
     )
@@ -246,12 +250,13 @@ class BoardSetupTests(unittest.IsolatedAsyncioTestCase):
                 verify.assert_not_awaited()
                 flow.async_create_entry.assert_not_called()
 
-    async def test_playground_is_reserved_for_the_virtual_board_before_any_network_work(self):
+    async def test_unshareable_or_reserved_labels_are_rejected_before_any_network_work(self):
         flow, _progress, _areas, resolve, activate, verify = flow_fixture()
-        result = await flow._async_board_setup(
-            DETAILS | {"name": " playground ", "api_key": "synthetic-key"}
-        )
-        self.assertEqual(result["errors"], {"name": "invalid_name"})
+        for name in (" playground ", "a" * 101, "\U0001f4a1" * 51, "one\u202etwo"):
+            result = await flow._async_board_setup(
+                DETAILS | {"name": name, "api_key": "synthetic-key"}
+            )
+            self.assertEqual(result["errors"], {"name": "invalid_name"})
         flow.async_create_entry.assert_not_called()
         resolve.assert_not_awaited()
         activate.assert_not_awaited()

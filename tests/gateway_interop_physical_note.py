@@ -12,11 +12,12 @@ from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.message import NoteMessage
 from custom_components.vestahome.domain.publication import PublishStatus
 from custom_components.vestahome.history_capture import PublishHistory
-from custom_components.vestahome.history_repository import HistoryRepository
+from custom_components.vestahome.history_installation import HistoryInstallation
 from custom_components.vestahome.note_history_store import NoteHistoryStore
 from custom_components.vestahome.note_playground import NotePlayground
 from custom_components.vestahome.publication_author import computer_actor
 from custom_components.vestahome.publication_scope import PUBLICATION_SCOPE
+from custom_components.vestahome.schedule_store import ScheduleStore
 from tests.gateway_interop_publication_attribution import saved_publications
 from tests.test_connected_library import live
 from tests.test_rotation_publication import RotationPublicationTests
@@ -30,12 +31,15 @@ class PhysicalNoteFixture(RotationPublicationTests):
         await self.asyncSetUp()
         await self.physical_note()
         await self.reopen_publications()
-        history, attribution = await self.worker(self.open_history)
-        self.library.service._history = history
-        self.library.service.attribution_store = attribution
-        self.library.note_playground = NotePlayground(
-            NoteHistoryStore(history, execute=self.worker)
+        installation, history, attribution = await self.worker(self.open_history)
+        self.library.service._history = installation
+        self.library.service._schedules = ScheduleStore(
+            self.library.service._schedules.path, history=installation
         )
+        self.library.service.attribution_store = attribution
+        adapter = NoteHistoryStore(history, self.library.service._schedules, execute=self.worker)
+        await self.worker(adapter.initialize_note_target)
+        self.library.note_playground = NotePlayground(adapter)
         policy = await self.send("alice", "policy")
         change = dict(
             product="Note",
@@ -74,7 +78,10 @@ class PhysicalNoteFixture(RotationPublicationTests):
                 partial(
                     attribute_history,
                     lambda: history.append(
-                        record, PublishStatus.ACKNOWLEDGED, history.list_metadata()[0].revision
+                        record,
+                        PublishStatus.ACKNOWLEDGED,
+                        history.list_metadata()[0].revision,
+                        original=scope.original if scope is not None else None,
                     ),
                     attribution,
                     record,
@@ -82,6 +89,7 @@ class PhysicalNoteFixture(RotationPublicationTests):
             )
 
         self.target.async_publish = attributed_publish
+        self.target.retains_publication_original = True
         return {
             "collection": policy["collection"],
             "target": BOARD,
@@ -91,11 +99,11 @@ class PhysicalNoteFixture(RotationPublicationTests):
 
     def open_history(self):
         attribution = AttributionStore(self.directory / "publication-attribution.sqlite3")
-        history = HistoryRepository(
-            self.directory / "publication-history.sqlite3", attribution=attribution
+        installation = HistoryInstallation(
+            self.library.service._schedules.path, attribution=attribution
         )
-        history.create()
-        return history, attribution
+        installation.validate_startup()
+        return installation, installation.repository, attribution
 
     async def close(self):
         while self._cleanups:

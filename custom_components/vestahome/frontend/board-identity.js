@@ -1,29 +1,76 @@
 import {BOARD_TEXT as T} from './board-management-text.js';
 import {selectionPicker} from './area-picker.js';
-import {VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from './note-board-settings.js';
+import {noteBoardIdentity,validBoardName,VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from './note-board-settings.js';
 
 export function visibleConfiguredTargets(capabilities,{includeNotes=true}={}){
-  const boards=Array.isArray(capabilities?.boards)?capabilities.boards:[];
+  const boards=Array.isArray(capabilities?.boards)?capabilities.boards.filter(board=>board?.visible!==false):[];
   if(!includeNotes)return boards;
   const seen=new Set(boards.map(board=>board.entry_id));
   const notes=Array.isArray(capabilities?.note_boards)?capabilities.note_boards:[];
   return [...boards,...notes.filter(board=>{
-    if(board?.product!=='Note'||typeof board.entry_id!=='string'||!board.entry_id||seen.has(board.entry_id)||board.entry_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID)return false;
+    if(board?.product!=='Note'||board.visible===false||typeof board.entry_id!=='string'||!board.entry_id||seen.has(board.entry_id)||board.entry_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID)return false;
     seen.add(board.entry_id);return true;
   })];
 }
 
-// Public native metadata only; never inspect a connection credential.
+// The reviewed Settings rows carry current routing even after an initially hidden
+// target is shown. Never reuse a binding from a previous picker or a selected frame.
+export function applyWorkspaceTargets(workspace,value){
+  const rows=value.boards.filter(row=>row.available&&row.visible!==false&&row.entry_id!==VIRTUAL_NOTE_WORKSPACE_TARGET_ID)
+    .map(row=>Object.fromEntries(['entry_id','name','product','virtual','appearance','area_id','special_bit','shared_board','publication_mode']
+      .filter(key=>Object.hasOwn(row,key)).map(key=>[key,row[key]])));
+  workspace.boardSettings=value;
+  workspace.capabilities={...workspace.capabilities,preferred_entry_id:value.preferred_entry_id,
+    boards:rows.filter(row=>row.product!=='Note'),note_boards:rows.filter(row=>row.product==='Note')};
+  return workspace.capabilities;
+}
+
+export function virtualNoteTarget(workspace,verifiedFallback){
+  const note=workspace?.notePlayground;
+  if(note?.available===false)return null;
+  const saved=workspace?.boardSettings?.boards?.find(row=>row.entry_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
+  const current=note?.physicalTarget?null:note?.snapshot;
+  if(saved&&(!current||!(current.revision>saved.target_revision)))return saved.visible===false||saved.available===false?null:saved;
+  if(current?.visible===false)return null;
+  if(current?.visible===true)return noteBoardIdentity(current);
+  return verifiedFallback?noteBoardIdentity(verifiedFallback):null;
+}
+
+export function workspaceTargets(workspace){
+  const targets=visibleConfiguredTargets(workspace.capabilities);
+  const virtual=virtualNoteTarget(workspace);
+  if(virtual)targets.push(virtual);
+  return targets;
+}
+
+export function workspaceTarget(workspace,entry,product){
+  const matches=workspaceTargets(workspace).filter(row=>row.entry_id===entry&&(row.product??'Flagship')===product);
+  return matches.length===1?matches[0]:null;
+}
+
+// Both Playgrounds share a config entry. Bind presentation to the device identifier.
+function targetDevice(board,hass){
+  const target=board.entry_id===VIRTUAL_NOTE_PLAYBACK_TARGET_ID?VIRTUAL_NOTE_WORKSPACE_TARGET_ID:board.entry_id;
+  return Object.values(hass?.devices||{}).find(row=>row.identifiers?.some(([domain,id])=>domain==='vestahome'&&id===target));
+}
 export function boardDisplayName(board,hass){
-  const device=Object.values(hass?.devices||{}).find(row=>row.identifiers?.some(([domain,id])=>domain==='vestahome'&&id===board.entry_id));
+  const device=targetDevice(board,hass);
   const override=typeof device?.name_by_user==='string'?device.name_by_user.trim():'';
-  if(override&&override.length<=100&&!/[\p{Cc}\p{Cs}]/u.test(override))return override;
-  return board.virtual===true&&board.product!=='Note'?'Playground Assistant':board.name;
+  if(validBoardName(override))return override;
+  const registered=typeof device?.name==='string'?device.name.trim():'';
+  return validBoardName(registered)?registered:board.name;
+}
+function boardAreaId(board,hass){
+  if(Object.hasOwn(board,'area_id'))return board.area_id;
+  const device=targetDevice(board,hass);
+  if(device||board.virtual)return device?.area_id;
+  // An abbreviated registry may provide only the physical entry and room.
+  const matches=Object.values(hass?.devices||{}).filter(row=>row.config_entries?.includes(board.entry_id));
+  return matches.length===1&&!matches[0].identifiers?.length?matches[0].area_id:null;
 }
 export function boardRoom(board,hass){
   const room=document.createElement('span'),icon=document.createElement('ha-icon'),name=document.createElement('span');
-  const device=Object.values(hass?.devices||{}).find(row=>row.config_entries?.includes(board.entry_id));
-  const areaId=Object.hasOwn(board,'area_id')?board.area_id:device?.area_id,area=hass?.areas?.[areaId];
+  const area=hass?.areas?.[boardAreaId(board,hass)];
   room.className='board-identity-room';name.textContent=area?.name||T.noArea;
   icon.setAttribute('icon',area?.icon||'mdi:map-marker-outline');icon.setAttribute('aria-hidden','true');room.append(icon,name);return room;
 }

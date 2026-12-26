@@ -3,6 +3,44 @@
 Reviewed 2026-10-15. Versions are owned by toolchain.json, .python-version and
 requirements/requirements-dev.lock; upgrades are reviewed changes, never floating installs.
 
+## Runtime inventory for the proposed beta
+
+The [integration manifest](../custom_components/vestahome/manifest.json)
+declares no extra pip requirements. The integration still imports the following
+packages from its host. The versions below identify the
+[isolated Linux test environment](../requirements/requirements-ha-linux.lock).
+They do not establish the minimum supported HA release.
+
+| Host package | Test pin | Where it is used |
+| --- | --- | --- |
+| Home Assistant | 2026.10.1 | Config entries, registries, entities, actions, events, WebSockets and frontend registration |
+| aiohttp | 3.14.4 | Board communication and HTTP handlers |
+| probatio | 0.13.0 | Setup and request validation |
+| cryptography | 50.0.1 | Guided pairing and TLS |
+
+The integration also uses the Python standard library, including SQLite.
+The [browser module metadata](../custom_components/vestahome/frontend/package.json)
+declares no npm dependencies. The [workspace loader](../custom_components/vestahome/frontend/workspace-loader.js)
+loads the revisioned modules from the HA host.
+
+The [development bundle builder](../tools/build_release_bundle.py) selects
+committed files under `custom_components/vestahome/` after validation of that
+exact commit. Repository documents, contracts, test environments, tools and
+dependency locks are outside that selection. Local additions do not enter it
+until committed. Check the actual release archive separately.
+
+Check the [registered entry points](../custom_components/vestahome/frontend_setup.py)
+as well as the file list. The Library loads the Advanced editor and its VBML
+samples. The development bundle also includes `template-client.js` and
+`template-panel.js`, although the current Library does not open a Saved
+Templates tab.
+
+At [candidate review](https://github.com/bradleymauk/VestaHome-Assistant/issues/7),
+compare every selected path and hash with the final archive. Check host imports
+against each tested HA version, inspect the frontend entry points and packaged
+assets, and reconcile the [notices](LICENSE_AND_NOTICES.md). Record qualified
+versions in [Compatibility](COMPATIBILITY.md) after installation testing.
+
 ## Installed developer tools
 
 - The isolated Library database candidate uses CPython's bundled/standard-library

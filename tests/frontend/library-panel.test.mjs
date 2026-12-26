@@ -35,7 +35,7 @@ test('The Library original-review control keeps one handler across product switc
     library:surface,
     client:{unresolved:false},
     ownedUi:{reviewCurrent:host=>calls.push(host===surface?'flagship':'incorrect surface')},
-    boardPresentation:{runSurfaceAction:action=>calls.push(action)},
+    boardPresentation:{acknowledgeOriginal:()=>calls.push('acknowledge')},
   });
   installLibrarySurfaceActions(surface,action=>panel.runSurfaceAction(action));
   const button=surface.querySelector('[data-owned-acknowledge]'),handler=button.onclick;
@@ -81,7 +81,8 @@ test('Note Library shows empty compatible tabs and returns to the Flagship read 
     show(dialog){this.getDialogLifecycle().present(dialog);},run(_dialog,action){return action(()=>{});},
     admitted:async()=>calls.push('admission'),items:async()=>calls.push('items'),selectInitialLibraryItem:async()=>calls.push('selection'),
   });
-  await panel.openLibraryForNote(trigger);
+  panel.workspace.notePlayground={active:true,canBrowse:true,loadCaptured:()=>()=>false};
+  await panel.openEditorLibrary(trigger);
   assert.ok(Object.hasOwn(library.dataset,'libraryBoardSource'));
   assert.equal(empty.textContent,'no Note boards in this category');
   const noteCategory=rail.children[0];
@@ -104,6 +105,7 @@ test('Note Library shows empty compatible tabs and returns to the Flagship read 
   boardPresentation.close=()=>{retirements++;return retire();};
   library.close=()=>{library.open=false;lateClose=library.onclose;};
   panel.closeNoteLibrary();
+  panel.workspace.notePlayground.active=false;
   assert.equal(retirements,1);
   assert.equal(boardPresentation.reviewPage,null);
   assert.equal(trigger.focused,true);
@@ -129,7 +131,8 @@ test('Note Library shows empty compatible tabs and returns to the Flagship read 
   let retiredFlagshipReads=0;
   panel.client.cancelReads=()=>{retiredFlagshipReads++;};
   library.close();
-  await panel.openLibraryForNote(trigger);
+  panel.workspace.notePlayground.active=true;
+  await panel.openEditorLibrary(trigger);
   assert.equal(retiredFlagshipReads,1,'The pending Flagship close must retire before Note presents');
   assert.equal(flagshipRead.current(),false);
   assert.ok(panel.librarySession>flagshipSession);

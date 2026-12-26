@@ -9,7 +9,7 @@ import {boardFeedback} from './board-feedback.js';
 import {SCHEDULE_CONFLICT_MESSAGE,UI_LABELS} from './board-labels.js';
 import {BOARD_LABELS,ROTATION_LABELS} from './board-labels.js';
 import {boardStatusBadge,cancelPublishButton,editButton} from './library-icons.js';
-import {recordNavigationIndex,recordPageSize,recordSelectAllKey,recordSelection} from './record-navigation.js';
+import {chronologicalPage,recordNavigationIndex,recordPageSize,recordSelectAllKey,recordSelection} from './record-navigation.js';
 import {appendRecordListFrame} from './record-row.js';
 import {dialogChrome,savedFeedback,clearSavedFeedback,restoreActionFocus,confirmDialogOnEnter,showCapturedReview} from './dialog-chrome.js';
 import {friendlyScheduleTime} from './date-display.js';
@@ -20,27 +20,49 @@ import {SharedQuietHoursClient,QUIET_TEXT as Q} from './shared-quiet-hours-clien
 import {reviewScheduleQuietHours} from './quiet-schedule-review.js';
 import {observeQuietly} from './quiet-observation.js';
 import {watchRefresh} from './refresh-subscription.js';
-import {boardDisplayName,installBoardTargetPicker,visibleConfiguredTargets} from './board-identity.js';
+import {boardDisplayName,installBoardTargetPicker,virtualNoteTarget,workspaceTarget,workspaceTargets} from './board-identity.js';
 import {captureBrowserAuthority,recordReadCurrent,retainRecordPreview,retainRecordSelection,sameBrowserAuthority} from './record-read-scope.js';
-import {BrowserOriginals,browserOriginalActor} from './original-checkpoint.js';
+import {sha256} from './sha256.js';
 import {scheduleCalendar} from './schedule-calendar.js';
 import {renderStoredBoardPreview} from './board-renderer.js';
-import {VIRTUAL_NOTE_DISPLAY_NAME,VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_SCHEDULE_STORE_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,noteBoardIdentity} from './note-board-settings.js';
+import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_SCHEDULE_STORE_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from './note-board-settings.js';
 import {matchesProjectionValue,reconcileCategoryRows,retainedProjectionRow,revealLibraryRecord} from './library-layout.js';
 
 const recurrenceSelect = `<select data-repeat aria-label="${UI_LABELS.Recurrence}" title="${UI_LABELS.RecurrenceTooltip}"><option value="once">Once</option><option value="daily">Daily</option><option value="weekly">Weekly</option></select>`;
 const scheduleReason = code => code==='schedule_conflict' ? SCHEDULE_CONFLICT_MESSAGE : code.replaceAll('_',' ');
-const noteRotationTarget=Object.freeze({id:VIRTUAL_NOTE_PLAYBACK_TARGET_ID,entry_id:VIRTUAL_NOTE_PLAYBACK_TARGET_ID,name:VIRTUAL_NOTE_DISPLAY_NAME,special_bit:'Heart'});
 export function filterConnectedNoteSchedules(page,identity=VIRTUAL_NOTE_PLAYBACK_TARGET_ID){
   if(!page.connected)return {state:'uninitialized',connected:true,can_initialize:false,entries:[],targets:[]};
-  return {...page,can_initialize:false,targets:(page.targets??[]).filter(target=>target.id===identity),entries:page.entries.filter(row=>row.target_id===identity
+  return {...page,can_initialize:false,targets:(page.targets??[]).filter(target=>target.id===identity),entries:(page.entries??[]).filter(row=>row.target_id===identity
     &&(identity!==VIRTUAL_NOTE_PLAYBACK_TARGET_ID||row.content_kind==='rotation'||row.redacted))};
 }
-const sharedScheduleTarget=(page,identity)=>identity===VIRTUAL_NOTE_PLAYBACK_TARGET_ID
-  ?noteRotationTarget:page.targets?.find(board=>board.id===identity);
-const nativeScheduleBoards=workspace=>visibleConfiguredTargets(workspace.capabilities);
+function sharedScheduleTarget(page,identity,workspace){
+  const target=page.targets?.find(board=>board.id===identity);
+  if(identity===VIRTUAL_NOTE_PLAYBACK_TARGET_ID){
+    const board=virtualNoteTarget(workspace,target??(page.note_rotation_available?{}:null));
+    return board&&{...board,id:identity,special_bit:'Heart'};
+  }
+  if(!target)return;
+  const native=workspaceTargets(workspace).find(row=>row.shared_board===identity||row.entry_id===identity);
+  return native?{...native,...target,entry_id:native.entry_id}:target;
+}
+const nativeScheduleBoards=workspace=>workspaceTargets(workspace).filter(row=>row.entry_id!==VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
+function noteScheduleTargets(workspace,verified,id=VIRTUAL_NOTE_WORKSPACE_TARGET_ID){
+  const board=verified&&virtualNoteTarget(workspace,verified);
+  return board?[{...board,id,special_bit:'Heart'}]:[];
+}
 const scheduleTarget=(page,id,workspace)=>page?.connected||page?.note
-  ?sharedScheduleTarget(page,id):nativeScheduleBoards(workspace).find(board=>board.entry_id===id);
+  ?sharedScheduleTarget(page,id,workspace):nativeScheduleBoards(workspace).find(board=>board.entry_id===id);
+const scheduleRowScope=(page,id)=>page?.rotationScope?.entries.some(row=>row.id===id)
+  ?page.rotationScope:page?.boardScope??page;
+const sameScheduleScope=(page,first,second)=>scheduleRowScope(page,first)===scheduleRowScope(page,second);
+const mixedScheduleRefresh=Object.freeze(['schedules','note_schedules']);
+
+function combineNoteSchedules(boardScope,rotationScope){
+  const ids=new Set(boardScope.entries.map(row=>row.id));
+  require(rotationScope.entries.every(row=>!ids.has(row.id)));
+  const entries=[...boardScope.entries,...rotationScope.entries];
+  return {...boardScope,entries,boardScope,rotationScope};
+}
 const isNoteBoard=message=>message?.kind==='board'&&message.product==='Note';
 const isNoteRotation=message=>message?.kind==='rotation'&&message.definition?.product==='Note';
 const timingFields = () => `<div class="schedule-date-field"><label for="schedule-edit-date">${UI_LABELS.ScheduleDateAndTime}</label><input id="schedule-edit-date" data-local type="datetime-local" required></div><label>${UI_LABELS.Recurrence}${recurrenceSelect}</label>`;
@@ -81,6 +103,7 @@ const canEditSchedule=(page,entry)=>entry.state!=='claimed'&&(!page.note||(entry
   &&(!page.connected||entry.can_edit||entry.can_retime===true);
 const canGroupScheduleCancellation=page=>Boolean(page?.connected||page?.note);
 const usesSharedScheduleExecution=status=>status?.shared_execution??status?.connected;
+const nativePolicyAvailable=page=>page?.state==='ready'&&!page.connected&&!page.collection&&!page.note&&page.quiet;
 const canCancelSchedule=(page,entry)=>entry.state!=='claimed'&&(!page.connected||entry.can_cancel===true)&&(!page.note||entry.can_cancel!==false);
 const canResumeSchedule=(page,entry,target)=>entry.state==='paused'&&Boolean(target)
   &&(!page.connected||entry.can_edit===true&&(page.note||entry.target_id!==VIRTUAL_NOTE_PLAYBACK_TARGET_ID||page.note_rotation_available===true))
@@ -113,17 +136,29 @@ const staleSchedulePointCodes=new Set(['stale_schedules','schedule_projection_st
 const retainedScheduleReadCode='retained_schedule_read';
 
 export class ScheduleClient {
-  constructor(getHass,values){this.getHass=getHass;this.values=values;this.localOriginals=new BrowserOriginals();this.busy=false;this.generation=0;this.connected=false;this.reader=new ConnectedScheduleReader(getHass,values);this.writer=new ConnectedScheduleWriter(this.reader);this.noteOriginals=new ScheduleOriginalCheckpoint(getHass,'note',
+  constructor(getHass,values){this.getHass=getHass;this.values=values;
+    this.localOriginals=new ScheduleOriginalCheckpoint(getHass,'native',
+      value=>validScheduleId(value?.request_id)&&validScheduleId(value.store_id)&&Object.keys(value).length===4
+        &&['create','edit','delete','resume','quiet','publish_now'].includes(value.op)&&/^[0-9a-f]{64}$/.test(value.fingerprint),
+      value=>[value.store_id,value.request_id,value.fingerprint].join('/'));
+    this.busy=false;this.generation=0;this.connected=false;this.reader=new ConnectedScheduleReader(getHass,values);this.writer=new ConnectedScheduleWriter(this.reader);this.noteOriginals=new ScheduleOriginalCheckpoint(getHass,'note',
       value=>validScheduleId(value?.request_id)&&Object.keys(value).length===(value.collection===undefined?2:3)
         &&(value.collection===undefined||validScheduleId(value.collection))&&Number.isSafeInteger(value.revision)&&value.revision>=0,
       value=>[value.request_id,value.revision,value.collection].join("/"),220);}
-  get pending(){return this.writer.pending||this.localOriginals.read(browserOriginalActor(this.getHass()));}
-  set pending(value){this.localOriginals.write(browserOriginalActor(this.getHass()),value);}
+  get pending(){return this.writer.pending||this.localOriginals.pending;}
   pendingOriginal(note){return note?this.pendingNoteSchedule:this.pending;}
   reconcile({note=false,current=()=>true,reviewed=null}={}){
     if(note)return this.recoverNoteSchedule(current,reviewed);
     if(this.writer.pending)return reviewed?this.writer.acknowledge(reviewed,current):this.writer.reconcile(current);
     return this.recoverLocalSchedule(current,reviewed);
+  }
+  async saveNativePolicy(page,quiet,current){
+    require(current()&&nativePolicyAvailable(page)&&!this.connected
+      &&this.getHass()?.user?.is_admin===true&&!this.pending);
+    const {store_id,generation}=page;
+    const result=await this.change({op:'quiet',store_id,generation,request_id:scheduleId(),quiet},{current});
+    require(nativePolicyAvailable(result));
+    return result;
   }
   async recoverLocalSchedule(current,reviewed){
     const original=this.pending;
@@ -146,7 +181,7 @@ export class ScheduleClient {
       return {...page,originalMissing:original.request_id};
     if(original.op==='publish_now'&&outcome!==null)page.publication_outcome=outcome;
     const admitted=this.admitSchedulePage(page);
-    this.pending=null;
+    this.localOriginals.forget(this.localOriginals.key,original);
     return admitted;
   }
   disconnect(){this.generation++;this.reader.clear();this.noteListScope=null;this.nativeScheduleScope=null;}
@@ -236,17 +271,23 @@ export class ScheduleClient {
     if(page?.note)return this.writeNoteSchedule(page,payload,current);
     if(this.connected)return this.writer.change(payload);
     if(this.pending)throw fail('schedule_action_pending');
-    this.pending=immutable(structuredClone(payload));const original=this.pending;
+    const command=immutable(structuredClone(payload)),key=this.localOriginals.key;
+    // Match ScheduleStore.encode (ASCII JSON, including UTF-16 surrogate pairs).
+    const ascii=JSON.stringify(command).replace(/[\u007f-\uffff]/g,ch=>'\\u'+ch.charCodeAt(0).toString(16).padStart(4,'0'));
+    const original={op:command.op,store_id:command.store_id,request_id:command.request_id,fingerprint:sha256(ascii)};
+    this.localOriginals.retain(key,original);
     try{
-      const result=await this.request(original,{current});
-      require(current()&&result.store_id===original.store_id&&result.operation_id===original.request_id);
+      const result=await this.request(command,{current});
+      require(current()&&this.pending===original&&result.store_id===original.store_id&&result.operation_id===original.request_id);
       if(original.op==='publish_now'){
         require(manualOutcomes.has(result.publication_outcome));
         if(result.publication_outcome==='pending')throw pendingScheduleOriginal();
       }
-      this.pending=null;return this.admitSchedulePage(result);
+      const page=this.admitSchedulePage(result);
+      this.localOriginals.forget(key,original);
+      return page;
     }
-    catch(error){if(this.pending===original&&['stale_schedules','schedule_missing','schedule_store_changed','schedule_conflict','schedule_future_required','invalid_schedule_request','invalid_schedule','schedule_running','target_unavailable','schedule_limit','invalid_quiet_hours'].includes(error.code))this.pending=null;throw error;}
+    catch(error){if(this.pending===original&&['stale_schedules','schedule_missing','schedule_store_changed','schedule_conflict','schedule_future_required','invalid_schedule_request','invalid_schedule','schedule_running','target_unavailable','schedule_limit','invalid_quiet_hours'].includes(error.code))this.localOriginals.forget(key,original);throw error;}
   }
   get noteCheckpointKey(){return this.noteOriginals.key;}
   get pendingNoteSchedule(){return this.noteCheckpointKey?this.noteOriginals.pending:null;}
@@ -424,7 +465,7 @@ export class ScheduleClient {
     });
     return {note:true,state:'ready',store_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,generation:reply.revision,entries,
       ...(reply.collection?{collection:reply.collection,time_zone:reply.time_zone,policy_revision:reply.policy_revision}:{}),
-      targets:reply.visible?[{id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,name:VIRTUAL_NOTE_DISPLAY_NAME,appearance:'Black'}]:[]};
+      targets:noteScheduleTargets(this.workspace,reply.visible&&reply)};
   }
 
   readConnectedNoteProjection(reply){
@@ -446,7 +487,7 @@ export class ScheduleClient {
     });
     return {note:true,state:'ready',store_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,generation,entries,
       collection:reply.collection,time_zone:reply.time_zone,policy_revision:reply.policy_revision,
-      targets:visible?[{id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,name:VIRTUAL_NOTE_DISPLAY_NAME,appearance:'Black'}]:[]};
+      targets:noteScheduleTargets(this.workspace,reply.targets[0])};
   }
 
   validateNoteFrame(frame) {
@@ -455,7 +496,9 @@ export class ScheduleClient {
     return frame;
   }
 }
-const ERRORS={note_schedule_hidden:'The target Note is hidden. Nothing was scheduled.',note_schedule_conflict:SCHEDULE_CONFLICT_MESSAGE,invalid_schedule_time:'Choose a valid date and time.',schedule_conflict:'That board already has a schedule at that time.',schedule_future_required:'Choose a valid future date and time.',schedule_running:'This occurrence is being processed. Refresh before editing it.',target_unavailable:'The target board is unavailable. Nothing was scheduled.',stale_schedules:'Schedules changed. Refresh and review before saving again.',schedule_limit:'At most 100 active schedules are supported.',quiet_hours:'Quiet hours blocked publication.'};
+const ERRORS={
+  schedule_checkpoint_unavailable:'This tab could not save the recovery reference. No schedule change was sent. Check browser storage before trying again.',
+  note_schedule_hidden:'The target Note is hidden. Nothing was scheduled.',note_schedule_conflict:SCHEDULE_CONFLICT_MESSAGE,invalid_schedule_time:'Choose a valid date and time.',schedule_conflict:'That board already has a schedule at that time.',schedule_future_required:'Choose a valid future date and time.',schedule_running:'This occurrence is being processed. Refresh before editing it.',target_unavailable:'The target board is unavailable. Nothing was scheduled.',stale_schedules:'Schedules changed. Refresh and review before saving again.',schedule_limit:'At most 100 active schedules are supported.',quiet_hours:'Quiet hours blocked publication.'};
 
 export const INLINE_SCHEDULE_RECOVERY='The schedule outcome is unresolved. Open Schedule / History to check the original action.';
 
@@ -463,16 +506,9 @@ export function ownScheduleCancel(event,dialog,edit=null,confirm=null){event.pre
 export class SchedulePanel {
   constructor(workspace,renderer){
     this.workspace=workspace;this.renderer=renderer;this.client=new ScheduleClient(()=>workspace._hass,workspace.values);this.epoch=0;
-    this.dialog=document.createElement('dialog');this.dialog.className='schedule-panel';this.dialog.setAttribute('aria-label','Schedules');this.dialog.innerHTML='<h2>Schedules</h2><p>Runs on Home Assistant while it is running. Overdue work is marked missed, not silently replayed. Uncertain delivery requires explicit review.</p><p data-status role="status"></p><div data-rows></div><details data-policy><summary>Quiet hours</summary><label><input data-quiet-enabled type="checkbox">Enable for physical boards</label><div data-periods></div><button data-policy-save>save quiet hours</button></details><footer><button data-initialize>Enable scheduling</button><button data-refresh>refresh</button><button data-check-schedule-original hidden>Check original schedule action</button><button data-review-original hidden>Review current schedules</button><button data-close>Close</button></footer>';
+    this.dialog=document.createElement('dialog');this.dialog.className='schedule-panel';this.dialog.setAttribute('aria-label','Schedules');this.dialog.innerHTML='<h2>Schedules</h2><p>Runs on Home Assistant while it is running. Overdue work is marked missed, not silently replayed. Uncertain delivery requires explicit review.</p><p data-status role="status"></p><div data-rows></div><footer><button data-initialize>Enable scheduling</button><button data-refresh>refresh</button><button data-check-schedule-original hidden>Check original schedule action</button><button data-review-original hidden>Review current schedules</button><button data-close>Close</button></footer>';
     this.dialog.setAttribute('aria-label',UI_LABELS.ScheduleHeading);this.dialog.querySelector('h2').textContent=UI_LABELS.ScheduleHeading;
     this.q('[data-rows]').tabIndex=-1;this.q('[data-rows]').setAttribute('role','listbox');this.q('[data-rows]').setAttribute('aria-label',UI_LABELS.ScheduleHeading);this.q('[data-rows]').setAttribute('aria-multiselectable','true');
-    this.noteSchedulePicker=document.createElement('select');
-    this.noteSchedulePicker.className='note-schedule-kind';
-    this.noteSchedulePicker.setAttribute('aria-label',UI_LABELS.ScheduleHeading);
-    this.noteSchedulePicker.append(new Option(UI_LABELS.Boards,'boards'),new Option(ROTATION_LABELS.Rotations,'rotations'));
-    this.noteSchedulePicker.hidden=true;
-    this.noteSchedulePicker.onchange=()=>this.selectNoteScheduleKind(this.noteSchedulePicker.value==='rotations');
-    this.q('[data-rows]').before(this.noteSchedulePicker);
     this.cancelSelection=new Set();this.bulkCancel=document.createElement('button');this.bulkCancel.type='button';this.bulkCancel.hidden=true;cancelPublishButton(this.bulkCancel,UI_LABELS.CancelPublish);this.bulkCancel.onclick=()=>this.ask('delete_selected');this.q('[data-close]').before(this.bulkCancel);
     this.edit=document.createElement('dialog');this.edit.className='schedule-editor';this.edit.setAttribute('aria-label','Schedule board');
     this.edit.classList.add('schedule-editor-inline');
@@ -501,16 +537,15 @@ export class SchedulePanel {
     schedule.onclick=()=>this.setInlineMode(true);
     now.onclick=()=>this.setInlineMode(false);
     this.q('[data-close]').onclick=()=>this.dialog.close();this.q('[data-refresh]').onclick=()=>this.open(true);this.q('[data-initialize]').onclick=()=>this.ask('initialize');
-    this.q('[data-check-schedule-original]').onclick=()=>this.run(()=>this.client.reconcile({note:this.readsNoteBoards,current:this.scheduleReadCurrent()}));
-    this.q('[data-policy-save]').onclick=()=>this.savePolicy();
+    this.q('[data-check-schedule-original]').onclick=()=>this.run(()=>this.reconcileScheduleOriginal());
     this.edit.querySelector('[data-refresh-editor]').onclick=()=>this.open(true);
     this.q('[data-review-original]').onclick=async()=>{
-      if(this.readsNoteBoards||!this.client.connected){
+      if(this.originalUsesNoteScope||!this.client.connected){
         if(this.page?.originalMissing&&this.schedulePending)this.ask('acknowledge_original');
         return;
       }
       await this.open(true);
-      if(this.page?.connected&&this.client.writer.pending)this.ask('acknowledge_original');
+      if(this.client.writer.pending)this.ask('acknowledge_original');
     };
     this.edit.querySelector('[data-cancel]').onclick=()=>this.edit.close();this.edit.querySelector('form').onsubmit=event=>{event.preventDefault();this.save();};this.confirm.querySelector('[data-cancel]').onclick=()=>this.confirm.close();this.confirm.querySelector('[data-confirm]').onclick=()=>this.confirmChoice();
     this.dialog.onclose=()=>{if(this.dialog.open)return;this.retireScheduleProjection();if(workspace.isConnected)button.focus();};
@@ -575,21 +610,27 @@ export class SchedulePanel {
     this.confirm.close();
   }
   get readsNoteBoards(){return this.noteScheduleScope==='virtual-boards';}
-  selectNoteScheduleKind(rotations){
-    if(!this.noteMode||this.physicalNoteScheduleEntry||this.working||this.edit.open||this.confirm.open||this.quietApproval?.open){
-      this.noteSchedulePicker.value=this.readsNoteBoards?'boards':'rotations';
-      return;
-    }
-    const scope=rotations?'virtual-rotations':'virtual-boards';
-    if(this.noteScheduleScope===scope)return;
-    this.noteScheduleScope=scope;
-    this.retireScheduleProjection();
-    return this.open(true);
+  // Quiet Hours always belongs to the installation, including when Note is selected.
+  get originalUsesNoteScope(){return this.readsNoteBoards&&Boolean(this.client.pendingNoteSchedule);}
+  async reconcileScheduleOriginal(reviewed=null){
+    const note=this.originalUsesNoteScope,current=this.scheduleReadCurrent();
+    const result=await this.client.reconcile({note,current,reviewed:reviewed&&
+      (note?reviewed.boardScope??reviewed:reviewed.rotationScope??reviewed)});
+    if(!this.readsNoteBoards||!current())return result;
+    const combined=await this.readSchedulePage(undefined,current);
+    return result?.originalMissing?{...combined,originalMissing:result.originalMissing,
+      ...(note?{boardScope:result}:{rotationScope:result})}:combined;
   }
   handleScheduleListReadFailure(error){this.handleScheduleFailure(error,{listRead:true});}
   handleScheduleActionFailure(error){this.handleScheduleFailure(error);}
   handleScheduleFailure(error,{listRead=false}={}){
     if(error.code==='connected_schedule_read_superseded'&&!error.olderGeneration)return;
+    if(!listRead&&error.code==='schedule_checkpoint_unavailable'){
+      const text=ERRORS[error.code];
+      boardFeedback(this.q('[data-status]'),text,'error');
+      this.edit.querySelector('[data-error]').textContent=text;
+      return;
+    }
     if(error.code===retainedScheduleReadCode){
       this.readFailed=true;
       const text='Refresh schedules before saving changes.';
@@ -618,7 +659,7 @@ export class SchedulePanel {
     const text=this.client.connected?'Shared schedules are unavailable on this connection. Retry after reconnecting.':this.schedulePending?'The original action is unresolved. Check it before another change. Never repeat a physical publication blindly.':ERRORS[error.code]||'Schedules unavailable. Retry to reload.';
     boardFeedback(this.q('[data-status]'),text,'error');this.edit.querySelector('[data-error]').textContent=text;
   }
-  get schedulePending(){return this.readsNoteBoards?this.client.pendingNoteSchedule
+  get schedulePending(){return this.readsNoteBoards?this.client.pendingNoteSchedule||this.client.pending
     :this.noteMode&&this.client.connected?this.client.writer.pending:this.client.pending;}
   get scheduleWriteBlocked(){return Boolean(this.readFailed||this.schedulePending
     ||this.scheduleDisplayAuthority&&!this.scheduleDisplayAuthority(this.workspace._hass));}
@@ -626,7 +667,6 @@ export class SchedulePanel {
     const focused=this.workspace.shadowRoot?.activeElement;
     for(const control of this.dialog.querySelectorAll('button'))control.disabled=control.dataset.scheduleReadOnly==='true'||control.dataset.scheduleClaimed==='true'||this.scheduleWriteBlocked&&control.dataset.scheduleMutation==='true';
     this.q('[data-initialize]').disabled=this.scheduleWriteBlocked;
-    this.q('[data-policy-save]').disabled=this.scheduleWriteBlocked;
     if(this.edit.open){
       const save=this.edit.querySelector('[data-submit]'),retry=this.edit.querySelector('[data-refresh-editor]');
       save.disabled=this.scheduleWriteBlocked||this.capture?.scope!==this.page;
@@ -635,11 +675,10 @@ export class SchedulePanel {
       else if(focused===retry&&retry.hidden&&!save.disabled)save.focus?.({preventScroll:true});
     }
     this.q('[data-check-schedule-original]').hidden=!this.schedulePending;
-    this.q('[data-review-original]').hidden=this.readsNoteBoards||!this.client.connected
+    this.q('[data-review-original]').hidden=this.originalUsesNoteScope||!this.client.connected
       ?!this.page?.originalMissing||!this.schedulePending:!this.client.writer.pending;
     this.syncConnected();this.syncCancelSelection();this.readRetry?.sync();this.manager?.syncRefresh?.();
     if(focused?.disabled)focused.closest?.('.schedule-row')?.querySelector('.schedule-select')?.focus({preventScroll:true});
-    if(this.noteSchedulePicker)this.noteSchedulePicker.disabled=this.working||this.edit.open||this.confirm.open;
     if(this.scheduledMode)this.workspace.update();
   }
   observe(){
@@ -669,8 +708,7 @@ export class SchedulePanel {
     finally{for(const control of retained)delete control.dataset.retainedReadControl;finish();if(this.workDrain===drain)this.workDrain=null;this.working=false;if(current()){this.controls();if(!background&&!this.edit.open&&!this.confirm.open){const target=focused?.isConnected&&this.dialog.contains(focused)&&!focused.disabled?focused:this.refreshFocus();target.focus({preventScroll:true});}}this.connectedWatch?.poke();}
   }
   async open(refresh=false,managed=false){if(this.manager&&!managed&&!(refresh&&this.dialog.open))return this.manager.open('scheduled');if(!this.dialog.open){this.epoch++;if(managed)this.dialog.show();else this.dialog.showModal();}const epoch=this.epoch;await this.workDrain;if(epoch!==this.epoch||!this.dialog.open||!this.workspace.isConnected||this.working)return;
-    if(this.noteSchedulePicker){this.noteSchedulePicker.hidden=!this.noteMode||Boolean(this.physicalNoteScheduleEntry);this.noteSchedulePicker.value=this.readsNoteBoards?'boards':'rotations';}
-    if(!this.page){const rows=this.q('[data-rows]');rows.dataset.listState='loading';rows.textContent=UI_LABELS.ScheduleLoading;this.q('[data-initialize]').hidden=true;this.q('[data-policy]').hidden=true;}
+    if(!this.page){const rows=this.q('[data-rows]');rows.dataset.listState='loading';rows.textContent=UI_LABELS.ScheduleLoading;this.q('[data-initialize]').hidden=true;}
     return this.run(()=>this.readSchedulePage(),{retainControls:Boolean(this.page),onFailure:error=>this.handleScheduleListReadFailure(error)});
   }
   scheduleReadCurrent(page){
@@ -682,19 +720,28 @@ export class SchedulePanel {
     const retained=page??this.page;
     try{
       const next=await this.client.list({note:this.readsNoteBoards,current});
+      if(this.readsNoteBoards&&current()){
+        const general=await this.client.list({note:false,current});
+        if(next.collection!==undefined)
+          require(general.connected&&general.collection===next.collection&&general.policy_revision===next.policy_revision);
+        const rotations=filterConnectedNoteSchedules(general,VIRTUAL_NOTE_PLAYBACK_TARGET_ID);
+        return current()?combineNoteSchedules(next,rotations):null;
+      }
       return current()?next:null;
     }catch(error){
       const stillDisplayed=()=>current()&&this.page===retained;
       if(error.code==='connected_schedule_read_superseded'&&!error.olderGeneration)throw error;
       if(retained&&stillDisplayed()&&!scheduleAccessLossCodes.has(error.code)){
-        const verified=await this.client.verifyScheduleDisplay?.(retained,stillDisplayed).catch(()=>false);
+        const scopes=retained.boardScope?[retained.boardScope,retained.rotationScope]:[retained];
+        const verified=(await Promise.all(scopes.map(scope=>this.client.verifyScheduleDisplay?.(scope,stillDisplayed).catch(()=>false)))).every(Boolean);
         if(verified&&stillDisplayed())throw fail(retainedScheduleReadCode);
       }
       throw error;
     }
   }
   async readScheduleCapture(page,id,current=this.scheduleReadCurrent(page)){
-    const preview=await this.client.request({op:'get',store_id:page.store_id,generation:page.generation,id},{page,current});
+    const scope=scheduleRowScope(page,id);
+    const preview=await this.client.request({op:'get',store_id:scope.store_id,generation:scope.generation,id},{page:scope,current});
     if(!current())throw fail('schedule_read_retired');
     return preview;
   }
@@ -760,6 +807,7 @@ export class SchedulePanel {
     return row;
   }
   bindScheduleRow(row,page,entry,index,selected){
+    const scope=scheduleRowScope(page,entry.id);
     const choice=row.querySelector('.schedule-select');choice.tabIndex=selected?entry.id===selected?0:-1:index===0?0:-1;
     choice.setAttribute('aria-selected',String(entry.id===selected));choice.setAttribute('aria-expanded',String(Boolean(row.querySelector('.schedule-inline-preview'))));
     // Retained nodes must own the fresh entry, index, permissions and generation.
@@ -767,41 +815,45 @@ export class SchedulePanel {
     row.onkeydown=event=>this.key(event,entry,index);
     choice.onclick=event=>{if(canGroupScheduleCancellation(page)&&(event?.ctrlKey||event?.metaKey||event?.shiftKey))return this.toggleCancellation(entry,event);if(this.working)return;choice.previewRead=this.selectEntry(entry,row,choice);return choice.previewRead;};
     row.onclick=event=>{if(this.working||event.target.closest('button,input,select,textarea,a'))return;choice.focus({preventScroll:true});if(!event.target.closest('.schedule-inline-preview'))return choice.onclick(event);};
-    choice.ondblclick=async()=>{const epoch=this.epoch;await choice.previewRead;if(epoch===this.epoch&&this.page===page&&this.dialog.open&&row.isConnected&&!this.working&&!this.schedulePending&&canEditSchedule(page,entry))this.editEntry(entry);};
+    choice.ondblclick=async()=>{const epoch=this.epoch;await choice.previewRead;if(epoch===this.epoch&&this.page===page&&this.dialog.open&&row.isConnected&&!this.working&&!this.schedulePending&&canEditSchedule(scope,entry))this.editEntry(entry);};
     for(const button of row.querySelector('.schedule-actions').querySelectorAll('button'))button.onclick=()=>{
       if(this.scheduleWriteBlocked||this.working||this.page!==page)return;
       this.selectedId=entry.id;
       const action=button.dataset.scheduleAction;
       if(action==='edit')return this.editEntry(entry);
       if(action==='resume'){
-        if(!canResumeSchedule(page,entry,scheduleTarget(page,entry.target_id,this.workspace)))return;
-        return this.run(()=>this.client.change(
-          this.scope('resume',{id:entry.id,revision:entry.revision}),{page,current:this.scheduleReadCurrent(page)}));
+        if(!canResumeSchedule(scope,entry,scheduleTarget(scope,entry.target_id,this.workspace)))return;
+        return this.run(()=>this.changeRow(page,entry.id,'resume',{id:entry.id,revision:entry.revision}));
       }
       return this.ask(action,entry);
     };
   }
   adopt(page){
-    if(this.noteScheduleScope==='virtual-rotations'||this.noteScheduleScope==='physical-target'){
+    if(this.noteScheduleScope==='physical-target'){
       const entry=this.physicalNoteScheduleEntry;
-      const matches=entry?(this.workspace.capabilities?.note_boards??[]).filter(board=>board.entry_id===entry):[];
+      const match=entry&&workspaceTarget(this.workspace,entry,'Note');
       if(!page.connected&&entry){
         page={...page,entries:(page.entries??[]).filter(row=>row.target_id===entry),
-          targets:matches.map(board=>({...board,id:board.entry_id}))};
+          targets:match?[{...match,id:entry}]:[]};
       }else{
-        page=filterConnectedNoteSchedules(page,entry?(matches.length===1?matches[0].shared_board??null:null):VIRTUAL_NOTE_PLAYBACK_TARGET_ID);
+        page=filterConnectedNoteSchedules(page,entry?match?.shared_board??null:VIRTUAL_NOTE_PLAYBACK_TARGET_ID);
       }
     }
+    // ISO wall times belong to the scheduled zone. Only a dual-scope page
+    // needs an identity tie-break because it has no common ledger order.
+    page=chronologicalPage(page,(a,b)=>a.local<b.local?-1:a.local>b.local?1:page.boardScope?a.id.localeCompare(b.id):0);
     if(this.readFailed&&this.edit.open)this.edit.querySelector('[data-error]').textContent='';
     this.readFailed=false;
     this.connectedWatch?.resume();
-    const context=JSON.stringify([page.note,page.connected,page.collection,page.store_id,page.executor,page.policy_revision,this.epoch,this.client.generation]);
+    const rotationScope=page.rotationScope;
+    const context=JSON.stringify([page.note,page.connected,page.collection,page.store_id,page.executor,page.policy_revision,
+      rotationScope?.connected,rotationScope?.store_id,rotationScope?.policy_revision,this.epoch,this.client.generation]);
     const scoped=Boolean(page.connected||page.note);
     const hass=this.workspace._hass;
     const sameContext=this.scheduleDisplayAuthority?.(hass)&&this.scheduleContext===context
       &&this.scheduleConnection===hass?.connection&&this.scheduleRenderer===this.renderer;
     const previewKey=JSON.stringify([this.workspace.capabilities?.display,this.workspace.specialBit]);
-    const snapshot=JSON.stringify([context,page.state,page.generation,page.policy_generation,page.entries,page.targets,page.note_rotation_available,page.time_zone,page.can_initialize,page.has_existing_data,page.quiet,previewKey]);
+    const snapshot=JSON.stringify([context,page.state,page.generation,page.policy_generation,page.entries,page.targets,page.note_rotation_available,page.time_zone,page.can_initialize,page.has_existing_data,page.quiet,rotationScope,previewKey]);
     if(sameContext&&this.scheduleSnapshot===snapshot)return;
     const previousIndex=this.page?.entries?.findIndex(entry=>entry.id===this.selectedId)??-1;
     const previousEntry=this.page?.entries?.find(entry=>entry.id===this.selectedId),focused=this.workspace?.shadowRoot?.activeElement;
@@ -814,10 +866,9 @@ export class SchedulePanel {
     const retainedPreview=retainPreview?[...host.children].find(row=>row.dataset.identity===this.selectedId)?.querySelector('.schedule-inline-preview'):null;
     this.reconcileScheduleDraft(page,sameContext);
     this.scheduleDisplayAuthority=captureBrowserAuthority(hass);
-    this.page=page;this.cancelSelection=retainRecordSelection((page.entries??[]).filter(entry=>canCancelSchedule(page,entry)),this.cancelSelection,sameContext);
-    if(!sameContext||!page.entries?.some(entry=>entry.id===this.cancelAnchor&&canCancelSchedule(page,entry)))this.cancelAnchor=null;
+    this.page=page;this.cancelSelection=retainRecordSelection((page.entries??[]).filter(entry=>canCancelSchedule(scheduleRowScope(page,entry.id),entry)),this.cancelSelection,sameContext);
+    if(!sameContext||!page.entries?.some(entry=>entry.id===this.cancelAnchor&&canCancelSchedule(scheduleRowScope(page,entry.id),entry)))this.cancelAnchor=null;
     this.q('[data-initialize]').hidden=page.state==='ready'||this.readsNoteBoards||Boolean(this.noteMode&&page.connected);
-    this.q('[data-policy]').hidden=Boolean(page.note||page.connected)||page.state!=='ready';
     host.dataset.listState=page.state!=='ready'?'not-enabled':page.entries.length?'populated':'empty';
     if(page.state!=='ready'){this.clearScheduleRows();this.cancelSelection.clear();this.cancelAnchor=null;this.syncCancelSelection();host.textContent=page.connected?(page.has_existing_data?'Existing schedules or receipts need review. Shared scheduling cannot reset them.':'Shared scheduling has not been enabled. Enable it in Home Assistant before transferring local jobs.'):'Scheduling has not been enabled. Existing or damaged stores will not be overwritten.';if(page.connected)this.syncConnected();return;}
     if(!host.children.length)host.textContent='';
@@ -825,11 +876,12 @@ export class SchedulePanel {
     const selected=page.entries.some(entry=>entry.id===this.selectedId)?this.selectedId:previousIndex>=0?page.entries[Math.min(previousIndex,page.entries.length-1)]?.id:null;this.selectedId=selected;
     const records=new Map();
     for(const [index,entry] of page.entries.entries()){
-      const target=scheduleTarget(page,entry.target_id,this.workspace),signature=JSON.stringify([entry,target,this.workspace.capabilities.display,this.workspace.specialBit,page.time_zone]);
+      const scope=scheduleRowScope(page,entry.id);
+      const target=scheduleTarget(scope,entry.target_id,this.workspace),signature=JSON.stringify([entry,target,this.workspace.capabilities.display,this.workspace.specialBit,scope.time_zone,scope.note_rotation_available]);
       const prior=retainedProjectionRow(this.scheduleRows,entry.id,host,sameContext);
       const owned=Boolean(prior);
       let row=owned&&prior.signature===signature?prior.row:null;
-      if(!row){const fresh=this.createScheduleRow(page,entry,index,selected);row=owned?this.patchScheduleRow(prior.row,fresh):fresh;}
+      if(!row){const fresh=this.createScheduleRow(scope,entry,index,selected);row=owned?this.patchScheduleRow(prior.row,fresh):fresh;}
       for(const preview of row.querySelectorAll('.schedule-inline-preview'))if(preview!==retainedPreview)preview.remove();
       this.bindScheduleRow(row,page,entry,index,selected);
       records.set(entry.id,{row,signature,entrySignature:JSON.stringify(entry),previewKey});
@@ -851,7 +903,7 @@ export class SchedulePanel {
     }
     if(scoped){
       this.syncConnected();
-      const scope=page.note?'note_schedules':'schedules';
+      const scope=page.rotationScope?mixedScheduleRefresh:page.note?'note_schedules':'schedules';
       if(this.scheduleWatchScope&&this.scheduleWatchScope!==scope){this.connectedWatch?.stop();this.connectedWatch=null;}
       this.scheduleWatchScope=scope;
       this.connectedWatch??=watchRefresh(this.workspace,{scope,
@@ -860,7 +912,6 @@ export class SchedulePanel {
         closed:()=>{this.epoch++;this.client.disconnect();this.handleScheduleListReadFailure(fail('schedules_unavailable'));this.controls();}});
       return;
     }
-    this.q('[data-quiet-enabled]').checked=page.quiet.enabled;const periods=this.q('[data-periods]');periods.replaceChildren();for(const [index,period] of page.quiet.periods.entries()){const label=document.createElement('label'),day=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'][index];label.textContent=day;label.innerHTML+='<input type="checkbox" data-enabled><input type="time" data-start required><input type="time" data-end required>';label.querySelector('[data-enabled]').checked=period.enabled;label.querySelector('[data-start]').value=period.start;label.querySelector('[data-end]').value=period.end;for(const [key,text] of [['enabled','enabled'],['start','start'],['end','end']])label.querySelector(`[data-${key}]`).setAttribute('aria-label',day+' quiet hours '+text);periods.append(label);}
   }
   reconcileScheduleDraft(page,sameContext){
     const draft=this.capture;
@@ -870,21 +921,25 @@ export class SchedulePanel {
       this.capture=null;this.capturedPreview?.replaceChildren();this.edit.close();
       return;
     }
-    if(draft.scope===this.page&&sameScheduleDraftRow(before,next,page.note)&&canEditSchedule(page,next)
-      &&matchesProjectionValue({targets:draft.scope.targets},{targets:page.targets})){
+    const nextScope=scheduleRowScope(page,draft.id),priorScope=scheduleRowScope(draft.scope,draft.id);
+    if(draft.scope===this.page&&sameScheduleDraftRow(before,next,nextScope.note)&&canEditSchedule(nextScope,next)
+      &&matchesProjectionValue({targets:priorScope.targets},{targets:nextScope.targets})){
       draft.scope=page;
       return;
     }
     this.capturedPreview?.replaceChildren();
     this.edit.querySelector('[data-error]').textContent='This schedule changed. Reopen it before saving.';
   }
-  syncConnected(){if(!this.client.connected||this.noteMode)return;this.q('[data-initialize]').hidden=this.page?.state!=='uninitialized'||!this.page?.can_initialize;this.q('[data-policy]').hidden=true;}
+  syncConnected(){if(!this.client.connected||this.noteMode)return;this.q('[data-initialize]').hidden=this.page?.state!=='uninitialized'||!this.page?.can_initialize;}
   toggleCancellation(entry,{shiftKey=false,ctrlKey=false,metaKey=false}={}){
     const page=this.page;
     if(this.working||this.schedulePending||!canGroupScheduleCancellation(page)||!page.entries.includes(entry))return;
-    if(!shiftKey&&!canCancelSchedule(page,entry))return;
-    const eligible=row=>canCancelSchedule(page,row),anchor=this.cancelAnchor??this.selectedId;
-    const current=this.cancelSelection.size?this.cancelSelection:[this.selectedId];
+    const scope=scheduleRowScope(page,entry.id);
+    if(!shiftKey&&!canCancelSchedule(scope,entry))return;
+    const eligible=row=>sameScheduleScope(page,row.id,entry.id)&&canCancelSchedule(scope,row);
+    const anchor=this.cancelAnchor??this.selectedId;
+    const current=[...(this.cancelSelection.size?this.cancelSelection:[this.selectedId])]
+      .filter(id=>sameScheduleScope(page,id,entry.id));
     const next=recordSelection(page.entries,current,entry.id,{eligible,range:shiftKey,toggle:!shiftKey||ctrlKey||metaKey,
       anchor:shiftKey?(page.entries.some(row=>row.id===anchor)?anchor:entry.id):anchor});
     this.cancelSelection=new Set(next.identities);this.cancelAnchor=next.anchor;
@@ -915,12 +970,22 @@ export class SchedulePanel {
   }
   cancelEntries(entries){
     const page=this.page;
-    if(this.working||this.scheduleWriteBlocked||!page||!entries.length||entries.some(entry=>!page.entries.includes(entry)||!canCancelSchedule(page,entry)))return;
-    const change=entries.length===1?this.scope('delete',{id:entries[0].id,confirm:true,...(page.connected?{confirmed:true}:{})})
-      :this.scope('delete_selected',{entries:entries.map(({id,revision})=>({id,revision})),confirm:true,confirmed:true});
-    return this.run(()=>this.client.change(change,{page,current:this.scheduleReadCurrent(page)}));
+    if(this.working||this.scheduleWriteBlocked||!page||!entries.length)return;
+    const id=entries[0].id,scope=scheduleRowScope(page,id);
+    if(entries.some(entry=>!page.entries.includes(entry)||!sameScheduleScope(page,entry.id,id)||!canCancelSchedule(scope,entry)))return;
+    const operation=entries.length===1?'delete':'delete_selected';
+    const fields=entries.length===1?{id,confirm:true,...(scope.connected?{confirmed:true}:{})}
+      :{entries:entries.map(({id,revision})=>({id,revision})),confirm:true,confirmed:true};
+    return this.run(()=>this.changeRow(page,id,operation,fields));
   }
-  scope(op,extra={}){if(this.schedulePending)throw fail('schedule_action_pending');require(!this.readFailed&&this.page?.state==='ready');return Object.freeze({op,store_id:this.page.store_id,generation:this.page.generation,request_id:scheduleId(),...extra});}
+  scope(op,extra={},page=this.page){if(this.schedulePending)throw fail('schedule_action_pending');require(!this.readFailed&&page?.state==='ready');return Object.freeze({op,store_id:page.store_id,generation:page.generation,request_id:scheduleId(),...extra});}
+  async changeRow(page,id,operation,fields,current=this.scheduleReadCurrent(page)){
+    const rowScope=scheduleRowScope(page,id);
+    const result=await this.client.change(this.scope(operation,fields,rowScope),{page:rowScope,current});
+    if(!page.boardScope||!current())return result;
+    const combined=await this.readSchedulePage(page,current);
+    return result?.publication_outcome?{...combined,publication_outcome:result.publication_outcome}:combined;
+  }
   selectCapturedSchedule(identity){
     if(this.working||this.client.pending||!this.scheduleReadCurrent(this.page)())return;
     const entry=this.page?.entries.find(row=>row.id===identity);
@@ -1000,11 +1065,12 @@ export class SchedulePanel {
     if(event.target!==event.currentTarget&&event.target.closest?.('.schedule-row')!==event.currentTarget||event.defaultPrevented||event.isComposing||event.altKey||this.working||event.target.matches?.('input,textarea,select')||event.target.closest?.('[contenteditable]:not([contenteditable="false"])'))return;
     if(canGroupScheduleCancellation(this.page)&&recordSelectAllKey(event)){
       event.preventDefault();event.stopPropagation?.();if(this.schedulePending)return;
-      this.cancelSelection=new Set(this.page.entries.filter(row=>canCancelSchedule(this.page,row)).map(row=>row.id));this.cancelAnchor=entry.id;return this.finishCancellationSelection();
+      this.cancelSelection=new Set(this.page.entries.filter(row=>sameScheduleScope(this.page,row.id,entry.id)
+        &&canCancelSchedule(scheduleRowScope(this.page,row.id),row)).map(row=>row.id));this.cancelAnchor=entry.id;return this.finishCancellationSelection();
     }
     if((event.ctrlKey||event.metaKey)&&event.key===' '){event.preventDefault();return this.toggleCancellation(entry);}
     if(event.key==='Delete'){
-      if(event.repeat||event.ctrlKey||event.metaKey||event.shiftKey||this.scheduleWriteBlocked||!canCancelSchedule(this.page,entry))return;
+      if(event.repeat||event.ctrlKey||event.metaKey||event.shiftKey||this.scheduleWriteBlocked||!canCancelSchedule(scheduleRowScope(this.page,entry.id),entry))return;
       event.preventDefault();this.selectedId=entry.id;
       if(this.cancelSelection?.size>1&&this.cancelSelection.has(entry.id))return this.ask('delete_selected');
       return this.ask('delete',entry);
@@ -1066,14 +1132,11 @@ export class SchedulePanel {
     const physical=note?.physicalTarget;
     const target=physical?.entry_id??(note?VIRTUAL_NOTE_WORKSPACE_TARGET_ID:workspace.entryId);
     const portable=()=>{
-      if(!physical)return note?VIRTUAL_NOTE_WORKSPACE_TARGET_ID:workspace.capabilities?.boards.find(board=>board.entry_id===target)?.shared_board??null;
-      const matches=(workspace.capabilities?.note_boards??[]).filter(board=>board.entry_id===target);
-      return matches.length===1?matches[0].shared_board??null:null;
+      if(note&&!physical)return VIRTUAL_NOTE_WORKSPACE_TARGET_ID;
+      return workspaceTarget(workspace,target,physical?'Note':'Flagship')?.shared_board??null;
     };
     const connectedTarget=portable();
-    const currentBoardSource=()=>note?note.savedBoardSource??null
-      :workspace.savedBoardDraft?.draft===draft&&workspace.savedBoardDraft.revision===draft.revision
-        ?workspace.savedBoardDraft.source:null;
+    const currentBoardSource=()=>draft.savedBoardSource??null;
     const boardSource=currentBoardSource();
     const current=()=>epoch===this.epoch&&generation===this.client.generation&&workspace.isConnected
       &&connection===workspace._hass?.connection&&user===workspace._hass?.user?.id&&workspace.draft===draft
@@ -1107,15 +1170,14 @@ export class SchedulePanel {
       if(current())restoreActionFocus(workspace.shadowRoot,workspace.send,focused);
     }
   }
-  async createCapturedInline(definition,valid,connectedTarget=definition.target_id,{note=false,current=()=>true,savedRotation=null,boardSource=null}={}){
+  async createCapturedInline(definition,valid,connectedTarget=definition.target_id,{note=false,current=()=>true,savedRotation=null,rotationPrivate=false,boardSource=null}={}){
     valid();const page=await this.client.list({note,current});valid();
     const noteContent=isNoteBoard(definition.message)||isNoteRotation(definition.message);
     if(page.state==='uninitialized'&&!note&&!page.connected)
       throw new Error('Open Schedule and select Enable scheduling before creating a schedule.');
     if(page.state!=='ready')throw fail('schedules_unavailable');
     if(savedRotation&&!page.connected)throw fail('target_unavailable');
-    if(!page.connected&&noteContent&&!this.workspace.capabilities?.note_boards?.some(board=>
-      board.entry_id===definition.target_id&&board.publication_mode==='direct'))throw fail('target_unavailable');
+    if(!page.connected&&noteContent&&workspaceTarget(this.workspace,definition.target_id,'Note')?.publication_mode!=='direct')throw fail('target_unavailable');
     if(note&&(!page.note||!page.targets.some(board=>board.id===definition.target_id)))throw fail('target_unavailable');
     let confirmed=false;
     if(page.connected||page.note&&page.collection){
@@ -1128,9 +1190,9 @@ export class SchedulePanel {
     }
     return this.client.change({op:'create',store_id:page.store_id,generation:page.generation,request_id:scheduleId(),
       id:scheduleId(),definition,...(savedRotation?{savedRotation}:{}),...(page.connected||page.note&&page.collection
-        ?{confirmed,...(boardSource?{source_id:boardSource}:{})}:{})},{page,current});
+        ?{confirmed,...(rotationPrivate?{rotationPrivate:true}:{}),...(boardSource?{source_id:boardSource}:{})}:{})},{page,current});
   }
-  async createRotationInline(definition,check,feedback,connectedTarget=definition.target_id,savedRotation=null){
+  async createRotationInline(definition,check,feedback,connectedTarget=definition.target_id,savedRotation=null,rotationPrivate=false){
     const workspace=this.workspace;
     if(this.working||this.client.pending)throw fail('schedules_unavailable');
     const epoch=this.epoch,connection=workspace._hass?.connection,generation=this.client.generation;
@@ -1138,11 +1200,11 @@ export class SchedulePanel {
       &&generation===this.client.generation&&workspace.isConnected&&!this.client.pending);};
     valid();this.working=true;workspace.update();
     try{
-      const updated=await this.createCapturedInline(definition,valid,connectedTarget,{savedRotation});
+      const updated=await this.createCapturedInline(definition,valid,connectedTarget,{savedRotation,rotationPrivate});
       if(updated){valid();if(this.dialog.open)this.adopt(updated);await savedFeedback(feedback);}
     }finally{this.working=false;workspace.update();}
   }
-  editEntry(entry){const scope=this.page,epoch=this.epoch;if(this.edit.open||!scope||!canEditSchedule(scope,entry)||this.scheduleWriteBlocked)return;return this.run(async()=>{
+  editEntry(entry){const scope=this.page,epoch=this.epoch;if(this.edit.open||!scope||!canEditSchedule(scheduleRowScope(scope,entry.id),entry)||this.scheduleWriteBlocked)return;return this.run(async()=>{
     if(entry.can_retime===true){
       if(this.dialog.open)this.beginEdit({id:entry.id,timingOnly:true,definition:{target_id:entry.target_id,local:entry.local,repeat:entry.repeat}});
       return;
@@ -1151,20 +1213,20 @@ export class SchedulePanel {
   });}
   beginEdit(capture){
     if(this.edit.open)return;
+    const rowScope=scheduleRowScope(this.page,capture.id);
     const title=capture.timingOnly?'Edit schedule timing and target':EDIT_SCHEDULE;
     this.edit.setAttribute('aria-label',title);
     this.capturedPreview.hidden=Boolean(capture.timingOnly);
     if(capture.timingOnly)this.capturedPreview.replaceChildren();
-    const renderCapture=target=>{if(capture.timingOnly)return;this.capturedPreview.dataset.specialBit=scheduleTarget(this.page,target,this.workspace)?.special_bit||'Heart';this.paintContent(this.capturedPreview,capture.definition.message,capture.definition.message.kind==='rotation'?ROTATION_LABELS.RotationSchedulePreview:'Captured schedule board');};renderCapture(capture.definition.target_id);this.edit.querySelector('[data-target]').onchange=event=>renderCapture(event.target.value);
+    const renderCapture=target=>{if(capture.timingOnly)return;this.capturedPreview.dataset.specialBit=scheduleTarget(rowScope,target,this.workspace)?.special_bit||'Heart';this.paintContent(this.capturedPreview,capture.definition.message,capture.definition.message.kind==='rotation'?ROTATION_LABELS.RotationSchedulePreview:'Captured schedule board');};renderCapture(capture.definition.target_id);this.edit.querySelector('[data-target]').onchange=event=>renderCapture(event.target.value);
     this.capture={...capture,scope:this.page,connection:this.workspace._hass.connection,epoch:this.epoch};
     const root=this.edit,target=root.querySelector('[data-target]'),boards=nativeScheduleBoards(this.workspace);
     const sameProduct=board=>(board.product==='Note')===isNoteBoard(capture.definition.message);
     const choices=capture.definition.target_id===VIRTUAL_NOTE_PLAYBACK_TARGET_ID?
-      [{...noteRotationTarget,...noteBoardIdentity(this.workspace.notePlayground?.snapshot)}]
-      :this.page.connected||this.page.note?(this.page.targets||[]).filter(row=>!this.physicalNoteScheduleEntry
-        ||row.id===capture.definition.target_id&&row.product==='Note').map(row=>({
-      ...boards.find(board=>board.entry_id===row.id),...row,entry_id:row.id
-    })):boards.filter(sameProduct).filter(board=>!this.physicalNoteScheduleEntry||board.entry_id===this.physicalNoteScheduleEntry)
+      [sharedScheduleTarget(rowScope,capture.definition.target_id,this.workspace)].filter(Boolean)
+      :rowScope.connected||rowScope.note?(rowScope.targets||[]).filter(row=>!this.physicalNoteScheduleEntry
+        ||row.id===capture.definition.target_id&&row.product==='Note').map(row=>sharedScheduleTarget(rowScope,row.id,this.workspace)).filter(Boolean)
+      :boards.filter(sameProduct).filter(board=>!this.physicalNoteScheduleEntry||board.entry_id===this.physicalNoteScheduleEntry)
       .map(board=>({...board,id:board.entry_id}));
     target.replaceChildren(...choices.map(board=>new Option(boardDisplayName(board,this.workspace.hass),board.id)));
     target.value=capture.definition.target_id;
@@ -1192,17 +1254,18 @@ export class SchedulePanel {
     return this.run(async()=>{
       const valid=()=>{require(captured.connection===this.workspace._hass.connection&&captured.epoch===this.epoch&&captured.scope===this.page&&this.capture===captured&&this.edit.open);};
       valid();
+      const scope=scheduleRowScope(captured.scope,captured.id);
       let confirmed=false;
-      if(this.page.connected||this.page.note&&this.page.collection){
+      if(scope.connected||scope.note&&scope.collection){
         const quiet=new SharedQuietHoursClient(()=>this.workspace._hass),row=this.page.entries.find(row=>row.id===captured.id);
-        confirmed=await reviewScheduleQuietHours(quiet,definition,{approvedDefinition:row?.quiet_approved?captured.definition:null,valid,review:frozen=>this.reviewQuietSchedule(frozen)});
+        confirmed=await reviewScheduleQuietHours(quiet,definition,{approvedDefinition:row?.quiet_approved?captured.definition:null,valid,review:frozen=>this.reviewQuietSchedule(frozen,scope)});
         if(confirmed===null)return;valid();
         require(definition.target_id===this.edit.querySelector('[data-target]').value&&definition.local===this.edit.querySelector('[data-local]').value&&definition.repeat===this.edit.querySelector('[data-repeat]').value);
       }
-      const payload=this.scope(captured.timingOnly?'retime':'edit',
-        {id:captured.id,definition,...(this.page.connected||this.page.note&&this.page.collection?{confirmed}:{})});
       const current=this.scheduleReadCurrent(captured.scope);
-      return this.client.change(payload,{page:captured.scope,current:()=>current()&&this.capture===captured&&this.edit.open});
+      return this.changeRow(captured.scope,captured.id,captured.timingOnly?'retime':'edit',
+        {id:captured.id,definition,...(scope.connected||scope.note&&scope.collection?{confirmed}:{})},
+        ()=>current()&&this.capture===captured&&this.edit.open);
     },{afterAdopt:()=>{
       if(this.capture!==captured||!this.edit.open)return;
       this.edit.close();
@@ -1212,7 +1275,7 @@ export class SchedulePanel {
   reviewQuietSchedule(definition,page=this.page){
     return showCapturedReview(this.workspace.shadowRoot,{
       title:Q.approvalTitle,help:Q.approvalHelp,approve:Q.approve,cancelLabel:Q.cancel,
-      details:[sharedScheduleTarget(page,definition.target_id)?.name,definition.local,definition.repeat].join(' · '),
+      details:[sharedScheduleTarget(page,definition.target_id,this.workspace)?.name,definition.local,definition.repeat].join(' · '),
       paint:preview=>{
         preview.className='board';
         preview.hidden=definition.message===undefined;
@@ -1226,13 +1289,13 @@ export class SchedulePanel {
 
   ask(op,entry=null){
     if(this.working||this.scheduleWriteBlocked&&op!=='acknowledge_original')return;const root=this.confirm;
-    if(root.open||op==='delete'&&(!this.page?.entries?.includes(entry)||!canCancelSchedule(this.page,entry)))return;
-    const entries=op==='delete_selected'?this.page.entries.filter(row=>this.cancelSelection.has(row.id)&&canCancelSchedule(this.page,row)):[];
+    if(root.open||op==='delete'&&(!this.page?.entries?.includes(entry)||!canCancelSchedule(scheduleRowScope(this.page,entry.id),entry)))return;
+    const entries=op==='delete_selected'?this.page.entries.filter(row=>this.cancelSelection.has(row.id)&&canCancelSchedule(scheduleRowScope(this.page,row.id),row)):[];
     if(op==='delete_selected'&&entries.length<2)return;
-    const original=op==='acknowledge_original'?this.client.pendingOriginal(this.readsNoteBoards):null;
+    const original=op==='acknowledge_original'?this.client.pendingOriginal(this.originalUsesNoteScope):null;
     if(op==='acknowledge_original'&&!original)return;
     this.action={op,entry,revision:entry?.revision,entries,original,scope:this.page,connection:this.workspace._hass.connection,epoch:this.epoch};
-    if(this.cancelReviewList){this.cancelReviewList.hidden=op!=='delete_selected';this.cancelReviewList.replaceChildren(...entries.map(row=>{const item=document.createElement('li'),target=sharedScheduleTarget(this.page,row.target_id);item.textContent=[target?.name,friendlyScheduleTime(row.local,undefined,row.zone)].filter(Boolean).join(' · ');return item;}));}
+    if(this.cancelReviewList){this.cancelReviewList.hidden=op!=='delete_selected';this.cancelReviewList.replaceChildren(...entries.map(row=>{const item=document.createElement('li'),target=sharedScheduleTarget(scheduleRowScope(this.page,row.id),row.target_id,this.workspace);item.textContent=[target?.name,friendlyScheduleTime(row.local,undefined,row.zone)].filter(Boolean).join(' · ');return item;}));}
     root.querySelector('[data-title]').textContent=op==='acknowledge_original'?'Acknowledge current schedules?':op==='initialize'?'Enable scheduling?':op==='delete'?UI_LABELS.CancelPublishConfirmationTitle:'Publish this captured board now?';
     root.querySelector('[data-description]').textContent=op==='acknowledge_original'?'Review the current schedule list. Acknowledging clears this browser’s unresolved action. It does not establish whether the earlier action committed, resend it, or restart a local schedule.':op==='initialize'?(this.page?.connected?'Enable shared scheduling only for the reviewed missing or empty ledger. Existing jobs and original receipts will never be reset.':'Create a new private schedule store only if missing. Existing data is not reset.'):op==='delete'?UI_LABELS.CancelSinglePublishConfirmation:'This is a new explicit publication. If an earlier delivery was uncertain, the board may receive a duplicate.';
     root.querySelector('[data-cancel]').textContent=op==='delete'?UI_LABELS.KeepPublish:UI_LABELS.Cancel;
@@ -1245,15 +1308,15 @@ export class SchedulePanel {
     this.action=null;this.confirm.close();
     if(!action||action.epoch!==this.epoch||action.scope!==this.page||action.connection!==this.workspace._hass.connection)return;
     if(action.op==='acknowledge_original'){
-      const note=Boolean(action.scope.note);
-      if(action.original!==this.client.pendingOriginal(note))return;
-      return this.run(()=>this.client.reconcile({note,current:this.scheduleReadCurrent(action.scope),reviewed:action.scope}));
+      if(action.original!==this.client.pendingOriginal(this.originalUsesNoteScope))return;
+      return this.run(()=>this.reconcileScheduleOriginal(action.scope));
     }
     if(this.scheduleWriteBlocked)return;
     if(action.op==='delete')return action.entry.revision===action.revision?this.cancelEntries([action.entry]):undefined;
     if(action.op==='delete_selected')return this.cancelEntries(action.entries);
     return this.run(()=>action.op==='initialize'?this.client.request({op:'initialize',confirm:true})
-      :this.client.change(this.scope(action.op,{id:action.entry.id,confirm:true,...(this.page.connected?{confirmed:true}:{}),...(action.op==='publish_now'?{revision:action.entry.revision,override_quiet:override}:{})})));
+      :this.changeRow(action.scope,action.entry.id,action.op,{id:action.entry.id,confirm:true,
+        ...(scheduleRowScope(action.scope,action.entry.id).connected?{confirmed:true}:{}),
+        ...(action.op==='publish_now'?{revision:action.entry.revision,override_quiet:override}:{})}));
   }
-  savePolicy(){if(this.working||this.scheduleWriteBlocked||this.page?.state!=='ready')return;const periods=[...this.q('[data-periods]').children].map(row=>({enabled:row.querySelector('[data-enabled]').checked,start:row.querySelector('[data-start]').value,end:row.querySelector('[data-end]').value}));return this.run(async()=>{const page=await this.client.change(this.scope('quiet',{quiet:{enabled:this.q('[data-quiet-enabled]').checked,periods}}));await savedFeedback(this.q('[data-policy-save]'));return page;});}
 }

@@ -3,45 +3,41 @@
 from dataclasses import replace
 from uuid import UUID, uuid5
 
+from . import rotation_run_records
+from .connected_library_projection import item_visibility
 from .domain import rotation_json
 from .domain.history_identity import history_key
 from .domain.library import LibraryError
 from .domain.rotation_execution import SlotOutcome
+from .domain.rotation_sources import is_blank_source
 from .domain.rotations import BoardRotation
 
 
-async def read(owner, access, request, admission):
-    admission()
-    await owner.call(access.check)
+def read(records, access, request, resolve_actor):
+    """Project only visible acknowledged slots from one authorized SQLite snapshot."""
     if request["op"] == "rotation_history_get":
         from .rotation_run_records import RotationOriginalArchived
 
         try:
-            run = await owner.call(owner.store.original, UUID(request["identity"]))
+            run = rotation_run_records.read(records, UUID(request["identity"]))
         except RotationOriginalArchived:
             raise LibraryError("stale_rotation_history") from None
         runs = (run,) if run is not None else ()
     else:
-        runs = await owner.call(owner.store.history, 100)
-    hidden = await owner.call(
-        lambda: owner.transaction(
-            lambda records: {
-                row[0]
-                for row in records.connection.execute("SELECT id FROM rotation_history_hidden")
-            }
-        )
-    )
+        runs = rotation_run_records.history(records, 100)
     published = [
         run
         for run in runs
-        if history_key("rotation", str(run.id)) not in hidden
+        if records.connection.execute(
+            "SELECT 1 FROM rotation_history_hidden WHERE id=?",
+            (history_key("rotation", str(run.id)),),
+        ).fetchone()
+        is None
         and any(slot.outcome == SlotOutcome.PUBLISHED for slot in run.slots)
     ]
 
     def summary(run):
-        author = (
-            owner.connected.history_author(run.publisher) if run.publisher is not None else None
-        )
+        author = resolve_actor(run.publisher) if run.publisher is not None else None
         return dict(
             id=str(run.id),
             revision=str(run.revision),
@@ -58,7 +54,7 @@ async def read(owner, access, request, admission):
         )
 
     # Identity/profile reads share the retained authority worker.
-    result = await owner.call(lambda: [summary(run) for run in published[:30]])
+    result = [summary(run) for run in published[:30]]
     if request["op"] == "rotation_history_get":
         run = next(
             (
@@ -92,20 +88,28 @@ async def read(owner, access, request, admission):
                 for slot in slots
             ],
         )
-        if result["record"] is None:
-            result["record"] = await owner.call(lambda: summary(run))
         from .rotation_history_savers import project
 
-        def savers():
-            access.check()
-            profiles = owner.connected.authority.store.read()
-            return owner.transaction(
-                lambda records: project(records.connection, run, slots, profiles)
-            )
+        def project_page(records):
+            profiles = access.verified_roles()
+            condition, values = item_visibility(access)
+            ids = {str(entry.board_id) for entry in entries}
+            placeholders = ",".join("?" for _ in ids)
+            visible = {
+                row[0]
+                for row in records.connection.execute(
+                    f"SELECT id FROM main.items WHERE id IN ({placeholders}) AND ({condition})",
+                    (*ids, *values),
+                )
+            }
+            return project(records.connection, run, slots, profiles), visible
 
-        result["record"]["last_savers"] = await owner.call(savers)
+        savers, visible = project_page(records)
+        result["record"]["last_savers"] = savers
+        # A displayed frame belongs to History. Its Library link still requires access.
+        for entry, row in zip(entries, result["definition"]["entries"], strict=True):
+            if str(entry.board_id) not in visible and not is_blank_source(entry.board_id):
+                row["board"] = str(uuid5(run.id, f"history:{entry.id}"))
     else:
         result = dict(entries=result)
-    await owner.call(access.check)
-    admission()
     return dict(collection=request["collection"], **result)

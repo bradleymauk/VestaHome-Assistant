@@ -11,22 +11,34 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ColorPatternTests(unittest.TestCase):
-    def test_all_shared_cases_match_all_132_cells(self):
+    def test_all_shared_cases_match_every_cell_of_both_products(self):
         document = json.loads(
             (ROOT / "contracts/spec/test-vectors/color-pattern-v1.json").read_text()
         )
         self.assertEqual(document["schemaVersion"], 1)
         self.assertEqual(document["palette"], list(COLORS))
         self.assertEqual(len(document["cases"]), 17)
+        # The authenticated vectors supply inputs, placement and solid colors.
+        # Retire these frozen draws when the seven-color vectors are imported.
+        draws = json.loads((ROOT / "tests/fixtures/color-pattern-random.json").read_text())
         for case in document["cases"]:
             with self.subTest(case=case["id"]):
-                message = create_color_pattern(
-                    case["color"], case["randomColors"], case["density"], case["seed"]
-                )
-                expected = tuple(
-                    tuple(document["legend"][symbol] for symbol in row) for row in case["rows"]
-                )
-                self.assertEqual(message.bits, expected)
+                inputs = case["color"], case["randomColors"], case["density"], case["seed"]
+                symbols = "".join(case["rows"])
+                if case["randomColors"]:
+                    stream = iter(draws[str(case["seed"])])
+                    symbols = "".join("." if cell == "." else next(stream) for cell in symbols)
+                    self.assertNotIn("K", symbols)
+                expected = [document["legend"][symbol] for symbol in symbols]
+                for product, rows, columns in (("Flagship", 6, 22), ("Note", 3, 15)):
+                    message = create_color_pattern(*inputs, product=product)
+                    self.assertEqual(
+                        message.bits,
+                        tuple(
+                            tuple(expected[row * columns : (row + 1) * columns])
+                            for row in range(rows)
+                        ),
+                    )
 
     def test_invalid_inputs_have_payload_free_errors_without_coercion(self):
         baseline = ["Blue", False, 0.5, 42]

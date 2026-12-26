@@ -195,23 +195,24 @@ class CatalogMutations(LibraryMutations):
 
     def _edit_record(self, item, name, category_id, *, recapture):
         """Edit one saved copy, including rename-away/link effects, atomically."""
-        if item.device_type == "Note":
-            if self.catalog.note_color_field and self._original(name) is not None:
-                raise LibraryError("protected_name")
-            return super()._edit_record(item, name, category_id, recapture=recapture)
-        self._category(category_id)
+        category = self._category(category_id)
         normalized = saved_board_name(name)
-        original = self._original(normalized)
-        state = self.catalog.linked(item.id, metadata_only=isinstance(item, BoardMutationRecord))
-        if original is not None and original.preset_key == "FullColorSolid":
+        note = item.device_type == "Note"
+        original = self._original(normalized) if not note or self.catalog.note_color_field else None
+        state = None
+        if not note:
+            state = self.catalog.linked(
+                item.id, metadata_only=isinstance(item, BoardMutationRecord)
+            )
+        if original is not None and (note or original.preset_key == "FullColorSolid"):
             raise LibraryError("protected_name")
         if original is not None and (state is None or state.original_id != original.identity):
             raise LibraryError("duplicate_name")
-        self._free_name(normalized, excluding=item.id)
+        self._free_name(normalized, product=item.device_type, excluding=item.id)
         if state is not None and normalized != item.name and original is None:
             self._restore_category(state.category_id)
             self.catalog.update(state, hidden=False, purged=False, replacement_id=None)
-        result = super()._edit_record(item, normalized, category_id, recapture=recapture)
+        result = self._apply_edit(item, normalized, category, recapture=recapture)
         if state is not None and result != item and original is not None:
             self.catalog.update(state)
         return result

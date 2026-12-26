@@ -55,8 +55,12 @@ export class ScheduleOriginalCheckpoint{
     return this.cache.get(key)??null;
   }
   retain(key,original){
+    if(!key||key!==this.key)throw fail('connected_unauthorized');
+    // Only dispatch if this administrator can recover the exact operation on
+    // reload. Never replace an unreadable or already occupied checkpoint.
+    if(!this.validate(original)||!retainOriginalCheckpoint(key,original,{exclusive:true}))
+      throw fail('schedule_checkpoint_unavailable');
     this.cache.set(key,freeze(original));
-    retainOriginalCheckpoint(key,original);
   }
   forget(key,original){
     if(this.cache.get(key)!==original)return;
@@ -108,11 +112,11 @@ export class ConnectedScheduleWriter{
       await reader.check(scope.policy,hass,scope.epoch);
       require(reader.scope===scope&&this.originals.key===key&&!this.pending);
       // Retain before dispatch, including a policy failure after a successful commit.
-      const {confirmed=false,savedRotation,source_id,...command}=change;
+      const {confirmed=false,savedRotation,rotationPrivate=false,source_id,...command}=change;
       const rotation=change.op!=='resume'&&(command.definition?.message?.kind==='rotation'||row?.content_kind==='rotation');
       const request=change.op==='retime'
         ? {op:'schedule_retime',collection:scope.page.collection,store_id:change.store_id,generation:change.generation,id:row.id,revision:String(row.revision),operation:change.request_id,policy_revision:scope.policy.policy_revision,target_id:change.definition.target_id,local:change.definition.local,repeat:change.definition.repeat,confirmed}
-        : {op:rotation?'schedule_rotation_change':'schedule_change',collection:scope.page.collection,change:command,private:rotation,confirmed,
+        : {op:rotation?'schedule_rotation_change':'schedule_change',collection:scope.page.collection,change:command,private:rotation&&(row?.private===true||rotationPrivate===true),confirmed,
           ...(savedRotation?{saved_rotation:savedRotation}:{}),...(source_id?{source_id}:{})};
       const original={connected:true,collection:scope.page.collection,store_id:scope.page.store_id,operation:change.request_id};
       await settleScheduleChange({

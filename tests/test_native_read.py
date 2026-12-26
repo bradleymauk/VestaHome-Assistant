@@ -96,6 +96,12 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
         await pending[0][1](hass)
         status.async_refresh.assert_awaited_once()
 
+    async def test_unbound_target_cannot_report_an_empty_schedule(self):
+        hass, owner, _ = self.fixture()
+        binding = NS(available=set(), native={})
+        owner.connected_schedules = NS(bindings=lambda: binding)
+        self.assertEqual(await self.status(hass)._async_update_data(), {})
+
     async def test_status_scope_turnover_restarts_pair_once_with_fresh_owners(self):
         hass, owner, row = self.fixture()
         status = self.status(hass)
@@ -215,6 +221,7 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
             }
 
         schedules.read_active_targets = read_active_targets
+        schedules.read_status_targets = lambda _targets: schedules.snapshot()
         service = NS(
             backup_paused=False,
             attribution_store=None,
@@ -303,6 +310,93 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0)
         self.assertNotIn("vestahome_native_schedule_wave", hass.data)
 
+    async def test_status_is_paused_only_for_nonempty_entirely_paused_public_target(self):
+        hass, owner, base = self.fixture()
+        store = owner.service._schedules
+        paused = dict(base, state="paused")
+        other = dict(base, id="other", target_id="other", local="2100-01-01T12:00")
+        secret = dict(base, id="private", ownership={"private": True})
+        for rows, expected in (
+            ([], False),
+            ([dict(secret, state="paused")], False),
+            ([paused, secret, other], True),
+            ([dict(base, id="earlier", state="missed"), paused], True),
+            ([dict(base, id="claimed", state="claimed"), paused], False),
+            ([paused, dict(base, id="pending", state="uncertain")], False),
+            ([dict(base, id="overdue", local="2000-01-01T12:00"), paused], False),
+        ):
+            with self.subTest(states=[row["state"] for row in rows]):
+                store.snapshot = lambda rows=rows: dict(state="ready", entries=rows)
+                self.assertEqual(
+                    await NativeRead(hass).schedule_status("virtual"), (None, expected, None)
+                )
+        store.snapshot = lambda: dict(state="ready", entries=[paused, other])
+        paused_status, active_status = await asyncio.gather(
+            NativeRead(hass).schedule_status("virtual"), NativeRead(hass).schedule_status("other")
+        )
+        self.assertEqual(paused_status, (None, True, None))
+        self.assertEqual(active_status, (datetime(2100, 1, 1, 12, tzinfo=UTC), False, None))
+
+    async def test_current_public_minute_and_next_due_are_independent(self):
+        hass, owner, current = self.fixture()
+        later = dict(current, id="later", local="2026-11-25T12:05")
+        start = datetime(2026, 11, 25, 12, tzinfo=UTC)
+        upcoming = start + timedelta(minutes=5)
+        data = dict(state="ready", entries=[later, current])
+        owner.service._schedules.snapshot = lambda: data
+        read = NativeRead(hass)
+        with patch("custom_components.vestahome.native_read.datetime") as clock:
+            for seconds in (0, 15, 59, 60):
+                clock.now.return_value = start + timedelta(seconds=seconds)
+                expected = (upcoming if seconds else start, False, start if seconds < 60 else None)
+                self.assertEqual(await read.schedule_status("virtual"), expected)
+                self.assertEqual(await read.next_publication("virtual"), expected[0])
+            clock.now.return_value = start + timedelta(seconds=15)
+            current["ownership"] = {"private": True}
+            self.assertEqual(await read.schedule_status("virtual"), (upcoming, False, None))
+            data["entries"] = [later]
+            self.assertEqual(await read.schedule_status("virtual"), (upcoming, False, None))
+
+    async def test_note_status_combines_targets_and_checks_visibility_before_and_after_read(self):
+        from custom_components.vestahome.domain.assistant_playground import (
+            VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
+        )
+        from custom_components.vestahome.note_playground import STORAGE_KEY
+
+        hass, owner, base = self.fixture()
+        note = NS(visibility_epoch=1)
+        note.native_schedule_visibility = AsyncMock(return_value=(True, 1))
+        hass.data[STORAGE_KEY] = note
+        board = dict(base, target_id=VIRTUAL_NOTE_PLAYBACK_TARGET_ID, state="paused")
+        rotation = dict(board, id="rotation")
+        state = dict(state="ready", entries=[rotation], note_entries=[board])
+        owner.service._schedules.snapshot = lambda: state
+        read = NativeRead(hass)
+        self.assertEqual(await read.note_schedule_status(), (True, (note, 1), None, True, None))
+        rotation.update(state="active", local="2100-01-01T12:00")
+        self.assertEqual(
+            (await read.note_schedule_status())[2:],
+            (datetime(2100, 1, 1, 12, tzinfo=UTC), False, None),
+        )
+        with patch("custom_components.vestahome.native_read.datetime") as clock:
+            start = datetime(2100, 1, 1, 12, tzinfo=UTC)
+            clock.now.return_value = start + timedelta(seconds=15)
+            self.assertEqual((await read.note_schedule_status())[2:], (None, False, start))
+        rotation["ownership"] = {"private": True}
+        self.assertEqual((await read.note_schedule_status())[2:], (None, True, None))
+
+        async def changed(function):
+            result = await self.worker(function)
+            note.visibility_epoch = 2
+            return result
+
+        owner.service._read = changed
+        with self.assertRaises(NativeScopeChanged):
+            await read.note_schedule_status()
+        note.native_schedule_visibility.return_value = False, 2
+        owner.service._read = AsyncMock(side_effect=AssertionError("hidden Note read"))
+        self.assertEqual(await read.note_schedule_status(), (False, (note, 2), None, False, None))
+
     async def test_status_wave_rejects_scope_retired_while_projecting(self):
         hass, owner, row = self.fixture()
         row["local"] = "2100-01-01T12:00"
@@ -345,7 +439,7 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch.object(store, "snapshot", side_effect=AssertionError("full schedule read")),
-            patch.object(store, "read_active_targets", side_effect=scoped) as read,
+            patch.object(store, "read_status_targets", side_effect=scoped) as read,
             patch("custom_components.vestahome.native_projection.instant", wraps=instant) as parse,
         ):
             self.assertIsNotNone(await NativeRead(hass).next_publication("virtual"))
@@ -419,9 +513,7 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
         events = await calendar_events(hass, "virtual", start, start + timedelta(days=1))
         self.assertEqual(len(events), 2)
         self.assertNotIn("synthetic private payload", str(events))
-        self.assertEqual(
-            next(event for event in events if event["private"])["author"], "VestaHome Assistant"
-        )
+        self.assertIsNone(next(event for event in events if event["private"])["author"])
         self.assertIsNone(next(event for event in events if not event["private"])["author"])
         self.assertEqual(
             await calendar_events(hass, "another", start, start + timedelta(days=1)), []

@@ -13,7 +13,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.vestahome.const import CONF_PLAYGROUND, PLAYGROUND_UNIQUE_ID
 from custom_components.vestahome.domain.message import LogicalMessage
-from custom_components.vestahome.note_playground import STORAGE_KEY, TARGET_ID
+from custom_components.vestahome.note_playground import TARGET_ID
 from tests.ha_browser.library_ui import dismiss_tooltip
 
 # Reuse the existing browser lifecycle owner and both required engine fixtures.
@@ -63,12 +63,11 @@ async def test_note_profile_survives_publication_and_original_review(
     installation, browser_page, hass, drop_reply
 ):
     room = area_registry.async_get(hass).async_create("Note Office")
-    owner = hass.data[STORAGE_KEY]
-    review = await owner.snapshot()
-    saved = await owner.set_preferences(
-        review["revision"], profile={"appearance": "White", "area_id": room.id}
-    )
-    assert saved["committed"]
+    from custom_components.vestahome.board_settings_host import DATA_KEY
+    from tests.note_history_fixture import edit_note_profile
+
+    saved = await edit_note_profile(hass.data[DATA_KEY], "White", room.id)
+    assert saved["note"]["profile"]["area_id"] == room.id
 
     workspace = await open_workspace(installation, browser_page)
     picker = workspace.get_by_role("combobox", name="Board", exact=True)
@@ -332,7 +331,7 @@ async def test_history_lost_committed_reply_checks_exact_original_without_redele
 
 async def test_history_dialog_rejects_retired_schema_without_changing_it(virtual_workspace, hass):
     workspace, _ = virtual_workspace
-    path = Path(hass.config.path("vestahome", "history.sqlite3"))
+    path = Path(hass.config.path("vestahome", "publication.sqlite3"))
 
     def mark_retired_version():
         with closing(sqlite3.connect(path, autocommit=True)) as connection:

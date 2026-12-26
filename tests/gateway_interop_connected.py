@@ -212,7 +212,9 @@ async def setup(peer, delta_boards=None, metadata_rotations=0, *, current_schema
                 name="Metadata rotation" if index is None else f"Metadata rotation {index}",
                 category_id=ROOT_ID,
                 definition=definition,
-                tags=["RotationOnly"],
+                tags=["RotationOnly"]
+                if index is not None
+                else ["RotationOnly", "Café", "東京", "Été", "Straße"],
                 private=index is not None and index % 3 == 0,
             ),
         )
@@ -229,10 +231,9 @@ async def setup(peer, delta_boards=None, metadata_rotations=0, *, current_schema
     result = await fixture.execute(seed_rotation)
     for index in range(metadata_rotations):
         await fixture.execute(lambda index=index: seed_rotation(index))
-    history = (
-        HistoryInstallation(roles.path.with_name("history.sqlite3")) if current_schema else None
-    )
-    schedules = ScheduleStore(roles.path.with_name("schedules.sqlite3")) if current_schema else None
+    history_path = roles.path.with_name("publication.sqlite3")
+    history = HistoryInstallation(history_path) if current_schema else None
+    schedules = ScheduleStore(history_path, history=history) if history is not None else None
     peer.library = LibraryHost(
         (
             InstallationRepository(roles.path.with_name("library.sqlite3"))

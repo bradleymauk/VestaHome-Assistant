@@ -73,11 +73,10 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         deleted = await self.send("controller", "prepare", **values)
         await self.send("controller", "execute", **values, token=deleted["token"], confirmed=True)
 
-        templates = self.library.service._templates = TemplateStore(
-            self.directory / "templates.sqlite3"
-        )
-
         def hide():
+            connected = self.library.connected_library
+            reviewer = connected.authority.capture(self.actors["controller"])
+            templates = TemplateStore(connected.repository, reviewer, live)
             state = templates.initialize()
             return templates.mutate("hide", str(uuid4()), state["store_id"], 0, ["warm-welcome"])
 
@@ -190,16 +189,17 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
             VIRTUAL_NOTE_SCHEDULE_STORE_ID,
         )
         from custom_components.vestahome.domain.message import NoteMessage
-        from custom_components.vestahome.history_repository import HistoryRepository
+        from custom_components.vestahome.history_installation import HistoryInstallation
         from custom_components.vestahome.note_history_store import NoteHistoryStore
         from custom_components.vestahome.note_playground import NotePlayground
         from custom_components.vestahome.note_schedule_request import execute_note_schedule
         from custom_components.vestahome.schedule_store import ScheduleStore
 
-        history = HistoryRepository(self.directory / "paired-note-history.sqlite3")
-        schedules = ScheduleStore(self.directory / "paired-note-schedule.sqlite3")
-        await self.worker(history.create)
+        history_path = self.directory / "paired-note-publication.sqlite3"
+        installation = HistoryInstallation(history_path)
+        schedules = ScheduleStore(history_path, history=installation)
         await self.worker(schedules.initialize)
+        history = await self.worker(lambda: installation.repository)
         store = NoteHistoryStore(history, schedules, execute=self.worker)
         await self.worker(store.initialize_note_target)
         self.library.note_playground = NotePlayground(store)
@@ -217,7 +217,8 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
             if command == "schedule_change":
                 source = fields.pop("source_id", None)
                 change = dict(op=action, store_id=VIRTUAL_NOTE_SCHEDULE_STORE_ID, **fields)
-                fields = dict(change=change, private=False, confirmed=confirmed)
+                private = change.pop("private", False)
+                fields = dict(change=change, private=private, confirmed=confirmed)
                 if source is not None:
                     fields["source_id"] = source
             elif command == "schedule_original":
@@ -265,7 +266,7 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
                 patch.object(store, "async_save_with_history", side_effect=lose_reply),
                 patch(
                     "custom_components.vestahome.connected_board_savers.capture_from_library",
-                    return_value=("different-saver", "2026-12-01T12:00:00Z"),
+                    return_value=("alice", "2026-12-01T12:00:00Z"),
                 ) as capture_saver,
                 self.assertRaisesRegex(OSError, "lost schedule reply"),
             ):
@@ -296,6 +297,9 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
             changed = await request("schedules", "list", snapshot_tag=tag)
             row = changed["entries"][0]
             self.assertEqual(row["id"], proposal["id"])
+            self.assertEqual(row["creator_computer"], "admin")
+            self.assertEqual(row["last_saver"]["saved_utc"], "2026-12-01T12:00:00Z")
+            self.assertFalse({"ownership", "board_saver"}.intersection(row))
             self.assertNotEqual(changed["snapshot_tag"], tag)
             self.assertEqual([entry["id"] for entry in changed["entries"]], [row["id"]])
             for actor in ("alice", "owner", "controller"):
@@ -307,6 +311,33 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
                 self.assertIsNone(foreign)
             preview = await request("schedule_get", "get", revision=1, id=row["id"])
             self.assertEqual(preview["entry"]["message"]["frame"], frame)
+            for key in ("author", "author_accent", "creator_computer", "last_saver"):
+                self.assertEqual(preview["entry"][key], row[key])
+
+            def update_profiles(value):
+                for client, name, accent in (
+                    ("admin", "New Author", "#AB1234"),
+                    ("alice", "Saver", "#010203"),
+                ):
+                    group = value["computers"][client]["group"]
+                    value.setdefault("customizations", {})[group] = dict(
+                        name=name, accent=accent, preview="Simple"
+                    )
+
+            await self.worker(
+                lambda: self.roles.change_presentation(
+                    self.roles.read()["revision"], update_profiles, live
+                )
+            )
+            updated = await request("schedules", "list", snapshot_tag=changed["snapshot_tag"])
+            self.assertEqual(updated["generation"], "1")
+            self.assertNotEqual(updated["snapshot_tag"], changed["snapshot_tag"])
+            detail = await request("schedule_get", "get", revision=1, id=row["id"])
+            for projected in (updated["entries"][0], detail["entry"]):
+                self.assertEqual(projected["author"], "New Author")
+                self.assertEqual(projected["author_accent"], "#AB1234")
+                self.assertEqual(projected["creator_computer"], "admin")
+                self.assertEqual(projected["last_saver"]["name"], "Saver")
 
             edit = dict(generation="1", id=row["id"], request_id=str(uuid4()))
             fields = proposal["definition"]
@@ -401,6 +432,48 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
             self.assertEqual(recovered["operation_id"], removed["operation_id"])
             self.assertEqual(recovered["committed_generation"], removed["committed_generation"])
             self.assertEqual(recovered["outcome"], "committed")
+
+            async def schedule_as(actor, generation, *, private):
+                return await request(
+                    "schedule_change",
+                    "create",
+                    actor,
+                    **(
+                        proposal
+                        | dict(
+                            generation=generation,
+                            id=str(uuid4()),
+                            request_id=str(uuid4()),
+                            private=private,
+                        )
+                    ),
+                )
+
+            secret = await schedule_as("admin", removed["generation"], private=True)
+            peer = await request("schedules", "list", "alice")
+            hidden = peer["entries"][0]
+            self.assertTrue(hidden["redacted"])
+            for key in ("creator_computer", "author", "author_accent"):
+                self.assertIsNone(hidden[key])
+            self.assertFalse(
+                {"last_saver", "frame_fingerprint", "board_saver", "ownership"}.intersection(hidden)
+            )
+            with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                await request(
+                    "schedule_get", "get", "alice", revision=peer["generation"], id=hidden["id"]
+                )
+            deleted = await request(
+                "schedule_change",
+                "delete",
+                confirmed=True,
+                generation=secret["generation"],
+                request_id=str(uuid4()),
+                id=hidden["id"],
+                confirm=True,
+            )
+            system = await schedule_as("controller", deleted["generation"], private=False)
+            self.assertEqual(system["entries"][0]["author"], "VestaHome Assistant")
+            self.assertIsNone(system["entries"][0]["creator_computer"])
 
     async def test_category_prepare_timing_retains_authorized_write_and_recovery(self):
         policy = await self.send("alice", "policy")
@@ -854,6 +927,35 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         policy = await self.worker(host.connected_library.authority.store.read)
         self.assertEqual(policy["computers"], {})
         self.assertEqual(roles.read_bytes(), before)
+
+    async def test_native_execution_survives_backups_and_restart_until_enrollment(self):
+        from custom_components.vestahome.frontend_targets import shared_execution_required
+
+        path = self.directory / "standalone" / "library.sqlite3"
+
+        async def start():
+            host = LibraryHost(InstallationRepository(path), self.worker)
+            self.addAsyncCleanup(host.async_stop, None)
+            await host.async_start()
+            await host.async_attach_existing_connected(live)
+            return host
+
+        host = await start()
+        hass = SimpleNamespace(data={"vestahome_library": host})
+        self.assertFalse(shared_execution_required(host))
+        for _ in range(2):
+            await backup.async_pre_backup(hass)
+            self.assertTrue(shared_execution_required(host))
+            await backup.async_post_backup(hass)
+            self.assertFalse(shared_execution_required(host))
+        await host.async_stop(None)
+
+        reopened = await start()
+        roles = reopened.connected_library.authority.store
+        self.assertEqual(roles.snapshot["revision"], 5)
+        self.assertFalse(shared_execution_required(reopened))
+        await self.worker(lambda: roles.enroll(5, "desktop", "user", "binding", before_commit=live))
+        self.assertTrue(shared_execution_required(reopened))
 
     async def test_normal_startup_corrupt_policy_is_preserved_and_never_selects_legacy_access(self):
         host = LibraryHost(

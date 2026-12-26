@@ -1,7 +1,6 @@
 """Explicit owned-Library composition on the normal retained Library worker."""
 
 import json
-import logging
 from functools import partial
 
 from .connected_library_authority import ConnectedAuthority, ServerActor
@@ -33,8 +32,6 @@ from .library_installation import InstallationRepository
 from .library_read_timing import scheduled_read
 from .rotation_publication import RotationPublicationRequest
 
-_LOGGER = logging.getLogger(__name__)
-
 
 def read_only_request(request):
     """Scheduling hint only; the worker validates command fields and authorization."""
@@ -42,9 +39,7 @@ def read_only_request(request):
         type(request) is dict
         and type(request.get("op")) is str
         and (
-            request.get("product") == "Note"
-            and request["op"] == "board_settings_original"
-            or request["op"]
+            request["op"]
             in {
                 "binding",
                 "policy",
@@ -98,15 +93,7 @@ def attach(service, store, before_commit):
     except ApprovalError, OSError:
         raise LibraryError("connected_role_store_unavailable") from None
     from .connected_category_permissions import activate
-    from .publication_originals import PublicationOriginals
 
-    try:
-        PublicationOriginals(store.path.parent).admit()
-    except LibraryError as error:
-        if error.code != "publication_original_unavailable":
-            raise
-        # This participant cannot lose or fabricate an original. Other Library reads remain valid.
-        _LOGGER.error("Physical publication unavailable: %s", error.code)
     activate(store, before_commit)
     return repository, ConnectedAuthority(store)
 
@@ -121,14 +108,31 @@ class ConnectedLibraryHost:
         from .connected_publication import ConnectedPublication
 
         self.publications = ConnectedPublication(self)
-        library.service.history_author = self.history_author
+        library.service.history_authors = self.history_authors
 
-    def history_author(self, actor):
-        """History calls this on its retained worker; names grant no authority."""
+    def history_author(self, actor, *, roles=None):
+        """Resolve one display name on the retained worker. Names grant no authority."""
         from .publication_author import resolve
 
         self._current()
-        return resolve(actor, self.authority.store.read())
+        return resolve(actor, roles if roles is not None else self.authority.store.read_authority())
+
+    def history_authors(self, roles=None):
+        """One projection uses one immutable role image for all publishers and savers."""
+        profiles = {}
+
+        def lookup(actor):
+            nonlocal roles
+            self._current()
+            if roles is None:
+                # Native reads have no paired access context. Read only on the
+                # worker, and only when this result contains an attributed row.
+                roles = self.authority.store.read_authority()
+            if actor not in profiles:
+                profiles[actor] = self.history_author(actor, roles=roles)
+            return profiles[actor]
+
+        return lookup
 
     async def _call(self, call, *, read=False, ready=None):
         """All connected phases borrow the one shared service scheduler."""
@@ -295,45 +299,25 @@ class ConnectedLibraryHost:
 
                 result = await merge_request(self, result, current, fence)
             elif type(result) is HistoryRequest:
-                from .connected_history import read
+                from .connected_history import capture_targets, read
 
-                note = result.request.get("product") == "Note"
-                note_owner = getattr(library, "note_playground", None) if note else None
-                provider = getattr(library, "assistant_playground", None) if not note else None
-                virtual = provider() if provider is not None else None
-
-                def check_history_scope():
-                    if note:
-                        changed = getattr(library, "note_playground", None) is not note_owner
-                    else:
-                        changed = (
-                            getattr(library, "assistant_playground", None) is not provider
-                            or provider is not None
-                            and provider() != virtual
-                        )
-                    if changed:
-                        raise LibraryError("publication_target_unavailable")
-
-                checks.append(check_history_scope)
+                targets = None
+                if result.request["op"] in {"history_list", "history_get"}:
+                    targets = capture_targets(
+                        library, result.request.get("product", "Flagship"), checks.append
+                    )
                 result = await self._call(
-                    partial(
-                        read,
-                        self,
-                        result,
-                        fence,
-                        virtual,
-                        allow_virtual_note=note_owner is not None,
-                    ),
-                    ready=admitted,
+                    partial(read, self, result, fence, targets), ready=admitted
                 )
             elif type(result) is BoardSettingsRequest:
-                from .connected_target_settings import request as target_settings
+                settings = getattr(library, "connected_board_settings", None)
+                if settings is None:
+                    raise LibraryError("shared_settings_unavailable")
 
                 result = json.dumps(
                     dict(
                         version=2,
-                        result=await target_settings(
-                            self,
+                        result=await settings.request(
                             result.access,
                             result.request,
                             current,

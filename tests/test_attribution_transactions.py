@@ -254,7 +254,7 @@ class HistoryAndScheduleAttributionTests(unittest.TestCase):
 
     def test_history_delete_rollover_and_fresh_id_reuse_retire_only_display_stamps(self):
         audit = AttributionStore(self.root / "attribution.sqlite3")
-        history = HistoryRepository(self.root / "history.sqlite3", attribution=audit)
+        history = HistoryRepository(self.root / "publication.sqlite3", attribution=audit)
         scope = history.create().store_id
         first = capture()
         key = first.summary.identity
@@ -296,17 +296,17 @@ class HistoryAndScheduleAttributionTests(unittest.TestCase):
         self.assertEqual(len(history.list_metadata()[1]), 30)
 
     def test_schedule_definition_and_creator_rollback_together_and_survive_restart(self):
-        store = ScheduleStore(self.root / "schedules.sqlite3")
+        store = ScheduleStore(self.root / "publication.sqlite3")
         state = store.initialize()
         audit = AttributionStore(self.root / "attribution.sqlite3")
         payload = request(state, id=str(uuid4()), definition=definition())
         call = partial(store.mutate, payload, NOW, "UTC")
         with patch.object(store, "_before_commit", side_effect=OSError("synthetic")):
             with self.assertRaises(ScheduleError):
-                attribute_schedule(call, audit, "creator", json.dumps(payload))
+                attribute_schedule(call, audit, "creator", payload)
         self.assertEqual(store.snapshot()["entries"], [])
         self.assertIsNone(audit.resolve(state["store_id"], "schedule_creator", payload["id"]))
-        attribute_schedule(call, audit, "creator", json.dumps(payload))
+        attribute_schedule(call, audit, "creator", payload)
         reopened = ScheduleStore(store.path).snapshot()
         self.assertEqual(len(reopened["entries"]), 1)
         self.assertEqual(

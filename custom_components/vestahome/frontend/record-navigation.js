@@ -1,4 +1,12 @@
 // Shared list navigation is presentation only; callers retain reads and mutations.
+// Keyboard indices and range selection must use the same order as the DOM.
+// Keep the admitted row objects and never reorder a reader's frozen response.
+export function chronologicalPage(page,compare){
+  const rows=page.entries;
+  if(!rows?.some((row,i)=>i>0&&compare(rows[i-1],row)>0))return page;
+  return {...page,entries:[...rows].sort(compare)};
+}
+
 export function recordSelectAllKey(event){
   return Boolean(event.ctrlKey)!==Boolean(event.metaKey)&&!event.altKey&&!event.shiftKey
     &&!event.isComposing&&!event.repeat&&event.key.toLowerCase()==='a';

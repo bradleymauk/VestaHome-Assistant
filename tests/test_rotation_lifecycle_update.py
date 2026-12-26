@@ -42,7 +42,12 @@ class RotationLifecycleUpdateTests(unittest.TestCase):
     def table_rows(connection):
         return tuple(
             tuple(connection.execute("SELECT * FROM " + name + " ORDER BY 1,2"))
-            for name in ("rotations", "rotation_sources", "rotation_tag_keys")
+            for name in (
+                "rotations",
+                "rotation_definitions",
+                "rotation_sources",
+                "rotation_tag_keys",
+            )
         )
 
     def test_lifecycle_records_match_full_writer_oracle_without_touching_unchanged_indexes(self):
@@ -77,7 +82,19 @@ class RotationLifecycleUpdateTests(unittest.TestCase):
                     "write",
                     side_effect=AssertionError("Lifecycle must not rebuild indexes"),
                 ):
-                    rotation_records.write_metadata(records, previous, value)
+                    metadata = rotation_records.read_metadata(records, identity, product="Flagship")
+                    self.assertEqual(metadata.wire_size(), len(previous.to_json()))
+                    rotation_records.write_metadata(
+                        records,
+                        metadata,
+                        replace(
+                            metadata,
+                            revision=value.revision,
+                            name=name,
+                            deleted=deleted,
+                            deleted_utc=value.deleted_utc,
+                        ),
+                    )
                 self.assertEqual(self.table_rows(connection), expected)
                 previous = value
             connection.execute("ROLLBACK")
@@ -89,7 +106,7 @@ class RotationLifecycleUpdateTests(unittest.TestCase):
             identity = connection.execute(
                 "SELECT id FROM rotations ORDER BY id LIMIT 1"
             ).fetchone()[0]
-            previous = rotation_records.read(records, identity)
+            previous = rotation_records.read_metadata(records, identity, product="Flagship")
             initial_tags = HashtagSet(["Drop", "Keep", "Work"])
             initial = replace(previous, tags=initial_tags, revision=previous.revision + 1)
             rotation_records.write_metadata(records, previous, initial)
@@ -105,7 +122,10 @@ class RotationLifecycleUpdateTests(unittest.TestCase):
                 ["DELETE", "UPDATE", "INSERT"],
             )
             self.assertFalse(any("rotation_sources" in sql for sql in writes))
-            self.assertEqual(rotation_records.read(records, identity), final)
+            self.assertEqual(
+                rotation_records.read_metadata(records, identity, product="Flagship"), final
+            )
+            self.assertEqual(rotation_records.read(records, identity).tags, final.tags)
             connection.rollback()
 
     def test_wire_delete_restore_preserve_definition_tags_ownership_and_exact_original(self):
@@ -247,15 +267,17 @@ class RotationLifecycleUpdateTests(unittest.TestCase):
                         fixture.repository.database._connect(readonly=False)
                     ) as connection:
                         payload = connection.execute(
-                            "SELECT payload FROM rotations WHERE id=?", (identity,)
+                            "SELECT payload FROM rotation_definitions WHERE rotation_id=?",
+                            (identity,),
                         ).fetchone()[0]
                         payload = (
-                            payload.replace('"entries":[', '"entries":[],"entries":[', 1)
+                            payload.replace('"board":', '"board":null,"board":', 1)
                             if nested
                             else payload.replace('"version":1,', '"version":1,"version":1,', 1)
                         )
                         connection.execute(
-                            "UPDATE rotations SET payload=? WHERE id=?", (payload, identity)
+                            "UPDATE rotation_definitions SET payload=? WHERE rotation_id=?",
+                            (payload, identity),
                         )
                     before = fixture.repository.database._path.read_bytes()
                     with self.assertRaises(LibraryStorageError):
@@ -340,16 +362,20 @@ class RotationLifecycleUpdateTests(unittest.TestCase):
             identity = connection.execute(
                 "SELECT id FROM rotations ORDER BY id LIMIT 1"
             ).fetchone()[0]
-            previous = rotation_records.read(records, identity)
+            previous = rotation_records.read_metadata(records, identity, product="Flagship")
             value = replace(
                 previous, revision=previous.revision + 1, deleted=True, deleted_utc=STAMP
             )
+            expected = replace(
+                rotation_records.read(records, identity),
+                revision=value.revision,
+                deleted=True,
+                deleted_utc=STAMP,
+            )
+            self.assertEqual(value.wire_size(), len(expected.to_json()))
             before = self.table_rows(connection)
-            with (
-                patch.object(
-                    type(value), "to_storage_json", side_effect=rotation_records.SavedRotationError
-                ),
-                self.assertRaisesRegex(LibraryError, "rotation_too_large"),
-            ):
-                rotation_records.write_metadata(records, previous, value)
+            with self.assertRaisesRegex(LibraryError, "rotation_too_large"):
+                rotation_records.write_metadata(
+                    records, previous, value, limit=len(expected.to_json()) - 1
+                )
             self.assertEqual(self.table_rows(connection), before)

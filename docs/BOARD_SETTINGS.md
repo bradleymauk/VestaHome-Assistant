@@ -10,22 +10,40 @@ Repository Issues track remaining work and installed acceptance.
 
 Physical names cannot claim `Playground`, ignoring case and surrounding
 whitespace, during initial setup or combined Settings Save. The permanent
-Playground boards retain their built-in names and can still change appearance
-and room.
-Existing data is not automatically renamed.
+Playground boards default to Playground Assistant and Playground Assistant Note.
+HA maintains one device per board. A device name set by the user takes
+precedence over the integration name. The configuration entry supplies the
+primary device name. Note has an independent name on its own device.
+
+Admins can edit names in the workspace. Approved paired clients require
+device management permission. New names must fit 100 UTF-16 units without
+control or formatting characters. Each rename uses the reviewed device ID
+and before-image. A stale review must be reopened. A paired name change
+keeps its original in settings_originals under the actor, collection,
+operation and target. An uncertain reply is resolved by lookup only.
+Reopening the current roster establishes the live name after later renames.
+Rooms, startup selection, visibility, Schedule and device IDs are unchanged.
 
 `domain/board_settings.py` owns immutable preference generations and exact-set
 validation. Config-entry references are HA-local identities, not discovered
 hardware serials or portable target IDs. The catalog projects those portable
 IDs and approved presentation into WPF. HA retains the native registry
-assignments. Board Settings schema 4 (optimized) keeps explicit appearance and
+assignments. Publication schema 16 (optimized) keeps explicit appearance and
 visibility in one target relation for both products and delivery types. The
 virtual Note keeps its reserved portable identity. Its row binds Current and
-Schedule revisions. Native settings intents and virtual Note favorite and
-visibility outcomes use one digest-verified originals table. Exact original
-lookup checks its actor, collection, operation, and reviewed revision.
+Schedule revisions. One digest-verified originals table holds the current
+native save intent and paired visibility outcomes. The one startup selection
+determines the favorite for every target. Replacing or retiring the intent
+preserves completed operations.
 The store retains up to 4,096 target settings originals and refuses a new
 receipt atomically when capacity is exhausted.
+
+Paired visibility review binds the authorized actor, collection, portable
+target, and operation to the reviewed settings. After a lost reply, the same
+authorized actor can request the exact outcome once without sending another
+change. A later Show can leave the board visible while the original Hide
+still returns hidden. The live picker follows current settings. An unfinished
+native Save still requires explicit recovery.
 
 ## Paired virtual boards
 
@@ -35,15 +53,32 @@ identity, room, appearance, and visibility. Both products read their frames
 separately. [Shared target activation and Current](ARCHITECTURE.md#shared-target-activation-and-current)
 describes how HA serves those reads.
 
-Paired administrators use the same visibility review, commit and original
-lookup for both products. Hide pauses affected schedules and invalidates board
-selection. Show leaves those schedules paused until an explicit Resume. The
-virtual Flagship uses a native Board Settings save intent. The virtual Note
-settles visibility, schedule pauses, and the original in one transaction.
-Both adapters serialize through the Board
-Management owner, which also owns browser workspace reads and virtual Note
-preference edits. The HA Playground config entry provisions both service
+Paired administrators use the same visibility review, commit, and original
+lookup for both products. Hide clears a matching startup preference, pauses
+affected schedules, and invalidates board selection. Show leaves the startup
+preference cleared and those schedules paused until an explicit Resume.
+The publication transaction owns visibility, startup, schedule pauses and
+the original for each target. Virtual Note also binds the reviewed Current
+revision and pauses both its Board and Rotation occurrences.
+Both adapters serialize through the Board Management owner, which also owns
+browser workspace reads and target edits. The HA Playground config entry provisions both service
 devices with stable, separate device identifiers and the same registry path.
+
+The browser reads `read_workspace` without loading frames or Schedule rows.
+Both virtual profiles use the same native Save. Their single config entry
+retains the two distinct HA device identities and Area endpoints in the
+reviewed intent. The registry owns assignments, including edits made outside
+the app. No Area copy is stored on a target preference row. If a profile
+write is interrupted, Finish verifies both endpoints before changing either
+device. Note color settles with the completed receipt after a second revision
+check. An Area-only change preserves the Note revision.
+`save_target` requires the reviewed Board Settings baseline, revision and target,
+plus the exact target revision for virtual Note. It changes visibility or the
+virtual board profile. Only Flagship accepts a special-bit choice. Physical
+setup and multi-field native edits retain their combined Save and recovery.
+`set_startup` selects a visible target or clears the selection without a
+profile rewrite. A lost browser reply requires a fresh read before any new
+submission. A pending native Save requires explicit review.
 
 ## Combined editor Save and recovery
 
@@ -53,7 +88,13 @@ An original lookup checks that same proposal under the current authority for
 the original client. A fresh read supplies the editor after recovery, since
 the original snapshot can be older than current settings.
 
-Board metadata and Quiet Hours use the same browser request admission and
+Before pairing, Settings → Quiet Hours reads the Home Assistant Schedule policy
+when the server reports native execution. An HA administrator edits the seven
+days in the HA time zone. The Schedule store ID, generation and original receipt
+protect saves and recovery for both products. A failed shared read never enables
+the native writer. Activation carries the same weekly policy into shared settings.
+
+After pairing, Board metadata and Quiet Hours use the same browser request admission and
 server commit fence. The carrier checks the current actor on both sides of
 the request. Original Quiet Hours review also checks the current policy before
 settling the receipt or refreshing the editor.
@@ -118,10 +159,13 @@ credentials, endpoint addresses, config-entry data/options and board content
 are not admitted. Identity/device replacement and unrelated intermediate edits
 are conflicts, not permission to overwrite another owner's changes.
 
-`board_settings_store.py` owns the private `vestahome/board-settings/settings.sqlite3`
-database. Board Settings schema 2 (optimized) stores typed preferences, native board
-rows, the virtual Note target and its exact originals, and the bounded,
-digest-checked native save intent. A coherent content backup includes this store.
+`board_settings_store.py` uses the registered `vestahome/publication.sqlite3`
+transaction for typed preferences, native board rows, the virtual Note
+target, exact settings originals and the bounded native save intent. Review,
+Room observation and explicit recovery read the preferences and digest-checked
+intent together in one SQLite snapshot. Preparing a save rechecks both values
+inside the write transaction before any registry changes. A coherent content
+backup copies this file once.
 HA registry and config entry data remain in native HA backups. Fresh Note
 setup initializes its settings and binds Current and the Schedule partition
 atomically. Settings browsing performs no writes. Durable prepare precedes
@@ -167,9 +211,10 @@ and [native configuration commands](https://raw.githubusercontent.com/home-assis
 These sources establish adapter design inputs, not installed-runtime acceptance.
 
 Settings writes compare the exact expected state inside the SQLite writer
-transaction and update only changed Board rows. A Hide attaches the prepared
-settings database to the Schedule writer. The hidden state, cleared startup
-favorite and affected Schedule pauses then commit together. HA-owned native
+transaction and update only changed Board rows. Hide uses the existing
+publication connection. The hidden state, cleared startup favorite, affected
+Schedule pauses and any paired original commit in the same file.
+Show commits its paired result with the visible state. HA-owned native
 metadata and its delayed persistence remain outside this transaction. An
 interrupted native Save still requires explicit recovery of the retained intent.
 The connected admission read uses the target and state index to load only
@@ -184,9 +229,8 @@ records are never silently truncated, purged or evicted.
 
 The HA 2026.10.1 [storage helper source](https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/helpers/storage.py)
 was reviewed on 2026-10-21. Its corruption/reset and write-error behavior does not
-supply this feature's fail-closed confirmed-save contract. The original strict
-document owner uses standard-library file operations, not copied HA helper code
-or overridden private helper methods. All filesystem work runs on the executor.
+supply this feature's fail-closed confirmed-save contract. The publication
+SQLite owner performs durable access on the executor.
 
 ## Admission and lifecycle
 
@@ -202,16 +246,29 @@ The administrator-only `vestahome/board_management` command serves the editor,
 workspace refresh, and startup star. Mutations carry bounded strict JSON so
 duplicate fields are rejected after HA framing. The retained host checks the
 lease, current administrator, owner, and shutdown state before write and reply.
-Startup reads and edits use the same retained Board Management owner. The
-fresh SQLite database uses schema 1. The version-2 settings image remains the
+Startup reads and edits use the same retained Board Management owner.
+The version-2 settings image remains the
 request and recovery representation. Explicit Save writes the actor and operation
 into the retained intent when the request carries them. Unsupported on-disk
 formats are preserved for an operator rather than imported automatically.
 The startup star submits `set_startup` with the reviewed baseline, settings
 revision, and selected target. The shared journal records only the changed
 startup preference and preserves native rows, visibility, and stored appearances.
+HA reads the committed preference and the combined board list under the same
+Settings reservation and returns them together, as it does for a single board
+edit. The browser checks the revision and the selected board's visibility and
+availability before adopting the result. Another tab can start a read after
+the reply without affecting confirmation.
 Checking an uncertain star operation reads the current settings and leaves a
 pending journal available for explicit Board Settings recovery.
+
+The Settings editor waits for an in-flight Board Settings metadata read before
+sending a reviewed change. Navigation or an authority change during that wait
+retires the unsent review. The editor reserves the connection through Save
+and its verified readback. The readback covers earlier change notifications.
+Later signals trigger one coalesced refresh after Save releases the connection.
+An uncertain outcome keeps its recovery prompt without a second write or a
+misleading room-change warning.
 
 ## Presentation
 
@@ -222,8 +279,8 @@ cancelling it restores that board's admitted values.
 Physical and Virtual tabs filter this list for both products. Switching tabs
 preserves pending Settings edits.
 Any visible, available Board can be the startup default, including Playground
-Assistant Note. The Settings star changes the draft. Explicit Save commits
-the complete generation through the combined journal. Hiding the virtual Note
+Assistant Note. The Settings star changes the draft. Explicit Save submits
+the reviewed selection through the combined journal. Hiding the virtual Note
 retires that startup selection together with the visibility change. Showing it
 again or restarting HA leaves the default cleared until an administrator
 chooses it again. Startup uses the shared preference and verifies a selected
@@ -236,7 +293,7 @@ The decorative blank thumbnail does not represent an observed board read.
 
 The owner selected **native Home Assistant Areas** for Location on 2026-10-22,
 not a VestaHome-only room-label store. Playground registers a native virtual
-device during entry setup so its Area can be assigned. An older/unloaded board
+device for each product during entry setup so its Area can be assigned. A board
 without a device shows Area editing as unavailable rather than inventing one.
 
 Add and physical Connection settings run the existing native HA configuration
@@ -347,8 +404,9 @@ and edits use the same reviewed registration, profile update, and original
 lookup. Automatic registration targets only the hardware and product from the
 confirmed native operation. Unavailable or invalid proofs still fail.
 
-Removal captures its requesting admin, retains native-removals.json before actor
-projection and always attempts all-state schedule cleanup, even if metadata fails.
+Removal captures its requesting admin and retains a `native_removals` row in
+`action-attribution.sqlite3` before actor projection. It always attempts
+all-state Schedule cleanup, even if metadata fails.
 Startup retries retained removal metadata and cleanup without recreating an entry
 or publishing. Receipts are bounded at 1024 and never silently evicted. A crash
 before this hook's first durable receipt, or failure of that first write, can
@@ -356,8 +414,9 @@ leave a native deletion unattributed: HA already removed its entry before the
 hook and does not roll that deletion back on callback error. This boundary is
 explicit; it is not a filesystem transaction across HA and our stores.
 
-Version-two content bundles retain actor data, names and native removal receipts;
-whole-HA backup remains necessary for registry state and this editor's journal.
+The sealed content export retains attribution, native removal receipts,
+Board Settings and the native save intent. Verify HA registry data and
+config-entry backup coverage separately through the host backup.
 See [CONTENT_BACKUP.md](CONTENT_BACKUP.md) and the parent spec/user-attribution.md.
 HA 2026.10.1 request/lifecycle APIs were checked 2026-10-26:
 

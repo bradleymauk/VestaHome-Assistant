@@ -3,6 +3,7 @@
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+from uuid import uuid4
 
 from custom_components.vestahome.activity import DEFAULTS, NOTE_OPTION, deliver_publication
 from custom_components.vestahome.history_repository import HistoryRepository
@@ -32,6 +33,47 @@ class PublicationActivityTests(fixture.ConnectedLibraryFixture, unittest.Isolate
         delivery = PublicationActivityDelivery(hass, lambda: repository, self.worker)
         self.library.service.publication_activity = delivery
         return delivery
+
+    async def test_invalid_pending_event_retries_after_repair_without_dropping_later_rows(self):
+        await self.virtual()
+        delivery = self.install_delivery(self.records)
+        ids = [str(uuid4()) for _ in range(3)]
+
+        def seed(connection, _state):
+            connection.executemany(
+                "INSERT INTO publication_activity VALUES(?,?,'native_virtual',0,'manual',?)",
+                [(i, uid, "2026-12-22T13:00:00+00:00") for i, uid in enumerate(ids, 1)],
+            )
+            connection.execute("UPDATE publication_activity SET id=? WHERE sequence=2", ("x" * 36,))
+
+        await self.worker(lambda: self.records._run(seed, write=True, refresh_scope=()))
+        with self.assertLogs("custom_components.vestahome.publication_activity", level="ERROR"):
+            delivery.wake()
+            await delivery.task
+        self.assertIsNotNone(delivery.timer)
+        delivery.hass.bus.async_fire.assert_not_called()
+        delivery.begin_close()
+        self.assertIsNone(delivery.timer)
+
+        def repair(connection, _state):
+            connection.execute("UPDATE publication_activity SET id=? WHERE sequence=2", (ids[1],))
+
+        await self.worker(lambda: self.records._run(repair, write=True, refresh_scope=()))
+        reopened = HistoryRepository(self.records._path)
+        await self.worker(reopened.validate_startup)
+        resumed = self.install_delivery(reopened)
+        with (
+            patch(
+                "custom_components.vestahome.activity.device_for",
+                return_value=SimpleNamespace(id="device"),
+            ),
+            patch("custom_components.vestahome.activity.entity_for", return_value=None),
+        ):
+            resumed.wake()
+            await resumed.task
+        calls = resumed.hass.bus.async_fire.call_args_list
+        self.assertEqual([call.args[1]["activity_id"] for call in calls], ids)
+        self.assertFalse(await self.worker(lambda: resumed._read(0)))
 
     async def test_rollback_does_not_enqueue_success(self):
         await self.virtual()

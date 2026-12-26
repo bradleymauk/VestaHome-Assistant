@@ -5,16 +5,22 @@ from datetime import UTC, datetime
 from . import library_wire as wire
 from . import rotation_metadata as metadata
 from . import rotation_records as records
+from .connected_library_projection import rotation_visibility
 from .domain import rotation_json
 from .domain.connected_access import COLOR_FIELD, Resource
-from .domain.connected_ownership import Ownership
-from .domain.hashtags import HashtagSet, can_edit, can_view
+from .domain.hashtags import HashtagSet
 from .domain.library import LibraryError, _identity
 from .domain.library_names import comparison_key, normalize_name
 from .domain.rotation_sources import blank_source
 from .domain.saved_rotation import _timestamp_key
 from .library_database import LibraryStorageError
-from .library_metadata_pages import PAGE_BYTES, bounded_page, check_cursor, query_scope
+from .library_metadata_pages import (
+    PAGE_BYTES,
+    bounded_page,
+    check_cursor,
+    collection_head,
+    query_scope,
+)
 from .library_tag_filter import tag_filter
 
 ROTATION_BATCH_SIZE = 20
@@ -148,49 +154,33 @@ def parse(value):
 
 
 def _item(
-    catalog, access, identity, *, product="Flagship", content=False, presentation=False, cache=None
+    catalog,
+    access,
+    identity,
+    *,
+    product="Flagship",
+    presentation=False,
+    cache=None,
+    expected_revision=None,
 ):
+    # Apply the browse row's exact authority before opening the captured definition.
+    result = metadata.read(catalog, access, identity, product=product)
+    if expected_revision is not None and result["revision"] != str(expected_revision):
+        return None
     value = records.read(catalog.records, identity, product=product)
-    creator, lineage = catalog.connection.execute(
-        "SELECT creator,lineage FROM rotations WHERE id=?", (identity,)
-    ).fetchone()
-    ownership = Ownership(access.owner(value.owner_group), creator, value.private, lineage)
-    if not can_view(access.principal, ownership, deleted=value.deleted):
-        raise LibraryError("connected_unauthorized")
-    result = dict(
-        id=value.id,
-        name=value.name,
-        category_id=value.category_id,
-        revision=str(value.revision),
-        tags=list(value.tags.display),
-        private=value.private,
-        ownership=ownership.as_data(),
-        created_utc=value.created_utc,
-        available=not value.deleted
-        and value.definition.can_admit
-        and not (access.principal.controller and value.private),
-        can_edit=can_edit(access.principal, ownership, deleted=value.deleted),
-        trashed=value.deleted,
-        deleted_utc=value.deleted_utc,
-        kind="rotation",
-        **metadata.native_recovery(access, ownership, value.deleted),
-    )
-    if content:
-        result["definition"] = rotation_json.to_data(value.definition)
-        if presentation:
-            from .rotation_occurrences import project
+    result["definition"] = rotation_json.to_data(value.definition)
+    if presentation:
+        from .rotation_occurrences import project
 
-            result["occurrences"] = project(
-                catalog, access, value.definition, cache if cache is not None else {}
-            )
+        result["occurrences"] = project(
+            catalog, access, value.definition, cache if cache is not None else {}
+        )
     return result
 
 
 def query(catalog, access, request, *, page_bytes=PAGE_BYTES):
-    collection = catalog.connection.execute("SELECT collection_id FROM collection").fetchone()[0]
+    collection, generation = collection_head(catalog, request["collection"])
     product = request.get("product", "Flagship")
-    if request["collection"] != collection:
-        raise LibraryError("connected_library_changed")
     if request["op"] == "rotation_blank_source":
         return blank_source_projection(catalog, product=product)
     if request["op"] == "rotation_find_name":
@@ -207,11 +197,9 @@ def query(catalog, access, request, *, page_bytes=PAGE_BYTES):
             access,
             request["identity"],
             product=product,
-            content=True,
             presentation=request.get("presentation", False),
         )
     if request["op"] == "rotation_get_batch":
-        generation = catalog.records.generation
         if generation != request["generation"]:
             return dict(generation=str(generation), entries=[])
         try:
@@ -223,7 +211,6 @@ def query(catalog, access, request, *, page_bytes=PAGE_BYTES):
                     access,
                     identity,
                     product=product,
-                    content=True,
                     presentation=request.get("presentation", False),
                     cache=cache,
                 ),
@@ -238,14 +225,12 @@ def query(catalog, access, request, *, page_bytes=PAGE_BYTES):
     if request["op"] == "rotation_metadata":
         return metadata.read(catalog, access, request["identity"], product=product)
     if request["op"] == "rotation_metadata_batch":
-        generation = catalog.records.generation
         entries = (
             metadata.move_checks(catalog, access, request["identities"], product=product)
             if generation == request["generation"]
             else []
         )
         return dict(generation=str(generation), entries=entries)
-    generation = catalog.records.generation
     scope, cursor = query_scope(access, request), request["cursor"]
     check_cursor(cursor, collection, generation, scope, "stale_rotation_cursor")
     last = cursor["last"] if cursor else ""
@@ -308,6 +293,9 @@ def _observation(catalog, access, request, page_bytes):
     category_request = dict(
         op="rotation_categories", collection=request["collection"], limit=256, cursor=None
     )
+    if "product" in request:
+        # A Note rail continuation carries the same explicit product as its first page.
+        category_request["product"] = request["product"]
     if request.get("sort") == "recent" and (rows["next"] or request.get("category_id")):
         category_request.update(
             op="rotation_category_counts",
@@ -328,20 +316,21 @@ def _preview(catalog, access, request):
         raise LibraryError("connected_unauthorized")
     identity = request["identity"]
     product = request.get("product", "Flagship")
-    revision = catalog.connection.execute(
-        "SELECT revision FROM rotations WHERE id=? AND product=?",
-        (identity, product),
-    ).fetchone()
-    entry = None
-    if revision == (request["preview_revision"],):
+    try:
         entry = _item(
             catalog,
             access,
             identity,
             product=product,
-            content=True,
             presentation=request.get("presentation", False),
+            expected_revision=request["preview_revision"],
         )
+    except LibraryError as error:
+        # A preview is display-only. Missing, hidden and stale targets all
+        # produce an empty entry without exposing private identities or revisions.
+        if error.code not in {"unknown_rotation", "connected_unauthorized"}:
+            raise
+        entry = None
     return dict(policy_revision=str(access.revision), entry=entry)
 
 
@@ -375,13 +364,15 @@ def _review_save_name(catalog, access, request, product):
             raise LibraryError("stale_revision")
         if key.encode("utf-8") == old_key:
             return reply
-    matches = records.find_active_name_matches(connection, access.owners(owner), key, editing)
+    names = records.ActiveRotationNames(connection, product, access.owners(owner))
+    matches = names.matches(key, excluding=editing)
     if not matches:
         return reply
-    if len(matches) != 1 or matches[0][1] != product:
+    if len(matches) != 1:
         return reply | {"blocked": True}
     row = connection.execute(
-        "SELECT " + metadata.COLUMNS + " FROM rotations r WHERE id=?", (matches[0][0],)
+        "SELECT " + metadata.COLUMNS + " FROM rotations r WHERE id=? AND product=?",
+        (matches[0], product),
     ).fetchone()
     try:
         entry = metadata.project(access, row)
@@ -418,23 +409,12 @@ def _excluded_source(catalog):
 
 
 def _visible_scope(access, request):
-    groups = access.owners(access.principal.group) if access.principal.group else ()
-    clause = ("1" if access.principal.controller else "r.private=0") + (
-        " OR r.owner_group IN (" + ",".join("?" for _ in groups) + ")" if groups else ""
-    )
-    clause, parameters = "(" + clause + ")", list(groups)
-    clause += " AND r.deleted=? AND r.product=?"
-    parameters.extend((int(request["trashed"]), request.get("product", "Flagship")))
+    visibility, owners = rotation_visibility(access)
+    clause = f"({visibility}) AND r.deleted=? AND r.product=?"
+    parameters = [*owners, int(request["trashed"]), request.get("product", "Flagship")]
     if "category_id" in request:
         clause += " AND r.category_id=?"
         parameters.append(request["category_id"])
-    if request["trashed"] and not (access.principal.controller or access.principal.role == "Admin"):
-        clause += (
-            " AND (" + " OR ".join("r.owner_group IS ?" for _ in groups) + ")"
-            if groups
-            else " AND 0"
-        )
-        parameters.extend(groups)
     return clause, parameters
 
 
@@ -443,6 +423,11 @@ def _review_category(catalog, access, request, product):
         raise LibraryError("connected_unauthorized")
     if request["generation"] != catalog.records.generation:
         raise LibraryError("stale_generation")
+    if (
+        "source" not in request
+        and access.decision("ManageCategories", Resource("SharedSettings")) != "Allowed"
+    ):
+        raise LibraryError("connected_unauthorized")
     identity = request["category_id"]
     row = catalog.connection.execute(
         "SELECT name,parent_id,revision FROM rotation_categories WHERE id=?", (identity,)
@@ -458,12 +443,11 @@ def _review_category(catalog, access, request, product):
     if (source := request.get("source")) is not None:
         response["source"] = metadata.move_checks(catalog, access, (source,), product=product)[0]
     else:
-        clause, parameters = _visible_scope(
-            access, dict(trashed=False, product=product, category_id=identity)
+        from .rotation_categories import removal_counts
+
+        response["folders"], response["rotations"] = removal_counts(
+            catalog.records, access, identity
         )
-        response["rotations"] = catalog.connection.execute(
-            "SELECT COUNT(*) FROM rotations r WHERE " + clause, parameters
-        ).fetchone()[0]
     return response
 
 

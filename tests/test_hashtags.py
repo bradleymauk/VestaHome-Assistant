@@ -1,10 +1,19 @@
 """Pure tag vectors and author-role decisions; no HA, devices or secrets."""
 
+import asyncio
+import importlib.util
 import json
+import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
+from threading import get_ident
+from types import SimpleNamespace
+from unittest.mock import patch
 
+from custom_components.vestahome import async_setup
+from custom_components.vestahome.domain import hashtags
 from custom_components.vestahome.domain.connected_access import Principal, Resource, evaluate
 from custom_components.vestahome.domain.connected_ownership import Ownership
 from custom_components.vestahome.domain.hashtags import (
@@ -15,6 +24,7 @@ from custom_components.vestahome.domain.hashtags import (
     edit_access,
     matches,
 )
+from tests.test_animation_player import SocketFreeTestLoop
 
 VECTORS = json.loads(
     (
@@ -22,6 +32,46 @@ VECTORS = json.loads(
     ).read_text(encoding="utf-8")
 )
 GROUP = "11111111-1111-4111-8111-111111111111"
+
+
+class HashtagStartupTests(unittest.IsolatedAsyncioTestCase):
+    loop_factory = SocketFreeTestLoop
+
+    async def test_cold_import_and_subsequent_tag_checks_only_read_files_on_setup_worker(self):
+        # Use a private cold module even when other tests have already normalized tags.
+        spec = importlib.util.spec_from_file_location(hashtags.__name__, hashtags.__file__)
+        cold = importlib.util.module_from_spec(spec)
+        loop_thread = get_ident()
+        reads = []
+        read_text = Path.read_text
+
+        def checked_read(path, **kwargs):
+            self.assertNotEqual(get_ident(), loop_thread)
+            reads.append(path.name)
+            return read_text(path, **kwargs)
+
+        async def executor(load):
+            with ThreadPoolExecutor(max_workers=1) as worker:
+                future = worker.submit(load)
+                async with asyncio.timeout(5):
+                    while not future.done():
+                        await asyncio.sleep(0.001)
+                future.result()
+            # Stop at the handoff to native HA command registration.
+            raise asyncio.CancelledError
+
+        with (
+            patch.dict(sys.modules, {hashtags.__name__: cold}),
+            patch.object(Path, "read_text", checked_read),
+        ):
+            spec.loader.exec_module(cold)
+            cold.HashtagSet()
+            self.assertEqual(reads, [])
+            with self.assertRaises(asyncio.CancelledError):
+                await async_setup(SimpleNamespace(async_add_executor_job=executor), {})
+            self.assertEqual(cold.Hashtag(" #Straße ").key, "strasse")
+            self.assertEqual(cold.HashtagSet(["A", "a"]).display, ("A",))
+            self.assertCountEqual(reads, ["hashtag-characters-v1.json", "hashtag-casefold-v1.json"])
 
 
 class HashtagTests(unittest.TestCase):

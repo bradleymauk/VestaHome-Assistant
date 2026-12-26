@@ -2,14 +2,16 @@
 
 import hashlib
 import json
+from contextlib import nullcontext
 
 from .domain.connected_access import Resource, evaluate
 from .domain.hashtags import HashtagSet
 from .domain.library import LibraryError, LibraryItem
 from .domain.library_names import comparison_key, mutable_board_identity, saved_board_name
-from .domain.message import LogicalMessage
 from .domain.owned_merge_names import allocate
+from .domain.publication_content import product
 from .owned_merge_schema import initialize, present
+from .owned_merge_wire import board_frame
 from .publication_author import computer_actor, resolve
 
 
@@ -203,6 +205,11 @@ def board(repository, access, request, before_commit):
     if request["op"] == "merge_origins":
         return _catalog_origins(repository, access, request)
     write = request["op"] in {"merge_apply", "merge_metadata_apply"} | RESOLVE
+    frame = (
+        board_frame(request["entry"])
+        if request["kind"] == "board" and write and request["op"] not in RESOLVE
+        else None
+    )
 
     def operation(catalog):
         repository._collection(catalog, request["collection"])
@@ -231,6 +238,9 @@ def board(repository, access, request, before_commit):
             from .domain.catalog_mutations import CatalogMutations
 
             entry, records = request["entry"], catalog.records
+            if frame is None:
+                raise LibraryError("invalid_operation")
+            device_type = records.product_scope
             if entry["deleted"] and entry["deleted_utc"] is None:
                 raise LibraryError("merge_deletion_time_unavailable")
             records.name_owner = access.principal.group
@@ -265,7 +275,9 @@ def board(repository, access, request, before_commit):
                 else allocate(
                     entry["name"],
                     None if profile is None else profile["name"],
-                    lambda value: value in reserved or records.name_exists(value),
+                    lambda value: (
+                        value in reserved or records.name_exists(value, product=device_type)
+                    ),
                     records.namespace_count() + len(reserved),
                 )
             )
@@ -273,12 +285,13 @@ def board(repository, access, request, before_commit):
                 str(repository.new_id()),
                 name,
                 category[0],
-                LogicalMessage.from_json(json.dumps(entry["message"])),
+                frame,
                 entry["captured_utc"],
                 records.new_rank(),
                 trashed=entry["deleted"],
                 deleted_utc=entry["deleted_utc"],
                 deleted_category_name=entry["category"] if entry["deleted"] else None,
+                device_type=device_type,
                 tags=HashtagSet(entry.get("tags", [])),
             )
             records.write_item(item)
@@ -290,9 +303,12 @@ def board(repository, access, request, before_commit):
 
         return apply(catalog.connection, access, request, create)
 
-    return repository._transaction(
-        operation,
-        write=write,
-        before_commit=before_commit if write else None,
-        access=access,
-    )
+    with (
+        repository.note_scope() if frame is not None and product(frame) == "Note" else nullcontext()
+    ):
+        return repository._transaction(
+            operation,
+            write=write,
+            before_commit=before_commit if write else None,
+            access=access,
+        )

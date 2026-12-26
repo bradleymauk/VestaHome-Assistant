@@ -99,12 +99,13 @@ test('Note Save continues only for the original tab intent',async()=>{
   const reads=[],opened=[];
   const source={connect(){},refresh:view=>new Promise(resolve=>reads.push({view,resolve}))};
   Object.assign(value,{boardPresentation:source,beginLibrarySession(){this.librarySession=(this.librarySession??0)+1;},
-    rotation:{},show(){library.open=true;},openNoteSave:()=>opened.push(value.view)});
+    rotation:{},show(){library.open=true;},presentSave:()=>opened.push(value.view)});
   const query=library.querySelector;
   library.querySelector=selector=>selector.startsWith('[data-view=')?{focus(){}}:query(selector);
   const trigger={};
   library.open=false;
-  const pending=value.openLibraryForNote(trigger,null,null,'saved');
+  value.workspace.notePlayground={active:true,canBrowse:true,loadCaptured:()=>()=>false};
+  const pending=value.openLibrary(trigger,{});
   const deleted=value.switchLibraryView('deleted'),revisited=value.switchLibraryView('saved');
   assert.deepEqual(reads.map(read=>read.view),['saved','deleted','saved']);
   reads[1].resolve();reads[2].resolve();
@@ -113,7 +114,7 @@ test('Note Save continues only for the original tab intent',async()=>{
   await pending;
   assert.deepEqual(opened,[]);
   library.open=false;
-  const current=value.openLibraryForNote(trigger,null,null,'saved');
+  const current=value.openLibrary(trigger,{});
   reads[3].resolve();
   await current;
   assert.deepEqual(opened,['saved']);

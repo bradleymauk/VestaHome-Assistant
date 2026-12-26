@@ -61,13 +61,14 @@ def draft(before):
     }
 
 
-async def test_combined_command_requires_admin_without_creating_stores(hass, loaded):
+async def test_combined_command_requires_admin_without_mutating_settings(hass, loaded):
     assert await async_setup(hass, {})
+    owner = hass.data[DATA_KEY]
+    before = await hass.async_add_executor_job(owner.store.load)
     reply = await request(hass, admin=False)
     assert reply["error"]["code"] == "unauthorized"
-    owner = hass.data[DATA_KEY]
-    assert not owner.store.directory.exists()
-    assert not owner.management.transaction.journal.directory.exists()
+    assert await hass.async_add_executor_job(owner.store.load) == before
+    assert await hass.async_add_executor_job(owner.store.load_intent) is None
 
 
 async def test_combined_native_name_area_polling_and_preferences_without_publishing(hass, loaded):
@@ -106,4 +107,4 @@ async def test_native_external_edit_fences_old_combined_draft_and_preserves_cred
     reply = await request(hass, "save", draft(before))
     assert reply["error"]["code"] == "board_settings_changed"
     assert loaded.title == "External name" and loaded.data == original_data
-    assert not hass.data[DATA_KEY].management.transaction.journal.directory.exists()
+    assert await hass.async_add_executor_job(hass.data[DATA_KEY].store.load_intent) is None

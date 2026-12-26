@@ -127,13 +127,14 @@ test('Queued Schedule actions cannot dispatch after connection retirement',async
 });
 
 
-test('Note Schedule observation uses the shared read lifetime and never calls the Flagship reader',async()=>{
+test('Note Schedule observation shares one read lifetime across Boards and Rotations',async()=>{
   const {panel,action}=fixture(),held=deferred();
   panel.connectedWatch.stop=()=>{};
   panel.noteMode=true;
   panel.noteScheduleScope='virtual-boards';
   panel.client.pendingNoteSchedule=null;
-  panel.client.list=({note})=>{assert.equal(note,true);return held.promise;};
+  const reads=[];
+  panel.client.list=({note})=>{reads.push(note);return note?held.promise:{state:'ready',entries:[]};};
   const page={note:true,state:'ready',store_id:'note',generation:3,entries:[],targets:[]};
   panel.adopt(page);
   const observation=panel.observe();
@@ -142,6 +143,7 @@ test('Note Schedule observation uses the shared read lifetime and never calls th
   held.resolve({...page,generation:4});
   await observation;
   assert.equal(panel.page.generation,4);
+  assert.deepEqual(reads,[true,false]);
   panel.client.pendingNoteSchedule={request_id:'held-original'};
   panel.client.list=()=>assert.fail('An original lookup requires its own action');
   assert.equal(await panel.observe(),undefined);

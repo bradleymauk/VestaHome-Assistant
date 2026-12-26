@@ -16,7 +16,6 @@ from zoneinfo import ZoneInfo
 from custom_components.vestahome.connected_library_wire import dispatch
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.scheduling import ScheduleError, default_quiet
-from custom_components.vestahome.history_repository import HistoryRepository
 from custom_components.vestahome.owned_merge_host import request as merge_request
 from custom_components.vestahome.owned_merge_schedule import request
 from custom_components.vestahome.owned_merge_wire import parse
@@ -44,7 +43,7 @@ class AutomaticScheduleMergeTests(ConnectedLibraryFixture, unittest.TestCase):
         self.addCleanup(zones.stop)
         self.collection = self.request("alice", "policy")["collection"]
         self.target = str(uuid4())
-        self.ledger = ScheduleStore(self.directory / "schedules.sqlite3")
+        self.ledger = ScheduleStore(self.directory / "publication.sqlite3")
         self.settings = SimpleNamespace(context=("coordinator-a", "history-a", self.collection))
 
         async def policy(admission):
@@ -195,8 +194,7 @@ class AutomaticScheduleMergeTests(ConnectedLibraryFixture, unittest.TestCase):
             def claim(self):
                 raise LibraryError("connected_policy_changed")
 
-        history = HistoryRepository(self.directory / "history.sqlite3")
-        history.create()
+        history = self.ledger.history.repository
         self.host.library.service = SimpleNamespace(_history_owner=lambda: history)
         notices = []
         self.repository._refresh_notify = history._refresh_notify = notices.append
@@ -250,7 +248,7 @@ class AutomaticScheduleMergeTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertEqual("alice", entry["ownership"]["creator"])
         self.assertEqual(value["entry"]["message"], entry["message"])
         self.assertIn("source_generation", entry)
-        self.ledger = ScheduleStore(self.directory / "schedules.sqlite3")
+        self.ledger = ScheduleStore(self.directory / "publication.sqlite3")
         self.scheduler.store = self.ledger
         original = {
             key: value[key]
@@ -429,7 +427,7 @@ class AutomaticScheduleMergeTests(ConnectedLibraryFixture, unittest.TestCase):
 
         value = self.payload()
         outcome = self.call(value)
-        copied = ScheduleStore(self.directory / "copied-schedules.sqlite3")
+        copied = ScheduleStore(self.directory / "copied-publication.sqlite3")
 
         def backup():
             with (

@@ -23,10 +23,12 @@ class RotationPublicationContractTests(unittest.TestCase):
             result = parse(json.dumps(request))
             self.assertEqual(result["op"], request["op"])
             self.assertEqual(result["collection"], request["collection"])
-        invalid = copy.deepcopy(self.vectors()["scheduleRequests"]["create"])
-        invalid["private"] = False
-        with self.assertRaises(LibraryError):
-            parse(json.dumps(invalid))
+        create = self.vectors()["scheduleRequests"]["create"]
+        for choice in (False, True):
+            self.assertIs(parse(json.dumps(dict(create, private=choice)))["private"], choice)
+        for invalid in (None, 0, 1, "false"):
+            with self.subTest(private=invalid), self.assertRaises(LibraryError):
+                parse(json.dumps(dict(create, private=invalid)))
 
     def vectors(self):
         path = (

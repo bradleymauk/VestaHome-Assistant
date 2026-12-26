@@ -8,7 +8,7 @@ async function fixture(action,{admin=true,mixed=false,enabled=true}={}){
   const old=Object.getOwnPropertyDescriptor(globalThis,'location');
   Object.defineProperty(globalThis,'location',{configurable:true,value:{search:enabled?'?vestahome_timing=1&vestahome_bulk_diagnostic=1':''}});
   try{return await withRecordDom(async()=>{
-    const f=await bulkBoardFixture(200);f.client.hass.user={is_admin:admin};
+    const f=await bulkBoardFixture(200);f.client.hass.user.is_admin=admin;
     for(const row of f.capture.entries)row.name='Perf Codex Public Board';if(mixed)f.capture.entries[0].name='User board';
     const panel={client:f.client,library:f.api.library,get bulkSequence(){return f.api.bulkSequence;}},diagnostic=new LibraryBulkDiagnostic(panel);
     await action(f,panel,diagnostic);

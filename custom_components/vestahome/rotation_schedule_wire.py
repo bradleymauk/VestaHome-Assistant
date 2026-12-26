@@ -24,7 +24,7 @@ def parse(value):
     )
     if (
         op != "schedule_rotation_change"
-        or value["private"] is not True
+        or type(value["private"]) is not bool
         or type(value["confirmed"]) is not bool
     ):
         raise LibraryError("invalid_schedule_request")
@@ -40,7 +40,7 @@ def parse(value):
         op=op,
         collection=_identity(value["collection"]),
         change=change,
-        private=True,
+        private=value["private"],
         confirmed=value["confirmed"],
     )
     if "saved_rotation" in value:

@@ -1,6 +1,6 @@
 // The existing load owner performs read-only recovery; this surface never sends.
 export class WorkspaceErrorOverlay {
-  constructor(host,retry){this.host=host;this.retry=retry;}
+  constructor(host,retry){this.host=host;this.retry=retry;this.paused=new Set();this.modals=[];}
   syncWorkspace(changed){
     const {capabilities,loading,notePlayground,session,workspaceFailure}=this.host;
     const offline=this.observe(this.host._hass?.connection,changed);
@@ -47,12 +47,46 @@ export class WorkspaceErrorOverlay {
     retry.textContent=checking?'Checking…':reconnecting?'Reconnect':'Check again';
     this.host.toggleAttribute('workspace-reconnecting',reconnecting);
     this.host.toggleAttribute('workspace-error',true);
-    if(!this.dialog.open&&this.host.isConnected){this.dialog.showModal();this.dialog.querySelector('h2').focus();}
+    if(this.host.isConnected)this.coverWorkspace();
+  }
+  coverWorkspace(){
+    const root=this.host.shadowRoot;
+    // A modal in a shadow tree still makes the entire HA document inert. Keep
+    // recovery in the panel and suspend only this workspace's existing modals.
+    if(!this.dialog.open)this.previousFocus=root.activeElement;
+    for(const popup of root.querySelectorAll('dialog:modal')){
+      // close queues an event. This temporary demotion is not a user dismissal.
+      popup.addEventListener('close',event=>event.stopImmediatePropagation(),{capture:true,once:true});
+      popup.close();
+      popup.open=true;
+      this.modals.push(popup);
+    }
+    for(const node of root.children){
+      if(node===this.dialog||node.inert||node.tagName==='STYLE')continue;
+      node.inert=true;
+      this.paused.add(node);
+    }
+    if(this.dialog.open)return;
+    // Setting open directly avoids moving focus away from HA's navigation.
+    this.dialog.open=true;
+    if(this.previousFocus)this.dialog.querySelector('h2').focus({preventScroll:true});
   }
   close(){
     this.host.removeAttribute('workspace-reconnecting');
     this.host.removeAttribute('workspace-error');
-    if(this.dialog?.open)this.dialog.close();
+    if(!this.dialog?.open)return;
+    const restoreFocus=this.dialog.contains(this.host.shadowRoot.activeElement);
+    this.dialog.close();
+    for(const node of this.paused)node.inert=false;
+    this.paused.clear();
+    for(const popup of this.modals){
+      if(!popup.open||!popup.isConnected||!this.host.getClientRects().length)continue;
+      popup.open=false;
+      popup.showModal();
+    }
+    this.modals=[];
+    if(restoreFocus&&this.previousFocus?.isConnected)this.previousFocus.focus({preventScroll:true});
+    this.previousFocus=null;
   }
   dispose(){
     this.stopObserving?.();this.stopObserving=null;this.connection=null;

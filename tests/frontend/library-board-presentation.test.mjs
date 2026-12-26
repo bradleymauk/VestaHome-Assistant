@@ -2,9 +2,14 @@ import {createBoardOverwriteReview,LibraryClient,readLibraryBoardEnvelope} from 
 import {installLibrarySurfaceActions} from '../../custom_components/vestahome/frontend/library-surface-actions.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import './library-session.mjs';
 import {LibraryCategoryRail} from '../../custom_components/vestahome/frontend/library-category-rail.js';
 import {LibraryBoardPresentation} from '../../custom_components/vestahome/frontend/library-board-presentation.js';
 import {LibraryPanel} from '../../custom_components/vestahome/frontend/library-panel.js';
+import {LibraryNames} from '../../custom_components/vestahome/frontend/library-names.js';
+import {LibraryRecordRotations} from '../../custom_components/vestahome/frontend/library-record-rotations.js';
+import {LibrarySavedDrag} from '../../custom_components/vestahome/frontend/library-saved-drag.js';
+import {rotationCategoryCreation} from '../../custom_components/vestahome/frontend/rotation-category-creation.js';
 import {OwnedLibraryWriter} from '../../custom_components/vestahome/frontend/owned-library-writer.js';
 import {captureBoardView} from '../../custom_components/vestahome/frontend/record-read-scope.js';
 import {recordNode,withRecordDom} from './record-test-dom.mjs';
@@ -134,8 +139,9 @@ for(const count of [3,73])test(`Note bulk drop verifies counts and ${count===3?'
     id,name:id,revision:'1',category_id:saved,category_name:'Saved',
     is_original:false,can_delete:true,can_restore:false,can_purge:false,
   }));
-  let generation=1,receipt,successfulPrepares=0;
+  let generation=1,receipt,original;
   const commands=[];
+  let itemReads=0,metadataReads=0;
   const secondWrite=Promise.withResolvers(),allowSecondWrite=Promise.withResolvers();
   const thirdWrite=Promise.withResolvers(),allowThirdWrite=Promise.withResolvers();
   const packet=result=>({payload:JSON.stringify({version:2,result})});
@@ -144,6 +150,7 @@ for(const count of [3,73])test(`Note bulk drop verifies counts and ${count===3?'
     const request=JSON.parse(wire.payload),model={product:'Note',generation:String(generation),policy_revision:'1'};
     if(request.op==='policy')return packet({...model,collection,group:null,role:null,aliases:{}});
     if(request.op==='items'){
+      itemReads++;
       const matching=rows.filter(row=>row.category_id===request.category_id);
       const offset=Number(request.cursor?.position??0),entries=matching.slice(offset,offset+request.limit).map(row=>({...row}));
       const next=offset+entries.length;
@@ -154,15 +161,21 @@ for(const count of [3,73])test(`Note bulk drop verifies counts and ${count===3?'
           {id:destination,name:'Destination',active_count:String(rows.filter(row=>row.category_id===destination).length)},
         ],next_cursor:null}}:{})});
     }
+    if(request.op==='get_boards'){metadataReads++;return packet(moveMetadata(request,rows));}
     if(request.op==='categories')assert.fail('The complete category page should be reused from the Board reply.');
-    if(request.op==='prepare'){
-      successfulPrepares++;
-      if(library.category===saved)assert.equal(library.rowBindings.size,count+1-successfulPrepares);
-      assert.equal(library.categoryProjection.entries.find(row=>row.id===destination).active_count,String(successfulPrepares-1));
-      return packet({token:{collection_id:collection,sequence:String(generation),nonce},confirmation_required:false});
+    if(request.op==='reconcile_direct'){
+      assert.equal(request.nonce,original.nonce);
+      assert.equal(request.generation,original.generation);
+      return packet(receipt);
     }
-    if(request.op==='reconcile')return packet(receipt);
-    assert.equal(request.op,'execute');
+    assert.equal(request.op,'direct');
+    assert.equal(request.policy_revision,model.policy_revision);
+    assert.equal(request.generation,model.generation);
+    assert.ok(request.nonce);
+    assert.notEqual(request.nonce,original?.nonce);
+    original=request;
+    if(library.category===saved)assert.equal(library.rowBindings.size,count-commands.length);
+    assert.equal(library.categoryProjection.entries.find(row=>row.id===destination).active_count,String(commands.length));
     if(count===73&&commands.length===1){secondWrite.resolve();await allowSecondWrite.promise;}
     if(count===73&&commands.length===2){thirdWrite.resolve();await allowThirdWrite.promise;}
     const row=rows.find(row=>row.id===request.arguments.identity);
@@ -175,9 +188,9 @@ for(const count of [3,73])test(`Note bulk drop verifies counts and ${count===3?'
   await library.refresh('saved',saved);
   await library.selectAllRecordBoards();
   assert.equal(library.selected.size,count);
-  const transfer={setData(){}};
-  library.rowBindings.get(board).row.ondragstart({dataTransfer:transfer,preventDefault(){assert.fail('drag was rejected');}});
-  const dropping=library.categoryRail.querySelectorAll('[data-category-id]').find(row=>row.dataset.categoryId===destination).ondrop({preventDefault(){}});
+  const initialReads=itemReads;
+  const gesture=dragBoard(library,library.rowBindings.get(board).row);
+  const dropping=gesture.drop(library.categoryRail.querySelectorAll('[data-category-id]').find(row=>row.dataset.categoryId===destination));
   if(count!==3){
     try{
       await Promise.race([secondWrite.promise,dropping.then(()=>assert.fail('Move settled before its second write'))]);
@@ -193,6 +206,8 @@ for(const count of [3,73])test(`Note bulk drop verifies counts and ${count===3?'
       assert.equal(library.completePage,true);
     }finally{allowSecondWrite.resolve();allowThirdWrite.resolve();}
     await dropping;
+    assert.equal(itemReads,initialReads+1,'Only the explicit destination visit should read another Board page');
+    assert.equal(metadataReads,5,'Verify the entire selection in batches of at most 16');
     assert.deepEqual(commands,rows.map(row=>row.id));
     assert.equal(library.client.unresolved,false);
     await library.selectAllRecordBoards();
@@ -209,19 +224,169 @@ for(const count of [3,73])test(`Note bulk drop verifies counts and ${count===3?'
   assert.equal(library.rowBindings.size,1);
 }));
 
+function moveMetadata(request,rows){
+  assert.equal(request.metadata_only,true);
+  assert.equal(request.product,'Note');
+  return {generation:request.generation,entries:request.identities.map(id=>({
+    device_type:'Note',can_move:true,is_original:false,trashed:false,captured_utc:'2026-01-01T00:00:00Z',deleted_utc:null,
+    ownership:{owner_group:null,creator_computer:null,private:false,lineage:id},...rows.find(row=>row.id===id),
+  }))};
+}
+
+function dragBoard(library,row){
+  library.host.open=true;
+  const dataTransfer={types:[],clearData(){this.types=[];},setData(type){this.types.push(type);}};
+  const event=target=>({target,dataTransfer,preventDefault(){this.prevented=true;},stopImmediatePropagation(){}});
+  const listeners=library.host.listeners,start=event(row);
+  listeners.get('dragstart')(start);
+  assert.ok(!start.prevented&&library.savedDrag.source,'The shared Saved handler must admit the Board');
+  return {
+    accepts:target=>{const hover=event(target);listeners.get('dragover')(hover);return Boolean(hover.prevented);},
+    drop:target=>listeners.get('drop')(event(target)),
+  };
+}
+
 function noteLibrary(root,values){
   const rail=new LibraryCategoryRail({host:recordNode()});
   const library=new LibraryBoardPresentation();
-  library.bindTypedRecords(root,new LibraryClient(values,'Note'),{},saved,rail);
-  installLibrarySurfaceActions(root,action=>library.runSurfaceAction(action));
+  const names=new LibraryNames({maximumUtf16Units:80,trimCodePoints:[32,133],ordinalUpperPairs:[[97,65]]});
+  library.bindTypedRecords(root,new LibraryClient(values,'Note'),{},saved,rail,names);
+  const panel=Object.assign(Object.create(LibraryPanel.prototype),{
+    library:root,client:new LibraryClient(values),noteLibraryOpener:{},boardPresentation:library,
+    boardNavigation:library,workspace:{isConnected:true},names,savedId:saved,epoch:1,librarySession:1,rotation:{},
+    buttons(){},cancelLibraryHover(){},closeLibraryContext(){},clearDrag(){},markNameError(){},
+  });
+  Object.defineProperty(panel,'view',{get:()=>library.view});
+  const records=panel.recordRotations=Object.assign(Object.create(LibraryRecordRotations.prototype),
+    {owner:panel,workspace:panel.workspace,epoch:1,section:'boards'});
+  library.savedDrag=records.savedDrag=new LibrarySavedDrag(records);
+  library.savedDrag.install();
+  installLibrarySurfaceActions(root,action=>panel.runSurfaceAction(action));
   library.confirmLibraryReview=()=>globalThis.confirm?.()===true;
   library.client.confirmOwnedChange=()=>globalThis.confirm?.()===true;
   rail.activate(library.railSource);
   return library;
 }
 
-for(const scenario of ['complete','lost reply','partially loaded','diagnostic reply','restore','restore lost reply','restore invalid delta','restore policy loss','purge','purge lost reply','delete rotation fallback']){
-  test(`Note settles a 73-record selection in bounded writes (${scenario})`,()=>withRecordDom(async()=>{
+for(const stale of [false,true])test('Note category drag verifies the destination before a shared reorder — '+(stale?'stale':'current'),()=>withRecordDom(async()=>{
+  const root=recordNode(),nodes=new Map();
+  root.querySelector=selector=>{if(!nodes.has(selector))nodes.set(selector,recordNode());return nodes.get(selector);};
+  const library=noteLibrary(root,new Set()),panel=library.savedDrag.owner;
+  const token={collection_id:collection,nonce,sequence:'1'},writes=[];
+  let generation='1',order=[board,nonce,saved],reviews=0;
+  const packet=result=>({payload:JSON.stringify({version:2,result})});
+  const hass={connection:{connected:true},user:{id:'typed-category'},async callWS(wire){
+    if(wire.action==='status')return {state:'ready',error:null,connected:true};
+    const request=JSON.parse(wire.payload),model={product:'Note',generation,policy_revision:'1'};
+    if(request.op==='policy')return packet({...model,collection,group:null,role:null,aliases:{},
+      ...(request.category_permissions?{manage_categories:true}:{})});
+    const categories={...model,counts:{active:'0',deleted:'0'},next_cursor:null,
+      entries:order.map(id=>({id,name:id===saved?'Saved':id,revision:'1',active_count:'0',category_id:null}))};
+    if(request.op==='items')return packet({...model,entries:[],next_cursor:null,category_page:categories});
+    if(request.op==='categories'){
+      assert.equal(request.product,'Note');reviews++;
+      if(stale)categories.entries[0].revision='2';
+      return packet(categories);
+    }
+    writes.push(request.op);
+    assert.equal(request.command,'reorder_categories');assert.equal(request.product,undefined);
+    assert.deepEqual(request.arguments.identities,[nonce,board,saved]);
+    if(request.op==='prepare')return packet({confirmation_required:false,token});
+    assert.equal(request.op,'execute');assert.deepEqual(request.token,token);
+    generation='2';order=request.arguments.identities;
+    return packet({generation,references:[],affected:null});
+  }};
+  panel.client.connect(hass);library.connect(hass,()=>null);
+  await library.refresh('saved',saved);
+  const category=id=>library.categoryRail.querySelectorAll('[data-category-id]').find(row=>row.dataset.categoryId===id);
+  const gesture=dragBoard(library,category(nonce));
+  assert.equal(gesture.accepts(category(saved)),false);
+  assert.equal(gesture.accepts(category(board)),true);
+  await gesture.drop(category(board));
+  assert.equal(reviews,1);
+  assert.deepEqual(writes,stale?[]:['prepare','execute']);
+  assert.deepEqual(library.categoryProjection.entries.map(row=>row.id),order);
+  assert.equal(library.reviewPage.generation,generation);
+}));
+
+for(const scenario of ['verified','lost create','move denied','create denied','stale after create','stale destination']){
+  test('Note drop on Add category rechecks shared scope and each private row — '+scenario,()=>withRecordDom(async()=>{
+    const root=recordNode(),nodes=new Map();
+    root.querySelector=selector=>{if(!nodes.has(selector))nodes.set(selector,recordNode());return nodes.get(selector);};
+    const library=noteLibrary(root,new Set()),panel=library.savedDrag.owner;
+    const destination='55555555-5555-4555-8555-555555555555',created={id:destination,name:'Family',revision:'1'};
+    const token={collection_id:collection,nonce,sequence:'1'};
+    const rows=[board,nonce].map(id=>({id,name:id,revision:'1',category_id:saved,is_original:false,
+      can_delete:true,can_restore:false,can_purge:false,
+      ownership:{owner_group:collection,creator_computer:'writer',private:true,lineage:id}}));
+    const commands=[],lookups=[];
+    let generation=1,createReceipt,verified=0;
+    const packet=result=>({payload:JSON.stringify({version:2,result})});
+    const hass={connection:{connected:true},user:{id:'typed-drag'},async callWS(wire){
+      if(wire.action==='status')return {state:'ready',error:null,connected:true};
+      const request=JSON.parse(wire.payload),model={product:'Note',generation:String(generation),policy_revision:'1'};
+      if(request.op==='policy')return packet({...model,collection,group:null,role:null,aliases:{},
+        ...(request.category_permissions?{manage_categories:scenario!=='create denied'}:{})});
+      if(request.op==='items')return packet({...model,entries:rows.filter(row=>row.category_id===saved).map(row=>({...row})),next_cursor:null,
+        category_page:!request.include_categories?undefined:{...model,counts:{active:'2',deleted:'0'},entries:[{id:saved,name:'Saved',revision:'1',active_count:String(rows.filter(row=>row.category_id===saved).length)},
+          ...(createReceipt?[{...created,active_count:String(rows.filter(row=>row.category_id===destination).length)}]:[])],next_cursor:null}});
+      if(request.op==='get_boards'){
+        verified++;
+        const reply=moveMetadata(request,rows);
+        if(scenario==='move denied')reply.entries[1].can_move=false;
+        if(scenario==='stale after create'&&createReceipt)reply.entries[1].revision='2';
+        return packet(reply);
+      }
+      if(request.op==='prepare'){
+        assert.equal(request.command,'add_category');assert.equal(request.product,undefined);
+        return packet({confirmation_required:false,token});
+      }
+      if(request.op==='execute'){
+        commands.push(request.command);assert.deepEqual(request.token,token);
+        createReceipt={generation:String(++generation),references:[[destination,'1']],affected:null};
+        if(scenario==='lost create')throw Error('lost after commit');
+        return packet(createReceipt);
+      }
+      if(request.op==='reconcile'){lookups.push(request.token);return packet(createReceipt);}
+      if(request.op==='get_category'){assert.equal(request.identity,destination);return packet(scenario==='stale destination'?{...created,revision:'2'}:created);}
+      assert.equal(request.op,'direct');assert.equal(request.product,'Note');
+      assert.equal(request.generation,String(generation));assert.equal(request.arguments.category_id,destination);
+      commands.push(request.command);const row=rows.find(item=>item.id===request.arguments.identity);
+      row.category_id=destination;row.revision='2';
+      return packet({generation:String(++generation),references:[[row.id,row.revision]],affected:null});
+    }};
+    panel.client.connect(hass);
+    library.connect(hass,()=>null);
+    await library.refresh('saved',saved);
+    await library.selectAllRecordBoards();
+    assert.equal(library.selected.size,2);
+    rotationCategoryCreation(panel.rotation).name=async()=>'Family';
+    const add=recordNode('button');add.dataset.addCategory='';
+    const gesture=dragBoard(library,library.rowBindings.get(board).row);
+    assert.equal(gesture.accepts(add),true);
+    await gesture.drop(add);
+    if(scenario==='stale after create')assert.equal(verified,3);
+    if(scenario==='move denied')assert.equal(verified,1);
+    if(scenario==='create denied'||scenario==='stale destination')assert.equal(verified,2);
+    if(scenario==='lost create'){
+      assert.equal(panel.client.unresolved,true);
+      const reopened=new LibraryClient(new Set());reopened.connect(hass);
+      await reopened.status();await reopened.ownedPolicy();
+      assert.equal((await reopened.reconcile()).status,'committed');
+      assert.deepEqual(lookups,[token]);
+    }
+    if(scenario==='verified'){
+      assert.equal(verified,3);
+      assert.equal(library.rowBindings.size,0);
+      assert.equal(library.categoryProjection.entries.find(entry=>entry.id===destination).active_count,'2');
+    }
+    assert.deepEqual(commands,scenario.endsWith('denied')?[]:scenario==='verified'?['add_category','move','move']:['add_category']);
+  }));
+}
+
+for(const scenario of ['complete','lost reply','partially loaded','diagnostic reply','restore','restore lost reply','restore invalid delta','restore policy loss','purge','purge lost reply','delete rotation fallback','short','short denied']){
+  const count=scenario.startsWith('short')?2:73;
+  test(`Note settles a ${count}-record selection in bounded writes (${scenario})`,()=>withRecordDom(async()=>{
     const restoring=scenario.startsWith('restore'),purging=scenario.startsWith('purge'),fromDeleted=restoring||purging,
       diagnosticReply=scenario==='diagnostic reply',loseReply=scenario.includes('lost reply')||diagnosticReply,
       partial=scenario==='partially loaded',policyLoss=scenario==='restore policy loss';
@@ -230,14 +395,15 @@ for(const scenario of ['complete','lost reply','partially loaded','diagnostic re
     const root=recordNode(),nodes=new Map();
     root.querySelector=selector=>{if(!nodes.has(selector))nodes.set(selector,recordNode());return nodes.get(selector);};
     const library=noteLibrary(root,new Set());
-    const retained=['complete','restore','purge'].includes(scenario)?2:0;
-    const rows=Array.from({length:partial?105:73+retained},(_,index)=>({
+    const retained=['complete','restore','purge','short','short denied'].includes(scenario)?2:0;
+    const rows=Array.from({length:partial?105:count+retained},(_,index)=>({
       id:`11111111-4444-4444-8444-${String(index).padStart(12,'0')}`,
       name:diagnosticReply?`Codex Note Move 20261209 ${String(index+1).padStart(3,'0')}`:`Board ${index}`,
       revision:'1',category_id:saved,is_original:false,can_delete:!fromDeleted,can_restore:fromDeleted,can_purge:purging,
       ...(fromDeleted?{deleted_utc:'2026-12-01T00:00:00Z'}:{}),
     }));
-    let generation=1,receipt,visible=[...rows];
+    let generation=1,receipt,visible=[...rows],prepares=0;
+    if(scenario==='short denied')rows[1].can_delete=false;
     const sent=[], reads=[];let lookups=0,categoryReads=0;
     const packet=result=>({payload:JSON.stringify({version:2,result})});
     library.client.confirmOwnedChange=()=>true;
@@ -259,6 +425,7 @@ for(const scenario of ['complete','lost reply','partially loaded','diagnostic re
           ?noteCursor(model.generation,'items-recent',request.category_id,request.trashed,start+limit,rows.at(-1).id):null});
       }
       if(request.op==='prepare'){
+        prepares++;
         assert.deepEqual(request.arguments.revisions,request.arguments.identities.map(id=>visible.find(row=>row.id===id).revision));
         return packet({token:{collection_id:collection,sequence:String(generation),nonce},confirmation_required:false});
       }
@@ -284,23 +451,22 @@ for(const scenario of ['complete','lost reply','partially loaded','diagnostic re
         ...(prunesRotation?{rotations:[{revision:'2'}]}:{})}});
     }},()=>null);
     await library.refresh(fromDeleted?'deleted':'saved',saved);
-    assert.equal(library.rowBindings.size,32);
+    assert.equal(library.rowBindings.size,Math.min(rows.length,32));
     if(partial){
       await library.continuousBoards.load();
       await library.continuousBoards.load();
       assert.equal(library.rowBindings.size,96);
-      library.selected=new Set(rows.slice(0,73).map(row=>row.id));
     }else await library.selectAllRecordBoards();
     const unaffected=retained?library.rowBindings.get(rows.at(-1).id).row:null;
-    if(retained)library.selected=new Set(rows.slice(0,73).map(row=>row.id));
-    assert.equal(library.selected.size,73);
+    if(retained||partial)library.selected=new Set(rows.slice(0,count).map(row=>row.id));
+    assert.equal(library.selected.size,count);
     if(diagnosticReply){
       const location=Object.getOwnPropertyDescriptor(globalThis,'location');
       Object.defineProperty(globalThis,'location',{configurable:true,value:{search:'?vestahome_timing=1&vestahome_bulk_diagnostic=1'}});
       try{
         const panel={client:{hass:{user:{is_admin:true}}},library:root,
           noteLibraryOpener:true,boardPresentation:library,librarySession:1,
-          syncNoteCategoryControls(){},tabNavigation:{sync(){}}};
+          syncSaveAvailability(){},syncBoardCategoryControls(){},tabNavigation:{sync(){}}};
         root.open=true;
         LibraryPanel.prototype.buttons.call(panel);
         const diagnostic=panel.bulkDiagnostic;
@@ -319,6 +485,13 @@ for(const scenario of ['complete','lost reply','partially loaded','diagnostic re
       if(!partial)assert.equal(categoryReads-before,invalidDelta||prunesRotation?2:0);
       if(retained)assert.equal(reads.length,beforeRows);
     }
+    if(scenario==='short denied'){
+      assert.equal(prepares,0);
+      assert.equal(sent.length,0);
+      assert.equal(library.rowBindings.size,rows.length);
+      assert.equal(library.client.unresolved,false);
+      return;
+    }
     if(policyLoss){
       assert.deepEqual(sent.map(batch=>batch.length),[64]);
       assert.equal(library.reviewPage,null);
@@ -326,9 +499,9 @@ for(const scenario of ['complete','lost reply','partially loaded','diagnostic re
       assert.equal(library.client.unresolved,false);
       return;
     }
-    assert.deepEqual(sent.map(batch=>batch.length),[64,9]);
-    assert.deepEqual(sent.flat(),rows.slice(0,73).map(row=>row.id));
-    if(!partial)assert.deepEqual(reads.filter(read=>read.include_permissions).map(read=>read.limit),[64,64]);
+    assert.deepEqual(sent.map(batch=>batch.length),count===2?[2]:[64,9]);
+    assert.deepEqual(sent.flat(),rows.slice(0,count).map(row=>row.id));
+    if(!partial)assert.deepEqual(reads.filter(read=>read.include_permissions).map(read=>read.limit),count===2?[64]:[64,64]);
     assert.equal(library.client.unresolved,loseReply);
     if(loseReply){
       assert.equal(library.rowBindings.size,9);
@@ -336,7 +509,7 @@ for(const scenario of ['complete','lost reply','partially loaded','diagnostic re
     }
     assert.equal(library.rowBindings.size,partial?32:retained);
     if(unaffected)assert.equal(library.rowBindings.get(rows.at(-1).id).row,unaffected);
-    assert.equal(sent.length,2);
+    assert.equal(sent.length,count===2?1:2);
     assert.equal(lookups,loseReply?1:0);
   }));
 }
@@ -404,7 +577,7 @@ test('A manual Note refresh keeps the authorized Board row while the same page i
   await library.refresh('saved',saved);
   const host=root.querySelector('[data-items]'),{row,preview}=library.rowBindings.get(board);
   hold=true;
-  const refreshing=library.runSurfaceAction('refresh');
+  const refreshing=library.refreshVisibleBoards();
   await entered.promise;
   try{
     assert.equal(host.children[0],row);
@@ -444,6 +617,51 @@ test('A manual Note refresh keeps the authorized Board row while the same page i
   await library.refresh('saved','');
   assert.equal(library.categoryProjection,null);
   assert.equal(itemReads,readsBeforeNavigation,'Retire the displayed rail before reading the new category');
+}));
+
+test('Add category follows settled Board reads across Note tabs, refresh and lost authority',()=>withRecordDom(async()=>{
+  const root=recordNode(),nodes=new Map();
+  root.open=true;
+  root.querySelector=selector=>{if(!nodes.has(selector))nodes.set(selector,recordNode());return nodes.get(selector);};
+  const library=noteLibrary(root,new Set()),add=root.querySelector('[data-add-category]');
+  const categoryCreate=recordNode('dialog'),input=recordNode('input');
+  input.dataset.categoryName='';categoryCreate.append(input);
+  const panel=Object.assign(Object.create(LibraryPanel.prototype),{
+    library:root,librarySession:1,noteLibraryOpener:recordNode(),boardPresentation:library,
+    client:{unresolved:false},categoryCreate,categoryEdit:recordNode('dialog'),categoryDelete:recordNode('dialog'),
+    show:dialog=>dialog.showModal(),
+  });
+  library.presentationChanged=()=>panel.syncBoardCategoryControls();
+  add.onclick=()=>panel.openAddCategory();
+  let revision='1';
+  const packet=result=>({payload:JSON.stringify({version:2,result})});
+  library.connect({connection:{connected:true},user:{id:'test'},async callWS(wire){
+    if(wire.action==='status')return {state:'ready',error:null,connected:true};
+    const request=JSON.parse(wire.payload),model={product:'Note',generation:'1',policy_revision:revision};
+    if(request.op==='policy')return packet({...model,collection,group:null,role:null,aliases:{}});
+    assert.equal(request.op,'items');
+    return packet({...model,entries:[],next_cursor:null,category_page:{...model,counts:{active:'0',deleted:'0'},
+      entries:[{id:saved,name:'Saved',active_count:'0',deleted_count:'0'}],next_cursor:null}});
+  }},()=>null);
+  library.presentationChanged();
+  for(const view of ['boards','saved','saved','boards']){
+    panel.view=view;
+    const read=library.refresh(view);
+    assert.equal(add.disabled,true,'while reading '+view);
+    add.click();
+    assert.ok(!categoryCreate.open);
+    await read;
+    assert.ok(library.reviewPage);
+    assert.equal(add.disabled,false,'after loading '+view);
+    add.click();
+    assert.equal(categoryCreate.open,true);
+    assert.equal(panel.categoryCreationScope.page,library.reviewPage);
+    categoryCreate.close();
+  }
+  revision='2';
+  await library.refresh('boards');
+  assert.equal(library.reviewPage,null);
+  assert.equal(add.disabled,true);
 }));
 
 test('Note category navigation paints rows and counts from the shared Board observation',()=>withRecordDom(async()=>{
@@ -1088,13 +1306,17 @@ test('Note Library handles stale rows, lost replies and an explicit review of a 
     assert.equal(sent.filter(args=>args.op==='execute'&&args.command==='delete').length,2);
     await library.refresh('deleted');
     await rows()[0].querySelector('[data-record-list-choice]').click();
-    assert.equal(find('[data-purge-selected]').disabled,false);
-    globalThis.confirm=()=>false;
+    assert.equal(find('[data-purge-selected]').hidden,true);
     await find('[data-purge-selected]').click();
+    assert.equal(sent.filter(args=>args.op==='prepare'&&args.command==='purge_selected').length,0);
+    const purge=rows()[0].querySelector('[data-deleted-action="purge"]');
+    globalThis.confirm=()=>false;
+    await purge.click();
+    assert.equal(sent.filter(args=>args.op==='prepare'&&args.command==='purge_selected').length,1);
     assert.equal(sent.filter(args=>args.op==='execute'&&args.command==='purge_selected').length,0);
     globalThis.confirm=()=>true;
     const pageReads=sent.filter(args=>args.op==='items').length;
-    await find('[data-purge-selected]').click();
+    await purge.click();
     assert.equal(sent.filter(args=>args.op==='items').length,pageReads);
     assert.equal(rows().length,0);
     assert.equal(sent.filter(args=>args.op==='execute'&&args.command==='purge_selected').length,1);
@@ -1104,7 +1326,7 @@ test('Note Library handles stale rows, lost replies and an explicit review of a 
   }
 }));
 
-test('Note reload rejects mismatched single and batch receipts and preserves the original for lookup',async()=>{
+for(const product of ['Flagship','Note'])test(`${product} reload rejects mismatched single and batch receipts and preserves the original for lookup`,async()=>{
   const storage=new Map();
   const prior=globalThis.sessionStorage;
   globalThis.sessionStorage={
@@ -1115,9 +1337,9 @@ test('Note reload rejects mismatched single and batch receipts and preserves the
   try{
     const reserved={collection_id:collection,nonce,sequence:'1'};
     const policy={collection,generation:'8'};
-    const client={product:'Note',owned:true,generation:1,hass:{user:{id:'test'}},ownedPolicy:async()=>policy};
+    const client={product,owned:true,generation:1,hass:{user:{id:'test'}},ownedPolicy:async()=>policy};
     const writer=new OwnedLibraryWriter(client,code=>Object.assign(new Error(code),{code}));
-    const pending={reserved,noteExpectation:{generation:'7',identity:board,revision:'3'}};
+    const pending={reserved,reviewScope:'boards',receiptExpectation:{generation:'7',identity:board,revision:'3'}};
     writer.persistOriginal(pending);
     writer.restoreOriginal(policy);
     let receipt={generation:'8',affected:null,references:[[saved,'4']]};
@@ -1131,7 +1353,7 @@ test('Note reload rejects mismatched single and batch receipts and preserves the
     assert.equal(storage.size,0);
     assert.deepEqual(requests.map(request=>request.op),['reconcile','reconcile']);
     client.pending=null;
-    writer.persistOriginal({reserved,noteExpectation:{generation:'7',affected:2}});
+    writer.persistOriginal({reserved,reviewScope:'boards',receiptExpectation:{generation:'7',affected:2}});
     writer.restoreOriginal(policy);
     receipt={generation:'8',affected:1,references:[]};
     await assert.rejects(writer.reconcile(),{code:'invalid_library_response'});
@@ -1140,7 +1362,7 @@ test('Note reload rejects mismatched single and batch receipts and preserves the
     assert.equal((await writer.reconcile()).status,'committed');
     assert.equal(storage.size,0);
     client.pending=null;
-    writer.persistOriginal({reserved,noteExpectation:{generation:'7',identity:board,revision:'3',archived:true}});
+    writer.persistOriginal({reserved,reviewScope:'boards',receiptExpectation:{generation:'7',identity:board,revision:'3',archived:true}});
     writer.restoreOriginal(policy);
     receipt={generation:'8',affected:null,references:[[board,'4'],[board,'1']]};
     await assert.rejects(writer.reconcile(),{code:'invalid_library_response'});
@@ -1151,6 +1373,14 @@ test('Note reload rejects mismatched single and batch receipts and preserves the
     assert.equal((await writer.reconcile()).status,'committed');
     assert.equal(storage.size,0);
     assert.ok(requests.every(request=>request.op==='reconcile'));
+    const lookups=requests.length;
+    client.pending=null;
+    storage.set(writer.receiptKey(collection),JSON.stringify({reserved,scope:'bogus',expectation:pending.receiptExpectation}));
+    writer.restoreOriginal(policy);
+    await assert.rejects(writer.reconcile(),{code:'invalid_library_response'});
+    assert.equal(client.pending.phase,'unknown');
+    assert.equal(requests.length,lookups);
+    assert.equal(storage.size,1);
   }finally{
     if(prior===undefined)delete globalThis.sessionStorage;
     else globalThis.sessionStorage=prior;
@@ -1242,7 +1472,7 @@ test('Note inline rename and category drop use revision-bound shared commands',(
   root.querySelector=selector=>{if(!nodes.has(selector))nodes.set(selector,recordNode());return nodes.get(selector);};
   const destination='55555555-5555-4555-8555-555555555555';
   const row={id:board,name:'Original Note',revision:'1',category_id:saved};
-  let generation=1,receipt;
+  let generation=1,receipt,original;
   const sent=[];
   const library=noteLibrary(root,new Set());
   const packet=result=>({payload:JSON.stringify({version:2,result})});
@@ -1252,18 +1482,23 @@ test('Note inline rename and category drop use revision-bound shared commands',(
     const model={product:'Note',generation:String(generation),policy_revision:'1'};
     if(args.op==='policy')return packet({collection,generation:model.generation,policy_revision:'1',group:null,role:null,aliases:{}});
     assert.equal(args.version,2);assert.equal(args.product,'Note');
+    if(args.op==='get_boards')return packet(moveMetadata(args,[row]));
     if(args.op==='categories')return packet({...model,counts:{active:'1',deleted:'0'},entries:[
       {id:saved,name:'Saved',active_count:row.category_id===saved?'1':'0'},
       {id:destination,name:'Destination',active_count:row.category_id===destination?'1':'0'},
     ]});
     if(args.op==='items')return packet({...model,entries:!args.category_id||args.category_id===row.category_id?[{...row}]:[],next_cursor:null});
-    if(args.op==='prepare'){
-      assert.equal(args.policy_revision,'1');
-      assert.equal(args.arguments.identity,row.id);assert.equal(args.arguments.revision,row.revision);
-      return packet({token:{collection_id:collection,sequence:String(generation),nonce},confirmation_required:false});
+    if(args.op==='reconcile_direct'){
+      assert.equal(args.nonce,original.nonce);
+      assert.equal(args.generation,original.generation);
+      return packet(receipt);
     }
-    if(args.op==='reconcile')return packet(receipt);
-    assert.equal(args.op,'execute');
+    assert.equal(args.op,'direct');
+    assert.ok(args.nonce);
+    assert.equal(args.policy_revision,'1');
+    assert.equal(args.generation,model.generation);
+    assert.equal(args.arguments.identity,row.id);assert.equal(args.arguments.revision,row.revision);
+    original=args;
     row.revision=String(++generation);
     assert.ok(['rename','move','edit'].includes(args.command));
     if(args.arguments.name)row.name=args.arguments.name;
@@ -1297,14 +1532,18 @@ test('Note inline rename and category drop use revision-bound shared commands',(
   assert.equal(escapeHandled,true);
   assert.equal(name(),'Original Note');
   assert.equal(rename().focused,true);
-  assert.equal(sent.filter(args=>args.op==='execute').length,0);
+  assert.equal(sent.filter(args=>['direct','prepare','execute'].includes(args.op)).length,0);
   rename().click();
   const form=editor();
   const formInput=form.querySelector('[data-library-name]');
-  formInput.value='Renamed Note';formInput.oninput();
+  assert.equal(library.keyboard.api.names,library.savedDrag.owner.names);
+  assert.notEqual(library.keyboard.api.names.key('Ａ'),library.keyboard.api.names.key('A'));
+  formInput.value='\u0085';formInput.oninput();
+  assert.equal(form.querySelector('[data-inline-save]').disabled,true);
+  formInput.value='\u0085\ufeffRenamed Note\u0085';formInput.oninput();
   const beforeRename=sent.length;
   await form.querySelector('[data-inline-save]').click();
-  assert.equal(name(),'Renamed Note');
+  assert.equal(name(),'\ufeffRenamed Note');
   assert.equal(sent.slice(beforeRename).some(args=>['items','categories','library_peer_delta'].includes(args.op)),false);
   assert.equal(rename().focused,true,'Verified refresh returns focus to the renamed row action.');
   const externalFocus=recordNode();
@@ -1320,15 +1559,13 @@ test('Note inline rename and category drop use revision-bound shared commands',(
   assert.equal(name(),'Final Note');
   assert.equal(rename(),previousAction,'Rename keeps the existing action node.');
   assert.equal(rename().focused,false,'Verified refresh must leave external focus in place.');
-  const transfer={setData(){}};let prevented=false;
-  item().ondragstart({dataTransfer:transfer,preventDefault(){assert.fail('Saved row must be draggable');}});
+  const gesture=dragBoard(library,item());
   const categoryButtons=()=>[...library.categoryRail.querySelectorAll('[data-category-id]')];
   const source=categoryButtons().find(button=>button.dataset.categoryId===saved);
   const target=categoryButtons().find(button=>button.dataset.categoryId===destination);
-  source.ondragover({dataTransfer:transfer,preventDefault(){assert.fail('Same-category drop must not be admitted');}});
-  target.ondragover({dataTransfer:transfer,preventDefault(){prevented=true;}});
-  assert.equal(prevented,true);
-  await target.ondrop({preventDefault(){}});
+  assert.equal(gesture.accepts(source),false);
+  assert.equal(gesture.accepts(target),true);
+  await gesture.drop(target);
   assert.equal(find('[data-reconcile]').hidden,false);
   await find('[data-reconcile]').click();
   assert.equal(find('[data-items]').children.length,0);
@@ -1345,7 +1582,8 @@ test('Note inline rename and category drop use revision-bound shared commands',(
   assert.equal(find('[data-items]').children.length,0);
   await library.refresh('saved',saved);
   assert.equal(name(),'Moved and renamed');
-  assert.deepEqual(sent.filter(args=>args.op==='execute').map(args=>args.command),['rename','rename','move','edit']);
+  assert.deepEqual(sent.filter(args=>args.op==='direct').map(args=>args.command),['rename','rename','move','edit']);
+  assert.equal(sent.filter(args=>args.op==='reconcile_direct').length,1);
 }));
 
 test('Note Saved appends through continuous paging and retires a confirmed Save when the form closes',()=>withRecordDom(async()=>{

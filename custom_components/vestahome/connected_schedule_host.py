@@ -7,19 +7,26 @@ from functools import partial
 from uuid import uuid4
 
 from .connected_library_authority import ServerActor
-from .connected_role_store import canonical
-from .connected_schedule_requests import capture_schedule_policy, require_schedule_collection
+from .connected_schedule_requests import (
+    SchedulePolicyReview,
+    capture_schedule_policy,
+    capture_scheduled_computer,
+    require_schedule_collection,
+)
 from .domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
 from .domain.connected_access import Resource, evaluate
 from .domain.connected_scheduling import (
+    QuietHoursConsent,
     project,
     quiet_approval,
     require,
     resource,
 )
 from .domain.library import LibraryError
-from .domain.scheduling import ScheduleError, definition
-from .execution_targets import capture_virtual_note_target
+from .domain.publication_content import decode
+from .domain.rotations import BoardRotation
+from .domain.scheduling import ScheduleError, definition, require_reviewed_zone
+from .execution_targets import capture_virtual_note_target, review_virtual_note_target
 from .publication_author import ASSISTANT_ACTOR, assistant_group
 
 
@@ -40,9 +47,7 @@ def _can_retime(access, entry):
 class ExecutionContext:
     host: object
     access: object
-    quiet: dict
-    zone: str
-    policy_epoch: int
+    policy: SchedulePolicyReview
     role_epoch: int
     binding: object
     native: str
@@ -63,12 +68,10 @@ class ExecutionContext:
         host, library = self.host, self.host.library
         if (
             library.connected_schedules is not host
-            or library._stop_task is not None
             or library.service.backup_paused
-            or library.shared_settings is not host.settings
-            or host.settings.host.closed
-            or host.settings.host.paused
-            or host.settings.host.execution_epoch != self.policy_epoch
+            or host.settings is not self.policy.settings
+            or not self.policy.is_current()
+            or host.connected.authority is not self.access.authority
             or host.connected.authority.store.execution_epoch != self.role_epoch
             or host.bindings() is not self.binding
             or self.virtual_target is not None
@@ -98,10 +101,36 @@ class ExecutionContext:
         self.worker_check()
         if state.get("connected", {}).get("executor") != self.executor:
             raise ScheduleError("schedule_executor_changed")
-        if entry["zone"] != self.zone:
-            raise ScheduleError("schedule_zone_review_required")
+        require_reviewed_zone(entry, self.policy.timezone)
         if not self.access.actor.controller or entry["ownership"]["group"] is None:
             require(self.access, "EditSchedule", entry)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ManualScheduleReview:
+    """Bind one Publish Now to the reviewed actor, occurrence and live execution fences."""
+
+    execution: ExecutionContext
+    actor: bytes
+    operation: str
+    entry: dict
+    consent: QuietHoursConsent
+
+    def check(self, request):
+        self.execution.check_target()
+        if (
+            self.execution.access.actor.digest != self.actor
+            or request["request_id"] != self.operation
+            or request["id"] != self.entry["id"]
+            or request["revision"] != self.entry["revision"]
+            or request["override_quiet"] is not self.consent.permits(scheduled=False)
+        ):
+            raise ScheduleError("stale_schedules")
+
+    def authorize(self, state, entry):
+        if entry != self.entry:
+            raise ScheduleError("stale_schedules")
+        self.execution.authorize(state, entry)
 
 
 class ConnectedScheduleHost:
@@ -275,13 +304,13 @@ class ConnectedScheduleHost:
 
             state = await self.connected._call(initialize)
         else:
+            selected = request["id"] if op == "schedule_get" else None
+            if op == "schedule_change" and request["change"]["op"] == "publish_now":
+                selected = request["change"]["id"]
             state = await self.connected._call(
                 store.read_entries_metadata
                 if op == "schedules"
-                else partial(
-                    store.read_snapshot,
-                    entry=request["id"] if op == "schedule_get" else None,
-                )
+                else partial(store.read_snapshot, entry=selected)
             )
             if op == "schedules" and "connected" not in state:
                 existing = state.get("has_existing_data", False)
@@ -320,7 +349,7 @@ class ConnectedScheduleHost:
                 state = await self.reauthorize(access, request, current, commit)
             elif op == "schedule_change":
                 if request["change"]["op"] == "publish_now":
-                    state = await self.manual(access, request, quiet, admission)
+                    state = await self.manual(access, request, policy, admission, state)
                 else:
                     state = await self.change(
                         access, request, value, quiet, timezone, current, commit
@@ -408,14 +437,20 @@ class ConnectedScheduleHost:
 
     def targets(self, settings):
         """Portable selectable identities; native bindings and endpoints stay local."""
+        from .connected_target_presentation import display_name
+
         document = settings.document()
         profiles = document.get("boards", document.get("appearances", []))
         binding = self.bindings()
         visible = self.library.scheduler.target_visible
+        presentation = getattr(self.library, "target_presentation", None)
+        snapshot = presentation() if presentation is not None else None
         result = [
             dict(
                 id=profile["board"],
-                name=profile.get("name", "Shared board"),
+                name=display_name(
+                    snapshot, binding.native[profile["board"]], profile.get("name", "Shared board")
+                ),
                 special_bit=profile.get("special_bit", "Heart"),
                 **({"product": "Note"} if profile.get("device_type") == "Note" else {}),
             )
@@ -426,7 +461,7 @@ class ConnectedScheduleHost:
             result.append(
                 dict(
                     id=self._virtual.identity,
-                    name=self._virtual.name,
+                    name=display_name(snapshot, self._virtual.native, self._virtual.name),
                     special_bit=self._virtual.special_bit,
                 )
             )
@@ -438,10 +473,9 @@ class ConnectedScheduleHost:
         self, access, entries, quiet, *, payload=False, timing_edits=False, metadata=False
     ):
         def read():
-            access.check()
             from .connected_board_savers import saver_display
 
-            role_state = access.authority.store.read()
+            role_state = access.verified_roles()
             profiles = role_state.get("customizations", {})
             rows = []
             for entry in entries:
@@ -510,9 +544,8 @@ class ConnectedScheduleHost:
             partial(self.store._run, change, write=True, before_commit=commit)
         )
 
-    async def manual(self, access, request, quiet, admission):
+    async def manual(self, access, request, policy, admission, state):
         change = request["change"]
-        state = await self.connected._call(partial(self.store.read_snapshot, entry=change["id"]))
         entry = next((row for row in state["entries"] if row["id"] == change["id"]), None)
         if entry is None:
             raise ScheduleError("schedule_missing")
@@ -523,10 +556,19 @@ class ConnectedScheduleHost:
             != "ConfirmationRequired"
         ):
             raise ScheduleError("connected_confirmation_required")
-        await self.library.scheduler.manual(
-            json.dumps(change), admission=admission, connected_access=access
+        execution = await self.execution(entry, access=access, policy=policy)
+        review = ManualScheduleReview(
+            execution,
+            access.actor.digest,
+            change["request_id"],
+            entry,
+            QuietHoursConsent.manual(change["override_quiet"] and request["confirmed"]),
         )
-        return await self.connected._call(partial(self.store.read_snapshot, entries=True))
+        admission()
+        state, _receipt = await self.library.scheduler.publish_now(
+            change, admission=admission, review=review
+        )
+        return state
 
     async def retime(self, access, request, quiet, timezone, current, commit):
         if request["policy_revision"] != access.revision or not (
@@ -556,6 +598,8 @@ class ConnectedScheduleHost:
                 raise ScheduleError("target_unavailable")
             if row["reason"] in {"rotation_empty", "rotation_minimum", "rotation_source"}:
                 raise ScheduleError(row["reason"])
+            if not row["ownership"]["private"]:
+                self._review_rotation(access, decode(row["message"]), False, row)
             state["quiet"] = quiet
 
         def decorate(entry):
@@ -587,6 +631,28 @@ class ConnectedScheduleHost:
             )
         )
 
+    def _review_rotation(self, access, content, private, row, saved=None):
+        """Admit captured content on the retained worker, never from a client privacy hint."""
+        if type(content) is not BoardRotation:
+            return None
+        if row and row["ownership"]["private"] and not private:
+            raise ScheduleError("connected_unauthorized")
+        host = self.library.connected_rotations
+        if host is None:
+            raise ScheduleError("target_unavailable")
+        try:
+            if saved:
+                host.check_saved_source(access, content, None, saved, public_schedule=not private)
+            generation, _ = host.validate_sources_on_worker(
+                access,
+                content,
+                public_schedule=not private,
+                saved_rotation_id=row.get("saved_rotation_id") if row else None,
+            )
+            return generation
+        except LibraryError as error:
+            raise ScheduleError(error.code) from None
+
     async def change(self, access, request, settings, quiet, timezone, current, commit):
         store = self.store
         change = request["change"]
@@ -609,16 +675,9 @@ class ConnectedScheduleHost:
                 note_target = await _capture_note_schedule_target(self.library)
         if not deleting and op != "resume":
             fields = definition(change["definition"])
-            from .domain.publication_content import decode
-            from .domain.rotations import BoardRotation
-
             rotation = decode(fields["message"])
             if (type(rotation) is BoardRotation) != request.get("rotation", False):
                 raise ScheduleError("invalid_schedule_request")
-            if type(rotation) is BoardRotation:
-                if not private:
-                    raise ScheduleError("connected_unauthorized")
-                await self.library.connected_rotations.validate_sources(access, rotation)
             if fields["target_id"] == VIRTUAL_NOTE_PLAYBACK_TARGET_ID:
                 note_target = await _capture_note_schedule_target(self.library)
             else:
@@ -631,17 +690,6 @@ class ConnectedScheduleHost:
         def authorize(state):
             nonlocal row, source_generation
             current()
-            if request.get("rotation", False) and not deleting:
-                try:
-                    if saved := request.get("saved_rotation"):
-                        self.library.connected_rotations.check_saved_source(
-                            access, rotation, None, saved
-                        )
-                    source_generation = self.library.connected_rotations.validate_sources_on_worker(
-                        access, rotation
-                    )
-                except LibraryError as error:
-                    raise ScheduleError(error.code) from None
             if state.get("connected", {}).get("collection") != settings.context[2]:
                 raise ScheduleError("connected_library_changed")
             if op == "delete_selected":
@@ -666,11 +714,18 @@ class ConnectedScheduleHost:
             if op == "resume":
                 if private or confirmed or request.get("rotation", False):
                     raise ScheduleError("invalid_schedule_request")
+                require_reviewed_zone(row, timezone)
+                self._review_rotation(
+                    access, decode(row["message"]), row["ownership"]["private"], row
+                )
                 if row["target_id"] == VIRTUAL_NOTE_PLAYBACK_TARGET_ID:
                     if note_target is None:
                         raise ScheduleError("stale_schedules")
                     note_target.check(self.library, None)
                 return
+            source_generation = self._review_rotation(
+                access, rotation, private, row, request.get("saved_rotation")
+            )
             if note_target is not None:
                 note_target.check(self.library, None)
             elif self.native(fields["target_id"]) != native:
@@ -684,20 +739,23 @@ class ConnectedScheduleHost:
                 )
                 return
             if op == "create":
-                from .connected_board_savers import capture, capture_rotation
+                from .connected_board_savers import capture_from_library, capture_rotation
 
                 def savers(catalog):
-                    if request.get("rotation", False):
-                        return {"rotation_savers": capture_rotation(catalog, access, rotation)}
-                    if "source_id" in request:
-                        saver = capture(catalog, access, request["source_id"], rotation)
-                        if saver is not None:
-                            return {"board_saver": saver}
-                    return {}
+                    return {"rotation_savers": capture_rotation(catalog, access, rotation)}
 
-                entry.update(self.connected.repository._transaction(savers, access=access))
+                if request.get("rotation", False):
+                    entry.update(self.connected.repository._transaction(savers, access=access))
+                elif source := request.get("source_id"):
+                    saver = capture_from_library(
+                        self.connected.repository, access, source, rotation
+                    )
+                    if saver is not None:
+                        entry.update(board_saver=saver, saved_board_id=source)
             if request.get("rotation", False) and "source_generation" not in entry:
                 entry["source_generation"] = source_generation
+                if saved := request.get("saved_rotation"):
+                    entry["saved_rotation_id"] = saved[0]
             owner = (
                 row["ownership"]
                 if row is not None
@@ -752,17 +810,23 @@ class ConnectedScheduleHost:
             )
         )
 
-    async def execution(self, entry, *, access=None):
+    async def execution(self, entry, *, access=None, policy=None, reviewed_note=None):
         """Capture approved creator authority before a claim; revoked work stays held."""
         try:
-            policy = await self._review_policy(lambda: None)
-            value, quiet, timezone = policy.value, policy.quiet, policy.timezone
+            if policy is None:
+                policy = await self._review_policy(lambda: None)
+            policy.demand_current()
+            value = policy.value
             binding = self.bindings()
-            note_target = (
-                await _capture_note_schedule_target(self.library)
-                if entry["target_id"] == VIRTUAL_NOTE_PLAYBACK_TARGET_ID
-                else None
-            )
+            note_target = None
+            if reviewed_note is not None:
+                # The frame owner already holds the visibility lock for the joint
+                # collision write. Re-entering snapshot() would wait on that lock.
+                note_target = review_virtual_note_target(self.library, entry["target_id"])
+                if note_target.owner is not reviewed_note:
+                    raise ScheduleError("target_unavailable")
+            elif entry["target_id"] == VIRTUAL_NOTE_PLAYBACK_TARGET_ID:
+                note_target = await _capture_note_schedule_target(self.library)
             native = (
                 note_target.native if note_target is not None else self.native(entry["target_id"])
             )
@@ -780,24 +844,22 @@ class ConnectedScheduleHost:
                 raise ScheduleError("target_unavailable")
 
             def capture():
-                roles = self.connected.authority.store.read()
+                authority = self.connected.authority
                 ownership = entry["ownership"]
-                client = ownership["authorized_by"]
                 if access is not None:
                     access.check()
-                    actor = access.actor
-                elif client is None:
-                    actor = ServerActor(None, "ha_scheduler", "ha_scheduler", True)
-                else:
-                    row = roles["computers"].get(client)
-                    if row is None or canonical(roles, row["group"]) != canonical(
-                        roles, ownership["group"]
-                    ):
-                        raise ScheduleError("connected_unauthorized")
-                    actor = ServerActor(client, row["user"], row["token"])
-                captured_access = self.connected.authority.capture(actor)
-                if access is not None or not actor.controller or ownership["group"] is None:
+                    captured_access = authority.capture(access.actor)
                     require(captured_access, "EditSchedule", entry)
+                elif ownership["authorized_by"] is not None:
+                    captured_access = capture_scheduled_computer(
+                        authority, authority.store.read(), entry
+                    )
+                else:
+                    captured_access = authority.capture(
+                        ServerActor(None, "ha_scheduler", "ha_scheduler", True)
+                    )
+                    if ownership["group"] is None:
+                        require(captured_access, "EditSchedule", entry)
                 state = self.store.read_snapshot()
                 if state.get("connected", {}).get("collection") != value.context[2]:
                     raise ScheduleError("connected_library_changed")
@@ -807,9 +869,7 @@ class ConnectedScheduleHost:
             context = ExecutionContext(
                 self,
                 captured_access,
-                quiet,
-                timezone,
-                policy.epoch,
+                policy,
                 self.connected.authority.store.execution_epoch,
                 binding,
                 native,

@@ -2,20 +2,17 @@
 
 from .domain.connected_ownership import Ownership
 from .domain.hashtags import MAXIMUM_TAGS
-from .domain.library_names import comparison_key
 from .domain.saved_rotation import SavedRotationDecoder
 from .library_database import LibraryStorageError
 from .library_tag_records import checked_tags
-from .rotation_records import SAVED_ROW_COLUMNS, decode_saved_row
+from .rotation_records import SAVED_ROW_COLUMNS, SAVED_ROWS, decode_saved_row
 
 BATCH_SIZE = 64
 
 
 def validate_rows(records, check):
     connection = records.connection
-    cursor = connection.execute(
-        f"SELECT {SAVED_ROW_COLUMNS},name_key,creator,lineage FROM rotations"
-    )
+    cursor = connection.execute(f"SELECT {SAVED_ROW_COLUMNS},r.creator,r.lineage FROM {SAVED_ROWS}")
     try:
         while batch := cursor.fetchmany(BATCH_SIZE):
             check()
@@ -47,9 +44,9 @@ def validate_rows(records, check):
                 decoder = decoders.get(row[8])
                 if decoder is None:
                     raise LibraryStorageError("invalid_library_store")
-                value = decode_saved_row(row[:9], checked_tags(tags[row[0]]), decoder=decoder)
-                Ownership(value.owner_group, row[10], value.private, row[11])
-                if row[9] != comparison_key(value.name).encode("utf-8") or sources[value.id] != {
+                value = decode_saved_row(row, checked_tags(tags[row[0]]), decoder=decoder)
+                Ownership(value.owner_group, row[14], value.private, row[15])
+                if sources[value.id] != {
                     (str(entry.id), str(entry.board_id)) for entry in value.definition.entries
                 }:
                     raise LibraryStorageError("invalid_library_store")

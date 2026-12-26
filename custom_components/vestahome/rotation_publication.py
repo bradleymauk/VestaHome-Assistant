@@ -12,9 +12,10 @@ from uuid import UUID
 
 from .connected_publication import ConnectedPublication
 from .domain import rotation_json
+from .domain.connected_scheduling import QuietHoursConsent
 from .domain.library import LibraryError, _identity
 from .domain.library_names import normalize_name
-from .domain.rotation_execution import RunStatus, SlotOutcome
+from .domain.rotation_execution import FirstSlotOutcome, RunStatus, SlotOutcome
 from .publication_author import assistant_group
 
 
@@ -173,19 +174,16 @@ class RotationPublication:
         self.current(access, request, admission)
         await self.owner.call(access.check)
         op = request["op"]
-        if op in {"rotation_history_mixed", "rotation_history_hide"}:
-            from .rotation_mixed_history import request as mixed_history
-
-            return await mixed_history(self.owner, access, request, admission, fence)
-        if op in {"rotation_history", "rotation_history_get"}:
-            from .rotation_history import read
-
-            return await read(self.owner, access, request, admission)
         if op == "rotation_deliveries":
-            from .rotation_delivery_feed import read
+            from .rotation_delivery_feed import empty, read
+            from .rotation_storage import verify_collection
 
             def snapshot(records):
                 access.check()
+                if records.rotation_schema is None or not verify_collection(
+                    records.connection, records.rotation_schema, request["collection"]
+                ):
+                    return empty(request["collection"], request)
                 return read(records.connection, request)
 
             result = await self.owner.call(self.owner.transaction, snapshot)
@@ -246,8 +244,9 @@ class RotationPublication:
         if receipt["state"] != "prepared":
             return dict(receipt)
         receipt["state"] = row["receipt"]["state"] = "publishing"
+        consent = QuietHoursConsent.manual(receipt["quiet_blocked"] and request["confirmed"])
         task = asyncio.create_task(
-            self.execute(plan, admission), name="vestahome-rotation-publication"
+            self.execute(plan, admission, consent), name="vestahome-rotation-publication"
         )
         row["task"] = task
         await asyncio.shield(task)
@@ -283,11 +282,12 @@ class RotationPublication:
         )
         if original is not None or archived is not None:
             raise LibraryError("publication_original_required")
+        private_rotation = False
         if source is not None:
-            await self.owner.call(
+            private_rotation = await self.owner.call(
                 self.owner.check_saved_source, access, definition, request["name"], source
             )
-        await self.owner.validate_sources(access, definition)
+        private_board = await self.owner.validate_sources(access, definition)
         first = definition.entries[0]
         options = (
             {}
@@ -345,11 +345,14 @@ class RotationPublication:
             definition=definition,
             access=access,
             source=source,
+            # Run names also reach shared History and the delivery feed. Only
+            # the actor-bound receipt needs the reviewed private title.
+            display_name="Rotation" if private_rotation or private_board else request["name"],
             expected=active.id if active is not None else UUID(int=0),
         )
         return dict(receipt)
 
-    async def execute(self, plan, admission):
+    async def execute(self, plan, admission, consent):
         receipt, row = plan["receipt"], plan["context"]
         try:
             self.context.check(row, admission)
@@ -362,12 +365,11 @@ class RotationPublication:
                 lambda: self.context.check(row, admission),
                 expected=str(plan["expected"]),
                 confirmed=receipt["active_run"] is not None,
-                quiet_approved=receipt["quiet_blocked"],
+                consent=consent,
                 saved_source=plan["source"],
+                _display_name=plan["display_name"],
             )
-            receipt["first_acknowledged"] = any(
-                slot.outcome == SlotOutcome.PUBLISHED for slot in run.slots
-            )
+            receipt["first_acknowledged"] = run.first_outcome is FirstSlotOutcome.PUBLISHED
             receipt["state"] = (
                 "uncertain"
                 if run.status == RunStatus.UNCERTAIN
@@ -384,11 +386,7 @@ class RotationPublication:
             except BaseException:
                 receipt["state"] = "uncertain"
             else:
-                if (
-                    original is not None
-                    and original.last is not None
-                    and original.last.outcome == SlotOutcome.PUBLISHED
-                ):
+                if original is not None and original.first_outcome is FirstSlotOutcome.PUBLISHED:
                     receipt["state"] = (
                         "running" if original.status == RunStatus.ACTIVE else "blocked"
                     )

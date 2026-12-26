@@ -1,8 +1,8 @@
 """Registered native calendar service; isolated Linux HA only, no live devices.
 
-Synthetic target discovery and schedule snapshot are the data boundaries. HA
-services/entities, authority, retained worker and production projection stay real.
-These fixtures do not qualify the actual connected schedule SQL snapshot owner.
+Synthetic target discovery and scoped schedule reads are the data boundaries.
+The SQL cases restore the real schedule reader over a disposable ledger.
+HA services/entities, authority, retained worker and production projection stay real.
 """
 
 import json
@@ -20,6 +20,7 @@ from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers import entity_registry
 from homeassistant.util import dt as dt_util
 
+from custom_components.vestahome.board_settings_host import board_visibility_stamp
 from custom_components.vestahome.const import DOMAIN
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.domain.scheduling import default_quiet
@@ -40,8 +41,9 @@ async def native_calendar(hass, playground, monkeypatch):
     state = NS(rows=[], workers=[], target=target)
     loop_thread = threading.get_ident()
 
-    def snapshot():
+    def read_active_targets(targets):
         assert threading.get_ident() != loop_thread
+        assert targets == {target: virtual.native}
         state.workers.append(threading.get_ident())
         return dict(
             state="ready",
@@ -53,10 +55,15 @@ async def native_calendar(hass, playground, monkeypatch):
     with monkeypatch.context() as changes:
         changes.setattr(library, "connected_schedules", NS(bindings=lambda: binding))
         changes.setattr(library, "assistant_playground", lambda: virtual, raising=False)
-        changes.setattr(library.service._schedules, "snapshot", snapshot)
+        changes.setattr(library.service._schedules, "read_active_targets", read_active_targets)
         changes.setattr(playground.runtime_data, "async_publish", forbidden)
         changes.setattr(playground.runtime_data, "async_request_refresh", forbidden)
-        status_owner(hass, playground).async_set_updated_data({"next_publication": None})
+        status_owner(hass, playground).async_set_updated_data(
+            {
+                "next_publication": None,
+                "visibility_stamp": board_visibility_stamp(hass, playground.entry_id),
+            }
+        )
         registry = entity_registry.async_get(hass)
         state.entity_id = registry.async_get_entity_id(
             "calendar", DOMAIN, f"{playground.entry_id}_schedule"
@@ -109,7 +116,7 @@ async def test_calendar_service_enforces_real_ha_entity_permissions(hass, native
 
 
 async def test_registered_calendar_shows_scheduler_and_filters_terminal_and_other_target(
-    hass, playground, native_calendar
+    hass, native_calendar
 ):
     state = native_calendar
     public = row(
@@ -134,10 +141,10 @@ async def test_registered_calendar_shows_scheduler_and_filters_terminal_and_othe
     assert before[0]["summary"] == "Scheduled board publication"
     assert dt_util.parse_datetime(before[0]["start"]) == start + timedelta(hours=12)
     assert dt_util.parse_datetime(before[0]["end"]) == start + timedelta(hours=12, minutes=1)
-    description = f"Target board: {playground.title}\nScheduled by: VestaHome Assistant"
+    description = "Target board: Playground Assistant\nScheduled by: VestaHome Assistant"
     assert before[0]["description"] == description + "\nRepeats: Weekly\nPublication type: Rotation"
     assert before[1]["summary"] == "Private scheduled publication"
-    assert before[1]["description"] == description + "\nRepeats: Daily"
+    assert before[1]["description"] == "Target board: Playground Assistant\nRepeats: Daily"
     wire = json.dumps(before)
     assert all(value["id"] not in wire for value in (other, terminal))
     assert "ownership" not in wire and "target_id" not in wire
@@ -229,7 +236,9 @@ async def sql_calendar(hass, native_calendar, monkeypatch):
     library = hass.data[DATA_KEY]
     store = library.service._schedules
     assert store.path.resolve().is_relative_to(Path(hass.config.config_dir).resolve())
-    monkeypatch.setattr(store, "snapshot", type(store).snapshot.__get__(store))
+    monkeypatch.setattr(
+        store, "read_active_targets", type(store).read_active_targets.__get__(store)
+    )
 
     def seed():
         store.initialize(
@@ -283,10 +292,7 @@ async def test_registered_calendar_composes_real_sql_privacy_and_retains_ledger(
     assert len(result) == 2
     assert dt_util.parse_datetime(result[0]["start"]) == start + timedelta(hours=12)
     assert result[1]["summary"] == "Private scheduled publication"
-    assert result[1]["description"].splitlines() == [
-        "Target board: Playground",
-        "Scheduled by: VestaHome Assistant",
-    ]
+    assert result[1]["description"] == "Target board: Playground Assistant"
     assert "message" not in json.dumps(result)
     assert await fixture.library.service._read(fixture.store.snapshot) == fixture.before
     assert not fixture.library.service._gateway_fences
@@ -297,8 +303,8 @@ async def test_registered_calendar_corrupt_sql_is_refused_without_repair(hass, s
 
     def damage():
         with closing(fixture.store._connect(readonly=False)) as connection:
-            connection.execute("UPDATE state SET digest=?", ("0" * 64,))
-            return connection.execute("SELECT payload,digest FROM state").fetchone()
+            connection.execute("UPDATE schedule_state SET digest=?", ("0" * 64,))
+            return connection.execute("SELECT payload,digest FROM schedule_state").fetchone()
 
     damaged = await fixture.library.service._read(damage)
     start = datetime(2030, 1, 1, tzinfo=UTC)
@@ -308,7 +314,7 @@ async def test_registered_calendar_corrupt_sql_is_refused_without_repair(hass, s
 
     def raw():
         with closing(fixture.store._connect(readonly=True)) as connection:
-            return connection.execute("SELECT payload,digest FROM state").fetchone()
+            return connection.execute("SELECT payload,digest FROM schedule_state").fetchone()
 
     assert await fixture.library.service._read(raw) == damaged
     assert fixture.library.service.state == "ready"

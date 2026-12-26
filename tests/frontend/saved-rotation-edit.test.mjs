@@ -5,8 +5,12 @@ import {withRecordDom,recordNode} from './record-test-dom.mjs';
 
 import {rotationCategoryCreation} from '../../custom_components/vestahome/frontend/rotation-category-creation.js';
 
-async function fixture(document){
-  const f=await recordTabLoadFixture(document,{saved:true,count:3});await f.admit();await f.view.selectSection('rotations');
+async function fixture(document,product=null){
+  const f=await recordTabLoadFixture(document,{saved:true,count:3,product});
+  for(const row of f.state.entries)Object.assign(row,{kind:'rotation',ownership:{
+    owner_group:null,creator_computer:null,lineage:row.id,private:row.private,
+  }});
+  await f.admit();await f.view.selectSection('rotations');
   for(const row of f.view.rows.values())row.row.hidden=false;
   f.owner.names={normalize:name=>{if(!name.trim())throw {code:'invalid_library_name'};return name.trim();}};
   const editors=f.owner.getInlineEditors();
@@ -61,11 +65,37 @@ test('Saved rotation pencil captures name/category only, cancel writes nothing a
   editing.element.querySelector('[data-inline-cancel]').onclick();assert.equal(f.owner.inlineSaved,null);assert.equal(editing.row.hidden,false);
   await f.view.beginMetadataEdit(f.entry);editing=f.owner.inlineSaved;editing.input.value=' Renamed rotation ';editing.select.value=f.folder;
   await f.owner.saveInlineSaved();assert.equal(f.state.executions,1);assert.equal(f.owner.inlineSaved,null);
+  const [sent]=f.state.requests.filter(row=>row.op==='direct');
+  assert.equal(sent.command,'rotation_rename');
+  assert.deepEqual(sent.arguments,{identity:before.id,revision:before.revision,name:'Renamed rotation',category_id:f.folder});
   const after=f.state.entries.find(row=>row.id===f.entry.id);assert.equal(after.name,'Renamed rotation');assert.equal(after.category_id,f.folder);
   assert.deepEqual(after.definition,before.definition);assert.equal(after.private,before.private);assert.equal(after.created_utc,before.created_utc);
   assert.equal(f.owner.refreshes,0);
   assert.equal(f.view.rows.get(after.id).entry.name,after.name);
   assert.equal(f.view.rows.get(after.id).entry.category_id,after.category_id);
+}));
+
+for(const product of ['Flagship','Note'])test(product+' Saved rename never requests or transfers a definition and keeps the exact preview',()=>withRecordDom(async document=>{
+  const f=await fixture(document,product);
+  f.state.moveDelta=true;
+  const entry=f.entry,preview=f.view.payloads.get(entry.id);
+  assert.ok(preview?.definition);
+  f.state.requests.length=0;
+  await f.view.beginMetadataEdit(entry);
+  f.owner.inlineSaved.input.value='Renamed';
+  await f.owner.saveInlineSaved();
+  const writes=f.state.requests.filter(row=>['prepare','execute','direct'].includes(row.op));
+  assert.deepEqual(writes.map(request=>request.op),['direct']);
+  assert.ok(writes[0].nonce);
+  assert.equal(writes[0].policy_revision,f.state.revision);
+  for(const request of writes){
+    assert.equal(request.command,'rotation_rename');
+    assert.equal(request.product??'Flagship',product);
+    assert.deepEqual(request.arguments,{identity:entry.id,revision:entry.revision,name:'Renamed'});
+  }
+  assert.equal(f.state.requests.some(row=>['rotation_get','rotation_get_batch','rotation_items'].includes(row.op)),false);
+  assert.equal(f.view.rows.get(entry.id).entry.name,'Renamed');
+  assert.equal(f.view.payloads.get(entry.id)?.definition,preview.definition);
 }));
 
 test('Saved rotation Add verifies the new category and retains the unsaved edit',()=>withRecordDom(async document=>{
@@ -94,7 +124,7 @@ test('A category-only Saved Rotation edit uses the same revision-bound move as d
   f.owner.inlineSaved.select.value=f.folder;
   f.state.requests.length=0;
   await f.owner.saveInlineSaved();
-  const sent=f.state.requests.filter(row=>row.op==='execute');
+  const sent=f.state.requests.filter(row=>row.op==='direct');
   assert.equal(sent.length,1);
   assert.equal(sent[0].command,'rotation_move');
   assert.deepEqual(sent[0].arguments,{identity:before.id,revision:before.revision,category_id:f.folder});

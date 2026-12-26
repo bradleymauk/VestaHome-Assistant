@@ -1,5 +1,6 @@
 import {UI_LABELS as SHARED_UI_LABELS} from './shared-labels.js';
 export const SCHEDULE_CONFLICT_MESSAGE = 'Another schedule used this time.';
+export const OVERWRITE_PREVIOUS_CONTENTS = 'The previous contents will be kept in Deleted';
 // Reviewed common copy is imported. Platform-specific next steps stay local.
 export const ADVANCED_LABELS=Object.freeze({
   Tab:'Advanced',Heading:'Vestaboard references:',Help:'Advanced edits remain local until applied.',
@@ -111,7 +112,7 @@ export const BOARD_LABELS=Object.freeze({
   DeleteHistoryConfirmationHelp:'This permanently removes the selected publishes from history',
   SettingsVestaboards:'Vestaboards',
   SettingsDescription:'Manage your Vestaboards and application preferences.',
-  OverwriteRecoveryHelp:'The previous contents will be kept in Deleted\nThe existing category and position will stay unchanged.',
+  OverwriteRecoveryHelp:SHARED_UI_LABELS.OverwriteRecoveryHelp,
   GraphicDensityTooltip:'Adjust how many board positions the board fills.',
   LibraryCategoryEdit:'edit',
   GraphicColorField:SHARED_UI_LABELS.GraphicColorField,
@@ -140,12 +141,20 @@ export const BOARD_LABELS=Object.freeze({
 });
 
 export function savedBoardDeletePrompt(count) { return `Move the ${count} selected saved boards to Deleted?`; }
-export function rotationCategoryDeleteHelp(count,destination=ROTATION_LABELS.DefaultCategory){return `It contains ${count} ${count===1?'rotation':'rotations'}. Rotations will be reassigned to ${destination}.`;}
+export function rotationCategoryDeleteHelp(rotations,folders,destination){
+  const contents=[];
+  if(rotations)contents.push(`${rotations} ${rotations===1?'rotation':'rotations'}`);
+  if(folders)contents.push(`${folders} ${folders===1?'subcategory':'subcategories'}`);
+  return `Move ${contents.join(' and ')} to ${destination}?`+(rotations?' The count includes both products and any rotations in Deleted.':'');
+}
 export function boardCategoryDeleteHelp(count){return `It contains ${count} ${Number(count)===1?'board':'boards'}. Delete all of them, or keep them in Saved.`;}
 
 export const UI_LABELS=Object.freeze({...SHARED_UI_LABELS,...BOARD_LABELS,
-  NoteFavorite:'Favorite',NoteRemoveFavorite:'Remove favorite',
   HistoryLoading:'loading history…',ScheduleLoading:'loading schedule…',LoadingBoards:'loading boards…',LoadingCategories:'loading categories…'});
+
+export function permanentRotationDeletePrompt(count) {
+  return `Delete the ${count} selected rotation${count===1?'':'s'}? This cannot be undone.`;
+}
 
 export function permanentBoardDeletePrompt(count) {
   return `Delete the ${count} selected board${count===1?'':'s'}? This cannot be undone.`;

@@ -18,7 +18,7 @@ from custom_components.vestahome.domain.assistant_playground import (
     VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
 )
 from custom_components.vestahome.domain.library import LibraryError
-from custom_components.vestahome.domain.message import NoteMessage
+from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
 from custom_components.vestahome.domain.publication_content import encode
 from custom_components.vestahome.domain.shared_settings import SharedSettings
 from custom_components.vestahome.gateway_shared_settings import BoardBindings
@@ -29,6 +29,7 @@ from custom_components.vestahome.library_installation import InstallationReposit
 from custom_components.vestahome.note_history_store import NoteHistoryStore
 from custom_components.vestahome.note_playground import TARGET_ID, NotePlayground
 from custom_components.vestahome.publication_author import computer_actor
+from custom_components.vestahome.schedule_store import ScheduleStore
 from custom_components.vestahome.shared_settings_host import SharedSettingsHost
 from custom_components.vestahome.shared_settings_store import SharedSettingsStore
 from tests.test_connected_library import ConnectedLibraryFixture, live
@@ -52,6 +53,7 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         self.library = LibraryHost(
             InstallationRepository.for_catalog_fixture(self.repository.database._path),
             self.worker,
+            history=HistoryInstallation(self.directory / "publication.sqlite3"),
         )
         await self.library.async_start()
         await self.library.async_attach_connected_library(self.roles, live)
@@ -121,21 +123,31 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         )
         return json.loads(result)["result"]
 
-    async def test_note_favorite_requires_admin_and_rechecks_at_commit(self):
-        test = self
+    async def test_current_and_observation_bind_typed_frames_and_only_refresh_on_request(self):
+        self.target.data = LogicalMessage.blank()
+        self.target.last_update_success = True
+        self.target.async_request_refresh = AsyncMock()
+        self.library.note_playground = NotePlayground(MemoryStore())
+        for operation in ("target_current", "target_observed"):
+            for identity in (BOARD, VIRTUAL_NOTE_PLAYBACK_TARGET_ID):
+                with self.subTest(operation=operation, identity=identity):
+                    request = dict(collection=self.collection, target=identity)
+                    current = await self.send("alice", operation, **request)
+                    expected = (
+                        NoteMessage
+                        if identity == VIRTUAL_NOTE_PLAYBACK_TARGET_ID
+                        else LogicalMessage
+                    )
+                    self.assertEqual(current["message"], expected.blank().to_data())
+                    self.assertEqual(current["target"], identity)
+        self.target.async_request_refresh.assert_awaited_once()
+        self.target.data = NoteMessage.blank()
+        with self.assertRaisesRegex(LibraryError, "publication_target_unavailable"):
+            await self.send("alice", "target_observed", collection=self.collection, target=BOARD)
+        self.assertEqual(self.sends, [])
 
-        class RevocationStore(MemoryStore):
-            async def async_save_with_history(self, data, captures, *, before_commit):
-                def revoke():
-                    current = test.roles.read()
-                    group = current["computers"]["admin"]["group"]
-                    test.roles.set_role(current["revision"], group, "User", before_commit=live)
-                    before_commit()
-
-                await test.worker(revoke)
-                await self.async_save(data)
-
-        storage = RevocationStore()
+    async def test_note_current_exposes_startup_without_a_second_preference_writer(self):
+        storage = MemoryStore()
         self.library.note_playground = NotePlayground(storage)
         target = dict(collection=self.collection, product="Note", target=TARGET_ID)
         identity = dict(**target, operation=str(uuid4()))
@@ -148,93 +160,15 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
             )
             self.assertEqual(set(current), {"format", "collection", "target", "message", "note"})
             self.assertEqual(current["target"], VIRTUAL_NOTE_PLAYBACK_TARGET_ID)
-            self.assertFalse(current["note"]["favorite"])
-        for actor in ("alice", "owner"):
+            self.assertNotIn("favorite", current["note"])
+        for actor in ("alice", "owner", "admin", "controller"):
             for op, fields in (
                 ("board_settings_update", dict(revision="0", favorite=True)),
                 ("board_settings_original", {}),
             ):
-                with (
-                    self.subTest(actor=actor, op=op),
-                    self.assertRaisesRegex(LibraryError, "connected_unauthorized"),
-                ):
+                with self.subTest(actor=actor, op=op), self.assertRaises(LibraryError):
                     await self.send(actor, op, **identity, **fields)
-        with self.assertRaisesRegex(LibraryError, "connected_policy_changed"):
-            await self.send(
-                "admin",
-                "board_settings_update",
-                **identity,
-                revision="0",
-                favorite=True,
-            )
         self.assertIsNone(storage.data)
-
-    async def test_controller_recovers_its_note_preference_via_the_device_management_rule(
-        self,
-    ):
-        self.enterContext(
-            patch.object(
-                self.host,
-                "request",
-                side_effect=AssertionError("Settings reached publication"),
-            )
-        )
-        test = self
-
-        class TransactionalStore(MemoryStore):
-            async def async_save_with_history(self, data, captures, *, before_commit):
-                await test.worker(before_commit)
-                await self.async_save(data)
-
-        self.library.note_playground = NotePlayground(TransactionalStore())
-        identity = dict(
-            collection=self.collection,
-            product="Note",
-            target=TARGET_ID,
-            operation=str(uuid4()),
-        )
-        applied = await self.send(
-            "controller",
-            "board_settings_update",
-            **identity,
-            revision="0",
-            favorite=True,
-        )
-        self.assertTrue(applied["favorite"])
-        self.assertTrue(applied["receipt"]["committed"])
-        self.assertEqual(
-            applied,
-            await self.send("controller", "board_settings_original", **identity),
-        )
-        separate_actor = await self.send("admin", "board_settings_original", **identity)
-        self.assertIsNone(separate_actor["receipt"])
-
-        admin_change = identity | {"operation": str(uuid4())}
-        saved = await self.send(
-            "admin",
-            "board_settings_update",
-            **admin_change,
-            revision="1",
-            favorite=False,
-        )
-
-        def demote():
-            roles = self.roles.read()
-            group = roles["computers"]["admin"]["group"]
-            self.roles.set_role(roles["revision"], group, "User", before_commit=live)
-
-        await self.worker(demote)
-        self.assertEqual(saved, await self.send("admin", "board_settings_original", **admin_change))
-        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
-            await self.send("admin", "board_settings_original", **identity)
-        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
-            await self.send(
-                "admin",
-                "board_settings_update",
-                **admin_change,
-                revision="2",
-                favorite=True,
-            )
 
     async def prepare(self, actor="alice", **values):
         return await self.send(
@@ -263,6 +197,236 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
             permit=receipt["permit"],
         )
 
+    def save_physical_source(self, product):
+        if product == "Flagship":
+            return self.create_source_for_attribution()
+        from custom_components.vestahome.domain._library_names import (
+            SAVED_CATEGORY_ID,
+        )
+
+        context = self.request("alice", "policy")
+        draft = dict(
+            product=product,
+            collection=context["collection"],
+            generation=context["generation"],
+            command="create",
+            arguments=dict(
+                name="Saved Note source",
+                category_id=SAVED_CATEGORY_ID,
+                message=NoteMessage.blank().to_data(),
+                private=False,
+            ),
+        )
+        review = self.request("alice", "prepare", **draft)
+        saved = self.request(
+            "alice",
+            "execute",
+            **draft,
+            token=review["token"],
+            confirmed=review["confirmation_required"],
+        )
+        return self.request("alice", "get", product=product, identity=saved["references"][0][0])
+
+    async def configure_physical_pair(self, send):
+        from custom_components.vestahome.connected_rotation_host import ConnectedRotationHost
+        from custom_components.vestahome.publication_activity import PublicationActivityDelivery
+        from tests.test_publish_action_adapters import coordinator_type
+
+        note = "55555555-5555-4555-8555-555555555555"
+        profiles = self.value["boards"]
+        profiles.append(
+            dict(
+                profiles[0],
+                board=note,
+                board_id="synthetic-note",
+                name="Synthetic Note",
+                device_type="Note",
+                endpoint="http://192.0.2.2",
+            )
+        )
+        await self.library.shared_settings.host.stop()
+        settings = SharedSettings(json.dumps(self.value).encode())
+        store = SharedSettingsStore(self.directory / "physical-pair", settings.context)
+        self.binding = BoardBindings({BOARD: "flagship", note: "note"}, frozenset({BOARD, note}))
+        await self.worker(partial(store.initialize, settings, self.binding.available, ZONES))
+        self.library.shared_settings = SimpleNamespace(host=SharedSettingsHost(store, self.worker))
+
+        service = self.library.service
+        await self.worker(service._history.initialize)
+        service.attribution_store = AttributionStore(self.directory / "attribution.sqlite3")
+        await self.worker(service.attribution_store.initialize)
+        entries, coordinators = {}, {}
+        hass = SimpleNamespace(
+            data={}, bus=Mock(), config_entries=SimpleNamespace(async_get_entry=entries.get)
+        )
+        service.publication_activity = PublicationActivityDelivery(
+            hass, lambda: service._history.repository, self.worker
+        )
+        coordinator = coordinator_type(send)
+        for profile in profiles:
+            native = self.binding.native[profile["board"]]
+            entries[native] = SimpleNamespace(
+                entry_id=native,
+                title=profile["name"],
+                domain="vestahome",
+                options={},
+                data={"product": profile["device_type"]},
+            )
+            target = coordinator(hass, entries[native], native, history_owner=self.library)
+            target._schedule_refresh = lambda: None
+            target._async_readback = AsyncMock()
+            self.addAsyncCleanup(target._history.async_close)
+            coordinators[native] = target
+        self.host.resolve = coordinators.get
+        self.library.connected_rotations = ConnectedRotationHost(
+            self.library.connected_library, coordinators.get
+        )
+        return coordinators
+
+    async def reopen_physical_publications(self):
+        await self.host.close()
+        self.host = self.library.connected_library.publications = type(self.host)(
+            self.library.connected_library, self.host.resolve
+        )
+        service = self.library.service
+        service.attribution_store = AttributionStore(self.directory / "attribution.sqlite3")
+        service._history = HistoryInstallation(
+            self.directory / "publication.sqlite3", attribution=service.attribution_store
+        )
+        await self.worker(service._history.validate_startup)
+        return await self.worker(service._history.list_metadata)
+
+    async def physical_permit(self, target, actor, source=None):
+        return await self.send(
+            actor,
+            "publish_prepare",
+            operation=str(uuid4()),
+            target=target,
+            message=self.message if target == BOARD else encode(NoteMessage.blank()),
+            options={},
+            **({"source_id": source["id"]} if source else {}),
+        )
+
+    async def test_simultaneous_physical_acknowledgements_both_survive_reopen(self):
+        from custom_components.vestahome.board_settings_host import DATA_KEY as SETTINGS_KEY
+
+        rendezvous = asyncio.Barrier(2)
+
+        async def acknowledge(_hass, native, _message, **_options):
+            self.sends.append(native)
+            await rendezvous.wait()
+
+        targets = await self.configure_physical_pair(acknowledge)
+        aliases = {"flagship": "Gallery", "note": "Desk"}
+
+        def lookup(identifier, entry_id):
+            self.assertEqual(identifier, ("vestahome", entry_id))
+            return SimpleNamespace(name_by_user=aliases[entry_id])
+
+        devices = SimpleNamespace(async_get_device_by_identifier=lookup)
+        targets["flagship"].hass.data[SETTINGS_KEY] = SimpleNamespace(
+            management=SimpleNamespace(native=SimpleNamespace(devices=devices))
+        )
+        actors = {"flagship": "bob", "note": "admin"}
+        sources, permits = {}, {}
+        for board, native in self.binding.native.items():
+            sources[native] = await self.worker(
+                partial(self.save_physical_source, targets[native].product)
+            )
+            permits[native] = await self.physical_permit(board, actors[native], sources[native])
+
+        service = self.library.service
+        with patch.object(
+            service, "async_history_metadata", wraps=service.async_history_metadata
+        ) as read:
+            async with asyncio.timeout(5):
+                receipts = await asyncio.gather(
+                    *(self.execute(permit, actors[key]) for key, permit in permits.items())
+                )
+            self.assertEqual([row["state"] for row in receipts], ["published", "published"])
+            read.assert_not_called()
+        self.assertEqual([target.history_status for target in targets.values()], ["saved", "saved"])
+        state, rows = await self.reopen_physical_publications()
+        self.assertEqual(state.revision, 2)
+        self.assertCountEqual([row.target_id for row in rows], targets)
+        for row in rows:
+            native = row.target_id
+            self.assertEqual((row.source, row.product), ("physical", targets[native].product))
+            self.assertEqual(row.target_name, aliases[native])
+            record = await service.async_history_get(row.identity, state.revision)
+            self.assertEqual(
+                record.message, NoteMessage.blank() if native == "note" else LogicalMessage.blank()
+            )
+            resolve = partial(service.attribution_store.resolve, state.store_id)
+            publisher = await self.worker(partial(resolve, "publish", row.identity))
+            subject = row.identity + ":" + sources[native]["captured_utc"]
+            author = await self.worker(partial(resolve, "history_saver", subject))
+            self.assertEqual(publisher, computer_actor(actors[native]))
+            self.assertEqual(author, computer_actor("alice"))
+        for (native, permit), receipt in zip(permits.items(), receipts, strict=True):
+            self.assertEqual(await self.original(permit, actors[native]), receipt)
+            self.assertEqual(await self.execute(permit, actors[native]), receipt)
+            with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                await self.original(permit, "alice")
+        events = await self.worker(partial(service.publication_activity._read, 0))
+        self.assertCountEqual([event.entry_id for _, event in events], targets)
+        self.assertEqual(len({event.identity for _, event in events}), 2)
+        self.assertEqual(await service.async_history_metadata(), (state, rows))
+        self.assertCountEqual(self.sends, targets)
+
+    async def test_failed_physical_settlement_preserves_claim_without_resending(self):
+        from custom_components.vestahome import (
+            history_publication,
+            history_repository,
+            publication_activity,
+        )
+
+        send = AsyncMock()
+        targets = await self.configure_physical_pair(send)
+        service = self.library.service
+        source = await self.worker(partial(self.save_physical_source, "Flagship"))
+        for attempt, (owner, method, action) in enumerate(
+            (
+                (history_repository, "insert_history_entry", None),
+                (history_repository.HistoryRepository, "_advance", None),
+                (publication_activity, "append", None),
+                (history_publication, "settle_permit", None),
+                (AttributionStore, "write", "publish"),
+                (AttributionStore, "write", "history_saver"),
+                (history_repository.HistoryRepository, "_before_commit", None),
+                (history_repository.HistoryRepository, "_after_commit", None),
+            ),
+            start=1,
+        ):
+            with self.subTest(step=method, action=action):
+                permit = await self.physical_permit(BOARD, "bob", source)
+                original = getattr(owner, method)
+                injected = []
+
+                def fail_after(*args, original=original, action=action, injected=injected):
+                    result = original(*args)
+                    if action is None or args[2] == action:
+                        injected.append(True)
+                        raise OSError("synthetic settlement fault")
+                    return result
+
+                with patch.object(owner, method, autospec=True, side_effect=fail_after):
+                    self.assertEqual((await self.execute(permit, "bob"))["state"], "uncertain")
+                self.assertEqual(injected, [True])
+                self.assertEqual(targets["flagship"].history_status, "failed")
+                committed = method == "_after_commit"
+                state, rows = await self.reopen_physical_publications()
+                count = int(committed)
+                self.assertEqual((state.revision, len(rows)), (count, count))
+                stamps = await self.worker(service.attribution_store.snapshot)
+                self.assertEqual(len(stamps), count * 2)
+                events = await self.worker(partial(service.publication_activity._read, 0))
+                self.assertEqual([event.entry_id for _, event in events], ["flagship"] * count)
+                expected = dict(permit, state="published" if committed else "uncertain")
+                self.assertEqual(await self.original(permit, "bob"), expected)
+                self.assertEqual(await self.execute(permit, "bob"), expected)
+                self.assertEqual(send.await_count, attempt)
+
     async def test_physical_flagship_settles_history_attribution_and_original_together(
         self,
     ):
@@ -274,95 +438,24 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         await self.verify_physical_settlement("Note")
 
     async def verify_physical_settlement(self, product):
-        from tests.test_publish_action_adapters import coordinator_type
-
-        if product == "Note":
-            current = self.library.shared_settings.host
-            value = json.loads(json.dumps(self.value))
-            value["boards"][0]["device_type"] = product
-            value["preferred"] = None
-            await current.stop()
-            settings = SharedSettings(json.dumps(value).encode())
-            store = SharedSettingsStore(self.directory / "physical-note-settings", settings.context)
-            await self.worker(partial(store.initialize, settings, BOARDS, ZONES))
-            self.library.shared_settings = SimpleNamespace(
-                host=SharedSettingsHost(store, self.worker)
-            )
-        installation = self.library.service._history = HistoryInstallation(
-            self.directory / "history.sqlite3"
-        )
-        await self.worker(installation.initialize)
-        history = await self.worker(lambda: installation.repository)
-        attribution = self.library.service.attribution_store = AttributionStore(
-            self.directory / "attribution.sqlite3"
-        )
-        await self.worker(attribution.initialize)
         send = AsyncMock()
-        bus = Mock()
-        coordinator = coordinator_type(send)(
-            SimpleNamespace(data={}, bus=bus),
-            SimpleNamespace(entry_id="synthetic", title="Synthetic", data={"product": product}),
-            object(),
-            history_owner=self.library,
-        )
-        coordinator._schedule_refresh = lambda: None
-        coordinator._async_readback = AsyncMock()
-        coordinator._library_owner = None
-        self.target = coordinator
-        frame = encode(NoteMessage.blank()) if product == "Note" else self.message
-
-        def save_source():
-            if product == "Flagship":
-                return self.create_source_for_attribution()
-            from custom_components.vestahome.domain._library_names import (
-                SAVED_CATEGORY_ID,
-            )
-
-            context = self.request("alice", "policy")
-            draft = dict(
-                product=product,
-                collection=context["collection"],
-                generation=context["generation"],
-                command="create",
-                arguments=dict(
-                    name="Saved Note source",
-                    category_id=SAVED_CATEGORY_ID,
-                    message=NoteMessage.blank().to_data(),
-                    private=False,
-                ),
-            )
-            review = self.request("alice", "prepare", **draft)
-            saved = self.request(
-                "alice",
-                "execute",
-                **draft,
-                token=review["token"],
-                confirmed=review["confirmation_required"],
-            )
-            return self.request("alice", "get", product=product, identity=saved["references"][0][0])
-
-        async def prepare(**source):
-            return await self.send(
-                "bob",
-                "publish_prepare",
-                operation=str(uuid4()),
-                target=BOARD,
-                message=frame,
-                options={},
-                **source,
-            )
-
-        source = await self.worker(save_source)
-        stable = await prepare(source_id=source["id"])
-        journal_type = type(self.host.originals)
-        retain = journal_type.retain
+        targets = await self.configure_physical_pair(send)
+        native = product.lower()
+        board = next(key for key, value in self.binding.native.items() if value == native)
+        bus = targets[native].hass.bus
+        history = await self.worker(lambda: self.host.history.repository)
+        attribution = self.library.service.attribution_store
+        source = await self.worker(partial(self.save_physical_source, product))
+        stable = await self.physical_permit(board, "bob", source)
+        history_type = type(self.host.history)
+        retain = history_type.retain_publication_original
         retained = []
 
-        def count_retention(journal, actor, receipt, *, first):
+        def count_retention(history, actor, receipt, *, first, before_commit=None):
             retained.append(first)
-            return retain(journal, actor, receipt, first=first)
+            return retain(history, actor, receipt, first=first, before_commit=before_commit)
 
-        with patch.object(journal_type, "retain", count_retention):
+        with patch.object(history_type, "retain_publication_original", count_retention):
             settled = await self.execute(stable, "bob")
             self.assertEqual(settled["state"], "published")
         self.assertEqual(retained, [True])
@@ -375,7 +468,7 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
             ]
 
         self.assertEqual(len(publishes()), 1)
-        unknown = await prepare()
+        unknown = await self.physical_permit(board, "bob")
         with patch.object(history, "_before_commit", side_effect=OSError("rollback")):
             self.assertEqual((await self.execute(unknown, "bob"))["state"], "uncertain")
         metadata, rows = await self.worker(history.list_metadata)
@@ -399,20 +492,17 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
             ),
             computer_actor("alice"),
         )
-        lost = await prepare()
+        lost = await self.physical_permit(board, "bob", source)
         with patch.object(history, "_after_commit", side_effect=OSError("lost worker reply")):
             self.assertEqual((await self.execute(lost, "bob"))["state"], "uncertain")
-        await self.host.close()
-        self.library.connected_library.publications = type(self.host)(
-            self.library.connected_library, self.host.resolve
-        )
+        _, settled_rows = await self.reopen_physical_publications()
+        attribution = self.library.service.attribution_store
         original = await self.original(lost, "bob")
         self.assertEqual(original["state"], "published")
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
             await self.original(lost, "alice")
         self.assertEqual(await self.execute(lost, "bob"), original)
         self.assertEqual((await self.original(unknown, "bob"))["state"], "uncertain")
-        _, settled_rows = await self.worker(history.list_metadata)
         self.assertEqual(len(settled_rows), 2)
         lost_identity = next(row.identity for row in settled_rows if row != rows[0])
         self.assertEqual(
@@ -421,8 +511,18 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
             ),
             computer_actor("bob"),
         )
+        self.assertEqual(
+            await self.worker(
+                partial(
+                    attribution.resolve,
+                    metadata.store_id,
+                    "history_saver",
+                    lost_identity + ":" + source["captured_utc"],
+                )
+            ),
+            computer_actor("alice"),
+        )
         self.assertEqual(send.await_count, 3)
-        await coordinator._history.async_close()
 
     async def test_author_is_captured_before_source_deletion_independently_of_publisher(
         self,
@@ -483,7 +583,7 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         from custom_components.vestahome.history_repository import HistoryRepository
         from custom_components.vestahome.library_service import _history_request
 
-        store = HistoryRepository(self.directory / "attributed-history.sqlite3")
+        store = HistoryRepository(self.directory / "attributed-publication.sqlite3")
         store.create()
         attribution = AttributionStore(self.directory / "history-attribution.sqlite3")
         history(
@@ -563,6 +663,17 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
     async def test_uncertain_delivery_is_retained_and_never_resent(self):
         self.uncertain = True
         receipt = await self.prepare()
+
+        async def verify_claim_before_delivery():
+            self.assertEqual(self.sends, [])
+            reopened = HistoryInstallation(self.directory / "publication.sqlite3")
+            original = await self.worker(
+                partial(reopened.read_publication_original, receipt["operation"])
+            )
+            self.assertEqual(original["receipt"]["permit"], receipt["permit"])
+            self.assertEqual(original["receipt"]["state"], "uncertain")
+
+        self.before_send = verify_claim_before_delivery
         self.assertEqual((await self.execute(receipt))["state"], "uncertain")
         self.assertEqual((await self.execute(receipt))["state"], "uncertain")
         self.assertEqual(len(self.sends), 1)
@@ -586,11 +697,14 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         writes = []
         activity = []
 
-        history = HistoryInstallation(self.directory / "history.sqlite3")
+        history = HistoryInstallation(self.directory / "publication.sqlite3")
         await self.worker(history.initialize)
+        schedules = ScheduleStore(self.directory / "publication.sqlite3", history=history)
+        await self.worker(schedules.initialize)
         storage = NoteHistoryStore(
-            await self.worker(lambda: history.repository), execute=self.worker
+            await self.worker(lambda: history.repository), schedules, execute=self.worker
         )
+        await self.worker(storage.initialize_note_target)
         save = storage.async_save_with_history
 
         async def hold_reply(data, captures, **options):
@@ -681,7 +795,7 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         recovery = current | {"operation": operation, "permit": receipt["permit"]}
         hidden = await self.send("admin", "target_current", **recovery)
         self.assertEqual(hidden["message"], NoteMessage.blank().to_data())
-        self.assertEqual(hidden["note"], {"revision": 2, "favorite": False, "visible": False})
+        self.assertEqual(hidden["note"], {"revision": 2, "visible": False})
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
             await self.send("alice", "target_current", **recovery)
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):

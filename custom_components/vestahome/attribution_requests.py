@@ -4,13 +4,10 @@ from .attribution_store import COMPUTER_ACTOR, attributed
 from .author_presentation import present
 
 
-def schedule(call, store, actor, payload, *, computer=None):
+def schedule(call, store, actor, value, *, computer=None):
     if store is None or actor is None:
         return present(call(), store)
-    from .schedule_wire import parse
-
-    value = parse(payload, native_original=True)
-    op = value.get("op") if type(value) is dict else None
+    op = value["op"]
     if op not in ("create", "edit", "delete", "quiet"):
         return present(call(), store)
     action = "schedule_" + op

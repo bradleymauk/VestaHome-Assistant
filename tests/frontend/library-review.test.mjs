@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {browserUser} from './library-session.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import * as bridge from './library-review.js';
@@ -45,11 +46,12 @@ test('Production LibraryClient keeps its real receipt/codec pipeline over the sy
       :{generation:'3',references:[[identity,'2']],affected:null};
     return reply({payload:JSON.stringify({version:2,result})});
   }});
-  const client=new LibraryClient(new Set(['Blank']));client.connect({connection:{connected:true},callWS:request});await client.status();
+  const client=new LibraryClient(new Set(['Blank']));client.connect({user:browserUser(),connection:{connected:true},callWS:request});await client.status();
   const result=await client.mutate('edit',{identity,revision:'1',name:'Edited',category_id:collection});
   assert.equal(result.references[0].revision,'2');assert.equal(client.catalog,true);assert.equal(client.unresolved,false);
-  assert.deepEqual(commands.map(command=>command.op),['policy','prepare','policy','execute']);
-  assert.deepEqual(commands[1].arguments,commands[3].arguments);assert.equal(commands[3].token.nonce,nonce);
+  assert.deepEqual(commands.map(command=>command.op),['policy','direct']);
+  assert.deepEqual(commands[1].arguments,{identity,revision:'1',name:'Edited',category_id:collection});
+  assert.equal(commands[1].policy_revision,'1');assert.match(commands[1].nonce,/^[0-9a-f-]{36}$/);
 });
 test('Typed backend errors retain the production client error boundary',async()=>{
   const request=bridge.reviewLibraryTransport({origin,token,send:async()=>({ok:false,json:async()=>({error:'duplicate_name'})})});

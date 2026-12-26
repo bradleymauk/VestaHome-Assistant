@@ -58,7 +58,7 @@ def _parse(value):
             }
         )
     elif kind == "rotation":
-        rotation = SavedRotation.from_json(json.dumps(entry))
+        rotation = SavedRotation.from_json(json.dumps(entry), product=None)
         if rotation.id != value["identity"] or rotation.owner_group is not None:
             raise LibraryError("invalid_operation")
     elif kind == "rotation_category":

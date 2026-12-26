@@ -1,4 +1,6 @@
 import {LibraryPanel} from '../../custom_components/vestahome/frontend/library-panel.js';
+import {rotationPage} from './rotation-page-fixture.mjs';
+import {browserUser} from './library-session.mjs';
 import {LibraryClient,libraryError} from '../../custom_components/vestahome/frontend/library-client.js';
 import {RotationEditor} from '../../custom_components/vestahome/frontend/rotation-editor.js';
 import {RotationDraftRefresh} from '../../custom_components/vestahome/frontend/rotation-draft-refresh.js';
@@ -39,7 +41,7 @@ export async function refreshFixture({browsing=false,active=true}={}){
   const saved={id:savedId,name:'Stored rotation',revision:'1',category_id:root,private:false,ownership:{...ownership,lineage:savedId},trashed:false,can_edit:true,available:true,created_utc:'2026-11-03T12:00:00Z',definition,tags:[]};
   const state={generation:'2',revision:'7',collection,requests:[],savedRevision:'1',savedPrivate:false,sourceMode:'public',sourceGate:null,hook:null,boards:[{entry_id:'native-playground',name:'Playground',shared_board:refreshId(200)}]};
   const client=new LibraryClient(new Set(['Blank','White']));
-  client.connect({connection:observationConnection(),async callWS(command){
+  client.connect({user:browserUser(),connection:observationConnection(),async callWS(command){
     if(command.type==='vestahome/capabilities')return {boards:structuredClone(state.boards)};
     if(command.action!=='request')return {state:'ready',error:null,catalog:true,connected:true};
     const request=JSON.parse(command.payload);state.requests.push(request);await state.hook?.(request);
@@ -100,13 +102,7 @@ export async function refreshFixture({browsing=false,active=true}={}){
       case 'rotation_items':{
         const entries=state.savedPrivate?[]:[saved,...(state.moreRotations??[])].map(({definition,...row})=>row.id===savedId
           ?{...row,revision:state.savedRevision,category_id:state.savedCategory??row.category_id}:row);
-        result={format:1,generation:state.generation,entries,next:null};
-        if(request.observation_policy_revision!==undefined){
-          if(request.observation_policy_revision!==state.revision)throw libraryError('connected_unauthorized');
-          result.observation_policy_revision=state.revision;
-          if(state.moveFloors)result.move_floors=state.moveFloors;
-          result.categories={format:1,generation:state.generation,entries:[{id:root,name:'Rotations',parent:null,revision:'1'},...(state.extraCategory?[{id:refreshId(4),name:'Another',parent:root,revision:'1'}]:[])],next:null};
-        }
+        result=rotationPage(request,state,entries,[{id:root,name:'Rotations',parent:null,revision:'1'},...(state.extraCategory?[{id:refreshId(4),name:'Another',parent:root,revision:'1'}]:[])]);
         break;
       }
       case 'rotation_get':{
@@ -143,7 +139,7 @@ export async function refreshFixture({browsing=false,active=true}={}){
   const editor=Object.assign(Object.create(RotationEditor.prototype),{owner:panel,host,target,savedSelect,tab:recordNode('button'),active,epoch:1,scope:'refresh-scope',entries:structuredClone(definition.entries).reverse(),selected:definition.entries[1].id,saved:structuredClone(saved),pending:null,cleanDraft:'original clean baseline',boardsNav:{open:!browsing},rotationsNav:{open:browsing},transition:{show(){},setDisabled(){}},management:{update(){},sync(){},clear(){}},categories:{cancel(){},sync(){}}});
   editor.entries[0].message.bits[0][0]='White';editor.entries[1].transition={strategy:'column',step_size:2,step_interval_ms:75};
   editor.cleanDraft=JSON.stringify({name:saved.name,category:root,frequency:'5',duration:'20',entries:definition.entries});
-  editor.navigation=new RotationNavigation(nav,savedSelect,()=>{});editor.navigation.update([{id:root,name:'Rotations',parent:null,revision:'1'}],[saved]);editor.savedSelect.value=savedId;
+  editor.navigation=new RotationNavigation(nav,savedSelect,()=>editor.categorySelected());editor.navigation.update([{id:root,name:'Rotations',parent:null,revision:'1'}],[saved]);editor.savedSelect.value=savedId;
   editor.browser=new RotationBrowser(editor,browserHost);editor.carousel=new RotationCarousel(carouselHost,(node,value)=>panel.board(node,value));editor.draftRefresh=new RotationDraftRefresh(editor);panel.rotation=editor;panel.workspace.shadowRoot.activeElement=host.querySelector('[data-rotation-name]');panel.workspace._hass=client.hass;panel.workspace.capabilities={boards:[],observation_version:1};editor.targetPreview=new RotationTargetPreview(editor);editor.render();
   return {panel,editor,state,client,source,root,collection,savedId};
 }

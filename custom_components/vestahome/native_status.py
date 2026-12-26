@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Literal, TypedDict
 
 from .platform_setup import measure
@@ -22,6 +22,7 @@ with measure("native_status_import"):
         DataUpdateCoordinator,
         UpdateFailed,
     )
+    from homeassistant.util.dt import as_local
 
     from .board_settings_host import board_visibility_stamp
     from .const import CONF_PLAYGROUND, CONF_PRODUCT, DOMAIN
@@ -30,7 +31,12 @@ with measure("native_status_import"):
 KEY = "vestahome_native_status"
 
 type StatusKey = Literal[
-    "connection_status", "last_observation", "last_publication", "rotation", "next_publication"
+    "connection_status",
+    "last_observation",
+    "last_publication",
+    "rotation",
+    "next_publication",
+    "next_publication_summary",
 ]
 
 
@@ -38,6 +44,8 @@ class StatusProjection(TypedDict, total=False):
     """Metadata from one admitted native read."""
 
     next_publication: datetime | None
+    all_paused: bool
+    current_start: datetime | None
     rotation: str | None
     visibility_stamp: tuple[object, int] | None
     visible: bool
@@ -127,19 +135,21 @@ class NativeStatus(DataUpdateCoordinator[StatusProjection]):
                 read = NativeRead(self.hass)
                 if self.note:
                     from .domain.history import NOTE_HISTORY_TARGET
-                    from .native_projection import next_scheduled_publication
 
-                    visible, stamp, rows, targets = await read.note_schedules()
+                    (
+                        visible,
+                        stamp,
+                        next_due,
+                        all_paused,
+                        current_start,
+                    ) = await read.note_schedule_status()
                     rotation = await read.rotation_status(NOTE_HISTORY_TARGET) if visible else None
                     note, epoch = stamp
                     return (
                         {
-                            "next_publication": next_scheduled_publication(
-                                [row for row in rows if not row["private"]],
-                                targets,
-                                NOTE_HISTORY_TARGET,
-                                datetime.now(UTC),
-                            ),
+                            "next_publication": next_due,
+                            "all_paused": all_paused,
+                            "current_start": current_start,
                             "visibility_stamp": stamp,
                             "visible": visible,
                             "observed": note.last_observed_at if visible else None,
@@ -148,13 +158,19 @@ class NativeStatus(DataUpdateCoordinator[StatusProjection]):
                         if self.current() and note.visibility_epoch == epoch
                         else {}
                     )
+                if read.connected is not None and self.entry.entry_id not in read.targets.values():
+                    return {}
                 stamp = board_visibility_stamp(self.hass, self.entry.entry_id)
-                next_due = await read.next_publication(self.entry.entry_id)
+                next_due, all_paused, current_start = await read.schedule_status(
+                    self.entry.entry_id
+                )
                 rotation = await read.rotation_status(self.entry.entry_id)
                 if not self.current():
                     return {}
                 return {
                     "next_publication": next_due,
+                    "all_paused": all_paused,
+                    "current_start": current_start,
                     "rotation": rotation,
                     "visibility_stamp": stamp,
                 }
@@ -225,8 +241,12 @@ class BoardStatusSensor(CoordinatorEntity[NativeStatus], SensorEntity):
     def __init__(self, status: NativeStatus, key: StatusKey) -> None:
         super().__init__(status, context=key)
         self.key = key
-        if key in {"connection_status", "last_observation", "last_publication"}:
+        if key in {"connection_status", "last_observation", "last_publication", "next_publication"}:
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
+        if key == "next_publication":
+            # Preserve the timestamp and its unique ID for automations. A blank
+            # timestamp must remain None, even when the primary text says why.
+            self._attr_entity_registry_visible_default = False
         qualifier = "note_" if status.note else ""
         self._attr_unique_id = f"{status.entry.entry_id}_{qualifier}{key}"
         self._attr_translation_key = key
@@ -236,7 +256,7 @@ class BoardStatusSensor(CoordinatorEntity[NativeStatus], SensorEntity):
         elif key == "rotation":
             self._attr_device_class = SensorDeviceClass.ENUM
             self._attr_options = ["idle", "running", "uncertain"]
-        else:
+        elif key == "connection_status":
             self._attr_device_class = SensorDeviceClass.ENUM
             self._attr_options = ["ready", "unavailable"]
 
@@ -277,7 +297,13 @@ class BoardStatusSensor(CoordinatorEntity[NativeStatus], SensorEntity):
             return status.published
         if self.key == "rotation":
             return (status.data or {}).get("rotation")
-        return (status.data or {}).get("next_publication")
+        data = status.data or {}
+        due = data.get("next_publication")
+        if self.key == "next_publication_summary":
+            if not self.available or "next_publication" not in data:
+                return None
+            return "None scheduled" if due is None else as_local(due).strftime("%Y-%m-%d %H:%M %Z")
+        return due
 
 
 def sensors(
@@ -290,5 +316,6 @@ def sensors(
         "last_publication",
         "rotation",
         "next_publication",
+        "next_publication_summary",
     )
     return [BoardStatusSensor(status, key) for key in keys]

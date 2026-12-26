@@ -8,19 +8,27 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 from custom_components.vestahome.board_settings_host import DATA_KEY, ERRORS
+from custom_components.vestahome.connected_rotation_host import ConnectedRotationHost
 from custom_components.vestahome.domain.board_settings import BoardSettingsError, parse_request
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
-from custom_components.vestahome.domain.publication_content import encode
 from tests.test_physical_import import PhysicalImportTests
 from tests.test_schedule_authority import production_body
 
 
 class ImportFixture(PhysicalImportTests):
-    async def start(self, execute):
+    def setup_settings(self, product="Flagship"):
+        super().setup_settings(product)
+        self.library.connected_board_settings.context = lambda: self.peer_context
+
+    async def start(self, execute, identity):
+        self.peer_context = (identity.coordinator, identity.history)
         await execute(self.setUp)
         await self.asyncSetUp()
         await self.setup_import()
+        self.library.connected_rotations = ConnectedRotationHost(
+            self.library.connected_library, self.coordinators.get
+        )
         self.commits = 0
         self.originals = 0
         return {"collection": self.collection}
@@ -39,8 +47,17 @@ class ImportFixture(PhysicalImportTests):
             self.originals += 1
         if command == "physical_board_import_commit":
             self.commits += 1
+        if command == "publish_prepare":
+            assert request["target"] == self.imported_target
         with patch("custom_components.vestahome.board_native.apply_initial_settings"):
-            return await self.send("alice", command, **request)
+            result = await self.send("alice", command, **request)
+        if command == "publish_execute":
+            assert result["state"] == "published"
+            self.publication = {
+                field: request[field] for field in ("collection", "operation", "permit")
+            }
+            self.library.connected_library.publications.permits.clear()
+        return result
 
     async def prepare_retirement(self, target, note):
         frame = NoteMessage.blank() if note else LogicalMessage.blank()
@@ -53,20 +70,11 @@ class ImportFixture(PhysicalImportTests):
         coordinator.async_publish = AsyncMock(side_effect=publish)
         coordinator.async_request_refresh = AsyncMock()
         self.retirement_coordinator = coordinator
-        self.publication = dict(collection=self.collection, operation=str(uuid4()))
-        prepared = await self.send(
-            "alice",
-            "publish_prepare",
-            target=target,
-            message=encode(frame),
-            options={},
-            **self.publication,
-        )
-        self.publication["permit"] = prepared["permit"]
-        result = await self.send("alice", "publish_execute", confirmed=False, **self.publication)
-        assert result["state"] == "published"
-        self.library.connected_library.publications.permits.clear()
-        return self.publication
+        self.imported_target = target
+        self.library.target_presentation = lambda: {
+            key: ("physical", "Office", None) for key in self.coordinators
+        }
+        return {"ready": True}
 
     async def retire_actor(self):
         review = await self.send(
@@ -95,12 +103,10 @@ class ImportFixture(PhysicalImportTests):
             parse_request=parse_request,
             ERRORS=ERRORS,
         )
-        settings = root / "board_settings_websocket.py"
+        settings = root / "board_management_websocket.py"
         namespace["_Lease"] = production_body(settings, "_Lease", namespace)
         namespace["_error"] = production_body(settings, "_error", namespace)
-        read = production_body(
-            root / "board_management_websocket.py", "websocket_board_management", namespace
-        )
+        read = production_body(settings, "websocket_board_management", namespace)
         replies = []
 
         def refused(_id, _code, _message):

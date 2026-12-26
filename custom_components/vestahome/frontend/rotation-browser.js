@@ -10,9 +10,11 @@ import {recordNavigationIndex,recordPageSize} from './record-navigation.js';
 import {readRotationPreviewPage,readVisibleRotationPreviews} from './rotation-preview-reader.js';
 import {beginLibraryTiming,measureLibraryWork} from './library-timing.js';
 import {RotationBrowseMenu} from './rotation-browser-menu.js';
-import {detachDeletedRotationDraft} from './rotation-draft-refresh.js';
+import {deleteSavedRotation} from './rotation-lifecycle.js';
 import {canReadLibraryPresentation,libraryReadFailure,libraryWriteBlocked,recordReadCurrent,retainRecordPreview} from './record-read-scope.js';
 import {MAX_LIBRARY_READ_RETRIES} from './library-navigation.js';
+import {appendRotationPage} from './rotation-metadata.js';
+import {libraryRecordRotationPolicy,libraryRecordRotationMetadata} from './library-record-rotation-reader.js';
 import {libraryMoveFloor,onlyLibraryMovesSince,retainedRotationMovePreview} from './library-move-projection.js';
 
 export const ROTATION_BROWSER_PAGE_SIZE=20;
@@ -40,7 +42,8 @@ export class RotationBrowser{
   }
   more(){
     const list=this.host.querySelector('.rotation-browser-rows');
-    if(!list||!list.clientHeight||list.scrollHeight-list.scrollTop-list.clientHeight>160||this.offset+this.extent>=this.entries().length){this.morePending=false;return;}
+    if(!list||!list.clientHeight||list.scrollHeight-list.scrollTop-list.clientHeight>160
+      ||this.offset+this.extent>=this.entries().length&&!this.editor.navigation.window?.next){this.morePending=false;return;}
     this.morePending=true;
     if(!this.previewEligible()||!this.authorized()||this.readOwner||this.previewPending||this.previewDrain)return;
     this.morePending=false;this.extent+=ROTATION_BROWSER_PAGE_SIZE;return this.browse({reset:false,retainVerified:true});
@@ -99,7 +102,7 @@ export class RotationBrowser{
       const value=await editor.request('rotation_get',{identity:row.id},policy);check();
       if(value?.id!==row.id||value.revision!==row.revision||value.trashed||value.category_id!==row.category_id)throw stalePage();
       return value;
-    },current);
+    },current,{copySaved:true});
   }
   key(event){
     if(event.key==='Escape'&&this.drag){event.preventDefault();event.stopPropagation();this.finishDrag();return;}
@@ -137,12 +140,9 @@ export class RotationBrowser{
   async remove(row){
     const target={id:row.id,revision:row.revision};
     return this.enqueue(row,'delete',()=>this.editor.run(async check=>{
-      const nav=this.editor.navigation;
-      const result=await (this.editor.client??this.editor.owner.client).mutate('rotation_delete',{identity:target.id,revision:target.revision},
-        {expectedGeneration:nav.generation,expectedCollection:nav.collection,expectedPolicyRevision:nav.policyRevision,requestDelta:true});check();
-      if(result.status!=='committed')return;
       // Deleting a saved source does not discard its current editable draft.
-      detachDeletedRotationDraft(this.editor,[target]);
+      const result=await deleteSavedRotation(this.editor,target,this.editor.navigation,check);
+      if(!result)return;
       if(this.editor.savedSelect.value===target.id)this.editor.savedSelect.value='';
       if(!result.delta||!await this.editor.applyBrowseRotationDelta(result,row,null,check))await this.editor.refreshSources(check);
     }));
@@ -171,14 +171,15 @@ export class RotationBrowser{
     this.paintRows(staged,selected,reset);
     return [...this.records.values()];
   }
-  retainMoveDefinition(prior,row,deleting,proof=null){
+  adoptMetadataChange(prior,row,proof=null){
     const previous=this.records.get(row.id);
-    if(!deleting&&previous?.revision===prior.revision&&previous.category_id===prior.category_id){
-      this.records.set(row.id,{...previous,...row});
+    if(previous?.revision===prior.revision&&previous.category_id===prior.category_id){
+      if(row.trashed)this.records.delete(row.id);
+      else this.records.set(row.id,{...previous,...row});
       const verified=this.verified;
       // The caller has checked this exact one-step metadata-only commit and its
       // fresh closing policy. It changed no occurrence or unrelated definition.
-      if(verified&&proof?.definition_unchanged===true&&proof.collection===verified.collection
+      if(verified&&proof&&(row.trashed||proof.definition_unchanged===true)&&proof.collection===verified.collection
         &&proof.policy_revision===verified.policyRevision&&proof.base_generation===verified.generation
         &&/^[0-9]+$/.test(proof.generation)&&BigInt(proof.generation)===BigInt(verified.generation)+1n)
         this.verified={...verified,generation:proof.generation};
@@ -223,6 +224,20 @@ export class RotationBrowser{
       const current=recordReadCurrent(owner,owner.library,()=>this.previewRead===read&&!read.retired&&editor.epoch===editorEpoch&&editor.active&&editor.rotationsNav.open);
       const check=()=>{if(!current()||!this.previewEligible())throw Object.assign(new Error('Rotation browser changed.'),{code:'owned_cancelled'});};
       try{
+        const nav=editor.navigation,window=nav.window;
+        if(window?.next&&this.offset+this.extent>nav.items.length){
+          const client=editor.client??owner.client;
+          const valid=()=>{check();if(nav.window!==window||window.category!==nav.selected)throw stalePage();};
+          let more;
+          try{more=await appendRotationPage(client,valid,nav,{window,entries:nav.items});}
+          catch(error){
+            if(['invalid_page_cursor','invalid_library_response'].includes(error.code))throw stalePage();
+            throw error;
+          }
+          for(const row of more.entries.slice(nav.items.length))libraryRecordRotationMetadata(row,false);
+          await libraryRecordRotationPolicy(client,window,valid);valid();
+          nav.update(nav.categories,more.entries,{...window,window:more.window});
+        }
         await this.read(check,{...request,preview:read});
         if(!this.retryBrowse)this.previewRetries=0;
       }

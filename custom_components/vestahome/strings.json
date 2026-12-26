@@ -6,10 +6,17 @@
       "connection_status": {"name": "Board availability", "state": {"ready": "Ready", "unavailable": "Unavailable"}},
       "last_observation": {"name": "Last successful observation"},
       "last_publication": {"name": "Last successful publication"},
-      "next_publication": {"name": "Next scheduled publication"},
-      "rotation": {"name": "Rotation status", "state": {"idle": "Idle", "running": "Running", "uncertain": "Delivery uncertain"}}
+      "next_publication": {"name": "Next scheduled publication time"},
+      "next_publication_summary": {"name": "Next scheduled publication"},
+      "rotation": {"name": "Rotation status", "state": {"idle": "None active", "running": "Running", "uncertain": "Delivery uncertain"}}
     },
-    "calendar": {"schedule": {"name": "Publication schedule"}},
+    "calendar": {
+      "schedule": {"state": {"off": "None scheduled", "on": "In progress"}},
+      "schedule_scheduled": {"state": {"off": "Scheduled", "on": "In progress"}},
+      "schedule_paused": {"state": {"off": "Paused", "on": "In progress"}},
+      "schedule_in_progress": {"state": {"off": "In progress", "on": "In progress"}},
+      "schedule_hidden": {"state": {"off": "Hidden", "on": "Hidden"}}
+    },
     "binary_sensor": {
       "connection": {"name": "Connection"}
     },
@@ -121,7 +128,7 @@
       }
     },
     "error": {
-      "invalid_name": "Enter a name between 1 and 256 characters.",
+      "invalid_name": "Enter a name between 1 and 100 characters.",
       "invalid_board_id": "Enter the Board ID copied from the Vestaboard app.",
       "invalid_area": "Choose an existing Home Assistant Room before continuing.",
       "delivery_uncertain": "Enablement was not confirmed. Do not repeat it automatically. Check the board and retain any returned key before trying again.",

@@ -6,8 +6,10 @@ from contextlib import closing
 from unittest.mock import Mock, patch
 from uuid import UUID, uuid4
 
+from custom_components.vestahome import rotation_records
 from custom_components.vestahome.attribution_retention import _library_organization_keys
 from custom_components.vestahome.attribution_store import AttributionStore
+from custom_components.vestahome.connected_library_records import ConnectedRecords
 from custom_components.vestahome.connected_library_repository import ConnectedLibraryRepository
 from custom_components.vestahome.connected_library_wire import dispatch
 from custom_components.vestahome.diagnostic_storage import snapshot
@@ -22,10 +24,180 @@ from custom_components.vestahome.domain.rotations import (
     RotationTransition,
 )
 from custom_components.vestahome.domain.saved_rotation import ROOT_ID
+from custom_components.vestahome.library_metadata_pages import bounded_page
 from tests.test_connected_library import ConnectedLibraryFixture, Fence
 
 
 class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
+    def test_save_checks_sources_and_previous_definition_once_per_transaction(self):
+        for product, frame in (("Flagship", LogicalMessage.blank()), ("Note", NoteMessage.blank())):
+            scope = {"product": "Note"} if product == "Note" else {}
+            for actor in ("controller", "alice"):
+                name = f"{product} {actor}"
+                board = self.create_product_board("alice", name, product)
+                identity = str(uuid4())
+                for revision in ("0", "1"):
+                    with self.subTest(product=product, actor=actor, revision=revision):
+                        definition = BoardRotation(
+                            tuple(
+                                RotationEntry(uuid4(), UUID(board["id"]), frame) for _ in range(2)
+                            ),
+                            product=product,
+                        )
+                        request = dict(
+                            **scope,
+                            command="rotation_save",
+                            generation=self.generation(),
+                            arguments=dict(
+                                identity=identity,
+                                revision=revision,
+                                category_id=ROOT_ID,
+                                name=name,
+                                definition=rotation_json.to_data(definition),
+                            ),
+                        )
+                        with (
+                            patch.object(
+                                ConnectedRecords,
+                                "active_rotation_sources",
+                                autospec=True,
+                                side_effect=ConnectedRecords.active_rotation_sources,
+                            ) as sources,
+                            patch.object(
+                                rotation_records, "read", wraps=rotation_records.read
+                            ) as read,
+                        ):
+                            prepared = self.request(actor, "prepare", **request)
+                            self.assertEqual(
+                                (sources.call_count, read.call_count), (1, int(revision))
+                            )
+                            token = prepared["token"]
+                            receipt = self.request(
+                                actor,
+                                "execute",
+                                **request,
+                                token=token,
+                                confirmed=prepared["confirmation_required"],
+                                delta=1,
+                            )
+                            self.assertEqual(
+                                (sources.call_count, read.call_count), (2, 2 * int(revision))
+                            )
+                            self.assertEqual(
+                                len(receipt.pop("delta")["rotations"]), int(revision) + 1
+                            )
+                            self.repository = ConnectedLibraryRepository(
+                                self.repository.database._path, self.text
+                            )
+                            self.repository.validate_startup()
+                            original = self.request(actor, "reconcile", token=token, **scope)
+                            self.assertEqual(original, receipt)
+                            self.assertEqual(sources.call_count, 2)
+                        stored = self.query(actor, "rotation_get", identity=identity, **scope)
+                        self.assertEqual(stored["definition"], request["arguments"]["definition"])
+
+    def test_private_copy_with_public_members_retains_tags_and_privacy_after_restart(self):
+        for product, frame in (("Flagship", LogicalMessage.blank()), ("Note", NoteMessage.blank())):
+            with self.subTest(product=product):
+                scope = {"product": product} if product == "Note" else {}
+
+                def save(arguments, scope=scope):
+                    request = dict(
+                        **scope,
+                        command="rotation_save",
+                        arguments=arguments,
+                        generation=self.generation(),
+                    )
+                    token = self.request("alice", "prepare", **request)["token"]
+                    receipt = self.request(
+                        "alice", "execute", **request, token=token, confirmed=False
+                    )
+                    return token, receipt
+
+                boards = [
+                    self.create_product_board("alice", product + n, product) for n in ("One", "Two")
+                ]
+                definition = rotation_json.to_data(
+                    BoardRotation(
+                        tuple(RotationEntry(uuid4(), UUID(x["id"]), frame) for x in boards),
+                        product=product,
+                    )
+                )
+                source, copy = str(uuid4()), str(uuid4())
+                tags = ["Straße", "Office", "Café", "東京", "Été"]
+                save(
+                    dict(
+                        identity=source,
+                        revision="0",
+                        name="Private",
+                        category_id=ROOT_ID,
+                        definition=definition,
+                        private=True,
+                        tags=tags,
+                    )
+                )
+                original = self.query("alice", "rotation_get", identity=source, **scope)
+                token, receipt = save(
+                    dict(
+                        identity=copy,
+                        revision="0",
+                        name="Separate name",
+                        category_id=ROOT_ID,
+                        definition=original["definition"],
+                        private=original["private"],
+                        tags=original["tags"],
+                    )
+                )
+                self.repository = ConnectedLibraryRepository(
+                    self.repository.database._path, self.text
+                )
+                self.repository.validate_startup()
+                self.assertEqual(self.request("alice", "reconcile", token=token, **scope), receipt)
+                for identity in (source, copy):
+                    stored = self.query("alice", "rotation_get", identity=identity, **scope)
+                    self.assertCountEqual(stored["tags"], tags)
+                    self.assertTrue(stored["private"])
+                    with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                        self.query("bob", "rotation_get", identity=identity, **scope)
+
+    def test_observed_recent_category_cursor_keeps_the_explicit_product(self):
+        category = str(uuid4())
+        self.execute(
+            "alice",
+            "rotation_add_category",
+            dict(identity=category, parent=ROOT_ID, name="Second category"),
+        )
+        policy = self.request("alice", "policy")
+
+        def small_rail(rows, project, limit, **kwargs):
+            return bounded_page(rows, project, 1, **kwargs)
+
+        for product in ("Note", "Flagship"):
+            with patch("custom_components.vestahome.rotation_queries.bounded_page", small_rail):
+                first = self.query(
+                    "alice",
+                    "rotation_items",
+                    product=product,
+                    limit=256,
+                    cursor=None,
+                    sort="recent",
+                    tags=[],
+                    match_all=False,
+                    trashed=False,
+                    observation_policy_revision=policy["policy_revision"],
+                )["categories"]
+            cursor = first["next"]
+            self.assertIsNotNone(cursor)
+            second = self.query(
+                "alice", "rotation_categories", product=product, limit=100, cursor=cursor
+            )
+            self.assertEqual(
+                [row["id"] for row in first["entries"] + second["entries"]],
+                sorted([ROOT_ID, category]),
+            )
+            with self.assertRaisesRegex(LibraryError, "stale_rotation_cursor"):
+                self.query("alice", "rotation_categories", limit=100, cursor=cursor)
+
     def test_browser_rotation_windows_and_originals_on_fresh_mixed_product_store(self):
         writes = []
         for product, frame in (("Flagship", LogicalMessage.blank()), ("Note", NoteMessage.blank())):
@@ -41,7 +213,7 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
                     identity=identity,
                     revision="0",
                     category_id=ROOT_ID,
-                    name=f"{product} saved Rotation {index}",
+                    name="Shared title" if index else f"{product} saved Rotation 0",
                     definition=definition,
                     tags=["FixtureTag", "Straße"] if not index else [],
                 )
@@ -71,7 +243,8 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
                     policy_revision=policy["policy_revision"],
                 )
                 exact = self.query("controller", "rotation_category_review", **review)
-                self.assertEqual(exact["rotations"], 2)
+                self.assertEqual(exact["rotations"], 4)
+                self.assertEqual(exact["folders"], 0)
                 self.assertEqual(exact["category"]["id"], ROOT_ID)
                 source = next(identity for kind, identity, _, _ in writes if kind == product)
                 target = self.query(
@@ -82,7 +255,7 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
                 counts = self.query(
                     "controller", "rotation_category_counts", product=product, limit=1, cursor=None
                 )
-                self.assertEqual(counts["entries"][0]["active_count"], exact["rotations"])
+                self.assertEqual(counts["entries"][0]["active_count"], 2)
                 with self.assertRaisesRegex(LibraryError, "stale_generation"):
                     self.query(
                         "controller", "rotation_category_review", **(review | {"generation": "0"})
@@ -106,6 +279,13 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
                     [identity for kind, identity, _, _ in writes if kind == product],
                 )
                 self.assertIsNone(second["next"])
+                other_product = "Note" if product == "Flagship" else "Flagship"
+                with self.assertRaisesRegex(LibraryError, "stale_rotation_cursor"):
+                    self.query(
+                        "controller",
+                        "rotation_items",
+                        **(page | {"product": other_product, "cursor": first["next"]}),
+                    )
                 recent_page = page | {"sort": "recent"}
                 observed_recent = self.query(
                     "controller",
@@ -162,9 +342,9 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
             self.assertEqual(match["entry"]["id"], identity)
             self.assertNotIn("definition", match["entry"])
             other = "Note" if product == "Flagship" else "Flagship"
-            blocked = self.query("controller", "rotation_find_name", product=other, **lookup)
-            self.assertTrue(blocked["blocked"])
-            self.assertIsNone(blocked["entry"])
+            opposite = self.query("controller", "rotation_find_name", product=other, **lookup)
+            self.assertFalse(opposite["blocked"])
+            self.assertIsNone(opposite["entry"])
             preview = self.query(
                 "controller",
                 "rotation_get",
@@ -220,7 +400,7 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
         with closing(self.repository.database._connect(readonly=True)) as connection:
             self.assertEqual(
                 connection.execute(
-                    "SELECT count(*) FROM rotations WHERE json_type(payload,'$.tags') IS NOT NULL"
+                    "SELECT count(*) FROM rotation_definitions WHERE json_type(payload,'$.tags') IS NOT NULL"
                 ).fetchone(),
                 (0,),
             )
@@ -293,7 +473,7 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
             self.assertIsNone(lookup("bob")["entry"])
             self.assertFalse(lookup("bob")["blocked"])
             opposite = lookup("alice", product="Note")
-            self.assertTrue(opposite["blocked"])
+            self.assertFalse(opposite["blocked"])
             self.assertIsNone(opposite["entry"])
             self.assertIsNone(
                 lookup("alice", editing=saved["id"], revision=saved["revision"])["entry"]
@@ -396,6 +576,73 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertTrue(
             all(floor == observed["generation"] for floor in observed["move_floors"].values())
         )
+
+    def test_shared_rotation_folders_invalidate_both_rails_once_after_commit(self):
+        signals = []
+        self.repository._refresh_notify = signals.append
+
+        def write(scope, command, **arguments):
+            request = dict(
+                **scope, command=command, arguments=arguments, generation=self.generation()
+            )
+            token = self.request("controller", "prepare", **request)["token"]
+            execute = dict(request, token=token, confirmed=True)
+            signals.clear()
+            with patch.object(self.repository, "_before_commit", side_effect=RuntimeError):
+                with self.assertRaises(RuntimeError):
+                    self.request("controller", "execute", **execute)
+            self.assertEqual(signals, [])
+            receipt = self.request("controller", "execute", **execute)
+            self.assertEqual(self.request("controller", "execute", **execute), receipt)
+            self.assertEqual(signals, [("library", "note_library")])
+
+        for scope in ({}, {"product": "Note"}):
+            folder = str(uuid4())
+            write(scope, "rotation_add_category", identity=folder, name="Shared", parent=ROOT_ID)
+            write(
+                scope,
+                "rotation_update_category",
+                identity=folder,
+                name="Renamed",
+                revision="1",
+                parent=ROOT_ID,
+            )
+            for product, frame in (
+                ("Flagship", LogicalMessage.blank()),
+                ("Note", NoteMessage.blank()),
+            ):
+                definition = BoardRotation(
+                    tuple(RotationEntry(uuid4(), BLANK_SOURCE_ID, frame) for _ in range(2)),
+                    product=product,
+                )
+                arguments = dict(
+                    identity=str(uuid4()),
+                    revision="0",
+                    category_id=folder,
+                    name=f"{product} {folder}",
+                    definition=rotation_json.to_data(definition),
+                )
+                request = dict(
+                    command="rotation_save", arguments=arguments, generation=self.generation()
+                )
+                if product == "Note":
+                    request["product"] = product
+                token = self.request("controller", "prepare", **request)["token"]
+                self.request("controller", "execute", token=token, confirmed=False, **request)
+            write(scope, "rotation_delete_category", identity=folder, revision="2")
+            for product in ("Flagship", "Note"):
+                page = self.query(
+                    "controller",
+                    "rotation_items",
+                    product=product,
+                    limit=64,
+                    cursor=None,
+                    tags=[],
+                    trashed=False,
+                    match_all=False,
+                )
+                self.assertTrue(page["entries"])
+                self.assertTrue(all(row["category_id"] == ROOT_ID for row in page["entries"]))
 
     def test_passive_rotation_lifecycle_proves_revisions_visibility_and_shared_folders(self):
         def commit(command, arguments, scope, actor="controller"):
@@ -557,6 +804,218 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
             self.query("alice", "rotation_items", **denied)
 
+    def test_exact_occurrence_presentation_authorizes_private_source_before_loading_its_frame(self):
+        from custom_components.vestahome import rotation_records
+        from custom_components.vestahome.connected_library_records import ConnectedRecords
+        from custom_components.vestahome.domain.library import SAVED_CATEGORY_ID
+        from custom_components.vestahome.domain.saved_rotation import SavedRotation
+
+        access = self.authority.capture(self.actors["alice"])
+        for product, frame in (("Flagship", LogicalMessage.blank()), ("Note", NoteMessage.blank())):
+            with self.subTest(product=product):
+                scope = {"product": product} if product == "Note" else {}
+                arguments = dict(
+                    name=f"{product} private source",
+                    category_id=SAVED_CATEGORY_ID,
+                    message=frame.to_data(),
+                    private=True,
+                )
+                request = dict(
+                    **scope,
+                    command="create",
+                    arguments=arguments,
+                    generation=self.generation(),
+                )
+                token = self.request("alice", "prepare", **request)["token"]
+                created = self.request("alice", "execute", token=token, confirmed=False, **request)
+                source = UUID(created["references"][0][0])
+                saved = SavedRotation(
+                    str(uuid4()),
+                    f"{product} retained Rotation",
+                    BoardRotation(
+                        tuple(RotationEntry(uuid4(), source, frame) for _ in range(2)),
+                        product=product,
+                    ),
+                    owner_group=access.principal.group,
+                    revision=1,
+                )
+
+                def retain(catalog, saved=saved):
+                    # A saved capture is readable independently of the current source.
+                    rotation_records.write(
+                        catalog.records, saved, creator="alice", lineage=saved.id
+                    )
+
+                self.repository._transaction(
+                    retain, write=True, access=access, before_commit=access.check
+                )
+                fields = dict(**scope, identity=saved.id, presentation=True)
+                with patch.object(
+                    ConnectedRecords, "item", side_effect=AssertionError("Private frame decoded")
+                ):
+                    blocked = self.query("bob", "rotation_get", **fields)
+                self.assertEqual(blocked["definition"], rotation_json.to_data(saved.definition))
+                self.assertEqual(len(blocked["occurrences"]), len(saved.definition.entries))
+                self.assertTrue(
+                    all(
+                        "source_name" not in row and not row["private"]
+                        for row in blocked["occurrences"]
+                    )
+                )
+                admitted = self.query("alice", "rotation_get", **fields)
+                self.assertEqual(len(admitted["occurrences"]), len(saved.definition.entries))
+                self.assertTrue(
+                    all(
+                        row["source_name"] == arguments["name"] and row["private"]
+                        for row in admitted["occurrences"]
+                    )
+                )
+
+    def test_exact_view_and_lifecycle_admit_private_rotation_before_loading_definition(self):
+        for product, frame in (("Flagship", LogicalMessage.blank()), ("Note", NoteMessage.blank())):
+            with self.subTest(product=product):
+                scope = {"product": product} if product == "Note" else {}
+                value = dict(
+                    identity=str(uuid4()),
+                    revision="0",
+                    category_id=ROOT_ID,
+                    name=f"{product} private Rotation",
+                    definition=rotation_json.to_data(
+                        BoardRotation(
+                            tuple(RotationEntry(uuid4(), BLANK_SOURCE_ID, frame) for _ in range(2)),
+                            product=product,
+                        )
+                    ),
+                    private=True,
+                )
+                create = dict(
+                    **scope, command="rotation_save", arguments=value, generation=self.generation()
+                )
+                token = self.request("alice", "prepare", **create)["token"]
+                self.request("alice", "execute", **create, token=token, confirmed=False)
+                target = dict(identity=value["identity"], revision="1")
+                delete = dict(
+                    **scope,
+                    command="rotation_delete",
+                    arguments=target,
+                    generation=self.generation(),
+                )
+                with patch(
+                    "custom_components.vestahome.rotation_records.read",
+                    side_effect=AssertionError("Unauthorized Rotation decoded"),
+                ):
+                    with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                        self.query("bob", "rotation_get", **scope, identity=target["identity"])
+                    policy_revision = self.request("bob", "policy")["policy_revision"]
+                    for identity, revision in (
+                        (target["identity"], "1"),
+                        (target["identity"], "4"),
+                        (str(uuid4()), "1"),
+                    ):
+                        preview = self.query(
+                            "bob",
+                            "rotation_get",
+                            **scope,
+                            identity=identity,
+                            preview_revision=revision,
+                            policy_revision=policy_revision,
+                        )
+                        self.assertEqual(preview, dict(policy_revision=policy_revision, entry=None))
+                    stale = self.query(
+                        "alice",
+                        "rotation_get",
+                        **scope,
+                        identity=target["identity"],
+                        preview_revision="4",
+                        policy_revision=self.request("alice", "policy")["policy_revision"],
+                    )
+                    self.assertIsNone(stale["entry"])
+                    with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                        self.request("bob", "prepare", **delete)
+                    token = self.request("alice", "prepare", **delete)["token"]
+                self.request("alice", "execute", **delete, token=token, confirmed=False)
+                target["revision"] = "2"
+                with patch(
+                    "custom_components.vestahome.rotation_records.read",
+                    side_effect=AssertionError("Unauthorized archived Rotation decoded"),
+                ):
+                    for action in ("rotation_restore", "rotation_purge"):
+                        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                            self.request(
+                                "bob",
+                                "prepare",
+                                **scope,
+                                command=action,
+                                arguments=target,
+                                generation=self.generation(),
+                            )
+
+    def test_rotation_source_admission_binds_product_and_visibility_in_shared_category(self):
+        from contextlib import nullcontext
+
+        from custom_components.vestahome.connected_library_commands import ConnectedCommands
+        from custom_components.vestahome.connected_library_records import ConnectedRecords
+        from custom_components.vestahome.domain.library import SAVED_CATEGORY_ID
+        from custom_components.vestahome.rotation_commands import RotationCommands
+
+        for product, frame in (("Flagship", LogicalMessage.blank()), ("Note", NoteMessage.blank())):
+            with self.subTest(product=product):
+                scope = {"product": product} if product == "Note" else {}
+                create = dict(
+                    **scope,
+                    command="create",
+                    arguments=dict(
+                        name=f"{product} source",
+                        category_id=SAVED_CATEGORY_ID,
+                        message=frame.to_data(),
+                        private=True,
+                    ),
+                    generation=self.generation(),
+                )
+                token = self.request("alice", "prepare", **create)["token"]
+                receipt = self.request("alice", "execute", **create, token=token, confirmed=False)
+                identity, revision = receipt["references"][0]
+                other = "Note" if product == "Flagship" else "Flagship"
+
+                def admitted(actor, requested, worker_product, shared_category, identity=identity):
+                    access = self.authority.capture(self.actors[actor])
+
+                    def check(catalog):
+                        owner = ConnectedCommands(
+                            catalog, access, new_id=self.repository.new_id, now=self.repository.now
+                        )
+                        with owner.records.shared_category_scope(shared_category):
+                            (source,) = RotationCommands(owner)._source_ownerships(
+                                [identity], requested
+                            )
+                            return source
+
+                    worker = (
+                        self.repository.note_scope() if worker_product == "Note" else nullcontext()
+                    )
+                    with worker:
+                        return self.repository._transaction(check, access=access)
+
+                with patch.object(
+                    ConnectedRecords, "item", side_effect=AssertionError("Source frame decoded")
+                ):
+                    for category in (None, SAVED_CATEGORY_ID):
+                        self.assertTrue(admitted("alice", product, other, category).private)
+                        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                            admitted("bob", product, other, category)
+                        with self.assertRaisesRegex(LibraryError, "unavailable_rotation_source"):
+                            admitted("alice", other, other, category)
+                delete = dict(
+                    **scope,
+                    command="delete",
+                    arguments=dict(identity=identity, revision=revision),
+                    generation=self.generation(),
+                )
+                token = self.request("alice", "prepare", **delete)["token"]
+                self.request("alice", "execute", **delete, token=token, confirmed=False)
+                with self.assertRaisesRegex(LibraryError, "unavailable_rotation_source"):
+                    admitted("alice", product, product, None)
+
     def test_storage_diagnostics_report_counts_and_exact_owned_file_sizes(self):
         active = self.create(name="Active fixture")
         deleted = self.create(name="Deleted fixture")
@@ -574,7 +1033,12 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertEqual(value["stores"]["library"], self.repository.database._path.stat().st_size)
         self.assertEqual(
             value["total_bytes"],
-            self.repository.database._path.stat().st_size + audit.path.stat().st_size,
+            self.repository.database._path.stat().st_size
+            + audit.path.stat().st_size
+            + (self.directory / "roles.sqlite3").stat().st_size,
+        )
+        self.assertEqual(
+            set(value["stores"]), {"library", "publication", "attribution", "settings", "roles"}
         )
         self.assertNotIn("private", json.dumps(value))
         self.assertFalse((self.directory / "templates.sqlite3").exists())
@@ -626,7 +1090,10 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
                         confirmed=False,
                     )
                 )
-                with patch("custom_components.vestahome.attribution_store.LIMIT", 1):
+                with (
+                    patch("custom_components.vestahome.attribution_store.LIMIT", 1),
+                    patch.object(audit, "attach", side_effect=AssertionError("Unrelated store")),
+                ):
                     result = json.loads(
                         dispatch(
                             self.repository,
@@ -681,7 +1148,10 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
                         confirmed=False,
                     )
                 )
-                with patch("custom_components.vestahome.attribution_store.LIMIT", 1):
+                with (
+                    patch("custom_components.vestahome.attribution_store.LIMIT", 1),
+                    patch.object(audit, "attach", side_effect=AssertionError("Unrelated store")),
+                ):
                     result = json.loads(
                         dispatch(
                             self.repository,
@@ -732,7 +1202,10 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
                         confirmed=False,
                     )
                 )
-                with patch("custom_components.vestahome.attribution_store.LIMIT", 1):
+                with (
+                    patch("custom_components.vestahome.attribution_store.LIMIT", 1),
+                    patch.object(audit, "attach", side_effect=AssertionError("Unrelated store")),
+                ):
                     result = json.loads(
                         dispatch(
                             self.repository,
@@ -1180,6 +1653,18 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertEqual(self.request("alice", "reconcile", token=prepared["token"]), result)
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
             self.request("bob", "reconcile", token=prepared["token"])
+        with closing(self.repository.database._connect(readonly=True)) as connection:
+            for table in ("rotation_definitions", "rotation_sources", "rotation_tag_keys"):
+                self.assertIsNone(
+                    connection.execute(
+                        f"SELECT 1 FROM {table} WHERE rotation_id=?", (identity,)
+                    ).fetchone()
+                )
+            self.assertIsNotNone(
+                connection.execute(
+                    "SELECT 1 FROM rotation_definitions WHERE rotation_id=?", (other["id"],)
+                ).fetchone()
+            )
         self.assertIsNone(audit.resolve(collection, "rotation_delete", deleted_key))
         self.assertEqual(audit.resolve(collection, "rotation_save", other_key), "alice")
 
@@ -1209,7 +1694,10 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
             ),
         )
         removed = self.execute_with_delta(
-            "admin", "rotation_delete_category", dict(identity=identity, revision="2")
+            "admin",
+            "rotation_delete_category",
+            dict(identity=identity, revision="2"),
+            confirmed=True,
         )
         self.assertEqual(removed["delta"]["rotation_category_counts"], dict(folders=0, rotations=1))
 
@@ -1306,11 +1794,10 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
             confirmed=False,
             delta=1,
         )
-        with patch.object(
-            self.repository, "_transaction", wraps=self.repository._transaction
-        ) as run:
+        database = self.repository.database
+        with patch.object(database, "_connect", wraps=database._connect) as opened:
             result = self.request("alice", "execute", **request)
-        run.assert_called_once()
+        opened.assert_called_once_with(readonly=False)
         self.assertEqual(result["affected"], 1)
         self.assertEqual(result["references"], [])
         delta = result["delta"]
@@ -1763,7 +2250,9 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
         )
         value = self.query("admin", "rotation_get", identity=value["id"])
         self.execute("admin", "rotation_delete", self.item_arguments(value))
-        self.execute("admin", "rotation_delete_category", dict(identity=parent, revision="1"))
+        self.execute(
+            "admin", "rotation_delete_category", dict(identity=parent, revision="1"), confirmed=True
+        )
         value = self.query("admin", "rotation_get", identity=value["id"])
         self.assertTrue(value["trashed"])
         self.assertEqual(value["category_id"], ROOT_ID)
@@ -1821,9 +2310,8 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
                 generation=generation,
                 policy_revision=policy["policy_revision"],
             )
-            self.assertEqual(
-                self.query(actor, "rotation_category_review", **review)["rotations"], visible
-            )
+            with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                self.query(actor, "rotation_category_review", **review)
             counts = self.query(actor, "rotation_category_counts", limit=32, cursor=None)
             self.assertEqual(
                 next(row["active_count"] for row in counts["entries"] if row["id"] == category),
@@ -2061,6 +2549,12 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertFalse(reviewed["available"])
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
             self.retag("bob", rotation, ["No"])
+        owner_detail = self.query("owner", "rotation_get", identity=rotation["id"])
+        owner_summary = self.query("owner", "rotation_metadata", identity=rotation["id"])
+        self.assertTrue(owner_summary["can_edit"])
+        self.assertEqual(owner_detail["can_edit"], owner_summary["can_edit"])
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            self.prepare("owner", "rotation_delete", self.item_arguments(rotation))
         args = dict(identity=rotation["id"], revision=rotation["revision"], tags=["Owner"])
         prepared, generation = self.prepare("owner", "rotation_set_tags", args)
         self.assertTrue(prepared["confirmation_required"])

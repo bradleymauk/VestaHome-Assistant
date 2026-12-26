@@ -74,11 +74,13 @@ class ConnectedPlaygroundPublicationTests(
     execute = publication_tests.ConnectedPublicationTests.execute
     original = publication_tests.ConnectedPublicationTests.original
 
-    async def virtual(self, *, initialized=True, action_provider=None):
-        installed = HistoryInstallation(self.directory / "history.sqlite3")
+    async def virtual(self, *, initialized=True, action_provider=None, history=None):
+        installed = history or HistoryInstallation(self.directory / "publication.sqlite3")
         self.library.service._history = installed
         if initialized:
-            await self.worker(installed.initialize)
+            await self.worker(
+                installed.initialize if history is None else installed.validate_startup
+            )
             self.records = await self.worker(lambda: installed.repository)
             self.audit = AttributionStore(self.directory / "action-attribution.sqlite3")
             await self.worker(self.audit.initialize)
@@ -358,7 +360,7 @@ class ConnectedPlaygroundPublicationTests(
     async def test_first_publication_initializes_history_and_settles_the_original(self):
         target = await self.virtual(initialized=False)
         prepared = await self.prepare_virtual()
-        self.assertFalse((self.directory / "history.sqlite3").exists())
+        self.assertFalse((self.directory / "publication.sqlite3").exists())
         result = await self.execute(prepared)
         self.assertEqual(result["state"], "published")
         self.assertEqual(await self.original(prepared), result)

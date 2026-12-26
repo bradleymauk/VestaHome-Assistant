@@ -5,10 +5,27 @@ import asyncio
 import probatio
 from homeassistant.components import websocket_api
 
-from .board_settings_host import DATA_KEY
-from .board_settings_websocket import LEASE, _error, _Lease
+from .board_settings_host import DATA_KEY, ERRORS
 from .const import DOMAIN
 from .domain.board_settings import BoardSettingsError, parse_request
+
+LEASE = "vestahome_board_settings_request"
+
+
+class _Lease:
+    def __init__(self):
+        self.active = True
+
+    def __call__(self):
+        self.active = False
+
+
+def _error(connection, message_id, code):
+    connection.send_error(
+        message_id,
+        code if code in ERRORS else "settings_unavailable",
+        "Board settings were not confirmed. Reload Settings before saving again.",
+    )
 
 
 @websocket_api.websocket_command(
@@ -23,6 +40,7 @@ async def websocket_board_management(hass, connection, msg):
         "read",
         "read_workspace",
         "save",
+        "save_target",
         "set_startup",
         "finish",
         "keep_current",
@@ -55,24 +73,11 @@ async def websocket_board_management(hass, connection, msg):
 
         admission()
         request = None if read else parse_request(msg["settings"])
-        virtual = action == "save" and type(request) is dict and "target" in request
-        operation = "read" if read else action
         token = NATIVE_ACTOR.set(getattr(user, "id", None))
         try:
-            if virtual:
-                result = await owner.run_management(
-                    lambda: management.virtual_settings(request, admission),
-                    admission,
-                    affects_native_state=False,
-                )
-            elif action == "read_workspace":
-                result = await owner.run_management(
-                    lambda: management.workspace(admission), admission
-                )
-            else:
-                result = await owner.run_management(
-                    lambda: management.dispatch(operation, request, admission), admission
-                )
+            result = await owner.run_management(
+                lambda: management.dispatch(action, request, admission), admission
+            )
         finally:
             NATIVE_ACTOR.reset(token)
         admission()

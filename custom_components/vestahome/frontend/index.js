@@ -16,7 +16,7 @@ import {authorBadge,ASSISTANT_AUTHOR} from './author-badge.js';
 import {WorkspaceErrorOverlay} from './workspace-error.js';
 import {retainReconnectDraft,restoreReconnectDraft} from './reconnect-draft.js';
 import {boardFeedback} from './board-feedback.js';
-import {boardDisplayName,boardIdentity,installBoardTargetPicker,visibleConfiguredTargets} from './board-identity.js';
+import {boardDisplayName,boardIdentity,installBoardTargetPicker,visibleConfiguredTargets,workspaceTargets} from './board-identity.js';
 import {brandMark} from './brand-mark.js';
 import {ThemedTitles} from './themed-tooltip.js';
 import {DashboardHandoff,DASHBOARD_ACTION_LABEL} from './dashboard-handoff.js';
@@ -28,7 +28,7 @@ import {publicationControls} from './publication-controls.js';
 import {installBoardColors} from './board-editor-colors.js';
 import {bindBoardEditorPointer,boardCellAt,boardEditingSurface,routeBoardEditorKey} from './board-editor-input.js';
 import {NotePlayground} from './note-playground.js';
-import {VIRTUAL_NOTE_STARTUP_ENTRY_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,noteBoardIdentity,physicalNoteTargets,readCurrentNote,readNoteSnapshot} from './note-board-settings.js';
+import {VIRTUAL_NOTE_STARTUP_ENTRY_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,noteBoardIdentity,readCurrentNote,readNoteSnapshot} from './note-board-settings.js';
 import {BOARD_SETTINGS_TEXT} from './settings-text.js';
 import {renderNotePreview} from './board-renderer.js';
 class VestaHomeWorkspace extends VestaHomeView {
@@ -63,7 +63,7 @@ class VestaHomeWorkspace extends VestaHomeView {
       <header><span data-brand></span><h1>VestaHome Assistant</h1></header>
       <main><span data-name hidden></span>
       <section class="panel" aria-label="${UI_LABELS.LiveBoardHeading}"><div class="heading live-heading"><select data-picker aria-label="${UI_LABELS.WorkspaceBoardLabel}"></select></div><div class="workspace-board"><div class="board" data-current role="img" aria-describedby="read-health"></div><nav class="board-action-rail" aria-label="Live board actions"><button type="button" data-add-dashboard disabled aria-label="${DASHBOARD_ACTION_LABEL}" title="${DASHBOARD_ACTION_LABEL}">${actionIcon('addDashboard')}</button><button type="button" data-favorite-board disabled aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"/></svg></button><button data-refresh title="refresh" aria-label="refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v6h-6M20 10a8 8 0 1 0 0 5"/></svg></button></nav></div><div class="foot"><span id="read-health" class="muted" data-health role="status" aria-atomic="true"></span></div></section>
-      <section class="panel"><div class="heading"><h2 data-playground-heading>${UI_LABELS.Playground}</h2><span class="accent">editable</span></div>
+      <section class="panel"><div class="heading"><h2 data-playground-heading>${UI_LABELS.Playground}</h2></div>
       <div class="workspace-board">${boardEditingSurface('position')}<nav class="board-action-rail" data-guide-host aria-label="Playground help"></nav></div>
       <div id="position" class="sr-only" aria-live="polite"></div>
       <div class="actions command-bar" aria-label="Board commands">
@@ -144,7 +144,6 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.managePanel=new ManagePanel(this,this.historyPanel,this.schedulePanel);
     this.settingsPanel=new SettingsPanel(this);
     this.liveFavorite=new LiveBoardFavorite(this);
-    this.wireNoteActions();
     this.update();
   }
   get specialBit(){return this.notePlayground?.active?'Heart':super.specialBit;}
@@ -159,19 +158,20 @@ class VestaHomeWorkspace extends VestaHomeView {
     const session=this.session,draft=this.draft;
     if(!session.canSend||this.publicationReview?.open)return;
     const generation=session.generation,revision=draft.revision,target=session.entryId;
-    const quiet=session.quietBlocked,uncertain=session.state?.publish_status==='delivery_uncertain';
+    const uncertainDelivery=()=>session.state?.publish_status==='delivery_uncertain';
+    const quiet=session.quietBlocked,uncertain=uncertainDelivery();
     const current=()=>this.isConnected!==false&&this.session===session&&session.generation===generation
       &&session.entryId===target&&session.canSend&&!this.notePlayground?.active&&this.draft===draft&&draft.revision===revision
-      &&session.quietBlocked===quiet&&(session.state?.publish_status==='delivery_uncertain')===uncertain;
+      &&session.quietBlocked===quiet&&uncertainDelivery()===uncertain;
     try{
       const options=this.readTransition();
       if(quiet||uncertain){
-        const frame=draft.message(),name=this.capabilities.boards?.find(board=>board.entry_id===target)?.name;
+        const frame=draft.message(),board=this.capabilities.boards?.find(board=>board.entry_id===target);
         const approved=await this.showWorkspacePublicationReview({
           title:uncertain?'Review a new publication attempt?':'Publish during Quiet Hours?',
           help:[uncertain?'The previous delivery is uncertain. Approving sends this draft as a new attempt.':'',
             quiet?'Quiet Hours approval applies to this publication only.':''].filter(Boolean).join(' '),
-          details:name,approve:UI_LABELS.PublishNow,
+          details:board&&boardDisplayName(board,this.hass),approve:UI_LABELS.PublishNow,
           paint:host=>this.paintBoard(host,frame.bits.flat(),this.capabilities.display),
         });
         if(!approved||!current()||JSON.stringify(this.readTransition())!==JSON.stringify(options))return;
@@ -195,32 +195,22 @@ class VestaHomeWorkspace extends VestaHomeView {
       title:quiet?'Publish during Quiet Hours?':'Acknowledge the original publication?',
       help:quiet?'Approve this captured draft for one publication.':
         'Check the current board before clearing the original. This will not resend the draft.',
-      details:target.name,
+      details:boardDisplayName(target,this.hass),
       approve:quiet?UI_LABELS.PublishNow:'acknowledge uncertainty',
       paint:host=>renderNotePreview(host,frame.bits.flat(),this.capabilities.display,boardDisplayName(target,this.hass)),
     });
   }
 
-  wireNoteActions(){
-    const q=selector=>this.shadowRoot.querySelector(selector);
-    for(const [selector,action] of [
-      ['[data-library]',button=>this.openNoteLibrary(button)],
-      ['[data-save-board]',button=>this.openNoteLibrary(button,'saved')],
-      ['[data-open-manage]',button=>this.managePanel.openForNote(button,this.notePlayground.loadCaptured(),
-        !this.notePlayground.physicalTarget&&this.schedulePanel.client.pendingNoteSchedule?'scheduled':'history',
-        this.notePlayground.physicalTarget?.entry_id)],
-      ['[data-refresh]',()=>this.notePlayground.refresh(review=>review?this.showPhysicalNoteReview(review):this.libraryPanel.ownedUi.confirmCurrentReview(
-        'Acknowledge the unknown publication outcome after reviewing the current Note. This will not resend the draft.',
-      ))],
-    ]){
-      const button=q(selector),flagship=button.onclick;
-      button.onclick=event=>this.notePlayground.active
-        ?this.notePlayground.canBrowse&&action(button)
-        :flagship?.call(button,event);
-    }
-  }
-  openNoteLibrary(trigger,view){
-    return this.libraryPanel.openLibraryForNote(trigger,()=>this.draft.message(),this.notePlayground.loadCaptured(),view);
+  confirmMissingOriginal(owner,review){
+    if(owner===this.notePlayground)return review?this.showPhysicalNoteReview(review):this.libraryPanel.ownedUi.confirmCurrentReview(
+      'Acknowledge the unknown publication outcome after reviewing the current Note. This will not resend the draft.',
+    );
+    return this.showWorkspacePublicationReview({
+      title:'Acknowledge the original publication?',
+      help:'Delivery is uncertain. Review Current before clearing the original. This will not resend the draft.',
+      approve:'acknowledge uncertainty',
+      paint:host=>this.paintBoard(host,review.current.bits.flat(),this.capabilities.display),
+    });
   }
   selectEditorTarget(target){
     const note=this.notePlayground;
@@ -308,7 +298,7 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.stopPreview();
     this.stopCurrentMotion();
     this.libraryPanel?.closeNoteLibrary();
-    this.managePanel?.closeNoteHistory();
+    this.managePanel?.closeEditor();
     if(retire)note.reset();else note.close();
     this.draft=this.flagshipDraft;
     this.switchTransitionSettings('Flagship');
@@ -345,17 +335,12 @@ class VestaHomeWorkspace extends VestaHomeView {
     setText(this.notice,note.notice||(note.requiresDirectPublicationReview
       ?'Delivery was not confirmed. Refresh Current before deciding whether to publish again.':''));
     this.dashboardHandoff?.sync();
-    q('[data-library]').disabled=!note.canBrowse;
-    q('[data-save-board]').disabled=!note.canBrowse;
     q('[data-open-manage]').disabled=!note.canBrowse;
     q('[data-schedule]').disabled=!note.canSchedule;
-    this.refresh.disabled=!note.canRefresh;
+    this.updateLiveBoardAction();
     const scheduled=this.schedulePanel?.scheduledMode;
     this.send.disabled=scheduled?!this.schedulePanel.canSubmitInline(note):!note.canPublish;
-    this.send.title=scheduled&&this.schedulePanel.inlinePending(note)?INLINE_SCHEDULE_RECOVERY
-      :(scheduled?UI_LABELS.ScheduleActionTooltip:UI_LABELS.PublishActionTooltip).replace('{0}',boardDisplayName(note.physicalTarget??noteBoardIdentity(note.snapshot),this.hass));
-    this.refresh.title=UI_LABELS.RefreshCurrentBoard;
-    this.refresh.setAttribute('aria-label',UI_LABELS.RefreshCurrentBoard);
+    this.syncPublicationLabels(this.currentBoardLabel);
   }
   syncLiveBoardConnectivity(){
     if(!this.current?.dataset)return;
@@ -369,9 +354,21 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.current.title={stale:'Last observed board is stale',offline:'Board is unavailable',
       virtual:'Virtual Playground is available',connected:'Board is connected'}[state];
   }
+  get currentBoardIdentity(){
+    const note=this.notePlayground;
+    return note?.active?note.physicalTarget??noteBoardIdentity(note.snapshot):super.currentBoardIdentity;
+  }
+  syncPublicationLabels(name){
+    if(!this.send)return;
+    const note=this.notePlayground,scheduled=this.schedulePanel?.scheduledMode;
+    this.send.title=scheduled&&note?.active&&this.schedulePanel.inlinePending(note)?INLINE_SCHEDULE_RECOVERY
+      :(scheduled?UI_LABELS.ScheduleActionTooltip:UI_LABELS.PublishActionTooltip).replace('{0}',name);
+    const schedule=this.shadowRoot.querySelector('[data-schedule]');
+    if(schedule)schedule.title=UI_LABELS.ScheduleActionTooltip.replace('{0}',name);
+  }
   paintCurrentVisual(cells) {
     const note=this.notePlayground;
-    if(note?.active)renderNotePreview(this.current,cells,this.capabilities.display,boardDisplayName(note.physicalTarget??noteBoardIdentity(note.snapshot),this.hass));
+    if(note?.active)renderNotePreview(this.current,cells,this.capabilities.display,this.currentBoardLabel);
     else super.paintCurrentVisual(cells);
   }
   switchTransitionSettings(product) {
@@ -385,12 +382,9 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.stepSize.value=size;this.stepDelay.value=delay;
     this.updateTransitionControls();
   }
-  applyPhysicalNoteMetadata(snapshot,source){
-    const note=this.notePlayground;
-    const baseline=this.physicalNoteCapabilities?.owner===source?this.physicalNoteCapabilities.boards:source.note_boards;
-    this.physicalNoteCapabilities={owner:this.capabilities,boards:baseline};
-    const boards=physicalNoteTargets(this.physicalNoteCapabilities.boards,snapshot);
-    this.capabilities.note_boards=boards;
+  reconcilePhysicalNote(){
+    const note=this.notePlayground,boards=this.capabilities.note_boards;
+    note?.retainPhysicalDrafts(boards);
     if(note?.physicalTarget){
       const board=boards.find(row=>row.entry_id===note.physicalTarget.entry_id);
       if(!note.updatePhysicalTarget(board))this.leaveNotePlayground();
@@ -426,11 +420,10 @@ class VestaHomeWorkspace extends VestaHomeView {
     if(!this.picker||!this.capabilities)return;
     this.liveFavorite?.sync();
     const hass=this.hass,admin=hass?.user?.is_admin===true;
-    const rows=visibleConfiguredTargets(this.capabilities)
+    const rows=workspaceTargets(this)
       .map(board=>({...board,id:board.entry_id}));
-    if(this.notePlayground?.available)
-      rows.push({id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,...noteBoardIdentity(this.notePlayground.snapshot)});
-    const missing=this.entryId&&!rows.some(row=>row.id===this.entryId)?this.entryId:null;
+    const hidden=this.boardSettings?.boards?.some(board=>board.entry_id===this.entryId&&board.visible===false);
+    const missing=this.entryId&&!hidden&&!rows.some(row=>row.id===this.entryId)?this.entryId:null;
     // Selection changes only sync the trigger. Rebuild for changed rows or authority.
     const key=JSON.stringify([admin,hass?.user?.id,missing,rows.map(row=>[row.id,boardIdentity(row,hass).outerHTML])]);
     if(this.boardPicker?.isConnected&&this.boardPickerKey===key&&this.boardPickerConnection===hass?.connection){
@@ -459,7 +452,7 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.copyGeneration=(this.copyGeneration||0)+1;this.copyOrigin=this.input;
     this.copyDialog.querySelector('#copy-title').textContent='Copy selection';
     this.copyDialog.querySelector('#copy-help').textContent='Press Ctrl+C / Command+C to copy this logical selection, including colors. Paste it into a VestaHome board.';
-    this.copyText.value=this.draft.copy(this.capabilities.display);
+    this.copyText.value=this.draft.copy();
     if(!this.copyDialog.open)this.copyDialog.showModal();this.copyText.focus();this.copyText.select();
   }
   buildTransitionControls() {
@@ -496,10 +489,10 @@ class VestaHomeWorkspace extends VestaHomeView {
   }
   buildAlignmentControls() {
     const group=document.createElement('div');group.className='alignment-controls';group.setAttribute('role','group');group.setAttribute('aria-label',UI_LABELS.AlignmentLabel);
-    const scope=document.createElement('div');scope.className='publish-mode alignment-scope';scope.setAttribute('role','group');scope.setAttribute('aria-label','Alignment scope');
+    const scope=document.createElement('div');scope.className='publish-mode alignment-scope';scope.setAttribute('role','group');scope.setAttribute('aria-label',UI_LABELS.AlignmentScope);
     let rowMode=false;
     const vertical=[];
-    for(const [label,alignRows] of [['board',false],['row',true]]){
+    for(const [label,alignRows] of [[UI_LABELS.AlignmentBoard,false],[UI_LABELS.AlignmentRow,true]]){
       const button=document.createElement('button');button.type='button';button.textContent=label;button.setAttribute('aria-pressed',String(!alignRows));
       button.onclick=()=>{rowMode=alignRows;for(const choice of scope.children)choice.setAttribute('aria-pressed',String(choice===button));for(const action of vertical)action.disabled=rowMode;};
       scope.append(button);
@@ -595,7 +588,7 @@ class VestaHomeWorkspace extends VestaHomeView {
     }
     try {
       const count=this.draft.indices().length,value=this.draft.cells[this.draft.caret];
-      event.clipboardData.setData('text/plain',this.draft.copy(this.capabilities.display));
+      event.clipboardData.setData('text/plain',this.draft.copy());
       if(cut)this.edit(()=>this.draft.fill('Blank'));else this.error.textContent='';
       this.copyNotice.textContent=count===1?(cut?EDIT_TEXT.cut(value):EDIT_TEXT.copied(value)):(cut?EDIT_TEXT.cutRange(count):EDIT_TEXT.copiedRange(count));
     } catch {this.error.textContent=EDIT_TEXT.clipboardUnavailable;}
@@ -624,11 +617,9 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.renderPreview();
     this.syncNotePlayground();
     if(!this.send||this.notePlayground?.active)return;
-    const board=this.capabilities?.boards.find(board=>board.entry_id===this.entryId);
-    const target=board?boardDisplayName(board,this.hass):'Playground';
     const scheduled=this.schedulePanel?.scheduledMode;
-    this.send.title=(scheduled?UI_LABELS.ScheduleActionTooltip:UI_LABELS.PublishActionTooltip).replace('{0}',target);
-    const schedule=this.shadowRoot.querySelector('[data-schedule]');if(schedule){schedule.disabled=false;schedule.title=UI_LABELS.ScheduleActionTooltip.replace('{0}',target);}
+    this.syncPublicationLabels(this.currentBoardLabel);
+    const schedule=this.shadowRoot.querySelector('[data-schedule]');if(schedule)schedule.disabled=false;
     this.setDisabled(this.send,!this.session.canSend||Boolean(scheduled&&(this.schedulePanel.working||this.schedulePanel.client.pending)),
       scheduled?'.publish-group .inline-schedule-date .schedule-calendar-field > button':undefined);
     this.syncEditorTarget();

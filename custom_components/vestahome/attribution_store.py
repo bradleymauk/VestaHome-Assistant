@@ -27,6 +27,7 @@ _BOARD_RECORD_ACTIONS = ("create", "delete", "move", "overwrite", "rename", "res
 _ROTATION_RECORD_ACTIONS = (
     "rotation_delete",
     "rotation_move",
+    "rotation_rename",
     "rotation_restore",
     "rotation_save",
     "rotation_set_tags",
@@ -41,6 +42,7 @@ _CATEGORY_METADATA_ACTIONS = frozenset(
         "rotation_update_category",
     }
 )
+_LIBRARY_ONLY = _CATEGORY_ONLY_MOVES | _CATEGORY_METADATA_ACTIONS
 _CURRENT = ContextVar("vestahome_attribution", default=None)
 PUBLICATION_ACTOR = ContextVar("vestahome_publication_actor", default=None)
 NATIVE_ACTOR = ContextVar("vestahome_native_actor", default=None)
@@ -80,6 +82,14 @@ def prepare(connection, existing_store=None, *, ensure=False):
     """Attach before BEGIN; every database must participate in super-journal commit."""
     current = _CURRENT.get()
     if current is not None:
+        # Category operations only write Library rows and the original receipt.
+        # Purges still attach to retire old stamps even though they add none.
+        if current[2] in _LIBRARY_ONLY and existing_store is None and not ensure:
+            if connection.execute("PRAGMA main.journal_mode").fetchone() != (
+                "delete",
+            ) or connection.execute("PRAGMA main.synchronous").fetchone() != (3,):
+                _fail()
+            return
         current[0].attach(connection)
     elif existing_store is not None and (
         ensure or existing_store.path.exists() or existing_store.marker.exists()
@@ -135,7 +145,7 @@ def commit(connection, scope, result=None):
     current = _CURRENT.get()
     if current is not None:
         store, actor, action, subject, creator, saver = current
-        if action in _CATEGORY_ONLY_MOVES | _CATEGORY_METADATA_ACTIONS | _PURGE_ACTIONS:
+        if action in _LIBRARY_ONLY or action in _PURGE_ACTIONS:
             # These operations keep their authorized receipts independently.
             return
         if (
@@ -182,34 +192,30 @@ class AttributionStore:
         if not self.path.is_absolute():
             _fail()
 
-    def _plain(self):
-        for parent in self.path.parents:
-            if parent.exists() and (
-                parent.is_symlink()
-                or not parent.is_dir()
-                or getattr(parent.lstat(), "st_file_attributes", 0)
-                & stat.FILE_ATTRIBUTE_REPARSE_POINT
-            ):
-                _fail()
-        if self.path.exists() and (
-            self.path.is_symlink()
-            or not stat.S_ISREG(self.path.lstat().st_mode)
-            or getattr(self.path.lstat(), "st_file_attributes", 0)
-            & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    @staticmethod
+    def _metadata(path, *, directory=False):
+        try:
+            metadata = path.lstat()
+        except FileNotFoundError:
+            return None
+        expected_type = stat.S_ISDIR if directory else stat.S_ISREG
+        if not expected_type(metadata.st_mode) or (
+            getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
         ):
             _fail()
+        return metadata
 
     def initialize(self):
         _off_loop()
-        self._plain()
         try:
-            if self.path.exists():
+            for parent in self.path.parents:
+                self._metadata(parent, directory=True)
+            database = self._metadata(self.path)
+            registration = self._metadata(self.marker)
+            if database is not None:
                 if (
-                    not self.marker.is_file()
-                    or self.marker.is_symlink()
-                    or getattr(self.marker.lstat(), "st_file_attributes", 0)
-                    & stat.FILE_ATTRIBUTE_REPARSE_POINT
-                    or self.marker.stat().st_size != len(REGISTRATION)
+                    registration is None
+                    or registration.st_size != len(REGISTRATION)
                     or self.marker.read_bytes() != REGISTRATION
                 ):
                     _fail()
@@ -223,7 +229,7 @@ class AttributionStore:
                 ):
                     _fail()
                 return
-            if self.marker.exists() or self.marker.is_symlink() or self.path.is_symlink():
+            if registration is not None:
                 _fail()
             self.path.parent.mkdir(parents=True, exist_ok=True)
             # Exclusive reservation makes an interrupted initialization fail closed.
@@ -250,35 +256,19 @@ class AttributionStore:
             _fail()
 
     def attach(self, connection):
-        from .board_settings_store import ATTACHED_SCHEMA, BoardSettingsStore
-        from .domain.board_settings import BoardSettingsError
-
         self.initialize()
         # URI mode forbids re-creating a file removed between admission and ATTACH.
         connection.execute(
             "ATTACH DATABASE ? AS actor_metadata", (self.path.as_uri() + "?mode=rw",)
         )
         root = self.path.parent.resolve()
-        settings = BoardSettingsStore.for_content(root)
         for row in connection.execute("PRAGMA database_list"):
             schema = row[1]
             if not row[2]:
                 _fail()
             path = Path(row[2])
-            if path.parent.resolve() != root:
-                # The canonical Board Settings child is the only nonsibling
-                # settlement participant. Preserve the path and device fence.
-                try:
-                    if (
-                        schema != ATTACHED_SCHEMA
-                        or path.absolute() != settings.path
-                        or not settings._exists()
-                        or path.stat().st_dev != self.path.stat().st_dev
-                    ):
-                        _fail()
-                    settings._validate_schema(connection, ATTACHED_SCHEMA)
-                except BoardSettingsError:
-                    _fail()
+            if path.parent.resolve() != root or path.stat().st_dev != self.path.stat().st_dev:
+                _fail()
             if not re.fullmatch(r"[A-Za-z_]+", schema):
                 _fail()
             if connection.execute(f"PRAGMA {schema}.journal_mode").fetchone() != ("delete",):

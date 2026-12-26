@@ -34,6 +34,22 @@ class SlotOutcome(StrEnum):
     SKIPPED = "skipped"
 
 
+class FirstSlotOutcome(StrEnum):
+    """The retained initial delivery, independent of later playback or run status."""
+
+    PUBLISHED = "published"
+    SKIPPED = "rotation_source"
+    BLOCKED = "blocked"
+    UNCERTAIN = "delivery_uncertain"
+    EMPTY = "rotation_empty"
+    MINIMUM = "rotation_minimum"
+
+    def schedule_reason(self, *, manual: bool) -> str:
+        if self is FirstSlotOutcome.BLOCKED and not manual:
+            return "rotation_conflict"
+        return self.value
+
+
 def _is_identity(value: object, *, allow_zero: bool = False) -> bool:
     return isinstance(value, UUID) and (allow_zero or value.int != 0)
 
@@ -72,10 +88,12 @@ class RunRecord:
     revision: int = 0
     status: RunStatus = RunStatus.ACTIVE
     slots: tuple[RunSlot, ...] = ()
+    source: str = "physical"
 
     def __post_init__(self) -> None:
         if (
             not _is_identity(self.id)
+            or self.source not in ("physical", "playground")
             or not _is_identity(self.target, allow_zero=True)
             or not _is_identity(self.group)
             or type(self.revision) is not int
@@ -133,6 +151,26 @@ class RunRecord:
     @property
     def last(self) -> RunSlot | None:
         return self.slots[-1] if self.slots else None
+
+    @property
+    def first_outcome(self) -> FirstSlotOutcome:
+        if self.slots and self.slots[0].slot == 0:
+            match self.slots[0].outcome:
+                case SlotOutcome.PUBLISHED:
+                    return FirstSlotOutcome.PUBLISHED
+                case SlotOutcome.SKIPPED:
+                    return FirstSlotOutcome.SKIPPED
+                case SlotOutcome.BLOCKED:
+                    return FirstSlotOutcome.BLOCKED
+                case SlotOutcome.UNCERTAIN | SlotOutcome.CLAIMED:
+                    return FirstSlotOutcome.UNCERTAIN
+        if self.status == RunStatus.EMPTY:
+            return FirstSlotOutcome.EMPTY
+        if self.status == RunStatus.INTERRUPTED:
+            return FirstSlotOutcome.MINIMUM
+        if self.status == RunStatus.BLOCKED:
+            return FirstSlotOutcome.BLOCKED
+        return FirstSlotOutcome.UNCERTAIN
 
 
 def valid_name(value: object) -> bool:

@@ -9,8 +9,8 @@ from time import perf_counter
 from unittest.mock import patch
 
 from custom_components.vestahome import rotation_records
-from custom_components.vestahome.domain import saved_rotation
-from custom_components.vestahome.domain.saved_rotation import SavedRotation
+from custom_components.vestahome.domain import rotation_json
+from custom_components.vestahome.domain.saved_rotation import SavedRotationDecoder
 from tools.bulk_execution_probe import BulkProfile
 from tools.delete_latency_probe import Fixture, check_probe_toolchain
 from tools.validate import deny_network
@@ -20,15 +20,18 @@ class RotationProfile(BulkProfile):
     """Attribute codec and index churn without recording contents or SQL arguments."""
 
     def statement_label(self, sql):
+        if sql.startswith("SELECT "):
+            if "rotation_definitions" in sql:
+                return "rotation.definition_read"
+            if " FROM rotations " in sql:
+                return "rotation.read"
         for prefix, label in (
             ("DELETE FROM rotation_sources", "rotation.sources.delete"),
             ("DELETE FROM rotation_tag_keys", "rotation.tags.delete"),
             ("INSERT INTO rotations", "rotation.write"),
             ("UPDATE rotations", "rotation.update"),
-            (
-                "SELECT id,category_id,revision,owner_group,private,created_utc,payload,deleted",
-                "rotation.read",
-            ),
+            ("INSERT INTO rotation_definitions", "rotation.definition_write"),
+            ("UPDATE rotation_definitions", "rotation.definition_write"),
         ):
             if sql.startswith(prefix):
                 return label
@@ -41,8 +44,8 @@ class RotationProfile(BulkProfile):
             for owner, name, label in (
                 (rotation_records, "read", "rotation.decode"),
                 (rotation_records, "write", "rotation.full_write"),
-                (SavedRotation, "to_storage_json", "rotation.encode"),
-                (saved_rotation, "_decode_saved_rotation", "rotation.from_json"),
+                (rotation_json, "to_json", "rotation.encode"),
+                (SavedRotationDecoder, "definition", "rotation.from_json"),
             ):
                 stack.enter_context(
                     patch.object(owner, name, self.wrap(label, getattr(owner, name)))

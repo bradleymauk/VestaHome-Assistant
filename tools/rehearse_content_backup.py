@@ -81,7 +81,7 @@ def rehearse():
             admin("backup", "--directory", str(original), "--destination", str(bundle), *flags)
         )
         results.append(admin("validate", "--bundle", str(bundle)))
-        # Advance all four original stores and verify the bundle stays unchanged.
+        # Advance each original content scope and verify that the bundle stays unchanged.
         results.append(run([fixture, str(package), str(original), "mutate"]))
         results.append(run([fixture, str(package), str(bundle), "verify"]))
         results.append(run([fixture, str(package), str(original), "verify-original"]))

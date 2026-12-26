@@ -1,15 +1,34 @@
 """Strict administrator scheduling requests on the retained Library worker."""
 
-import hashlib
 import json
 from datetime import UTC, datetime
+from functools import cached_property, partial
 
 from .domain.history import identity
 from .domain.scheduling import LIMIT, REPEAT, ScheduleError, local_time
+from .schedule_schema import occurrence_kind
 from .schedule_store import encode, pairs
 
 MUTATIONS = ("create", "edit", "delete", "quiet", "publish_now", "resume")
 NATIVE_SCHEDULE_MAX_BYTES = 256 * 1024
+
+
+class NativeSchedulePayload:
+    """One bounded decode for routing, direct admission and the retained worker."""
+
+    def __init__(self, payload):
+        self.value = decode_request(payload, NATIVE_SCHEDULE_MAX_BYTES)
+
+    @cached_property
+    def schedule(self):
+        # Other operations on this socket have their own closed request shapes.
+        return validate_request(self.value, native_original=True)
+
+
+def native_request(payload):
+    if type(payload) is not NativeSchedulePayload:
+        payload = NativeSchedulePayload(payload)
+    return payload.schedule
 
 
 def decode_request(payload, maximum_bytes=16384):
@@ -49,9 +68,18 @@ def validate_request(
             expected = {"op", "store_id", "generation", "id"}
         elif op == "original" and native_original:
             expected = {"op", "request"}
-            original = validate_request(request["request"])
-            if original["op"] not in MUTATIONS:
+            original = request["request"]
+            if (
+                type(original) is not dict
+                or set(original) != {"op", "request_id", "store_id", "fingerprint"}
+                or original["op"] not in MUTATIONS
+                or type(original["fingerprint"]) is not str
+                or len(original["fingerprint"]) != 64
+                or any(c not in "0123456789abcdef" for c in original["fingerprint"])
+            ):
                 raise ValueError()
+            identity(original["store_id"])
+            identity(original["request_id"])
         elif op == "original" and allow_original:
             expected = {"op", "store_id", "operation"}
             identity(request["operation"])
@@ -161,13 +189,37 @@ def public(value):
                     "reason",
                 )
             }
+            | {"content_kind": occurrence_kind(entry)}
             for entry in value["entries"]
         ],
     }
 
 
-def dispatch(store, payload, timezone, *, now=None, is_visible=None, before_commit=None):
-    request = parse(payload, maximum_bytes=NATIVE_SCHEDULE_MAX_BYTES, native_original=True)
+def dispatch(
+    store,
+    payload,
+    timezone,
+    *,
+    now=None,
+    is_visible=None,
+    before_commit=None,
+    attribution=None,
+    actor=None,
+    computer=None,
+):
+    from .attribution_requests import schedule
+
+    request = native_request(payload)
+    return schedule(
+        partial(_dispatch, store, request, timezone, now, is_visible, before_commit),
+        attribution,
+        actor,
+        request,
+        computer=computer,
+    )
+
+
+def _dispatch(store, request, timezone, now, is_visible, before_commit):
     op = request["op"]
     if op in MUTATIONS and op != "publish_now":
         # The write owns the current store, policy and generation checks.
@@ -199,10 +251,7 @@ def dispatch(store, payload, timezone, *, now=None, is_visible=None, before_comm
             raise ScheduleError("schedule_store_changed")
         operation = original["request_id"]
         receipt = next((row for row in snapshot["receipts"] if row["id"] == operation), None)
-        if (
-            receipt
-            and receipt["fingerprint"] != hashlib.sha256(encode(original).encode()).hexdigest()
-        ):
+        if receipt and receipt["fingerprint"] != original["fingerprint"]:
             raise ScheduleError("schedule_operation_reused")
         if before_commit is not None:
             before_commit()

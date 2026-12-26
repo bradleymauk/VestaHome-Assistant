@@ -79,11 +79,20 @@ async def _prepare(hass):
     observer = getattr(library, "native_room_observer", None)
     if observer is not None:
         await observer.pause_for_backup()
+    # A provider may already be awaiting ACK without a SQL job in the queue.
+    # Both hook variants must join it before touching role or gateway authority.
+    async with library.service.publication_backup_barrier():
+        await _arm(hass, library, owner, connected)
+
+
+async def _arm(hass, library, owner, connected):
     if connected is not None:
         await connected.begin_backup()
     if owner is None:
         if connected is not None:
             await connected.pause_without_computers()
+        else:
+            await library.service.async_pause_for_backup()
         return
     application = getattr(owner.library, "board_configuration", None)
     if application is not None:
@@ -118,6 +127,8 @@ async def async_post_backup(hass):
     if owner is None:
         if connected is not None:
             await connected.resume_without_computers()
+        else:
+            library.service.backup_paused = False
         observer = getattr(library, "native_room_observer", None)
         if observer is not None:
             observer.resume_after_backup()

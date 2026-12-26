@@ -80,11 +80,11 @@ export function paintProjectionCount(button,count,caption,value){
 
 // Rehost existing nodes only: admission, receipts and command handlers stay owned
 // by the panel. The layout overlay never dispatches or retries an operation.
-export function installLibraryRecoverySurface(root,layout,{label,focusTarget}){
+export function installLibraryRecoverySurface(root,footer,{label,focusTarget}){
   const host=document.createElement('section');host.dataset.libraryRecovery='';host.hidden=true;
   host.setAttribute('role','region');host.setAttribute('aria-label',label);
   for(const selector of ['[data-error]','[data-status]','.outcome'])host.append(root.querySelector(selector));
-  layout.append(host);
+  footer.append(host);
   const sync=()=>{
     const notice=host.querySelector('.rotation-notice'),original=notice?.querySelector('[data-check-original-publication]');
     const rotation=notice&&!notice.hidden&&(notice.querySelector('[data-rotation-status]')?.textContent.trim()||original&&!original.hidden);
@@ -178,7 +178,7 @@ export function refreshInlineCategoryPicker(select) {
   const prior=select.selectionPickerTrigger?.parentElement;
   const items=[...select.options].filter(option=>!Object.hasOwn(option.dataset,'categoryAdd'))
     .map(option=>({id:option.value,name:option.textContent}));
-  const action=select.libraryCategoryAdd?{label:SAVE_CATEGORY_ADD,accessibleLabel:'Add category',run:select.libraryCategoryAdd}:null;
+  const action=select.libraryCategoryAdd?{label:'add category',accessibleLabel:'Add category',run:select.libraryCategoryAdd}:null;
   const picker=selectionPicker(select,{groups:[{areas:items}],label:select.getAttribute('aria-label'),action,scrollOptionsHeight:260,
     renderItem:item=>{const text=select.ownerDocument.createElement('span');text.textContent=item.name;return text;}});
   picker.classList.add('library-category-picker');
@@ -186,7 +186,7 @@ export function refreshInlineCategoryPicker(select) {
 }
 
 export function installSaveCategoryAction(dialog,onAdd,help) {
-  const select=dialog.querySelector('[data-category]');dialog.dataset.saveBoard='';select.title=help;installCategoryAddOption(select,onAdd);return select;
+  const select=dialog.querySelector('[data-category]');dialog.dataset.saveBoard='';select.title=help;installCategoryAddOption(select,onAdd);if(!select.selectionPickerTrigger)refreshInlineCategoryPicker(select);return select;
 }
 
 export function libraryRailPreference(storage=()=>globalThis.window?.localStorage) {
@@ -245,8 +245,9 @@ export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=f
   for(const type of ['dragend','drop'])root.addEventListener(type,stopDrag);
   const style=document.createElement('style');style.textContent=`
     .desktop-library [data-library-layout]{position:relative;}
-    .desktop-library [data-library-recovery]{position:absolute;inset-block-start:12px;inset-inline-end:12px;inset-inline-start:calc(var(--library-rail,170px) + 30px);z-index:4;box-sizing:border-box;max-height:calc(100% - 24px);overflow:auto;display:flex;flex-direction:column;gap:8px;padding:12px;background:var(--vh-surface-window);border:1px solid var(--divider-color);border-radius:8px;overflow-wrap:anywhere;}
-    .desktop-library [data-library-layout].flat>[data-library-recovery]{inset-inline-start:12px;}
+    .desktop-library [data-library-recovery]{grid-column:1/-1;display:flex;flex-direction:column;gap:8px;overflow-wrap:anywhere;}
+    .desktop-library footer:has(>[data-library-recovery]:not([hidden])){height:auto;max-height:none;}
+    .desktop-library footer:has(>[data-library-recovery]:not([hidden])) :is([data-delete],[data-load]){display:none;}
     .desktop-library [data-library-recovery][hidden],.desktop-library [data-library-recovery] p:empty,.desktop-library [data-library-recovery] .outcome[hidden]{display:none;}
     .desktop-library [data-library-recovery] p{margin:0;white-space:pre-line;}
     .desktop-library [data-library-recovery] .outcome{margin:0;padding:0;border:0;display:flex;flex-wrap:wrap;gap:8px;}
@@ -331,9 +332,6 @@ export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=f
     .desktop-library .library-category-picker .area-options{overflow:hidden;padding:0;background:var(--vh-surface-inset)}
     .desktop-library .library-category-picker .area-scroll-options{overflow-y:auto;overscroll-behavior:contain}
     .desktop-library .library-category-picker .area-options button.area-option{min-height:30px;padding:4px 12px}
-    .desktop-library .library-category-picker .area-action-divider{margin:7px 8px;border-color:var(--vh-text-accent)}
-    .desktop-library .library-category-picker .area-action-footer{padding:0 8px 4px}
-    .desktop-library .library-category-picker .area-footer-action{width:100%;height:34px;min-height:34px;padding:4px 12px;background:transparent;border-color:transparent;color:var(--vh-text-accent)}
     .desktop-library .saved-inline-editor input[aria-invalid="true"]{border-color:transparent;outline:3px solid var(--vh-text-error);outline-offset:-3px;box-shadow:none}
     .desktop-library .saved-inline-editor [data-inline-cancel]{background:var(--vh-surface-inset);border:1px solid var(--vh-text-accent);color:var(--vh-text-primary)}
     .desktop-library .carousel-inline-editor [data-inline-cancel]{background:var(--vh-surface-window);border:1px solid var(--vh-text-secondary);color:var(--vh-text-primary)}

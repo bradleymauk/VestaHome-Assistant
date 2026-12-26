@@ -3,6 +3,7 @@ import {UI_LABELS} from './board-labels.js';
 import {SHARED_LINKS,PACKAGE_INFO} from './settings-resources.js';
 import {externalLink} from './external-link.js';
 import {installTabNavigation} from './tab-theme.js';
+import {renderNotePreview} from './board-renderer.js';
 import {friendlyDateTime} from './date-display.js';
 
 const KNOWN={publish_status:['idle','sending','acknowledged','delivery_uncertain','failed','cancelled_before_dispatch'],readback_status:['idle','pending','matched','different','failed','superseded'],history_status:['idle','pending','saved','failed']};
@@ -47,7 +48,7 @@ function tableRows(host,rows){
 export class SettingsInformation {
   constructor(settings){
     this.settings=settings;this.workspace=settings.workspace;this.generation=0;this.busy=false;
-    this.workspace.libraryPanel.renderer(settings.q('[data-about-board]'),aboutHeaderBits(this.workspace.capabilities.glyphs),this.workspace.capabilities.display);
+    renderNotePreview(settings.q('[data-about-board]'),aboutHeaderBits(this.workspace.capabilities.glyphs),this.workspace.capabilities.display,'ABOUT');
     settings.q('[data-about-board]').setAttribute('aria-label','ABOUT');
     const about=settings.q('[data-about-info]');
     detailRows(about,[[UI_LABELS.AboutDistributionLabel,UI_LABELS.AboutDistributionDevelopment],[UI_LABELS.AboutVersionLabel,PACKAGE_INFO.version+' (frontend package)'],[UI_LABELS.AboutUpdateSourceLabel,D.homeAssistantIntegrationManagementHACSReleaseIs],[UI_LABELS.AboutUpdateStatusLabel,UI_LABELS.AboutUpdateStatusPending],[UI_LABELS.AboutPrivacyLabel,UI_LABELS.AboutLinkNotPublished],[UI_LABELS.AboutReleaseNotesLabel,UI_LABELS.AboutLinkNotPublished]]);

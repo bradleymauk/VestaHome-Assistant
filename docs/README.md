@@ -8,7 +8,7 @@ you want to do.
 | --- | --- |
 | See what VestaHome Assistant does | [Overview](../README.md) |
 | Set up my first workspace | [Getting started](GETTING_STARTED.md) |
-| Install, update, or transition from a manual installation | [Installation and upgrades](INSTALLATION.md) |
+| Prepare a fresh installation or check update requirements | [Installation and upgrades](INSTALLATION.md) |
 | Compose, organize, and schedule content | [Everyday use](USER_GUIDE.md) |
 | Check supported versions, devices, and limitations | [Compatibility](COMPATIBILITY.md) |
 | Find a quick answer | [Frequently asked questions](FAQ.md) |

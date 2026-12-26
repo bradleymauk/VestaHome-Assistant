@@ -46,6 +46,7 @@ _EXPIRED_OPERATION_ACTIONS = frozenset(
         "rotation_delete",
         "rotation_delete_category",
         "rotation_delete_selected",
+        "rotation_rename",
         "rotation_restore",
         "rotation_restore_selected",
         "rotation_save",
@@ -92,7 +93,7 @@ def _library_retention_keys(
         return ()
     with closing(
         sqlite3.connect(
-            (directory / bundles.DATABASES[0]).as_uri() + "?mode=ro",
+            (directory / bundles.LIBRARY_DATABASE).as_uri() + "?mode=ro",
             uri=True,
             timeout=0.25,
             autocommit=True,
@@ -182,7 +183,7 @@ def _history_operation_identities(directory, state):
         return set()
     with closing(
         sqlite3.connect(
-            (directory / bundles.DATABASES[1]).as_uri() + "?mode=ro",
+            (directory / bundles.PUBLICATION_DATABASE).as_uri() + "?mode=ro",
             uri=True,
             timeout=0.25,
             autocommit=True,
@@ -266,7 +267,7 @@ def _expired_history_keys(directory, state, rows):
         return ()
     with closing(
         sqlite3.connect(
-            (directory / bundles.DATABASES[1]).as_uri() + "?mode=ro",
+            (directory / bundles.PUBLICATION_DATABASE).as_uri() + "?mode=ro",
             uri=True,
             timeout=0.25,
             autocommit=True,

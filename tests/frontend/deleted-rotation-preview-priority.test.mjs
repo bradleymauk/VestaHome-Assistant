@@ -91,7 +91,7 @@ test('The Note Rotation diagnostic drops only the second confirmed batch and rec
   owner.purge=recordNode('dialog');
   owner.noteLibraryOpener=true;
   owner.boardPresentation={client};
-  client.hass.user={is_admin:true};
+  client.hass.user.is_admin=true;
   const diagnostic=new LibraryBulkDiagnostic(owner);
   const warn=console.warn,expectedWarnings=[];
   console.warn=(message,stage,kind,...rest)=>{

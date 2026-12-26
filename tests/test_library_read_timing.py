@@ -76,7 +76,7 @@ class LibraryReadTimingTests(unittest.IsolatedAsyncioTestCase):
         result = object()
 
         class Repository:
-            def execute(self, access, **request):
+            def execute(self, authority, actor, **request):
                 return result
 
         with (
@@ -96,6 +96,7 @@ class LibraryReadTimingTests(unittest.IsolatedAsyncioTestCase):
                     execute(
                         Repository(),
                         None,
+                        None,
                         {"command": command},
                         before_commit=None,
                         include_category_delta=True,
@@ -107,6 +108,7 @@ class LibraryReadTimingTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(ValueError) as caught:
                     execute(
                         Repository(),
+                        None,
                         None,
                         {"command": "delete_selected"},
                         before_commit=None,
@@ -176,12 +178,13 @@ class LibraryReadTimingTests(unittest.IsolatedAsyncioTestCase):
         result = object()
 
         class Repository:
-            def execute(self, access, **request):
+            def execute(self, authority, actor, **request):
                 return result
 
         with self.assertLogs(LOGGER, "DEBUG") as logs:
             actual = execute(
                 Repository(),
+                object(),
                 object(),
                 {"command": "delete"},
                 before_commit=lambda: None,

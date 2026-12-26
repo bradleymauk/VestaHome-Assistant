@@ -3,18 +3,15 @@
 import bisect
 import json
 import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
+from types import MappingProxyType
 
 from .connected_access import Resource, evaluate
 from .connected_ownership import Ownership
 
-_ROOT = Path(__file__).resolve().parents[1]
-_CHARACTERS = json.loads((_ROOT / "hashtag-characters-v1.json").read_text(encoding="utf-8"))
-_FOLDING = json.loads((_ROOT / "hashtag-casefold-v1.json").read_text(encoding="utf-8"))["fold"]
-_STARTS = tuple(pair[0] for pair in _CHARACTERS["letterNumberRanges"])
-_ENDS = tuple(pair[1] for pair in _CHARACTERS["letterNumberRanges"])
-_WHITE = "".join(chr(number) for number in _CHARACTERS["whitespace"])
 MAXIMUM_TAGS = 5
 
 
@@ -25,12 +22,34 @@ class HashtagError(ValueError):
         super().__init__("invalid_hashtags")
 
 
-def _allowed(character):
-    if character in "_-":
-        return True
-    number = ord(character)
-    position = bisect.bisect_right(_STARTS, number) - 1
-    return position >= 0 and number <= _ENDS[position]
+@dataclass(frozen=True, slots=True)
+class _HashtagRules:
+    starts: tuple[int, ...]
+    ends: tuple[int, ...]
+    whitespace: str
+    folding: Mapping[str, str]
+
+    def allowed(self, character):
+        if character in "_-":
+            return True
+        number = ord(character)
+        position = bisect.bisect_right(self.starts, number) - 1
+        return position >= 0 and number <= self.ends[position]
+
+
+@cache
+def load_hashtag_rules() -> _HashtagRules:
+    """HA primes the pinned tables on its worker before registering any commands."""
+    root = Path(__file__).resolve().parents[1]
+    characters = json.loads((root / "hashtag-characters-v1.json").read_text(encoding="utf-8"))
+    folding = json.loads((root / "hashtag-casefold-v1.json").read_text(encoding="utf-8"))
+    ranges = characters["letterNumberRanges"]
+    return _HashtagRules(
+        tuple(pair[0] for pair in ranges),
+        tuple(pair[1] for pair in ranges),
+        "".join(chr(number) for number in characters["whitespace"]),
+        MappingProxyType(folding["fold"]),
+    )
 
 
 @dataclass(frozen=True, slots=True, repr=False, init=False)
@@ -43,12 +62,13 @@ class Hashtag:
     def __init__(self, value):
         if type(value) is not str or len(value) > 1024:
             raise HashtagError()
-        display = value.strip(_WHITE).removeprefix("#")
+        rules = load_hashtag_rules()
+        display = value.strip(rules.whitespace).removeprefix("#")
         display = unicodedata.normalize("NFC", display)
-        if not 1 <= len(display) <= 64 or not all(_allowed(char) for char in display):
+        if not 1 <= len(display) <= 64 or not all(rules.allowed(char) for char in display):
             raise HashtagError()
         key = unicodedata.normalize(
-            "NFC", "".join(_FOLDING.get(str(ord(char)), char) for char in display)
+            "NFC", "".join(rules.folding.get(str(ord(char)), char) for char in display)
         )
         object.__setattr__(self, "display", display)
         object.__setattr__(self, "key", key)

@@ -3,14 +3,26 @@
 import logging
 
 from . import library_receipts
-from .connected_library_projection import deleted_originals_visible, item_visibility
+from .connected_library_projection import (
+    active_board_category_counts,
+    deleted_originals_visible,
+    item_visibility,
+    joined_item_visibility,
+)
 from .domain.library import LibraryError
 from .library_database import LibraryStorageError
 from .library_records import category_metadata_fields, item_metadata_fields
 
 COMMANDS = frozenset({"create", "copy", "overwrite", "move", "move_original", "reorder_categories"})
 ROTATION_ROW_CHANGES = frozenset(
-    {"rotation_save", "rotation_move", "rotation_set_tags", "rotation_delete", "rotation_restore"}
+    {
+        "rotation_save",
+        "rotation_move",
+        "rotation_rename",
+        "rotation_set_tags",
+        "rotation_delete",
+        "rotation_restore",
+    }
 )
 ROTATION_BATCH_CHANGES = frozenset({"rotation_delete_selected", "rotation_restore_selected"})
 ROTATION_CATEGORY_CHANGES = frozenset({"rotation_add_category", "rotation_update_category"})
@@ -119,7 +131,7 @@ def project_board_row(
         return None
     try:
         if command in {"rename", "move", "edit", "set_tags"}:
-            entry = _edited_board(repository, catalog, access, *receipt.references[0])
+            entry = _edited_board(catalog, access, *receipt.references[0])
         else:
             entry = _entry(repository, catalog, access, command, *receipt.references[0])
         rotation_rows = _rotation_rows(catalog, access, rotations)
@@ -646,14 +658,8 @@ def peer_delta(repository, catalog, access, request):
 
 
 def _peer_board_counts(catalog, access, request):
-    from .library_catalog_pages import active_category_counts
-
-    product = request.get("product", "Flagship")
-    return active_category_counts(
-        catalog,
-        item_visibility(access),
-        include_originals=request.get("users_only") is False
-        and (product == "Flagship" or catalog.note_color_field),
+    return active_board_category_counts(
+        catalog, access, include_originals=request.get("users_only") is False
     )
 
 
@@ -738,7 +744,7 @@ def project_category(catalog, access, collection, generation, receipt, *, creati
     }
 
 
-def project(repository, access, request, receipt):
+def project(repository, authority, actor, request, receipt):
     """Read at the exact committed generation or decline the optional projection."""
     command, generation = request["command"], request["generation"]
     collection, arguments = request["collection"], request["arguments"]
@@ -771,8 +777,19 @@ def project(repository, access, request, receipt):
             "category_order": arguments["identities"] if command == "reorder_categories" else None,
         }
 
+    def decorate_reply(delta, roles):
+        if delta is not None and command != "add_category":
+            from .connected_customization import decorate
+
+            decorate(delta, roles)
+
     try:
-        return repository._transaction(operation, access=access)
+        # The optional read gets its own entry and reply checks. Verify the
+        # original's policy revision above even if the same actor is still approved.
+        access = authority.capture(actor)
+        return repository._run_authorized_transaction(
+            operation, access, write=False, before_commit=None, on_verified=decorate_reply
+        )
     except LibraryError, LibraryStorageError:
         # The write is already committed. A missing or unauthorized projection
         # leaves its receipt intact and lets the client perform a verified read.
@@ -821,14 +838,16 @@ def project_rotation_category(catalog, access, collection, generation, receipt, 
 def _rotation_rows(catalog, access, references):
     from . import rotation_metadata
 
-    rows = []
-    for identity, revision in references:
-        row = rotation_metadata.read(
-            catalog, access, identity, product=catalog.records.product_scope
-        )
+    references = tuple(references)
+    rows = rotation_metadata.read_many(
+        catalog,
+        access,
+        [identity for identity, _ in references],
+        product=catalog.records.product_scope,
+    )
+    for row, (_, revision) in zip(rows, references, strict=True):
         if row["revision"] != str(revision):
             raise LibraryError("stale_revision")
-        rows.append(row)
     return rows
 
 
@@ -847,18 +866,28 @@ def _entry(repository, catalog, access, command, identity, revision, *, position
     return entry
 
 
-def _edited_board(repository, catalog, access, identity, revision):
-    from .connected_board_savers import read as read_saver
+def _edited_board(catalog, access, identity, revision):
     from .library_tag_records import read_board_tags
 
-    entry = _lifecycle_board(catalog, access, identity, revision, deleted=False)
+    # Read back in the receipt transaction. Never project a pre-write owner, rank or link.
+    row = catalog.records.read_board_edit(identity, presentation=True)
+    entry = row.metadata
+    if entry["revision"] != revision or entry["trashed"] or row.original_id is not None:
+        raise LibraryError("stale_revision")
+    resource = catalog.records.saved_resource(
+        row.ownership.owner_group, row.ownership.private, False, None
+    )
+    if access.decision("View", resource) != "Allowed":
+        raise LibraryError("connected_unauthorized")
+    rank = entry.pop("order")
     tags = read_board_tags(catalog.connection, identity)
     return entry | dict(
+        is_original=False,
         revision=str(revision),
-        position=_position(catalog, access, identity, False, False),
-        ownership=repository._metadata(catalog, identity),
+        position=_position(catalog, access, identity, False, False, rank=rank),
+        ownership=row.ownership.as_data(),
         tags=list(tags.display),
-        _last_saver=read_saver(catalog.connection, identity),
+        _last_saver=row.saver,
         frame_unchanged=True,
     )
 
@@ -895,22 +924,24 @@ def _board_positions(catalog, access, identities, *, deleted=False):
     return positions
 
 
-def _position(catalog, access, identity, original, deleted):
+def _position(catalog, access, identity, original, deleted, *, rank=None):
     """Count the authorized predecessors using the ordinary page ordering."""
     connection = catalog.connection
-    table = "catalog_overlays" if original else "items"
-    rank = connection.execute(f"SELECT rank FROM {table} WHERE id=?", (identity,)).fetchone()[0]
-    ordering = "(rank>? OR (rank=? AND id<?))"
-    condition, parameters = item_visibility(access)
-    count = connection.execute(
-        f"SELECT count(*) FROM items WHERE trashed=? AND ({condition}) AND {ordering}",
-        (int(deleted), *parameters, rank, rank, identity),
-    ).fetchone()[0]
-    if catalog.records.product_scope != "Note" and (
-        not deleted or deleted_originals_visible(access)
-    ):
-        count += connection.execute(
-            f"SELECT count(*) FROM catalog_overlays WHERE hidden=? AND purged=0 AND {ordering}",
-            (int(deleted), rank, rank, identity),
-        ).fetchone()[0]
-    return count
+    if rank is None:
+        table = "catalog_overlays" if original else "items"
+        rank = connection.execute(f"SELECT rank FROM {table} WHERE id=?", (identity,)).fetchone()[0]
+    product = catalog.records.product_scope
+    condition, parameters = joined_item_visibility(access, items="i")
+    sql = (
+        "SELECT (SELECT count(*) FROM main.items i JOIN main.item_ownership o ON o.id=i.id "
+        f"WHERE i.device_type=? AND i.trashed=? AND ({condition}) "
+        "AND (i.rank>? OR (i.rank=? AND i.id<?)))"
+    )
+    args = (product, int(deleted), *parameters, rank, rank, identity)
+    if product != "Note" and (not deleted or deleted_originals_visible(access)):
+        sql += (
+            " + (SELECT count(*) FROM catalog_overlays WHERE hidden=? AND purged=0 "
+            "AND (rank>? OR (rank=? AND id<?)))"
+        )
+        args += (int(deleted), rank, rank, identity)
+    return connection.execute(sql, args).fetchone()[0]

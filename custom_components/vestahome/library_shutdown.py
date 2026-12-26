@@ -43,10 +43,7 @@ class LibraryShutdown:
             publisher = owner.connected_library.publications
             self.publications = self.call(getattr(publisher, "begin_close", lambda: ())) or ()
         if owner.scheduler is not None:
-            captured = (
-                getattr(owner.scheduler, "task", None),
-                getattr(owner.scheduler, "manual_task", None),
-            )
+            captured = (getattr(owner.scheduler, "task", None),)
             returned = self.call(owner.scheduler.begin_close) or ()
             self.scheduler = tuple(
                 task for task in set(captured) | set(returned) if isinstance(task, asyncio.Future)
@@ -96,7 +93,10 @@ class LibraryShutdown:
         await self.settle(self.publications)
         if owner.scheduler is not None:
             await self.attempt(lambda: owner.scheduler.wait_closed(self.scheduler))
-        await self.settle(self.scheduler)
+        # Elapsed Rotation work also owns the scheduler pass. The Rotation
+        # owner cancels and drains it deliberately. Classify that task once,
+        # with the other Rotation results below.
+        await self.settle(task for task in self.scheduler if task not in self.rotations)
         rotations = getattr(owner, "connected_rotations", None)
         if rotations is not None:
             await self.attempt(rotations.close)

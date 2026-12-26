@@ -18,58 +18,47 @@ from uuid import UUID, uuid4
 
 from . import connected_role_backup, shared_settings_backup
 from .attribution_store import AttributionStore
-from .board_settings_store import (
-    BOARD_SETTINGS_DATABASE,
-    BOARD_SETTINGS_DIRECTORY,
-    BoardSettingsStore,
-    _plain,
-)
+from .board_settings_store import _plain
 from .connected_role_rows import ROLE_DATABASE
+from .domain.board_settings import BoardSettingsError
+from .domain.connected_scheduling import validate_participants
 from .domain.history import HistoryError
 from .domain.library import LibraryError, _identity
 from .domain.library_names import normalize_name
-from .history_installation import HistoryInstallation
+from .history_installation import (
+    PUBLICATION_DATABASE,
+    PUBLICATION_REGISTRATION,
+    HistoryInstallation,
+)
 from .library_database import LibraryStorageError, _off_loop
 from .library_installation import InstallationRepository
 from .library_receipts import RECEIPT_WINDOW
 from .note_history_store import validate_backup_binding
 from .owned_merge_schema import present as merge_present
-from .publication_originals import DATABASE as PUBLICATION_DATABASE
-from .publication_originals import REGISTRATION as PUBLICATION_REGISTRATION
-from .publication_originals import PublicationOriginals
+from .publication_activity import pending_rows
 from .schedule_store import ScheduleStore
-from .template_store import TemplateStore
+from .template_store import read_rows as template_rows
 from .virtual_board_current import blank_flagship
 
-DATABASES = (
-    "library.sqlite3",
-    "history.sqlite3",
-    "templates.sqlite3",
-    "schedules.sqlite3",
-)
+LIBRARY_DATABASE = "library.sqlite3"
 ATTRIBUTION_DATABASE = "action-attribution.sqlite3"
-BACKUP_DATABASES = (
-    *DATABASES,
-    ATTRIBUTION_DATABASE,
-    shared_settings_backup.DATABASE,
-    PUBLICATION_DATABASE,
-    ROLE_DATABASE,
-    BOARD_SETTINGS_DATABASE,
-)
-PARTICIPANT_DIRECTORIES = (
-    (shared_settings_backup.DATABASE, shared_settings_backup.DIRECTORY),
-    (BOARD_SETTINGS_DATABASE, BOARD_SETTINGS_DIRECTORY),
-)
+CONTENT_STORES = {
+    "library": LIBRARY_DATABASE,
+    "publication": PUBLICATION_DATABASE,
+    "attribution": ATTRIBUTION_DATABASE,
+    "settings": shared_settings_backup.DATABASE,
+    "roles": ROLE_DATABASE,
+}
+BACKUP_DATABASES = tuple(CONTENT_STORES.values())
+PARTICIPANT_DIRECTORIES = ((shared_settings_backup.DATABASE, shared_settings_backup.DIRECTORY),)
 MARKERS = {
-    "history.sqlite3": "history.sqlite3.registered",
-    "schedules.sqlite3": "schedules.registered",
-    "action-attribution.sqlite3": "action-attribution.registered",
     PUBLICATION_DATABASE: PUBLICATION_REGISTRATION,
+    ATTRIBUTION_DATABASE: "action-attribution.registered",
     shared_settings_backup.DATABASE: shared_settings_backup.REGISTRATION,
     ROLE_DATABASE: connected_role_backup.MARKER,
 }
 COMPLETE = "content-backup.json"
-BACKUP_VERSION = 11
+BACKUP_VERSION = 16
 
 
 class BackupError(LibraryError):
@@ -89,7 +78,6 @@ class ContentSnapshot:
     library: object
     current: object
     history: object
-    templates: str
     schedules: str
     attribution: object = None
     removals: tuple = ()
@@ -98,6 +86,8 @@ class ContentSnapshot:
     publications: str | None = None
     library_originals: str | None = None
     board_settings: object = None
+    rotation_execution: str | None = None
+    pending_activity: str | None = None
 
 
 def _encode(value):
@@ -169,14 +159,7 @@ def _small(path, limit):
 
 def _presence(directory):
     shared_settings_backup.presence(directory, _plain, _regular)
-    board_settings = directory / BOARD_SETTINGS_DIRECTORY
-    if board_settings.exists() or board_settings.is_symlink():
-        _plain(board_settings, directory=True)
-        if {entry.name for entry in islice(board_settings.iterdir(), 2)} != {
-            (directory / BOARD_SETTINGS_DATABASE).name,
-        }:
-            raise BackupError("invalid_content_backup")
-    # A fresh-install backup must not silently omit a retired attribution or originals store.
+    # A fresh-install backup must not silently omit a retired content store.
     if any(
         (directory / name).exists() or (directory / name).is_symlink()
         for name in (
@@ -186,6 +169,10 @@ def _presence(directory):
             "adoption-receipts.registered",
             "user-profiles.json",
             "native-removals.json",
+            "publication-originals.sqlite3",
+            "publication-originals.registered",
+            "schedules.sqlite3",
+            "schedules.registered",
         )
     ):
         raise BackupError("content_store_missing")
@@ -195,7 +182,7 @@ def _presence(directory):
         exists = path.exists() or path.is_symlink()
         marker = MARKERS.get(name)
         registered = marker and ((directory / marker).exists() or (directory / marker).is_symlink())
-        if (name == DATABASES[0] and not exists) or (marker and bool(registered) != exists):
+        if (name == LIBRARY_DATABASE and not exists) or (marker and bool(registered) != exists):
             raise BackupError("content_store_missing")
         if exists:
             _regular(path)
@@ -233,9 +220,80 @@ def _library_originals(repository, metadata, check):
             if index > RECEIPT_WINDOW:
                 raise BackupError("content_store_changed")
             digest.update(_encode(row))
+        digest.update(b"template_lifecycle_and_originals\0")
+        digest.update(_encode(template_rows(connection)))
         if merge_present(connection):
             digest.update(b"owned_merge_operations\0")
             _hash_merge_originals(connection, metadata.collection_id, check, digest)
+        digest.update(b"rotation_source_retirements\0")
+        for row in connection.execute(
+            "SELECT sequence,board,generation FROM rotation_source_retirements ORDER BY generation,sequence"
+        ):
+            check()
+            digest.update(_encode(row))
+        binding = connection.execute(
+            "SELECT singleton,store_id FROM rotation_history_registration LIMIT 2"
+        ).fetchall()
+        if binding and (len(binding) != 1 or binding[0][0] != 1):
+            raise BackupError("content_store_changed")
+        digest.update(b"rotation_history_registration\0")
+        digest.update(_encode(binding))
+    return digest.hexdigest(), binding[0][1] if binding else None
+
+
+def _activity_fingerprint(connection, check):
+    digest = hashlib.sha256()
+    try:
+        for sequence, event in pending_rows(connection, check):
+            digest.update(
+                _encode(
+                    (
+                        sequence,
+                        event.identity,
+                        event.entry_id,
+                        event.note,
+                        event.source,
+                        event.occurred_utc,
+                    )
+                )
+            )
+    except HistoryError:
+        raise BackupError("invalid_publication_activity") from None
+    return digest.hexdigest()
+
+
+def _rotation_execution_fingerprint(connection, collection, generation, bound, check):
+    """Compare exact private execution evidence, including original-only changes."""
+    registration = connection.execute(
+        "SELECT singleton,collection_id FROM rotation_execution_registration LIMIT 2"
+    ).fetchall()
+    if registration != ([(1, collection)] if bound else []):
+        raise BackupError("content_store_changed")
+    if connection.execute(
+        "SELECT 1 FROM rotation_runs WHERE admitted_generation>? LIMIT 1", (generation,)
+    ).fetchone():
+        raise BackupError("content_store_changed")
+    digest = hashlib.sha256()
+    digest.update(_encode(registration))
+    queries = (
+        "SELECT rowid,id,target,hex(request_key),group_id,publisher,name,product,started_utc,"
+        "revision,status,admitted_generation,source FROM rotation_runs ORDER BY rowid",
+        "SELECT run_id,payload FROM rotation_run_definitions ORDER BY run_id",
+        "SELECT run_id,slot,entry_id,entry_index,outcome,at_utc FROM rotation_run_slots ORDER BY run_id,slot",
+        "SELECT id,target,group_id,publisher,revision,outcome,hex(request_key) "
+        "FROM rotation_run_originals ORDER BY id",
+        "SELECT target,run FROM rotation_execution_targets ORDER BY target",
+        "SELECT run,board FROM rotation_run_removed ORDER BY run,board",
+        "SELECT run,occurrence,actor,saved_utc FROM rotation_history_savers ORDER BY run,occurrence",
+        "SELECT sequence,token,run,name,first FROM rotation_delivery_feed ORDER BY sequence",
+        "SELECT id FROM rotation_history_hidden ORDER BY id",
+        "SELECT operation,fingerprint FROM rotation_history_deletions ORDER BY operation",
+    )
+    for statement in queries:
+        digest.update(statement.encode("ascii"))
+        for row in connection.execute(statement):
+            check()
+            digest.update(_encode(row))
     return digest.hexdigest()
 
 
@@ -300,7 +358,7 @@ def _admit(directory, files, check=None):
     if _presence(directory) != files:
         raise BackupError("content_store_changed")
     check = check or (lambda: None)
-    library = InstallationRepository(directory / DATABASES[0])
+    library = InstallationRepository(directory / LIBRARY_DATABASE)
     try:
         metadata = library.validate_existing()
     except LibraryStorageError as error:
@@ -309,49 +367,62 @@ def _admit(directory, files, check=None):
         raise
     if ROLE_DATABASE not in files:
         raise BackupError("connected_policy_backup_required")
-    publications = (
-        PublicationOriginals(directory).validate(check) if PUBLICATION_DATABASE in files else None
-    )
+    library_originals, rotation_history_id = _library_originals(library.repository, metadata, check)
+    publications = None
+    rotation_execution = None
+    pending_activity = None
     history = None
     owner = None
-    if DATABASES[1] in files:
-        owner = HistoryInstallation(directory / DATABASES[1])
+    if PUBLICATION_DATABASE in files:
+        owner = HistoryInstallation(directory / PUBLICATION_DATABASE)
         history = owner.validate_startup()
+        if rotation_history_id is not None and rotation_history_id != history.store_id:
+            raise BackupError("content_store_changed")
         current = owner.get_playground()
-    else:
-        current = blank_flagship()
-    templates = TemplateStore(directory / DATABASES[2]).snapshot()
-    schedules = ScheduleStore(directory / DATABASES[3]).snapshot()
-    board_settings_store = BoardSettingsStore.for_content(directory)
-    try:
-        validate_backup_binding(
-            owner.repository if owner is not None else None,
-            history,
-            schedules,
-            board_settings_store,
+        publications = owner.publication_original_fingerprint(check)
+        pending_activity = owner.repository._run(
+            lambda connection, _: _activity_fingerprint(connection, check), original_only=True
         )
-    except HistoryError, ValueError:
-        raise BackupError("invalid_note_schedule_ledger") from None
-    board_settings = (
-        board_settings_store.backup_snapshot() if BOARD_SETTINGS_DATABASE in files else None
+        rotation_execution = owner.repository._run(
+            lambda connection, _: _rotation_execution_fingerprint(
+                connection,
+                metadata.collection_id,
+                metadata.generation,
+                rotation_history_id is not None,
+                check,
+            ),
+            original_only=True,
+        )
+    else:
+        if rotation_history_id is not None:
+            raise BackupError("content_store_changed")
+        current = blank_flagship()
+    schedules = (
+        ScheduleStore(directory / PUBLICATION_DATABASE, history=owner).snapshot()
+        if owner is not None
+        else {"state": "uninitialized"}
     )
+    board_settings = None
+    if owner is not None:
+        try:
+            board_settings = owner.repository._run(
+                lambda connection, state: validate_backup_binding(connection, state, schedules),
+                original_only=True,
+            )
+        except BoardSettingsError, HistoryError, ValueError:
+            raise BackupError("invalid_note_schedule_ledger") from None
     settings = (
         shared_settings_backup.snapshot(directory, metadata.collection_id)
         if shared_settings_backup.DATABASE in files
         else None
     )
     authority = connected_role_backup.snapshot(directory)
-    library_originals = _library_originals(library.repository, metadata, check)
-    if "connected" in schedules:
-        from .domain.connected_scheduling import validate_participants
-
-        validate_participants(schedules, metadata.collection_id, settings, authority)
+    validate_participants(schedules, metadata.collection_id, settings, authority)
     attribution, removals = AttributionStore(directory / ATTRIBUTION_DATABASE).backup_snapshot()
     return ContentSnapshot(
         metadata,
         current,
         history,
-        _encode(templates).decode(),
         _encode(schedules).decode(),
         attribution,
         removals,
@@ -360,6 +431,8 @@ def _admit(directory, files, check=None):
         publications,
         library_originals,
         board_settings,
+        rotation_execution,
+        pending_activity,
     )
 
 

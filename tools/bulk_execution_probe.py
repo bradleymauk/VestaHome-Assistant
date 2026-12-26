@@ -55,8 +55,8 @@ class BulkProfile(Profile):
         with ExitStack() as stack:
             stack.enter_context(super().instrument(fixture))
             for owner, name, label in (
-                (ConnectedAuthority, "capture", "authority.capture"),
-                (AccessContext, "check", "authority.check"),
+                (ConnectedAuthority, "_capture", "authority.capture"),
+                (AccessContext, "verified_roles", "authority.check"),
                 (ConnectedCommands, "admit", "authorization.admit"),
                 (ConnectedCommands, "execute", "mutation"),
                 (CatalogRecords, "__init__", "catalog.snapshot"),

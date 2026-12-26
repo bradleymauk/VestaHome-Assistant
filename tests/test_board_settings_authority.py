@@ -15,23 +15,25 @@ from custom_components.vestahome.board_settings_host import (
     ERRORS,
     BoardSettingsHost,
 )
-from custom_components.vestahome.domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
-from custom_components.vestahome.domain.board_settings import BoardSettingsError, parse_request
+from custom_components.vestahome.domain.board_settings import (
+    VIRTUAL_NOTE_STARTUP_ENTRY_ID,
+    BoardSettingsError,
+    parse_request,
+)
 from custom_components.vestahome.note_playground import (
     STORAGE_KEY,
     VISIBILITY_SIGNAL,
     NotePlayground,
 )
-from tests.test_animation_player import SocketFreeTestLoop
 from tests.test_board_management import native_fixture
-from tests.test_board_save import MemoryJournal
 from tests.test_board_settings import MemoryStore
+from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 from tests.test_note_playground import MemoryStore as NoteStore
 from tests.test_schedule_authority import production_body
 
 
 class AuthorityTests(unittest.IsolatedAsyncioTestCase):
-    loop_factory = SocketFreeTestLoop
+    loop_factory = PollingWorkerLoop
 
     async def asyncSetUp(self):
         self.store = MemoryStore()
@@ -41,7 +43,7 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
 
         self.owner = BoardSettingsHost(self.store)
         self.native, self.entries, _ = native_fixture()
-        self.transaction = CombinedBoardSave(self.store, MemoryJournal(), execute, self.native)
+        self.transaction = CombinedBoardSave(self.store, execute, self.native)
         self.hass = SimpleNamespace(data={DATA_KEY: self.owner})
         self.owner.management = BoardManagement(
             self.owner, self.transaction, self.native, hass=self.hass
@@ -54,7 +56,9 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
             send_result=lambda *args: self.replies.append(("result", args)),
             send_error=lambda *args: self.replies.append(("error", args)),
         )
-        path = Path(__file__).parents[1] / "custom_components/vestahome/board_settings_websocket.py"
+        path = (
+            Path(__file__).parents[1] / "custom_components/vestahome/board_management_websocket.py"
+        )
         namespace = dict(
             __package__="custom_components.vestahome",
             asyncio=asyncio,
@@ -66,16 +70,23 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
         )
         namespace["_Lease"] = production_body(path, "_Lease", namespace)
         namespace["_error"] = production_body(path, "_error", namespace)
-        self.management_adapter = production_body(
-            path.with_name("board_management_websocket.py"), "websocket_board_management", namespace
-        )
+        self.management_adapter = production_body(path, "websocket_board_management", namespace)
 
-    def virtual_message(self, **changes):
+    async def virtual_message(self, revision, **changes):
+        workspace = await self.owner.management.snapshot(lambda: None)
         return {
             "id": 1,
             "type": "vestahome/board_management",
-            "action": "save",
-            "settings": json.dumps({"target": VIRTUAL_NOTE_PLAYBACK_TARGET_ID, **changes}),
+            "action": "save_target",
+            "settings": json.dumps(
+                {
+                    "entry_id": VIRTUAL_NOTE_STARTUP_ENTRY_ID,
+                    "revision": workspace["revision"],
+                    "baseline": workspace["baseline"],
+                    "target_revision": revision,
+                    **changes,
+                }
+            ),
         }
 
     def attach_virtual_note(self):
@@ -98,9 +109,53 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
             ),
         }
 
+    async def test_startup_receipt_includes_note_before_a_peer_can_take_the_lease(self):
+        note = self.attach_virtual_note()
+        self.entries.entry.data = {"playground": True}
+        self.owner.note_startup_revision = lambda: note.startup_visibility_revision
+
+        async def verify(admission):
+            await note.settings_snapshot()
+            return note.startup_visibility_revision, admission
+
+        self.owner.management.verify_note_startup = verify
+        message = await self.message()
+        selection = json.loads(message["settings"])
+        selection["preferred_entry_id"] = VIRTUAL_NOTE_STARTUP_ENTRY_ID
+        message["settings"] = json.dumps(selection)
+        entered, release = asyncio.Event(), asyncio.Event()
+        snapshot = note.settings_snapshot
+
+        async def held_readback():
+            if self.store.intent and self.store.intent.completed:
+                entered.set()
+                await release.wait()
+            return await snapshot()
+
+        note.settings_snapshot = held_readback
+        sending = asyncio.create_task(self.management_adapter(self.hass, self.client, message))
+        read = {"id": 2, "type": "vestahome/board_management", "action": "read_workspace"}
+        peer = SimpleNamespace(**(vars(self.client) | {"subscriptions": {}}))
+        try:
+            async with asyncio.timeout(2):
+                await entered.wait()
+            await self.management_adapter(self.hass, peer, read)
+            self.assertEqual(self.replies[-1][1][1], "settings_busy")
+        finally:
+            release.set()
+            await sending
+        self.assertEqual(self.replies[-1][0], "result")
+        receipt = self.replies[-1][1][1]
+        self.assertEqual(receipt["boards"]["preferred_entry_id"], VIRTUAL_NOTE_STARTUP_ENTRY_ID)
+        self.assertTrue(receipt["note"]["visible"])
+        original = self.store.intent
+        await self.management_adapter(self.hass, peer, read)
+        self.assertEqual(self.replies[-1], ("result", (2, receipt)))
+        self.assertIs(self.store.intent, original)
+
     async def test_note_settings_reuse_the_authority_lease(self):
         note = self.attach_virtual_note()
-        message = self.virtual_message(revision=0, visible=False)
+        message = await self.virtual_message(revision=0, visible=False)
         dispatch = Mock()
         with patch.dict(
             sys.modules,
@@ -122,7 +177,7 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
         note.set_preferences = gate
         task = asyncio.create_task(
             self.management_adapter(
-                self.hass, self.client, self.virtual_message(revision=1, visible=True)
+                self.hass, self.client, await self.virtual_message(revision=1, visible=True)
             )
         )
         async with asyncio.timeout(2):
@@ -151,7 +206,7 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
                 await self.management_adapter(
                     self.hass,
                     self.client,
-                    self.virtual_message(**settings),
+                    await self.virtual_message(**settings),
                 )
                 self.assertEqual(self.replies[-1][1][1], "invalid_board_settings")
         self.assertTrue((await note.snapshot())["visible"])

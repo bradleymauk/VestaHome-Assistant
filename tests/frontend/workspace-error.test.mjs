@@ -4,15 +4,21 @@ import {WorkspaceErrorOverlay} from '../../custom_components/vestahome/frontend/
 
 function fixture(){
   const nodes=new Map(),events=new Map(),attributes=new Map(),navigations=[];let creates=0,shows=0,closes=0,focus=0,retries=0;
-  const dialog={isConnected:false,open:false,setAttribute:(key,value)=>attributes.set(key,value),addEventListener:(type,handler)=>events.set(type,handler),querySelector:key=>{if(!nodes.has(key))nodes.set(key,{focus(){focus++;}});return nodes.get(key);},showModal(){this.open=true;shows++;},close(){this.open=false;closes++;},remove(){this.isConnected=false;}};
-  const host={isConnected:true,draft:{cells:['A']},ownerDocument:{defaultView:{open:(...args)=>navigations.push(args)},createElement(){creates++;return dialog;}},shadowRoot:{append(node){node.isConnected=true;}},toggleAttribute:(key,value)=>value?attributes.set(key,true):attributes.delete(key),removeAttribute:key=>attributes.delete(key)};
+  const editor={inert:false},root={children:[editor],activeElement:editor,append(node){this.children.push(node);node.isConnected=true;},
+    querySelectorAll(selector){assert.equal(selector,'dialog:modal');return this.children.filter(node=>node.modal);}};
+  const dialog={isConnected:false,get open(){return !!this.visible;},set open(value){if(value)shows++;this.visible=value;},
+    setAttribute:(key,value)=>attributes.set(key,value),addEventListener:(type,handler)=>events.set(type,handler),
+    querySelector:key=>{if(!nodes.has(key))nodes.set(key,{focus(){focus++;root.activeElement=this;}});return nodes.get(key);},
+    contains(node){return [...nodes.values()].includes(node);},showModal(){assert.fail('Recovery must not block Home Assistant');},
+    close(){this.open=false;closes++;},remove(){this.isConnected=false;}};
+  const host={isConnected:true,getClientRects:()=>[{}],draft:{cells:['A']},ownerDocument:{defaultView:{open:(...args)=>navigations.push(args)},createElement(){creates++;return dialog;}},shadowRoot:root,toggleAttribute:(key,value)=>value?attributes.set(key,true):attributes.delete(key),removeAttribute:key=>attributes.delete(key)};
   return {host,dialog,events,attributes,nodes,navigations,overlay:new WorkspaceErrorOverlay(host,()=>{retries++;}),counts:()=>({creates,shows,closes,focus,retries})};
 }
 
 test('Healthy workspaces materialize no error dialog',()=>{
   const f=fixture();f.overlay.sync(null);assert.equal(f.counts().creates,0);assert.equal(f.attributes.has('workspace-error'),false);
 });
-test('Setup failure owns one blocking accessible dialog with local read-only recovery',()=>{
+test('Setup failure pauses only the workspace with accessible read-only recovery',()=>{
   const f=fixture(),draft=f.host.draft;f.overlay.sync('setup_error');
   assert.equal(f.dialog.open,true);assert.equal(f.attributes.get('role'),'alertdialog');assert.equal(f.attributes.get('workspace-error'),true);
   assert.equal(f.nodes.get('h2').textContent,'VestaHome Assistant could not start');
@@ -44,6 +50,29 @@ test('Transport loss presents one reconnecting card and retains the draft throug
   assert.equal(f.dialog.open,false);assert.equal(f.host.draft,draft);assert.equal(f.counts().retries,0);
   f.overlay.dispose();connection.dispatchEvent(new Event('disconnected'));
   assert.equal(f.counts().shows,1);
+});
+
+test('A retained workspace cannot steal sidebar focus or remove unrelated inert state',()=>{
+  const f=fixture(),root=f.host.shadowRoot,disabled={inert:true};
+  root.activeElement=null;root.children.push(disabled);
+  f.overlay.sync('reconnecting',false,true);
+  assert.equal(f.counts().focus,0);assert.equal(root.children[0].inert,true);
+  assert.ok(!f.dialog.inert);
+  f.overlay.sync(null);
+  assert.equal(root.children[0].inert,false);assert.equal(disabled.inert,true);
+});
+
+test('A workspace modal releases HA on disconnect and resumes its existing draft once',()=>{
+  const f=fixture();let restored=0,dismissed=0;
+  const popup=Object.assign(new EventTarget(),{open:true,modal:true,value:'draft',
+    close(){this.open=false;this.modal=false;this.dispatchEvent(new Event('close'));},
+    showModal(){assert.equal(this.open,false);this.modal=true;this.open=true;restored++;}});
+  f.host.shadowRoot.append(popup);
+  f.overlay.sync('reconnecting',false,true);
+  assert.equal(popup.inert,true);assert.equal(popup.modal,false);assert.equal(popup.open,true);
+  f.overlay.sync('reconnecting',true);f.overlay.sync(null);f.overlay.sync(null);
+  assert.equal(restored,1);assert.equal(popup.inert,false);assert.equal(popup.value,'draft');
+  popup.addEventListener('close',()=>dismissed++);popup.close();assert.equal(dismissed,1);
 });
 
 test('Detachment closes the overlay and removes its owned element',()=>{

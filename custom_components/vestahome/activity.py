@@ -224,8 +224,10 @@ def emit(
                 return delivery is not None
             if delivery is not None and delivery.entry_id != entry.entry_id:
                 return True
-            if delivery is None and kind in {"published", "rotation_member"}:
-                update_note_publication_status(hass, entry)
+            if delivery is None:
+                emit_native(hass, entry.entry_id, kind, context=context, target=TARGET_ID)
+                if kind in {"published", "rotation_member"}:
+                    update_note_publication_status(hass, entry)
             from homeassistant.helpers import device_registry
 
             device = device_registry.async_get(hass).async_get_device_by_identifier(

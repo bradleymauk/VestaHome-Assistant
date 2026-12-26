@@ -114,6 +114,7 @@ test('Authorized rotation History renders only its current selection and dispose
 
 test('Opening then cancelling a confirmation cannot revive an abandoned History preview',()=>withRecordDom(async document=>{
   const f=historyRenderFixture(document,3),nodes=new Map();let release;f.panel.client.get=()=>new Promise(resolve=>release=resolve);
+  f.panel.rotationHistory=new RotationHistory(f.panel);
   f.panel.confirm=recordNode('dialog');f.panel.confirm.querySelector=selector=>{if(!nodes.has(selector))nodes.set(selector,document.createElement('button'));return nodes.get(selector);};
-  try{const preview=f.panel.select(f.page.entries[0]);await flush();f.panel.ask('initialize');assert.equal(f.panel.confirm.open,true);f.panel.confirm.close();release({...f.page.entries[0],message:{bits:Array.from({length:6},()=>Array(22).fill('A'))}});await preview;assert.equal(f.panel.preview,null);assert.equal(f.panel.q('[data-detail]').hidden,true);assert.equal(f.panel.scope,f.page);assert.equal(f.panel.q('[data-notice]').textContent,'');assert.equal(f.writes.length,0);}finally{f.cleanup();}
+  try{const preview=f.panel.select(f.page.entries[0]);await flush();f.panel.ask('delete',f.page.entries[0]);assert.equal(f.panel.confirm.open,true);f.panel.confirm.close();release({...f.page.entries[0],message:{bits:Array.from({length:6},()=>Array(22).fill('A'))}});await preview;assert.equal(f.panel.preview,null);assert.equal(f.panel.q('[data-detail]').hidden,true);assert.equal(f.panel.scope,f.page);assert.equal(f.panel.q('[data-notice]').textContent,'');assert.equal(f.writes.length,0);}finally{f.cleanup();}
 }));

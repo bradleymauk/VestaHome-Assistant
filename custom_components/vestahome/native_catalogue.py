@@ -91,7 +91,7 @@ async def _product_choices(connected, actor, check, policy, rotation, product):
             ):
                 label = row["name"] + (" (Note)" if product else "")
                 labels.append(dict(value=row["id"], label=label))
-        cursor = page.get("next_cursor")
+        cursor = page["next" if rotation else "next_cursor"]
         if cursor is None:
             break
     return labels
@@ -136,10 +136,10 @@ def setup(hass):
                     else "Start saved rotation",
                     description="Uses current VestaHome authorization and delivery recovery. Does not approve Quiet Hours overrides.",
                     fields={
-                        "config_entry_id": dict(
+                        "device_id": dict(
                             name="Board",
                             required=True,
-                            selector={"config_entry": {"integration": DOMAIN}},
+                            selector={"device": {"integration": DOMAIN}},
                         ),
                         field: dict(
                             name=label,

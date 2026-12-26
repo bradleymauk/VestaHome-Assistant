@@ -21,10 +21,6 @@ from .scheduling import (
     LIMIT,
     REPEAT,
     ScheduleError,
-    allocate_due_slot,
-    dispatch_is_quiet,
-    dispatch_miss,
-    due_slots,
     future_instant,
     instant,
     is_quiet,
@@ -86,7 +82,7 @@ def validate(row, *, metadata=False):
         if metadata
         else FIELDS
     )
-    optional = {"ownership", "quiet_blocked", "board_saver"}
+    optional = {"ownership", "quiet_blocked", "board_saver", "saved_board_id"}
     if metadata:
         optional.add("approval_fingerprint")
     if (
@@ -109,6 +105,10 @@ def validate(row, *, metadata=False):
         validate_ownership(row["ownership"])
     if "board_saver" in row:
         validate_schedule_saver(row["board_saver"])
+    if "saved_board_id" in row:
+        identity(row["saved_board_id"])
+        if "board_saver" not in row:
+            raise ScheduleError("invalid_note_schedule")
     if "series" in row:
         series = row["series"]
         conflict = row.get("schedule_conflict", False)
@@ -179,40 +179,18 @@ def resume(row, replacement, now):
     return row | {"local": local, "state": "active"}
 
 
-def settle(
-    rows,
-    frame,
-    now,
-    started,
-    *,
-    published=None,
-    candidates=None,
-    rotation_reservations=(),
-    quiet=None,
-):
-    """Settle due occurrences into the virtual frame, with no external send."""
-    selected = rows if candidates is None else (row for row in rows if row["id"] in candidates)
-    slots = due_slots(selected, now, lambda row: row["target_id"])
-    due = []
-    for (_, when), group in sorted(
-        slots.items(), key=lambda pair: (pair[0][1] is None, pair[0][1])
-    ):
-        ordered, admits_winner = allocate_due_slot(
-            group, when, now, started=started, reserved=when in rotation_reservations
-        )
-        due.extend((row, when, index == 0 and admits_winner) for index, row in enumerate(ordered))
+def settle(rows, frame, now, due):
+    """Project admitted outcomes into the Note frame and occurrence representation."""
+    published = []
     settled = {row["id"] for row, _, _ in due}
     changed = [row for row in rows if row["id"] not in settled]
-    for row, when, delivered in due:
-        quiet_blocked = (
-            delivered and dispatch_is_quiet(quiet, now, row["zone"], due=when) and not approved(row)
-        )
-        collision = not delivered and dispatch_miss(when, now, started=started) is None
-        delivered = delivered and not quiet_blocked
+    for row, _, miss in due:
+        quiet_blocked = miss == "quiet_hours"
+        collision = miss == "schedule_conflict"
+        delivered = miss is None
         if delivered:
             frame = board_frame(row)
-            if published is not None:
-                published.append((row, frame))
+            published.append((row, frame))
         if row["repeat"] == "once":
             if not delivered:
                 changed.append(
@@ -220,7 +198,7 @@ def settle(
                     | {
                         "state": "missed",
                         "series": None,
-                        "clock_gap": when is None,
+                        "clock_gap": miss == "invalid_local_time",
                         "schedule_conflict": collision,
                         **({"quiet_blocked": True} if quiet_blocked else {}),
                     }
@@ -231,7 +209,7 @@ def settle(
             changed.append(row | {"local": upcoming})
         changed.extend(_missed_occurrences(row, collision, elapsed, quiet_blocked))
     retain_missed(changed)
-    return frame, sorted(changed, key=lambda item: (item["local"], item["id"]))
+    return frame, sorted(changed, key=lambda item: (item["local"], item["id"])), published
 
 
 def _missed_occurrences(row, collision, elapsed, quiet_blocked=False):

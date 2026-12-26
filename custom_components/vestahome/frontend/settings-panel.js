@@ -143,7 +143,7 @@ export class SettingsPanel {
     const setup=(name,owner,action,needed,host=this.q(`[data-settings-footer-page="${name}"] .settings-footer-actions`))=>{
       if(!action||!host)return;owner.readRetry=installSettingsRefresh(action,host,needed);
     };
-    const boards=this.boards;setup('boards',boards,boards.q('[data-board-refresh]'),()=>boards.note?.needsRefresh||boards.client.uncertain||Boolean(boards.snapshot?.recovery)||!boards.snapshot&&Boolean(boards.q('[data-board-error]').textContent));
+    const boards=this.boards;setup('boards',boards,boards.q('[data-board-refresh]'),()=>boards.client.uncertain||Boolean(boards.snapshot?.recovery)||!boards.snapshot&&Boolean(boards.q('[data-board-error]').textContent));
     for(const row of this.categories.sections.values()){const panel=row.panel;setup('categories',panel,panel.q('[data-category-refresh]'),()=>panel.client.unresolved||!panel.page&&Boolean(panel.q('[data-category-error]').textContent),row.footer);}
     const quiet=this.quiet;setup('scheduling',quiet,quiet.refreshButton,()=>Boolean(quiet.client.pending)||quiet.feedback.classList.contains('error'));
     const actions=this.actions;setup('home-assistant',actions,actions.refresh,()=>!actions.current&&actions.feedback.classList.contains('error'));
@@ -151,7 +151,6 @@ export class SettingsPanel {
   }
   q(selector){return this.dialog.querySelector(selector);}
   page(name){
-    if(this.pageName==='boards'&&name!=='boards')this.boards?.closeNoteSettings?.();
     if(this.pageName==='home-assistant'&&name!=='home-assistant')this.homeAssistant?.close();
     if(this.pageName==='scheduling'&&name!=='scheduling')this.quiet?.close();
     if(this.pageName==='categories'&&name!=='categories')this.categories?.close();

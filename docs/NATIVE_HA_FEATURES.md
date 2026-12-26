@@ -1,7 +1,7 @@
 # Native Home Assistant features
 
 BACK-139/142/143/121, HA-003. The parent specification
-`spec/home-assistant-native-features.md` owns behavior; the parent TODO owns scope
+`spec/home-assistant-native-features.md` owns behavior. Repository Issues track scope
 and acceptance state. This guide describes the implemented adapters, not proof
 that they are installed on your HA instance.
 
@@ -69,6 +69,10 @@ refresh every five minutes, up to 512 labels per product and item type. An exact
 entered; execution always reads and authorizes the current record. Refresh the HA
 action form if newly saved content has not appeared yet. Saved Board and Rotation choices
 include public Flagship and Note records when the Library supports both products.
+Select a device to address Playground Assistant or Playground Assistant Note
+independently. They share one configuration entry. An existing automation that
+supplies only `config_entry_id` addresses its primary board. Use one selector
+per call. Refresh reads the selected device and Stop checks its own active run.
 The saved content must match the selected board’s product. When shared execution
 is required, both products must have a verified shared target and available owner.
 
@@ -98,7 +102,7 @@ For a response, use HA's response variable:
 actions:
   - action: vestahome.publish_saved_board
     data:
-      config_entry_id: YOUR_BOARD_CONFIG_ENTRY_ID
+      device_id: YOUR_BOARD_DEVICE_ID
       saved_board_id: YOUR_PUBLIC_SAVED_BOARD_ID
     response_variable: publication
   - condition: template
@@ -123,9 +127,12 @@ traces; VestaHome does not maintain a second trace database.
 Add a device trigger, choose the board/Playground and then choose Board published,
 Publication blocked/rejected, External board change detected, Scheduled publication
 missed/skipped, rotation start/completion/interruption or connection lost/restored.
-Existing publication events retain their exact v1 contract. Other native triggers
-use metadata-only events. Activities checkboxes control recording, not automation
-event delivery. Unknown publication delivery is never reported as a failed event.
+Each Playground device has independent triggers. Virtual Note uses
+`vestahome_board_event` with the owning configuration entry, logical device
+and event kind. Existing entry-based publication events still identify the
+primary board. Startup, original lookup and delivery of queued Activity do
+not replay triggers. Activity preferences control recording only. Unknown
+publication delivery is never reported as a failed event.
 
 ## Native status
 
@@ -149,15 +156,34 @@ normal timer. They do not add physical-board reads. Board push notifications do
 not reset that timer or mark failed schedule reads successful. Rotation status
 reads the admitted active-status scalar without loading its member definitions.
 
+After a successful check, **None active** means the board has no active
+Rotation. **None scheduled** means there is no upcoming public publication
+for that board. Otherwise, Next scheduled publication shows the due time in
+Home Assistant's local time zone. A failed check can still show Unavailable.
+
+For time-based automations, use the **Next scheduled publication time**
+diagnostic. It retains the original timestamp entity and is hidden by default
+on new devices. If visible, its value is Unknown when there is no timestamp.
+
 Playground Assistant Flagship and Note have independent script selections in
 VestaHome Settings. A committed Note publication uses the same action runner.
 Reading Current or checking a retained receipt never starts a script.
 
 ## Calendar
 
-Each board/Playground creates its own read-only Publication schedule calendar.
-Playground Assistant Note has a separate calendar. It combines that virtual
-target's Board and Rotation schedules and uses the same private-event redaction.
+Each physical and virtual board has its own read-only calendar. Its name is
+the board name alone. The two virtual devices start as **Playground Assistant**
+and **Playground Assistant Note**. Each combines its Board and Rotation
+schedules and uses the same private-event redaction.
+
+Renaming a device in Home Assistant updates its calendar, event descriptions
+and VestaHome board selectors. A user-assigned device name takes precedence
+over the primary service or board title. The virtual Note has its own device
+name even though it shares the Playground configuration entry. Clearing a
+device name override restores that device's default. Renaming leaves device,
+calendar and schedule identities and room assignments intact. An explicit
+calendar entity name set in Home Assistant remains a user override.
+
 Both virtual Playground targets use the native service device type and keep
 their existing device and entity identities. Both expose readiness, last
 observation, last confirmed publication, Rotation status, and next publication.
@@ -171,13 +197,32 @@ Hiding a board in VestaHome also hides its calendar in HA and suppresses its
 events. Showing the board restores the calendar unless it was manually hidden
 in HA. Paused publications still require an explicit Resume in VestaHome.
 
+### Calendar status
+
+| Label | Meaning |
+| --- | --- |
+| None scheduled | No upcoming public publication or active public marker |
+| Scheduled | At least one public publication is due later |
+| In progress | A public one-minute marker is active or a Rotation is running |
+| Paused | All remaining public schedules are paused |
+| Hidden | VestaHome has hidden this board and suppressed its calendar events |
+| Unavailable | The schedule or its current authority could not be verified |
+
+These labels apply to Note and Flagship, physical and virtual. The next
+publication sensor can still show a future time during an active Rotation.
+Home Assistant uses the native calendar values `on` and `off` for the event
+window. For example, a 9 AM marker can be Scheduled at 8:30 with value `off`.
+A running Rotation does not create an event or keep that value `on`.
+Automations can inspect the calendar's `schedule_status` attribute for
+`none_scheduled`, `scheduled`, `in_progress`, `paused` or `hidden`.
+Check availability first. Use publication History to verify delivery.
+
 Public and private queued schedules appear as one-minute publication markers.
 The minute marks the scheduled time. The description shows the target board and
 adds **Scheduled by** when the recorded creator has a known display name.
 Daily and weekly events show **Repeats**. Public events show **Publication type**
 as Board or Rotation. Private entries keep a generic title and omit the
-publication type and scheduled content. Anyone with access
-to the native calendar entry can see the displayed scheduler. Open Schedule in
+publication type, scheduler identity and scheduled content. Open Schedule in
 VestaHome to manage a scheduled item. Claimed, missed and uncertain work is
 omitted. Recurrence follows the scheduler's timezone rules,
 including spring gaps and the first fall fold. Queries are limited to 366 days

@@ -1,11 +1,17 @@
 """Combined editor contract over the retained journal and injected native owners."""
 
 from contextlib import nullcontext
+from dataclasses import replace
 from uuid import uuid4
 
 from .attribution_store import NATIVE_ACTOR
-from .domain.board_save import BoardSaveIntent, native_boards
-from .domain.board_settings import VIRTUAL_NOTE_STARTUP_ENTRY_ID, BoardSettingsError
+from .domain.board_save import BoardSaveIntent, board_name, native_boards
+from .domain.board_settings import (
+    VIRTUAL_NOTE_STARTUP_ENTRY_ID,
+    BoardSettingsError,
+    identity,
+    revision,
+)
 
 
 class BoardManagement:
@@ -14,14 +20,10 @@ class BoardManagement:
         self.verify_note_startup = verify_note_startup
         self.hass = hass
 
-    async def virtual_settings(self, request, admission):
-        """Retain the shared settings lease while the virtual Note adapter commits."""
-        from .domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
+    def _note_adapter(self, admission):
         from .note_playground import STORAGE_KEY
 
-        if self.hass is None:
-            raise BoardSettingsError("settings_unavailable")
-        target = self.hass.data.get(STORAGE_KEY)
+        target = self.hass.data.get(STORAGE_KEY) if self.hass is not None else None
         if target is None:
             raise BoardSettingsError("settings_unavailable")
 
@@ -31,42 +33,121 @@ class BoardManagement:
                 raise BoardSettingsError("settings_closed")
 
         current()
-        if request is None:
-            result = await target.snapshot()
-        else:
-            if request.get("target") != VIRTUAL_NOTE_PLAYBACK_TARGET_ID:
-                raise BoardSettingsError("invalid_board_settings")
-            settings = {key: value for key, value in request.items() if key != "target"}
+        return target, current
+
+    async def _review(self, request, admission):
+        state, receipt = await self.transaction.inspect(admission)
+        if request["baseline"] != self.transaction.review_token(state, receipt):
+            raise BoardSettingsError("board_settings_changed")
+        rows = self.native.capture()
+        if self.needs_recovery(state, receipt, rows):
+            raise BoardSettingsError("board_save_recovery_required")
+        return state, rows
+
+    async def _save_target(self, request, admission):
+        """Apply one reviewed profile or visibility edit, preserving all peer values."""
+        if type(request) is not dict:
+            raise BoardSettingsError("invalid_board_settings")
+        entry = identity(request.get("entry_id"))
+        is_note = entry == VIRTUAL_NOTE_STARTUP_ENTRY_ID
+        fields = {"entry_id", "revision", "baseline"} | ({"target_revision"} if is_note else set())
+        if set(request) not in (fields | {"profile"}, fields | {"visible"}):
+            raise BoardSettingsError("invalid_board_settings")
+        visible = request.get("visible")
+        if "visible" in request and type(visible) is not bool:
+            raise BoardSettingsError("invalid_board_settings")
+        profile = request.get("profile")
+        if visible is None:
+            keys = {"appearance", "area_id"} | (set() if is_note else {"special_bit"})
             if (
-                set(settings)
-                not in (
-                    {"revision", "visible"},
-                    {"revision", "favorite"},
-                    {"revision", "profile"},
-                )
-                or type(settings["revision"]) is not int
-                or settings["revision"] < 0
+                type(profile) is not dict
+                or set(profile) - {"name"} != keys
+                or profile["appearance"] not in ("Black", "White")
+                or profile.get("special_bit", "Heart") not in ("Heart", "Degree")
             ):
                 raise BoardSettingsError("invalid_board_settings")
-            for field in ("visible", "favorite"):
-                if field in settings and type(settings[field]) is not bool:
-                    raise BoardSettingsError("invalid_board_settings")
-            if "visible" in settings:
-                return await self.commit_note_visibility(
-                    target, settings["revision"], settings["visible"], current
-                )
+            if "name" in profile:
+                board_name(profile["name"])
+            if profile["area_id"] is not None:
+                identity(profile["area_id"])
+        state, rows = await self._review(request, admission)
+        if revision(request["revision"]) != state.revision:
+            raise BoardSettingsError("stale_board_settings")
+        if is_note:
+            expected = request["target_revision"]
+            if type(expected) is not int or expected < 0:
+                raise BoardSettingsError("invalid_board_settings")
+            target, current = self._note_adapter(admission)
 
-            def admit_area_change(area):
-                if area is not None and not any(
-                    row["area_id"] == area for row in self.native.areas()
-                ):
+            def check():
+                current()
+                if self.native.capture() != rows:
                     raise BoardSettingsError("board_settings_changed")
 
-            result = await target.set_preferences(
-                **settings, admission=current, admit_area_change=admit_area_change
+            if visible is not None:
+                result = await self.commit_note_visibility(target, expected, visible, check)
+            else:
+                snapshot = await target.settings_snapshot()
+                check()
+                if snapshot["revision"] != expected:
+                    raise BoardSettingsError("board_settings_changed")
+                device, _area = note_device(rows)
+                if device is None and (profile["area_id"] is not None or "name" in profile):
+                    raise BoardSettingsError("board_settings_changed")
+                after = tuple(
+                    replace(
+                        row,
+                        note_area_id=profile["area_id"],
+                        note_name=profile.get("name", row.note_name),
+                    )
+                    if row.virtual
+                    else row
+                    for row in rows
+                )
+                if after == rows and snapshot["profile"]["appearance"] == profile["appearance"]:
+                    return
+                self.native.validate(after)
+                intent = replace(
+                    self.intent(state, state, rows, after),
+                    note_profile=(expected, profile["appearance"]),
+                )
+                await self.transaction.save(intent, current)
+                self._changed_profile(target)
+                return
+            check()
+            if not result["committed"]:
+                raise BoardSettingsError("board_settings_changed")
+            return
+
+        original = next((row for row in rows if row.entry_id == entry), None)
+        if original is None or (visible is None and not original.virtual):
+            raise BoardSettingsError("board_settings_changed")
+        after = rows
+        if profile is not None:
+            after = tuple(
+                replace(
+                    row,
+                    name=profile.get("name", row.name),
+                    area_id=profile["area_id"],
+                    special_bit=profile["special_bit"],
+                )
+                if row == original
+                else row
+                for row in rows
             )
-        current()
-        return result
+            self.native.validate(after)
+        proposed = target_edit(state, rows, self.native, entry, visible, profile)
+        if proposed != state or after != rows:
+            await self.transaction.save(self.intent(state, proposed, rows, after), admission)
+            from .refresh_changes import changed
+
+            changed(self.owner, "boards")
+
+    def _changed_profile(self, target):
+        from .refresh_changes import changed
+
+        target.target_presentation_epoch += 1
+        changed(self.owner, "boards", "note_current")
 
     async def commit_note_visibility(
         self, target, revision, visible, admission, *, visibility_original=None, before_commit=None
@@ -112,7 +193,7 @@ class BoardManagement:
         rows = self.native.capture()
         if self.needs_recovery(state, receipt, rows):
             raise BoardSettingsError("board_save_recovery_required")
-        proposed = state.clear_hidden_note_startup()
+        proposed = state.select_startup(str(state.revision), None, available=())
         return (
             self.owner.store,
             receipt,
@@ -120,9 +201,10 @@ class BoardManagement:
         )
 
     async def workspace(self, admission):
-        boards = await self.dispatch("read", None, admission)
         try:
-            note = await self.virtual_settings(None, admission)
+            target, current = self._note_adapter(admission)
+            note = await target.settings_snapshot()
+            current()
         except BoardSettingsError as error:
             if error.code != "settings_unavailable":
                 raise
@@ -130,6 +212,16 @@ class BoardManagement:
         except OSError, ValueError:
             note = None
         admission()
+        boards = await self.snapshot(admission)
+        if note is not None:
+            # Capture the native device on the same HA loop turn as the review token.
+            current()
+            captured = self.native.capture()
+            device, area = note_device(captured)
+            note = note | {
+                "device_id": device,
+                "profile": note["profile"] | {"area_id": area} | note_name(captured),
+            }
         return {"boards": boards, "note": note}
 
     async def startup_admission(self, request, admission):
@@ -189,11 +281,14 @@ class BoardManagement:
         return state
 
     async def snapshot(self, admission):
+        from .frontend_targets import workspace_routes
+
         state, receipt = await self.transaction.inspect(admission)
         rows, areas = self.native.capture(), self.native.areas()
         admission()
         recovery = self.needs_recovery(state, receipt, rows)
         self.owner.state, self.owner.ready = state, not recovery
+        route = workspace_routes(self.hass) if self.hass is not None else None
         profiles = dict(state.profiles)
         can_finish = bool(recovery and receipt.accepts(state, rows))
         if can_finish:
@@ -210,6 +305,11 @@ class BoardManagement:
             "boards": [
                 {
                     **row.document(),
+                    **(
+                        route(row.entry_id, row.virtual)
+                        if route is not None and state.is_visible(row.entry_id)
+                        else {}
+                    ),
                     **({"visible": False} if not state.is_visible(row.entry_id) else {}),
                     "available": self.native.available(row.entry_id),
                     "appearance": profiles.get(
@@ -225,10 +325,27 @@ class BoardManagement:
                 "can_finish": can_finish,
                 "requested": {
                     "preferred_entry_id": receipt.after.preferred,
+                    **(
+                        {
+                            "note": {
+                                "appearance": receipt.note_profile[1],
+                                "area_id": note_device(receipt.native_after)[1],
+                                **note_name(receipt.native_after),
+                            }
+                        }
+                        if receipt.note_profile is not None
+                        else {"note_name": note_name(receipt.native_after)["name"]}
+                        if receipt.rename is not None
+                        and note_name(receipt.native_before) != note_name(receipt.native_after)
+                        and note_name(receipt.native_after)
+                        else {}
+                    ),
                     "boards": [
                         {
                             **row.document(),
-                            "appearance": dict(receipt.after.profiles).get(row.entry_id),
+                            "appearance": dict(receipt.after.profiles).get(row.entry_id)
+                            or getattr(self.native, "appearance", lambda _key: None)(row.entry_id)
+                            or "Black",
                         }
                         for row in receipt.native_after
                     ],
@@ -260,6 +377,11 @@ class BoardManagement:
             admission()
             self.native.check_fence()
             return await self.snapshot(admission)
+        if action == "read_workspace":
+            return await self.workspace(admission)
+        if action == "save_target":
+            await self._save_target(request, admission)
+            return await self.workspace(admission)
         if action == "set_startup":
             if type(request) is not dict or set(request) != {
                 "revision",
@@ -267,12 +389,7 @@ class BoardManagement:
                 "preferred_entry_id",
             }:
                 raise BoardSettingsError("invalid_board_settings")
-            state, receipt = await self.transaction.inspect(admission)
-            if request["baseline"] != self.transaction.review_token(state, receipt):
-                raise BoardSettingsError("board_settings_changed")
-            rows = self.native.capture()
-            if self.needs_recovery(state, receipt, rows):
-                raise BoardSettingsError("board_save_recovery_required")
+            state, rows = await self._review(request, admission)
             note, note_revision, startup_current = await self.startup_admission(request, admission)
             target = request["preferred_entry_id"]
             advanced = state.select_startup(
@@ -284,7 +401,7 @@ class BoardManagement:
 
             def current():
                 startup_current()
-                if not note and not self.native.available(target):
+                if target is not None and not note and not self.native.available(target):
                     raise BoardSettingsError("board_settings_changed")
 
             if advanced != state:
@@ -299,12 +416,28 @@ class BoardManagement:
                 "native_after",
             }:
                 raise BoardSettingsError("invalid_board_settings")
-            state, receipt = await self.transaction.inspect(admission)
-            if request["baseline"] != self.transaction.review_token(state, receipt):
-                raise BoardSettingsError("board_settings_changed")
+            state, rows = await self._review(request, admission)
+            registry = {row.entry_id: row for row in rows}
+
+            def reviewed_native(values):
+                result = []
+                for item in native_boards(values):
+                    row = registry.get(item.entry_id)
+                    if row is None or item.note_device_id is not None:
+                        raise BoardSettingsError("board_settings_changed")
+                    result.append(
+                        replace(
+                            item,
+                            note_device_id=row.note_device_id,
+                            note_area_id=row.note_area_id,
+                            note_name=row.note_name,
+                        )
+                    )
+                return tuple(result)
+
             before, after = (
-                native_boards(request["native_before"]),
-                native_boards(request["native_after"]),
+                reviewed_native(request["native_before"]),
+                reviewed_native(request["native_after"]),
             )
             self.native.validate(after)
             note, note_revision, admission = await self.startup_admission(request, admission)
@@ -323,14 +456,71 @@ class BoardManagement:
                 or request["confirm"] is not True
             ):
                 raise BoardSettingsError("invalid_board_settings")
+            _, pending = await self.transaction.inspect(admission)
+            note = None
+            if pending is not None and pending.note_profile is not None and action == "finish":
+                note, admission = self._note_adapter(admission)
+                if not pending.completed:
+                    metadata = await note.settings_snapshot()
+                    admission()
+                    if metadata["revision"] != pending.note_profile[0]:
+                        raise BoardSettingsError("board_settings_changed")
             await self.transaction.recover(
                 admission, token=request["baseline"], keep_current=action == "keep_current"
             )
+            if note is not None:
+                self._changed_profile(note)
         elif action != "read":
             raise BoardSettingsError("invalid_board_settings")
-        result = await self.snapshot(admission)
+        # Return the reviewed targets with the preference under this same host
+        # reservation. Another client can own the very next Settings request.
+        if action == "set_startup":
+            result = await self.workspace(admission)
+        else:
+            result = await self.snapshot(admission)
         if action in ("save", "set_startup", "finish", "keep_current"):
             from .refresh_changes import changed
 
             changed(self.owner, "boards")
         return result
+
+
+def note_name(rows):
+    return next(({"name": row.note_name} for row in rows if row.virtual and row.note_name), {})
+
+
+def note_device(rows):
+    """The two Playground devices share one config entry, never one Area."""
+    return next(
+        ((row.note_device_id, row.note_area_id) for row in rows if row.virtual), (None, None)
+    )
+
+
+def target_edit(state, rows, native, entry, visible, profile=None):
+    """Use the same reviewed native target projection for browser and paired clients."""
+    configured = {row.entry_id for row in rows}
+    if entry not in configured:
+        raise BoardSettingsError("board_settings_changed")
+    hidden = set(state.hidden)
+    if visible is True:
+        hidden.discard(entry)
+    elif visible is False:
+        hidden.add(entry)
+    profiles = dict(state.profiles)
+    if profile is not None:
+        profiles[entry] = profile["appearance"]
+    return state.edit(
+        {
+            "revision": str(state.revision),
+            "preferred_entry_id": state.preferred,
+            "appearances": [
+                {
+                    "entry_id": key,
+                    "appearance": profiles.get(key) or native.appearance(key) or "Black",
+                }
+                for key in sorted(configured)
+            ],
+        },
+        configured,
+        hidden_entry_ids=sorted(hidden),
+    )

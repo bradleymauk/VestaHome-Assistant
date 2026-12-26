@@ -19,7 +19,7 @@ class RotationBulkProbeTests(unittest.TestCase):
         report = rotation_bulk_probe.profile_rotation_batches(400, 65, samples=1)
         self.assertEqual(report["transactions_per_sequence"], 2)
         self.assertTrue(report["original_recovery_verified"])
-        for command in report["commands"].values():
+        for action, command in report["commands"].items():
             for elapsed in command["uninstrumented_median_ms"].values():
                 self.assertTrue(math.isfinite(elapsed))
                 self.assertGreaterEqual(elapsed, 0)
@@ -27,8 +27,17 @@ class RotationBulkProbeTests(unittest.TestCase):
             self.assertEqual(stages["execute.other"]["calls"], 2)
             self.assertEqual(stages["execute.sql.commit"]["calls"], 2)
             self.assertEqual(stages["execute.receipt.persist"]["calls"], 2)
-            self.assertEqual(stages["execute.rotation.from_json"]["calls"], 130)
-            self.assertEqual(stages["execute.rotation.encode"]["calls"], 65)
+            self.assertNotIn("prepare.rotation.from_json", stages)
+            self.assertNotIn("execute.rotation.from_json", stages)
+            self.assertNotIn("execute.rotation.encode", stages)
+            self.assertNotIn("execute.rotation.definition_read", stages)
+            self.assertNotIn("execute.rotation.definition_write", stages)
+            # Each batch reads authority, editable rows and its committed delta.
+            # A restore can additionally check each original name for occupation.
+            self.assertLessEqual(
+                stages["execute.rotation.read"]["calls"],
+                3 * report["transactions_per_sequence"] + (65 if "restore" in action else 0),
+            )
             self.assertEqual(stages["execute.rotation.update"]["calls"], 65)
             self.assertNotIn("execute.rotation.sources.delete", stages)
             self.assertNotIn("execute.rotation.tags.delete", stages)

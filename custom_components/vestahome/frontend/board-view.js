@@ -9,10 +9,9 @@ import {boardFeedback,historyCaptureWarning} from './board-feedback.js';
 import {boardDisplayName,boardRoom,visibleConfiguredTargets} from './board-identity.js';
 import {scheduleAccentRefresh,cancelAccentRefresh} from './text-theme.js';
 import {NativeRoomRefresh} from './native-room-refresh.js';
-import {PlaygroundRoomSetup} from './playground-room-setup.js';
 import {observeDashboardContext} from './dashboard-handoff.js';
 import {watchRefresh} from './refresh-subscription.js';
-import {renderBoard} from './board-renderer.js';
+import {renderBoard,syncCurrentLabel} from './board-renderer.js';
 import {VIRTUAL_NOTE_STARTUP_ENTRY_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from './note-board-settings.js';
 import {captureBrowserAuthority} from './record-read-scope.js';
 import {reportWorkspaceReadFailure} from './library-timing.js';
@@ -45,6 +44,11 @@ export class VestaHomeView extends HTMLElement {
     const authorityChanged=!(this.browserAuthority??captureBrowserAuthority(previous))(value);
     if (authorityChanged) {
       this.retireConnectionViews();this.boardSettings=null;this.stopCurrentMotion();this.stopPreview?.();
+      // A remounted panel may recover an edit via the scoped handoff. A
+      // replacement browser authority cannot inherit an in-place edit.
+      this.draft=null;
+      this.preview?.replaceChildren?.();
+      this.current?.replaceChildren?.();
       this.loadGeneration++;this.loading=false;this.session.disconnect();this.capabilities=null;
     }
     this._hass = value;
@@ -60,7 +64,7 @@ export class VestaHomeView extends HTMLElement {
   retireConnectionViews(){
     this.leaveNotePlayground?.(true);
     this.startupRecovery?.stop();this.liveFavorite?.disconnect();this.metadataWatch?.stop();this.metadataWatch=null;
-    this.nativeRoomRefresh?.disconnect();this.initialRoomSetup?.disconnect();this.settingsPanel?.disconnect();
+    this.nativeRoomRefresh?.disconnect();this.settingsPanel?.disconnect();
     this.managePanel?.retire();
     this.libraryPanel?.disconnect();this.historyPanel?.disconnect();this.schedulePanel?.disconnect();
   }
@@ -84,8 +88,8 @@ export class VestaHomeView extends HTMLElement {
       this.boardSettings=null;
       this.values = new Set(capabilities.logical_values);
       this.draft ||= new Draft(capabilities.glyphs);
-      this.restoreReconnectDraft?.();
       this.build();
+      this.restoreReconnectDraft?.();
       this.startCurrentMotion();
       const query=new URLSearchParams(location.search).get('entry_id');
       const requested=requestedStartupBoard(this.config?.entry_id,this.hasAttribute('workspace')?query:null,
@@ -123,8 +127,8 @@ export class VestaHomeView extends HTMLElement {
       this.update();
       this.settingsLinkHandler();
       if(this.hasAttribute('workspace')){
-        this.nativeRoomRefresh??=new NativeRoomRefresh(this);this.initialRoomSetup??=new PlaygroundRoomSetup(this);
-        this.nativeRoomRefresh.refresh().then(()=>{if(current())this.initialRoomSetup.check();});
+        this.nativeRoomRefresh??=new NativeRoomRefresh(this);
+        void this.nativeRoomRefresh.refresh();
         this.metadataWatch??=watchRefresh(this,{scope:'boards',read:()=>this.nativeRoomRefresh.refresh(),closed:()=>{this.nativeRoomRefresh.disconnect();this.boardSettings=null;this.settingsPanel?.boards?.close();}});
         this.metadataWatch.resume();
       }
@@ -160,9 +164,20 @@ export class VestaHomeView extends HTMLElement {
     if(!valid())return;
     this.update();this.syncWorkspaceError?.();this.nativeRoomRefresh?.refresh();
   }
+  get currentBoardIdentity(){return this.capabilities?.boards?.find(row=>row.entry_id===this.entryId);}
+  get currentBoardLabel(){
+    const board=this.currentBoardIdentity;
+    return board?boardDisplayName(board,this._hass):this.session?.state?.virtual?'Virtual Playground board':'Last observed board';
+  }
   syncBoardHeading() {
-    const board=this.capabilities?.boards.find(row=>row.entry_id===this.entryId);
-    if(this.name&&board)setText(this.name,boardDisplayName(board,this._hass));
+    const board=this.currentBoardIdentity;
+    if(board){
+      const name=boardDisplayName(board,this._hass);
+      if(this.name)setText(this.name,name);
+      if(this.current&&this.currentVisual?.cells)
+        syncCurrentLabel(this.current,this.currentVisual.cells,this.capabilities.display,name,this.specialBit);
+      this.syncPublicationLabels?.(name);
+    }
     if(this.cardRoom)this.cardRoom.replaceChildren(...(board?[boardRoom(board,this._hass)]:[]));
   }
   wireCommon() {
@@ -176,21 +191,7 @@ export class VestaHomeView extends HTMLElement {
     this.notice = this.shadowRoot.querySelector('[data-notice]');
     this.refresh = this.shadowRoot.querySelector('[data-refresh]');
     this.refresh.title=UI_LABELS.RefreshCurrentBoard;this.refresh.setAttribute('aria-label',UI_LABELS.RefreshCurrentBoard);
-    this.refresh.onclick = async () => {
-      if (this.refresh.disabled) return;
-      if (!this.session.ready) {
-        const generation=this.loadGeneration+1,wasFocused=this.shadowRoot.activeElement===this.refresh;
-        await this.load();
-        if(this.isConnected&&generation===this.loadGeneration)restoreActionFocus(this.shadowRoot,this.refresh,wasFocused);
-        return;
-      }
-      const generation=this.session.generation,wasFocused=this.shadowRoot.activeElement===this.refresh;
-      try{
-        if(await this.session.refresh()&&this.isConnected&&generation===this.session.generation)await savedFeedback(this.refresh,{label:'Board refreshed'});
-      }finally{
-        if(this.isConnected&&generation===this.session.generation)restoreActionFocus(this.shadowRoot,this.refresh,wasFocused);
-      }
-    };
+    this.refresh.onclick = () => this.refreshCurrent();
     this.copyLiveButton = this.shadowRoot.querySelector('[data-copy-live]');
     if(this.copyLiveButton){this.copyLiveButton.title=COPY_LIVE_HELP;this.copyLiveButton.setAttribute('aria-description',COPY_LIVE_HELP);this.copyLiveButton.onclick=()=>this.copyLive();}
     this.copyDialog = document.createElement('dialog');
@@ -233,12 +234,33 @@ export class VestaHomeView extends HTMLElement {
     if (this.compose) this.compose.href = `/vestahome?entry_id=${encodeURIComponent(this.entryId || '')}`;
   }
   paintCurrentVisual(cells) {
-    const virtual=this.session.state?.virtual===true;
-    this.paintBoard(this.current,cells,this.capabilities.display,-1,[],virtual?'Virtual Playground board':'Last observed board');
+    this.paintBoard(this.current,cells,this.capabilities.display,-1,[],this.currentBoardLabel);
+  }
+  get currentSession(){return this.notePlayground?.active?this.notePlayground:this.session;}
+  async refreshCurrent(){
+    const owner=this.currentSession;
+    if(this.refresh.disabled||owner.busy||this.loading||this._hass?.connection?.connected===false)return;
+    const wasFocused=this.shadowRoot.activeElement===this.refresh;
+    if(!owner.ready){
+      const generation=this.loadGeneration+1;
+      await this.load();
+      if(this.isConnected&&generation===this.loadGeneration&&owner===this.currentSession)
+        restoreActionFocus(this.shadowRoot,this.refresh,wasFocused);
+      return;
+    }
+    const {generation,stream}=owner;
+    const current=()=>this.isConnected&&owner===this.currentSession&&generation===owner.generation&&stream===owner.stream;
+    try{
+      const confirm=this.confirmMissingOriginal&&((review)=>current()&&this.confirmMissingOriginal(owner,review));
+      if(await owner.refresh(confirm)&&current())await savedFeedback(this.refresh,{label:'Board refreshed'});
+    }finally{
+      if(current())restoreActionFocus(this.shadowRoot,this.refresh,wasFocused);
+    }
   }
   updateLiveBoardAction() {
     if (!this.refresh) return;
-    const reconnect = !this.session.ready;
+    const owner=this.currentSession;
+    const reconnect = !owner.ready;
     const mode = reconnect ? 'reconnect' : 'refresh';
     if (this.refresh.dataset.action !== mode) {
       const label = reconnect ? 'Reconnect' : UI_LABELS.RefreshCurrentBoard;
@@ -249,7 +271,7 @@ export class VestaHomeView extends HTMLElement {
         ? 'M8 3v5M16 3v5M5 8h14v3a7 7 0 0 1-14 0V8M12 18v4'
         : 'M20 4v6h-6M20 10a8 8 0 1 0 0 5');
     }
-    this.refresh.disabled = this.loading || this.session.busy || !this._hass || this._hass.connection?.connected === false;
+    this.refresh.disabled = this.loading || owner.busy || !this._hass || this._hass.connection?.connected === false;
   }
   setDisabled(control,disabled,recovery='[data-refresh]') {
     // Only recover an action that just disabled its own focused control. Never

@@ -34,6 +34,119 @@ class BackupAdmissionTests(ConnectedLibraryFixture, IsolatedAsyncioTestCase):
         with self.assertRaises(LibraryError):
             await self.send("alice", "policy")
 
+    async def test_backup_waits_for_outer_original_after_provider_scope_ends(self):
+        from custom_components.vestahome.library_database import LibraryStorageError
+
+        hass, service = self.hass(), self.library.service
+        service.begin_publication_history()
+        service.begin_publication_history()
+        service.end_publication_history()
+        preparing = asyncio.create_task(backup.async_pre_backup(hass))
+        try:
+            async with asyncio.timeout(5):
+                while not service.publications_blocked:
+                    await asyncio.sleep(0)
+            self.assertFalse(service.backup_paused)
+            self.assertFalse(preparing.done())
+            with self.assertRaisesRegex(LibraryStorageError, "library_busy"):
+                service.begin_publication_history()
+        finally:
+            service.end_publication_history()
+            await asyncio.wait_for(preparing, 5)
+            await backup.async_post_backup(hass)
+        self.assertFalse(service.publications_blocked)
+
+    async def test_backup_waits_for_ack_before_changing_roles(self):
+        await self.verify_ack_drain(computers=False)
+
+    async def test_computer_backup_waits_for_ack_before_changing_roles(self):
+        await self.verify_ack_drain(computers=True)
+
+    async def verify_ack_drain(self, *, computers):
+        from dataclasses import replace
+        from uuid import uuid4
+
+        from custom_components.vestahome.attribution_store import AttributionStore
+        from custom_components.vestahome.domain.message import LogicalMessage
+        from custom_components.vestahome.history_capture import PublishHistory
+        from custom_components.vestahome.history_installation import HistoryInstallation
+        from custom_components.vestahome.library_database import LibraryStorageError
+        from custom_components.vestahome.publication_activity import (
+            PublicationActivity,
+            pending_rows,
+        )
+
+        hass, service = self.hass(), self.library.service
+        if computers:
+            hass.data[KEY] = Computers(hass, self.library)
+            await hass.data[KEY].load()
+        path = self.directory / "publication.sqlite3"
+        audit = AttributionStore(self.directory / "attribution.sqlite3")
+        history = service._history = HistoryInstallation(path, attribution=audit)
+        await self.worker(history.initialize)
+        event = PublicationActivity(
+            str(uuid4()), "target", False, "manual", "2026-10-19T12:00:00+00:00"
+        )
+        service.publication_activity = SimpleNamespace(
+            capture=lambda *args, **kwargs: event, begin_close=lambda: None
+        )
+        publisher = PublishHistory(service, "target", lambda: "Synthetic", "physical")
+        self.addAsyncCleanup(publisher.async_close)
+        entered, acknowledge = asyncio.Event(), asyncio.Event()
+
+        async def publish():
+            prepared = replace(publisher.prepare(LogicalMessage.blank()), actor_id="creator")
+            service.begin_publication_history()
+            try:
+                entered.set()
+                await acknowledge.wait()
+                # The retained child must drain even after the publisher exits.
+                return publisher.acknowledged(prepared)
+            finally:
+                service.end_publication_history()
+
+        provider = asyncio.create_task(publish())
+        await asyncio.wait_for(entered.wait(), 5)
+        preparing = asyncio.create_task(backup.async_pre_backup(hass))
+        try:
+            async with asyncio.timeout(5):
+                while not service.publications_blocked:
+                    await asyncio.sleep(0)
+            self.assertFalse(preparing.done())
+            self.assertFalse(service.backup_paused)
+            self.assertFalse((await self.worker(self.roles.read))["restore_pending"])
+            with self.assertRaisesRegex(LibraryStorageError, "library_busy"):
+                service.begin_publication_history()
+        finally:
+            acknowledge.set()
+            captured = await provider
+            await asyncio.wait_for(preparing, 5)
+        try:
+            self.assertTrue(service.backup_paused)
+            self.assertTrue(captured.done())
+            self.assertTrue(captured.result())
+            self.assertTrue((await self.worker(self.roles.read))["restore_pending"])
+            reopened = HistoryInstallation(path)
+            await self.worker(reopened.validate_startup)
+            state, (record,) = await self.worker(lambda: reopened.repository.list_metadata())
+            self.assertEqual(
+                await self.worker(
+                    partial(audit.resolve, state.store_id, "publish", record.identity)
+                ),
+                "creator",
+            )
+
+            def read_pending(connection, _state):
+                return [item for _, item in pending_rows(connection, lambda: None)]
+
+            self.assertEqual(
+                await self.worker(lambda: reopened.repository._run(read_pending)), [event]
+            )
+        finally:
+            await backup.async_post_backup(hass)
+        self.assertFalse(service.publications_blocked)
+        await self.assert_live()
+
     def hass(self):
         return SimpleNamespace(data={"vestahome_library": self.library}, is_stopping=False)
 

@@ -73,7 +73,7 @@ function composer(document){
   const library=recordNode('dialog'),host=recordNode(),carouselHost=recordNode();library.open=true;carouselHost.dataset.rotationItems='';library.append(host);host.append(carouselHost);const actions=recordNode(),fields=recordNode(),publication=recordNode();publication.dataset.publication='';host.append(actions,fields,publication);
   actions.className='rotation-actions';
   for(const name of ['add-rotation-board','move-occurrence-left','move-occurrence-right','remove-rotation-occurrence']){const button=recordNode('button');button.setAttribute('data-'+name,'');actions.append(button);}
-  for(const name of ['frequency','duration','rotation-name','rotation-category']){const label=recordNode('label'),input=recordNode(name==='rotation-category'?'select':'input');input.setAttribute('data-'+name,'');label.append(input);fields.append(label);}
+  for(const name of ['frequency','duration','rotation-name','rotation-category']){const label=recordNode('label'),input=recordNode(name==='rotation-category'?'select':'input');input.setAttribute('data-'+name,'');input.value=name==='frequency'?'5':name==='duration'?'20':'';label.append(input);fields.append(label);}
   for(const name of ['save','new','rotation-delete']){const button=recordNode('button');button.setAttribute('data-'+name,'');fields.append(button);}
   const modes=recordNode(),mode=recordNode(),publishActions=recordNode();mode.className='publish-mode';modes.append(mode);publication.append(modes,publishActions);
   for(const name of ['mode-now','mode-schedule','submit-rotation']){const button=recordNode('button');button.setAttribute('data-'+name,'');(name==='submit-rotation'?publishActions:mode).append(button);}const label=recordNode('label'),target=recordNode('select');label.append(target);publication.append(label);
@@ -91,6 +91,8 @@ test('Composer rehosts timing/publication/save controls, hides inline names and 
   assert.equal(layout.clear.hidden,false);assert.equal(layout.clear.disabled,false);
   editor.entries=[];editor.markDraftClean();editor.render();
   assert.equal(layout.clear.hidden,true);assert.equal(layout.clear.disabled,true);assert.equal(caption.parentElement.parentElement,preview);
+  fields.querySelector('[data-rotation-category]').value='loaded-category';editor.cleanDraft=null;editor.render();
+  assert.equal(layout.clear.hidden,true);
   assert.equal(layout.empty.hidden,false);assert.match(layout.minimum.textContent,/at least two/);assert.match(footer.querySelector('[data-submit-rotation]').title,/at least two/);
   const frequency=footer.querySelector('[data-frequency]'),defaultFrequency=frequency.value;
   frequency.value='10';frequency.listeners.get('change')();assert.equal(layout.clear.hidden,false);
@@ -98,6 +100,38 @@ test('Composer rehosts timing/publication/save controls, hides inline names and 
   editor.entries=[{id:id(1),message:{}}];editor.render();
   assert.equal(layout.clear.hidden,false);assert.equal(layout.empty.hidden,true);assert.match(layout.minimum.textContent,/at least two/);
   editor.owner.working=true;layout.sync();assert.equal(layout.clear.hidden,false);assert.equal(layout.clear.disabled,true);
+}));
+
+test('A full editor sync keeps Clear hidden for an empty draft on either product',()=>withRecordDom(document=>{
+  for(const product of ['Flagship','Note']){
+    const {editor,layout,fields}=composer(document);
+    Object.assign(editor,{addCurrent:recordNode('button'),tab:recordNode('button'),savedSelect:recordNode('select'),rotationsNav:recordNode('details')});
+    editor.owner.client.owned=true;
+    if(product==='Note'){
+      editor.owner.noteLibraryOpener={};
+      editor.owner.boardPresentation={client:editor.owner.client,selected:new Set()};
+    }
+    const detail=recordNode();detail.className='library-detail';editor.owner.library.append(detail);
+    for(const name of ['check-original-publication','acknowledge','rotation-status']){
+      const button=recordNode('button');button.setAttribute('data-'+name,'');editor.host.append(button);
+    }
+    editor.sync();
+    assert.equal(layout.clear.hidden,false);
+    editor.resetDraft();editor.sync();
+    assert.equal(layout.clear.hidden,true,product);
+    const timing=layout.footer.querySelector('[data-frequency]');
+    timing.value='10';editor.sync();assert.equal(layout.clear.hidden,false);
+    editor.owner.working=true;editor.sync();assert.equal(layout.clear.disabled,true);
+    editor.owner.working=false;timing.value='5';editor.sync();assert.equal(layout.clear.hidden,true);
+    fields.querySelector('[data-rotation-name]').value='Draft';editor.sync();
+    assert.equal(layout.clear.hidden,false);
+    editor.resetDraft();editor.sync();assert.equal(layout.clear.hidden,true);
+    const workspace=editor.owner.workspace;
+    if(product==='Note')workspace.notePlayground={isDirectPhysical:true};
+    else {workspace.entryId='physical';workspace.capabilities={boards:[{entry_id:'physical',publication_mode:'direct'}]};}
+    timing.value='10';editor.sync();
+    assert.equal(layout.clear.hidden,true,'Direct mode has no Library reset');
+  }
 }));
 
 test('Add board uses its own centered action row and a downward vector chevron',()=>withRecordDom(document=>{

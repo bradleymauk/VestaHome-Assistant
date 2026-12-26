@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID
 
+from custom_components.vestahome import rotation_storage
 from custom_components.vestahome.connected_library_repository import ConnectedLibraryRepository
 from custom_components.vestahome.connected_library_schema import (
     OPERATION_PRODUCT_VERSION,
@@ -23,6 +24,7 @@ from custom_components.vestahome.library_catalog_records import CatalogRecords
 from custom_components.vestahome.library_catalog_repository import CatalogRepository
 from custom_components.vestahome.library_database import (
     LibraryDatabase,
+    LibraryMetadata,
     LibraryStorageError,
     _reserve,
 )
@@ -75,6 +77,70 @@ class CatalogStorageFixture:
 
 
 class CatalogStorageTests(CatalogStorageFixture, unittest.TestCase):
+    def test_each_catalog_operation_reads_fresh_metadata_once_and_rejects_later_drift(self):
+        path = self.fresh()
+
+        def check(catalog):
+            self.assertIs(type(catalog.metadata), LibraryMetadata)
+            self.assertIs(catalog.connection, catalog.records.connection)
+            self.assertEqual(catalog.metadata.generation, catalog.records.generation)
+            self.assertTrue(catalog.connection.in_transaction)
+            return catalog.metadata
+
+        with patch.object(LibraryDatabase, "_metadata", wraps=LibraryDatabase._metadata) as read:
+            first = self.transact(path, check, write=False)
+            self.assertEqual(read.call_count, 1)
+            second = self.transact(path, check)
+            self.assertEqual(read.call_count, 2)
+            self.assertEqual(first, second)
+            self.assertIsNot(first, second)
+            self.corrupt(
+                path, "UPDATE categories SET name='Invalid' WHERE id=?", (SAVED_CATEGORY_ID,)
+            )
+            with self.assertRaisesRegex(LibraryStorageError, "invalid_library_store"):
+                self.transact(path, check, write=False)
+            self.assertEqual(read.call_count, 3)
+
+    def test_catalog_rejects_foreign_connection_and_rechecks_existing_records(self):
+        path = self.fresh()
+        database = LibraryDatabase(path)
+        with (
+            closing(database._connect(readonly=False)) as connection,
+            closing(database._connect(readonly=True)) as other,
+        ):
+            connection.execute("BEGIN IMMEDIATE")
+            other.execute("BEGIN")
+            foreign = LibraryRecords(other, 0)
+            with self.assertRaisesRegex(LibraryStorageError, "catalog_transaction_required"):
+                CatalogRecords(connection, self.text, records_factory=lambda *_: foreign)
+            records = LibraryRecords(connection, 0)
+            catalog = CatalogRecords.from_records(records, self.text)
+            self.assertIs(catalog.records, records)
+            connection.execute("UPDATE collection SET generation=generation+1")
+            with self.assertRaisesRegex(LibraryError, "stale_generation"):
+                CatalogRecords.from_records(records, self.text)
+            with self.assertRaisesRegex(LibraryError, "stale_generation"):
+                catalog.guard()
+            connection.execute("ROLLBACK")
+
+    def test_attached_execution_rechecks_after_registration_before_dispatch(self):
+        path = self.fresh()
+        owner = self.owners[path]
+        admit = rotation_storage.admit_history
+
+        def change_generation(connection, *args, **kwargs):
+            admit(connection, *args, **kwargs)
+            connection.execute("UPDATE collection SET generation=generation+1")
+
+        with (
+            patch.object(rotation_storage, "admit_history", change_generation),
+            self.assertRaisesRegex(LibraryError, "stale_generation"),
+        ):
+            CatalogRepository._transaction(
+                owner, lambda _: self.fail("dispatched stale catalog"), write=True, rotation=True
+            )
+        self.assertEqual(self.inspect(path).generation, 0)
+
     def test_retired_header_and_missing_rotation_recent_index_fail_closed(self):
         for defect, expected in (
             ("PRAGMA user_version=17", "unsupported_library_schema"),
@@ -255,9 +321,9 @@ class CatalogStorageTests(CatalogStorageFixture, unittest.TestCase):
         before = path.read_bytes()
         with closing(LibraryDatabase(path)._connect(readonly=False)) as connection:
             with self.assertRaisesRegex(LibraryStorageError, "catalog_transaction_required"):
-                CatalogRecords(LibraryRecords(connection, 0), self.text)
+                CatalogRecords.from_records(LibraryRecords(connection, 0), self.text)
             connection.execute("BEGIN")
-            catalog = CatalogRecords(LibraryRecords(connection, 0), self.text)
+            catalog = CatalogRecords.from_records(LibraryRecords(connection, 0), self.text)
             with patch("asyncio.get_running_loop", return_value=object()):
                 with self.assertRaisesRegex(LibraryStorageError, "blocking_library_call"):
                     catalog.get(CANDLE)

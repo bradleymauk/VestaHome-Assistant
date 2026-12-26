@@ -4,37 +4,27 @@
 worker. The installed Templates socket and the synthetic review share the
 authenticated browser operation. The Templates tab remains deferred.
 
-## One transaction, not sequential successful actions
+## One Library transaction
 
-The candidate reuses the admitted Library mutation owners, TemplateStore lifecycle
-primitives and existing Library receipt schema. It does not call the two public
-mutation methods sequentially or try to undo the first commit after a second
-failure. It attaches the existing template file to the Library connection and
-commits both lifecycle updates and one original receipt in one transaction.
+The current Library creates three tables for starter metadata, lifecycle state
+and receipts. Explicit first use assigns a template identity and enables the
+four fixed overlays. Browsing and preview never enable them. Template-only
+edits advance their own generation and leave Board and Rotation cursors intact.
 
-SQLite documents attached-database atomic transactions for file-backed main
-databases outside WAL mode. Its rollback journal/super-journal implementation
-owns recovery, not application-written journals:
-
-- [ATTACH transaction guarantees](https://www.sqlite.org/lang_attach.html)
-- [Multi-file atomic commit](https://www.sqlite.org/atomiccommit.html#multi_file_commit)
-
-These official sources were checked on 2026-10-19. The candidate requires DELETE
-journaling for both files and verifies synchronous=EXTRA for both before BEGIN
-IMMEDIATE. It rejects other modes instead of changing the persistent journal
-policy. Only constant internal schema aliases are accepted. Template SQL is
-explicitly qualified, especially its receipts table, which shares a name with
-Library's table. Ordinary template operations retain their existing main schema.
+The browser and synthetic review both use the authenticated connected owner.
+Its worker checks the controller and captures live role authority. It rechecks
+authority and claims the request lease immediately before commit. A mixed
+operation stages both selections and its original receipt on the same SQLite
+connection. The catalog owns the transaction, journal recovery and rollback.
+Backup fingerprints the exact template state and its retained receipts in the
+same read transaction as the Library originals.
 
 ## Admission and original outcome
 
-The installed path opens only the current role-bound Library and approved
-Template store. Files must already exist as
-distinct regular files in the same directory, without a symlink at that directory
-or either file. Missing, foreign, corrupt, interrupted-first-use and future files
-are not created, migrated, replaced or reset. Existing full semantic admission and
-guarded native hot-journal recovery remain prerequisites. Metadata and template
-semantics are rechecked inside the locked transaction.
+The installed path requires an admitted Library and valid template metadata.
+A missing registration row, partial preset set, invalid lifecycle or invalid
+receipt blocks template operations and backup. A template operation cannot
+create a missing Library or reset invalid rows.
 
 The bounded request contains the reviewed Board product, restore or purge, at least one Board identity and
 one starter identity, at most 64 combined identities, the Library generation,
@@ -66,7 +56,7 @@ Playground, History, Publish, schedules and keys are untouched.
 All methods reject an active event loop before storage access. The existing
 retained single Library worker owns execution, with no independent executor or
 waiting queue. Caller cancellation retains SQL ownership, and shutdown closes
-admission before draining the original transaction. There is no new default path.
+admission before draining the original transaction.
 
 `vestahome/templates` admits mixed_prepare, mixed_execute and mixed_reconcile
 through connected_mixed_recovery.py. Each has an exact nested argument allowlist;
@@ -77,13 +67,10 @@ post-await owner/revocation checks apply; replies/errors cannot contain private
 submitted fields. The existing loopback review route injects the same repository
 and dispatcher, under its origin/capability/body limits and one worker slot.
 
-Reconciliation validates the exact original descriptor/fingerprint against the
-Library receipt only. It can report a committed result even when the template
-file is later unavailable; it does not reopen, repair or mutate that file. An
-uncommitted receipt permits only another explicit execution of that original
-token/descriptor, not a replacement token. Execution still requires both healthy
-matching stores. Storage failure uses existing Library retry/admission before
-another reconciliation attempt; it is never assumed to mean rollback.
+Reconciliation checks the exact descriptor against the Library original.
+A committed result requires no further template read, mutation or restaging.
+Pending results permit only explicit execution of the original reviewed
+operation. A failure to read the original never implies rollback.
 
 ## Desktop selection and uncertainty
 
@@ -111,12 +98,12 @@ prepare reply cannot execute content changes and never invents a token. A final
 Library generation probe brackets the template read before review; execution
 checks both generations again. User-saved Deleted rows are never gathered. A
 graphics-only batch uses one existing Library receipt, a template-only batch uses
-one template receipt, and a genuinely mixed batch uses the attached transaction.
-An uninitialized template store is read without creating it. Failure to read a
+one template receipt, and a genuinely mixed batch uses one Library transaction.
+An uninitialized overlay remains disabled after a read. Failure to read a
 registry fails the whole review closed; no partial fallback restores just the
 other source. The duplicate Restore all templates button has been removed.
 
-Disposable tests cover both Library schemas, linked originals/user copies,
+Disposable tests cover the current Library schema, linked originals/user copies,
 unselected data, count-only replay, changed store identity, both stale generation
 boundaries, late rollback, unknown commit replies, receipt expiry, lock contention,
 unsafe journal rejection, invalid inputs and off-loop admission. Separate child
@@ -124,10 +111,8 @@ processes exit without Python cleanup before and after the shared COMMIT; reopen
 uses the existing production native-recovery guards and original receipt.
 The child rejects paths outside its named disposable fixture and denies sockets.
 
-This is not a filesystem fault injector, a mid-COMMIT super-journal crash test,
-physical power-loss proof, installed HA authentication/lifecycle acceptance or a
-backup/restore policy. Independent restoration of one participating file does not
-establish coherence. [Content Backup](CONTENT_BACKUP.md) describes the sealed
+The process-exit checks cover both sides of commit. Physical power loss and
+installed HA lifecycle behavior require separate verification. [Content Backup](CONTENT_BACKUP.md) describes the sealed
 export and offline verification for Library, History, Templates, and Schedule.
 Installed HA, authentication, and browser acceptance remain separate.
 No live HA, key or physical board is used.

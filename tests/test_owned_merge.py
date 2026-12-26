@@ -5,19 +5,28 @@ import json
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 from custom_components.vestahome.attribution_retention import _expired_history_keys
 from custom_components.vestahome.connected_library_wire import dispatch
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.library_names import comparison_key
+from custom_components.vestahome.domain.message import NoteMessage
 from custom_components.vestahome.domain.owned_merge_names import allocate
+from custom_components.vestahome.domain.publication_content import encode
 from custom_components.vestahome.history_repository import TYPED_HISTORY_VERSION, HistoryRepository
 from custom_components.vestahome.owned_merge import board
 from custom_components.vestahome.owned_merge_history import authors, execute
 from tests.test_connected_library import ConnectedLibraryFixture, Fence
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def note_content():
+    frame = NoteMessage.blank().to_data()
+    frame["bits"][0][0] = "Heart"
+    return encode(NoteMessage.from_data(frame))
 
 
 def bound_operation(client="alice"):
@@ -153,6 +162,58 @@ class OwnedMergeTests(ConnectedLibraryFixture, unittest.TestCase):
         )
         self.assertEqual(renamed, original)
         self.repository.validate_startup()
+
+    def test_note_board_keeps_product_scoped_name_tags_and_deletion_after_reopen(self):
+        self.call(self.payload())
+        for deleted in (False, True):
+            value = self.payload(deleted=deleted)
+            value["op"] = "merge_metadata_apply"
+            value["entry"].update(message=note_content(), tags=["Merge"])
+            if deleted:
+                value["entry"]["deleted_utc"] = "2026-10-02T12:00:00.0000000Z"
+            result = self.call(value)
+            self.assertEqual("Incoming", result["name"])
+            self.repository.validate_startup()
+            original = {key: part for key, part in value.items() if key != "entry"}
+            original["op"] = "merge_metadata_original"
+            self.assertEqual(result, self.call(original))
+            with self.assertRaises(LibraryError):
+                self.call(original, "bob")
+            with self.repository.note_scope():
+                item = self.repository._transaction(
+                    lambda catalog, key=result["canonical"]: catalog.records.item(key),
+                    access=self.authority.capture(self.actors["alice"]),
+                )
+            self.assertEqual("Note", item.device_type)
+            self.assertEqual(note_content()["frame"], item.message.to_data())
+            self.assertEqual(["Merge"], [tag.display for tag in item.tags.tags])
+            self.assertEqual(deleted, item.trashed)
+            self.assertEqual(value["entry"]["deleted_utc"], item.deleted_utc)
+            self.assertEqual(
+                result["canonical"], self.call(value | {"operation": str(uuid4())})["canonical"]
+            )
+        duplicate = self.payload()
+        duplicate["entry"]["message"] = note_content()
+        self.assertEqual("Incoming - Unknown author", self.call(duplicate)["name"])
+
+    def test_malformed_or_untyped_note_frames_cannot_bind_an_origin(self):
+        value = self.payload()
+        wrong_bit = note_content()
+        wrong_bit["frame"]["bits"][0][0] = "Degree"
+        for message in (
+            wrong_bit,
+            note_content()["frame"],
+            note_content() | {"product": "Flagship"},
+            note_content() | {"frame": self.message},
+            note_content() | {"extra": None},
+            note_content() | {"kind": "rotation"},
+        ):
+            value["entry"]["message"] = message
+            with self.assertRaises(LibraryError):
+                self.call(value)
+        self.assertIsNone(
+            self.call({k: v for k, v in value.items() if k != "entry"} | {"op": "merge_original"})
+        )
 
     def test_unrelated_group_cannot_claim_a_source_or_original(self):
         value = self.payload()
@@ -323,7 +384,7 @@ class OwnedMergeTests(ConnectedLibraryFixture, unittest.TestCase):
 class HistoricalMergeTests(ConnectedLibraryFixture, unittest.TestCase):
     def setUp(self):
         super().setUp()
-        self.history = HistoryRepository(self.directory / "history.sqlite3")
+        self.history = HistoryRepository(self.directory / "publication.sqlite3")
         self.history.create()
         self.host = SimpleNamespace(
             library=SimpleNamespace(service=SimpleNamespace(_history_owner=lambda: self.history))
@@ -397,9 +458,87 @@ class HistoricalMergeTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertEqual(1, len(rows))
         self.assertIsNone(rows[0].target_id)
         self.assertEqual("unknown", rows[0].source)
+        self.assertEqual("Unknown board", rows[0].target_name)
         self.assertEqual(value["entry"]["captured_utc"], rows[0].published_utc)
         self.assertEqual({result["canonical"]: None}, authors(self.history))
         self.history.validate_startup()
+
+    def test_history_import_keeps_captured_board_name_without_assigning_ha_target(self):
+        value = self.payload()
+        value["entry"]["name"] = "Published to Local Playground"
+        result = self.call(value)
+        self.assertEqual(result, self.call(value))
+        _, rows = self.history.list_metadata()
+        self.assertEqual("Local Playground", rows[0].target_name)
+        self.assertIsNone(rows[0].target_id)
+        self.assertEqual("unknown", rows[0].source)
+
+    def test_previously_imported_history_recovers_name_in_list_and_exact_read(self):
+        value = self.payload()
+        value["entry"]["name"] = "Published to Local Playground Note"
+        with patch(
+            "custom_components.vestahome.owned_merge_history.captured_target_name",
+            return_value="Unknown board",
+        ):
+            result = self.call(value)
+        state, rows = self.history.list_metadata()
+        self.assertEqual("Local Playground Note", rows[0].target_name)
+        self.assertEqual(rows[0], self.history.get(result["canonical"], state.revision).summary)
+        self.assertEqual(result, self.call(value))
+
+    def test_note_history_failed_commit_leaves_no_capture_author_or_receipt(self):
+        from unittest.mock import patch
+
+        value = self.payload(creator="self")
+        value["entry"]["message"] = note_content()
+        before = self.history.list_metadata()
+        with patch.object(Fence, "claim", side_effect=LibraryError("synthetic_refusal")):
+            with self.assertRaises(LibraryError):
+                self.call(value)
+        self.history = HistoryRepository(self.directory / "publication.sqlite3")
+        self.history.validate_startup()
+        self.assertEqual(before, self.history.list_metadata())
+        self.assertEqual({}, authors(self.history))
+        original = {key: part for key, part in value.items() if key != "entry"}
+        self.assertIsNone(self.call(original | {"op": "merge_original"}))
+
+    def test_imported_note_history_retains_exact_frame_and_author_without_publication(self):
+        from custom_components.vestahome.publication_author import computer_actor
+
+        for creator in ("unknown", "self"):
+            value = self.payload(creator=creator)
+            # The typed frame index must not depend on the sender's property order.
+            value["entry"]["message"] = dict(reversed(note_content().items()))
+            result = self.call(value)
+            self.history = HistoryRepository(self.directory / "publication.sqlite3")
+            self.history.validate_startup()
+            original = {key: part for key, part in value.items() if key != "entry"}
+            original["op"] = "merge_original"
+            self.assertEqual(result, self.call(original))
+            with self.assertRaises(LibraryError):
+                self.call(original, "bob")
+            state, rows = self.history.list_metadata()
+            record = self.history.get(result["canonical"], state.revision)
+            self.assertEqual("Note", record.summary.product)
+            self.assertEqual("unknown", record.summary.source)
+            self.assertIsNone(record.summary.target_id)
+            self.assertEqual(value["entry"]["captured_utc"], record.summary.published_utc)
+            self.assertEqual(note_content()["frame"], record.message.to_data())
+            self.assertEqual(
+                computer_actor("alice") if creator == "self" else None,
+                authors(self.history)[result["canonical"]],
+            )
+            self.assertEqual(1, sum(row.identity == result["canonical"] for row in rows))
+        self.assertEqual(2, len(rows))
+        self.assertEqual(
+            (0, 0),
+            self.history._run(
+                lambda connection, _state: connection.execute(
+                    "SELECT (SELECT count(*) FROM publication_activity), "
+                    "(SELECT count(*) FROM virtual_board_current)"
+                ).fetchone()
+            ),
+        )
 
     def test_resolution_before_first_import_fences_late_history_without_creating_entry(self):
         value = self.payload(operation=bound_operation())

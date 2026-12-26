@@ -6,8 +6,8 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from custom_components.vestahome.connected_library_repository import ConnectedLibraryRepository
-from custom_components.vestahome.domain.library import LibraryError
-from custom_components.vestahome.domain.message import LogicalMessage
+from custom_components.vestahome.domain.library import SAVED_CATEGORY_ID, LibraryError
+from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
 from custom_components.vestahome.library_database import LibraryStorageError
 from tests.test_connected_library import CANDLE, ConnectedLibraryFixture
 
@@ -49,6 +49,98 @@ class ConnectedHashtagTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertIsNone(tail["next"])
         with self.assertRaisesRegex(LibraryError, "stale_tag_cursor"):
             self.request("bob", "metadata_items", **query, cursor=active["next"])
+
+    def test_board_metadata_and_tag_pages_keep_product_and_visibility_in_scope(self):
+        flagship = self.create("alice", "Tagged Flagship")
+        self.tags("alice", flagship, ["NoteTag"])
+
+        def write_note(command, arguments):
+            intent = dict(
+                product="Note", command=command, arguments=arguments, generation=self.generation()
+            )
+            prepared = self.request("alice", "prepare", **intent)
+            return self.request(
+                "alice", "execute", **intent, token=prepared["token"], confirmed=False
+            )["references"][0]
+
+        note_ids = []
+        for name, private in (("Public Note", False), ("Private Note", True)):
+            identity, revision = write_note(
+                "create",
+                dict(
+                    name=name,
+                    category_id=SAVED_CATEGORY_ID,
+                    message=NoteMessage.blank().to_data(),
+                    private=private,
+                ),
+            )
+            note_ids.append(identity)
+            write_note("set_tags", dict(identity=identity, revision=revision, tags=["NoteTag"]))
+        policy = self.request("controller", "policy")
+        collection = policy["collection"]
+        query = dict(collection=collection, tags=[], match_all=True, trashed=False, limit=1)
+        first = self.request("alice", "metadata_items", **query, product="Note", cursor=None)
+        second = self.request(
+            "alice", "metadata_items", **query, product="Note", cursor=first["next"]
+        )
+        self.assertEqual({row["id"] for row in first["items"] + second["items"]}, set(note_ids))
+        for selector in ({}, {"product": "Flagship"}):
+            with self.assertRaisesRegex(LibraryError, "stale_tag_cursor"):
+                self.request("alice", "metadata_items", **query, **selector, cursor=first["next"])
+        legacy = self.request("alice", "metadata_items", **query, cursor=None)
+        self.assertEqual([row["id"] for row in legacy["items"]], [flagship["id"]])
+        all_first = self.request("bob", "metadata_items", **query, product="All", cursor=None)
+        all_second = self.request(
+            "bob", "metadata_items", **query, product="All", cursor=all_first["next"]
+        )
+        self.assertEqual(
+            {row["id"]: row["product"] for row in all_first["items"] + all_second["items"]},
+            {flagship["id"]: "Flagship", note_ids[0]: "Note"},
+        )
+        self.assertIsNone(all_second["next"])
+        for selector in ({}, {"product": "Flagship"}, {"product": "Note"}):
+            with self.assertRaisesRegex(LibraryError, "stale_tag_cursor"):
+                self.request("bob", "metadata_items", **query, **selector, cursor=all_first["next"])
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            self.request(
+                "bob", "metadata_get", collection=collection, product="All", identity=note_ids[1]
+            )
+        exact_all = self.request(
+            "bob", "metadata_get", collection=collection, product="All", identity=note_ids[0]
+        )
+        self.assertEqual(exact_all["product"], "Note")
+        all_tags = self.request(
+            "bob",
+            "metadata_tags",
+            collection=collection,
+            product="All",
+            trashed=False,
+            limit=10,
+            cursor=None,
+        )
+        self.assertEqual(all_tags["tags"], [dict(key="notetag", display="NoteTag", count="2")])
+        preview = self.request(
+            "bob", "metadata_get", collection=collection, product="Note", identity=note_ids[0]
+        )
+        self.assertEqual(preview["tags"], ["NoteTag"])
+        tags = self.request(
+            "bob",
+            "metadata_tags",
+            collection=collection,
+            product="Note",
+            trashed=False,
+            limit=10,
+            cursor=None,
+        )
+        self.assertEqual(tags["tags"], [dict(key="notetag", display="NoteTag", count="1")])
+        counts = self.request(
+            "controller",
+            "board_category_counts",
+            collection=collection,
+            policy_revision=policy["policy_revision"],
+            product="Note",
+        )
+        self.assertEqual(counts["saved_active"], "2")
 
     def test_download_metadata_rejects_stale_foreign_and_extra_fields(self):
         policy = self.request("alice", "policy")

@@ -32,7 +32,7 @@ def _rows(connection, sql):
 
 def validate(records, *, catalog_text):
     """Admit the role-bound Library's single installed schema."""
-    from . import connected_board_deletions, connected_board_savers, rotation_history_savers
+    from . import connected_board_deletions, connected_board_savers
     from .connected_library_schema import (
         OPERATION_PRODUCT_VERSION,
         connected_statements,
@@ -51,7 +51,6 @@ def validate(records, *, catalog_text):
         for extension in (
             connected_board_savers,
             connected_board_deletions,
-            rotation_history_savers,
         ):
             extension.validate(connection, check_deadline)
         return expected
@@ -71,8 +70,6 @@ def validate(records, *, catalog_text):
             schema_statements() + catalog_statements() + connected_statements() + tag_schema()
         )
         expected += extensions(connection, check_deadline)
-        from . import rotation_delivery_feed
-
         with validation_section("base"):
             result = _validate(
                 records,
@@ -89,7 +86,6 @@ def validate(records, *, catalog_text):
             validate_catalog_records(records, catalog_text, check_deadline)
         with validation_section("connected"):
             validate_connected(records, check_deadline)
-            rotation_delivery_feed.validate(connection)
         check_deadline()
         return result
     except ValueError, TypeError, OverflowError, RecursionError, sqlite3.Error:
@@ -206,4 +202,4 @@ def _validate(records, check_deadline, expected, version):
                     references.clear()
     if references:
         validate_references(connection, references, check_deadline)
-    return LibraryMetadata(collection, generation)
+    return LibraryMetadata(collection, generation, sequence)

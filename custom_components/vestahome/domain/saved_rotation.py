@@ -68,34 +68,10 @@ class SavedRotation:
     deleted_utc: str | None = None
 
     def __post_init__(self) -> None:
+        _validate_metadata(self)
+        if type(self.definition) is not BoardRotation:
+            raise SavedRotationError()
         try:
-            rotation_json.identity(self.id)
-            rotation_json.identity(self.category_id)
-            if self.owner_group is not None:
-                rotation_json.identity(self.owner_group)
-            if (
-                type(self.name) is not str
-                or normalize_name(self.name) != self.name
-                or type(self.definition) is not BoardRotation
-                or type(self.tags) is not HashtagSet
-                or type(self.private) is not bool
-                or type(self.revision) is not int
-                or not 0 <= self.revision <= 2**63 - 1
-                or type(self.created_utc) is not str
-                or len(self.created_utc) > 64
-                or _timestamp(self.created_utc).tzinfo is None
-                or type(self.deleted) is not bool
-                or self.deleted != (self.deleted_utc is not None)
-                or (
-                    self.deleted_utc is not None
-                    and (
-                        type(self.deleted_utc) is not str
-                        or len(self.deleted_utc) > 64
-                        or _timestamp_key(self.deleted_utc) < _timestamp_key(self.created_utc)
-                    )
-                )
-            ):
-                raise SavedRotationError()
             rotation_json.to_json(self.definition)
         except ValueError, TypeError, OverflowError:
             raise SavedRotationError() from None
@@ -105,33 +81,8 @@ class SavedRotation:
         return not self.deleted and self.definition.has_content
 
     def to_json(self) -> str:
-        return self._encode()
-
-    def to_storage_json(self, *, limit: int = MAX_CHARACTERS) -> str:
-        """Serialize SQLite fields while retaining the complete envelope size limit."""
-        return self._encode(include_tags=False, limit=limit)
-
-    def _encode(self, *, include_tags: bool = True, limit: int = MAX_CHARACTERS) -> str:
-        text = json.dumps(
-            dict(
-                version=1,
-                id=self.id,
-                name=self.name,
-                categoryId=self.category_id,
-                definition=rotation_json.to_data(self.definition),
-                **({"tags": list(self.tags.display)} if include_tags else {}),
-                isPrivate=self.private,
-                ownerGroupId=self.owner_group,
-                revision=self.revision,
-                createdUtc=self.created_utc,
-                isDeleted=self.deleted,
-                deletedUtc=self.deleted_utc,
-            ),
-            ensure_ascii=True,
-            separators=(",", ":"),
-        )
-        tag_length = 0 if include_tags else len(',"tags":') + len(self.tags.to_json())
-        if len(text) + tag_length > limit:
+        text = _document(self, rotation_json.to_data(self.definition))
+        if len(text) > MAX_CHARACTERS:
             raise SavedRotationError()
         return text
 
@@ -141,20 +92,97 @@ class SavedRotation:
             cls, text, lambda value: rotation_json.from_data(value, product=product)
         )
 
-    @classmethod
-    def from_storage_json(cls, text: object, *, product: str, tags: HashtagSet) -> Self:
-        """Decode a stored envelope and admit tags from its authoritative rows."""
-        return _decode_saved_rotation(
-            cls, text, lambda value: rotation_json.from_data(value, product=product), tags=tags
-        )
+
+@dataclass(frozen=True, slots=True, repr=False)
+class RotationMetadata:
+    """Authoritative editable fields and bounded facts about the admitted content."""
+
+    id: str
+    name: str
+    category_id: str
+    tags: HashtagSet
+    private: bool
+    owner_group: str | None
+    revision: int
+    created_utc: str
+    deleted: bool
+    deleted_utc: str | None
+    product: str
+    entry_count: int
+    definition_bytes: int
+
+    def __post_init__(self) -> None:
+        _validate_metadata(self)
+        if (
+            self.product not in ("Flagship", "Note")
+            or self.entry_count < 0
+            or not 0 < self.definition_bytes <= rotation_json.MAX_CHARACTERS
+        ):
+            raise SavedRotationError()
+
+    def wire_size(self) -> int:
+        # The wire codec emits ASCII. Substitute the exact stored definition size
+        # for JSON null without reading any captured messages.
+        return len(_document(self, None)) - len("null") + self.definition_bytes
+
+
+def _document(value: SavedRotation | RotationMetadata, definition: object) -> str:
+    return json.dumps(
+        dict(
+            version=1,
+            id=value.id,
+            name=value.name,
+            categoryId=value.category_id,
+            definition=definition,
+            tags=list(value.tags.display),
+            isPrivate=value.private,
+            ownerGroupId=value.owner_group,
+            revision=value.revision,
+            createdUtc=value.created_utc,
+            isDeleted=value.deleted,
+            deletedUtc=value.deleted_utc,
+        ),
+        ensure_ascii=True,
+        separators=(",", ":"),
+    )
+
+
+def _validate_metadata(value: SavedRotation | RotationMetadata) -> None:
+    try:
+        rotation_json.identity(value.id)
+        rotation_json.identity(value.category_id)
+        if value.owner_group is not None:
+            rotation_json.identity(value.owner_group)
+        if (
+            type(value.name) is not str
+            or normalize_name(value.name) != value.name
+            or type(value.tags) is not HashtagSet
+            or type(value.private) is not bool
+            or type(value.revision) is not int
+            or not 0 <= value.revision <= 2**63 - 1
+            or type(value.created_utc) is not str
+            or len(value.created_utc) > 64
+            or _timestamp(value.created_utc).tzinfo is None
+            or type(value.deleted) is not bool
+            or value.deleted != (value.deleted_utc is not None)
+            or (
+                value.deleted_utc is not None
+                and (
+                    type(value.deleted_utc) is not str
+                    or len(value.deleted_utc) > 64
+                    or _timestamp_key(value.deleted_utc) < _timestamp_key(value.created_utc)
+                )
+            )
+        ):
+            raise SavedRotationError()
+    except ValueError, TypeError, OverflowError:
+        raise SavedRotationError() from None
 
 
 def _decode_saved_rotation[T: SavedRotation](
     record_type: type[T],
     text: object,
     decode_definition: Callable[[object], BoardRotation],
-    *,
-    tags: HashtagSet | None = None,
 ) -> T:
     try:
         value = rotation_json.fields(
@@ -165,7 +193,7 @@ def _decode_saved_rotation[T: SavedRotation](
                 "name",
                 "categoryId",
                 "definition",
-                *(("tags",) if tags is None else ()),
+                "tags",
                 "isPrivate",
                 "ownerGroupId",
                 "revision",
@@ -181,7 +209,7 @@ def _decode_saved_rotation[T: SavedRotation](
             cast(str, value["name"]),
             decode_definition(value["definition"]),
             cast(str, value["categoryId"]),
-            HashtagSet(value["tags"]) if tags is None else tags,
+            HashtagSet(value["tags"]),
             cast(bool, value["isPrivate"]),
             cast(str | None, value["ownerGroupId"]),
             cast(int, value["revision"]),
@@ -213,10 +241,10 @@ class SavedRotationDecoder:
             return SavedRotation.from_json(text, product=self._product)
         return _decode_saved_rotation(SavedRotation, text, self._definition)
 
-    def from_storage_json(self, text: object, *, tags: HashtagSet) -> SavedRotation:
-        return _decode_saved_rotation(
-            SavedRotation, text, self._definition if not self._disabled else self._decode, tags=tags
-        )
+    def definition(self, text: object) -> BoardRotation:
+        """Parse standalone stored content with the same strict product and size bounds."""
+        value = rotation_json.object_from_json(text)
+        return self._decode(value) if self._disabled else self._definition(value)
 
     def _decode(self, value: object) -> BoardRotation:
         return rotation_json.from_data(value, product=self._product)

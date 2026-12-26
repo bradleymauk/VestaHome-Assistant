@@ -1,7 +1,7 @@
 import {setFieldError} from './field-validation.js';
 // Settings presentation over the existing Library client, receipts and store.
 import {BOARD_LABELS,UI_LABELS,ROTATION_LABELS,boardCategoryDeleteHelp} from './board-labels.js';
-import {libraryError} from './library-client.js';
+import {checkpointFailure,libraryError} from './library-client.js';
 import {libraryOrder,moveLibraryIdentity,insertLibraryIdentity} from './library-panel.js';
 import {dialogChrome,savedFeedback,dismissRowEditOnOutsidePointer} from './dialog-chrome.js';
 import {categoryNameConflict} from './library-names.js';
@@ -88,7 +88,12 @@ export class CategorySettingsPanel {
     if(!readOnly){this.library.workOwner=owner;this.library.working=true;this.library.buttons();}
     this.lock();this.q('[data-category-error]').textContent='';this.q('[data-category-status]').textContent='';
     try{if(!readOnly&&this.library.hoverTask){await this.library.hoverTask;valid();}valid();await operation(valid);}
-    catch(error){if(generation===this.generation&&this.active()){const text=ERRORS[error.code]||'Category action was not confirmed. Refresh and check the original outcome before any new action. No action is automatically replayed.';this.q('[data-category-error]').textContent=text;this.markNameError();if(this.create.open)this.create.querySelector('[data-create-error]').textContent=text;}}
+    catch(error){if(generation===this.generation&&this.active()){
+      const text=error.code==='library_checkpoint_unavailable'?checkpointFailure:
+        ERRORS[error.code]||'Category action was not confirmed. Refresh and check the original outcome before any new action. No action is automatically replayed.';
+      this.q('[data-category-error]').textContent=text;this.markNameError();
+      if(this.create.open)this.create.querySelector('[data-create-error]').textContent=text;
+    }}
     finally{for(const control of steady)control.removeAttribute('data-category-busy');this.busy=false;if(this.library.workOwner===owner){this.library.workOwner=null;this.library.working=false;this.library.buttons();}this.lock();if(this.active()&&this.q('[data-category-error]').textContent)this.q('[data-category-status]').textContent='';if(this.active()&&this.focusId!==undefined){const row=[...this.host.querySelectorAll('[data-category-id]')].find(row=>row.dataset.categoryId===this.focusId);(row?.querySelector('input')||row||this.q('[data-category-add]')).focus?.();}if(this.active())this.errorInput?.focus?.();this.errorInput=null;this.focusId=undefined;}
   }
   markNameError(){
@@ -151,7 +156,7 @@ export class CategorySettingsPanel {
       row.onkeydown=event=>{if(current()&&this.canReorder!==false&&!event.isComposing&&!event.repeat&&event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&['ArrowUp','ArrowDown'].includes(event.key)&&event.target===row&&!protectedRow&&this.editing!==entry.id&&this.removing!==entry.id){event.preventDefault();event.stopPropagation();return this.reorder(entry,event.key==='ArrowUp'?-1:1);}};
       next.set(entry.id,{row,entry,signature});rows.push(row);
     }
-    if(!rows.length){const empty=document.createElement('p');empty.className='settings-category-empty';empty.textContent='no categories';rows.push(empty);}
+    if(!rows.length){const empty=document.createElement('p');empty.className='settings-category-empty';empty.textContent=UI_LABELS.NoCategories;rows.push(empty);}
     reconcileCategoryRows(this.q('[data-category-rows]'),rows);this.categoryRows=next;this.lock();
   }
   async commit(command,args,valid,options={}){if(this.client.unresolved)throw libraryError('library_action_pending');if(command!=='add_category'&&this.page?.canManage===false)throw libraryError('connected_unauthorized');const result=await this.client.mutate(command,args,{expectedCollection:this.page?.collection,expectedPolicyRevision:this.page?.policyRevision,...options});valid();if(result.status!=='committed')throw libraryError('library_action_pending');this.library.recordResult(command,result);return result;}

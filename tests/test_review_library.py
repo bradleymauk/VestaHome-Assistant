@@ -12,6 +12,7 @@ from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.library_mutations import LibraryMutations
 from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
+from tests.test_scheduling import original_reference
 from tools.frontend_review import ReviewHandler
 from tools.review_boards import ReviewBoards
 from tools.review_library import ReviewLibrary
@@ -402,9 +403,9 @@ class ReviewLibraryTests(unittest.TestCase):
                 ),
             }
         )
-        self.assertEqual(saved["preferred_entry_id"], "demo-living")
-        self.assertEqual(saved["boards"], before["boards"])
-        self.assertEqual(self.review.request(read), saved)
+        self.assertEqual(saved["boards"]["preferred_entry_id"], "demo-living")
+        self.assertEqual(saved["boards"]["boards"], before["boards"])
+        self.assertEqual(self.review.request(read | {"action": "read_workspace"}), saved)
         current = self.review.request({"type": "vestahome/current", "entry_id": "demo-living"})
         self.assertEqual(current["simulated_sends"], 0)
 
@@ -439,9 +440,38 @@ class ReviewLibraryTests(unittest.TestCase):
         observed = self.review.request({"type": "vestahome/current", "entry_id": "demo-living"})
         self.assertEqual(observed["simulated_sends"], 0)
 
+    def test_direct_virtual_receipt_failure_rolls_back_current_and_history(self):
+        from unittest.mock import patch
+        from uuid import uuid4
+
+        from custom_components.vestahome.publication_originals import VirtualOriginal
+
+        operation = str(uuid4())
+        current = {"type": "vestahome/current", "entry_id": "demo-living"}
+        before = self.review.request(current)
+        frame = json.loads(LogicalMessage.blank().to_json())
+        frame["bits"][0][0] = "A" if before["current"]["bits"][0][0] != "A" else "B"
+        command = current | {
+            "type": "vestahome/send",
+            "operation": operation,
+            "message": json.dumps(frame),
+        }
+        with (
+            patch.object(VirtualOriginal, "insert", side_effect=LibraryError("original_failed")),
+            self.assertRaises(LibraryError),
+        ):
+            self.review.request(command)
+        self.assertEqual(self.review.request(current)["current"], before["current"])
+        self.assertIsNone(self.review.request(current | {"operation": operation})["state"])
+        history = {"type": "vestahome/history", "payload": json.dumps({"op": "list"})}
+        self.assertEqual(json.loads(self.review.request(history)["payload"])["entries"], [])
+
     def test_publish_retains_selected_transition_without_mutating_current_on_invalid_options(self):
+        from uuid import uuid4
+
         command = {
             "type": "vestahome/send",
+            "operation": str(uuid4()),
             "entry_id": "demo-living",
             "message": LogicalMessage.blank().to_json(),
             "strategy": "reverse-column",
@@ -450,6 +480,10 @@ class ReviewLibraryTests(unittest.TestCase):
         }
         self.review.request(command)
         current = {"type": "vestahome/current", "entry_id": "demo-living"}
+        self.assertEqual(
+            self.review.request(current | {"operation": command["operation"]})["state"], "published"
+        )
+        self.review.request(command)
         state = self.review.request(current)
         expected = {key: command[key] for key in ("strategy", "step_size", "step_interval_ms")}
         self.assertEqual(state["playground_transition"], expected)
@@ -460,7 +494,10 @@ class ReviewLibraryTests(unittest.TestCase):
         with self.assertRaises(InvalidTransition):
             self.review.request({**command, "strategy": "unknown"})
         self.assertEqual(self.review.request(current)["simulated_sends"], 1)
-        self.review.request({key: value for key, value in command.items() if key not in expected})
+        self.review.request(
+            {key: value for key, value in command.items() if key not in expected}
+            | {"operation": str(uuid4())}
+        )
         self.assertEqual(self.review.request(current)["playground_transition"], {})
 
     def test_standalone_schedule_and_current_survive_library_cutover(self):
@@ -493,7 +530,8 @@ class ReviewLibraryTests(unittest.TestCase):
             ),
         )
         scheduled = schedule(**command)
-        self.assertEqual(schedule(op="original", request=command)["original_outcome"], "committed")
+        self.assertEqual(scheduled["entries"][0]["content_kind"], "board")
+        self.assertEqual(schedule(**original_reference(command))["original_outcome"], "committed")
         row = schedule(
             op="get",
             store_id=state["store_id"],
@@ -504,7 +542,12 @@ class ReviewLibraryTests(unittest.TestCase):
         before = self.review.request({"type": "vestahome/current", "entry_id": "demo-living"})
         self.assertEqual(before["simulated_sends"], 0)
         self.review.request(
-            {"type": "vestahome/send", "entry_id": "demo-living", "message": json.dumps(message)}
+            {
+                "type": "vestahome/send",
+                "operation": "9237acfc-125d-4b21-96f6-2a7e65da5692",
+                "entry_id": "demo-living",
+                "message": json.dumps(message),
+            }
         )
         after = self.review.request({"type": "vestahome/current", "entry_id": "demo-living"})
         self.assertEqual(after["simulated_sends"], 1)

@@ -1,62 +1,70 @@
 # Coherent content backup and verification (HA-003)
 
-`content_backup.py` owns sealed content and attribution exports. A fresh installation
-creates its own registered stores. Product startup rejects a sealed export as an
-active data directory.
+`content_backup.py` owns sealed exports for offline verification and attribution
+maintenance. A fresh installation creates its own registered stores. Startup
+rejects a sealed export as an active data directory. There is no content restore,
+staging, activation or migration command. Normal restart uses the existing
+installation and its retained originals.
 
 Backup and validation require the installed Library
 schema and packaged Color Field catalog. They open existing stores and fail
 if the source directory disappears during admission.
-Fresh Library schema 18 (optimized) pairing creates the gateway identity, ledger,
+Fresh Library schema 24 (optimized) pairing creates the gateway identity, ledger,
 and checkpoint.
 The Library database retains paired owned-merge outcomes alongside their content.
 Backup, validation, cancellation and abrupt-exit tests use the installed schema and
-catalog. When History has never been initialized, backup verifies the same blank
-Current shown by a fresh installation.
+catalog. Validation decodes each saved Rotation definition and checks it against
+the metadata, product, entry count, encoded size and indexed sources in the same
+Library snapshot. When History has never been initialized, backup verifies the
+same blank Current shown by a fresh installation.
 
 ## Consistency and bundle
 
-Core participants are library.sqlite3, roles.sqlite3, history.sqlite3,
-templates.sqlite3, and schedules.sqlite3. The canonical
-board-settings/settings.sqlite3 accompanies them once initialized. It preserves
-typed profiles, startup selection, and retained settings originals. Bundles
-also include optional action-attribution.sqlite3 and its registration.
-Attribution schema 2 (optimized) keeps native deletion originals in typed rows
-alongside attribution. Exports preserve the actor IDs associated with each original.
-Backing up absent attribution files does not initialize them. These private bundles contain names; protect them like
-the rest of the installation data. They contain no native config-entry keys.
+| Store | Evidence verified together |
+| --- | --- |
+| `library.sqlite3` | Saved Boards, saved Rotation metadata and definitions, source retirement generations, Library receipts, owned merge originals, template lifecycle and template receipts |
+| `roles.sqlite3` | Connected role policy and computer approval state |
+| `publication.sqlite3` | Virtual Current, History, retained publication originals, pending Activity, Schedule definitions, occurrences and originals, Rotation runs, slot claims, outcomes and archived run originals, target profiles, startup selection, native save intent and settings originals |
+| `shared-settings/shared-settings.sqlite3` | Shared preferences and their original outcomes |
+| `action-attribution.sqlite3` | Actor attribution and native deletion originals in attribution schema 2 (optimized) |
+
+Library and role policy must be present. Backup records optional participants
+that have never been initialized as absent. It never creates them to make an
+export pass. Treat the export as private, including names and actor identifiers.
+It excludes native config-entry keys.
 
 The manifest records every supported database slot. Backup refuses a source
-containing files from the retired adoption participant, the retired
-`user-profiles.json` attribution sidecar, or the retired `native-removals.json`
-file. It preserves those source files for
-explicit operator handling. The current workflow
+containing retired adoption files, `user-profiles.json`, `native-removals.json`,
+or the standalone `publication-originals.sqlite3` file or its registration.
+It preserves those source files for explicit operator handling. The current workflow
 preserves merge originals in the Library transaction and uses the approved
 computer's live authority for original lookup.
-History and scheduling registration files travel with their databases; Library
-and Templates have no separate marker. Optional never-initialized stores remain
-absent and are explicitly recorded as uninitialized. A missing registered file,
+`publication.sqlite3.registered` binds the publication database that holds
+History, Schedule, Rotation execution and target preferences. Template state
+uses the Library registration row. A missing registered file,
 partial initialization, foreign/future schema or invalid payload fails the whole
 operation. Catalog admission requires the compatible packaged catalog. No reset
 or migration occurs.
 
-`LibraryService.async_backup_content` checks all four injected owner paths and
-uses the existing retained worker with no waiting queue. Cancelled callers do
+`LibraryService.async_backup_content` checks that the injected Schedule owner
+uses the registered publication database. Backup runs on the existing retained
+worker with no waiting queue. Cancelled callers do
 not cancel SQL or release the gate; shutdown drains that original worker. No
 browser command accepts paths. Backup failure does not disable healthy Library.
 
 Existing guarded native journal recovery runs before locking. All present
 databases then retain simultaneous DELETE-mode read snapshots through native
-SQLite copies, full production admission and sealing. Library/History publication,
-Library/Templates recovery, and virtual Note settings and Schedule changes cannot
+SQLite copies, full production admission and sealing. Publication settlement,
+Library/Templates recovery, and target settings and Schedule changes cannot
 commit between copies.
-The Library snapshot fingerprints pending edit receipts and retained merge
-outcomes, including merge resolutions that leave the Library generation
-unchanged. Source identities,
+The Library snapshot fingerprints pending edit receipts, retained merge
+outcomes, template state and receipts, and Rotation source retirements. The publication snapshot fingerprints
+Rotation execution and retained publication originals even when those rows
+change independently of visible History. Source identities,
 modification stamps, registrations and absent/present participation are rechecked.
 WAL/other journal modes are refused, not retuned. A retained schedule claim is a
-valid snapshot: provider acknowledgement and schedule finalization are separate
-operations. Backup never invents delivery evidence.
+valid snapshot. A Rotation slot claim also remains pending in the snapshot until
+its exact outcome is settled. Backup never invents delivery evidence.
 
 The destination must be a new absolute local directory with existing parents.
 Existing destinations, symlink/reparse ancestors and nonregular files are refused.
@@ -70,11 +78,13 @@ privileged concurrent path replacement; the stopped-host/local-path boundary
 still applies. Synthetic metadata regressions do not prove native OS behavior.
 Files are reserved privately/exclusively. Canonical content-backup.json is written
 last with a UUID, participation, sizes and SHA-256 hashes. New bundles use
-backup schema 11 (optimized) regardless of optional participants. Backup
-schema 10 (legacy) cannot represent the Board Settings participant.
-A publication-originals
-database requires its registration for backup and startup. Earlier
-manifest versions and unregistered publication databases fail admission.
+backup schema 16 (optimized) regardless of optional participants. The registered
+publication database includes retained publication claims, Schedule occurrences,
+Rotation runs and their originals. Backup admission verifies both sides of
+the Rotation registration between Library and History, even when the visible History
+revision is unchanged. Earlier backup formats and source directories with a retired
+standalone Schedule file or registration fail admission. The publication
+registration and its exact database identity must match on every backup.
 Validation requires the
 exact file set, rejects extra sidecars and checks the seal before/after semantic
 admission. Duplicate/noncanonical manifest JSON fails exact canonical comparison.
@@ -100,15 +110,17 @@ backup workflow.
 
 ### Playground Assistant Note
 
-Use the coherent content backup for both virtual boards. History schema 10 (optimized)
-contains their Current frames and operational History. Board Settings schema 4 (optimized)
-owns one preference row per configured target and virtual Note settings originals.
-Schedule schema 11 (optimized) stores both products' definitions, occurrences,
+Use the coherent content backup for both virtual boards. Publication schema 16 (optimized)
+contains their Current frames, operational History, and retained publication originals.
+The same transaction owns one preference row per configured target, the shared startup selection,
+the native save intent and visibility receipts for all targets.
+HA owns each device's Area assignment, including the two Playground devices
+on one config entry. Back up the native registry with HA. The application
+intent records reviewed endpoints for interrupted saves only.
+The same publication file stores both products' Schedule definitions, occurrences,
 and store-bound originals in separate typed tables. Definitions retain immutable content.
 Occurrences retain timing and the exact Quiet Hours fingerprint when approved.
-Occurrence IDs are unique across targets. Fresh installs create schema 11
-(optimized) directly. An earlier Schedule database is refused
-without rewriting it.
+Occurrence IDs are unique across targets. Backup refuses an earlier standalone Schedule database.
 Virtual Note recovery validates the shared ledger manifest and decodes only
 the requested actor-bound receipt. Schedule projections use a separate read.
 Backup admission verifies that History, Board Settings, and Schedule refer to
@@ -218,9 +230,8 @@ python3 -B -W error -m custom_components.vestahome.content_admin validate --bund
 
 Record `removable`, `retained`, `expired_history`, `purged_library` and
 `expired_operations` from the fresh review. If a breakdown field is missing,
-install the expanded tool and rerun the review in the next maintenance window.
-The 1,580 expired operations are a snapshot estimate. The fresh review
-controls the operation. Proceed only after
+check the tool version and rerun the review in the next maintenance window.
+Use only the fresh review to determine eligible rows. Proceed only after
 reviewing the current counts and receiving both `backup_verified` and
 `bundle_verified`.
 
@@ -268,27 +279,22 @@ The plan token binds the exact eligible keys as well as the complete input
 bundle fingerprint. Changing the inputs or eligibility policy requires a fresh
 review. Applying removes only those keys in one transaction. Names, content,
 receipts and legacy profile references remain available. The matching sealed
-bundle preserves the complete pre-maintenance attribution for offline restore.
+bundle preserves the pre-maintenance attribution for offline inspection.
 Stale plans, changed content/names/receipts, incomplete or mismatched backups,
-pending restore and failed SQL commits refuse pruning. No browser accepts file
+and failed SQL commits refuse pruning. No browser accepts file
 paths or starts retention. A store full of protected rows still refuses new
 attribution; choosing a broader aging policy is separate owner work.
 
 Portable bundles do not recreate HA config entries, credentials, users, Areas or
-device-registry state. The separate full-editor settings and recovery journal
-still belong in a whole-HA backup. Native deletion receipts are metadata/cleanup
+device-registry state. Verify coverage of HA configuration and private provisioning
+journals separately in the host backup. Native deletion receipts are metadata/cleanup
 instructions only; replay cannot send a board or enable an API.
 
 ### Publication originals
 
-The first permit reservation or virtual Note publication initializes Publication
-Originals schema 2 (optimized) and its
-registration marker. Backups include and verify both files together. A missing
-database or registration blocks publication and original lookup through this
-ledger. Other Library reads remain available. Startup and restore leave incomplete
-participants untouched for explicit recovery.
-
-The ledger keeps digest-verified original outcomes so an old operation cannot
-be sent again. Permit-bound and revision-bound outcomes retain their distinct
-scope checks. At 100,000 originals it refuses new receipts while existing
-outcomes remain available for lookup.
+`publication_originals` is a table inside `publication.sqlite3`. The export
+checks its entries independently of History revision. Permit-bound and
+revision-bound outcomes retain their distinct scope checks. At 100,000 originals,
+the table refuses new receipts while existing outcomes remain available for
+exact lookup. A lost reply requires inspection of the original, never a resend.
+An incomplete database and registration pair fails admission without repair.

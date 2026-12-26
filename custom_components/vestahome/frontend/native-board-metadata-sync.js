@@ -1,4 +1,4 @@
-import {SharedBoardSettingsClient,sharedBoardDraft} from './shared-board-settings-client.js';
+import {SharedBoardSettingsClient} from './shared-board-settings-client.js';
 
 const shareable=row=>!row.virtual;
 const sameBoard=(profile,native)=>profile.board_id.toUpperCase()===native.board_id.toUpperCase()
@@ -46,9 +46,7 @@ export class NativeBoardMetadataSync{
     for(const native of boards){
       check();const matches=client.current.snapshot.boards.filter(row=>sameBoard(row,native));
       if(matches.length!==1)throw new Error('Shared board identity is unavailable.');
-      const profile=matches[0],location=snapshot.areas.find(row=>row.area_id===native.area_id)?.name||'Not set';
-      const proposed=sharedBoardDraft(profile,{name:native.name,location,endpoint:native.origin,appearance:native.appearance,special_bit:native.special_bit||'Heart'});
-      if(Object.keys(proposed).some(key=>proposed[key]!==profile[key])){await client.save(proposed);check();}
+      await client.synchronizeNative(matches[0],native.entry_id,snapshot.revision,check);check();
     }
   }
 }

@@ -31,6 +31,9 @@ public static partial class AppText
     public const string Close = "Close";
     public const string WorkspaceBoardLabel = "Board";
     public const string AlignmentLabel = "Alignment";
+    public const string AlignmentScope = "Alignment scope";
+    public const string AlignmentBoard = "board";
+    public const string AlignmentRow = "row";
     public const string AlignLeft = "Align left";
     public const string AlignCenter = "Align center";
     public const string AlignRight = "Align right";
@@ -64,6 +67,8 @@ public static partial class AppText
     public const string Delete = DeleteTitleCase;
     public const string Clear = "clear";
     public const string SettingsVestaboards = "Vestaboards";
+    public const string SettingsPhysicalBoardsTab = "Physical";
+    public const string SettingsVirtualBoardsTab = "Virtual";
     public const string UseInPlaygroundTooltip = "Load this reviewed board into the playground.";
     public const string SearchLabel = "Search";
     public const string ApplicationName = "VestaHome";

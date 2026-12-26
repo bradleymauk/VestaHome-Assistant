@@ -32,13 +32,16 @@ function fixture(product='Flagship'){
       case 'targets_activate':result={format:1,collection,targets:[]};break;
       case 'board_settings_candidates':result={collection,revision:String(state.revision),candidates:[...state.unrelated?[state.unrelated]:[],...state.candidate&&!state.extra?[state.candidate]:[]]};break;
       case 'board_settings_register':state.extra=state.candidate.profile;state.revision++;result=page();break;
-      case 'board_settings_update':state.row=request.profile;state.revision++;if(state.fail)throw Error('lost result');result=page();break;
+      case 'board_settings_native':
+        assert.equal(request.native_revision,'3');assert.equal(request.entry_id,'physical');
+        result=state.extra??{...state.row,name:'From wizard',location:'Study',appearance:'White',special_bit:product==='Note'?'Heart':'Degree'};break;
+      case 'board_settings_update':assert.equal(request.native_revision,'3');assert.equal(request.entry_id,'physical');state.row=request.profile;state.revision++;if(state.fail)throw Error('lost result');result=page();break;
       case 'board_settings_original':result=page();break;
       default:assert.fail('Unexpected command '+request.op);
     }
     return {payload:JSON.stringify({version:2,result})};
   }};
-  const snapshot={version:2,areas:[{area_id:'study',name:'Study'}],boards:[{entry_id:'physical',product,board_id:'SYNTHETIC',name:'From wizard',area_id:'study',origin:'http://board.invalid:7000',appearance:'White',special_bit:product==='Note'?'Heart':'Degree',api_key:'synthetic-do-not-copy'}]};
+  const snapshot={version:2,revision:'3',areas:[{area_id:'study',name:'Study'}],boards:[{entry_id:'physical',product,board_id:'SYNTHETIC',name:'From wizard',area_id:'study',origin:'http://board.invalid:7000',appearance:'White',special_bit:product==='Note'?'Heart':'Degree',api_key:'synthetic-do-not-copy'}]};
   return {sync:new NativeBoardMetadataSync(()=>hass),snapshot,state,calls};
 }
 

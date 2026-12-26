@@ -6,11 +6,10 @@ from .domain.history import NOTE_HISTORY_TARGET
 from .domain.library import LibraryError
 
 
-def capture(native, icons=None, *, appearance_for=None, read_display_names=None):
-    """Read native room and name overrides without changing the saved profile."""
+def capture(native, icons=None, *, appearance_for=None):
+    """Read rooms and effective names together from the reviewed native rows."""
     areas = {row["area_id"]: row["name"] for row in native.areas()}
     boards = native.capture()
-    names = read_display_names(boards) if read_display_names is not None else {}
     result = {}
     for row in boards:
         if row.area_id is not None and row.area_id not in areas:
@@ -34,14 +33,14 @@ def capture(native, icons=None, *, appearance_for=None, read_display_names=None)
         presentation = ("playground" if row.virtual else "physical", location, icon)
         appearance = appearance_for(row.entry_id) if appearance_for is not None else None
         appearance = appearance if appearance in ("Black", "White") else None
-        name = names.get(row.entry_id)
+        name = getattr(row, "name", None)
         if name is not None:
             presentation = (*presentation, appearance, name)
         elif appearance is not None:
             presentation = (*presentation, appearance)
         result[row.entry_id] = presentation
-    if NOTE_HISTORY_TARGET in names:
-        result[NOTE_HISTORY_TARGET] = ("playground", "", None, None, names[NOTE_HISTORY_TARGET])
+        if row.virtual and (note_name := getattr(row, "note_name", None)) is not None:
+            result[NOTE_HISTORY_TARGET] = ("playground", "", None, None, note_name)
     return result
 
 

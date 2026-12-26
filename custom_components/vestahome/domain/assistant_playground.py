@@ -6,6 +6,7 @@ from .history import NOTE_HISTORY_TARGET
 from .shared_settings import actor
 
 ASSISTANT_PLAYGROUND_NAME = "Playground Assistant"
+ASSISTANT_PLAYGROUND_NOTE_NAME = "Playground Assistant Note"
 VIRTUAL_NOTE_PLAYBACK_TARGET_ID = str(uuid5(NAMESPACE_URL, NOTE_HISTORY_TARGET))
 # The Note Schedule carrier reuses this UUID as its store identity.
 VIRTUAL_NOTE_SCHEDULE_STORE_ID = VIRTUAL_NOTE_PLAYBACK_TARGET_ID

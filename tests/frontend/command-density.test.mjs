@@ -6,6 +6,14 @@ const rules=[...styles.replace(/\/\*[\s\S]*?\*\//g,'').matchAll(/([^{}]+)\{([^{}
 const rule=selector=>rules.find(([,selectors])=>selectors.trim()===selector)?.[2];
 const scope=':host([workspace])>main .command-bar>';
 
+test('Board and row fill the same alignment track as the three icon columns',()=>{
+  assert.match(rule('.publish-mode'),/grid-template-columns:1fr 1fr/);
+  assert.match(rule('.alignment-controls>div'),/grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/);
+  for(const selector of ['.alignment-scope','.alignment-controls']){
+    assert.doesNotMatch(rule(selector),/(?:^|;)\s*(?:width|max-width|justify-self):/);
+  }
+});
+
 test('Only the five main secondary command buttons use compact 32px border-box targets',()=>{
   const selectors=scope+'.library-actions>button,'+scope+'.publish-group .publish-mode>button';
   const buttons=rule(selectors);

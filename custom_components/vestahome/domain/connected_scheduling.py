@@ -3,11 +3,19 @@
 import hashlib
 import json
 import re
+from enum import Enum, auto
+from itertools import chain
 
-from .assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
 from .connected_access import Resource, evaluate, group_identity
-from .history import NOTE_HISTORY_TARGET
-from .scheduling import ScheduleError, instant, is_quiet, local_time, zone
+from .scheduling import (
+    ScheduleError,
+    dispatch_is_quiet,
+    dispatch_miss,
+    instant,
+    is_quiet,
+    local_time,
+    zone,
+)
 
 
 def signature(entry):
@@ -15,17 +23,7 @@ def signature(entry):
     clock = entry["local"] if entry["repeat"] == "once" else local.strftime("%H:%M")
     if entry["repeat"] == "weekly":
         clock += ":" + str(local.weekday())
-    target, message = entry["target_id"], entry["message"]
-    if (
-        target == VIRTUAL_NOTE_PLAYBACK_TARGET_ID
-        and isinstance(message, dict)
-        and message.get("kind") == "board"
-        and message.get("product") == "Note"
-    ):
-        # Preserve the signed approval identity of existing virtual Note Boards.
-        # A Note Rotation has always signed its typed delivery target and content.
-        target, message = NOTE_HISTORY_TARGET, message["frame"]
-    fields = [target, entry["repeat"], message, entry["options"], entry["zone"]]
+    fields = [entry[key] for key in ("target_id", "repeat", "message", "options", "zone")]
     return hashlib.sha256(
         json.dumps([clock, *fields], sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
@@ -44,15 +42,27 @@ def validate_context(value):
 
 def validate_participants(schedules, collection, settings, authority):
     """A backup may not omit or mix authority/settings required by its schedule ledger."""
-    if settings is None or authority is None or schedules["connected"]["collection"] != collection:
+    # Virtual Note Boards can use connected policy before the ordinary ledger
+    # handoff. Native Note Boards in the same snapshot have no ownership field.
+    connected = schedules.get("connected")
+    owned_notes = [row for row in schedules.get("note_entries", ()) if "ownership" in row]
+    if connected is None and not owned_notes:
+        return
+    if (
+        settings is None
+        or authority is None
+        or (connected is not None and connected["collection"] != collection)
+    ):
         raise ScheduleError("connected_schedule_backup_mismatch")
     roles = json.loads(authority)
     from ..publication_author import ASSISTANT_ACTOR, assistant_group
 
-    for entry in schedules["entries"]:
+    ordinary = schedules["entries"] if connected is not None else ()
+    assistant = str(assistant_group(collection))
+    for entry in chain(ordinary, owned_notes):
         owner = entry["ownership"]
         if (
-            owner["group"] == str(assistant_group(collection))
+            owner["group"] == assistant
             and owner["creator"] == ASSISTANT_ACTOR
             and owner["authorized_by"] is None
         ):
@@ -111,6 +121,41 @@ def require(access, action, entry):
 def approved(entry):
     value = entry.get("ownership", {}).get("approval")
     return value is not None and value["definition"] == signature(entry)
+
+
+class QuietHoursConsent(Enum):
+    """A reviewed manual action and a signed Schedule definition never authorize each other."""
+
+    NONE = auto()
+    MANUAL = auto()
+    AUTOMATIC = auto()
+
+    @classmethod
+    def manual(cls, confirmed: bool):
+        return cls.MANUAL if confirmed is True else cls.NONE
+
+    @classmethod
+    def automatic(cls, entry):
+        return cls.AUTOMATIC if approved(entry) else cls.NONE
+
+    def permits(self, *, scheduled: bool) -> bool:
+        return self is (QuietHoursConsent.AUTOMATIC if scheduled else QuietHoursConsent.MANUAL)
+
+
+def automatic_delivery_refusal(entry, quiet, now, *, due, started, consent, check_quiet=True):
+    """Check the delivery clock and the exact retained Quiet Hours approval."""
+    reason = dispatch_miss(due, now, started=started)
+    if reason is not None:
+        return reason
+    if now < due:
+        return "busy"
+    if (
+        check_quiet
+        and not consent.permits(scheduled=True)
+        and dispatch_is_quiet(quiet, now, entry["zone"], due=due)
+    ):
+        return "quiet_hours"
+    return None
 
 
 def validate_approval_fingerprint(owner, fingerprint):
@@ -188,8 +233,23 @@ def quiet_from_shared(value):
     )
 
 
+def schedule_author(ownership, owner, profiles, *, redacted):
+    """Resolve the admitted owner's live profile without rewriting the creator."""
+    from ..publication_author import ASSISTANT_ACTOR, ASSISTANT_NAME
+
+    if redacted:
+        return dict(creator_computer=None, author=None, author_accent=None)
+    creator = ownership.get("creator")
+    profile = (profiles or {}).get(owner, {})
+    system = ownership.get("group") is None or creator == ASSISTANT_ACTOR
+    return dict(
+        creator_computer=creator,
+        author=profile.get("name") or (ASSISTANT_NAME if system else None),
+        author_accent=profile.get("accent"),
+    )
+
+
 def project(access, entry, quiet, *, payload=False, profiles=None, metadata=False):
-    from ..publication_author import ASSISTANT_ACTOR
     from .scheduling import instant
 
     row = {
@@ -215,24 +275,9 @@ def project(access, entry, quiet, *, payload=False, profiles=None, metadata=Fals
     row.update(
         **permissions,
         label="Private scheduled message" if redacted else "Scheduled message",
-        creator_computer=None if redacted else entry["ownership"]["creator"],
+        **schedule_author(entry["ownership"], schedule.owner, profiles, redacted=redacted),
         quiet_conflict=due is not None and is_quiet(quiet, due, entry["zone"]),
         quiet_approved=approved_metadata(entry) if metadata else approved(entry),
-    )
-    profile = (profiles or {}).get(schedule.owner, {}) if not redacted else {}
-    row.update(
-        author=(
-            profile.get("name")
-            or (
-                "VestaHome Assistant"
-                if entry["ownership"]["group"] is None
-                or entry["ownership"]["creator"] == ASSISTANT_ACTOR
-                else None
-            )
-        )
-        if not redacted
-        else None,
-        author_accent=profile.get("accent"),
     )
     if redacted:
         row["reason"] = ""

@@ -27,7 +27,7 @@ frontend scope.
 | Single Note Local API | Publish a separate verified entry; implementation or simulated tests do not establish physical acceptance |
 | Note Array / coordinated multi-board operation | Not advertised as supported in this beta |
 | Cloud API | Not advertised as a supported connection method in this beta |
-| Standalone HA | Included in release scope; qualify installation and data recovery |
+| Standalone HA | Qualify fresh installation, restart recovery and backup verification |
 | Connected Windows | Included in release scope; qualify matching versions and lifecycle behavior |
 
 Final public wording must follow the approved candidate's verified scope. Do not
@@ -36,9 +36,10 @@ containing its source.
 
 ## Beta expectations
 
-Back up before updates. A beta may contain defects, and a newer data format may
-not be readable by an older application. Follow the published update and
-recovery instructions instead of replacing individual database files.
+This candidate starts with fresh VestaHome data and pairing. Earlier development
+databases have no migration path. Back up before any compatible update and
+follow the [installation guide](INSTALLATION.md). Never swap individual databases
+between installations or releases.
 
 Known limitations and release-specific issues belong in the release notes and
 linked Issues. The public milestone describes planned work without promising a

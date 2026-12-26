@@ -1,9 +1,9 @@
-# Standalone HA scheduling
+# Home Assistant scheduling
 
 ## Explicit connected integration
 
-`ConnectedScheduleHost` composes the existing retained worker, ledger and executor;
-it is not enabled by normal setup. The parent repository's
+`LibraryHost` composes `ConnectedScheduleHost` with the retained worker and
+registered publication database. The parent repository's
 `spec/connected-scheduling-v2.md` owns the cross-platform behavior. Strict v2
 requests include collection and derive authority from the trusted actor. Group
 ownership, private placeholders, actor-bound originals, Admin/HA confirmation for
@@ -11,12 +11,12 @@ blocked Quiet Hours, durable definition approval and blind reauthorization are
 stored with the existing ledger. Role/settings/binding changes fence dispatch.
 Revoked creators remain held until explicit reauthorization; uncertain claims
 never automatically replay. Coherent backup validates schedule authority/settings
-participants, and restore retains schedule review plus fresh computer approval.
-The ordinary browser schedule UI and connected activation remain a later slice.
+participants. A sealed export cannot activate schedules. After a normal restart,
+hidden-target pauses still require explicit Resume. The restored-copy approval
+hold on an HA host backup belongs to computer access.
 
-HA-003 implements standalone HA-owned scheduling, governed by VestaHome's
-`spec/scheduling.md`. This is not Windows/HA content sync, ownership handoff or
-the future shared occurrence/retry protocol. TODO.md owns delivery and acceptance.
+HA-003 covers native HA scheduling under VestaHome's `spec/scheduling.md`.
+Repository Issues track delivery and acceptance.
 
 ## Calendar navigation
 
@@ -81,26 +81,31 @@ remain governed by the separate shared-scheduling design, not enabled here.
 
 ## Storage and request ownership
 
-`schedules.sqlite3` has a private SQLite application identity, exact schema and
-one bounded, integrity-digested ledger. `schedules.registered` binds its UUID.
-Explicit Enable scheduling reserves registration before creation. Missing,
-foreign, replaced, partial or damaged registered stores are not reset/adopted.
+Schedule rows live in the registered `publication.sqlite3` database. Schedule keeps
+a distinct logical UUID in a registration row, bound to its integrity-digested
+state. Explicit Enable scheduling creates both Schedule rows in one transaction.
+Missing or inconsistent Schedule state in an initialized ledger stops admission.
 Reads start read-only. Only a guarded SQLite READONLY_ROLLBACK permits existing-
 file native journal recovery; the application never deletes a journal or repairs
 content. DELETE journal / synchronous EXTRA commits claims, changes and original
 request receipts together. This digest detects corruption, not a malicious local
 administrator able to rewrite both data and digest.
 
-Every ledger read additionally checks SQLite integrity, the exact one-row
-singleton identity and the bounded payload/digest. A valid JSON digest cannot
-admit a row with a corrupted primary key or a violated SQL constraint. Every
-ledger insert/update must affect exactly one row before a claim or mutation can
-be reported as committed. Failure rolls back without repairing or resetting the
-file; it cannot authorize provider dispatch or enter a verified content backup.
+The registration and bounded state manifest bind separate
+`schedule_definitions`, `schedule_occurrences` and `schedule_originals` rows.
+Admission checks the publication registration and Schedule identity. Scoped
+reads verify the selected rows without retrieving all definitions or receipts.
+Full validation covers the complete ledger for backup. A failed transaction
+cannot authorize provider dispatch or enter a verified content backup.
 
-The existing retained Library worker owns every codec/SQL call. There is no SQL
-queue or executor per job. The administrator-only `vestahome/schedules` command
-uses strict bounded JSON, connection leases and post-await admin/owner fences.
+The administrator-only `vestahome/schedules` command decodes the native request
+once for routing. The Schedule codec allows at most 256 KiB of UTF-8 JSON,
+including the wrapper for an original lookup. A Rotation still has its own
+120-entry and 240 KiB definition limits. Each route validates its closed shape.
+Direct Schedule admission, creator attribution and the retained Library worker
+use the same validated request. The worker owns SQL and checks the definition
+again at the write boundary. The connection lease, administrator, owner and
+target checks remain in force through commit. There is no executor per job.
 Lists contain metadata only; edit fetches one displayed-generation payload.
 Schedule creation stores the original actor in SQLite with the definition.
 Automatic publication resolves that creator after reopen. Manual publication

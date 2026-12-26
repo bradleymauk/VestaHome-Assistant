@@ -13,14 +13,26 @@ COLUMNS = (
     "o.owner_group,o.creator_computer,o.private,o.lineage,"
     "c.id,c.name,c.revision,c.position,c.active,c.name_key"
 )
-JOINS = (
-    " FROM items i JOIN item_ownership o ON o.id=i.id LEFT JOIN categories c ON c.id=i.category_id "
-)
 
 
-def project(access, row):
+def record_tables(all_products):
+    # The transaction's temporary ownership view follows its product-scoped items view.
+    return ("main.items", "main.item_ownership") if all_products else ("items", "item_ownership")
+
+
+def joins(all_products):
+    items, ownership = record_tables(all_products)
+    return (
+        f" FROM {items} i JOIN {ownership} o ON o.id=i.id "
+        "LEFT JOIN categories c ON c.id=i.category_id "
+    )
+
+
+def project(access, row, *, product):
     try:
-        item = item_metadata_fields(row[:11])
+        item = item_metadata_fields(row[:11], products=True)
+        if product is not None and item["device_type"] != product:
+            raise ValueError()
         category_metadata_fields(row[16:22])
         if type(row[14]) is not int or row[14] not in (0, 1):
             raise ValueError()
@@ -45,17 +57,17 @@ def project(access, row):
         deleted=item["trashed"],
         can_edit=can_edit(access.principal, ownership, deleted=item["trashed"]),
         kind="board",
-    )
+    ) | ({"product": item["device_type"]} if product is None else {})
 
 
-def read(catalog, access, identity):
-    if identity in catalog._ranks or catalog.linked(identity) is not None:
+def read(catalog, access, identity, *, all_products=False):
+    if identity in catalog._ranks or catalog.linked(identity, metadata_only=True) is not None:
         raise LibraryError("protected_catalog_tags")
     row = catalog.connection.execute(
-        "SELECT " + COLUMNS + JOINS + "WHERE i.id=?", (identity,)
+        "SELECT " + COLUMNS + joins(all_products) + "WHERE i.id=?", (identity,)
     ).fetchone()
     if row is None:
         # Retain missing/gone and malformed-ownership failures from the existing owner.
         catalog.records.item(identity)
         raise LibraryStorageError("invalid_library_store")
-    return project(access, row)
+    return project(access, row, product=None if all_products else catalog.records.product_scope)

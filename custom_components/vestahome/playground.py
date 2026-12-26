@@ -124,7 +124,7 @@ class PlaygroundCoordinator(PresentationSource):
             self._notify_presentation()
 
     async def _commit(
-        self, message, options, capture, admission=None, actions=None, action_capture=None
+        self, message, options, capture, admission, actions, action_capture, replacement
     ):
         try:
             if admission is not None:
@@ -136,7 +136,7 @@ class PlaygroundCoordinator(PresentationSource):
 
             if self._history and capture is not None:
                 snapshot = await self._history.async_virtual(
-                    capture, self._snapshot.revision, admission=admission
+                    capture, self._snapshot.revision, admission=admission, replacement=replacement
                 )
             elif PUBLICATION_SCOPE.get() is not None:
                 from .guarded_playground import publish
@@ -203,32 +203,40 @@ class PlaygroundCoordinator(PresentationSource):
         ):
             return await rotations.publish_single(
                 self,
-                lambda: self._async_publish_captured(message, admission=admission, **options),
+                lambda *, replacement: self._async_publish_captured(
+                    message, admission=admission, replacement=replacement, **options
+                ),
                 admission=admission,
             )
         return await self._async_publish_captured(message, admission=admission, **options)
 
-    async def _async_publish_captured(self, message, *, admission=None, **options):
+    async def _async_publish_captured(
+        self, message, *, admission=None, replacement=None, **options
+    ):
         if not isinstance(message, LogicalMessage):
             raise InvalidPublishMessage()
         validate_transition(**options)
         from .publication_events import operation
 
         with operation(self):
-            return await self._async_publish_admitted(message, admission=admission, **options)
+            return await self._async_publish_admitted(
+                message, admission=admission, replacement=replacement, **options
+            )
 
-    async def _async_publish_admitted(self, message, *, admission=None, **options):
+    async def _async_publish_admitted(self, message, *, admission, replacement, **options):
         if self._closing:
             raise asyncio.CancelledError()
         if self._write_task is not None and not self._write_task.done():
             raise OperationBusy()
-        self.publish_status = PublishStatus.SENDING
-        self._notify_presentation()
-        from .publication_scope import ROTATION_SLOT
+        from .publication_scope import ROTATION_SLOT, drain_publication_task
 
         capture = (
             self._history.prepare(message) if self._history and not ROTATION_SLOT.get() else None
         )
+        if replacement is not None and capture is None:
+            raise PlaygroundUnavailable()
+        self.publish_status = PublishStatus.SENDING
+        self._notify_presentation()
         provider = getattr(self._owner, "assistant_playground", None)
         linked = provider() if provider is not None else None
         if capture is not None and linked is not None and linked.native == self._history.target_id:
@@ -258,10 +266,16 @@ class PlaygroundCoordinator(PresentationSource):
                 admission,
                 actions,
                 action_capture,
+                replacement,
             ),
             name="vestahome-playground",
         )
-        if not await asyncio.shield(self._write_task):
+        committed = (
+            await drain_publication_task(self._write_task)
+            if replacement is not None
+            else await asyncio.shield(self._write_task)
+        )
+        if not committed:
             raise PlaygroundUnavailable()
         if self._closing:
             raise asyncio.CancelledError()

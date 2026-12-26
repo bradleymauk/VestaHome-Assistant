@@ -1,27 +1,23 @@
-"""Separate metadata-only starter lifecycle store, on the retained Library worker.
-
-No automatic initialization, migration, parameter persistence or board content.
-Every mutation binds the store/generation and retains its original receipt.
-"""
+"""Template overlays and exact receipts inside the admitted Library transaction."""
 
 import hashlib
 import json
-import sqlite3
-from contextlib import closing
-from pathlib import Path
 from uuid import UUID, uuid4
 
 from .domain.template_presets import PRESETS, PresetError, preset
-from .library_database import _off_loop
+from .library_database import LibraryStorageError, _off_loop
 
-APPLICATION_ID = 0x56485450
 LIMIT = 2**63 - 1
 SCHEMA = (
-    "CREATE TABLE metadata (store_id TEXT NOT NULL, generation INTEGER NOT NULL)",
-    "CREATE TABLE states (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, "
-    "hidden INTEGER NOT NULL, purged INTEGER NOT NULL)",
-    "CREATE TABLE receipts (request_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, "
-    "generation INTEGER NOT NULL)",
+    "CREATE TABLE template_metadata (singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
+    "store_id TEXT CHECK(length(store_id)=36), generation INTEGER NOT NULL CHECK(generation>=0), "
+    "CHECK(store_id IS NOT NULL OR generation=0)) STRICT",
+    "CREATE TABLE template_states (id TEXT PRIMARY KEY CHECK(length(id) BETWEEN 1 AND 64), "
+    "revision INTEGER NOT NULL CHECK(revision>=1), hidden INTEGER NOT NULL CHECK(hidden IN (0,1)), "
+    "purged INTEGER NOT NULL CHECK(purged BETWEEN 0 AND hidden)) STRICT",
+    "CREATE TABLE template_receipts (request_id TEXT PRIMARY KEY CHECK(length(request_id)=36), "
+    "fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64), "
+    "generation INTEGER NOT NULL UNIQUE CHECK(generation>0)) STRICT",
 )
 
 
@@ -55,218 +51,152 @@ def mutation_fingerprint(command, store_id, generation, identities):
     ).hexdigest()
 
 
-def _schema(value):
-    # Internal constant aliases only; never interpolate a caller's SQL identifier.
-    if value not in ("main", "recovery_templates"):
-        raise PresetError("invalid_template_request")
-    return value
+def _require(condition):
+    if not condition:
+        raise PresetError("templates_unavailable")
+
+
+def read_rows(connection):
+    """Bound even corrupt reads. An empty overlay is distinct from lost registration."""
+    _require(connection.in_transaction)
+    _require(connection.execute("PRAGMA main.journal_mode").fetchone() == ("delete",))
+    rows = connection.execute(
+        "SELECT singleton,store_id,generation FROM template_metadata LIMIT 2"
+    ).fetchall()
+    _require(len(rows) == 1 and rows[0][0] == 1)
+    _, store_id, generation = rows[0]
+    states = connection.execute(
+        "SELECT id,revision,hidden,purged FROM template_states LIMIT ?",
+        (len(PRESETS) + 1,),
+    ).fetchall()
+    if store_id is None:
+        _require(not states and generation == 0)
+    else:
+        identity(store_id)
+        _require(type(generation) is int and 0 <= generation <= LIMIT)
+        by_id = {row[0]: row for row in states}
+        _require(len(states) == len(PRESETS) and by_id.keys() == {item.id for item in PRESETS})
+        states = [by_id[item.id] for item in PRESETS]
+        for _, revision, hidden, purged in states:
+            _require(type(revision) is int and 1 <= revision <= min(LIMIT, generation + 1))
+            _require(hidden in (0, 1) and purged in (0, 1) and (not purged or hidden))
+    receipts = connection.execute(
+        "SELECT request_id,fingerprint,generation FROM template_receipts ORDER BY generation LIMIT 257"
+    ).fetchall()
+    _require(len(receipts) <= 256)
+    for request_id, fingerprint, committed in receipts:
+        identity(request_id)
+        _require(type(fingerprint) is str and len(fingerprint) == 64)
+        _require(all(char in "0123456789abcdef" for char in fingerprint))
+        _require(type(committed) is int and 1 <= committed <= generation)
+    return store_id, generation, states, receipts
+
+
+def _snapshot(store_id, generation, states):
+    if store_id is None:
+        return {"state": "uninitialized"}
+    return {
+        "state": "ready",
+        "store_id": store_id,
+        "generation": str(generation),
+        "entries": [
+            {
+                "id": key,
+                "revision": str(revision),
+                "hidden": bool(hidden),
+                "purged": bool(purged),
+            }
+            for key, revision, hidden, purged in states
+        ],
+    }
+
+
+def stage(connection, command, generation, identities, current, states):
+    """Stage an admitted selection. The Library owns the receipt and commit fence."""
+    if current != generation:
+        raise PresetError("stale_templates")
+    selected = [row for row in states if row[0] in identities]
+    if len(selected) != len(identities) or any(
+        revision == LIMIT or purged or bool(hidden) != (command != "hide")
+        for _, revision, hidden, purged in selected
+    ):
+        raise PresetError("stale_templates")
+    connection.executemany(
+        "UPDATE template_states SET revision=revision+1,hidden=?,purged=? WHERE id=?",
+        ((int(command != "restore"), int(command == "purge"), key) for key in identities),
+    )
+    connection.execute("UPDATE template_metadata SET generation=generation+1 WHERE singleton=1")
 
 
 class TemplateStore:
-    """Explicit-path metadata owner; no HA imports or production path discovery."""
+    """One authorized request on the Library worker. No independent file or connection."""
 
-    def __init__(self, path):
-        self.path = Path(path)
-        if not self.path.is_absolute():
-            raise PresetError("templates_unavailable")
+    def __init__(self, repository, access, before_commit):
+        if not access.principal.controller:
+            raise PresetError("connected_unauthorized")
+        self.repository = repository
+        self.access = access
+        self.before_commit = before_commit
 
-    def _guard_header(self):
-        with self.path.open("rb") as source:
-            header = source.read(100)
-        if (
-            len(header) != 100
-            or header[:16] != b"SQLite format 3\x00"
-            or int.from_bytes(header[68:72], "big") != APPLICATION_ID
-            or int.from_bytes(header[60:64], "big") != 1
-        ):
-            self._invalid()
+    def _run(self, operation, *, write):
+        _off_loop()
 
-    def _connection(self, *, write=False, initializing=False):
-        if self.path.is_symlink() or self.path.parent.is_symlink():
-            raise PresetError("templates_unavailable")
-        if write and not initializing:
-            self._guard_header()
-        connection = sqlite3.connect(
-            self.path.as_uri() + ("?mode=rw" if write else "?mode=ro"), uri=True, timeout=1
-        )
+        def apply(catalog):
+            connection = catalog.connection
+            return operation(connection, *read_rows(connection))
+
         try:
-            connection.execute("PRAGMA trusted_schema=OFF")
-            connection.execute("PRAGMA synchronous=FULL")
-            if not write:
-                connection.execute("PRAGMA query_only=ON")
-            return connection
-        except BaseException:
-            connection.close()
-            raise
-
-    def _validate(self, connection, *, schema="main"):
-        schema = _schema(schema)
-
-        def require(condition):
-            if not condition:
-                self._invalid()
-
-        require(self.path.stat().st_size <= 2 * 1024 * 1024)
-        require(
-            connection.execute(f"PRAGMA {schema}.application_id").fetchone() == (APPLICATION_ID,)
-        )
-        require(connection.execute(f"PRAGMA {schema}.user_version").fetchone() == (1,))
-        require(connection.execute(f"PRAGMA {schema}.journal_mode").fetchone() == ("delete",))
-        require(connection.execute(f"PRAGMA {schema}.quick_check").fetchall() == [("ok",)])
-        actual = {
-            row[0]
-            for row in connection.execute(
-                f"SELECT sql FROM {schema}.sqlite_schema "
-                "WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'"
+            return self.repository._transaction(
+                apply,
+                access=self.access,
+                write=write,
+                before_commit=self.before_commit if write else None,
             )
-        }
-        require(actual == set(SCHEMA))
-        rows = connection.execute(f"SELECT store_id,generation FROM {schema}.metadata").fetchall()
-        require(len(rows) == 1)
-        store_id, generation = rows[0]
-        identity(store_id)
-        require(type(generation) is int and 0 <= generation <= LIMIT)
-        states = connection.execute(
-            f"SELECT id,revision,hidden,purged FROM {schema}.states"
-        ).fetchall()
-        require(
-            len(states) == len(PRESETS) and {row[0] for row in states} == {p.id for p in PRESETS}
-        )
-        for _, revision, hidden, purged in states:
-            require(type(revision) is int and 1 <= revision <= min(LIMIT, generation + 1))
-            require(hidden in (0, 1) and purged in (0, 1) and (not purged or hidden))
-        receipts = connection.execute(f"SELECT * FROM {schema}.receipts").fetchall()
-        require(len(receipts) <= 256)
-        for request_id, fingerprint, committed in receipts:
-            identity(request_id)
-            require(type(fingerprint) is str and len(fingerprint) == 64)
-            require(all(char in "0123456789abcdef" for char in fingerprint))
-            require(type(committed) is int and 1 <= committed <= generation)
-        return store_id, generation, states
-
-    @staticmethod
-    def _invalid():
-        raise PresetError("templates_unavailable")
+        except LibraryStorageError:
+            raise PresetError("templates_unavailable") from None
 
     def initialize(self):
-        """Reserve a missing file only after an explicit Initialize action."""
-        _off_loop()
-        try:
-            if self.path.exists():
-                return self.snapshot()
-            if self.path.is_symlink() or self.path.parent.is_symlink():
-                self._invalid()
-            with self.path.open("xb"):
-                pass
-            with closing(self._connection(write=True, initializing=True)) as connection:
-                connection.execute("BEGIN IMMEDIATE")
-                connection.execute(f"PRAGMA application_id={APPLICATION_ID}")
-                connection.execute("PRAGMA user_version=1")
-                for statement in SCHEMA:
-                    connection.execute(statement)
-                connection.execute("INSERT INTO metadata VALUES (?,0)", (str(uuid4()),))
-                connection.executemany(
-                    "INSERT INTO states VALUES (?,1,0,0)", ((p.id,) for p in PRESETS)
+        def enable(connection, store_id, generation, states, _receipts):
+            if store_id is None:
+                store_id = str(uuid4())
+                connection.execute(
+                    "UPDATE template_metadata SET store_id=? WHERE singleton=1", (store_id,)
                 )
-                self._before_commit(connection)
-                connection.commit()
-            return self.snapshot()
-        except FileExistsError:
-            return self.snapshot()
-        except OSError, sqlite3.Error:
-            raise PresetError("templates_unavailable") from None
+                states = [(item.id, 1, 0, 0) for item in PRESETS]
+                connection.executemany("INSERT INTO template_states VALUES (?,?,?,?)", states)
+            return _snapshot(store_id, generation, states)
+
+        return self._run(enable, write=True)
 
     def snapshot(self):
-        _off_loop()
-        return self._snapshot()
-
-    def _snapshot(self, *, recover=False):
-        try:
-            if not self.path.exists() and not self.path.is_symlink():
-                return {"state": "uninitialized"}
-            with closing(self._connection(write=recover)) as connection:
-                if recover:
-                    # Only a guarded owned header permits SQLite's native hot-
-                    # journal recovery. Semantic admission stays read-only.
-                    connection.execute("SELECT 1 FROM metadata LIMIT 1")
-                    connection.execute("PRAGMA query_only=ON")
-                connection.execute("BEGIN")
-                store_id, generation, states = self._validate(connection)
-                return {
-                    "state": "ready",
-                    "store_id": store_id,
-                    "generation": str(generation),
-                    "entries": [
-                        {
-                            "id": key,
-                            "revision": str(revision),
-                            "hidden": bool(hidden),
-                            "purged": bool(purged),
-                        }
-                        for key, revision, hidden, purged in states
-                    ],
-                }
-        except sqlite3.Error as error:
-            if (
-                not recover
-                and getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_READONLY_ROLLBACK
-            ):
-                return self._snapshot(recover=True)
-            raise PresetError("templates_unavailable") from None
-        except OSError:
-            raise PresetError("templates_unavailable") from None
+        return self._run(
+            lambda _, store_id, generation, states, _receipts: _snapshot(
+                store_id, generation, states
+            ),
+            write=False,
+        )
 
     def mutate(self, command, request_id, store_id, generation, identities):
-        _off_loop()
         identity(request_id)
         fingerprint = mutation_fingerprint(command, store_id, generation, identities)
-        try:
-            with closing(self._connection(write=True)) as connection:
-                connection.execute("BEGIN IMMEDIATE")
-                current_id, current, states = self._validate(connection)
-                if current_id != store_id:
-                    raise PresetError("template_store_changed")
-                receipt = connection.execute(
-                    "SELECT fingerprint,generation FROM receipts WHERE request_id=?", (request_id,)
-                ).fetchone()
-                if receipt:
-                    if receipt[0] != fingerprint:
+
+        def edit(connection, current_id, current, states, receipts):
+            if current_id != store_id:
+                raise PresetError("template_store_changed")
+            for key, digest, committed in receipts:
+                if key == request_id:
+                    if digest != fingerprint:
                         raise PresetError("template_operation_reused")
-                    return {"store_id": store_id, "generation": str(receipt[1])}
-                self._apply(connection, command, generation, identities, current, states)
+                    return {"store_id": store_id, "generation": str(committed)}
+            stage(connection, command, generation, identities, current, states)
+            if len(receipts) == 256:
                 connection.execute(
-                    "INSERT INTO receipts VALUES (?,?,?)", (request_id, fingerprint, generation + 1)
+                    "DELETE FROM template_receipts WHERE request_id=?", (receipts[0][0],)
                 )
-                connection.execute(
-                    "DELETE FROM receipts WHERE request_id IN "
-                    "(SELECT request_id FROM receipts ORDER BY generation DESC "
-                    "LIMIT -1 OFFSET 256)"
-                )
-                self._before_commit(connection)
-                connection.commit()
-                self._after_commit()
-                return {"store_id": store_id, "generation": str(generation + 1)}
-        except OSError, sqlite3.Error:
-            raise PresetError("templates_unavailable") from None
+            connection.execute(
+                "INSERT INTO template_receipts VALUES (?,?,?)",
+                (request_id, fingerprint, generation + 1),
+            )
+            return {"store_id": store_id, "generation": str(generation + 1)}
 
-    @staticmethod
-    def _apply(connection, command, generation, identities, current, states, *, schema="main"):
-        """Stage admitted lifecycle changes; the caller owns validation and COMMIT."""
-        schema = _schema(schema)
-        if current != generation:
-            raise PresetError("stale_templates")
-        selected = [row for row in states if row[0] in identities]
-        for _, revision, hidden, purged in selected:
-            if revision == LIMIT or purged or bool(hidden) != (command != "hide"):
-                raise PresetError("stale_templates")
-        connection.executemany(
-            f"UPDATE {schema}.states SET revision=revision+1,hidden=?,purged=? WHERE id=?",
-            ((int(command != "restore"), int(command == "purge"), key) for key in identities),
-        )
-        connection.execute(f"UPDATE {schema}.metadata SET generation=generation+1")
-
-    def _before_commit(self, _connection):
-        """Private fault-injection seam; production has no callback."""
-
-    def _after_commit(self):
-        """Private lost-reply seam; the retained receipt is already durable."""
+        return self._run(edit, write=True)

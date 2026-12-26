@@ -6,12 +6,16 @@ from .domain.template_presets import PRESETS, PresetError, preset, render_preset
 from .library_wire import counter, fields, parse
 
 
-def dispatch(store, payload):
+def decode(payload):
     if type(payload) is not str or not 1 <= len(payload) <= 8192:
         raise PresetError("invalid_template_request")
     request = parse(payload)
-    if type(request) is not dict:
+    if type(request) is not dict or type(request.get("op")) is not str:
         raise PresetError("invalid_template_request")
+    return request
+
+
+def dispatch(store, request):
     if request.get("op") in ("status", "initialize"):
         fields(request, {"op"})
         state = store.initialize() if request["op"] == "initialize" else store.snapshot()

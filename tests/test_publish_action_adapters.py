@@ -39,6 +39,7 @@ from custom_components.vestahome.frontend_targets import shared_execution_requir
 from custom_components.vestahome.history_capture import PublishHistory
 from custom_components.vestahome.library_host import DATA_KEY as LIBRARY_KEY
 from custom_components.vestahome.note_playground import NotePlayground
+from custom_components.vestahome.playground_presentation import board_display_name
 from custom_components.vestahome.publication_scope import ROTATION_SLOT
 from custom_components.vestahome.publish_action_service import publish_from_action
 from custom_components.vestahome.publish_action_settings import PublishActionError, baseline
@@ -58,6 +59,39 @@ class Base:
 
     def __init__(self, hass, *_args, **_kwargs):
         self.hass = hass
+
+
+async def native_store(case, coordinator=None):
+    from concurrent.futures import ThreadPoolExecutor
+    from tempfile import TemporaryDirectory
+
+    from custom_components.vestahome.history_installation import HistoryInstallation
+    from custom_components.vestahome.library_host import LibraryHost
+    from custom_components.vestahome.library_installation import InstallationRepository
+
+    directory = TemporaryDirectory(prefix="vestahome-native-publication-")
+    case.addCleanup(directory.cleanup)
+    pool = ThreadPoolExecutor(max_workers=1)
+    case.addCleanup(pool.shutdown, wait=True)
+
+    async def worker(call):
+        future = pool.submit(call)
+        while not future.done():
+            await asyncio.sleep(0.001)
+        return future.result()
+
+    root = Path(directory.name) / "content"
+    host = LibraryHost(
+        InstallationRepository(root / "library.sqlite3"),
+        worker,
+        history=HistoryInstallation(root / "publication.sqlite3"),
+    )
+    case.addAsyncCleanup(host.service.async_close)
+    await host.async_start()
+    if coordinator is not None:
+        coordinator._history = PublishHistory(host.service, "physical", lambda: "Test", "physical")
+        case.addAsyncCleanup(coordinator._history.async_close)
+    return host.service
 
 
 def coordinator_type(send, read=None):
@@ -87,6 +121,7 @@ def coordinator_type(send, read=None):
             async_publish_message=send,
             async_verify_connection=read,
             BoardTypeMismatch=BoardTypeMismatch,
+            board_display_name=board_display_name,
             board_poll_interval=board_poll_interval,
             timedelta=timedelta,
             utcnow=lambda: datetime.now(UTC),
@@ -122,7 +157,7 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
         store.reject_save = False
         await publish_frame(owner, 0, NoteMessage.blank())
         await asyncio.gather(*self.host.dispatcher.tasks)
-        actor, collection, operation = store.data["receipts"][0]["owner"]
+        actor, collection, operation = next(iter(store.data["originals"].values()))["owner"]
         original = await owner.publication(
             {"op": "publish_original", "collection": collection, "operation": operation},
             actor,
@@ -212,9 +247,78 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(owner.publish_status, PublishStatus.UNCERTAIN)
         send.assert_awaited_once_with(self.hass, owner._draft, frame)
 
+    async def test_native_physical_claim_survives_loss_at_each_delivery_boundary(self):
+        from custom_components.vestahome.history_installation import HistoryInstallation
+        from custom_components.vestahome.native_publication import publish_native_frame
+        from custom_components.vestahome.native_publication_original import lookup
+
+        for product, codec in (("Flagship", LogicalMessage), ("Note", NoteMessage)):
+            for stage in ("before", "provider", "after_ack", "after_commit"):
+                with self.subTest(product=product, stage=stage):
+                    calls = []
+                    operation = str(uuid4())
+
+                    async def provider(*_, stage=stage, calls=calls, **__):
+                        calls.append(1)
+                        if stage == "provider":
+                            raise DeliveryUncertain()
+
+                    target = self.coordinator(provider)
+                    target.async_publish = target._async_publish_captured
+                    target.product = product
+                    service = await native_store(self, target)
+                    self.hass.data[LIBRARY_KEY] = NS(service=service)
+                    database = service._history_owner()._store._path
+                    entry = NS(entry_id="physical")
+                    options = dict(
+                        product=product,
+                        actor="admin",
+                        operation=operation,
+                        lookup=lambda entry=entry, target=target: (entry, target),
+                        authorize=lambda: None,
+                    )
+                    args = (self.hass, entry.entry_id, entry, target, codec.blank())
+                    if stage == "before":
+                        target._closing = True
+                        with self.assertRaises(asyncio.CancelledError):
+                            await publish_native_frame(*args, **options)
+                        target._closing = False
+                    elif stage == "after_ack":
+                        with (
+                            patch.object(
+                                target._history, "acknowledged", AsyncMock(return_value=False)
+                            ),
+                            self.assertRaises(DeliveryUncertain),
+                        ):
+                            await publish_native_frame(*args, **options)
+                    elif stage == "provider":
+                        with self.assertRaises(DeliveryUncertain):
+                            await publish_native_frame(*args, **options)
+                    else:
+                        await publish_native_frame(*args, **options)
+                    await self.drain(target)
+                    service._history = HistoryInstallation(database)
+                    state = await lookup(service, operation, "admin", "physical", product, False)
+                    expected = {"before": "blocked", "after_commit": "published"}.get(
+                        stage, "uncertain"
+                    )
+                    self.assertEqual(state, expected)
+                    for actor, key in (("other", "physical"), ("admin", "other")):
+                        with self.assertRaisesRegex(LibraryError, "unauthorized"):
+                            await lookup(service, operation, actor, key, product, False)
+                    if stage == "after_commit":
+                        await publish_native_frame(*args, **options)
+                    else:
+                        with self.assertRaisesRegex(LibraryError, "publication_not_confirmed"):
+                            await publish_native_frame(*args, **options)
+                    self.assertEqual(len(calls), int(stage != "before"))
+                    _, rows = await service.async_history_metadata()
+                    self.assertEqual(len(rows), int(stage == "after_commit"))
+
     async def test_native_publication_applies_quiet_hours_before_either_adapter(self):
         from custom_components.vestahome.native_publication import publish_native_frame
 
+        service = await native_store(self)
         for product, codec in (("Flagship", LogicalMessage), ("Note", NoteMessage)):
             for virtual in (False, True):
                 with self.subTest(product=product, virtual=virtual):
@@ -231,8 +335,17 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
                             raise LibraryError("quiet_hours")
                         return lambda: None
 
-                    target = NS(product=product, virtual=virtual, async_publish=publish)
-                    owner = NS(scheduler=NS(publication_guard=guard), connected_rotations=None)
+                    target = NS(
+                        product=product,
+                        virtual=virtual,
+                        async_publish=publish,
+                        atomic_schedule_settlement=True,
+                    )
+                    owner = NS(
+                        scheduler=NS(publication_guard=guard),
+                        connected_rotations=None,
+                        service=service,
+                    )
                     hass = NS(data={LIBRARY_KEY: owner})
                     frame = codec.blank()
                     fields = dict(
@@ -240,25 +353,38 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
                         lookup=lambda entry=entry, target=target: (entry, target),
                         authorize=lambda: None,
                         actor="admin",
+                        operation=str(uuid4()),
                     )
                     with self.assertRaisesRegex(LibraryError, "quiet_hours"):
                         await publish_native_frame(
                             hass, entry.entry_id, entry, target, frame, **fields
                         )
                     self.assertEqual(sends, [])
-                    await publish_native_frame(
-                        hass, entry.entry_id, entry, target, frame, quiet_override=True, **fields
-                    )
+                    with patch(
+                        "custom_components.vestahome.library_service._playground_owner",
+                        return_value=(None, object()),
+                    ):
+                        await publish_native_frame(
+                            hass,
+                            entry.entry_id,
+                            entry,
+                            target,
+                            frame,
+                            quiet_override=True,
+                            **fields,
+                        )
                     self.assertEqual(sends, [frame])
 
     async def test_browser_can_send_direct_physical_note_and_rechecks_mode_before_dispatch(self):
         state = NS(LOADED=object())
-        routed = NS(product="Note", closed=False)
+        routed = NS(product="Note", closed=False, atomic_schedule_settlement=True)
         entry = NS(entry_id="physical", domain=DOMAIN, state=state.LOADED, runtime_data=routed)
         user = NS(id="admin", is_admin=True)
         connection = NS(user=user, send_result=Mock(), send_error=Mock())
         sends = []
-        owner = NS(connected_rotations=None, connected_required=False)
+        owner = NS(
+            connected_rotations=None, connected_required=False, service=await native_store(self)
+        )
 
         async def policy(identity, *, override):
             self.assertEqual(identity, entry.entry_id)
@@ -302,6 +428,7 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
         request = {
             "id": 1,
             "type": "vestahome/send",
+            "operation": str(uuid4()),
             "entry_id": entry.entry_id,
             "product": "Note",
             "message": frame.to_json(),
@@ -311,7 +438,9 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(connection.send_error.call_args.args[1], "quiet_hours")
         self.assertEqual(sends, [])
         await send(hass, connection, request | {"quiet_override": True})
-        connection.send_result.assert_called_once_with(1, {"publish_status": "acknowledged"})
+        connection.send_result.assert_called_once_with(
+            1, {"publish_status": "acknowledged", "operation": request["operation"]}
+        )
         self.assertEqual(sends, [(frame, {"strategy": "reverse-column"})])
 
         async def retire(identity, *, override):
@@ -501,13 +630,18 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_action_origin_service_uses_real_publisher_without_recursive_action(self):
         owner = self.coordinator()
+        self.hass.data[LIBRARY_KEY] = NS(service=await native_store(self, owner))
         owner.async_publish = owner._async_publish_captured
         entry = self.hass.config_entries.rows[0]
         root = context()
         self.host.dispatcher.remember(root)
         call = NS(
             context=context(root.id),
-            data=dict(entry_id="physical", message=LogicalMessage.blank().to_json()),
+            data=dict(
+                entry_id="physical",
+                message=LogicalMessage.blank().to_json(),
+                operation=str(uuid4()),
+            ),
         )
         modules = {
             "custom_components.vestahome.websocket": NS(
@@ -519,6 +653,20 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
         await self.drain(owner)
         self.assertEqual(self.sends, 1)
         self.assertEqual(self.hass.services.calls, [])
+        with patch.dict(sys.modules, modules):
+            await publish_from_action(
+                self.hass,
+                self.host,
+                NS(
+                    context=call.context,
+                    data=dict(
+                        entry_id="physical", operation=call.data["operation"], original_only=True
+                    ),
+                ),
+            )
+            await publish_from_action(self.hass, self.host, call)
+        self.assertEqual(self.sends, 1)
+        call.data["operation"] = str(uuid4())
         call.data["message"] = json.loads(LogicalMessage.blank().to_json())
         with patch.dict(sys.modules, modules):
             await publish_from_action(self.hass, self.host, call)
@@ -538,13 +686,18 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
             admission()
             frames.append(frame)
 
-        board = NS(product="Note", virtual=False, async_publish=publish)
+        self.hass.data[LIBRARY_KEY] = NS(service=await native_store(self))
+        board = NS(
+            product="Note", virtual=False, async_publish=publish, atomic_schedule_settlement=True
+        )
         entry = NS(entry_id="physical")
         root = context()
         self.host.dispatcher.remember(root)
         call = NS(
             context=context(root.id),
-            data=dict(entry_id="physical", message=NoteMessage.blank().to_json()),
+            data=dict(
+                entry_id="physical", message=NoteMessage.blank().to_json(), operation=str(uuid4())
+            ),
         )
         module = NS(_loaded_board=lambda *_: (entry, board))
         with patch.dict(sys.modules, {"custom_components.vestahome.websocket": module}):
@@ -577,7 +730,9 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.host.dispatcher.remember(root)
         call = NS(
             context=context(root.id),
-            data=dict(entry_id="physical", message=NoteMessage.blank().to_json()),
+            data=dict(
+                entry_id="physical", message=NoteMessage.blank().to_json(), operation=str(uuid4())
+            ),
         )
         module = NS(_loaded_board=lambda *_: (entry, board))
         with (
@@ -596,8 +751,11 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
         member = uuid4()
         run_id = uuid4()
         board_id = uuid4()
+        slot = NS(entry_index=0, entry=member, slot=3)
         run = NS(
             id=run_id,
+            last=slot,
+            source="physical",
             publisher="vhc_original",
             definition=NS(
                 entries=[
@@ -606,7 +764,6 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
                 ]
             ),
         )
-        slot = NS(entry_index=0, entry=member, slot=3)
         checks = []
         binding = NS(
             coordinator=owner,

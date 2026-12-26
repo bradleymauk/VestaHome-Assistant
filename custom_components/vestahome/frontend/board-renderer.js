@@ -25,8 +25,26 @@ export function renderStoredBoardPreview(element,frame,display,label,flagshipRen
     : flagshipRenderer(element,cells,display,-1,[],label);
 }
 
+function frameGlyphs(display,variant){
+  const symbol=variant==='Heart'?'♥':'°';
+  return {...display,Degree:symbol,Heart:symbol};
+}
+
+function setFrameLabel(element,cells,display,source,rows,columns){
+  const label=source + '. ' + Array.from({length:rows},(_,r) => cells.slice(r*columns,(r+1)*columns).map(v => display[v] || (COLORS.has(v)?` ${v} `:' ')).join('')).join('. ');
+  if(element.getAttribute('aria-label')!==label)element.setAttribute('aria-label',label);
+}
+
+// A registry edit can arrive mid-transition. Describe the cells on screen
+// without advancing the player or repainting the frame.
+export function syncCurrentLabel(element,cells,display,source,variant){
+  const note=cells.length===NOTE_ROWS*NOTE_COLUMNS;
+  setFrameLabel(element,cells,frameGlyphs(display,note?'Heart':variant),source,
+    note?NOTE_ROWS:ROWS,note?NOTE_COLUMNS:COLUMNS);
+}
+
 function paintFrame(element,cells,display,caret,selection,source,variant,rows,columns) {
-  display={...display,Degree:variant==='Heart'?'♥':'°',Heart:variant==='Heart'?'♥':'°'};
+  display=frameGlyphs(display,variant);
   const selected=new Set(selection);
   // Only explicit visual owners retain cells; other editors keep replacement ownership.
   const children=element.dataset?.retainBoardCells==='true'?Array.from(element.children):[];
@@ -44,8 +62,5 @@ function paintFrame(element,cells,display,caret,selection,source,variant,rows,co
     return cell;
   });
   if(!reuse)element.replaceChildren(...painted);
-  if (caret < 0) {
-    const label=source + '. ' + Array.from({length:rows},(_,r) => cells.slice(r*columns,(r+1)*columns).map(v => display[v] || (COLORS.has(v)?` ${v} `:' ')).join('')).join('. ');
-    if(element.getAttribute('aria-label')!==label)element.setAttribute('aria-label',label);
-  }
+  if(caret<0)setFrameLabel(element,cells,display,source,rows,columns);
 }

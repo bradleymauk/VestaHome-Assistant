@@ -1,15 +1,17 @@
 # Backup and recovery
 
-Release preparation for a fresh VestaHome installation. Keep a Home Assistant
-backup for host configuration and use the VestaHome content export for offline
-verification.
+The current candidate starts with a fresh installation. Keep a Home Assistant
+backup for host configuration. A VestaHome content export lets an operator
+verify a consistent copy offline. VestaHome cannot import or activate that
+export, migrate an earlier installation or recover by swapping database files.
 
 ## Before an update
 
-1. Record the installed HA and VestaHome versions and read the proposed update's
-   release notes.
+1. Record the installed HA and VestaHome versions. Confirm that the proposed
+   release supports the existing data format before updating.
 2. Create and retain a Home Assistant backup using its documented backup tools.
-3. Use the supported VestaHome content-backup procedure for its application data.
+3. For a separate content export, close all clients and stop HA Core before
+   using the [offline operator procedure](CONTENT_BACKUP.md#offline-operator-entry-point).
    Protect exported content and metadata as private data.
 4. Keep a known-good complete backup outside the files the update will replace.
 5. Record any unresolved operation and follow its original-outcome review rather
@@ -25,21 +27,24 @@ as containing everything without checking its scope.
 
 VestaHome content, schedules, attribution, permissions, and original-operation
 receipts can depend on the same installation/generation. Follow the reviewed
-[coherent backup procedure](CONTENT_BACKUP.md). Do not mix Library, History, Schedule, or
-permission files from different backups, replace one database to fix a warning,
-or assume an old application can read a newer schema.
+[coherent backup procedure](CONTENT_BACKUP.md). History, Schedule, Rotation
+execution and publication receipts share a database. Saved content, permissions
+and settings also have to match that installation.
 
 Configuration credentials and linked-client approvals have their own ownership.
 A content backup is not a credential migration tool or permission to impersonate
-another user. Public issue attachments are not a backup destination.
+another user. A whole-host copy captured through the HA backup hooks retains
+an approval hold. If that copy is restored, review computer access and approve
+each client again. This check covers access only. It does not establish which
+publications a physical board received after the backup.
 
 ## If an update fails
 
 Preserve the existing data and relevant failure reference. Stop making changes
-until you understand whether the update changed storage. Follow the exact
-release's documented recovery path and required host/client shutdown boundaries.
-Do not delete the integration, reset storage, or downgrade individual files as a
-shortcut. Get help if the release-specific restoration procedure is unavailable.
+until you understand whether the update changed storage. Do not delete the
+integration, reset storage or downgrade individual files. If the same installation
+cannot reopen its data, contact [support](../SUPPORT.md) with redacted diagnostics.
+Keep private backups out of public issues.
 
 After restarting the current installation, verify readiness, the correct targets,
 and saved content. Review paused occurrences before selecting **Resume**.

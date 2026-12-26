@@ -44,6 +44,9 @@ class ConnectedAuthority:
         self.store = store
 
     def capture(self, actor, *, restore_review=False):
+        return self._capture(actor, restore_review=restore_review)[0]
+
+    def _capture(self, actor, *, restore_review):
         _off_loop()
         if type(actor) is not ServerActor:
             raise LibraryError("connected_unauthorized")
@@ -75,7 +78,7 @@ class ConnectedAuthority:
                 if category_policy is not None
                 else None
             )
-            return AccessContext(
+            access = AccessContext(
                 self,
                 actor,
                 value["revision"],
@@ -84,6 +87,7 @@ class ConnectedAuthority:
                 restore_review,
                 category_grant,
             )
+            return access, value
         except Exception:
             raise LibraryError("connected_unauthorized") from None
 
@@ -114,7 +118,11 @@ class AccessContext:
         return (group, *(old for old, target in self.aliases if target == group))
 
     def check(self):
-        fresh = self.authority.capture(self.actor, restore_review=self.restore_review)
+        self.verified_roles()
+
+    def verified_roles(self):
+        """Read fresh authority and allow only the matching reply to use its profile data."""
+        fresh, roles = self.authority._capture(self.actor, restore_review=self.restore_review)
         if (
             fresh.revision != self.revision
             or fresh.principal != self.principal
@@ -122,3 +130,4 @@ class AccessContext:
             or fresh.category_grant != self.category_grant
         ):
             raise LibraryError("connected_policy_changed")
+        return roles

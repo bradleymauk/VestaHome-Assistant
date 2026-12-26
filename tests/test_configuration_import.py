@@ -380,7 +380,7 @@ class ConfigurationImportTests(unittest.IsolatedAsyncioTestCase):
 class BoardScheduleRemovalTests(unittest.TestCase):
     def test_all_schedule_states_are_removed_without_resurrection_or_other_target_changes(self):
         with TemporaryDirectory(prefix="vestahome-removal-") as root:
-            store = ScheduleStore(Path(root) / "schedules.sqlite3")
+            store = ScheduleStore(Path(root) / "publication.sqlite3")
             store.initialize()
             for index, target in enumerate(("removed", "removed", "removed", "retained")):
                 import uuid
@@ -414,6 +414,6 @@ class BoardScheduleRemovalTests(unittest.TestCase):
 
     def test_removing_target_does_not_initialize_a_missing_schedule_store(self):
         with TemporaryDirectory(prefix="vestahome-removal-") as root:
-            path = Path(root) / "schedules.sqlite3"
+            path = Path(root) / "publication.sqlite3"
             ScheduleStore(path).remove_target("removed")
             self.assertFalse(path.exists())

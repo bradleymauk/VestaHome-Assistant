@@ -1,4 +1,5 @@
 import test from 'node:test';
+import './library-session.mjs';
 import assert from 'node:assert/strict';
 import {RotationHistory} from '../../custom_components/vestahome/frontend/rotation-history.js';
 import {RotationHistoryTransfer} from '../../custom_components/vestahome/frontend/rotation-history-transfer.js';
@@ -90,16 +91,15 @@ test('A Note History row previews and opens all captured occurrences in the exis
     editor.tab=document.createElement('button');
     editor.open=async()=>{assert.equal(editor.product,'Note');editor.active=true;};
     const trigger=document.createElement('button');
-    panel.manager={noteHistoryOpener:trigger};
+    panel.editor={product:'Note',trigger};
     panel.workspace.libraryPanel={rotation:editor};
     panel.workspace.capabilities={display:panel.metadata.display};
-    panel.workspace.openNoteLibrary=button=>{
+    panel.workspace.libraryPanel.openEditorLibrary=button=>{
       assert.equal(button,trigger);
       owner.librarySession++;
       owner.noteLibraryOpener=button;
       owner.library.open=true;
     };
-    panel.isNoteHistoryScope=true;
     panel.rotationHistory=new RotationHistory(panel);
     const scope=history.adopt(page=>Object.assign(page.entries[0],{kind:'rotation',target_id:VIRTUAL_NOTE_PLAYBACK_TARGET_ID,revision:'3'}));
     const row=scope.entries[0],captured=definition(17);

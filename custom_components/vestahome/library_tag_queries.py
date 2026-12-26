@@ -2,10 +2,18 @@
 
 from . import library_item_metadata as metadata
 from . import library_wire as wire
+from .connected_library_projection import joined_item_visibility
 from .domain.hashtags import MAXIMUM_TAGS, HashtagSet
 from .domain.library import LibraryError, _identity
 from .library_database import LibraryStorageError
-from .library_metadata_pages import PAGE_BYTES, bounded_page, check_cursor, query_scope
+from .library_metadata_pages import (
+    PAGE_BYTES,
+    bounded_page,
+    check_cursor,
+    collection_head,
+    query_scope,
+)
+from .library_pages import board_visibility
 from .library_tag_filter import tag_filter
 
 OPERATIONS = frozenset({"metadata_capabilities", "metadata_get", "metadata_items", "metadata_tags"})
@@ -22,8 +30,13 @@ def parse(value):
             required |= {"tags", "match_all"}
     elif op != "metadata_capabilities":
         raise LibraryError("invalid_operation")
-    wire.fields(value, required)
+    optional = {"product"} if op in {"metadata_get", "metadata_items", "metadata_tags"} else ()
+    wire.fields(value, required, optional)
     result = dict(op=op, collection=_identity(value["collection"]))
+    if "product" in value:
+        if value["product"] not in ("Flagship", "Note", "All"):
+            raise LibraryError("invalid_product")
+        result["product"] = value["product"]
     if op == "metadata_get":
         result["identity"] = _identity(value["identity"])
     if op in {"metadata_items", "metadata_tags"}:
@@ -41,20 +54,16 @@ def parse(value):
     return result
 
 
-def _base(catalog, access, request):
-    groups = access.owners(access.principal.group) if access.principal.group else ()
-    private = " OR o.owner_group IN (" + ",".join("?" for _ in groups) + ")" if groups else ""
-    clause = (
-        ("i.trashed=? AND (1" if access.principal.controller else "i.trashed=? AND (o.private=0")
-        + private
-        + ") AND NOT EXISTS(SELECT 1 FROM catalog_overlays c WHERE c.replacement_id=i.id)"
+def _base(access, request):
+    product = request.get("product")
+    visibility, owners = board_visibility(
+        joined_item_visibility(access, items="i"), product=None if product == "All" else product
     )
-    parameters = [int(request["trashed"]), *groups]
-    if request["trashed"] and not (access.principal.controller or access.principal.role == "Admin"):
-        clause += (
-            " AND o.owner_group IN (" + ",".join("?" for _ in groups) + ")" if groups else " AND 0"
-        )
-        parameters += groups
+    clause = (
+        f"i.trashed=? AND ({visibility})"
+        " AND NOT EXISTS(SELECT 1 FROM catalog_overlays c WHERE c.replacement_id=i.id)"
+    )
+    parameters = [int(request["trashed"]), *owners]
     if request["op"] == "metadata_items" and request["tags"].tags:
         predicate, values = tag_filter(request["tags"], request["match_all"])
         clause += predicate
@@ -94,10 +103,7 @@ def query(catalog, access, request, *, page_bytes=PAGE_BYTES):
         "SELECT version FROM library_metadata_schema WHERE singleton=1"
     ).fetchone() != (1,):
         raise LibraryStorageError("unsupported_library_metadata")
-    collection = connection.execute("SELECT collection_id FROM collection").fetchone()[0]
-    if request["collection"] != collection:
-        raise LibraryError("connected_library_changed")
-    generation = catalog.records.generation
+    collection, generation = collection_head(catalog, request["collection"])
     if request["op"] == "metadata_capabilities":
         return dict(
             format=2,
@@ -107,12 +113,13 @@ def query(catalog, access, request, *, page_bytes=PAGE_BYTES):
             maximum_characters=64,
             normalization="unicode16-full-nonturkic-nfc-v1",
         )
+    all_products = request.get("product") == "All"
     if request["op"] == "metadata_get":
-        return metadata.read(catalog, access, request["identity"])
+        return metadata.read(catalog, access, request["identity"], all_products=all_products)
     scope = query_scope(access, request)
     cursor = request["cursor"]
     check_cursor(cursor, collection, generation, scope, "stale_tag_cursor")
-    clause, parameters = _base(catalog, access, request)
+    clause, parameters = _base(access, request)
     if request["op"] == "metadata_tags":
         return _distinct(
             catalog, request, clause, parameters, collection, generation, scope, cursor
@@ -121,14 +128,19 @@ def query(catalog, access, request, *, page_bytes=PAGE_BYTES):
     rows = connection.execute(
         "SELECT "
         + metadata.COLUMNS
-        + metadata.JOINS
+        + metadata.joins(all_products)
         + "WHERE "
         + clause
         + " AND i.id>? ORDER BY i.id LIMIT ?",
         (*parameters, last, request["limit"] + 1),
     ).fetchall()
     items, more = bounded_page(
-        rows, lambda row: metadata.project(access, row), request["limit"], page_bytes=page_bytes
+        rows,
+        lambda row: metadata.project(
+            access, row, product=None if all_products else catalog.records.product_scope
+        ),
+        request["limit"],
+        page_bytes=page_bytes,
     )
     return dict(
         format=1,
@@ -144,9 +156,10 @@ def query(catalog, access, request, *, page_bytes=PAGE_BYTES):
 
 def _distinct(catalog, request, clause, parameters, collection, generation, scope, cursor):
     last = cursor["last"] if cursor else ""
+    items, ownership = metadata.record_tables(request.get("product") == "All")
     rows = catalog.connection.execute(
-        "SELECT k.tag_key,MIN(k.display),COUNT(*) FROM item_tag_keys k JOIN items i ON i.id=k.id "
-        "JOIN item_ownership o ON o.id=i.id WHERE "
+        "SELECT k.tag_key,MIN(k.display),COUNT(*) FROM item_tag_keys k "
+        f"JOIN {items} i ON i.id=k.id JOIN {ownership} o ON o.id=i.id WHERE "
         + clause
         + " AND k.tag_key>? GROUP BY k.tag_key ORDER BY k.tag_key LIMIT ?",
         (*parameters, last, request["limit"] + 1),

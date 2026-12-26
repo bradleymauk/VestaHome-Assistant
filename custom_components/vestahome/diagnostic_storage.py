@@ -9,16 +9,9 @@ from time import monotonic
 from .attribution_store import APPLICATION_ID as ATTRIBUTION_ID
 from .attribution_store import LIMIT
 from .attribution_store import SCHEMA_VERSION as ATTRIBUTION_VERSION
-from .content_backup import ATTRIBUTION_DATABASE, DATABASES
+from .content_backup import CONTENT_STORES
 from .library_database import APPLICATION_ID as LIBRARY_ID
 from .library_database import _off_loop
-from .shared_settings_backup import DATABASE as SETTINGS_DATABASE
-
-_STORES = (
-    *zip(("library", "history", "templates", "schedules"), DATABASES, strict=True),
-    ("attribution", ATTRIBUTION_DATABASE),
-    ("settings", SETTINGS_DATABASE),
-)
 
 
 def _size(path):
@@ -55,7 +48,7 @@ def snapshot(database, attribution):
     """Collect aggregate bytes/counts without opening private row payloads."""
     _off_loop()
     directory = database._path.parent
-    stores = {name: _size(directory / relative) for name, relative in _STORES}
+    stores = {name: _size(directory / relative) for name, relative in CONTENT_STORES.items()}
     # A missing database consumes zero disk space. Its unavailable record count
     # stays distinct from a verified count of zero.
     records = _counts(

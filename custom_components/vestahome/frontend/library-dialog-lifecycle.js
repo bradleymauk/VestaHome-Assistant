@@ -10,7 +10,7 @@ export class LibraryDialogLifecycle {
   create(title,body,attribute) {
     if(title==='Library')title=UI_LABELS.HomeAssistantApplicationName+' library';
     else if(title==='Save board')title=UI_LABELS.SaveBoardHeading;
-    const dialog=document.createElement('dialog');dialog.className='durable-library';dialog.setAttribute('aria-label',title);if(attribute)dialog.setAttribute(attribute,'');dialog.innerHTML='<h2></h2>'+body+'<p data-error class="error" role="alert"></p><p data-status role="status"></p><div class="outcome"><button data-retry-library>Retry Library</button><button data-reconcile>Check original outcome</button></div>';q(dialog,'h2').textContent=title;
+    const dialog=document.createElement('dialog');dialog.className='durable-library';dialog.setAttribute('aria-label',title);if(attribute)dialog.setAttribute(attribute,'');dialog.innerHTML='<h2></h2>'+body+'<p data-error class="error" role="alert"></p><p data-status role="status"></p><div class="outcome" hidden><button data-retry-library hidden>Retry Library</button><button data-reconcile hidden>Check original outcome</button></div>';q(dialog,'h2').textContent=title;
     dialog.addEventListener('input',event=>{if(event.target.matches('input')){setFieldError(event.target);delete dialog.dataset.validationError;q(dialog,'[data-error]').textContent='';}});
     this.register(dialog);return dialog;
   }

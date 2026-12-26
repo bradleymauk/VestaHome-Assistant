@@ -7,12 +7,11 @@ from collections.abc import Callable
 from .const import DOMAIN
 from .domain.history import HistoryError
 from .domain.library import LibraryError
-from .history_installation import HistoryInstallation
+from .history_installation import PUBLICATION_DATABASE, HistoryInstallation
 from .library_database import LibraryStorageError
 from .library_installation import InstallationRepository
 from .library_service import LibraryService
 from .schedule_store import ScheduleStore
-from .template_store import TemplateStore
 
 DATA_KEY = "vestahome_library"
 SHUTDOWN_SECONDS = 60
@@ -35,7 +34,6 @@ class LibraryHost:
         executor,
         *,
         history=None,
-        templates=None,
         schedules=None,
         report_storage_admission: Callable[[str | None], None] | None = None,
     ):
@@ -45,7 +43,6 @@ class LibraryHost:
             repository,
             executor,
             history=history,
-            templates=templates,
             schedules=schedules,
         )
         self.scheduler = None
@@ -273,14 +270,13 @@ async def async_setup_library(hass):
         return hass.data[DATA_KEY]
     repository = InstallationRepository(hass.config.path(DOMAIN, "library.sqlite3"))
     attribution = AttributionStore(hass.config.path(DOMAIN, "action-attribution.sqlite3"))
+    publication_path = hass.config.path(DOMAIN, PUBLICATION_DATABASE)
+    history = HistoryInstallation(publication_path, attribution=attribution)
     owner = LibraryHost(
         repository,
         lambda call: _retained_executor_job(hass, call),
-        history=HistoryInstallation(
-            hass.config.path(DOMAIN, "history.sqlite3"), attribution=attribution
-        ),
-        templates=TemplateStore(hass.config.path(DOMAIN, "templates.sqlite3")),
-        schedules=ScheduleStore(hass.config.path(DOMAIN, "schedules.sqlite3")),
+        history=history,
+        schedules=ScheduleStore(publication_path, history=history),
         report_storage_admission=lambda error: report_storage_admission(hass, error),
     )
     hass.data[DATA_KEY] = owner

@@ -1,6 +1,6 @@
-"""Transaction-local presentation filters; full snapshots remain separately supported."""
+"""Transaction-local access filters for both complete and paged Library reads."""
 
-from .domain.connected_access import Resource
+from .domain.connected_access import Resource, supports_board_privacy, supports_board_tags
 
 
 def project_board_page_permissions(
@@ -27,12 +27,11 @@ def project_board_page_permissions(
                     deleted=deleted,
                     ownership=metadata,
                     linked=links.get(identity),
-                    edit=note or (metadata is not None and not deleted),
                 )
             )
 
 
-def board_lifecycle_permissions(access, identity, *, deleted, ownership, linked=None, edit=False):
+def board_lifecycle_permissions(access, identity, *, deleted, ownership, linked=None):
     original = ownership is None
     resource = (
         Resource("CatalogOriginal", deleted=deleted, catalog_asset=identity)
@@ -45,9 +44,7 @@ def board_lifecycle_permissions(access, identity, *, deleted, ownership, linked=
             linked,
         )
     )
-    actions = ("Delete", "Restore", "Purge")
-    if edit:
-        actions += ("Rename", "Recategorize", "SetPrivacy")
+    actions = ("Delete", "Restore", "Purge", "Rename", "Recategorize", "SetPrivacy")
     permissions = {
         "can_privacy" if action == "SetPrivacy" else "can_" + action.lower(): access.decision(
             action, resource
@@ -56,36 +53,64 @@ def board_lifecycle_permissions(access, identity, *, deleted, ownership, linked=
         and not (original and action == "Purge")
         for action in actions
     }
-    if edit or original:
-        permissions["can_copy"] = (
-            not deleted
-            and access.decision("View", resource) == "Allowed"
-            and access.decision(
-                "Create", Resource("LibraryItem", access.principal.group, resource.private)
-            )
-            == "Allowed"
+    permissions["can_copy"] = (
+        not deleted
+        and access.decision("View", resource) == "Allowed"
+        and access.decision(
+            "Create", Resource("LibraryItem", access.principal.group, resource.private)
         )
-    if edit:
-        permissions["can_set_tags"] = (
-            not original
-            and not deleted
-            and access.decision("Overwrite", resource) in {"Allowed", "ConfirmationRequired"}
-        )
+        == "Allowed"
+    )
+    permissions["can_privacy"] &= supports_board_privacy(resource, not resource.private)
+    permissions["can_set_tags"] = supports_board_tags(resource) and access.decision(
+        "Overwrite", resource
+    ) in {"Allowed", "ConfirmationRequired"}
     return permissions
 
 
 def item_visibility(access):
     """Match the role kernel's Library View rule before paging and counting."""
+    condition, parameters = joined_item_visibility(access, items="items")
+    return (
+        f"EXISTS (SELECT 1 FROM item_ownership o WHERE o.id=items.id AND ({condition}))",
+        parameters,
+    )
+
+
+def joined_item_visibility(access, *, items):
+    """Apply the Board visibility rule when ownership is already joined as o."""
+    return _owned_content_visibility(access, ownership="o", deleted=f"{items}.trashed")
+
+
+def rotation_visibility(access):
+    """Apply the same View rule to Rotation rows read as r."""
+    return _owned_content_visibility(access, ownership="r", deleted="r.deleted")
+
+
+def _owned_content_visibility(access, *, ownership, deleted):
+    # SQL expressions come from the fixed query aliases above, not the request.
     principal = access.principal
     if principal.controller:
-        return "EXISTS (SELECT 1 FROM item_ownership o WHERE o.id=items.id)", ()
-    owners = access.owners(principal.group)
-    own = "o.owner_group IN (" + ",".join("?" for _ in owners) + ")"
-    deleted = "1" if principal.role == "Admin" else "items.trashed=0 OR " + own
-    parameters = tuple(owners) + (() if principal.role == "Admin" else tuple(owners))
-    return (
-        f"EXISTS (SELECT 1 FROM item_ownership o WHERE o.id=items.id AND (o.private=0 OR {own}) AND ({deleted}))",
-        parameters,
+        return "1", ()
+    owners = tuple(access.owners(principal.group))
+    own = f"{ownership}.owner_group IN (" + ",".join("?" for _ in owners) + ")"
+    visible = f"({ownership}.private=0 OR {own})"
+    if principal.role == "Admin":
+        return visible, owners
+    return f"{visible} AND ({deleted}=0 OR {own})", owners + owners
+
+
+def active_board_category_counts(catalog, access, *, include_originals=True):
+    from .library_catalog_pages import active_category_counts
+
+    product_supports_originals = (
+        catalog.records.product_scope == "Flagship" or catalog.note_color_field
+    )
+    return active_category_counts(
+        catalog,
+        item_visibility(access),
+        include_originals=include_originals and product_supports_originals,
+        product=catalog.records.product_scope,
     )
 
 

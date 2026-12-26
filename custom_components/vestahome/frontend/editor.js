@@ -79,17 +79,6 @@ export function transitionIntensity(strategy,row,column) {
   }
 }
 
-// Plain-text export preserves geometry; non-text tiles cannot round-trip as colors.
-export function boardText(cells, display) {
-  if (!Array.isArray(cells) || cells.length !== CELL_COUNT || cells.some(value=>typeof value!=='string')) throw new Error('Invalid board to copy.');
-  return Array.from({length:ROWS},(_,row)=>cells.slice(row*COLUMNS,(row+1)*COLUMNS).map(value=>Object.hasOwn(display,value)?display[value]:' ').join('')).join('\n');
-}
-
-export function boardClipboard(cells) {
-  if(!Array.isArray(cells)||cells.length!==CELL_COUNT||cells.some(value=>typeof value!=='string'))throw new Error('Invalid board to copy.');
-  return JSON.stringify({version:1,rows:ROWS,columns:COLUMNS,bits:Array.from({length:ROWS},(_,row)=>cells.slice(row*COLUMNS,(row+1)*COLUMNS))});
-}
-
 export async function writeCopy(text, clipboard, secure) {
   if (!secure || typeof clipboard?.writeText !== 'function') return false;
   try { await clipboard.writeText(text); return true; } catch { return false; }
@@ -301,7 +290,7 @@ export class Draft {
     const columns=[anchor%this.columns,end%this.columns].sort((a,b)=>a-b);
     return Array.from({length:rows[1]-rows[0]+1},(_,row)=>Array.from({length:columns[1]-columns[0]+1},(_,column)=>(rows[0]+row)*this.columns+columns[0]+column)).flat();
   }
-  copy(display) {
+  copy() {
     const indices=this.indices(),first=indices[0],last=indices.at(-1);
     if(indices.length===1)return this.cells[first];
     const rows=Math.floor(last/this.columns)-Math.floor(first/this.columns)+1,columns=last%this.columns-first%this.columns+1;
@@ -472,8 +461,12 @@ export class Draft {
     this.exhausted = state.exhausted;
     this.revision++;
   }
-  load(message,values) {
+  // Only this exact edit carries a Saved Board identity. Undo back to
+  // identical pixels is a new revision and requires a fresh review.
+  get savedBoardSource(){return this.saved?.revision===this.revision?this.saved.source:null;}
+  load(message,values,source=null) {
     this.replaceCells(validateMessage(message,values,this.product));
+    this.saved=source?{source,revision:this.revision}:null;
     this.caret=this.anchor=0;this.exhausted=false;
   }
   replaceCells(cells) {

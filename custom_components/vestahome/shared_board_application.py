@@ -120,7 +120,7 @@ class SharedBoardApplication:
 
 
 async def apply_entry(
-    hass, management, target, proposed, check, *, metadata_only=False, room=KEEP_ROOM
+    hass, management, target, proposed, check, *, metadata_only=False, room=KEEP_ROOM, reviewed=None
 ):
     """Use native config-entry persistence and the existing secret-free metadata journal."""
     from homeassistant.const import CONF_API_KEY
@@ -151,6 +151,8 @@ async def apply_entry(
     if state["recovery"] is not None:
         raise SharedSettingsError("shared_board_recovery_required")
     native_before = management.native.capture()
+    if reviewed is not None and tuple(native_before) != reviewed:
+        raise SharedSettingsError("shared_board_target_changed")
     management.native.validate(
         tuple(
             replace(
@@ -186,6 +188,10 @@ async def apply_entry(
     current()
     state = await management.snapshot(current)
     before = management.native.capture()
+    # A device alias or room may change while HA unloads the entry. Never
+    # silently turn that new value into the before-image of the old review.
+    if tuple(before) != tuple(native_before):
+        raise SharedSettingsError("shared_board_target_changed")
     after = tuple(
         replace(
             row,
@@ -221,7 +227,9 @@ async def apply_entry(
         else:
             data["enablement_token"] = proposed.enablement_token
     data_image = data
-    hass.config_entries.async_update_entry(entry, title=proposed.name, data=data, options=options)
+    # The reviewed native journal already applied the display name. Writing
+    # it again would turn an unchanged device alias into a new entry title.
+    hass.config_entries.async_update_entry(entry, data=data, options=options)
     current()
     if entry.data != data or entry.options != options:
         raise SharedSettingsError("shared_board_save_not_confirmed")
@@ -232,7 +240,7 @@ async def apply_entry(
     if receipt is not None and receipt.native_after != final_rows:
         finalized = replace(receipt, native_after=final_rows)
         await management.transaction.execute(
-            lambda: management.transaction.journal.replace(receipt, finalized)
+            lambda: management.transaction.store.replace_intent(receipt, finalized)
         )
         current()
     options = dict(options)

@@ -21,7 +21,7 @@ class HistoryDeletionTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory(prefix="vestahome-history-delete-")
         self.addCleanup(directory.cleanup)
-        self.path = Path(directory.name) / "history.sqlite3"
+        self.path = Path(directory.name) / "publication.sqlite3"
         self.store = HistoryRepository(self.path)
         self.state = self.store.create()
         self.records = []

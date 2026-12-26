@@ -1,4 +1,4 @@
-import {readPresentedRotations,rotationMetadataPages,rotationCategoryOptions,rotationDisplayCategories} from './rotation-metadata.js';
+import {readPresentedRotations,rotationTicks,rotationCategoryOptions,rotationDisplayCategories} from './rotation-metadata.js';
 import {validateRotation} from './rotation-definition.js';
 import {readRotationPreviewPage,readVisibleRotationPreviews} from './rotation-preview-reader.js';
 import {libraryError} from './library-client.js';
@@ -32,33 +32,22 @@ export function sortLibraryRotationRecords(entries,trashed){
   return sortLibraryRecordDates(entries,trashed?'deleted_utc':'created_utc');
 }
 export function sortLibraryRecordDates(entries,field){
-  const dates=new Map(entries.map(row=>{
-    const value=row[field],millis=value==null?NaN:Date.parse(value),fraction=typeof value==='string'?/\.(\d{1,7})/.exec(value)?.[1]||'':'';
-    // Date.parse stops at milliseconds. Preserve the remaining canonical date
-    // precision so WPF/HA agree before the stable identity tie-break.
-    return [row,Number.isFinite(millis)?BigInt(millis)*10000n+BigInt(fraction.padEnd(7,'0').slice(3)):null];
-  }));
+  const dates=new Map(entries.map(row=>[row,rotationTicks(row[field])]));
   return entries.sort((a,b)=>{const left=dates.get(a),right=dates.get(b);return left===right?(a.id===b.id?0:a.id<b.id?-1:1):left===null?1:right===null?-1:left>right?-1:1;});
 }
 
-export async function readLibraryRecordRotations(client,scope,check,trashed=true,observed=false){
+export async function readLibraryRecordRotations(client,scope,check,trashed=true,observed=false,options={}){
   // Library.items owns the initial and closing policy proof for this staged catalog.
-  const request=(op,args)=>client.transport('request',{version:2,op,collection:scope.collection,...args});
-  let categories,items;
-  if(observed){
-    [categories,items]=await readPresentedRotations(client,check,
-      {collection:scope.collection,policy_revision:scope.policyRevision,generation:scope.generation,move_floors:scope.moveFloors},{trashed});
-    scope={...scope,generation:items.generation};
-  }else{
-    categories=await rotationMetadataPages(request,check,'rotation_categories');
-    items=await rotationMetadataPages(request,check,'rotation_items',{trashed,tags:[],match_all:false});
-    if(categories.generation!==scope.generation||items.generation!==scope.generation)throw libraryError('stale_page');
-  }
+  const [categories,items]=await readPresentedRotations(client,check,
+    {collection:scope.collection,policy_revision:scope.policyRevision,generation:scope.generation,move_floors:scope.moveFloors},
+    {trashed,...options,refill:!observed||options.refill});
+  if(observed)scope={...scope,generation:items.generation};
+  else if(items.generation!==scope.generation)throw libraryError('stale_page');
   check();
   rotationCategoryOptions(categories.entries);const ids=new Set(categories.entries.map(row=>row.id));
   if(categories.entries.filter(row=>row.parent===null).length!==1)throw libraryError('stale_page');
   for(const row of items.entries){libraryRecordRotationMetadata(row,trashed);if(!ids.has(row.category_id))throw libraryError('stale_page');}
-  return {scope,moveFloors:items.moveFloors,categories:rotationDisplayCategories(categories.entries),entries:sortLibraryRotationRecords(items.entries,trashed)};
+  return {scope,window:items.window,moveFloors:items.moveFloors,categories:rotationDisplayCategories(categories.entries),entries:sortLibraryRotationRecords(items.entries,trashed)};
 }
 export async function readObservedRecordPreviews(client,scope,entries,values,check,trashed,paint){
   const request=(op,args)=>client.readRequest({version:2,op,collection:scope.collection,...args},check);

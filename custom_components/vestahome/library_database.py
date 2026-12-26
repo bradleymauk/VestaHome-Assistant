@@ -36,6 +36,7 @@ class LibraryMetadata:
 
     collection_id: str
     generation: int
+    operation_sequence: int = 0
 
 
 def _off_loop():
@@ -108,14 +109,14 @@ class LibraryDatabase:
                 ):
                     raise LibraryStorageError("invalid_library_store")
         rows = connection.execute(
-            "SELECT collection_id, generation, category_count FROM collection LIMIT 2"
+            "SELECT c.collection_id,c.generation,c.category_count,c.operation_sequence,"
+            "s.name,s.revision,s.position FROM collection c LEFT JOIN categories s "
+            "ON s.id=? AND s.active=1 LIMIT 2",
+            (SAVED_CATEGORY_ID,),
         ).fetchall()
         if len(rows) != 1 or type(rows[0][1]) is not int or rows[0][1] < 0:
             raise LibraryStorageError("invalid_library_store")
-        saved = connection.execute(
-            "SELECT name, revision, position FROM categories WHERE id=? AND active=1",
-            (SAVED_CATEGORY_ID,),
-        ).fetchone()
+        saved = rows[0][4:]
         if type(rows[0][2]) is not int or rows[0][2] < 1 or saved != ("Saved", 1, rows[0][2] - 1):
             raise LibraryStorageError("invalid_library_store")
         if (
@@ -124,7 +125,7 @@ class LibraryDatabase:
             != rows[0][2]
         ):
             raise LibraryStorageError("invalid_library_store")
-        return LibraryMetadata(_identity(rows[0][0]), rows[0][1])
+        return LibraryMetadata(_identity(rows[0][0]), rows[0][1], rows[0][3])
 
     def _admit_journal_recovery(self, *, expected_version):
         """Internal format guard shared by explicitly selected private owners."""

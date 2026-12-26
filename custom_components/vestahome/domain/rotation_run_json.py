@@ -14,36 +14,38 @@ MAX_DEFINITION_BYTES = MAX_ROTATION_BYTES
 
 
 def to_json(value: RunRecord) -> str:
+    header = _header(value)
+    header["slots"] = [
+        dict(
+            slot=slot.slot,
+            entry=str(slot.entry),
+            entryIndex=slot.entry_index,
+            outcome=slot.outcome.value,
+            atUtc=slot.at_utc.isoformat(),
+        )
+        for slot in value.slots
+    ]
+    return json.dumps(header, ensure_ascii=False, separators=(",", ":"))
+
+
+def _header(value: RunRecord) -> dict[str, object]:
     if type(value) is not RunRecord:
         raise RunError()
     definition = rotation_json.to_json(value.definition)
     if len(definition.encode()) > MAX_DEFINITION_BYTES:
         raise RunError()
-    return json.dumps(
-        dict(
-            version=1,
-            id=str(value.id),
-            target=str(value.target),
-            publisher=value.publisher,
-            group=str(value.group),
-            name=value.name,
-            definition=json.loads(definition),
-            startedUtc=value.started_utc.isoformat(),
-            revision=value.revision,
-            status=value.status.value,
-            slots=[
-                dict(
-                    slot=slot.slot,
-                    entry=str(slot.entry),
-                    entryIndex=slot.entry_index,
-                    outcome=slot.outcome.value,
-                    atUtc=slot.at_utc.isoformat(),
-                )
-                for slot in value.slots
-            ],
-        ),
-        ensure_ascii=False,
-        separators=(",", ":"),
+    return dict(
+        version=1,
+        id=str(value.id),
+        target=str(value.target),
+        source=value.source,
+        publisher=value.publisher,
+        group=str(value.group),
+        name=value.name,
+        definition=json.loads(definition),
+        startedUtc=value.started_utc.isoformat(),
+        revision=value.revision,
+        status=value.status.value,
     )
 
 
@@ -75,6 +77,7 @@ def from_json(text: object) -> RunRecord:
                 "version",
                 "id",
                 "target",
+                "source",
                 "publisher",
                 "group",
                 "name",
@@ -85,27 +88,8 @@ def from_json(text: object) -> RunRecord:
                 "slots",
             ),
         )
-        raw_slots = value["slots"]
-        if (
-            type(value["version"]) is not int
-            or value["version"] != 1
-            or type(raw_slots) is not list
-        ):
+        if type(value["version"]) is not int or value["version"] != 1:
             raise RunError()
-        slots: list[RunSlot] = []
-        for raw_slot in cast(list[object], raw_slots):
-            slot = rotation_json.fields(
-                raw_slot, ("slot", "entry", "entryIndex", "outcome", "atUtc")
-            )
-            slots.append(
-                RunSlot(
-                    cast(int, slot["slot"]),
-                    rotation_json.identity(slot["entry"]),
-                    cast(int, slot["entryIndex"]),
-                    SlotOutcome(slot["outcome"]),
-                    date(slot["atUtc"]),
-                )
-            )
         definition = json.dumps(value["definition"], ensure_ascii=False, separators=(",", ":"))
         if len(definition.encode()) > MAX_DEFINITION_BYTES:
             raise RunError()
@@ -119,7 +103,26 @@ def from_json(text: object) -> RunRecord:
             date(value["startedUtc"]),
             cast(int, value["revision"]),
             RunStatus(value["status"]),
-            tuple(slots),
+            _decode_slots(value["slots"]),
+            cast(str, value["source"]),
         )
     except ValueError, TypeError, KeyError, OverflowError, RecursionError:
         raise RunError() from None
+
+
+def _decode_slots(value: object) -> tuple[RunSlot, ...]:
+    if type(value) is not list:
+        raise RunError()
+    slots: list[RunSlot] = []
+    for raw_slot in cast(list[object], value):
+        slot = rotation_json.fields(raw_slot, ("slot", "entry", "entryIndex", "outcome", "atUtc"))
+        slots.append(
+            RunSlot(
+                cast(int, slot["slot"]),
+                rotation_json.identity(slot["entry"]),
+                cast(int, slot["entryIndex"]),
+                SlotOutcome(slot["outcome"]),
+                date(slot["atUtc"]),
+            )
+        )
+    return tuple(slots)

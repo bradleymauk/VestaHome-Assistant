@@ -153,7 +153,7 @@ for(const kind of ['boards','rotations'])for(const count of [1,3])test(`Saved ${
   }
   const counter=destination.children[1];
   const seen=[];
-  f.state.hook=request=>{if(request.op==='prepare')seen.push(Number(counter.textContent));};
+  f.state.hook=request=>{if(request.op==='direct')seen.push(Number(counter.textContent));};
   const policyBefore=f.state.requests.filter(row=>row.op==='policy').length;
   const result=await f.drag.drop(source,{id:f.empty});assert.equal(result,true);assert.equal(f.state.executions,count);
   for(const entry of entries)assert.equal(f.state.entries.find(row=>row.id===entry.id).category_id,f.empty);
@@ -162,9 +162,11 @@ for(const kind of ['boards','rotations'])for(const count of [1,3])test(`Saved ${
   assert.equal(f.state.requests.filter(row=>row.op==='policy').length-policyBefore,count+2);
   assert.deepEqual(seen,Array.from({length:count},(_,index)=>index));
   assert.equal(counter.textContent,String(count));
-  assert.ok(f.state.requests.filter(row=>row.op==='prepare').every(row=>row.policy_revision===source.scope.policyRevision));
-  assert.ok(f.state.requests.filter(row=>row.op==='execute').every(row=>!Object.hasOwn(row,'policy_revision')));
-  assert.equal(f.state.requests.filter(row=>row.op==='execute').every(row=>row.command===(kind==='boards'?'move':'rotation_move')),true);
+  const sent=f.state.requests.filter(row=>['prepare','execute','direct'].includes(row.op));
+  assert.equal(sent.length,count);
+  assert.equal(new Set(sent.map(row=>row.nonce)).size,count);
+  assert.ok(sent.every(row=>row.op==='direct'&&row.nonce&&row.policy_revision===source.scope.policyRevision));
+  assert.ok(sent.every(row=>row.command===(kind==='boards'?'move':'rotation_move')));
 }));
 
 function addLibraryTabs(f){
@@ -208,7 +210,7 @@ for(const view of ['saved','deleted'])for(const section of ['boards','rotations'
       f.view.sync();
     };
     f.state.hook=async request=>{
-      if(request.op!=='execute')return;
+      if(request.op!=='direct')return;
       const step=f.state.executions;
       if(step)await f.owner.savedMoveBrowsing.navigationTask;
       if(step===0&&view==='deleted')f.owner.switchLibraryView('deleted');
@@ -264,7 +266,7 @@ for(const kind of ['boards','rotations'])test(`Saved ${kind}: counts keep advanc
   };
   const interim=[];
   f.state.hook=request=>{
-    if(request.op!=='execute')return;
+    if(request.op!=='direct')return;
     interim.push(Number(category(f.empty).children[1].textContent));
     if(f.state.executions===0)category(f.folder).click();
   };
@@ -292,7 +294,7 @@ for(const kind of ['boards','rotations'])test(`Saved ${kind}: a destination show
   };
   const projected=[];
   f.state.hook=async request=>{
-    if(request.op!=='execute')return;
+    if(request.op!=='direct')return;
     if(f.state.executions===0){
       if(kind==='boards')owner.selectCategoryRow({id:f.empty},category);
       else view.selectCategory(f.empty);
@@ -310,7 +312,7 @@ test('A stale navigation read defers presentation and leaves all captured moves 
   const recovered=[];
   f.owner.items=async(_cursor,valid)=>{valid();recovered.push(f.state.executions);};
   f.state.hook=request=>{
-    if(request.op!=='execute'||f.state.executions!==0)return;
+    if(request.op!=='direct'||f.state.executions!==0)return;
     f.owner.queueSavedMoveTab(recordNode('button'),async check=>{check();throw libraryError('stale_page');});
   };
   assert.equal(await f.drag.drop(f.drag.capture('boards',f.entries[0]),{id:f.empty}),true);
@@ -343,7 +345,7 @@ test(`A held HA preview exchange does not delay 73 Saved ${product??'Flagship'} 
   f.owner.items=async(_cursor,check)=>{check();};
   f.state.hook=async request=>{
     if(request.op==='rotation_get_batch'){entered.resolve();await release.promise;return;}
-    if(request.op!=='execute')return;
+    if(request.op!=='direct')return;
     if(f.state.executions===0){
       f.owner.queueSavedMoveTab(recordNode('button'),async check=>{
         const capturedGeneration=String(f.state.generation);
@@ -452,7 +454,7 @@ for(const kind of ['boards','rotations'])test(`Saved ${kind}: the latest destina
     opened.push([f.owner.view,f.state.executions]);f.owner.pageScope={generation:policy.generation};
   };
   f.state.hook=request=>{
-    if(request.op!=='execute')return;
+    if(request.op!=='direct')return;
     if(f.state.executions!==0){
       assert.equal(f.owner.view,'deleted');
       assert.equal(f.client.pending.phase,'executing');
@@ -510,7 +512,7 @@ for(const mode of ['restore','purge','cancel','changed','uncertain'])test(`Delet
     f.owner.pageEntries=[{...entry,revision:mode==='changed'&&f.state.executions>1?'2':'1'}];
   };
   f.state.hook=async request=>{
-    if(request.op!=='execute')return;
+    if(request.op!=='direct')return;
     if(f.state.executions===0)f.owner.switchLibraryView('deleted');
     if(f.state.executions===1){
       await f.owner.savedMoveBrowsing.navigationTask;
@@ -543,7 +545,7 @@ test('A reviewed Deleted rotation batch completes after leaving Deleted on the s
     if(f.owner.view==='deleted'&&f.view.section==='rotations')f.view.commit(await f.view.prepare(policy,valid),valid);
   };
   f.state.hook=async request=>{
-    if(request.op!=='execute')return;
+    if(request.op!=='direct')return;
     if(f.state.executions===0)f.owner.switchLibraryView('deleted');
     if(f.state.executions===1){await f.owner.savedMoveBrowsing.navigationTask;f.view.selectSection('rotations');}
     if(f.state.executions===2){
@@ -561,7 +563,7 @@ test('A reviewed Deleted rotation batch completes after leaving Deleted on the s
   };
   assert.equal(await f.drag.drop(f.drag.capture('rotations',f.entries[0]),{id:f.empty}),true);
   assert.equal(f.owner.view,'saved');assert.equal(f.state.executions,4);
-  assert.deepEqual(f.state.requests.filter(row=>row.op==='execute').map(row=>row.command),['rotation_move','rotation_move','rotation_move','rotation_purge_selected']);
+  assert.deepEqual(f.state.requests.filter(row=>['direct','execute'].includes(row.op)).map(row=>row.command),['rotation_move','rotation_move','rotation_move','rotation_purge_selected']);
   assert.equal(f.state.entries.some(row=>row.id===target.id),false);
 }));
 
@@ -573,7 +575,7 @@ test('Opening Saved Rotations hydrates an exact preview before a local Board mov
   f.owner.items=async()=>{throw Error('Saved Rotations must not reload the Board page');};
   let during;
   f.state.hook=async request=>{
-    if(request.op!=='execute')return;
+    if(request.op!=='direct')return;
     if(f.state.executions===0)f.view.selectSection('rotations');
     if(f.state.executions!==1)return;
     await f.owner.savedMoveBrowsing.navigationTask;
@@ -598,7 +600,7 @@ test('Deleted Board multi-select can queue one reviewed batch during a Saved mov
   };
   const captured=[];f.owner.getLibraryRecovery=()=>({executeOwnedBulk(capture,_valid,reviewed){captured.push({capture,reviewed,moveCount:f.state.executions});}});
   f.state.hook=async request=>{
-    if(request.op!=='execute')return;
+    if(request.op!=='direct')return;
     if(f.state.executions===0)f.owner.switchLibraryView('deleted');
     if(f.state.executions===1){
       await f.owner.savedMoveBrowsing.navigationTask;
@@ -630,7 +632,7 @@ test('Switching from Saved to Boards keeps the carousel and reads usable during 
   owner.drawItems=async valid=>{valid();painted.push(owner.galleryOffset);};
   let browse;
   state.hook=async request=>{
-    if(request.op!=='execute')return;
+    if(request.op!=='direct')return;
     if(state.executions===0)owner.switchLibraryView('boards');
     if(state.executions===1){
       await owner.savedMoveBrowsing.navigationTask;
@@ -744,7 +746,7 @@ test(`A cold ${view} Board view observes the catalog while all 73 Rotation moves
     owner.pageScope={generation:prepared.page.generation,authority:{collection:state.collection,policy_revision:state.revision}};
   };
   state.hook=async request=>{
-    if(request.op!=='execute')return;
+    if(request.op!=='direct')return;
     if(state.executions===0){
       if(view==='saved')f.view.selectSection('boards');
       else owner.switchLibraryView(view);
@@ -775,7 +777,7 @@ test('Returning to Saved during a move selects unaffected Boards and skips the c
     f.owner.pageEntries=f.owner.view==='saved'?[others[0],f.entries[2],others[1]]:[];
   };
   f.state.hook=async request=>{
-    if(request.op!=='execute')return;
+    if(request.op!=='direct')return;
     if(f.state.executions===0)f.owner.switchLibraryView('deleted');
     if(f.state.executions===1){await f.owner.savedMoveBrowsing.navigationTask;f.owner.switchLibraryView('saved');}
     if(f.state.executions===2){
@@ -804,7 +806,7 @@ test('Saved source Board rows stay visible but inactive until their matching rec
   f.q('[data-items]').append(...rows);
   f.owner.boardListRows=new Map(entries.map((entry,index)=>[entry.id,{row:rows[index]}]));
   f.state.hook=async request=>{
-    if(request.op!=='execute')return;
+    if(request.op!=='direct')return;
     const settled=f.state.executions;
     assert.equal(f.owner.pageEntries.length,entries.length-settled);
     assert.equal(f.q('[data-items]').children.length,entries.length-settled);
@@ -822,7 +824,7 @@ test('Saved source Rotation rows stay visible but inactive until their matching 
   f.select(entries);
   const rows=entries.map(entry=>f.view.rows.get(entry.id).row);
   f.state.hook=async request=>{
-    if(request.op!=='execute')return;
+    if(request.op!=='direct')return;
     const settled=f.state.executions;
     assert.equal(f.view.rows.size,entries.length-settled);
     for(const row of rows.slice(settled)){assert.notEqual(row.hidden,true);assert.equal(row.inert,true);}
@@ -841,22 +843,22 @@ test('Saved Board drop-to-create refuses a duplicate without creating or moving 
   for(let step=0;step<100&&!dialog;step++)await Promise.resolve();
   assert.ok(dialog);const input=dialog.querySelector('input'),[cancel,save]=dialog.querySelector('footer').children;
   input.value='  AsDf  ';input.oninput();assert.equal(save.disabled,true);assert.equal(input.getAttribute('aria-invalid'),'true');
-  cancel.onclick();await pending;assert.equal(f.state.requests.some(row=>row.op==='prepare'||row.op==='execute'),false);
+  cancel.onclick();await pending;assert.equal(f.state.requests.some(row=>['direct','prepare','execute'].includes(row.op)),false);
 }));
 
 for(const kind of ['boards','rotations'])test(`Saved ${kind}: stale member refuses the entire drag before prepare`,()=>withRecordDom(async document=>{
   const f=await fixture(document,kind);f.select(f.entries);const source=f.drag.capture(kind,f.entries[0]);
   f.state.entries[1].revision='9';await f.drag.drop(source,{id:f.empty});
-  assert.equal(f.state.executions,0);assert.equal(f.state.requests.some(row=>row.op==='prepare'),false);
+  assert.equal(f.state.executions,0);assert.equal(f.state.requests.some(row=>['direct','prepare'].includes(row.op)),false);
 }));
 
 for(const phase of ['write-policy','prepare','execute-policy'])test(`Saved rotation retirement during ${phase} prevents execute`,()=>withRecordDom(async document=>{
   const f=await fixture(document);f.select(f.entries);const source=f.drag.capture('rotations',f.entries[0]);
-  if(phase==='execute-policy'){f.state.mode='role-cancel';f.client.confirmOwnedChange=async()=>true;}
+  if(phase!=='write-policy'){f.state.mode='role-cancel';f.client.confirmOwnedChange=async()=>true;}
   let policies=0;
   f.state.hook=request=>{
     if(request.op==='policy')policies++;
-    if(phase==='prepare'&&request.op==='prepare'||request.op==='policy'&&policies===(phase==='write-policy'?2:phase==='execute-policy'?3:0))f.owner.librarySession++;
+    if(phase==='prepare'&&request.op==='prepare'||request.op==='policy'&&policies===(phase==='write-policy'?2:phase==='execute-policy'?4:0))f.owner.librarySession++;
   };
   await f.drag.drop(source,{id:f.empty});
   assert.equal(f.state.executions,0);
@@ -869,7 +871,7 @@ for(const product of [null,'Note'])test(`Saved ${product??'Flagship'} Rotation r
   addLibraryTabs(f);
   if(product==='Note')f.owner.boardPresentation={recoveryControls(){}};
   const recoveryVisible=addRecoveryControls(f);
-  f.state.hook=request=>{if(request.op==='prepare'&&f.state.executions===0)f.owner.switchLibraryView('deleted');};
+  f.state.hook=request=>{if(request.op==='direct'&&f.state.executions===0)f.owner.switchLibraryView('deleted');};
   f.state.mode='unknown';f.state.failAt=2;await f.drag.drop(source,{id:f.empty});
   assert.equal(f.owner.view,'deleted');assert.equal(f.state.executions,2);assert.equal(f.client.unresolved,true);assert.notEqual(f.state.entries[2].category_id,f.empty);
   assert.equal(f.client.pending.phase,'unknown');assert.equal(recoveryVisible(),true);
@@ -877,6 +879,10 @@ for(const product of [null,'Note'])test(`Saved ${product??'Flagship'} Rotation r
   const original=await f.client.reconcile();
   assert.equal(original.status,'committed');
   assert.deepEqual(original.references,[{id:source.entries[1].id,revision:'3'}]);
+  const sends=f.state.requests.filter(row=>row.op==='direct');
+  const lookups=f.state.requests.filter(row=>row.op==='reconcile_direct');
+  assert.equal(sends.length,2);
+  assert.deepEqual(lookups.map(row=>[row.nonce,row.generation]),[[sends[1].nonce,sends[1].generation]]);
   assert.equal(f.state.executions,2);
   assert.equal(f.client.unresolved,false);
   assert.notEqual(f.state.entries[2].category_id,f.empty);

@@ -94,7 +94,7 @@ test('History lists are bounded metadata only and point reads require exact disp
   const c=client(request=>request.op==='get'?{store_id:store,revision:'1',record:{...entry,message}}:{store_id:store,revision:'1',entries:[entry]});
   const page=await c.list();assert.equal(page.entries.length,1);assert.equal(Object.hasOwn(page.entries[0],'message'),false);
   assert.deepEqual((await c.get(page,page.entries[0])).message,message);
-  for(const change of [{store_id:identity},{revision:'2'},{record:{...entry,target_name:'Changed',message}},{record:{...entry,message:{...message,rows:5}}}]){
+  for(const change of [{store_id:identity},{revision:'2'},{record:{...entry,target_name:'Changed',message}},{record:{...entry,product:'Note',message:{version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('A'))}}},{record:{...entry,message:{...message,rows:5}}}]){
     const bad=client({store_id:store,revision:'1',record:{...entry,message},...change});await assert.rejects(bad.get(page,entry));
   }
 });
@@ -417,16 +417,16 @@ test('A held Flagship History preview becomes read-only after switching to Note'
   value.dialog.querySelectorAll=()=>[];value.controls=HistoryPanel.prototype.controls;
   const read=value.select(entry);
   await started.promise;
-  value.isNoteHistoryScope=true;
+  value.editor={product:'Note'};
   let used=false;
-  value.loadNoteFrame=()=>{used=true;return true;};
+  value.editor.load=()=>{used=true;return true;};
   held.resolve();
   await read;
   assert.ok(value.preview);
   assert.equal(value.q('[data-load]').disabled,true);
   await value.load();
   assert.equal(used,false);
-  value.isNoteHistoryScope=false;
+  value.editor={product:'Flagship'};
   value.controls();
   assert.equal(value.q('[data-load]').disabled,false);
 }));

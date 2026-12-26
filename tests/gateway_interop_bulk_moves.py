@@ -86,15 +86,31 @@ async def move_as_browser(peer, kind):
 
     def change(identity):
         read = peer.peer_library_read
-        fields = (
-            {"collection": read("browser", "policy")["collection"]} if kind == ROTATIONS else {}
-        )
+        policy = read("browser", "policy")
+        fields = {"collection": policy["collection"]} if kind == ROTATIONS else {}
         row = read("browser", get, identity=identity, **fields)
         if row["category_id"] != destination:
             raise ValueError("fixture_browser_did_not_observe_windows_move")
-        result = peer.peer_library_write(
-            "browser", move, dict(identity=identity, revision=row["revision"], category_id=source)
+        arguments = dict(identity=identity, revision=row["revision"], category_id=source)
+        original = dict(
+            collection=policy["collection"], generation=policy["generation"], nonce=str(uuid4())
         )
+        result = read(
+            "browser",
+            "direct",
+            **original,
+            command=move,
+            arguments=arguments,
+            policy_revision=policy["policy_revision"],
+            delta=1,
+            rejections=2,
+        )
+        if result == dict(rejection="connected_confirmation_required", nonce=original["nonce"]):
+            assert read("browser", "policy") == policy
+            result = peer.peer_library_write("browser", move, arguments)
+        else:
+            assert result.pop("delta")["generation"] == result["generation"]
+            assert read("browser", "reconcile_direct", **original) == result
         if not any(reference[0] == identity for reference in result["references"]):
             raise ValueError("fixture_bulk_unverified")
         return True
@@ -164,13 +180,34 @@ async def move_note_as_browser(peer, request):
             collection=policy["collection"],
             arguments=dict(identity=identity, revision=row["revision"], category_id=destination),
         )
-        prepared = await send("prepare", **fields)
-        token = prepared["token"]
+        nonce = str(uuid4())
         receipt = await send(
-            "execute", **fields, token=token, confirmed=prepared["confirmation_required"]
+            "direct",
+            **fields,
+            nonce=nonce,
+            policy_revision=policy["policy_revision"],
+            delta=1,
+            rejections=2,
         )
+        if receipt == dict(rejection="connected_confirmation_required", nonce=nonce):
+            assert await send("policy") == policy
+            prepared = await send("prepare", **fields, policy_revision=policy["policy_revision"])
+            assert prepared["confirmation_required"]
+            token = prepared["token"]
+            receipt = await send("execute", **fields, token=token, confirmed=True)
+            assert await send("reconcile", token=token) == receipt
+        else:
+            assert receipt.pop("delta")["generation"] == receipt["generation"]
+            assert (
+                await send(
+                    "reconcile_direct",
+                    collection=fields["collection"],
+                    generation=fields["generation"],
+                    nonce=nonce,
+                )
+                == receipt
+            )
         assert receipt["references"] == [[identity, str(int(row["revision"]) + 1)]]
-        assert await send("reconcile", token=token) == receipt
 
     for identity in identities:
         await change(identity)

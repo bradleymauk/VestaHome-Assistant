@@ -9,7 +9,6 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from custom_components.vestahome.board_save_journal import BoardSaveJournal
 from custom_components.vestahome.board_save_transaction import CombinedBoardSave
 from custom_components.vestahome.board_settings_store import BoardSettingsStore
 from custom_components.vestahome.domain.board_save import BoardSaveIntent, NativeBoardSettings
@@ -120,93 +119,88 @@ class JournalTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.journal = BoardSaveJournal(Path(self.temporary.name) / "transactions")
+        self.store = BoardSettingsStore(Path(self.temporary.name))
 
     def test_first_read_is_side_effect_free_and_clear_retains_tombstone(self):
-        self.assertIsNone(self.journal.load())
-        self.assertFalse(self.journal.directory.exists())
+        self.assertIsNone(self.store.load_intent())
+        self.assertFalse(self.store.path.exists())
         value = intent()
-        self.assertEqual(self.journal.replace(None, value), value)
-        self.assertEqual(self.journal.load(), value)
-        self.journal.replace(value, None)
-        self.assertIsNone(self.journal.load())
-        self.assertTrue(self.journal.path.is_file())
+        self.assertEqual(self.store.replace_intent(None, value), value)
+        self.assertEqual(self.store.load_intent(), value)
+        self.store.replace_intent(value, None)
+        self.assertIsNone(self.store.load_intent())
+        self.assertTrue(self.store.path.is_file())
 
     def test_missing_and_non_sqlite_journal_never_reset(self):
-        self.journal.directory.mkdir()
+        self.store.replace_intent(None, intent())
+        self.store.path.unlink()
         with self.assertRaises(BoardSettingsError):
-            self.journal.load()
+            self.store.load_intent()
         old = b'{"version":3,"pending":null}'
-        self.journal.path.write_bytes(old)
+        self.store.path.write_bytes(old)
         with self.assertRaises(BoardSettingsError):
-            self.journal.replace(None, intent())
-        self.assertEqual(self.journal.path.read_bytes(), old)
+            self.store.replace_intent(None, intent())
+        self.assertEqual(self.store.path.read_bytes(), old)
 
     def test_stale_expected_and_lost_acknowledgement_preserve_exact_intent(self):
         value = intent()
-        self.journal.replace(None, value)
+        self.store.replace_intent(None, value)
         with self.assertRaisesRegex(BoardSettingsError, "stale_board_settings"):
-            self.journal.replace(None, None)
+            self.store.replace_intent(None, None)
         completed = replace(value, completed=True)
         with (
             patch.object(BoardSettingsStore, "_after_commit", side_effect=OSError("lost reply")),
             self.assertRaises(BoardSettingsError),
         ):
-            self.journal.replace(value, completed)
-        self.assertEqual(BoardSaveJournal(self.journal.directory).load(), completed)
+            self.store.replace_intent(value, completed)
+        self.assertEqual(BoardSettingsStore(self.store.directory).load_intent(), completed)
 
     def test_failed_commit_leaves_original_intent_and_settings(self):
         value = intent()
-        store = BoardSettingsStore(self.journal.directory)
+        store = BoardSettingsStore(self.store.directory)
+        self.store.replace_intent(None, value)
         store.save(value.before, value.after)
-        self.journal.replace(None, value)
         with (
             patch.object(BoardSettingsStore, "_before_commit", side_effect=OSError("synthetic")),
             self.assertRaisesRegex(BoardSettingsError, "^settings_unavailable$"),
         ):
-            self.journal.replace(value, replace(value, completed=True))
-        self.assertEqual(self.journal.load(), value)
+            self.store.replace_intent(value, replace(value, completed=True))
+        self.assertEqual(self.store.load_intent(), value)
         self.assertEqual(store.load(), value.after)
 
     def test_corrupt_intent_fails_closed_without_erasing_evidence(self):
         value = intent()
-        self.journal.replace(None, value)
-        with closing(sqlite3.connect(self.journal.path)) as connection:
+        self.store.replace_intent(None, value)
+        with closing(sqlite3.connect(self.store.path)) as connection:
             connection.execute(
                 "UPDATE settings_originals SET digest=zeroblob(32) WHERE operation='native-save'"
             )
             connection.commit()
-        before = self.journal.path.read_bytes()
+        before = self.store.path.read_bytes()
         with self.assertRaisesRegex(BoardSettingsError, "^invalid_board_settings$"):
-            self.journal.load()
+            self.store.load_intent()
         with self.assertRaises(BoardSettingsError):
-            self.journal.replace(None, value)
-        self.assertEqual(self.journal.path.read_bytes(), before)
+            self.store.replace_intent(None, value)
+        self.assertEqual(self.store.path.read_bytes(), before)
+
+    def test_admission_rechecks_revision_when_settings_change_after_review(self):
+        value = intent()
+        self.assertEqual(self.store.inspect(), (value.before, None))
+        peer = BoardSettingsStore(self.store.directory)
+        peer.save(value.before, value.after)
+        with self.assertRaisesRegex(BoardSettingsError, "board_settings_changed"):
+            self.store.replace_intent(None, value)
+        self.assertEqual(self.store.inspect(), (value.after, None))
 
     def test_settings_and_exact_intent_share_one_database(self):
-        store = BoardSettingsStore(self.journal.directory)
+        store = BoardSettingsStore(self.store.directory)
         value = intent()
+        self.store.replace_intent(None, value)
         store.save(value.before, value.after)
-        self.journal.replace(None, value)
-        self.assertEqual(list(self.journal.directory.iterdir()), [store.path])
-        self.assertEqual(self.journal.load(), value)
-        self.assertEqual(store.load(), value.after)
-
-
-class MemoryJournal:
-    def __init__(self):
-        self.value = None
-        self.writes = 0
-
-    def load(self):
-        return self.value
-
-    def replace(self, expected, proposed):
-        if self.value != expected:
-            raise BoardSettingsError("stale_board_settings")
-        self.value = proposed
-        self.writes += 1
-        return proposed
+        self.assertEqual(
+            set(self.store.directory.iterdir()), {store.path, store._publication._marker}
+        )
+        self.assertEqual(self.store.inspect(), (value.after, value))
 
 
 class NativeOwner:
@@ -236,13 +230,13 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         self.intent = intent()
-        self.store, self.journal = MemoryStore(), MemoryJournal()
+        self.store = MemoryStore()
         self.native = NativeOwner(self.intent)
 
         async def execute(call):
             return call()
 
-        self.owner = CombinedBoardSave(self.store, self.journal, execute, self.native)
+        self.owner = CombinedBoardSave(self.store, execute, self.native)
 
     async def test_visibility_recovery_requires_schedule_pause_before_settings_commit(self):
         initial = self.intent
@@ -255,7 +249,7 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
         )
         with self.assertRaisesRegex(BoardSettingsError, "settings_unavailable"):
             await self.owner.save(change)
-        self.assertIsNone(self.journal.value)
+        self.assertIsNone(self.store.intent)
 
         async def interrupted(_targets, _intent, _admission):
             raise OSError("synthetic ledger interruption")
@@ -264,7 +258,7 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(BoardSettingsError):
             await self.owner.save(change)
         self.assertEqual(self.store.state, change.before)
-        self.assertEqual(self.journal.value, change)
+        self.assertEqual(self.store.intent, change)
         token = self.owner.review_token(change.before, change)
         with self.assertRaisesRegex(BoardSettingsError, "board_save_recovery_required"):
             await self.owner.recover(token=token, keep_current=True)
@@ -277,7 +271,7 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
 
         self.owner.settle_visibility = settle
         self.assertEqual(await self.owner.recover(token=token), change.after)
-        self.assertEqual(self.journal.value, replace(change, completed=True))
+        self.assertEqual(self.store.intent, replace(change, completed=True))
 
     async def test_prepare_precedes_native_effect_and_completed_receipt_retains_recovery_evidence(
         self,
@@ -285,15 +279,15 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
         original = self.native.apply
 
         def guarded(old, new):
-            self.assertEqual(self.journal.value, self.intent)
+            self.assertEqual(self.store.intent, self.intent)
             original(old, new)
 
         self.native.apply = guarded
         result = await self.owner.save(self.intent)
         self.assertEqual(result, self.intent.after)
         self.assertEqual(self.native.reloads, 1)
-        self.assertEqual(self.journal.value, replace(self.intent, completed=True))
-        self.assertEqual(self.journal.writes, 2)
+        self.assertEqual(self.store.intent, replace(self.intent, completed=True))
+        self.assertEqual(self.store.intent_writes, 2)
 
     async def test_partial_native_failure_requires_explicit_recovery_never_automatic_replay(self):
         self.native.fail = True
@@ -301,31 +295,31 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
             await self.owner.save(self.intent)
         self.assertNotIn("private", str(failure.exception))
         self.assertEqual(self.store.state, self.intent.before)
-        self.assertEqual(self.journal.value, self.intent)
+        self.assertEqual(self.store.intent, self.intent)
         self.assertEqual(await self.owner.inspect(), (self.intent.before, self.intent))
         with self.assertRaisesRegex(BoardSettingsError, "board_save_recovery_required"):
             await self.owner.save(self.intent)
         self.assertEqual(self.native.effects, 1)
         self.native.fail = False
         self.assertEqual(await self.owner.recover(), self.intent.after)
-        self.assertEqual(self.journal.value, replace(self.intent, completed=True))
+        self.assertEqual(self.store.intent, replace(self.intent, completed=True))
 
     async def test_unrelated_native_edit_blocks_recovery_without_overwrite(self):
-        self.journal.value = self.intent
+        self.store.intent = self.intent
         self.native.rows = (replace(self.intent.native_before[0], name="External"),)
         with self.assertRaisesRegex(BoardSettingsError, "board_save_recovery_required"):
             await self.owner.recover()
         self.assertEqual(self.native.effects, 0)
-        self.assertEqual(self.journal.value, self.intent)
+        self.assertEqual(self.store.intent, self.intent)
 
     async def test_permission_loss_after_prepare_preserves_recovery_and_does_not_apply(self):
         def admission():
-            if self.journal.value is not None:
+            if self.store.intent is not None:
                 raise BoardSettingsError("unauthorized")
 
         with self.assertRaisesRegex(BoardSettingsError, "unauthorized"):
             await self.owner.save(self.intent, admission)
-        self.assertEqual(self.journal.value, self.intent)
+        self.assertEqual(self.store.intent, self.intent)
         self.assertEqual(self.native.effects, 0)
 
     async def test_cancelled_caller_cannot_release_busy_gate_or_abandon_prepare(self):
@@ -349,7 +343,7 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
             release.set()
             await self.owner._pending
             self.assertEqual(self.store.state, self.intent.after)
-            self.assertEqual(self.journal.value, replace(self.intent, completed=True))
+            self.assertEqual(self.store.intent, replace(self.intent, completed=True))
         finally:
             release.set()
 
@@ -372,17 +366,17 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(BoardSettingsError):
             await task
         await stop
-        self.assertEqual(self.journal.value, self.intent)
+        self.assertEqual(self.store.intent, self.intent)
         self.assertEqual(self.native.effects, 0)
 
     async def test_stale_before_image_and_prepare_failure_have_no_native_effects(self):
         self.native.rows = (replace(self.intent.native_before[0], name="External"),)
         with self.assertRaises(BoardSettingsError):
             await self.owner.save(self.intent)
-        self.assertEqual(self.journal.writes, 0)
+        self.assertEqual(self.store.intent_writes, 0)
         self.assertEqual(self.native.effects, 0)
         self.native.rows = self.intent.native_before
-        self.journal.replace = lambda expected, proposed: (_ for _ in ()).throw(
+        self.store.replace_intent = lambda expected, proposed: (_ for _ in ()).throw(
             OSError("synthetic")
         )
         with self.assertRaises(BoardSettingsError):
@@ -392,7 +386,7 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
     async def test_restart_after_native_debounced_writes_were_lost_can_recover_receipt(self):
         await self.owner.save(self.intent)
         self.native.rows = self.intent.native_before
-        restarted = CombinedBoardSave(self.store, self.journal, self.owner.execute, self.native)
+        restarted = CombinedBoardSave(self.store, self.owner.execute, self.native)
         state, receipt = await restarted.inspect()
         self.assertEqual(state, self.intent.after)
         self.assertTrue(receipt.completed)
@@ -413,7 +407,7 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
             (replace(self.intent.native_after[0], name="Next"),),
         )
         self.assertEqual(await self.owner.save(next_intent), next_state)
-        self.assertEqual(self.journal.value, replace(next_intent, completed=True))
+        self.assertEqual(self.store.intent, replace(next_intent, completed=True))
 
     async def test_metadata_replace_ack_failure_keeps_intent_and_recovers_without_second_generation(
         self,
@@ -428,7 +422,7 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(BoardSettingsError):
             await self.owner.save(self.intent)
         self.assertEqual(self.store.state, self.intent.after)
-        self.assertEqual(self.journal.value, self.intent)
+        self.assertEqual(self.store.intent, self.intent)
         self.store.save = original
         await self.owner.recover()
         self.assertEqual(self.store.state.revision, 1)

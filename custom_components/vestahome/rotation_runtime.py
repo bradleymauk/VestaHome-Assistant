@@ -8,12 +8,38 @@ import asyncio
 import logging
 import time
 from contextlib import asynccontextmanager
+from functools import partial
 
 from .domain.rotation_execution import RunError, RunStatus, SlotOutcome
-from .rotation_run_records import RotationConflict
+from .publication_scope import SCHEDULE_PUBLICATION_COMMIT, drain_publication_task
+from .rotation_run_records import RotationConflict, RotationReplacement
+from .rotation_settlement import capture
 from .target_gate import TargetGate
 
 _LOGGER = logging.getLogger(__name__)
+TARGET_WORKERS = 8
+
+
+async def run_targets(targets, advance):
+    """Drain independently in a bounded pool. Each target has exactly one owner."""
+    pending = iter(targets)
+    failures = []
+
+    async def worker():
+        for target in pending:
+            try:
+                await advance(target)
+            except Exception as error:
+                failures.append(error)
+
+    results = await asyncio.gather(
+        *(worker() for _ in range(min(TARGET_WORKERS, len(targets)))), return_exceptions=True
+    )
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
+    if failures:
+        raise failures[0]
 
 
 class RotationSourceUnavailable(RunError):
@@ -24,23 +50,45 @@ class RotationSlotBlocked(RunError):
     """The target refused admission before any send."""
 
 
-async def finish_rotation_work(worker, *, name, retire=None):
+async def finish_rotation_work(worker, *, name, retire=None, retain=None):
     """Retain the operation gate until its worker settles after caller cancellation."""
-    task = asyncio.create_task(worker, name=name)
-    cancellation = None
-    while not task.done():
+    task = asyncio.create_task(worker, name=name, eager_start=False)
+    if retain is not None:
+        retain(task)
+    return await drain_publication_task(task, retire=retire)
+
+
+async def claim_delivery_work(worker, retained, on_cancelled, *, retire=None):
+    """Keep one admitted owner through claim, caller handoff and any no-send write."""
+    loop = asyncio.get_running_loop()
+    reply, adopted = loop.create_future(), loop.create_future()
+
+    async def claim():
         try:
-            await asyncio.wait((task,))
-        except asyncio.CancelledError as error:
-            if retire is not None:
-                retire()
-            if cancellation is None:
-                cancellation = error
+            result = await worker
+        except BaseException as error:
+            if not reply.cancelled():
+                reply.set_exception(error)
+            return
+        if not reply.cancelled():
+            reply.set_result(result)
+        # A cancelled waiter can lose even a completed reply. The claim owner
+        # stays registered with shutdown until that waiter accepts or retires it.
+        if not await adopted:
+            await on_cancelled(result)
+
+    task = asyncio.create_task(claim(), name="VestaHome delivery claim")
+    retained.add(task)
+    task.add_done_callback(retained.discard)
     try:
-        return task.result()
-    finally:
-        if cancellation is not None:
-            raise cancellation from None
+        result = await reply
+    except asyncio.CancelledError as error:
+        if retire is not None:
+            retire()
+        adopted.set_result(False)
+        return await drain_publication_task(task, cancellation=error)
+    adopted.set_result(True)
+    return result
 
 
 class RotationRuntime:
@@ -52,17 +100,18 @@ class RotationRuntime:
         authorize,
         *,
         monotonic_ticks=lambda: time.monotonic_ns() // 100,
-        acknowledged=None,
+        publication_service=None,
         activity=None,
         recovered=None,
     ):
         self.store, self.call, self.publish, self.authorize = store, call, publish, authorize
         self.clock = monotonic_ticks
-        self.acknowledged = acknowledged
+        self.publication_service = publication_service
         self.recovered = recovered
         self.activity = activity
         self.activity_runs = {}
         self.targets, self.clocks, self.operations = {}, {}, set()
+        self.claims = set()
         self.initialize_lock = asyncio.Lock()
         self.initialized = self.closed = False
         self.shutdown = None
@@ -179,16 +228,40 @@ class RotationRuntime:
             self.notify_activity(result, str(result.status))
         return result
 
+    @staticmethod
+    def _claimed(run):
+        return (
+            run is not None
+            and run.status == RunStatus.ACTIVE
+            and run.last is not None
+            and run.last.outcome == SlotOutcome.CLAIMED
+        )
+
+    async def _cancelled_claim(self, claim):
+        if self._claimed(claim):
+            # The worker committed but the caller never entered the provider.
+            settled = await self._settle_claim(claim, SlotOutcome.BLOCKED)
+            self._observe_end(claim.target, settled)
+
     async def _execute_tick(self, run, elapsed):
+        service = self.publication_service
+        if service is None:
+            return await self._execute_slot(run, elapsed)
+        service.begin_publication_history()
+        try:
+            return await self._execute_slot(run, elapsed)
+        finally:
+            service.end_publication_history()
+
+    async def _execute_slot(self, run, elapsed):
         if not await self.authorize(run):
             return await self.call(self.store.end, run.id, RunStatus.BLOCKED)
-        claimed = await self.call(self.store.claim, run.id, elapsed)
-        if (
-            claimed is None
-            or claimed.status != RunStatus.ACTIVE
-            or claimed.last is None
-            or claimed.last.outcome != SlotOutcome.CLAIMED
-        ):
+        claimed = await claim_delivery_work(
+            self.call(self.store.claim, run.id, elapsed),
+            self.claims,
+            self._cancelled_claim,
+        )
+        if not self._claimed(claimed):
             return claimed
         slot = claimed.last
         entered_dispatch = False
@@ -212,23 +285,43 @@ class RotationRuntime:
                         await self.recovered(published)
                     except Exception:
                         _LOGGER.error("Rotation Current refresh failed after original recovery.")
-                await self._notify_delivery(published, None)
                 return published
             outcome = SlotOutcome.UNCERTAIN if entered_dispatch else SlotOutcome.BLOCKED
             settled = await self._settle_claim(claimed, outcome)
+            if (
+                isinstance(error, Exception)
+                and slot.slot == 0
+                and SCHEDULE_PUBLICATION_COMMIT.get() is not None
+            ):
+                return settled
             self.notify_activity(settled, str(settled.status))
             raise
         return await finish_rotation_work(
             self._commit_delivery(claimed, confirmed),
             name="VestaHome Rotation settlement",
+            retain=(
+                self.publication_service.retain_history_capture
+                if self.publication_service is not None
+                else None
+            ),
         )
 
     async def _settle_claim(self, claim, outcome):
+        schedule = SCHEDULE_PUBLICATION_COMMIT.get()
+        if schedule is not None and claim.last.slot == 0:
+            participant = capture(
+                schedule.rotation_service, claim, None, virtual=False, outcome=outcome
+            )
+            if participant is None or outcome is SlotOutcome.PUBLISHED:
+                raise RunError()
+            return await self._confirm_settlement(
+                claim, lambda: self.call(participant.finish_physical), outcome
+            )
         return await self.call(self.store.settle, claim.id, claim.last.slot, outcome, claim=claim)
 
-    async def _confirmed_claim(self, claim):
+    async def _confirmed_claim(self, claim, outcome=SlotOutcome.PUBLISHED):
         read = getattr(self.store, "confirmed_claim", None)
-        return await self.call(read, claim) if read is not None else None
+        return await self.call(read, claim, outcome) if read is not None else None
 
     async def _commit_delivery(self, claim, delivery):
         participant = getattr(delivery, "settlement", None)
@@ -243,39 +336,40 @@ class RotationRuntime:
                     return self.call(participant.finish_physical)
                 return self._settle_claim(claim, SlotOutcome.PUBLISHED)
 
-            published = await self._confirm_acknowledgement(claim, settle)
+            published = await self._confirm_settlement(claim, settle, SlotOutcome.PUBLISHED)
         confirmed = getattr(delivery, "confirmed", delivery)
-        await self._notify_delivery(published, confirmed)
-        return published
-
-    async def _confirm_acknowledgement(self, claim, settle):
-        try:
-            return await settle()
-        except Exception:
-            # Reconcile the exact durable slot before retrying SQL. Only the
-            # acknowledged settlement can be retried, never the provider.
-            return await self._confirmed_claim(claim) or await settle()
-
-    async def _notify_delivery(self, published, confirmed):
         if confirmed is not None:
             try:
                 confirmed()
             except Exception:
                 _LOGGER.error("Rotation delivery notification failed after settlement.")
-        if self.acknowledged is not None:
-            await self.acknowledged(published, published.last)
+        return published
 
-    async def tick(self):
+    async def _confirm_settlement(self, claim, settle, outcome):
+        try:
+            return await settle()
+        except Exception:
+            # Reconcile the exact durable slot before retrying SQL, never the provider.
+            return await self._confirmed_claim(claim, outcome) or await settle()
+
+    async def tick(self, scheduled=None, *, dispatch=None):
         async with self.operation():
-            # A slow transition on one physical board cannot make another board
-            # miss its slot. Join every child before releasing parent ownership,
-            # including when one provider fails or shutdown cancels the pass.
-            results = await asyncio.gather(
-                *(self._tick_target(target, clock) for target, clock in tuple(self.clocks.items())),
-                return_exceptions=True,
-            )
-            if any(isinstance(result, BaseException) for result in results):
-                raise RunError()
+            clocks = dict(self.clocks)
+            due = scheduled or {}
+
+            async def advance_clock(target):
+                try:
+                    await self._tick_target(target, clocks[target])
+                except Exception as error:
+                    raise RunError() from error
+
+            async def advance(target):
+                if target in due:
+                    await due[target](partial(advance_clock, target) if target in clocks else None)
+                else:
+                    await advance_clock(target)
+
+            await (dispatch or run_targets)(dict.fromkeys((*clocks, *due)), advance)
 
     async def _tick_target(self, target, clock):
         gate = self.gate(target)
@@ -302,6 +396,7 @@ class RotationRuntime:
         confirmed=False,
         scheduled=False,
         preflight=None,
+        virtual=False,
     ):
         async with self.operation():
             await self._initialize()
@@ -312,16 +407,50 @@ class RotationRuntime:
                 run = await self.call(self.store.active, target)
                 if preflight is not None:
                     await preflight()
-                if run and run.status == RunStatus.UNCERTAIN:
-                    raise RunError()
-                if run and run.status == RunStatus.ACTIVE:
-                    if run.group != group and (scheduled or not confirmed or expected != run.id):
-                        raise RotationConflict(run.id)
-                    stopped = await self.call(self.store.end, run.id, RunStatus.REPLACED)
+                predecessor = self.publication_predecessor(
+                    run, group, expected=expected, confirmed=confirmed, scheduled=scheduled
+                )
+                if virtual:
+                    # A virtual replacement must commit with Current, never before it.
+                    replacement = RotationReplacement(target, predecessor)
+                    try:
+                        return await send(replacement=replacement)
+                    finally:
+                        if replacement.committed is not None:
+                            self._observe_end(target, replacement.committed)
+                if predecessor is not None:
+                    stopped = await self.call(self.store.end, predecessor.id, RunStatus.REPLACED)
                     self._observe_end(target, stopped)
                     if stopped.status == RunStatus.UNCERTAIN:
                         raise RunError()
                 return await send()
+
+    @staticmethod
+    def publication_predecessor(run, group, *, expected=None, confirmed=False, scheduled=False):
+        if run is not None and (
+            run.status == RunStatus.UNCERTAIN
+            or run.status == RunStatus.ACTIVE
+            and run.last is not None
+            and run.last.outcome == SlotOutcome.CLAIMED
+        ):
+            raise RunError()
+        if expected is not None and (
+            run is None or run.status != RunStatus.ACTIVE or expected != run.id
+        ):
+            raise RotationConflict(expected)
+        if run is None or run.status != RunStatus.ACTIVE:
+            return None
+        if run.group != group and (scheduled or not confirmed or expected != run.id):
+            raise RotationConflict(run.id)
+        return run
+
+    @asynccontextmanager
+    async def publication_window(self, target):
+        """Hold the Rotation target before its virtual frame and occurrence locks."""
+        async with self.operation():
+            await self._initialize()
+            async with self.gate(target):
+                yield await self.call(self.store.active, target)
 
     def _observe_end(self, target, stopped):
         if stopped.status != RunStatus.UNCERTAIN:
@@ -380,7 +509,7 @@ class RotationRuntime:
             self.shutdown = asyncio.create_task(
                 self._close(operations), name="vestahome-rotation-shutdown"
             )
-        return frozenset(self.operations) | {self.shutdown}
+        return frozenset(self.operations) | self.claims | {self.shutdown}
 
     async def close(self):
         self.begin_close()

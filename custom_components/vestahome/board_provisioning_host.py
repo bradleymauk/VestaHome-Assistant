@@ -8,6 +8,9 @@ from .shared_settings_host import SharedSettingsHost
 
 
 class BoardProvisioningHost(SharedSettingsHost):
+    # A private provisioning ledger is not a shared execution policy.
+    _share_policy_reads = False
+
     def __init__(self, store, execute):
         super().__init__(store, execute)
         self.registry = None

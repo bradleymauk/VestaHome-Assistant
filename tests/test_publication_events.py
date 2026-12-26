@@ -7,7 +7,7 @@ import unittest
 from datetime import timedelta
 from types import SimpleNamespace as NS
 from unittest.mock import patch
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import (
@@ -108,6 +108,9 @@ class PhysicalPublicationEventTests(unittest.IsolatedAsyncioTestCase):
                     return lambda: None
 
                 self.hass.data["event_test_owner"] = NS(
+                    service=await adapter_tests.native_store(self, target)
+                    if mode == "send"
+                    else None,
                     scheduler=NS(publication_guard=policy),
                     connected_rotations=None,
                     connected_required=mode == "shared_unavailable",
@@ -133,6 +136,7 @@ class PhysicalPublicationEventTests(unittest.IsolatedAsyncioTestCase):
                 message = dict(
                     id=1,
                     type="vestahome/send",
+                    operation=str(uuid4()),
                     entry_id="physical",
                     message=LogicalMessage.blank().to_json(),
                 )
@@ -272,7 +276,7 @@ class PhysicalPublicationEventTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ScheduledPublicationEventTests(unittest.IsolatedAsyncioTestCase):
-    loop_factory = SocketFreeTestLoop
+    loop_factory = schedule_tests.ScheduleRuntimeTests.loop_factory
     worker = schedule_tests.ScheduleRuntimeTests.worker
     create = schedule_tests.ScheduleRuntimeTests.create
 

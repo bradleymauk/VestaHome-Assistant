@@ -287,6 +287,40 @@ class ConnectedLibraryDeltaTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertEqual(recovered, {key: value for key, value in result.items() if key != "delta"})
         self.assertEqual(self.generation(), result["generation"])
 
+    def test_optional_projection_uses_live_authority_and_cannot_lose_the_receipt(self):
+        read = self.roles.read_authority
+        for denied in (False, True):
+            arguments = dict(
+                name=f"New {denied}", category_id=SAVED_CATEGORY_ID, message=self.message
+            )
+            prepared, generation = self.prepare("alice", "create", arguments)
+            policy = self.request("alice", "policy")
+            token = prepared["token"]
+
+            def read_roles(denied=denied):
+                # Fail the optional read after the committed receipt was verified.
+                if denied and reads.call_count == 4:
+                    raise LibraryError("connected_unauthorized")
+                return read()
+
+            with patch.object(self.roles, "read_authority", side_effect=read_roles) as reads:
+                result = self.request(
+                    "alice",
+                    "execute",
+                    command="create",
+                    arguments=arguments,
+                    generation=generation,
+                    collection=policy["collection"],
+                    token=token,
+                    confirmed=False,
+                    delta=1,
+                )
+            self.assertEqual(reads.call_count, 4 if denied else 5)
+            self.assertEqual("delta" in result, not denied)
+            result.pop("delta", None)
+            with patch.object(self.repository, "execute", side_effect=AssertionError("resend")):
+                self.assertEqual(self.request("alice", "reconcile", token=token), result)
+
     def test_create_and_overwrite_only_project_receipt_rows_in_page_order(self):
         self.create("bob", "Unrelated", True)
         saved, _ = self.delta(
@@ -374,11 +408,10 @@ class ConnectedLibraryDeltaTests(ConnectedLibraryFixture, unittest.TestCase):
             confirmed=False,
             delta=1,
         )
-        with patch.object(
-            self.repository, "_transaction", wraps=self.repository._transaction
-        ) as run:
+        database = self.repository.database
+        with patch.object(database, "_connect", wraps=database._connect) as opened:
             result = self.request("alice", "execute", **request)
-        run.assert_called_once()
+        opened.assert_called_once_with(readonly=False)
         delta = result["delta"]
         category = delta["category"]
         self.assertEqual(result["references"], [[category["id"], "1"]])

@@ -32,7 +32,6 @@ ERRORS = frozenset(
         "mixed_recovery_confirmation_required",
         "mixed_recovery_not_ready",
         "mixed_recovery_unavailable",
-        "unsafe_mixed_recovery_journal",
         "invalid_identity",
         "invalid_operation",
         "operation_too_large",

@@ -25,6 +25,7 @@ async def publish(
     record=None,
     history_revision=None,
     activity=(),
+    replacement=None,
 ):
     """One Current/optional History transaction; a lost reply never retries it."""
     from .domain.history import HistoryError
@@ -102,6 +103,7 @@ async def publish(
             attribution=service.attribution_store,
             schedule=schedule,
             activity=activity,
+            replacement=replacement,
         )
 
     try:

@@ -160,13 +160,12 @@ async def async_setup_board_settings(hass):
     if DATA_KEY in hass.data:
         return hass.data[DATA_KEY]
     owner = BoardSettingsHost(
-        BoardSettingsStore.for_content(hass.config.path(DOMAIN)),
+        BoardSettingsStore(hass.config.path(DOMAIN)),
     )
     hass.data[DATA_KEY] = owner
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, owner.async_stop)
     from .board_management import BoardManagement
     from .board_native import NativeBoards
-    from .board_save_journal import BoardSaveJournal
     from .board_save_transaction import CombinedBoardSave
     from .domain.board_settings import VIRTUAL_NOTE_STARTUP_ENTRY_ID
     from .domain.library import LibraryError
@@ -200,7 +199,7 @@ async def async_setup_board_settings(hass):
         if target is None:
             raise BoardSettingsError("board_settings_changed")
         epoch = target.visibility_epoch
-        snapshot = await target.snapshot()
+        snapshot = await target.settings_snapshot()
         revision = target.startup_visibility_revision
 
         def current():
@@ -222,7 +221,6 @@ async def async_setup_board_settings(hass):
         owner,
         CombinedBoardSave(
             owner.store,
-            BoardSaveJournal(owner.store.directory),
             hass.async_add_executor_job,
             native,
             lambda intent: record_save(hass, intent),
@@ -241,7 +239,7 @@ async def async_setup_board_settings(hass):
         target = hass.data.get(NOTE_KEY)
         if target is not None:
             try:
-                await target.snapshot()
+                await target.settings_snapshot()
             except OSError, ValueError:
                 # A missing or corrupt Note cannot validate a startup preference.
                 pass

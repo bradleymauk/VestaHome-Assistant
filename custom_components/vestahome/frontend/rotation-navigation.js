@@ -24,12 +24,12 @@ export class RotationNavigation{
     host.classList.add('rotation-categories');host.setAttribute('aria-label','Rotation categories');
     host.onkeydown=event=>this.key(event);
   }
-  update(categories,items,{collection=null,generation=null,policyRevision=null}={}){
+  update(categories,items,{collection=null,generation=null,policyRevision=null,window=null}={}){
     categories=rotationDisplayCategories(categories);
-    const unchanged=this.loaded&&collection===this.collection&&policyRevision===this.policyRevision
+    const unchanged=this.loaded&&!window&&!this.window&&collection===this.collection&&policyRevision===this.policyRevision
       &&sameRows(this.categories,categories)&&sameRows(this.items,items);
     this.loaded=true;
-    this.collection=collection;this.generation=generation;this.policyRevision=policyRevision;
+    this.collection=collection;this.generation=generation;this.policyRevision=policyRevision;this.window=window;
     if(unchanged)return;
     this.categories=categories;this.items=items;this.options=rotationCategoryOptions(categories);
     if(this.order&&collection)this.options=this.order.project(collection,this.options,categories.find(row=>row.parent===null)?.id);
@@ -37,7 +37,7 @@ export class RotationNavigation{
     if(this.selected!==''&&!categories.some(row=>row.id===this.selected))this.selected='';
     this.render();
   }
-  clear(){this.epoch++;this.beforeRender?.();this.loaded=false;this.collection=this.generation=this.policyRevision=null;this.categories=[];this.items=[];this.options=[];this.byCategory=new Map();this.selected=null;this.host.replaceChildren();this.selector.replaceChildren();}
+  clear(){this.epoch++;this.beforeRender?.();this.loaded=false;this.window=null;this.collection=this.generation=this.policyRevision=null;this.categories=[];this.items=[];this.options=[];this.byCategory=new Map();this.selected=null;this.host.replaceChildren();this.selector.replaceChildren();}
   applyOrder(){
     if(this.order&&this.collection){const root=this.categories.find(row=>row.parent===null);this.options=this.order.project(this.collection,rotationCategoryOptions(this.categories),root?.id);}
     this.render();
@@ -62,6 +62,7 @@ export class RotationNavigation{
     const byId=new Map(this.categories.map(row=>[row.id,row]));
     const root=this.categories.find(row=>row.parent===null)?.id,options=[...this.options.filter(row=>row.id!==root),...this.options.filter(row=>row.id===root)];
     const retained=new Map([...this.host.children].map(button=>[button.dataset?.rotationCategoryId,button]));
+    const counts=this.window?.counts,totalCount=counts?[...counts.values()].reduce((sum,count)=>sum+count,0):this.items.length;
     publishChoices(this.host,[{id:'',label:ROTATION_LABELS.AllRotations},...options].map(row=>{
       const button=retained.get(row.id)||document.createElement('button'),category=byId.get(row.id),name=button.children[0]||document.createElement('span'),count=button.children[1]||document.createElement('span');
       if(!retained.has(row.id)){
@@ -70,7 +71,7 @@ export class RotationNavigation{
         button.replaceChildren(name,count);
         button.onclick=()=>this.select(row.id);
       }
-      const label=category?rotationCategoryDisplayName(category):row.label,total=row.id===''?this.items.length:this.byCategory.get(row.id)?.length||0;
+      const label=category?rotationCategoryDisplayName(category):row.label,total=row.id===''?totalCount:counts?.get(row.id)??this.byCategory.get(row.id)?.length??0;
       if(name.textContent!==label)name.textContent=label;paintProjectionCount(button,count,row.label,total);
       const pressed=String(row.id===this.selected);
       if(button.getAttribute?.('aria-pressed')!==pressed)button.setAttribute('aria-pressed',pressed);

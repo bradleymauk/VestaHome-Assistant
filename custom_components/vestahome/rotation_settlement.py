@@ -1,15 +1,42 @@
-"""Attach the admitted Library's exact Rotation claim to History settlement."""
+"""Settle an exact Rotation claim in History with a read-only Library fence."""
 
 import stat
 from dataclasses import dataclass
-from pathlib import Path
 
-from .domain.rotation_execution import RunError, SlotOutcome
+from .domain.rotation_execution import FirstSlotOutcome, RunError, SlotOutcome
 from .library_database import APPLICATION_ID
 from .library_records import LibraryRecords
-from .rotation_run_records import archive_payloads, settle_claim
+from .publication_scope import SCHEDULE_PUBLICATION_COMMIT
+from .rotation_run_records import archive_payloads, check_claim, settle_claim
+from .rotation_storage import registered_history, verify_collection
 
 SCHEMA = "publication_rotation"
+
+
+@dataclass(frozen=True, slots=True)
+class SettledOccurrence:
+    """The initial slot and its occurrence have already committed together."""
+
+    outcome: FirstSlotOutcome
+
+    def schedule_reason(self, *, manual: bool) -> str:
+        return self.outcome.schedule_reason(manual=manual)
+
+
+def scheduled_result(run, captured):
+    """Adopt only this occurrence's initial evidence, never a later successful slot."""
+    if str(run.id) != captured["claim"]:
+        raise RunError()
+    schedule = SCHEDULE_PUBLICATION_COMMIT.get()
+    if schedule is not None:
+        if schedule.captured != captured:
+            raise RunError()
+        if schedule.rotation_claim is not None:
+            if run.last is None or run.last.outcome is SlotOutcome.CLAIMED:
+                raise RunError()
+            check_claim(run, schedule.rotation_claim, run.last.outcome)
+            return SettledOccurrence(run.first_outcome)
+    return run.first_outcome
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -21,6 +48,7 @@ class RotationPublicationCommit:
     virtual: bool
     activity: object = None
     schedule: object = None
+    outcome: SlotOutcome = SlotOutcome.PUBLISHED
 
     def library(self):
         from .connected_library_repository import is_connected_repository
@@ -44,28 +72,7 @@ class RotationPublicationCommit:
             or path.stat().st_dev != history_path.stat().st_dev
         ):
             raise RunError()
-        connection.execute(f"ATTACH DATABASE ? AS {SCHEMA}", (path.as_uri() + "?mode=rw",))
-        for schema in ("main", SCHEMA):
-            if connection.execute(f"PRAGMA {schema}.journal_mode").fetchone() != ("delete",):
-                raise RunError()
-            connection.execute(f"PRAGMA {schema}.synchronous=EXTRA")
-            if connection.execute(f"PRAGMA {schema}.synchronous").fetchone() != (3,):
-                raise RunError()
-        if self.schedule is not None:
-            from .schedule_store import NOTE_LEDGER_SCHEMA
-
-            attached = next(
-                (
-                    path
-                    for _, schema, path in connection.execute("PRAGMA database_list")
-                    if schema == NOTE_LEDGER_SCHEMA
-                ),
-                None,
-            )
-            if attached is None:
-                self.schedule.attach(connection, history_path)
-            elif Path(attached) != self.schedule.store.path:
-                raise RunError()
+        connection.execute(f"ATTACH DATABASE ? AS {SCHEMA}", (path.as_uri() + "?mode=ro",))
 
     def settle(self, connection):
         if connection.execute(f"PRAGMA {SCHEMA}.application_id").fetchone() != (
@@ -84,19 +91,25 @@ class RotationPublicationCommit:
             or metadata[1] < 0
         ):
             raise RunError()
+        history_identity = connection.execute(
+            "SELECT store_id FROM main.state WHERE singleton=1"
+        ).fetchone()
+        if not verify_collection(connection, "main", self.collection) or history_identity != (
+            registered_history(connection, schema=SCHEMA),
+        ):
+            raise RunError()
         records = LibraryRecords(connection, metadata[1])
+        records.rotation_schema = "main"
+        records.source_retirement_schema = SCHEMA
         run, written = settle_claim(
             records,
             self.run.id,
             self.run.last.slot,
-            SlotOutcome.PUBLISHED,
+            self.outcome,
             claim=self.run,
-            schema=SCHEMA,
         )
         if written:
-            archive_payloads(records, schema=SCHEMA)
-            if self.schedule is not None:
-                self.schedule.settle(connection)
+            archive_payloads(records)
         return run, written
 
     def finish_physical(self):
@@ -106,29 +119,40 @@ class RotationPublicationCommit:
         return settle_publication(self.history.repository, rotation=self, refresh_scope=())
 
 
-def capture(service, run, native, *, virtual, note=False):
+def capture(service, run, native, *, virtual, note=False, outcome=SlotOutcome.PUBLISHED):
     """Bind trusted service owners and the admitted target to one claim."""
     from .history_installation import HistoryInstallation
     from .publication_activity import capture as activity
-    from .publication_scope import SCHEDULE_PUBLICATION_COMMIT
 
-    history = getattr(service, "_history", None)
+    schedule = SCHEDULE_PUBLICATION_COMMIT.get() if run.last.slot == 0 else None
+    history = (
+        service._configured_rotation_history()
+        if schedule is not None
+        else getattr(service, "_history", None)
+    )
     if not isinstance(history, HistoryInstallation):
         return None
     collection = service._startup_collection
     if collection is None:
         raise RunError()
-    schedule = SCHEDULE_PUBLICATION_COMMIT.get() if run.last.slot == 0 else None
-    if schedule is not None and (
-        schedule.captured["claim"] != str(run.id) or schedule.store is not service._schedules
-    ):
-        raise RunError()
+    if schedule is not None:
+        if (
+            schedule.captured["claim"] != str(run.id)
+            or schedule.store is not service._schedules
+            or schedule.rotation_service is not service
+            or schedule.rotation_claim not in (None, run)
+        ):
+            raise RunError()
+        schedule.rotation_claim = run
     return RotationPublicationCommit(
         service._repository,
         history,
         collection,
         run,
         virtual,
-        activity(service, native, note=note, source="rotation"),
+        activity(service, native, note=note, source="rotation")
+        if outcome == SlotOutcome.PUBLISHED
+        else None,
         schedule,
+        outcome,
     )

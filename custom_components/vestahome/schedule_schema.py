@@ -2,6 +2,18 @@
 
 from .domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
 
+STATE_PAYLOAD_LIMIT = 2_228_224
+REGISTRATION = (
+    "CREATE TABLE schedule_registration (singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
+    "store_id TEXT NOT NULL CHECK(length(store_id)=36)) STRICT"
+)
+STATE = (
+    "CREATE TABLE schedule_state (singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
+    "payload TEXT NOT NULL "
+    f"CHECK(length(CAST(payload AS BLOB))<={STATE_PAYLOAD_LIMIT}), "
+    "digest TEXT NOT NULL CHECK(length(digest)=64)) STRICT"
+)
+
 NOTE_OCCURRENCE = f"target_id='{VIRTUAL_NOTE_PLAYBACK_TARGET_ID}' AND content_kind='board'"
 ORDINARY_OCCURRENCE = f"NOT ({NOTE_OCCURRENCE})"
 ORDINARY_ORIGINAL = "target_id IS NULL"
@@ -26,6 +38,8 @@ ORIGINALS = (
     "CHECK(target_id IS NULL OR actor IS NOT NULL)) STRICT, WITHOUT ROWID"
 )
 SCHEMA_OBJECTS = {
+    "schedule_registration": REGISTRATION,
+    "schedule_state": STATE,
     "schedule_definitions": DEFINITIONS,
     "schedule_occurrences": OCCURRENCES,
     "schedule_originals": ORIGINALS,
@@ -55,12 +69,18 @@ SCHEMA_OBJECTS = {
 }
 
 
-def occurrence_fields(row):
+def occurrence_kind(row):
+    """Metadata pages already carry the kind indexed when the definition was saved."""
+    if "message" not in row:
+        return row["content_kind"]
     content = row["message"]
-    content_kind = (
+    return (
         "rotation" if isinstance(content, dict) and content.get("kind") == "rotation" else "board"
     )
-    return row["target_id"], row["local"], row["state"], content_kind
+
+
+def occurrence_fields(row):
+    return row["target_id"], row["local"], row["state"], occurrence_kind(row)
 
 
 def original_fields(kind, row):

@@ -14,7 +14,7 @@ from .domain.library import LibraryError
 from .domain.message import LogicalMessage, MessageFormatError, NoteMessage
 from .domain.presentation import workspace_metadata
 from .errors import LocalApiError
-from .frontend_targets import native_target_identities, shared_execution_required
+from .frontend_targets import shared_execution_required, workspace_routes
 from .playground_presentation import board_display_name
 
 SEND_COMMAND = f"{DOMAIN}/send"
@@ -83,7 +83,6 @@ def websocket_capabilities(hass, connection, msg):
     from .board_settings_host import board_visible
     from .const import CONF_PRODUCT
     from .library_host import DATA_KEY as LIBRARY_KEY
-    from .playground_room_setup import required as room_setup_required
     from .workspace_status import workspace_status
 
     if len(entries) > 256:
@@ -92,7 +91,7 @@ def websocket_capabilities(hass, connection, msg):
     settings = hass.data.get(SETTINGS_KEY)
     admitted = settings is not None and settings.ready and not settings.closed
     profiles = dict(settings.state.profiles) if admitted else {}
-    shared_targets = native_target_identities(hass)
+    route = workspace_routes(hass)
     owner = hass.data.get(LIBRARY_KEY)
     if admitted:
         from .board_native import setup_appearance
@@ -114,13 +113,11 @@ def websocket_capabilities(hass, connection, msg):
         if not board_visible(hass, entry_id):
             continue
         row = {"entry_id": entry_id, "name": board_display_name(hass, entry)}
-        if entry_id in shared_targets:
-            row["shared_board"] = shared_targets[entry_id]
+        row.update(route(entry_id, entry.data.get(CONF_PLAYGROUND) is True))
         if product == "Note":
             row.update(
                 product="Note",
                 appearance=profiles.get(entry_id, "Black"),
-                publication_mode="connected" if shared_execution_required(owner) else "direct",
             )
             note_boards.append(row)
         elif product == "Flagship":
@@ -128,12 +125,6 @@ def websocket_capabilities(hass, connection, msg):
                 row["appearance"] = profiles[entry_id]
             if entry.data.get(CONF_PLAYGROUND) is True:
                 row["virtual"] = True
-            else:
-                row["publication_mode"] = (
-                    "connected" if shared_execution_required(owner) else "direct"
-                )
-            if room_setup_required(entry):
-                row["room_setup_required"] = True
             if getattr(entry, "options", {}).get("special_bit") == "Degree":
                 row["special_bit"] = "Degree"
             boards.append(row)
@@ -242,7 +233,7 @@ async def websocket_get(hass, connection, msg):
 
         await note_current(hass, connection, msg)
         return
-    if msg.get("product", "Flagship") not in ("Flagship", "Note") or "operation" in msg:
+    if msg.get("product", "Flagship") not in ("Flagship", "Note"):
         connection.send_error(msg["id"], "invalid_request", "Invalid board read request.")
         return
     if (board := _request_board(hass, connection, msg)) is not None:
@@ -250,6 +241,49 @@ async def websocket_get(hass, connection, msg):
         if user is None or not user.is_admin or not _can_observe_board(hass, *board):
             connection.send_error(
                 msg["id"], "board_unavailable", "The selected board is not loaded."
+            )
+            return
+        if "operation" in msg:
+            from .computer_host import execution_guard
+            from .library_host import DATA_KEY
+            from .native_publication import is_current_target
+            from .native_publication_original import lookup
+
+            entry, coordinator = board
+            owner = hass.data.get(DATA_KEY)
+            try:
+                product = msg.get("product", "Flagship")
+                stamp = _board_read_stamp(hass, entry)
+                check = execution_guard(hass, connection, "publishing")
+                check()
+                state = await lookup(
+                    owner.service,
+                    msg["operation"],
+                    user.id,
+                    entry.entry_id,
+                    product,
+                    getattr(coordinator, "virtual", False),
+                )
+                check()
+                if (
+                    hass.data.get(DATA_KEY) is not owner
+                    or connection.user is not user
+                    or not user.is_admin
+                    or _board_read_stamp(hass, entry) != stamp
+                    or not is_current_target(
+                        lambda: _loaded_board(hass, entry.entry_id), entry, coordinator, product
+                    )
+                    or not _can_observe_board(hass, *board)
+                ):
+                    raise LibraryError("unauthorized")
+            except Exception:
+                connection.send_error(
+                    msg["id"], "original_unavailable", "Cannot verify this publication."
+                )
+                return
+            connection.send_result(
+                msg["id"],
+                {"operation": msg["operation"], "entry_id": entry.entry_id, "state": state},
             )
             return
         connection.send_result(msg["id"], _snapshot(board[1]))
@@ -379,7 +413,7 @@ def websocket_subscribe(hass, connection, msg):
         probatio.Optional("quiet_override"): object,
         probatio.Optional("product"): object,
         probatio.Optional("revision"): object,
-        probatio.Optional("operation"): object,
+        probatio.Required("operation"): object,
     }
 )
 @websocket_api.require_admin
@@ -401,7 +435,7 @@ async def websocket_send(hass, connection, msg):
     if "quiet_override" in msg and type(msg["quiet_override"]) is not bool:
         connection.send_error(msg["id"], "invalid_request", "Invalid board send request.")
         return
-    fields = _FIELDS | {"product"} if note else _FIELDS
+    fields = _FIELDS | {"operation"} | ({"product"} if note else set())
     if set(msg) - fields or type(entry_id) is not str or not 1 <= len(entry_id) <= 128:
         connection.send_error(msg["id"], "invalid_request", "Invalid board send request.")
         return
@@ -456,6 +490,7 @@ async def websocket_send(hass, connection, msg):
             lookup=lambda: _loaded_board(hass, entry_id),
             authorize=authorize,
             actor=getattr(admitted_user, "id", None),
+            operation=msg.get("operation"),
             options=options,
             quiet_override=msg.get("quiet_override", False),
             direct_note_only=note,
@@ -518,6 +553,7 @@ async def websocket_send(hass, connection, msg):
         msg["id"],
         {
             "publish_status": result.board_status.value,
+            "operation": msg["operation"],
             **({"virtual": True} if getattr(coordinator, "virtual", False) else {}),
         },
     )

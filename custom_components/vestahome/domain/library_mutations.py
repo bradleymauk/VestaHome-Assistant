@@ -92,23 +92,29 @@ class LibraryMutations:
                 raise LibraryError("protected_category")
         return category
 
-    def _free_name(self, name, *, category=False, excluding=None, product="Flagship"):
-        normalized = normalize_name(name) if category else saved_board_name(name)
+    def _free_name(self, name, *, product, excluding=None):
+        normalized = saved_board_name(name)
         if self.records.name_exists(
-            comparison_key(normalized), category=category, excluding=excluding, product=product
+            comparison_key(normalized), excluding=excluding, product=product
         ):
-            raise LibraryError("duplicate_category" if category else "duplicate_name")
+            raise LibraryError("duplicate_name")
+        return normalized
+
+    def _free_category_name(self, name, *, excluding=None):
+        normalized = normalize_name(name)
+        if self.records.name_exists(comparison_key(normalized), category=True, excluding=excluding):
+            raise LibraryError("duplicate_category")
         return normalized
 
     def add_category(self, name):
-        normalized = self._free_name(name, category=True)
+        normalized = self._free_category_name(name)
         category = LibraryCategory(self._allocate(), normalized)
         self.records.activate_category(category)
         return category
 
     def rename_category(self, identity, revision, name):
         category = self._category(identity, revision, editable=True)
-        normalized = self._free_name(name, category=True, excluding=identity)
+        normalized = self._free_category_name(name, excluding=identity)
         if normalized == category.name:
             return category
         renamed = replace(category, name=normalized, revision=category.revision + 1)
@@ -178,6 +184,10 @@ class LibraryMutations:
     def _edit_record(self, item, name, category_id, *, recapture):
         category = self._category(category_id)
         normalized = self._free_name(name, excluding=item.id, product=item.device_type)
+        return self._apply_edit(item, normalized, category, recapture=recapture)
+
+    def _apply_edit(self, item, normalized, category, *, recapture):
+        """Settle metadata once after the appropriate catalog namespace checks."""
         timestamp = self._timestamp() if recapture else item.captured_utc
         if (normalized, category.id, timestamp) == (item.name, item.category_id, item.captured_utc):
             return item
@@ -274,7 +284,7 @@ class LibraryMutations:
 
     def _write_metadata(self, item, **fields):
         updated = replace(item, **fields, revision=item.revision + 1)
-        self.records.write_item_metadata(updated, item.revision)
+        self.records.write_item_metadata(item, updated)
         return updated
 
     def _order(self, identities, expected_count, generation):

@@ -32,6 +32,19 @@ class CatalogPage:
     previous_cursor: library_pages.PageCursor | None = None
 
 
+def item_cursor_scope(category, trashed, *, users_only, recent, product):
+    key = "items" if product else ("catalog-user-items" if users_only else "catalog-items")
+    scope = (f"{key}-recent" if recent else key, category, trashed)
+    return (*scope, product) if product else scope
+
+
+def category_cursor_scope(*, users_only, product):
+    if product:
+        return ("categories", None, False, product)
+    key = "catalog-user-categories" if users_only else "catalog-categories"
+    return (key, None, False)
+
+
 def items(
     catalog,
     *,
@@ -45,6 +58,7 @@ def items(
     recent=False,
     visibility=None,
     show_deleted_originals=True,
+    product=None,
 ):
     catalog.guard()
     records, connection = catalog.records, catalog.connection
@@ -56,6 +70,7 @@ def items(
         or type(include_details) is not bool
         or type(backwards) is not bool
         or type(recent) is not bool
+        or (product is not None and not users_only)
         or (
             include_details
             and not (users_only or trashed or getattr(records, "product_scope", None) == "Note")
@@ -64,19 +79,16 @@ def items(
     ):
         raise LibraryError("invalid_page")
     include_originals = not trashed or (show_deleted_originals and catalog.has_mutable_originals)
+    scope = item_cursor_scope(
+        category_id, trashed, users_only=users_only, recent=recent, product=product
+    )
     if users_only or not include_originals:
-        query = "catalog-user-items" if users_only else "catalog-items"
-        scope = (
-            f"{query}-recent" if recent else query,
-            category_id,
-            trashed,
-        )
+        raw_scope = ("items-recent" if recent else "items", category_id, trashed)
+        raw_scope = (*raw_scope, product) if product is not None else raw_scope
         if cursor is not None:
             if type(cursor) is not library_pages.PageCursor or cursor.scope != scope:
                 raise LibraryError("invalid_page_cursor")
-            cursor = replace(
-                cursor, scope=("items-recent" if recent else "items", category_id, trashed)
-            )
+            cursor = replace(cursor, scope=raw_scope)
         page = library_pages.page(
             records,
             category_id=category_id,
@@ -87,6 +99,7 @@ def items(
             backwards=backwards,
             recent=recent,
             visibility=visibility,
+            product=product,
         )
         return CatalogPage(
             page.generation,
@@ -110,24 +123,11 @@ def items(
     if category_id is not None:
         category_id = _identity(category_id)
         records.category_state(category_id)
-    scope = ("catalog-items-recent" if recent else "catalog-items", category_id, trashed)
     collection = connection.execute(
         "SELECT collection_id FROM collection WHERE singleton=1"
     ).fetchone()[0]
-    if cursor is not None:
-        if (
-            type(cursor) is not library_pages.PageCursor
-            or cursor.collection_id != collection
-            or cursor.scope != scope
-            or type(cursor.generation) is not int
-            or type(cursor.position) is not int
-            or not 1 <= cursor.position <= 2**63 - 1
-        ):
-            raise LibraryError("invalid_page_cursor")
-        _identity(cursor.identity)
-        if cursor.generation != records.generation:
-            raise LibraryError("stale_page")
-    condition, visibility_parameters = visibility or ("1", ())
+    library_pages.check_page_cursor(cursor, collection, records.generation, scope)
+    condition, visibility_parameters = library_pages.board_visibility(visibility)
     sql = (
         "WITH candidates AS (SELECT id,name,revision,category_id,rank,name_key,0 AS original,deleted_category_name AS archived_category,captured_utc,deleted_utc "
         f"FROM items WHERE trashed=? AND ({condition})"
@@ -151,19 +151,9 @@ def items(
     if category_id is not None:
         sql += " AND category_id=?"
         parameters.append(category_id)
-    if cursor is not None:
-        sql += (
-            " AND sort_key>=? AND (sort_key>? OR (sort_key=? AND id<?))"
-            if backwards
-            else " AND sort_key<=? AND (sort_key<? OR (sort_key=? AND id>?))"
-        )
-        parameters.extend((cursor.position, cursor.position, cursor.position, cursor.identity))
-    sql += (
-        " ORDER BY sort_key ASC,id DESC LIMIT ?"
-        if backwards
-        else " ORDER BY sort_key DESC,id LIMIT ?"
-    )
-    parameters.append(limit + 1)
+    tail, tail_parameters = library_pages.item_page_tail(cursor, limit, backwards=backwards)
+    sql += tail
+    parameters.extend(tail_parameters)
     rows = connection.execute(sql, parameters).fetchall()
     selected = rows[:limit]
     if backwards:
@@ -221,7 +211,7 @@ def items(
     return CatalogPage(records.generation, tuple(entries), continuation, previous)
 
 
-def active_category_counts(catalog, visibility, *, include_originals=True):
+def active_category_counts(catalog, visibility, *, include_originals=True, product=None):
     """Capture active Board counts in the caller's verified Library transaction."""
     catalog.guard()
     connection = catalog.connection
@@ -230,7 +220,7 @@ def active_category_counts(catalog, visibility, *, include_originals=True):
     ).fetchall()
     if len(identities) > 2048:
         raise LibraryError("operation_too_large")
-    condition, parameters = visibility
+    condition, parameters = library_pages.board_visibility(visibility, product=product)
     counts = dict(
         connection.execute(
             f"SELECT category_id,count(*) FROM items WHERE trashed=0 AND ({condition}) "
@@ -260,15 +250,18 @@ def categories(
     users_only=False,
     visibility=None,
     show_deleted_originals=True,
+    product=None,
 ):
     catalog.guard()
-    if type(users_only) is not bool:
+    if type(users_only) is not bool or (product is not None and not users_only):
         raise LibraryError("invalid_page")
-    scope = ("catalog-user-categories" if users_only else "catalog-categories", None, False)
+    raw_scope = ("categories", None, False)
+    raw_scope = (*raw_scope, product) if product is not None else raw_scope
+    scope = category_cursor_scope(users_only=users_only, product=product)
     if cursor is not None:
         if type(cursor) is not library_pages.PageCursor or cursor.scope != scope:
             raise LibraryError("invalid_page_cursor")
-        cursor = replace(cursor, scope=("categories", None, False))
+        cursor = replace(cursor, scope=raw_scope)
     page = library_pages.page(
         catalog.records,
         categories=True,
@@ -276,6 +269,7 @@ def categories(
         cursor=cursor,
         include_counts=include_counts,
         visibility=visibility,
+        product=product,
     )
     continuation = replace(page.next_cursor, scope=scope) if page.next_cursor else None
     if not include_counts or users_only:

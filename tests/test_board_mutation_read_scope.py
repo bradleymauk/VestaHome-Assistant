@@ -1,7 +1,7 @@
 """Per-target pre-write reuse retires on SQL changes, rollback and exceptions."""
 
 import unittest
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from unittest.mock import patch
 
 from custom_components.vestahome.connected_library_records import ConnectedRecords
@@ -13,6 +13,113 @@ from tests.test_connected_library import ConnectedLibraryFixture
 
 
 class BoardMutationReadScopeTests(ConnectedLibraryFixture, unittest.TestCase):
+    def test_edits_share_one_scoped_review_then_read_back_current_metadata_without_frames(self):
+        reads = []
+        read = ConnectedRecords.read_board_edit
+
+        def observed(records, identity, *, presentation=False):
+            row = read(records, identity, presentation=presentation)
+            reads.append((presentation, row.metadata["revision"]))
+            return row
+
+        folder = self.execute("alice", "add_category", {"name": "Moved"})["references"][0][0]
+        for product in ("Flagship", "Note"):
+            scope = {"product": "Note"} if product == "Note" else {}
+            other = {} if scope else {"product": "Note"}
+            board = self.create_product_board("alice", "Same name", product)
+            self.create_product_board("bob", "Before it", product)
+            # A faulty writer that skips the scoped view must still hit the SQL product fence.
+            access = self.authority.capture(self.actors["alice"])
+            with (
+                self.repository.note_scope() if other else nullcontext(),
+                self.assertRaisesRegex(LibraryError, "invalid_operation"),
+            ):
+                self.repository._transaction(
+                    lambda catalog, key=board["id"]: catalog.connection.execute(
+                        "UPDATE main.items SET revision=revision+1 WHERE id=?", (key,)
+                    ),
+                    access=access,
+                    write=True,
+                    before_commit=access.check,
+                    command="rename",
+                )
+            self.assertEqual(
+                self.request("alice", "get", identity=board["id"], **scope)["revision"],
+                board["revision"],
+            )
+            for command, change in (
+                ("rename", {"name": "New name"}),
+                ("move", {"category_id": folder}),
+                ("edit", {"name": "Both", "category_id": board["category_id"]}),
+            ):
+                with self.subTest(product=product, command=command):
+                    policy = self.request("alice", "policy")
+                    request = dict(
+                        command=command,
+                        collection=policy["collection"],
+                        generation=policy["generation"],
+                        arguments=self.item_arguments(board) | change,
+                    )
+                    with self.assertRaisesRegex(LibraryError, "item_missing"):
+                        self.request("alice", "prepare", **request, **other)
+                    prepared = self.request("alice", "prepare", **request, **scope)
+                    reads.clear()
+                    with (
+                        patch.object(ConnectedRecords, "read_board_edit", observed),
+                        patch.object(
+                            LibraryRecords, "item", side_effect=AssertionError("Frame read")
+                        ),
+                        patch.object(
+                            LibraryRecords, "item_metadata", side_effect=AssertionError("Reread")
+                        ),
+                    ):
+                        result = self.request(
+                            "alice",
+                            "execute",
+                            **request,
+                            **scope,
+                            token=prepared["token"],
+                            confirmed=False,
+                            delta=1,
+                        )
+                    old = int(board["revision"])
+                    self.assertEqual(reads, [(False, old), (True, old + 1)])
+                    (entry,) = result["delta"]["entries"]
+                    current = self.request("alice", "get", identity=board["id"], **scope)
+                    rows = self.request("alice", "items", **scope)["entries"]
+                    self.assertEqual(rows[entry["position"]]["id"], board["id"])
+                    for key in ("id", "name", "category_id", "revision", "tags", "last_saver"):
+                        self.assertEqual(entry[key], current[key])
+                    self.assertEqual(entry["ownership"], board["ownership"])
+                    self.assertTrue(entry["frame_unchanged"])
+                    self.assertEqual(current["message"], board["message"])
+                    board = current
+
+    def test_edit_scope_discards_generation_and_link_evidence_after_sql_changes(self):
+        board = self.create()
+        access = self.authority.capture(self.actors["alice"])
+
+        def intervene(catalog):
+            records = catalog.records
+            original = records.item_metadata(board["id"])
+            original.pop("order")
+            self.assertIn("order", records.item_metadata(board["id"]))
+            self.assertIsNotNone(records.reviewed_edit)
+            catalog.guard()
+            records.connection.execute("SAVEPOINT simulated")
+            records.connection.execute("UPDATE collection SET generation=generation+1")
+            self.assertIsNone(records.reviewed_edit)
+            with self.assertRaisesRegex(LibraryError, "stale_generation"):
+                catalog.linked(board["id"])
+            records.connection.execute("ROLLBACK TO simulated")
+            self.assertIsNone(records.reviewed_edit)
+            self.assertIsNone(catalog.linked(board["id"]))
+            records.connection.execute("RELEASE simulated")
+
+        self.repository._transaction(
+            intervene, access=access, write=True, before_commit=access.check, command="rename"
+        )
+
     @contextmanager
     def records(self):
         with closing(self.repository.database._connect(readonly=False)) as connection:

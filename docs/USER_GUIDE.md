@@ -106,8 +106,8 @@ retry a publication or an uncertain write.
 If the application offers **check original**, use it to inspect the operation
 already sent. If the outcome is still uncertain, retain the recovery details.
 Repeating the action can produce a second publication or mutation. After an
-update failure, return to the documented known-good backup procedure in the
-[installation guide](INSTALLATION.md). Share only reviewed and redacted
+update failure, preserve the installation and follow the
+[recovery guidance](BACKUP_RECOVERY.md). Share only reviewed and redacted
 diagnostics via the channels in the [support guide](../SUPPORT.md).
 
 This is preparation guidance. Final screenshots, tested hardware, and compatibility

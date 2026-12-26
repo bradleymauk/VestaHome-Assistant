@@ -6,9 +6,11 @@ exercise the actual lease/user/owner guard, not a reimplemented predicate.
 
 import ast
 import asyncio
+import json
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import uuid4
 
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.scheduling import ScheduleError
@@ -17,11 +19,7 @@ from custom_components.vestahome.frontend_targets import shared_execution_requir
 from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.note_schedule_request import execute_note_schedule
 from custom_components.vestahome.publication_author import ASSISTANT_ACTOR
-from custom_components.vestahome.schedule_wire import (
-    NATIVE_SCHEDULE_MAX_BYTES,
-    decode_request,
-    encode,
-)
+from custom_components.vestahome.schedule_wire import NativeSchedulePayload, encode
 from tests.test_animation_player import SocketFreeTestLoop
 
 
@@ -52,9 +50,7 @@ class ScheduleAuthorityTests(unittest.IsolatedAsyncioTestCase):
             LEASE="lease",
             _RequestLease=lease,
             ASSISTANT_ACTOR=ASSISTANT_ACTOR,
-            NATIVE_SCHEDULE_MAX_BYTES=NATIVE_SCHEDULE_MAX_BYTES,
-            decode_request=decode_request,
-            validate_request=lambda _request, **_options: None,
+            NativeSchedulePayload=NativeSchedulePayload,
             shared_execution_required=shared_execution_required,
             execute_note_schedule=execute_note_schedule,
             encode=encode,
@@ -118,7 +114,18 @@ class ScheduleAuthorityTests(unittest.IsolatedAsyncioTestCase):
                             "type": "vestahome/schedules",
                             "payload": '{"product":"Note","op":"list"}'
                             if mode.startswith("note-")
-                            else '{"op":"publish_now"}',
+                            else json.dumps(
+                                dict(
+                                    op="publish_now",
+                                    id=str(uuid4()),
+                                    store_id=str(uuid4()),
+                                    generation="1",
+                                    request_id=str(uuid4()),
+                                    revision=1,
+                                    confirm=True,
+                                    override_quiet=False,
+                                )
+                            ),
                         },
                     )
                 )

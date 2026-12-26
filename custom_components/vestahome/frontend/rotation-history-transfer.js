@@ -5,7 +5,7 @@ import {ROTATION_LABELS} from './board-labels.js';
 // keeps the old draft. Saved links an editable record only with fresh authority.
 export class RotationHistoryTransfer{
   constructor(editor){this.editor=editor;}
-  async load(read,current,{preserveSavedIdentity=false,product=null,openLibrary=null}={}){
+  async load(read,current,{preserveSavedIdentity=false,copySaved=false,product=null,openLibrary=null}={}){
     const editor=this.editor,owner=editor.owner;
     current();
     const opened=!owner.library.open,wasActive=editor.active;
@@ -35,6 +35,9 @@ export class RotationHistoryTransfer{
           }
           const policy=await (editor.client??owner.client).ownedPolicy();check();
           const captured=await read(check,policy);check();validateRotation(captured.definition,owner.workspace.values,editor.product);
+          // A Saved copy is detached from its source revision, but still inherits its privacy and tags.
+          const copying=copySaved||preserveSavedIdentity&&captured.can_edit!==true;
+          if(copying&&(typeof captured.private!=='boolean'||!Array.isArray(captured.tags)))throw new Error('Rotation Library changed.');
           await (editor.client??owner.client).validateRotationSources(captured.definition.entries.map(entry=>entry.board),policy,check);check();
           const after=await (editor.client??owner.client).ownedPolicy();check();
           if(policy.collection!==after.collection||policy.policy_revision!==after.policy_revision||policy.generation!==after.generation||snapshot!==editor.draftSnapshot())throw new Error('Rotation Library changed.');
@@ -44,7 +47,8 @@ export class RotationHistoryTransfer{
           if(snapshot!==editor.draftSnapshot())throw new Error('Rotation draft changed.');
           const entries=editor.draftEntries(captured);
           const linked=preserveSavedIdentity&&captured.can_edit===true;
-          editor.saved=linked?{id:captured.id,revision:captured.revision,category_id:captured.category_id}:null;
+          editor.copyMetadata=copying?{private:captured.private,tags:[...captured.tags]}:null;
+          editor.saved=linked?{id:captured.id,revision:captured.revision,category_id:captured.category_id,private:captured.private}:null;
           editor.entries=entries;editor.selected=entries[0]?.id;
           editor.layout?.restoreDraftTiming?.();name.value=captured.name;frequency.value=captured.definition.frequency_minutes;duration.value=captured.definition.duration_minutes;
           if(linked){const category=field('[data-rotation-category]');if(category)category.value=captured.category_id;editor.markDraftClean();}

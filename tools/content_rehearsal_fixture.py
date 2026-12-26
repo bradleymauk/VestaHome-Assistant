@@ -29,7 +29,10 @@ def main():
     from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
     from custom_components.vestahome.domain.history import HistoryRecord, HistorySummary
     from custom_components.vestahome.domain.message import LogicalMessage
-    from custom_components.vestahome.history_installation import HistoryInstallation
+    from custom_components.vestahome.history_installation import (
+        PUBLICATION_DATABASE,
+        HistoryInstallation,
+    )
     from custom_components.vestahome.history_publication import publish_playground
     from custom_components.vestahome.library_installation import InstallationRepository
     from custom_components.vestahome.native_playground_authority import access
@@ -39,9 +42,10 @@ def main():
     library_path = data / "library.sqlite3"
     library = InstallationRepository(library_path)
     metadata = library.validate_startup()
-    history = HistoryInstallation(data / "history.sqlite3")
-    templates = TemplateStore(data / "templates.sqlite3")
-    schedules = ScheduleStore(data / "schedules.sqlite3")
+    publication_path = data / PUBLICATION_DATABASE
+    history = HistoryInstallation(publication_path)
+    templates = TemplateStore(library.repository, access(library.repository), lambda: None)
+    schedules = ScheduleStore(publication_path, history=history)
 
     def save(name, board):
         repository = library.repository
@@ -59,7 +63,8 @@ def main():
         if warning:
             raise ValueError("Unexpected synthetic board warning.")
         result = repository.execute(
-            actor,
+            actor.authority,
+            actor.actor,
             token,
             "create",
             arguments,

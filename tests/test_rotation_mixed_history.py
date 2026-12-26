@@ -7,7 +7,6 @@ from custom_components.vestahome.domain.history import HistoryRecord, HistorySum
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.domain.publication import PublishStatus
-from custom_components.vestahome.history_repository import HistoryRepository
 from tests import test_rotation_publication as fixture
 
 
@@ -20,6 +19,104 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
     api = fixture.RotationPublicationTests.api
     prepare_rotation = fixture.RotationPublicationTests.prepare_rotation
     execute_rotation = fixture.RotationPublicationTests.execute_rotation
+
+    async def test_note_virtual_history_survives_lost_execution_owner(self):
+        await self.check_history_authority(note=True, virtual=True)
+
+    async def test_flagship_virtual_history_survives_lost_execution_owner(self):
+        await self.check_history_authority(note=False, virtual=True)
+
+    async def test_note_physical_history_survives_lost_execution_owner(self):
+        await self.check_history_authority(note=True, virtual=False)
+
+    async def test_flagship_physical_history_survives_lost_execution_owner(self):
+        await self.check_history_authority(note=False, virtual=False)
+
+    async def check_history_authority(self, *, note, virtual):
+        from unittest.mock import patch
+
+        from custom_components.vestahome.domain.assistant_playground import (
+            VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
+        )
+        from custom_components.vestahome.domain.rotation_json import to_data
+        from custom_components.vestahome.history_installation import HistoryInstallation
+        from custom_components.vestahome.note_history_store import NoteHistoryStore
+        from tests.test_connected_rotation_host import ConnectedRotationTests
+        from tests.test_shared_settings import BOARD
+
+        product = {"product": "Note"} if note else {}
+        target = BOARD
+        if note and virtual:
+            target = VIRTUAL_NOTE_PLAYBACK_TARGET_ID
+            owner, rotation = ConnectedRotationTests.note_rotation(self)
+            history = await self.worker(lambda: self.store.history.repository)
+            owner._store = NoteHistoryStore(history, self.store, execute=self.worker)
+            await self.worker(owner._store.initialize_note_target)
+        elif note:
+            rotation = await fixture.RotationPublicationTests.physical_note(self)
+        else:
+            if virtual:
+                host, _, _, _, descriptor, _ = await ConnectedRotationTests.linked_flagship(self)
+                host.publications.context.resolve = host.resolve
+                target = descriptor.identity
+            rotation, _, _ = await self.rotation("controller")
+        operation = str(uuid4())
+        prepared = await self.api(
+            "controller",
+            "rotation_publish_prepare",
+            operation=operation,
+            target=target,
+            name="Checked rotation",
+            definition=to_data(rotation),
+            **product,
+        )
+        self.assertTrue((await self.execute_rotation(prepared, "controller"))["first_acknowledged"])
+
+        async def reopen():
+            installation = HistoryInstallation(self.store.path)
+            await self.worker(installation.validate_startup)
+            self.library.service._history = installation
+
+        with (
+            patch.object(self.library, "connected_rotations", None),
+            patch.object(self.library, "assistant_playground", None, create=True),
+        ):
+            await reopen()
+            self.assertNotIn("rotation_execution", await self.send("controller", "policy"))
+            page = await self.api("controller", "rotation_history_mixed")
+            (row,) = page["entries"]
+            paired = await self.api("alice", "history_list", **product)
+            (peer,) = paired["entries"]
+            source = "playground" if virtual else "physical"
+            self.assertEqual(row["identity"], operation)
+            self.assertEqual(peer["id"], operation)
+            for item in (row, peer):
+                self.assertEqual(item["kind"], "rotation")
+                self.assertEqual(item["author"], "VestaHome Assistant")
+                self.assertEqual(item["source"], source)
+            lookup = dict(identity=operation, revision=row["revision"], cursor=0, **product)
+            for actor in ("alice", "controller"):
+                point = await self.api(actor, "rotation_history_get", **lookup)
+                self.assertEqual(point["record"]["target"], target)
+                self.assertEqual([slot["slot"] for slot in point["slots"]], [0])
+            remove = dict(
+                operation=str(uuid4()),
+                snapshot=page["snapshot"],
+                identities=[row["id"]],
+                confirmed=True,
+            )
+            removed = await self.api("controller", "rotation_history_hide", **remove)
+            await reopen()
+            original = await self.api(
+                "controller", "rotation_history_hide", **remove, original_only=True
+            )
+            self.assertEqual(original["deletion"], removed["deletion"])
+            self.assertEqual((await self.api("alice", "history_list", **product))["entries"], [])
+            with self.assertRaisesRegex(LibraryError, "stale_rotation_history"):
+                await self.api("alice", "rotation_history_get", **lookup)
+        self.assertEqual(len(self.sends), int(not virtual))
+        receipt = await self.api("controller", "rotation_publish_original", operation=operation)
+        self.assertEqual(receipt["acknowledged_slots"], 1)
 
     async def test_history_list_projects_metadata_without_deserializing_run_definitions(self):
         from unittest.mock import patch
@@ -45,8 +142,8 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
         await self.execute_rotation(prepared, "controller")
 
         def seed():
-            history = HistoryRepository(self.directory / "history-retention.sqlite3")
-            state = history.create()
+            history = self.library.service._history.repository
+            state, _ = history.list_metadata()
             for index in range(30):
                 record = HistoryRecord(
                     HistorySummary(
@@ -62,7 +159,6 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
                 )
                 history.append(record, PublishStatus.ACKNOWLEDGED, state.revision)
                 state, _ = history.list_metadata()
-            self.library.service._history = history
 
         await self.worker(seed)
         page = await self.api("controller", "rotation_history_mixed")
@@ -84,8 +180,8 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
         await self.execute_rotation(prepared, "controller")
 
         def seed():
-            history = HistoryRepository(self.directory / "history-synthetic.sqlite3")
-            state = history.create()
+            history = self.library.service._history.repository
+            state, _ = history.list_metadata()
             row = HistoryRecord(
                 HistorySummary(
                     str(uuid4()),
@@ -97,7 +193,6 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
                 LogicalMessage.blank(),
             )
             history.append(row, PublishStatus.ACKNOWLEDGED, state.revision)
-            self.library.service._history = history
             return row.summary.identity
 
         single = await self.worker(seed)
@@ -150,8 +245,8 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
         definition = await fixture.RotationPublicationTests.physical_note(self)
 
         def seed():
-            history = HistoryRepository(self.directory / "history-with-note.sqlite3")
-            state = history.create()
+            history = self.library.service._history.repository
+            state, _ = history.list_metadata()
             record = HistoryRecord(
                 HistorySummary(
                     str(uuid4()),
@@ -163,11 +258,12 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
                 LogicalMessage.blank(),
             )
             history.append(record, PublishStatus.ACKNOWLEDGED, state.revision)
-            self.library.service._history = history
             return history
 
         history = await self.worker(seed)
-        note = NotePlayground(NoteHistoryStore(history, execute=self.worker))
+        adapter = NoteHistoryStore(history, self.store, execute=self.worker)
+        await self.worker(adapter.initialize_note_target)
+        note = NotePlayground(adapter)
         self.library.note_playground = note
 
         async def admitted():
@@ -250,7 +346,7 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
         from types import SimpleNamespace
 
         from custom_components.vestahome.gateway_approvals import ApprovalError
-        from custom_components.vestahome.rotation_mixed_history import connected_rows
+        from custom_components.vestahome.rotation_mixed_history import retained_rows
         from tests.test_connected_library import live
 
         owner = self.library.connected_rotations
@@ -279,11 +375,21 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
 
         fence = SimpleNamespace(claim=revoked)
         for product in ("Flagship", "Note"):
+            normal["entries"][0]["product"] = product
             with (
                 self.subTest(product=product),
                 self.assertRaisesRegex(LibraryError, "connected_unauthorized"),
             ):
-                await self.worker(partial(connected_rows, owner, normal, product, {}, fence, live))
+                await self.worker(
+                    partial(
+                        retained_rows,
+                        owner,
+                        normal,
+                        fence,
+                        live,
+                        owner.connected.history_authors(),
+                    )
+                )
             self.assertEqual(await self.worker(count_hidden), 0)
 
     async def test_mixed_history_rejects_noncontroller_and_stale_delete_snapshot(self):
@@ -337,8 +443,8 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
         await self.execute_rotation(prepared, "controller")
 
         def seed():
-            history = HistoryRepository(self.directory / "history-collision.sqlite3")
-            state = history.create()
+            history = self.library.service._history.repository
+            state, _ = history.list_metadata()
             history.append(
                 HistoryRecord(
                     HistorySummary(
@@ -353,7 +459,6 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
                 PublishStatus.ACKNOWLEDGED,
                 state.revision,
             )
-            self.library.service._history = history
 
         await self.worker(seed)
         page = await self.api("controller", "rotation_history_mixed")

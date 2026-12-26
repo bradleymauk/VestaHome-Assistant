@@ -32,7 +32,7 @@ for(const size of [64,128,200]){
     f.view.selection=new Set(f.view.filtered().slice(0,size).map(row=>row.id));f.view.list.scrollTop=420;
     const start=performance.now();await f.view.lifecycle('restore');rotation.push(performance.now()-start);
     assert.equal(f.state.executions,Math.ceil(size/64));assert.equal(f.view.filtered().length,1);assert.equal(f.view.list.scrollTop,420);assert.equal(f.owner.refreshes,0);
-    counts={writes:f.state.executions,reads:f.state.requests.filter(row=>!['prepare','execute'].includes(row.op)).length,metadataPages:f.state.requests.filter(row=>['rotation_items','rotation_categories'].includes(row.op)).length,fullRefreshes:f.owner.refreshes};
+    counts={writes:f.state.executions,reads:f.state.requests.filter(row=>!['prepare','execute','direct'].includes(row.op)).length,metadataPages:f.state.requests.filter(row=>['rotation_items','rotation_categories'].includes(row.op)).length,fullRefreshes:f.owner.refreshes};
   });
   results.push({surface:'rotations',action:'restore',records:size,medianMs:Number(median(rotation).toFixed(2)),...counts});
 }

@@ -22,6 +22,14 @@ platform unload preserving the runtime owner/state. Pinned source checks pass;
 these are NOT collected/executed on Windows. The parent HA_STOP_DEPLOYMENT_REGISTRY
 report separates installed readiness from this remaining Linux qualification.
 
+The decision in [#16](https://github.com/bradleymauk/VestaHome-Assistant/issues/16)
+keeps production in HA Core with the existing integration installation,
+updates, authorization, SQLite ownership and backup lifecycle. Keep the
+worker as a fault-injection fixture. Reconsider only for repeatable Core-wide
+stalls or a hard containment requirement. Require a supported supervisor and
+rollback, bounded authenticated communication, permission rechecks, single
+ownership of claims and receipts, and zero-resend recovery before any cutover.
+
 BACK-145's tests/ha_frontend/test_worker_isolation.py uses this same real HA
 HTTP/WebSocket fixture with a test-only async adapter waiting on an isolated
 synthetic child. A separate thread owns client/deadline clocks. Non-yielding,
@@ -85,7 +93,7 @@ rename a room and preserve entity-level overrides. They require the supported
 Linux harness below. The Windows foundation packet
 tests/test_board_room_lifecycle.py checks the actual NativeBoards adapter over
 disposable registry boundaries, including stale/deleted room and device guards;
-it does not execute HA's entity inheritance engine. TODO owns execution status.
+it does not execute HA's entity inheritance engine. Repository Issues track execution.
 
 `tests/ha/test_activity_sources.py` checks real physical/Playground Activity sensor
 registration, native device target expansion, owner entity renames and the raw
@@ -158,6 +166,30 @@ dependency compatibility. It never starts a server or accepts setup input.
 Build subprocesses get a minimal environment and private HOME/cache. No global
 environment, registry, system Python or HA settings are changed. CI permissions
 remain read-only; installation and test steps have bounded deadlines.
+
+## Native device routing and calendar selection
+
+Use the bootstrapped Linux environment above for a focused offline run.
+
+```sh
+artifacts/ha-env/bin/python -B -W error tools/run_ha_tests.py --native-targets
+```
+
+The selection requires the sibling trigger and registry naming cases by exact
+pytest node ID. It also runs the registered calendar service and room lifecycle
+modules. It retains the full runner's pinned environment, network denial,
+disposable storage, fatal warnings and no-skip checks.
+
+- With both Playground Activity feeds disabled, each synthetic publication or
+  Rotation start must reach only the matching target and event callback, both
+  before and after entry reload. Retained Activity must trigger no automation.
+- Rename each virtual device and each simulated physical product with assigned
+  rooms. Verify identities and rooms survive, the primary entry title respects
+  aliases and the explicit Note calendar override survives reload.
+
+The Windows foundation gate checks that the selectors resolve to authored
+tests. Record the Linux run separately. This selection covers neither installed
+clients nor physical devices and does not replace the full native suite.
 
 ## Native attribution lifecycle selection (BACK-078)
 
@@ -473,7 +505,7 @@ fake HTTP streams/statuses, deadline/cancellation and private-session release,
 entry load/error/unload, duplicate and concurrent endpoint admission, failed setup
 and retry. Happy-path flow tests stub entry setup separately; entry-hook tests
 exercise read/load/unload directly. No test starts a server, opens an external
-socket or supplies real keys. TODO.md owns current execution status; authoring a
+socket or supplies real keys. Repository Issues track execution. Authoring a
 test is not evidence of a hosted Linux pass. Pairing, sync, entities, ongoing
 reauthentication and deployment still need subsequent implementation. Coordinator
 tests now use real HA entry setup/unload and deterministic harness timer advancement,

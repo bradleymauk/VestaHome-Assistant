@@ -466,7 +466,10 @@ class RefreshAdapterTests(unittest.IsolatedAsyncioTestCase):
             )
 
     def test_native_capabilities_advertise_only_composed_observation_without_library_open(self):
-        from custom_components.vestahome.frontend_targets import shared_execution_required
+        from custom_components.vestahome.frontend_targets import (
+            shared_execution_required,
+            workspace_routes,
+        )
 
         namespace = dict(
             __package__="custom_components.vestahome",
@@ -478,7 +481,8 @@ class RefreshAdapterTests(unittest.IsolatedAsyncioTestCase):
             probatio=SimpleNamespace(Required=lambda value: value),
             CAPABILITIES_COMMAND="vestahome/capabilities",
             DOMAIN="vestahome",
-            native_target_identities=lambda _hass: {},
+            CONF_PLAYGROUND="playground",
+            workspace_routes=workspace_routes,
             shared_execution_required=shared_execution_required,
             workspace_metadata=lambda: {},
             board_display_name=lambda _hass, entry: entry.entry_id,

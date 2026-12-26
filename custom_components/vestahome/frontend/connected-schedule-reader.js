@@ -51,7 +51,7 @@ export function connectedScheduleRow(row,{payload=false,virtualNote=false}={}){
   require(!row.redacted||row.private);
   require(!row.private||row.redacted||row.own_group&&(virtualNote||row.creator_computer==='vestahome_assistant'&&row.author==='VestaHome Assistant'&&row.content_kind==='rotation'));
   require(optional(row.author,100)&&optional(row.creator_computer,128)&&(row.author_accent===null||/^#[0-9a-fA-F]{6}$/.test(row.author_accent)));
-  if(row.redacted)require(row.private&&!row.own_group&&!row.can_edit&&row.author===null&&row.author_accent===null&&row.creator_computer===null&&row.reason==='');
+  if(row.redacted)require(row.private&&!row.own_group&&!row.can_edit&&row.author===null&&row.author_accent===null&&row.creator_computer===null&&row.last_saver==null&&row.reason==='');
   if(Object.hasOwn(row,'can_retime'))require((virtualNote&&row.can_retime===false||!row.can_edit&&!row.own_group)&&typeof row.can_retime==='boolean');
   if(!payload||row.redacted)require(!Object.hasOwn(row,'message')&&!Object.hasOwn(row,'options'));
   return row;

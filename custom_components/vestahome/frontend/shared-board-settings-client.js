@@ -11,14 +11,6 @@ const require=value=>{if(!value)throw Error(T.unavailable);};
 const uuid=value=>typeof value==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value)&&value!=='00000000-0000-0000-0000-000000000000';
 const counter=value=>typeof value==='string'&&/^[1-9][0-9]{0,18}$/.test(value)&&BigInt(value)<2n**63n;
 const label=value=>typeof value==='string'&&value.length>0&&value.length<=100&&value.trim()===value&&!/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value);
-export function sharedBoardDraft(profile,values){
-  const input=values.endpoint.trim(),bare=!input.includes('://');
-  require(input.length<=2048&&!/[\s\\]/u.test(input)&&!input.endsWith(':')&&(!bare||!input.includes('/')));
-  const url=new URL(bare?`http://${input}`:input);
-  require(url.protocol==='http:'&&!url.username&&!url.password&&!url.search&&!url.hash&&url.pathname==='/');
-  if(bare&&!input.includes(':'))url.port='7000';
-  return sharedBoardProfile({...profile,...values,name:values.name.trim(),location:values.location.trim(),endpoint:url.origin});
-}
 export function sharedBoardProfile(row){
   require(exact(row,['board','board_id','name','location','endpoint','device_type','provider','appearance','special_bit'])&&uuid(row.board)&&typeof row.board_id==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(row.board_id)&&label(row.name)&&label(row.location)&&row.provider==='Local'&&['Black','White'].includes(row.appearance));
   require(row.device_type==='Note'?row.special_bit==='Heart':row.device_type==='Flagship'&&['Heart','Degree'].includes(row.special_bit));
@@ -53,11 +45,21 @@ export class SharedBoardSettingsClient{
     return this.commit(this.capture({initialize:true,collection:current.collection}),
       'board_settings_initialize',{collection:current.collection,review:current.review,confirmed:true});
   }
-  async save(profile){
+  async synchronizeNative(previous,entry_id,native_revision,check){
+    const current=this.current,scope=this.scope;
+    require(!this.pending&&this.sameConnection(scope)&&current?.state==='ready'&&current.available.includes(previous.board));
+    const review={entry_id,native_revision};
+    const proposed=sharedBoardProfile(await this.call('board_settings_native',{...review,board:previous.board,collection:current.collection,revision:current.snapshot.revision},scope));
+    check();
+    require(this.current===current&&this.scope===scope&&this.sameConnection(scope)&&proposed.board===previous.board
+      &&proposed.board_id===previous.board_id&&proposed.device_type===previous.device_type);
+    if(stable(proposed)!==stable(previous))await this.save(proposed,review);
+  }
+  async save(profile,{entry_id,native_revision}){
     const current=this.current;require(!this.pending&&this.sameConnection(this.scope)&&current?.state==='ready'&&current.available.includes(profile.board));profile=sharedBoardProfile(profile);
     const previous=current.snapshot.boards.find(row=>row.board===profile.board);require(previous&&previous.board_id===profile.board_id&&JSON.stringify(previous)!==JSON.stringify(profile));
     const pending=this.propose(current,current.snapshot.boards.map(row=>row.board===profile.board?profile:row));
-    return this.commit(pending,'board_settings_update',{collection:pending.collection,operation:pending.operation,revision:current.snapshot.revision,profile,confirmed:true});
+    return this.commit(pending,'board_settings_update',{collection:pending.collection,operation:pending.operation,revision:current.snapshot.revision,entry_id,native_revision,profile,confirmed:true});
   }
   propose(current,boards){return this.capture({operation:createUuid(),collection:current.collection,
     expected:Object.freeze({...current.snapshot,revision:String(BigInt(current.snapshot.revision)+1n),boards:Object.freeze(boards)})});}

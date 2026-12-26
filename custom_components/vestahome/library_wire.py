@@ -114,6 +114,9 @@ def parse(payload):
         raise LibraryError("invalid_library_request") from None
 
 
+DIRECT_EDITS = frozenset({"rename", "move", "edit", "rotation_rename", "rotation_move"})
+
+
 def connected_mutation(value, read_arguments, *, note=False):
     """Read the common v2 reservation/commit envelope before product command admission."""
     op = value["op"]
@@ -121,7 +124,12 @@ def connected_mutation(value, read_arguments, *, note=False):
     if note:
         required.add("product")
     optional = {"rejections"}
-    if op == "execute":
+    if op == "direct":
+        if type(value.get("command")) is not str or value["command"] not in DIRECT_EDITS:
+            raise LibraryError("invalid_operation")
+        required |= {"nonce", "policy_revision"}
+        optional.add("delta")
+    elif op == "execute":
         required |= {"token", "confirmed"}
         command = value["command"]
         if (
@@ -155,7 +163,14 @@ def connected_mutation(value, read_arguments, *, note=False):
         selection_revisions = tuple(
             counter(revision, positive=True) for revision in selection_revisions
         )
-    arguments_value = read_arguments(command, arguments_value)
+    if type(command) is str and command.startswith("rotation_"):
+        from .rotation_commands import arguments as rotation_arguments
+
+        arguments_value = rotation_arguments(
+            command, arguments_value, product="Note" if note else "Flagship"
+        )
+    else:
+        arguments_value = read_arguments(command, arguments_value)
     if selection_revisions is not None:
         identities = arguments_value["identities"]
         if len(identities) != len(selection_revisions) or len(set(identities)) != len(identities):
@@ -173,17 +188,18 @@ def connected_mutation(value, read_arguments, *, note=False):
     if level:
         result["rejections"] = level
     if "policy_revision" in value:
-        if not note and command not in {"move", "rotation_move"}:
-            raise LibraryError("invalid_operation")
         result["policy_revision"] = counter(value["policy_revision"])
-    if op == "execute":
+    if op == "direct":
+        result["nonce"] = _identity(value["nonce"])
+        result["token"] = None
+    elif op == "execute":
         if type(value["confirmed"]) is not bool:
             raise LibraryError("invalid_operation")
         result.update(token=token(value["token"]), confirmed=value["confirmed"])
-        if "delta" in value:
-            if type(value["delta"]) is not int or value["delta"] != 1:
-                raise LibraryError("invalid_operation")
-            result["delta"] = 1
+    if "delta" in value:
+        if type(value["delta"]) is not int or value["delta"] != 1:
+            raise LibraryError("invalid_operation")
+        result["delta"] = 1
     return result
 
 

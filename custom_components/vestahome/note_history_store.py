@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
 
-from .board_settings_store import ATTACHED_SCHEMA, BoardSettingsStore
+from .board_settings_store import BoardSettingsStore
 from .domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
 from .domain.board_settings import BoardSettingsError
 from .domain.history import NOTE_HISTORY_TARGET, HistoryError
@@ -15,24 +15,34 @@ from .domain.scheduling import ScheduleError
 from .history_publication import settle_publication
 from .note_playground import NotePlayground
 from .note_target_settings import read_target, write_target
-from .publication_originals import PublicationOriginals
+from .publication_originals import read_revision, retain_revision
 from .schedule_store import due_civil_bound, note_rotation_reservations
 from .virtual_board_current import read_frame, write_frame
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class DueNoteOccurrences:
     before: str
     occurrences: frozenset[tuple[str, str, str]]
-    rotation_reservations: frozenset[datetime]
+    rotation_reservations: frozenset[tuple[str, int, datetime]]
+    displaced: tuple[tuple[dict, object | None], ...] = ()
+    settled_at: datetime | None = None
+
+    def demand_reservations(self, entries, observed):
+        """Reject stale winners after either side of a collision changed."""
+        if not self.occurrences:
+            return
+        captured = note_rotation_reservations(
+            {"entries": [row for row in entries if row["state"] == "active"]}
+        )
+        if {row for row in captured if row[2] <= observed} != {
+            row for row in self.rotation_reservations if row[2] <= observed
+        }:
+            raise ScheduleError("stale_note_history_state")
 
 
 def read_note_state(connection, state):
-    preferences = (
-        read_target(connection, ATTACHED_SCHEMA)
-        if any(row[1] == ATTACHED_SCHEMA for row in connection.execute("PRAGMA database_list"))
-        else None
-    )
+    preferences = read_target(connection)
     current = read_frame(connection, "Note")
     if preferences is None and current is None:
         return None
@@ -42,23 +52,15 @@ def read_note_state(connection, state):
 
 
 def _empty_note_state():
-    return {"revision": 0, "frame": NoteMessage.blank().to_data(), "schedules": []}
+    return {"revision": 0, "schedule_revision": 0, "frame": NoteMessage.blank().to_data()}
 
 
-def validate_backup_binding(repository, state, ledger, settings):
-    """Validate the stopped or copied participants without changing any store."""
-    if state is None:
-        snapshot = settings.backup_snapshot()
-        if "note_entries" in ledger or snapshot is not None and snapshot[1] is not None:
-            raise HistoryError("invalid_note_schedule_ledger")
-        return
-    data = repository._run(
-        read_note_state,
-        prepare=lambda connection: settings.attach_note_target(connection, repository._path),
-    )
-    if data is None and "note_entries" not in ledger:
-        return
-    _bound_note_data(data or {}, ledger)
+def validate_backup_binding(connection, state, ledger):
+    """Validate the Note row and exact target originals under the publication snapshot."""
+    data = read_note_state(connection, state)
+    if data is not None or "note_entries" in ledger:
+        _bound_note_data(data or {}, ledger)
+    return BoardSettingsStore.backup_snapshot(connection)
 
 
 def _bound_note_data(data, ledger, *, schedule_metadata=False):
@@ -85,23 +87,18 @@ async def open_installed_note(
     publication_activity=None,
     publication_status=None,
 ):
-    """Bind the installed virtual board to fresh or restored shared stores."""
+    """Bind the installed virtual board to the registered publication store."""
     history = service._history_owner()
     schedules = service._schedules
 
     def select():
-        ledger = schedules.read_snapshot()
-        try:
-            repository = history.repository
-        except HistoryError:
-            if "note_entries" in ledger:
-                history.validate_startup()
-            else:
-                history.prepare_capture()
-            repository = history.repository
-        repository.validate_startup()
+        if schedules is None or schedules.path != history._store._path:
+            raise HistoryError("invalid_note_schedule_ledger")
+        history.prepare_capture()
+        repository = history.repository
         adapter = NoteHistoryStore(repository, schedules, execute=service._call)
-        data = repository._run(read_note_state, prepare=adapter._prepare_settings)
+        data = repository._run(read_note_state)
+        ledger = schedules.read_snapshot()
         if data is not None:
             _bound_note_data(data, ledger)
         elif "note_entries" in ledger:
@@ -124,13 +121,26 @@ async def open_installed_note(
     return owner
 
 
+class UnavailableNoteStore:
+    """Refuse every read when the installed participant could not be verified."""
+
+    async def async_load(self, *args, **kwargs):
+        raise HistoryError("invalid_note_schedule_ledger")
+
+    async_load_current = async_load
+    async_load_preferences = async_load
+    async_load_for_dispatch = async_load
+    async_load_schedule_read = async_load
+    async_read_current_original = async_load
+
+
 class NoteHistoryStore:
     """Persist typed Note state on the shared History and Schedule transaction."""
 
-    def __init__(self, repository, schedule_ledger=None, *, execute=asyncio.to_thread):
+    def __init__(self, repository, schedule_ledger, *, execute=asyncio.to_thread):
+        if schedule_ledger is None or schedule_ledger.path != repository._path:
+            raise HistoryError("invalid_note_schedule_ledger")
         self._repository = repository
-        self._settings = BoardSettingsStore.for_content(repository._path.parent)
-        self._publications = PublicationOriginals(repository._path.parent)
         self._schedule_ledger = schedule_ledger
         self._execute = execute
         self._observed = None
@@ -145,33 +155,44 @@ class NoteHistoryStore:
         self._remember(payload, data)
         return data
 
-    async def async_load_current(self):
-        def load(connection, state):
-            if self._schedule_ledger is None or self._schedule_ledger.store_id is None:
-                return self._read(connection, state)[2]
-            try:
-                identity = self._schedule_ledger.read_attached_identity(connection)
-            except OSError, ScheduleError:
-                raise HistoryError("invalid_note_schedule_ledger") from None
-            data = read_note_state(connection, state) or {}
-            if (
-                data.get("schedule_ledger") != identity
-                or "schedules" in data
-                or "schedule_receipts" in data
-            ):
-                raise HistoryError("invalid_note_schedule_ledger")
-            return data
+    def _require_binding(self, connection, data):
+        try:
+            identity = self._schedule_ledger.read_identity_in_transaction(connection)
+        except OSError, ScheduleError:
+            raise HistoryError("invalid_note_schedule_ledger") from None
+        if data.get("schedule_ledger") != identity:
+            raise HistoryError("invalid_note_schedule_ledger")
 
-        return await self._execute(partial(self._repository._run, load, prepare=self._prepare))
+    def _read_current(self, connection, state):
+        data = read_note_state(connection, state) or {}
+        self._require_binding(connection, data)
+        return data
+
+    async def async_load_current(self):
+        return await self._execute(
+            partial(self._repository._run, self._read_current, prepare=self._prepare)
+        )
+
+    def _preferences(self, connection, state):
+        row = read_target(connection)
+        if row is None or row[0] != state.store_id:
+            raise HistoryError("invalid_history_store")
+        self._require_binding(connection, row[1])
+        return row[1]
+
+    async def async_load_preferences(self):
+        return await self._execute(
+            partial(self._repository._run, self._preferences, prepare=self._prepare)
+        )
 
     async def async_load_for_dispatch(self, now, *, review_active=False):
-        if self._schedule_ledger is None:
-            return None, None
         before = due_civil_bound(now)
 
         def load(connection, state):
-            self._schedule_ledger.read_attached_identity(connection)
-            candidates = self._schedule_ledger.attached_virtual_note_due(connection, before)
+            self._schedule_ledger.read_identity_in_transaction(connection)
+            candidates = self._schedule_ledger.read_virtual_note_due_in_transaction(
+                connection, before
+            )
             if not candidates and not review_active:
                 return None, None, None
             payload, ledger, data = self._read(
@@ -188,52 +209,40 @@ class NoteHistoryStore:
 
     async def async_read_original(self, owner):
         """Read one exact owner key without loading any Schedule or Current data."""
-        joined = False
+        return await self._read_original_snapshot(owner, include_current=False)
 
-        def prepare(connection):
-            nonlocal joined
-            self._prepare_settings(connection)
-            joined = self._publications.attach_if_present(connection)
+    async def async_read_current_original(self, owner):
+        """Read Current and its exact original from one admitted SQLite snapshot."""
+        return await self._read_original_snapshot(owner, include_current=True)
 
-        def read(connection, _state):
-            return self._read_original(connection, owner, joined)
+    async def _read_original_snapshot(self, owner, *, include_current):
+        prepare = self._prepare if include_current else None
+
+        def read(connection, state):
+            if include_current:
+                current = self._read_current(connection, state)
+                return current, self._read_original(connection, owner)
+            return self._read_original(connection, owner)
 
         return await self._execute(partial(self._repository._run, read, prepare=prepare))
 
-    def _read_original(self, connection, owner, publication_joined):
+    def _read_original(self, connection, owner):
         try:
-            settings = (
-                self._settings.read_target_original(connection, ATTACHED_SCHEMA, owner)
-                if any(
-                    row[1] == ATTACHED_SCHEMA for row in connection.execute("PRAGMA database_list")
-                )
-                else None
-            )
+            settings = BoardSettingsStore.read_target_original(connection, owner)
         except BoardSettingsError:
             raise HistoryError("invalid_history_store") from None
-        publication = (
-            self._publications.read_revision_attached(connection, owner)
-            if publication_joined
-            else None
-        )
+        publication = read_revision(connection, owner)
         if settings is not None and publication is not None:
             raise HistoryError("invalid_history_store")
         return settings if settings is not None else publication
 
-    async def async_load_schedule_metadata(self):
-        if self._schedule_ledger is None:
-            return None
-        return await self.async_load_schedule_read(metadata=True)
-
     async def async_load_schedule_read(self, *, entry=None, original=None, metadata=False):
         """Read Schedule data without replacing the snapshot held by a writer."""
-        if self._schedule_ledger is None:
-            return await self.async_load()
 
         def load(connection, state):
             payload = read_note_state(connection, state)
             try:
-                ledger = self._schedule_ledger.read_attached_target(
+                ledger = self._schedule_ledger.read_target_in_transaction(
                     connection,
                     VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
                     content_kind="board",
@@ -263,11 +272,11 @@ class NoteHistoryStore:
         activity=(),
         original=None,
         permit_original=None,
+        replacement=None,
     ):
         if "receipts" in data:
             raise HistoryError("invalid_history_store")
-        proof = {} if original is None else {"receipts": [original]}
-        NotePlayground.validate_storage(data | proof)
+        NotePlayground.validate_storage(data, original=original)
         expected = self._observed
         previous, previous_rows = expected or (None, [])
         previous_data = previous or {}
@@ -288,30 +297,17 @@ class NoteHistoryStore:
         if (
             data["revision"] != (previous_data.get("revision") or 0)
             or data["visible"] != previous_data.get("visible", True)
-            or data["favorite"] != previous_data.get("favorite", False)
             or data.get("profile") != previous_data.get("profile")
         ):
             scopes += ("note_current",)
         hiding = previous_data.get("visible", True) and not data["visible"]
         if startup_clear is not None and (
-            not hiding
-            or self._schedule_ledger is None
-            or startup_clear[0].path != self._settings.path
+            not hiding or startup_clear[0].path != self._repository._path
         ):
             raise HistoryError("stale_note_history_state")
 
         if any(record.summary.target_id != NOTE_HISTORY_TARGET for record in captures):
             raise HistoryError("invalid_history_record")
-
-        publication_joined = False
-
-        def prepare(connection):
-            nonlocal publication_joined
-            self._prepare(connection, create=expected is not None and expected[0] is None)
-            if original is not None:
-                if "kind" not in original:
-                    self._publications.ensure()
-                publication_joined = self._publications.attach_if_present(connection)
 
         def write_current(connection, state):
             nonlocal scopes
@@ -324,56 +320,47 @@ class NoteHistoryStore:
             )
             if expected is None or previous != expected[0]:
                 raise HistoryError("stale_note_history_state")
-            if ledger is not None:
-                try:
-                    paused = self._schedule_ledger.apply_virtual_note_change(
-                        connection,
-                        ledger,
-                        data["schedules"],
-                        data.get("schedule_receipts", []) if dispatch_due is None else None,
-                        hiding=hiding,
-                        reservation=reservation,
-                        due=dispatch_due,
-                    )
-                except ScheduleError as error:
-                    if error.code == "stale_note_history_state":
-                        raise HistoryError("stale_note_history_state") from None
-                    raise
-                if paused:
-                    scopes += ("schedules",)
-            elif dispatch_due is not None or data["schedules"] or data.get("schedule_receipts"):
-                raise HistoryError("stale_note_history_state")
+            try:
+                paused = self._schedule_ledger.apply_virtual_note_change(
+                    connection,
+                    ledger,
+                    data["schedules"],
+                    data.get("schedule_receipts", []) if dispatch_due is None else None,
+                    hiding=hiding,
+                    reservation=reservation,
+                    due=dispatch_due,
+                )
+            except ScheduleError as error:
+                if error.code == "stale_note_history_state":
+                    raise HistoryError("stale_note_history_state") from None
+                raise
+            if paused:
+                scopes += ("schedules",)
             if startup_clear is not None:
                 store, previous_intent, intent = startup_clear
                 store.settle_hidden_note_startup(connection, previous_intent, intent)
             if original is not None:
-                if (
-                    self._read_original(connection, original["owner"], publication_joined)
-                    is not None
-                ):
+                if self._read_original(connection, original["owner"]) is not None:
                     raise HistoryError("stale_note_history_state")
                 if "kind" in original:
                     try:
-                        self._settings.retain_target_original(connection, ATTACHED_SCHEMA, original)
+                        BoardSettingsStore.retain_target_original(connection, original)
                     except BoardSettingsError:
                         raise HistoryError("history_unavailable") from None
                 else:
-                    self._publications.retain_revision_attached(connection, original)
-            self._write_state(
-                connection,
-                state,
-                data if ledger is None else self._playground_state(data, ledger),
-            )
+                    retain_revision(connection, original)
+            self._write_state(connection, state, self._playground_state(data, ledger))
 
         save = partial(
             settle_publication,
             self._repository,
             write_current,
             captures=captures,
-            prepare=prepare,
+            prepare=self._prepare,
             before_commit=before_commit,
             refresh_scope=lambda: scopes,
             rotation=rotation,
+            replacement=replacement,
             activity=activity,
             original=permit_original,
         )
@@ -381,8 +368,6 @@ class NoteHistoryStore:
 
     def initialize_note_target(self):
         """Bind blank Note Current to the shared Schedule store."""
-        if self._schedule_ledger is None:
-            raise HistoryError("invalid_note_schedule_ledger")
 
         def initialize(connection, state):
             ledger = self._read_ledger(connection)
@@ -397,45 +382,26 @@ class NoteHistoryStore:
             )
             self._repository._advance(connection, state, state.revision)
 
-        self._repository._run(initialize, write=True, prepare=partial(self._prepare, create=True))
+        self._repository._run(initialize, write=True, prepare=self._prepare)
 
     def _read(self, connection, state, *, rotations=False, include_originals=True):
         payload = read_note_state(connection, state)
         data = payload or {}
-        if self._schedule_ledger is None:
-            if "schedule_ledger" in data:
-                raise HistoryError("invalid_note_schedule_ledger")
-            return (
-                payload,
-                None,
-                data | {"schedules": []} if payload is not None else None,
-            )
         ledger = self._read_ledger(
             connection, rotations=rotations, include_originals=include_originals
         )
         data = _bound_note_data(data, ledger)
         return payload, ledger, data
 
-    def _prepare(self, connection, *, create=False):
-        self._prepare_settings(connection, create=create)
-        if self._schedule_ledger is None:
-            return
+    def _prepare(self, connection):
         try:
-            self._schedule_ledger.attach_to_history_transaction(connection, self._repository._path)
+            self._schedule_ledger.demand_history_connection(connection, self._repository._path)
         except ScheduleError:
             raise HistoryError("invalid_note_schedule_ledger") from None
 
-    def _prepare_settings(self, connection, *, create=False):
-        try:
-            if create:
-                self._settings.ensure()
-            self._settings.attach_note_target(connection, self._repository._path)
-        except BoardSettingsError:
-            raise HistoryError("invalid_history_store") from None
-
     def _read_ledger(self, connection, *, rotations=False, include_originals=True):
         try:
-            return self._schedule_ledger.read_attached_target(
+            return self._schedule_ledger.read_target_in_transaction(
                 connection,
                 VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
                 content_kind="board",
@@ -456,4 +422,4 @@ class NoteHistoryStore:
     def _write_state(connection, state, data):
         frame, *_ = NotePlayground.validate_storage(data)
         write_frame(connection, frame)
-        write_target(connection, ATTACHED_SCHEMA, state.store_id, data)
+        write_target(connection, state.store_id, data)

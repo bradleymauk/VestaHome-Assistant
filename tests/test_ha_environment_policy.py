@@ -1,5 +1,6 @@
 """Offline admission checks for Linux environment tooling; no HA imports."""
 
+import ast
 import socket
 import tempfile
 import unittest
@@ -45,11 +46,12 @@ class HaEnvironmentPolicyTests(unittest.TestCase):
                 self.assertEqual(step["if"], normal)
         self.assertEqual(workflow["permissions"], {"contents": "read"})
 
-    def test_native_attribution_selection_keeps_fixed_path_and_isolation_guards(self):
+    def test_native_selections_keep_fixed_paths_and_isolation_guards(self):
         for arguments, selected in (
             ([], "tests/ha"),
             (["--coverage"], "tests/ha"),
             (["--native-attribution"], "tests/ha/test_native_attribution.py"),
+            (["--native-targets"], run_ha_tests.NATIVE_TARGETS),
         ):
             with self.subTest(arguments=arguments), tempfile.TemporaryDirectory() as temporary:
                 with (
@@ -79,9 +81,25 @@ class HaEnvironmentPolicyTests(unittest.TestCase):
             run_ha_tests, "check_environment", side_effect=ValueError("Pinned Linux required")
         ):
             with patch.object(run_ha_tests, "run_required_tests") as required:
-                with self.assertRaises(ValueError):
-                    run_ha_tests.main(["--native-attribution"])
+                for option in ("--native-attribution", "--native-targets"):
+                    with self.assertRaises(ValueError):
+                        run_ha_tests.main([option])
                 required.assert_not_called()
+
+    def test_native_target_selection_matches_authored_fixtures_without_importing_ha(self):
+        for selector in run_ha_tests.NATIVE_TARGETS:
+            file, _, name = selector.partition("::")
+            source = ROOT / file
+            self.assertEqual(source.parent, ROOT / "tests/ha")
+            tree = ast.parse(source.read_text(encoding="utf-8"))
+            tests = {
+                item.name
+                for item in tree.body
+                if isinstance(item, ast.AsyncFunctionDef) and item.name.startswith("test_")
+            }
+            self.assertTrue(tests, file)
+            if name:
+                self.assertIn(name, tests, file)
 
     def test_upstream_warning_exception_does_not_hide_other_warnings(self):
         with patch.object(

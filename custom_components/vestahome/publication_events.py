@@ -51,18 +51,26 @@ class PublicationEvents:
 
         record(self.entry_id, outcome)
         try:
-            from .activity import CONTEXT
+            from .activity import CONTEXT, note_activity_entry
+            from .domain.history import NOTE_HISTORY_TARGET
+            from .native_board_events import emit_note_outcome
 
-            self.hass.bus.async_fire(
-                "vestahome_" + outcome,
-                dict(
-                    version=1,
-                    entry_id=self.entry_id,
-                    publication_id=publication_id,
-                    virtual=self.virtual,
-                ),
-                **({"context": CONTEXT.get()} if CONTEXT.get() is not None else {}),
-            )
+            if self.entry_id == NOTE_HISTORY_TARGET:
+                entry = note_activity_entry(self.hass)
+                if entry is None:
+                    return
+                emit_note_outcome(self.hass, entry.entry_id, outcome, CONTEXT.get())
+            else:
+                self.hass.bus.async_fire(
+                    "vestahome_" + outcome,
+                    dict(
+                        version=1,
+                        entry_id=self.entry_id,
+                        publication_id=publication_id,
+                        virtual=self.virtual,
+                    ),
+                    **({"context": CONTEXT.get()} if CONTEXT.get() is not None else {}),
+                )
         except Exception:
             # Event-bus delivery never reinterprets a provider ACK or store commit.
             _LOGGER.error("Publication outcome event could not be delivered.")
@@ -71,11 +79,19 @@ class PublicationEvents:
 
     def activity(self, outcome):
         from .activity import CONTEXT, emit, publication_activity_kind, publication_source
+        from .domain.history import NOTE_HISTORY_TARGET
 
         source = publication_source()
         kind = publication_activity_kind(outcome, source)
         if kind:
-            emit(self.hass, self.entry_id, kind, source=source, context=CONTEXT.get())
+            emit(
+                self.hass,
+                self.entry_id,
+                kind,
+                source=source,
+                context=CONTEXT.get(),
+                note=self.entry_id == NOTE_HISTORY_TARGET,
+            )
 
 
 class PublicationAttempt:

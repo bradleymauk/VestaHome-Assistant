@@ -30,21 +30,24 @@ class OperationResult:
     affected: int | None = None
 
 
-def reserve(records, fingerprint):
+def reserve(records, fingerprint, *, nonce=None, payload=None):
     connection = records.connection
     collection, sequence = connection.execute(
         "UPDATE collection SET operation_sequence=operation_sequence+1 WHERE singleton=1 "
         "RETURNING collection_id,operation_sequence"
     ).fetchone()
-    token = OperationToken(collection, sequence, str(uuid4()))
-    connection.execute("DELETE FROM receipts WHERE sequence<=?", (sequence - RECEIPT_WINDOW,))
+    token = OperationToken(
+        collection, sequence, str(uuid4()) if nonce is None else _identity(nonce)
+    )
+    if sequence > RECEIPT_WINDOW:
+        connection.execute("DELETE FROM receipts WHERE sequence<=?", (sequence - RECEIPT_WINDOW,))
     connection.execute(
-        "INSERT INTO receipts VALUES (?,?,?,NULL)", (sequence, token.nonce, fingerprint)
+        "INSERT INTO receipts VALUES (?,?,?,?)", (sequence, token.nonce, fingerprint, payload)
     )
     return token
 
 
-def lookup(records, token):
+def validate_token(token, collection, sequence):
     if (
         type(token) is not OperationToken
         or type(token.sequence) is not int
@@ -53,13 +56,19 @@ def lookup(records, token):
         raise LibraryError("invalid_operation_token")
     _identity(token.collection_id)
     _identity(token.nonce)
-    collection, sequence = records.connection.execute(
-        "SELECT collection_id,operation_sequence FROM collection WHERE singleton=1"
-    ).fetchone()
     if token.collection_id != collection or token.sequence > sequence:
         raise LibraryError("invalid_operation_token")
     if token.sequence <= sequence - RECEIPT_WINDOW:
         raise LibraryError("operation_expired")
+
+
+def lookup(records, token):
+    validate_token(
+        token,
+        *records.connection.execute(
+            "SELECT collection_id,operation_sequence FROM collection WHERE singleton=1"
+        ).fetchone(),
+    )
     row = records.connection.execute(
         "SELECT nonce,fingerprint,result FROM receipts WHERE sequence=?", (token.sequence,)
     ).fetchone()

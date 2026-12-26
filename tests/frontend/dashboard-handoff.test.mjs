@@ -18,7 +18,7 @@ test('Note cards and the workspace join the same read without borrowing the orig
 test('A Note card suggestion verifies the exact visible Note and discards a retired Current reply',async()=>{
   const f=hass(),calls=[];
   const frame={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))};
-  const reply={target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:1,visible:true,favorite:false,frame};
+  const reply={target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:1,visible:true,frame};
   f.value.callWS=async request=>{
     calls.push(request);
     if(request.type==='vestahome/capabilities')return {boards:[],logical_values:['Blank']};

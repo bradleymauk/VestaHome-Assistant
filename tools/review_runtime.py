@@ -7,7 +7,6 @@ import time
 from types import SimpleNamespace
 
 from custom_components.vestahome.board_management import BoardManagement
-from custom_components.vestahome.board_save_journal import BoardSaveJournal
 from custom_components.vestahome.board_save_transaction import CombinedBoardSave
 from custom_components.vestahome.board_settings_host import BoardSettingsHost
 from custom_components.vestahome.board_settings_store import BoardSettingsStore
@@ -17,7 +16,7 @@ from custom_components.vestahome.domain.publication import PublishStatus
 from custom_components.vestahome.history_capture import PublishHistory
 from custom_components.vestahome.library_host import DATA_KEY, LibraryHost
 from custom_components.vestahome.schedule_runtime import ScheduleRuntime
-from custom_components.vestahome.schedule_wire import NATIVE_SCHEDULE_MAX_BYTES, parse
+from custom_components.vestahome.schedule_wire import NativeSchedulePayload
 from custom_components.vestahome.transition_options import validate_transition
 
 
@@ -60,7 +59,6 @@ class ReviewRuntime:
         self,
         installation,
         history,
-        templates,
         schedules,
         worker,
         *,
@@ -74,7 +72,6 @@ class ReviewRuntime:
             installation,
             self.execute,
             history=history,
-            templates=templates,
             schedules=schedules,
         )
         self.service = self.library.service
@@ -110,7 +107,9 @@ class ReviewRuntime:
         self.owned_review = ReviewOwnedLibrary(self)
         if shared_targets:
             self.loop.run_until_complete(self.owned_review.start())
-        self.board_settings = BoardSettingsHost(BoardSettingsStore(settings_directory))
+        self.board_settings = BoardSettingsHost(
+            BoardSettingsStore(installation.database._path.parent)
+        )
         from tools.review_boards import ReviewBoards
 
         self.native_boards = ReviewBoards()
@@ -121,7 +120,6 @@ class ReviewRuntime:
             self.board_settings,
             CombinedBoardSave(
                 self.board_settings.store,
-                BoardSaveJournal(str(settings_directory) + "-transactions"),
                 self.execute,
                 self.native_boards,
             ),
@@ -175,7 +173,9 @@ class ReviewRuntime:
             current = await self.service.async_get_playground()
             if admission:
                 admission()
-            await self.capture.async_virtual(self.capture.prepare(message), current.revision)
+            await self.capture.async_virtual(
+                self.capture.prepare(message), current.revision, admission=admission
+            )
         else:
             # The connected fixture fakes only provider I/O. Its Library has no
             # legacy Playground store; rotations retain their own slot evidence.
@@ -270,7 +270,8 @@ class ReviewRuntime:
 
             return {"name": ASSISTANT_NAME}
         if kind == "vestahome/board_management":
-            request = None if command["action"] == "read" else parse_request(command["settings"])
+            reading = command["action"] in ("read", "read_workspace")
+            request = None if reading else parse_request(command["settings"])
             management = self.board_settings.management
             return await self.board_settings.run_management(
                 lambda: management.dispatch(command["action"], request, lambda: None)
@@ -278,8 +279,6 @@ class ReviewRuntime:
         if kind == "vestahome/review_native_api":
             return self.native_boards.api(command["method"], command["path"], command.get("data"))
         if kind == "vestahome/templates":
-            from types import SimpleNamespace
-
             from custom_components.vestahome.connected_mixed_recovery import templates_request
 
             payload = await templates_request(
@@ -294,14 +293,13 @@ class ReviewRuntime:
         if kind == "vestahome/history":
             return {"payload": await self.service.async_history_request(command["payload"])}
         if kind == "vestahome/schedules":
-            request = parse(
-                command["payload"], maximum_bytes=NATIVE_SCHEDULE_MAX_BYTES, native_original=True
-            )
+            payload = NativeSchedulePayload(command["payload"])
+            request = payload.schedule
             if request["op"] == "publish_now":
-                result = await self.scheduler.manual(command["payload"])
+                result = await self.scheduler.manual(payload)
             else:
                 result = await self.service.async_schedule_request(
-                    command["payload"], "UTC", actor="synthetic-user"
+                    payload, "UTC", actor="synthetic-user"
                 )
                 if request["op"] == "quiet":
                     self.scheduler.invalidate()
@@ -312,8 +310,42 @@ class ReviewRuntime:
                 for key in ("strategy", "step_size", "step_interval_ms")
                 if key in command
             }
-            await self.async_publish(LogicalMessage.from_json(command.get("message")), **options)
-            return {"publish_status": "acknowledged", "virtual": True}
+            from custom_components.vestahome.native_publication import publish_native_frame
+
+            validate_transition(**options)
+            target = SimpleNamespace(
+                virtual=True, atomic_schedule_settlement=True, async_publish=self.async_publish
+            )
+            await publish_native_frame(
+                SimpleNamespace(data={DATA_KEY: SimpleNamespace(service=self.service)}),
+                command["entry_id"],
+                self,
+                target,
+                LogicalMessage.from_json(command.get("message")),
+                product="Flagship",
+                lookup=lambda: (self, target),
+                authorize=lambda: None,
+                actor="synthetic-user",
+                operation=command["operation"],
+                options=options,
+            )
+            return {
+                "publish_status": "acknowledged",
+                "virtual": True,
+                "operation": command["operation"],
+            }
+        if kind == "vestahome/current" and "operation" in command:
+            from custom_components.vestahome.native_publication_original import lookup
+
+            state = await lookup(
+                self.service,
+                command["operation"],
+                "synthetic-user",
+                command["entry_id"],
+                "Flagship",
+                True,
+            )
+            return dict(state=state, operation=command["operation"], entry_id=command["entry_id"])
         return await self.current()
 
     def close(self):

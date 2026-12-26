@@ -153,6 +153,7 @@ class ActivityPlatformLifecycleTests(unittest.IsolatedAsyncioTestCase):
             data={CONF_PLAYGROUND: True},
             runtime_data=None,
             async_on_unload=Mock(),
+            add_update_listener=Mock(),
         )
         modules = {
             "homeassistant.const": NS(
@@ -169,7 +170,9 @@ class ActivityPlatformLifecycleTests(unittest.IsolatedAsyncioTestCase):
             "custom_components.vestahome.playground": NS(
                 PlaygroundCoordinator=Mock(return_value=coordinator)
             ),
-            "custom_components.vestahome.playground_presentation": NS(board_display_name=Mock()),
+            "custom_components.vestahome.playground_presentation": NS(
+                board_display_name=Mock(), sync_entry_device_name=Mock()
+            ),
             "custom_components.vestahome.publish_actions_host": NS(KEY="actions"),
             "custom_components.vestahome.setup_diagnostics": NS(setup_stage=Mock()),
             "custom_components.vestahome.platform_setup": NS(forward=forward),
@@ -188,6 +191,7 @@ class ActivityPlatformLifecycleTests(unittest.IsolatedAsyncioTestCase):
                 unload.assert_awaited_once_with(entry, ("sensor", "calendar"))
             else:
                 self.assertTrue(await setup(hass, entry))
+                entry.async_on_unload.assert_any_call(entry.add_update_listener.return_value)
                 forward.assert_awaited_once_with(hass, entry, ("sensor", "calendar"))
                 teardown = production_body(
                     ROOT / "__init__.py",

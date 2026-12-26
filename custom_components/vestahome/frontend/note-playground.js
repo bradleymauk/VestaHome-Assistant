@@ -1,8 +1,9 @@
 import {operationUuid} from './operation-uuid.js';
-import {VIRTUAL_NOTE_DISPLAY_NAME,VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,readCurrentNote,readNoteSnapshot,writeReviewedNotePreference} from './note-board-settings.js';
+import {noteBoardIdentity,VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,readCurrentNote,readNoteSnapshot} from './note-board-settings.js';
 import {Draft,validateMessage} from './editor.js';
 import {sha256} from './sha256.js';
-import {settleReviewedOriginal,readOriginalCheckpoint,retainOriginalCheckpoint,forgetOriginalCheckpoint} from './original-checkpoint.js';
+import {captureBrowserAuthority} from './record-read-scope.js';
+import {settleReviewedOriginal,readOriginalCheckpoint,requireOriginalCheckpoint,forgetOriginalCheckpoint,directPublication} from './original-checkpoint.js';
 
 // The workspace owns controls and layout. This owner fences the exact Note
 // session and uses the same revision-checked current and send operations.
@@ -17,11 +18,11 @@ export class NotePlayground {
     this.glyphs=Object.fromEntries(Object.entries(glyphs).filter(([,value])=>this.values.has(value)));
     this.glyphs['♥']='Heart';
     this.draft=this.virtualDraft=new Draft(this.glyphs,'Note');
+    this.physicalDrafts=new Map();
     this.generation=0;
     this.observationRevision=0;
     this.originals=new Map();
     this.directQuiet=new Set();
-    this.directUncertain=new Set();
   }
 
   get available() {
@@ -30,7 +31,9 @@ export class NotePlayground {
   }
 
   get canBrowse() {return this.active&&this.available;}
-  get canRefresh() {return this.canBrowse&&!this.pending&&!this.favoritePending;}
+  get ready() {return this.canBrowse;}
+  get busy() {return Boolean(this.pending);}
+  get canRefresh() {return this.canBrowse&&!this.pending;}
   get isDirectPhysical() {return this.physicalTarget?.publication_mode==='direct';}
   get needsPhysicalBinding() {return this.physicalTarget?.publication_mode==='connected'&&!this.physicalTarget.shared_board;}
   get canSchedule() {return this.canBrowse&&!this.currentReadFailed&&this.snapshot?.visible===true
@@ -39,45 +42,10 @@ export class NotePlayground {
     &&(!this.physicalTarget||(this.isDirectPhysical
       ?!this.requiresDirectPublicationReview:Boolean(this.publicationClient())));}
   get directTargetKey() {return JSON.stringify([this.getHass()?.user?.id,this.physicalTarget?.entry_id]);}
-  get requiresDirectPublicationReview(){return this.isDirectPhysical&&this.directUncertain.has(this.directTargetKey);}
+  get directPublication(){return directPublication(this.getHass(),this.physicalTarget?.entry_id,'Note');}
+  get requiresDirectPublicationReview(){return this.isDirectPhysical&&Boolean(this.directPublication.pending());}
   get visibleSnapshot() {return this.canBrowse&&this.snapshot?.visible===true?this.snapshot:null;}
   get canCopy() {return Boolean(this.visibleSnapshot);}
-  get canChangeFavorite() {
-    return !this.physicalTarget&&this.canSchedule&&!this.pending&&!this.favoritePending&&!this.favoriteNeedsRefresh;
-  }
-
-  async toggleFavorite() {
-    if(!this.canChangeFavorite)return;
-    const hass=this.getHass(),current=this.captureAdmission(hass),previous=this.snapshot;
-    const observation=this.observationRevision,request={connection:hass.connection,user:hass.user.id};
-    this.favoritePending=request;
-    this.changed();
-    try{
-      if(!current()||this.snapshot!==previous)return;
-      const {snapshot,applied}=await writeReviewedNotePreference(hass,previous,'favorite',this.values);
-      if(!current()||this.snapshot!==previous||this.favoritePending!==request)return;
-      if(observation!==this.observationRevision){
-        this.currentReadFailed=true;
-        return;
-      }
-      this.snapshot=snapshot;
-      this.notice=applied?'':'Note settings changed. Review the current favorite before trying again.';
-    }catch{
-      if(current()&&this.snapshot===previous&&this.favoritePending===request){
-        if(observation!==this.observationRevision)this.currentReadFailed=true;
-        this.favoriteNeedsRefresh=true;
-        this.notice='Note favorite could not be confirmed. Refresh the current Note before trying again.';
-      }
-    }finally{
-      if(this.favoritePending===request){
-        this.favoritePending=null;
-        if(this.active){
-          this.changed();
-          if(!this.snapshot)await this.refreshObserved();
-        }
-      }
-    }
-  }
 
   captureAdmission(hass) {
     const generation=this.generation,connection=hass.connection,user=hass.user.id;
@@ -88,7 +56,27 @@ export class NotePlayground {
   selectTarget(target=null) {
     if(this.active)return;
     this.physicalTarget=target?{...target}:null;
-    this.draft=target?new Draft(this.glyphs,'Note'):this.virtualDraft;
+    if(!target){this.draft=this.virtualDraft;return;}
+    const retained=this.physicalDrafts.get(target.entry_id),hass=this.getHass();
+    if(retained?.authority(hass)&&retained.binding===target.shared_board){
+      this.draft=retained.draft;
+      return;
+    }
+    this.draft=new Draft(this.glyphs,'Note');
+    this.physicalDrafts.set(target.entry_id,{
+      draft:this.draft,binding:target.shared_board,authority:captureBrowserAuthority(hass),
+    });
+  }
+
+  // Keep only drafts for the current, visible picker roster. A reused entry ID
+  // with a different shared binding must not inherit another board's edits.
+  retainPhysicalDrafts(boards){
+    const visible=new Map(boards.map(board=>[board.entry_id,board]));
+    for(const [id,retained] of this.physicalDrafts){
+      const target=visible.get(id);
+      if(!target||target.shared_board!==retained.binding||!retained.authority(this.getHass()))
+        this.physicalDrafts.delete(id);
+    }
   }
 
   updatePhysicalTarget(target){
@@ -100,9 +88,6 @@ export class NotePlayground {
 
   open() {
     if(!this.available||this.active)return;
-    const hass=this.getHass();
-    if(this.favoritePending&&(this.favoritePending.connection!==hass.connection||this.favoritePending.user!==hass.user.id))
-      this.favoritePending=null;
     this.active=true;
     return this.refresh();
   }
@@ -113,7 +98,6 @@ export class NotePlayground {
     this.snapshot=this.notice=undefined;
     this.visualTransition=null;
     this.currentReadFailed=false;
-    this.favoriteNeedsRefresh=false;
     this.selectTarget();
   }
 
@@ -129,6 +113,7 @@ export class NotePlayground {
 
   reset() {
     this.close();
+    this.physicalDrafts.clear();
     this.draft=this.virtualDraft=new Draft(this.glyphs,'Note');
   }
 
@@ -138,14 +123,14 @@ export class NotePlayground {
       const key=this.physicalOriginalKey(user);
       if(!key)return null;
       const stored=this.originals.get(key)??readOriginalCheckpoint(key,1024);
-      if(stored?.target!==this.physicalTarget.shared_board||!validPublicationReceipt(stored))return null;
+      if(stored?.target!==this.physicalTarget.shared_board||!validPublicationReceipt(stored,true))return null;
       this.originals.set(key,stored);
       return stored;
     }
     if(this.originals.has(user))return this.originals.get(user);
     const stored=readOriginalCheckpoint(`vestahome.note-publication.${user}`,1024);
     if(stored&&typeof stored.operation==='string'&&Number.isSafeInteger(stored.revision)&&stored.revision>=0
-      &&(!stored.collection||stored.target===VIRTUAL_NOTE_PLAYBACK_TARGET_ID&&validPublicationReceipt(stored))){
+      &&(!stored.collection||stored.target===VIRTUAL_NOTE_PLAYBACK_TARGET_ID&&validPublicationReceipt(stored,true))){
       this.originals.set(user,stored);
       return stored;
     }
@@ -156,7 +141,7 @@ export class NotePlayground {
     if(!this.canRefresh)return;
     if(this.physicalTarget){
       if(this.original())return this.recoverPhysical(confirmMissing);
-      if(this.isDirectPhysical)return this.refreshDirectPhysical();
+      if(this.isDirectPhysical)return this.refreshDirectPhysical(confirmMissing);
       return this.readPhysical(true);
     }
     const original=this.original();
@@ -213,6 +198,20 @@ export class NotePlayground {
 
   invalidateObserved(){this.observationRevision++;}
 
+  observeSettings(target,watch){
+    if(!this.physicalTarget&&target?.name&&this.snapshot&&target.target_revision>=this.snapshot.revision)this.snapshot.name=target.name;
+    if(!this.active||this.physicalTarget||!target||target.target_revision<=(this.snapshot?.revision??-1))return;
+    // A settings revision cannot establish a frame. Retire any held Current
+    // read and let the normal observer wait for publication recovery to finish.
+    this.currentReadFailed=true;
+    if(!target.visible)this.snapshot=undefined;
+    if(watch)watch.invalidate();
+    else{
+      this.invalidateObserved();
+      void this.refreshObserved();
+    }
+  }
+
   publish(options={},transitionCurrent=()=>true) {
     if(!this.canPublish)return;
     if(this.physicalTarget)return this.isDirectPhysical
@@ -221,18 +220,19 @@ export class NotePlayground {
     const user=this.getHass().user.id;
     const frame=this.draft.message(),message=JSON.stringify(frame);
     const original={operation:operationUuid(),revision:this.snapshot.revision,fingerprint:sha256(message)};
+    try{requireOriginalCheckpoint(`vestahome.note-publication.${user}`,original);}
+    catch(error){this.notice=error.message;this.changed();return false;}
     this.originals.set(user,original);
-    retainOriginalCheckpoint(`vestahome.note-publication.${user}`,original);
     return this.request('send',{operation:original.operation,revision:original.revision,message,...options},original,null,false,{options,bits:frame.bits.flat()});
   }
 
   async publishConnectedVirtual(options,transitionCurrent){
     const hass=this.getHass(),current=this.captureAdmission(hass),generation=this.generation;
     const draft=this.draft,revision=draft.revision,expected=this.snapshot,frame=draft.message();
-    const source=this.savedBoardSource;
+    const source=this.draft.savedBoardSource;
     const operation=operationUuid(),client=this.publicationClient();
     const valid=()=>current()&&!this.physicalTarget&&this.usesSharedExecution()
-      &&this.snapshot===expected&&this.draft===draft&&draft.revision===revision&&this.savedBoardSource===source&&transitionCurrent();
+      &&this.snapshot===expected&&this.draft===draft&&draft.revision===revision&&draft.savedBoardSource===source&&transitionCurrent();
     if(!client)return false;
     this.pending=this.publishing=true;this.changed();
     try{
@@ -246,11 +246,11 @@ export class NotePlayground {
       if(!valid())return false;
       if(!validPublicationReceipt(permit)||permit.collection!==collection||permit.operation!==operation
         ||permit.target!==VIRTUAL_NOTE_PLAYBACK_TARGET_ID||permit.state!=='prepared')throw new Error('Unverified Note permit');
-      if(permit.quiet_blocked&&!await this.reviewPhysical({kind:'quiet',target:{name:VIRTUAL_NOTE_DISPLAY_NAME},frame}))return false;
+      if(permit.quiet_blocked&&!await this.reviewPhysical({kind:'quiet',target:noteBoardIdentity(this.snapshot),frame}))return false;
       if(!valid())return false;
       const original={...permit,revision:expected.revision};
+      retainNotePermit(`vestahome.note-publication.${hass.user.id}`,original);
       this.originals.set(hass.user.id,original);
-      retainOriginalCheckpoint(`vestahome.note-publication.${hass.user.id}`,original);
       return await this.request('send',{confirmed:permit.quiet_blocked},
         original,null,false,{options,bits:frame.bits.flat()});
     }catch {
@@ -266,14 +266,29 @@ export class NotePlayground {
     return target?`vestahome.physical-publication.${user}.${target}`:null;
   }
 
-  async refreshDirectPhysical(){
-    const key=this.directTargetKey,current=this.captureAdmission(this.getHass());
-    const verified=await this.readPhysical(true);
-    if(verified&&current()&&this.isDirectPhysical&&this.directUncertain.delete(key)){
-      this.notice='Current was refreshed. The previous delivery outcome is unknown.';
-      this.changed();
+  async refreshDirectPhysical(confirmMissing){
+    if(!this.requiresDirectPublicationReview)return this.readPhysical(true);
+    const target=this.physicalTarget,admitted=this.captureAdmission(this.getHass()),generation=this.generation;
+    const current=()=>admitted()&&target===this.physicalTarget&&this.isDirectPhysical;
+    this.pending=true;this.changed();
+    try{
+      const original=await this.directPublication.check(current);
+      if(!current()||!await this.readPhysical(true,{holdPending:true})||!current())return false;
+      const known=['published','blocked'].includes(original.state);
+      this.notice=known?(original.state==='published'?'Original publication confirmed.':'Original publication blocked.')
+        :'Current was refreshed. The previous delivery outcome is unknown.';
+      const observation=this.observationRevision,reviewed=this.snapshot;
+      await this.directPublication.resolve(original,()=>current()&&observation===this.observationRevision,confirmMissing&&(()=>{
+        const frame={version:1,rows:3,columns:15,bits:Array.from({length:3},(_,i)=>reviewed.bits.slice(i*15,(i+1)*15))};
+        return confirmMissing({kind:'uncertain',target,frame});
+      }));
+      return current();
+    }catch{
+      if(current())this.notice='The publication outcome is unavailable. Refresh to check it again.';
+      return false;
+    }finally{
+      if(generation===this.generation&&target===this.physicalTarget){this.pending=false;this.changed();}
     }
-    return verified;
   }
 
   async publishDirectPhysical(options,transitionCurrent){
@@ -289,23 +304,20 @@ export class NotePlayground {
     try{
       if(quiet&&!await this.reviewPhysical({kind:'quiet',target,frame}))return false;
       if(!reviewed())return false;
-      this.directUncertain.add(key);
       dispatched=true;
-      const reply=await hass.callWS({type:'vestahome/send',product:'Note',entry_id:target.entry_id,
-        message:JSON.stringify(frame),...options,...(quiet?{quiet_override:true}:{})});
-      if(reply?.publish_status!=='acknowledged')throw new Error('Unverified Note acknowledgement');
+      await this.directPublication.send({type:'vestahome/send',product:'Note',entry_id:target.entry_id,
+        message:JSON.stringify(frame),...options,...(quiet?{quiet_override:true}:{})},current);
       this.directQuiet.delete(key);
       acknowledged=true;
-      this.directUncertain.delete(key);
     }catch(error){
-      if(!dispatched){
+      if(error?.code==='checkpoint_unavailable'){
+        if(current())this.notice=error.message;
+      }else if(!dispatched){
         if(current())this.notice='The publication review could not be confirmed.';
       }else if(error?.code==='quiet_hours'){
-        this.directUncertain.delete(key);
         this.directQuiet.add(key);
         if(current())this.notice='Quiet Hours blocked publication. Choose Publish to review a one-publication override.';
       }else if(['connected_policy_required','target_unavailable','board_unavailable','invalid_request','invalid_message','invalid_transition'].includes(error?.code)){
-        this.directUncertain.delete(key);
         if(current())this.notice=error.code==='connected_policy_required'
           ?'Shared execution is active. Reopen the workspace to verify this Note’s binding.'
           :'The Note publication was blocked. Refresh Current before continuing.';
@@ -328,8 +340,8 @@ export class NotePlayground {
   async publishPhysical(options={},transitionCurrent=()=>true){
     const hass=this.getHass(),client=this.publicationClient(),target=this.physicalTarget;
     const current=this.captureAdmission(hass),draft=this.draft,revision=draft.revision;
-    const source=this.savedBoardSource;
-    const reviewCurrent=()=>current()&&transitionCurrent()&&this.draft===draft&&draft.revision===revision&&this.savedBoardSource===source;
+    const source=this.draft.savedBoardSource;
+    const reviewCurrent=()=>current()&&transitionCurrent()&&this.draft===draft&&draft.revision===revision&&draft.savedBoardSource===source;
     const key=this.physicalOriginalKey(hass.user.id);
     const generation=this.generation,operation=operationUuid(),frame=draft.message();
     let prepared=null,notice='';
@@ -347,8 +359,8 @@ export class NotePlayground {
         ||prepared.target!==target.shared_board||prepared.state!=='prepared')throw new Error('Unverified publication permit');
       if(prepared.quiet_blocked&&!await this.reviewPhysical({kind:'quiet',target,frame}))return false;
       if(!reviewCurrent())return false;
+      retainNotePermit(key,prepared);
       this.originals.set(key,prepared);
-      retainOriginalCheckpoint(key,prepared);
       const result=await request('publish_execute',{permit:prepared.permit,confirmed:prepared.quiet_blocked});
       if(!current())return false;
       notice=this.settlePhysical(key,prepared,result);
@@ -452,7 +464,7 @@ export class NotePlayground {
       }))!==original.fingerprint)||
       (receipt.committed?receipt.revision!==original.revision+1:receipt.revision===original.revision))return false;
     this.clearOriginal(user,original);
-    this.notice=receipt.committed?'Published to Playground Assistant Note.':'The current Note changed. Your draft is still here.';
+    this.notice=receipt.committed?`Published to ${noteBoardIdentity(this.snapshot).name}.`:'The current Note changed. Your draft is still here.';
     return true;
   }
 
@@ -481,18 +493,11 @@ export class NotePlayground {
     const generation=this.generation;
     return (frame,source)=>{
       if(generation!==this.generation||!this.canBrowse)return false;
-      try {this.draft.replaceCells(validateMessage(frame,this.values,'Note'));}
+      try {this.draft.load(frame,this.values,source);}
       catch {return false;}
-      this.savedSource=source?{source,draft:this.draft,generation,revision:this.draft.revision}:null;
       this.changed();
       return true;
     };
-  }
-
-  get savedBoardSource(){
-    const saved=this.savedSource;
-    return saved&&saved.generation===this.generation&&saved.draft===this.draft
-      &&saved.revision===this.draft.revision?saved.source:null;
   }
 
   async request(type,fields,original,confirmMissing,preserveNotice=false,visual=null) {
@@ -531,9 +536,9 @@ export class NotePlayground {
       const adopt=observation===this.observationRevision;
       if(adopt){
         this.currentReadFailed=false;
+        if(!snapshot.name&&this.snapshot?.name)snapshot.name=this.snapshot.name;
         this.snapshot=snapshot;
         if(!snapshot.visible)this.visualTransition=null;
-        if(!this.favoritePending)this.favoriteNeedsRefresh=false;
       }
       else this.currentReadFailed=true;
       const settled=connected?isTerminalPublication(receipt):original&&this.settleOriginal(user,original,reply);
@@ -595,22 +600,29 @@ export class NotePlayground {
 
   settleConnectedVirtual(user,original,receipt){
     this.clearOriginal(user,original);
-    this.notice=receipt.state==='published'?'Published to Playground Assistant Note.'
+    this.notice=receipt.state==='published'?`Published to ${noteBoardIdentity(this.snapshot).name}.`
       :'The Note publication was blocked. Your draft is still here.';
   }
 }
 
 const isTerminalPublication=receipt=>['published','blocked','expired'].includes(receipt?.state);
 
+function permitScope({name,zone}){return sha256(JSON.stringify([name,zone]));}
+function retainNotePermit(key,{operation,collection,target,permit,fingerprint,quiet_blocked,revision,name,zone}){
+  requireOriginalCheckpoint(key,{operation,collection,target,permit,fingerprint,quiet_blocked,revision,
+    scope:permitScope({name,zone}),state:'prepared'},1024);
+}
 function verifyPublicationReceipt(original,result){
-  if(!validPublicationReceipt(result)||['collection','operation','target','permit','fingerprint','quiet_blocked','name','zone']
+  if(!validPublicationReceipt(result)||typeof result.name!=='string'||typeof result.zone!=='string'
+    ||permitScope(result)!==(original.scope??permitScope(original))
+    ||['collection','operation','target','permit','fingerprint','quiet_blocked']
     .some(field=>result[field]!==original[field]))throw new Error('Unverified Note publication');
 }
 
-function validPublicationReceipt(receipt){
+function validPublicationReceipt(receipt,restored=false){
   const id=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
   return Boolean(receipt&&['collection','operation','target','permit'].every(key=>id.test(receipt[key]))
     &&/^[0-9a-f]{64}$/.test(receipt.fingerprint)&&typeof receipt.quiet_blocked==='boolean'
-    &&typeof receipt.name==='string'&&typeof receipt.zone==='string'
+    &&(typeof receipt.name==='string'&&typeof receipt.zone==='string'||restored&&/^[0-9a-f]{64}$/.test(receipt.scope))
     &&['prepared','publishing','published','uncertain','blocked','expired'].includes(receipt.state));
 }

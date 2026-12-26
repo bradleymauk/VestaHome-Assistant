@@ -89,7 +89,7 @@ export class RotationComposerLayout{
     ||(editor.localDraftBlocked??libraryWriteBlocked(editor.actionScope??editor.owner));}
   syncClear(){
     const editor=this.editor;
-    this.clear.hidden=!editor.entries.length&&!editor.saved&&editor.draftSnapshot()===editor.cleanDraft;
+    this.clear.hidden=editor.directRotation||!editor.hasClearableDraft();
     this.clear.disabled=this.clear.hidden||this.localDraftBlocked()||Boolean(editor.refreshPending&&editor.refreshRetained);
   }
   sync(){return measureLibraryWork('rotation-footer',()=>this.syncControls());}

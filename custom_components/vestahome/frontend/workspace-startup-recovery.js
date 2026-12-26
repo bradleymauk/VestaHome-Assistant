@@ -2,7 +2,7 @@
 import {VIRTUAL_NOTE_STARTUP_ENTRY_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,readCurrentNote,readNoteSnapshot} from './note-board-settings.js';
 
 // Keep a startup check close to readiness, even on slower Core boots.
-const DELAYS=[1000,2000,4000,8000,...Array(8).fill(10000)];
+const DELAYS=[1000,...Array(47).fill(2000)]; // Keep the 95-second retry window.
 export const startupDenied=error=>['unauthorized','not_admin','auth_invalid'].includes(error?.code);
 export function requestedStartupBoard(config,query,active,preferred){
   return config||(query===VIRTUAL_NOTE_WORKSPACE_TARGET_ID?null:query)||active||preferred;

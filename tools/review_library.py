@@ -11,11 +11,13 @@ from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore
 
 from custom_components.vestahome.domain.library import LibraryError
-from custom_components.vestahome.history_installation import HistoryInstallation
+from custom_components.vestahome.history_installation import (
+    PUBLICATION_DATABASE,
+    HistoryInstallation,
+)
 from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.library_wire import fields
 from custom_components.vestahome.schedule_store import ScheduleStore
-from custom_components.vestahome.template_store import TemplateStore
 from tools.review_runtime import ReviewRuntime
 
 
@@ -50,7 +52,6 @@ class ReviewLibrary:
             self._runtime = ReviewRuntime(
                 installation,
                 self._history,
-                self._templates,
                 self._schedules,
                 self._worker,
                 settings_directory=Path(self._directory.name) / "board-settings",
@@ -69,10 +70,10 @@ class ReviewLibrary:
         path = Path(self._directory.name) / "synthetic" / "library.sqlite3"
         installation = InstallationRepository(path)
         installation.validate_startup()
-        self._templates = TemplateStore(path.parent / "templates.sqlite3")
-        self._history = HistoryInstallation(path.parent / "history.sqlite3")
+        history_path = path.parent / PUBLICATION_DATABASE
+        self._history = HistoryInstallation(history_path)
         self._history.initialize()
-        self._schedules = ScheduleStore(path.parent / "schedules.sqlite3")
+        self._schedules = ScheduleStore(history_path, history=self._history)
         return installation
 
     def __exit__(self, _kind, _value, _traceback):
@@ -135,8 +136,9 @@ class ReviewLibrary:
                     raise LibraryError("invalid_library_request")
             elif value["type"] == "vestahome/board_management":
                 action = value.get("action")
-                fields(value, {"type", "action"} | ({"settings"} if action != "read" else set()))
-                if action not in ("read", "save", "set_startup", "finish", "keep_current"):
+                reading = action in ("read", "read_workspace")
+                fields(value, {"type", "action"} | (set() if reading else {"settings"}))
+                if not reading and action not in ("save", "set_startup", "finish", "keep_current"):
                     raise LibraryError("invalid_library_request")
             elif value["type"] == "vestahome/publish_actions":
                 action = value.get("action")
@@ -164,13 +166,17 @@ class ReviewLibrary:
             elif value["type"] == "vestahome/send":
                 fields(
                     value,
-                    {"type", "entry_id", "message"},
+                    {"type", "entry_id", "message", "operation"},
                     {"strategy", "step_size", "step_interval_ms", "quiet_override"},
                 )
                 if value["entry_id"] != "demo-living":
                     raise LibraryError("invalid_library_request")
             else:
-                fields(value, {"type", "entry_id"})
+                fields(
+                    value,
+                    {"type", "entry_id"},
+                    {"operation"} if value["type"] == "vestahome/current" else set(),
+                )
                 if value["entry_id"] != "demo-living":
                     raise LibraryError("invalid_library_request")
             if not self._slots.acquire(blocking=False):

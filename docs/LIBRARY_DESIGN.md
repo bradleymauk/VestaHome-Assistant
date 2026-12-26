@@ -35,17 +35,26 @@ reader cannot verify, a purge, or a category deletion triggers a scoped
 catalog read.
 
 
-This is the owner-approved design, not a completed Library, an approved live
-storage migration or a frozen synchronization protocol. TODO.md owns approval,
-priority and delivery status. INTERFACE_DESIGN.md owns the surrounding desktop
-workspace; FRONTEND.md owns the existing editor. Implementation proceeds through
-the scoped gates below. No live HA, local key or physical board is
-needed to design or fake-test them.
+Active Rotation names are unique within each product and effective owner.
+The exact name review, prepare, transactional recheck, restore and automatic
+merge all use the normalized name and the same owner aliases. A private or
+ambiguous match cannot disclose a hidden overwrite target. Deleted Rotations
+release their names. The partial unique index enforces the product and stored
+owner key, and admission also checks aliases inside the transaction.
 
-The historical
-user-only implementation slices below remain valid development staging, not
-permission to install an incomplete pilot. See LIBRARY_CATALOG_ADMISSION.md for
-the offline catalog admission/implementation sequence; TODO.md owns progress.
+The connected Library creates schema 24 (optimized) directly on fresh
+installation. Both products use `rotations` for editable metadata and
+`rotation_definitions` for the playback definition. Rename and move, including
+a combined name and category edit, use the reviewed identity and revision.
+These operations, bulk soft delete and restore, and category removal can
+commit without loading or rewriting the definition. A changed source index
+requires the content writer to verify the definition again. Exact detail
+reads, content overwrites, startup and backup validation decode content.
+
+Repository Issues track approval, priority and delivery. INTERFACE_DESIGN.md
+owns the desktop workspace and FRONTEND.md owns the editor. Earlier prototype
+plans below are design history. Use [current Library admission](CATALOG_UPGRADE.md)
+and [offline content verification](CONTENT_BACKUP.md) for installation boundaries.
 
 ## 1. Scope and non-goals
 
@@ -140,6 +149,13 @@ minimum-size/normal desktop bounds are required; mobile control remains deferred
    and the draft intact, keeps the dialog/error/Retry path available and does not
    report success. This write-through acknowledgement differs from Windows'
    optimistic queue, while preserving its no-data-loss requirement.
+
+Paired Note and Flagship Board pages use the same capability projection for
+active and Deleted rows. An owner can release a private archived version where
+the shared role policy permits it. Exact reads and mutations still validate the
+current authority and reviewed revision at the repository. Permanent Board
+deletion requires the reserved confirmation for either product, including
+single-record and batch commands.
 
 Inline rename uses the same namespace and rejects a collision; it does not offer
 an implicit overwrite. Moving categories and renaming retain item identity.
@@ -285,7 +301,7 @@ and recreates missing category identities atomically. Category removal returns a
 affected count, not an unbounded collection of private boards. Reorder requests
 are exact identity permutations fenced by generation; no-ops preserve all state.
 
-Private schema four stores metadata, category/recovery state, one logical payload
+The current Library stores metadata, category/recovery state, one logical payload
 per item and minimal purged-ID markers as separate records. Derived name keys are
 UTF-8 bytes of the frozen comparison key (BLOB), not SQLite NOCASE. Partial unique
 indexes protect active category names/positions and active device-family item
@@ -304,17 +320,13 @@ avoid repeating a full quick-check on every point operation. Startup semantic
 admission remains a runtime gate. Restored-name probe count is
 bounded by the current namespace cardinality, not a product content cap.
 
-Schemas one through three were undeployed private prototypes. They are rejected
-unchanged as unsupported, not auto-migrated, reset or imported. Schema four is also
-private test evidence, not a deployed compatibility or synchronization contract.
-No schema change to an installed store is authorized; eventual migration still
-requires its own verified coherent backup/admission and interruption tests.
-
-The schema-six catalog remains available to explicit development fixtures. See
-[LIBRARY_CATALOG_STORAGE.md](LIBRARY_CATALOG_STORAGE.md). The ordinary installation
-constructor opens schema 18 (optimized) and refuses the earlier schemas. The catalog
-transaction rules cover replacement/recovery and mixed category/order behavior. The separate private
-candidate owner now admits receipts, bounded combined pages/counts, narrowly
+The installed Library and its disposable fixtures use the same fresh layout.
+Startup validates the exact schema objects, including indexes. An
+earlier development database with different objects cannot be reused even if
+its version number matches. Leave rejected files untouched. There is no
+migration, import or reset workflow. Catalog transactions cover replacement,
+recovery and mixed category/order behavior. The repository admits receipts,
+bounded combined pages/counts, narrowly
 guarded native journal recovery and semantically verified snapshot backups.
 Required local combined probes now run through 5k, with additional committed-WAL
 backup coverage and no change to the default journal policy. Hosted/installed
@@ -471,8 +483,8 @@ do not choose FTS, ranking, tags, tokenizers or search scope now. No Saved/Delet
 count cap, trimming or silent eviction. Bounded pages, byte budgets, caches and
 work queues control resource use; measure numerical budgets before admission.
 
-All filesystem access, SQLite connections, migrations, serialization and query
-work run off HA's event loop. Initially recommend serialized executor operations
+All filesystem access, SQLite connections, serialization and query
+work run off HA's event loop. The retained worker serializes operations
 with a connection created/used/closed in the same worker invocation and one
 explicit transaction per mutation. Do not rely on HA executor thread affinity or
 disable sqlite3's same-thread check to share a connection. Parameterize SQL, enable
@@ -501,12 +513,10 @@ not permission for an unbounded receipt table or blind replay after expiry.
 
 Missing store on proven first use may create a fresh Library. Unreadable/corrupt
 or future-version content must not become an empty successful Library. Preserve
-originals, disable mutations and show Retry/restore guidance. Before schema change,
-make and verify a coherent private backup; use SQLite backup facilities or a
-verified quiescent copy, not a live main-file-only copy. Validate migrations and
-restart interruption. Reset with backup is a separate explicit recovery action,
-never an automatic corruption fallback. Review actual HA backup inclusion and
-restore consistency on the selected HA baseline before deployment; no at-rest
+originals, disable mutations and retry admission only after resolving the cause.
+Use a verified private export and test restart interruption in disposable stores.
+Review HA host backup inclusion and computer approval review on the selected
+HA baseline before deployment. No at-rest
 encryption guarantee is inferred from a private path. Never place user content
 or backups under publicly served www.
 
@@ -545,43 +555,27 @@ Known gaps requiring that contract pass:
 2. User-only category recreation/removal/local order now have an admitted reference
    contract and synthetic Python traces. Remaining catalog identities and actual
    Windows category/order conformance stay separate; do not claim complete parity.
-3. 3.
-4. User-only recovery-copy identities, lifecycle/revisions, capture/archive times
+3. User-only recovery-copy identities, lifecycle/revisions, capture/archive times
    and grouped category mutations are covered by the pure reference. Durable
-   atomicity, receipts, migration and cancellation remain adapter/service gates.
-5. User-only explicit ordering is defined locally, with overwrite retaining rank.
+   atomicity, receipts and cancellation have separate adapter and service checks.
+4. User-only explicit ordering is defined locally, with overwrite retaining rank.
    Reconcile any later sync ordering independently; local ranks are not synced.
 
-Library/storage operations remain independent from future pairing transport,
-credential provisioning and schedule execution. Preserve stable IDs/revisions
-through later migrations. Do not invent authoritative coordinator revisions or
-outbound sync messages now; when sync resumes, content/outbox and incoming-batch/
-checkpoint atomicity must be admitted together. Search choices remain deferred.
+Library storage remains independent of pairing transport, credential provisioning
+and Schedule execution. Preserve stable IDs and revisions across reopen. The
+connected owner supplies authoritative revisions and checks every mutation.
 
 ## 8. Proposed implementation sequence and acceptance
 
-1. Owner approved this scope/presentation/storage recommendation. Complete the
-   small shared behavior/identity/vector admission above; no runtime storage or
-   schema adoption before that gate. No live access required.
-2. Build pure Library domain commands and a substitutable memory repository with
-   synthetic tests for names, IDs, duplicates, stale confirmation, recovery and
-   category references. Prototype Save/Library presentation with synthetic data;
-   clearly label it transient, not a browser-persisted Library. No live access.
-3. Implement/measure the private transactional adapter in temporary stores;
-   test failure/reopen/crash/cancellation/backup/migration cases. Use synthetic
-   1000/2500/5000-item workloads, not product caps (owner reduced the recurring
-   test ceiling to 5000 on 2026-10-17). No owner content/live access.
-   Bound
-   receipts/queries/admission and prove failure outcomes before production wiring.
-4. Add authenticated HA command ownership and wire desktop UI. Prove duplicate
-   creation races, atomic overwrite+recovery, idempotent lost-ack reconciliation,
-   stale/expired receipts, revocation, bounded paging/cache and shutdown drain.
-   Reuse existing isolated HA/Chromium/Firefox gates; no new browser project.
-5. 5.
-6. Owner reviews the static synthetic demo only after explicit approved file
-   update; actual private-store installation/backup/restart testing needs separate
-   live HA authorization. A physical board is unnecessary for Library behavior;
-   real Send/readback remains separate and still needs a board/permission.
+1. Check shared behavior and identity vectors with synthetic data.
+2. Exercise the installed schema in disposable stores. Cover both products,
+   simultaneous saves, atomic overwrite and archive, expired receipts, authority
+   changes, bounded paging, restart, interrupted commits and backup verification.
+3. Verify browser and paired commands against those same owners. A lost reply
+   must recover the exact original without resending a mutation. Unsubmitted
+   items in a bulk operation stay unsubmitted.
+4. Qualify installed setup, restart, browser and host backup behavior separately.
+   Library verification requires no physical board.
 
 Across the slices require Cancel/Escape/focus/draft retention; 80-unit/Unicode and
 blank-name cases; all-category collisions; normal and minimum desktop geometry;
@@ -600,8 +594,10 @@ Parent references are read-only evidence, not HA runtime filesystem dependencies
 - docs/architecture/SDS-v1.md and requirements/NON_FUNCTIONAL_REQUIREMENTS.md.
 - spec/content-sync.md, content-sync-protocol-draft.md, content-sync.schema.json
   and content-sync-identities-v1.json (draft, not an implemented protocol).
-- PlaygroundViewModel.SaveDialog.cs / GraphicOverrides.cs and
-  PlaygroundLibrarySession.cs / GraphicOverrides.cs (actual Windows behavior).
+- Windows `PlaygroundViewModel.SaveDialog.cs` and `PlaygroundLibrarySession.cs`
+  govern named user copies and restore. Each product protects Color Field.
+  A Windows copy has its own saved Board identity. Assistant's catalog and
+  original-receipt contracts remain owned by Assistant.
 - BACK-060 records the owner-approved duplicate/overwrite/recovery policy.
 
 Primary technical references checked without executing examples/installing tools:

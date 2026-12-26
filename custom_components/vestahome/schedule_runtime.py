@@ -2,29 +2,28 @@
 
 import asyncio
 import logging
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from functools import partial
 
-from .domain.connected_scheduling import approved, quiet_from_shared
+from .domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
+from .domain.connected_scheduling import QuietHoursConsent, quiet_from_shared
 from .domain.library import LibraryError
 from .domain.publication_content import decode, product
 from .domain.rotations import BoardRotation
-from .domain.scheduling import (
-    ScheduleError,
-    allocate_due_slot,
-    dispatch_is_quiet,
-    dispatch_miss,
-    due_slots,
-    instant,
-)
+from .domain.scheduling import ScheduleError, dispatch_is_quiet
 from .errors import DeliveryUncertain, LocalApiError, OperationBusy
 from .gateway_approvals import ApprovalError
 from .gateway_commit_fence import CommitFence
 from .library_database import LibraryStorageError
 from .rotation_run_records import RotationConflict
-from .schedule_wire import NATIVE_SCHEDULE_MAX_BYTES, encode, parse, public
+from .rotation_runtime import TARGET_WORKERS, claim_delivery_work, run_targets
+from .rotation_settlement import SettledOccurrence
+from .schedule_due import coordinate_due
+from .schedule_wire import encode, native_request, public
 
 _LOGGER = logging.getLogger(__name__)
+_TICK_STAGE = ContextVar("vestahome_schedule_stage", default="admission")
 _LIBRARY_FAILURE_CODES = frozenset(
     {
         "blocking_library_call",
@@ -42,17 +41,40 @@ _LIBRARY_FAILURE_CODES = frozenset(
 class SchedulePublicationCommit:
     """Bind publication settlement to the already-admitted occurrence."""
 
-    def __init__(self, store, captured, clock, *, deferred=None, admission=None):
+    def __init__(
+        self,
+        store,
+        captured,
+        clock,
+        *,
+        deferred=None,
+        admission=None,
+        rotation_service=None,
+        manual=False,
+    ):
         self.store, self.captured, self.clock = store, captured, clock
+        self.rotation_service = rotation_service
+        self.rotation_claim = None
+        self.manual = manual
         self.deferred = deferred
         self._fence = CommitFence(admission) if admission is not None else None
 
-    def attach(self, connection, history_path):
-        self.store.attach_to_history_transaction(connection, history_path)
+    def admit(self, connection, history_path):
+        self.store.demand_history_connection(connection, history_path)
 
-    def settle(self, connection):
-        self.store.settle_attached_publication(
-            connection, self.captured, self.clock(), deferred=self.deferred
+    def settle(self, connection, *, rotation=None):
+        outcome = "published"
+        if rotation is not None:
+            if (
+                self.rotation_service is None
+                or str(rotation.id) != self.captured["claim"]
+                or rotation.last is None
+                or rotation.last.slot != 0
+            ):
+                raise ScheduleError("stale_schedules")
+            outcome = rotation.first_outcome.schedule_reason(manual=self.manual)
+        self.store.settle_publication_in_transaction(
+            connection, self.captured, self.clock(), deferred=self.deferred, outcome=outcome
         )
 
     def authorize_commit(self):
@@ -90,11 +112,15 @@ class ScheduleRuntime:
         self.closed = False
         self.running = False
         self.task = None
-        self.startup = True
         self.started_at = clock()
         self.reported_local_storage_failure = False
         self.wake = asyncio.Event()
-        self.manual_task = None
+        self._passes = set()
+        self._clock_ticks = set()
+        self._reserved = set()
+        self._slots = asyncio.Semaphore(TARGET_WORKERS)
+        self._scanner = None
+        self._scan_busy = set()
         self.shared_settings = shared_settings
         self.prepare_shared_settings = prepare_shared_settings
         self.composing = False
@@ -107,8 +133,8 @@ class ScheduleRuntime:
         self.virtual_note_host = virtual_note_host
         self.direct_note_allowed = direct_note_allowed
         self.rotation_tick = None
+        self.pending_claims = set()
         self.native_rotations = None
-        self._tick_stage = "admission"
 
     async def call(self, method, *args, **kwargs):
         return await self.service._call(partial(method, *args, **kwargs))
@@ -134,7 +160,7 @@ class ScheduleRuntime:
             if virtual is not None and virtual.native in identities:
                 targets.add(virtual.identity)
             state = await self.call(self.store.read_active_targets, frozenset(targets))
-            for row in state["entries"]:
+            for row in state.get("entries", ()):
                 context = await connected.execution(row)
                 if context is None:
                     raise ScheduleError("target_unavailable")
@@ -179,6 +205,10 @@ class ScheduleRuntime:
     def invalidate(self):
         self.epoch += 1
 
+    def advance_due_cutoff(self):
+        """Fence pre-handoff due work without changing the cutoff during retries."""
+        self.started_at = max(self.started_at, self.clock())
+
     def check_execution_epoch(self, epoch):
         if self.closed or self.activation_pending or self.epoch != epoch:
             raise ScheduleError("target_unavailable")
@@ -189,6 +219,7 @@ class ScheduleRuntime:
 
     async def publication_guard(self, identity, *, override=False):
         """Manual Publish uses the same policy and one-request override as schedules."""
+        consent = QuietHoursConsent.manual(override)
         if not self.target_visible(identity):
             raise ScheduleError("target_unavailable")
         visibility = self.target_visibility_stamp(identity)
@@ -240,7 +271,7 @@ class ScheduleRuntime:
             ):
                 raise ScheduleError("target_unavailable")
             if (
-                not override
+                not consent.permits(scheduled=False)
                 and (virtual_binding is not None or not getattr(target, "virtual", False))
                 and dispatch_is_quiet(policy, self.clock(), timezone)
             ):
@@ -251,11 +282,9 @@ class ScheduleRuntime:
 
     async def _loop(self):
         last_failure = None
-        while not self.closed:
-            # Consume the previous wake before ticking. A signal arriving during
-            # the tick remains pending; an activation-fenced tick must still
-            # suspend here rather than spin on an already-set Event.
-            self.wake.clear()
+
+        async def observe():
+            nonlocal last_failure
             try:
                 completed = await self.tick()
             except Exception as error:
@@ -266,7 +295,7 @@ class ScheduleRuntime:
                         if type(error.code) is str and error.code in _LIBRARY_FAILURE_CODES
                         else "library_failure"
                     )
-                failure = (self._tick_stage, type(error).__name__, code)
+                failure = (_TICK_STAGE.get(), type(error).__name__, code)
                 if failure != last_failure:
                     _LOGGER.warning("Schedule tick failed: stage=%s type=%s code=%s", *failure)
                 last_failure = failure
@@ -274,133 +303,259 @@ class ScheduleRuntime:
                 if completed and last_failure is not None:
                     _LOGGER.info("Schedule tick recovered: previous_stage=%s", last_failure[0])
                     last_failure = None
+
+        while not self.closed:
+            # A tick retains its reservations through settlement. The timer must
+            # still observe future minutes while an earlier provider is pending.
+            self.wake.clear()
+            if len(self._clock_ticks) < TARGET_WORKERS:
+                task = asyncio.create_task(
+                    observe(), name="vestahome-schedule-observation", eager_start=False
+                )
+                self._clock_ticks.add(task)
+                task.add_done_callback(self._clock_ticks.discard)
             try:
                 await asyncio.wait_for(self.wake.wait(), timeout=15)
             except TimeoutError:
                 pass
 
-    async def _settle_virtual_note_due(self):
-        # A local storage failure must not stop unrelated device schedules.
+    async def _coordinate_due(self, entries, observed, started, admit_pass, host):
         from .frontend_targets import shared_execution_required
 
-        host = self.virtual_note_host
+        for row in entries:
+            if row["state"] == "claimed":
+                admit_pass()
+                await self.call(self.store.finish, row, "interrupted", self.clock())
+
         note = getattr(host, "note_playground", None)
-        if note is None:
-            return
-        connected = host.connected_library
-        owned = shared_execution_required(host)
-        epoch = self.epoch
+        library = getattr(host, "connected_library", None)
+        owned = note is not None and shared_execution_required(host)
+        rotations = getattr(host, "connected_rotations", None) if owned else None
 
         def admission():
-            self.check_execution_epoch(epoch)
-            if (
-                getattr(self.service, "backup_paused", False)
-                or self.virtual_note_host is not host
+            admit_pass()
+            if note is not None and (
+                self.virtual_note_host is not host
                 or host.note_playground is not note
-                or host.connected_library is not connected
+                or host.connected_library is not library
                 or shared_execution_required(host) != owned
+                or owned
+                and getattr(host, "connected_rotations", None) is not rotations
             ):
                 raise ScheduleError("target_unavailable")
 
         async def review(rows):
-            if connected is None:
+            if library is None:
                 raise ScheduleError("connected_policy_required")
-            return await connected.schedule_requests.review_virtual_note_execution(rows)
+            return await library.schedule_requests.review_virtual_note_execution(rows)
 
         try:
-            await note.dispatch_schedules(
-                self.clock(),
-                started=self.started_at,
-                review_owned=review if owned else None,
+            slots = await coordinate_due(
+                entries,
+                observed,
+                started=started,
+                clock=self.clock,
                 admission=admission,
+                frame=note,
+                review_owned=review if owned else None,
+                connected=self.connected,
+                frame_rotation=rotations,
             )
-            self.reported_local_storage_failure = False
+            if note is not None:
+                self.reported_local_storage_failure = False
+            return slots
         except (OSError, ValueError) as error:
-            if isinstance(error, ScheduleError) and error.code in ("target_unavailable", "blocked"):
-                return
-            if not self.reported_local_storage_failure:
+            if note is None:
+                raise
+            admit_pass()
+            if not self.reported_local_storage_failure and not (
+                isinstance(error, ScheduleError)
+                and error.code in ("target_unavailable", "blocked", "late", "busy", "quiet_hours")
+            ):
                 _LOGGER.warning("Virtual schedule storage is unavailable.")
                 self.reported_local_storage_failure = True
+            # No local failure may replay a possibly committed frame or release
+            # a competing Rotation. Independent devices can still make progress.
+            return await coordinate_due(
+                [row for row in entries if row["target_id"] != VIRTUAL_NOTE_PLAYBACK_TARGET_ID],
+                observed,
+                started=started,
+                clock=self.clock,
+                admission=admit_pass,
+            )
 
-    async def tick(self):
-        self._tick_stage = "admission"
-        if self.closed or self.running or self.composing or self.activation_pending:
-            return
+    def _blocked(self):
+        return (
+            self.closed
+            or self.composing
+            or self.activation_pending
+            or self._slots.locked()
+            or getattr(self.service, "publications_blocked", False)
+        )
+
+    def _begin_pass(self):
+        self._passes.add(asyncio.current_task())
         self.running = True
         self.idle.clear()
-        self.manual_task = asyncio.current_task()
+
+    async def _dispatch_targets(self, targets, advance):
+        # The scanner sees a claimed row as interrupted only if that target
+        # had no owner at any point during the read. Release each target as
+        # soon as it settles, irrespective of the other targets in its pass.
+        ready = [key for key in targets if key not in self._scan_busy]
+        pending = set(ready)
+        self._reserved.update(pending)
+        self._scanner = None
+        self._scan_busy.clear()
+
+        async def dispatch(key):
+            try:
+                async with self._slots:
+                    await advance(key)
+            finally:
+                pending.remove(key)
+                self._reserved.remove(key)
+
         try:
-            if self.virtual_note_host is not None:
-                self._tick_stage = "virtual_note_execution"
-                await self._settle_virtual_note_due()
-            if self.rotation_tick is not None:
-                self._tick_stage = "rotation_tick"
-                await self.rotation_tick()
-            elif self.native_rotations is not None:
-                self._tick_stage = "rotation_tick"
-                await self.native_rotations.tick()
-            if self.connected is not None:
-                self._tick_stage = "rotation_sources"
-                await self.connected.reconcile_rotation_sources()
-            self._tick_stage = "schedule_snapshot"
-            observed = self.clock()
-            value = await self.call(self.store.read_due, observed)
-            if value["state"] != "ready":
-                self.startup = False
-                return
-            if ("connected" in value) != (self.connected is not None):
-                # No legacy executor may adopt an HA-owned ledger, including after restore.
-                self.startup = False
-                return
-            startup = self.startup
-            self._tick_stage = "schedule_execution"
-            for entry in value["entries"]:
-                if self.closed:
-                    return
-                if entry["state"] == "claimed":
-                    await self.call(self.store.finish, entry, "interrupted", self.clock())
-            due_groups = due_slots(value["entries"], observed, lambda entry: entry["target_id"])
-            for (_, due), group in due_groups.items():
-                if self.closed:
-                    return
-                ordered, admits_winner = allocate_due_slot(
-                    group, due, self.clock(), startup=startup
-                )
-                if len(group) > 1 and admits_winner:
-                    winner, *losers = ordered
-                    # Persist the losing occurrences before the winner can publish.
-                    for loser in losers:
-                        if not await self.execute(loser, collision=True):
-                            break
-                    else:
-                        await self.execute(winner)
-                else:
-                    for entry in group:
-                        await self.execute(entry, startup=startup)
-            self.startup = False
-            return True
+            await run_targets(ready, dispatch)
         finally:
+            self._reserved.difference_update(pending)
+
+    async def tick(self):
+        if self._blocked() or self._scanner is not None:
+            return
+        _TICK_STAGE.set("admission")
+        epoch, started, connected = self.epoch, self.started_at, self.connected
+
+        def current():
+            return (
+                not self.closed
+                and not self.activation_pending
+                and not getattr(self.service, "backup_paused", False)
+                and not getattr(self.service, "publications_blocked", False)
+                and self.epoch == epoch
+                and self.started_at == started
+                and self.connected is connected
+            )
+
+        def admit_pass():
+            if not current():
+                raise ScheduleError("target_unavailable")
+
+        if not current():
+            return
+        self._begin_pass()
+        self._scanner = asyncio.current_task()
+        self._scan_busy = set(self._reserved)
+        try:
+            observed = self.clock()
+            if connected is not None:
+                _TICK_STAGE.set("rotation_sources")
+                await connected.reconcile_rotation_sources()
+            if not current():
+                return
+            _TICK_STAGE.set("schedule_snapshot")
+            value = await self.call(self.store.read_due, observed)
+            if not current():
+                return
+            ready = value["state"] == "ready"
+            if ready and ("connected" in value) != (connected is not None):
+                # No legacy executor may adopt an HA-owned ledger, including after restore.
+                return
+            _TICK_STAGE.set("schedule_execution")
+            # A virtual frame review may wait for that target's publication gate.
+            # Keep its collision set together without holding up other devices.
+            by_target = {}
+            host = self.virtual_note_host
+            note = getattr(host, "note_playground", None)
+            if note is not None:
+                by_target[VIRTUAL_NOTE_PLAYBACK_TARGET_ID] = []
+            if ready:
+                for row in value["entries"]:
+                    by_target.setdefault(row["target_id"], []).append(row)
+
+            async def execute_target(key, entries, advance_clock=None):
+                if not current():
+                    return
+                frame_host = host if key == VIRTUAL_NOTE_PLAYBACK_TARGET_ID else None
+                if frame_host is not None and (
+                    self.virtual_note_host is not host
+                    or getattr(host, "note_playground", None) is not note
+                ):
+                    return
+                groups = await self._coordinate_due(
+                    entries, observed, started, admit_pass, frame_host
+                )
+                if not current():
+                    return
+                if advance_clock is not None:
+                    await advance_clock()
+                for group in groups:
+                    for entry, decision in group:
+                        if not current():
+                            return
+                        settled = await self.execute(
+                            entry, decision=decision, admit_pass=admit_pass
+                        )
+                        if decision.refusal == "schedule_conflict" and not settled:
+                            break
+
+            due = {key: partial(execute_target, key, rows) for key, rows in by_target.items()}
+            if self.rotation_tick is not None:
+                _TICK_STAGE.set("rotation_tick")
+                await self.rotation_tick(due, dispatch=self._dispatch_targets)
+            elif self.native_rotations is not None:
+                _TICK_STAGE.set("rotation_tick")
+                await self.native_rotations.tick(due, dispatch=self._dispatch_targets)
+            else:
+                await self._dispatch_targets(due, lambda key: due[key]())
+            if not current() or not ready:
+                return
+            return True
+        except LibraryError as error:
+            # A retired pass may have reached the SQLite worker before invalidation.
+            if error.code != "target_unavailable" or current():
+                raise
+        finally:
+            if self._scanner is asyncio.current_task():
+                self._scanner = None
+                self._scan_busy.clear()
             await self._finish_pass()
 
     async def execute(
         self,
         entry,
         *,
-        startup=False,
         request=None,
         authority=None,
-        manual_access=None,
+        review=None,
         manual_publisher=None,
-        collision=False,
+        decision=None,
+        admit_pass=None,
     ):
-        epoch = self.epoch
-        execution = (
-            await self.connected.execution(entry, access=manual_access)
-            if self.connected is not None
-            else None
-        )
-        if self.connected is not None and execution is None:
+        epoch, connected = self.epoch, self.connected
+        manual = request is not None
+        execution = None
+        if review is not None:
+            if not manual or connected is not review.execution.host:
+                raise ScheduleError("connected_policy_required")
+            review.check(request)
+            execution = review.execution
+        elif connected is not None:
+            if manual:
+                raise ScheduleError("connected_policy_required")
+            execution = await connected.execution(entry)
+        if connected is not None and execution is None:
             return
+
+        def check_pass():
+            self.check_execution_epoch(epoch)
+            if self.connected is not connected:
+                raise ScheduleError("target_unavailable")
+            if admit_pass is not None:
+                admit_pass()
+
+        check_pass()
         native = execution.native if execution is not None else entry.get("target_id")
         note_target = getattr(execution, "note_target", None)
         if (
@@ -417,23 +572,67 @@ class ScheduleRuntime:
             and entry["message"].get("kind") is None
         )
         authorize = execution.authorize if execution is not None else None
-        captured, quiet = await self.call(
-            self.store.claim,
-            entry["id"],
-            entry["revision"],
-            manual=request is not None,
-            request=request,
-            authorize=authorize,
-            before_commit=execution.worker_check if execution is not None else None,
-            review_only=deferred,
-        )
+        if review is not None:
+            authorize = review.authorize
+        claim_fence = CommitFence(check_pass) if admit_pass is not None and not deferred else None
+
+        def claim_admission():
+            if execution is not None:
+                execution.worker_check()
+            if claim_fence is None:
+                check_pass()
+            else:
+                try:
+                    claim_fence.claim()
+                except ApprovalError:
+                    raise ScheduleError("target_unavailable") from None
+
+        async def cancelled_claim(result):
+            captured, _ = result
+            if captured is not None:
+                await self.call(
+                    self.store.finish,
+                    captured,
+                    "blocked" if manual else "target_unavailable",
+                    self.clock(),
+                    if_claimed=True,
+                )
+
+        try:
+            claim = self.call(
+                self.store.claim,
+                entry["id"],
+                entry["revision"],
+                manual=request is not None,
+                request=request,
+                authorize=authorize,
+                before_commit=claim_admission,
+                review_only=deferred,
+            )
+            if not deferred:
+                captured, quiet = await claim_delivery_work(
+                    claim,
+                    self.pending_claims,
+                    cancelled_claim,
+                    retire=claim_fence.retire if claim_fence is not None else None,
+                )
+            else:
+                captured, quiet = await claim
+        finally:
+            if claim_fence is not None:
+                claim_fence.retire()
         if captured is None:
             return
         native = execution.native if execution is not None else captured["target_id"]
-        target = candidate if deferred or execution is not None else self.resolve(native)
+        target = candidate
         if execution is not None:
-            quiet = execution.quiet
-        manual = request is not None
+            quiet = execution.policy.quiet
+        if manual:
+            consent = (
+                review.consent if review else QuietHoursConsent.manual(request["override_quiet"])
+            )
+        else:
+            consent = QuietHoursConsent.automatic(captured)
         computer_token, computer_actor = None, None
 
         async def finish(outcome, *, if_claimed=False):
@@ -445,6 +644,7 @@ class ScheduleRuntime:
                     self.clock(),
                     request=request,
                     authorize=authorize,
+                    before_commit=check_pass if admit_pass is not None else None,
                 )
             else:
                 await self.call(
@@ -466,27 +666,38 @@ class ScheduleRuntime:
                 and not self.direct_note_allowed()
             ):
                 raise ScheduleError("target_unavailable")
-            if execution is not None:
+            if review is not None:
+                review.check(request)
+            elif execution is not None:
                 execution.check_target()
             if not manual:
                 computer_authority()
             if authority is not None:
-                authority()
-            self.check_execution_epoch(epoch)
+                try:
+                    authority()
+                except LibraryError:
+                    raise ScheduleError("blocked") from None
+            check_pass()
             if execution is None and self.resolve(native) is not target:
                 raise ScheduleError("target_unavailable")
-            due, now = instant(captured["local"], captured["zone"]), self.clock()
-            if not manual and (reason := dispatch_miss(due, now, startup=startup)) is not None:
-                raise ScheduleError(reason)
-            if (
+            now = self.clock()
+            if not manual:
+                rechecked = decision.check(
+                    captured,
+                    quiet,
+                    now,
+                    check_quiet=execution is not None or not getattr(target, "virtual", False),
+                )
+                if rechecked is not None:
+                    raise ScheduleError(rechecked)
+            elif (
                 (execution is not None or not getattr(target, "virtual", False))
-                and dispatch_is_quiet(quiet, now, captured["zone"], due=None if manual else due)
-                and not (manual and request["override_quiet"])
-                and not (execution is not None and approved(captured))
+                and not consent.permits(scheduled=False)
+                and dispatch_is_quiet(quiet, now, captured["zone"])
             ):
                 raise ScheduleError("quiet_hours")
 
-        if collision:
+        if decision is not None and decision.refusal == "schedule_conflict":
             outcome = "schedule_conflict"
             try:
                 if target is None or getattr(target, "closed", False):
@@ -495,7 +706,7 @@ class ScheduleRuntime:
             except ScheduleError as error:
                 outcome = error.code
             await finish(outcome)
-            return True
+            return outcome not in ("blocked", "busy")
 
         from .publication_events import begin, end
 
@@ -505,7 +716,7 @@ class ScheduleRuntime:
         activity_token = SOURCE.set("manual" if manual else "schedule")
         outcome = "delivery_uncertain"
         settlement = None
-        rotation = parent_settled = False
+        rotation_result = None
         try:
             if target is None or getattr(target, "closed", False):
                 raise ScheduleError("target_unavailable")
@@ -535,7 +746,7 @@ class ScheduleRuntime:
             from .history_installation import HistoryInstallation
 
             if (
-                isinstance(getattr(self.service, "_history", None), HistoryInstallation)
+                isinstance(self.service._configured_rotation_history(), HistoryInstallation)
                 if rotation
                 else getattr(target, "atomic_schedule_settlement", False)
             ):
@@ -545,6 +756,8 @@ class ScheduleRuntime:
                     self.clock,
                     deferred=(request, authorize) if deferred else None,
                     admission=admission if deferred else None,
+                    rotation_service=self.service if rotation else None,
+                    manual=manual,
                 )
             scope = (
                 PublicationScope(
@@ -565,7 +778,7 @@ class ScheduleRuntime:
                     if not content.has_required_occurrences:
                         raise ScheduleError("rotation_minimum")
                     if execution is None and self.native_rotations is not None:
-                        parent_settled = await self.native_rotations.start_scheduled(
+                        rotation_result = await self.native_rotations.start_scheduled(
                             captured,
                             content,
                             admission=admission,
@@ -575,18 +788,20 @@ class ScheduleRuntime:
                     elif self.start_rotation is None:
                         raise ScheduleError("target_unavailable")
                     else:
-                        parent_settled = await self.start_rotation(
+                        rotation_result = await self.start_rotation(
                             captured,
                             content,
                             admission=admission,
                             scheduled=not manual,
                             execution=execution,
+                            consent=consent,
                         )
+                    outcome = rotation_result.schedule_reason(manual=manual)
                 else:
                     if product(content) != getattr(target, "product", "Flagship"):
                         raise ScheduleError("target_unavailable")
                     await target.async_publish(content, admission=admission, **captured["options"])
-            outcome = "published"
+                    outcome = "published"
         except RotationConflict:
             outcome = "blocked" if manual else "rotation_conflict"
         except ScheduleError as error:
@@ -598,6 +813,7 @@ class ScheduleRuntime:
                     "invalid_local_time",
                     "startup_overdue",
                     "late",
+                    "busy",
                     "quiet_hours",
                     "blocked",
                     "rotation_empty",
@@ -606,7 +822,11 @@ class ScheduleRuntime:
                 )
                 else "failed"
             )
-            if manual and error.code == "quiet_hours":
+            if manual and (
+                error.code == "quiet_hours"
+                or review is not None
+                and error.code == "target_unavailable"
+            ):
                 outcome = "blocked"
         except OperationBusy:
             outcome = "busy" if not manual else "blocked"
@@ -635,13 +855,16 @@ class ScheduleRuntime:
                 event_attempt.settle("publish_blocked")
             end(event_token)
             SOURCE.reset(activity_token)
-        if settlement is not None:
-            if outcome != "published" or rotation and not parent_settled:
-                # A lost publication reply can follow the joint commit. Only
-                # an unchanged claim may still be marked uncertain.
-                await finish(outcome, if_claimed=True)
-        else:
+        if settlement is None:
             await finish(outcome)
+        elif (
+            outcome != "published"
+            and not isinstance(rotation_result, SettledOccurrence)
+            and settlement.rotation_claim is None
+        ):
+            # Never split a joint write after a rollback or lost reply. Only
+            # failures before that handoff can finish the occurrence alone.
+            await finish(outcome, if_claimed=True)
         if not manual and outcome in {
             "quiet_hours",
             "late",
@@ -657,34 +880,43 @@ class ScheduleRuntime:
         }:
             emit_target(target, "schedule_skipped", source="schedule", reason=outcome)
 
-    async def manual(self, payload, *, admission=None, connected_access=None, publisher=None):
-        if self.connected is not None and connected_access is None:
+    async def manual(self, payload, *, admission=None, publisher=None):
+        state, receipt = await self.publish_now(
+            native_request(payload), admission=admission, publisher=publisher
+        )
+        return encode(
+            {
+                **public(state),
+                "operation_id": receipt["id"],
+                "publication_outcome": receipt["outcome"],
+            }
+        )
+
+    async def publish_now(self, request, *, admission=None, review=None, publisher=None):
+        """Return the verified snapshot and exact original from one worker read."""
+        if self.connected is not None and review is None:
             raise ScheduleError("connected_policy_required")
-        request = parse(payload, maximum_bytes=NATIVE_SCHEDULE_MAX_BYTES)
-        if connected_access is not None:
+        if review is not None:
             from .publication_author import ASSISTANT_ACTOR
 
-            if self.connected is None:
+            if self.connected is not review.execution.host:
                 raise ScheduleError("connected_policy_required")
-            actor = connected_access.actor
-            request["actor"] = actor.digest.hex()
+            actor = review.execution.access.actor
+            request = dict(request, actor=actor.digest.hex())
             publisher = ASSISTANT_ACTOR if actor.controller else actor.client
-        if (
-            request["op"] != "publish_now"
-            or self.closed
-            or self.running
-            or self.composing
-            or self.activation_pending
-        ):
+        if request["op"] != "publish_now" or self._blocked():
             raise ScheduleError("schedule_running")
-        self.running = True
-        self.idle.clear()
-        self.manual_task = asyncio.current_task()
+        self._begin_pass()
         try:
-            snapshot = await self.call(self.store.read_snapshot, entry=request["id"])
-            entry = next((row for row in snapshot["entries"] if row["id"] == request["id"]), None)
+            if review is not None:
+                entry = review.entry
+            else:
+                snapshot = await self.call(self.store.read_snapshot, entry=request["id"])
+                entry = next(
+                    (row for row in snapshot["entries"] if row["id"] == request["id"]), None
+                )
             if entry is None or entry["revision"] != request["revision"]:
-                if connected_access is not None:
+                if review is not None:
                     raise ScheduleError("stale_schedules")
                 # A native retry of a completed operation can only read the
                 # matching original even when the occurrence no longer exists.
@@ -697,13 +929,29 @@ class ScheduleRuntime:
                     review_only=True,
                 )
             else:
-                await self.execute(
-                    entry,
-                    request=request,
-                    authority=admission,
-                    manual_access=connected_access,
-                    manual_publisher=publisher,
-                )
+                key = entry["target_id"]
+                if self.rotation_tick is not None:
+                    from uuid import UUID
+
+                    key = UUID(key)
+                elif self.native_rotations is not None:
+                    key = self.native_rotations.target_key(key)
+                if self._blocked() or key in self._reserved:
+                    raise ScheduleError("schedule_running")
+                self._reserved.add(key)
+                if self._scanner is not None:
+                    self._scan_busy.add(key)
+                try:
+                    async with self._slots:
+                        await self.execute(
+                            entry,
+                            request=request,
+                            authority=admission,
+                            review=review,
+                            manual_publisher=publisher,
+                        )
+                finally:
+                    self._reserved.remove(key)
             state = await self.call(
                 self.store.read_snapshot, entries=True, original=request["request_id"]
             )
@@ -717,19 +965,17 @@ class ScheduleRuntime:
             )
             if receipt is None:
                 raise ScheduleError("stale_schedules")
-            return encode(
-                {
-                    **public(state),
-                    "operation_id": request["request_id"],
-                    "publication_outcome": receipt["outcome"],
-                }
-            )
+            return state, receipt
         finally:
             await self._finish_pass()
 
     async def _finish_pass(self):
-        # Keep the initiating task retained through asynchronous metadata loading.
-        # Closing can drain it; another clock/manual pass cannot overwrite it.
+        # Handoff may change the executor for every target. Compose only when
+        # the final pass exits, and keep its owner through metadata loading.
+        owner = asyncio.current_task()
+        if self._passes - {owner}:
+            self._passes.discard(owner)
+            return
         self.running = False
         self.composing = True
         try:
@@ -742,7 +988,7 @@ class ScheduleRuntime:
                 await self.prepare_shared_settings()
         finally:
             self.composing = False
-            self.manual_task = None
+            self._passes.discard(owner)
             self.idle.set()
 
     def begin_close(self):
@@ -750,7 +996,12 @@ class ScheduleRuntime:
         self.closed = True
         self.invalidate()
         self.wake.set()
-        return frozenset(task for task in (self.task, self.manual_task) if task is not None)
+        return (
+            frozenset(self._passes)
+            | self._clock_ticks
+            | ({self.task} if self.task is not None else set())
+            | self.pending_claims
+        )
 
     async def wait_closed(self, tasks):
         """Drain captured owners without cancelling claims or final receipt writes."""

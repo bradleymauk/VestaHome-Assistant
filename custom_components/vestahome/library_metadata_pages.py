@@ -9,6 +9,14 @@ from .domain.library import LibraryError
 PAGE_BYTES = 192 * 1024 - 4096
 
 
+def collection_head(catalog, expected_collection, *, error="connected_library_changed"):
+    """Admit a metadata query against the current transaction's collection."""
+    collection = catalog.connection.execute("SELECT collection_id FROM collection").fetchone()[0]
+    if collection != expected_collection:
+        raise LibraryError(error)
+    return collection, catalog.records.generation
+
+
 def query_scope(access, request):
     values = [
         access.actor.digest.hex(),
@@ -19,6 +27,13 @@ def query_scope(access, request):
         request.get("category_id"),
         [tag.key for tag in request["tags"].tags] if "tags" in request else [],
     ]
+    if "product" in request and (
+        request["op"] in {"metadata_items", "metadata_tags"}
+        or request["op"].startswith("rotation_")
+        and request["op"] != "rotation_category_counts"
+        and request.get("sort") != "recent"
+    ):
+        values.extend(("product", request["product"]))
     if request["op"] == "rotation_category_counts":
         values.append(request.get("product", "Flagship"))
     if request.get("sort") == "recent":

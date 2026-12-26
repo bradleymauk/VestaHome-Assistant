@@ -12,12 +12,20 @@ import pytest
 from homeassistant.auth.const import GROUP_ID_ADMIN
 from homeassistant.core import Context
 from homeassistant.exceptions import HomeAssistantError, Unauthorized
-from homeassistant.helpers import device_registry, entity_registry
+from homeassistant.helpers import area_registry, device_registry, entity_registry
 from homeassistant.setup import async_setup_component
 
 from custom_components.vestahome import calendar as native_calendar
 from custom_components.vestahome import native_actions
-from custom_components.vestahome.activity import CONTEXT, DEFAULTS, OPTION, SOURCE, emit
+from custom_components.vestahome.activity import (
+    CONTEXT,
+    DEFAULTS,
+    NOTE_OPTION,
+    OPTION,
+    SOURCE,
+    emit,
+)
+from custom_components.vestahome.board_settings_host import board_visibility_stamp
 from custom_components.vestahome.const import DOMAIN
 from custom_components.vestahome.device_trigger import async_attach_trigger, async_get_triggers
 from custom_components.vestahome.domain.message import LogicalMessage
@@ -285,6 +293,95 @@ async def test_native_initial_metadata_unload_cancels_pending_started_callback(
     assert not status.current()
 
 
+async def test_calendar_status_preserves_native_values_and_device_identity(hass, playground):
+    from custom_components.vestahome.note_playground import STORAGE_KEY
+
+    registry = entity_registry.async_get(hass)
+    note = hass.data[STORAGE_KEY]
+    now = datetime.now(UTC)
+    future = now + timedelta(hours=3)
+    for virtual_note in (False, True):
+        status = status_owner(hass, playground, note=virtual_note)
+        unique = f"{playground.entry_id}_{'note_schedule' if virtual_note else 'schedule'}"
+        key = registry.async_get_entity_id("calendar", DOMAIN, unique)
+        assert key is not None
+        original = registry.async_get(key)
+        stamp = (
+            (note, note.visibility_epoch)
+            if virtual_note
+            else board_visibility_stamp(hass, playground.entry_id)
+        )
+        for label, upcoming, marker, running, paused, raw in (
+            ("none_scheduled", None, None, False, False, "off"),
+            ("scheduled", future, None, False, False, "off"),
+            ("in_progress", future, now - timedelta(seconds=5), False, False, "on"),
+            ("in_progress", None, None, True, False, "off"),
+            ("paused", None, None, False, True, "off"),
+        ):
+            status.async_set_updated_data(
+                {
+                    "visible": True,
+                    "visibility_stamp": stamp,
+                    "next_publication": upcoming,
+                    "rotation": "running" if running else "idle",
+                    "all_paused": paused,
+                    "current_start": marker,
+                }
+            )
+            await hass.async_block_till_done()
+            state = hass.states.get(key)
+            assert state.state == raw
+            assert state.attributes["schedule_status"] == label
+            row = registry.async_get(key)
+            assert row.translation_key == (
+                "schedule" if label == "none_scheduled" else f"schedule_{label}"
+            )
+            assert (row.device_id, row.unique_id) == (original.device_id, unique)
+        status.async_set_update_error(RuntimeError("synthetic schedule failure"))
+        await hass.async_block_till_done()
+        assert hass.states.get(key).state == "unavailable"
+
+
+def set_empty_status(hass, playground):
+    status_owner(hass, playground).async_set_updated_data(
+        {
+            "next_publication": None,
+            "rotation": "idle",
+            "visibility_stamp": board_visibility_stamp(hass, playground.entry_id),
+        }
+    )
+
+
+async def test_empty_status_preserves_timestamp_identity_and_user_preferences(hass, playground):
+    registry = entity_registry.async_get(hass)
+
+    def identity(key):
+        entity_id = registry.async_get_entity_id("sensor", DOMAIN, f"{playground.entry_id}_{key}")
+        assert entity_id is not None
+        return entity_id
+
+    for prefix in ("", "note_"):
+        timestamp = registry.async_get(identity(f"{prefix}next_publication"))
+        assert timestamp.entity_category == "diagnostic"
+        assert timestamp.hidden_by == "integration"
+        assert registry.async_get(identity(f"{prefix}next_publication_summary")).hidden_by is None
+
+    timestamp = identity("next_publication")
+    summary = identity("next_publication_summary")
+    set_empty_status(hass, playground)
+    assert hass.states.get(summary).state == "None scheduled"
+    assert hass.states.get(timestamp).state == "unknown"
+    assert hass.states.get(identity("rotation")).state == "idle"
+    registry.async_update_entity(timestamp, name="My trigger time", hidden_by=None)
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_reload(playground.entry_id)
+    await hass.async_block_till_done()
+    assert identity("next_publication") == timestamp
+    assert identity("next_publication_summary") == summary
+    assert registry.async_get(timestamp).name == "My trigger time"
+    assert registry.async_get(timestamp).hidden_by is None
+
+
 async def test_native_status_calendar_and_response_action(hass, loaded, playground):
     registry = entity_registry.async_get(hass)
     for entry in (loaded[0], playground):
@@ -294,6 +391,7 @@ async def test_native_status_calendar_and_response_action(hass, loaded, playgrou
             "last_publication",
             "rotation",
             "next_publication",
+            "next_publication_summary",
         ):
             identity = registry.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_{key}")
             assert identity is not None
@@ -312,6 +410,71 @@ async def test_native_status_calendar_and_response_action(hass, loaded, playgrou
         state = hass.states.get(calendar)
         assert state is not None
         assert state.attributes["supported_features"] == 0
+
+
+@pytest.mark.parametrize("loaded", ["Flagship", "Note"], indirect=True)
+async def test_calendar_names_follow_exact_devices_and_entry_titles(hass, loaded, playground):
+    from custom_components.vestahome.domain.history import NOTE_HISTORY_TARGET
+    from custom_components.vestahome.playground_presentation import board_display_name
+
+    registry = device_registry.async_get(hass)
+    entities = entity_registry.async_get(hass)
+    cases = (
+        (loaded[0], loaded[0].entry_id, "Test board", "Gallery"),
+        (playground, playground.entry_id, "Playground Assistant", "Wall"),
+        (playground, NOTE_HISTORY_TARGET, "Playground Assistant Note", "Desk"),
+    )
+    identities = {}
+    areas = {}
+
+    def check(entry, target, expected):
+        note = target == NOTE_HISTORY_TARGET
+        device = registry.async_get_device_by_identifier((DOMAIN, target), entry.entry_id)
+        unique = f"{entry.entry_id}_{'note_schedule' if note else 'schedule'}"
+        calendar = entities.async_get_entity_id("calendar", DOMAIN, unique)
+        assert entities.async_get(calendar).device_id == device.id
+        assert device.area_id == areas[target]
+        identity = device.id, device.area_id, calendar
+        assert identities.setdefault(target, identity) == identity
+        assert hass.states.get(calendar).attributes["friendly_name"] == expected
+        assert board_display_name(hass, entry, note=note) == expected
+        assert (device.name_by_user or device.name) == expected
+
+    await hass.async_block_till_done()
+    for entry, target, _, alias in cases:
+        device = registry.async_get_device_by_identifier((DOMAIN, target), entry.entry_id)
+        areas[target] = area_registry.async_get(hass).async_create(f"Synthetic {alias}").id
+        registry.async_update_device(device.id, area_id=areas[target])
+    await hass.async_block_till_done()
+    for entry, target, default, _ in cases:
+        check(entry, target, default)
+    for entry, target, _, alias in cases:
+        registry.async_update_device(identities[target][0], name_by_user=alias)
+        await hass.async_block_till_done()
+        check(entry, target, alias)
+    hass.config_entries.async_update_entry(playground, title="New service")
+    await hass.async_block_till_done()
+    for entry, target, _, alias in cases:
+        check(entry, target, alias)
+    registry.async_update_device(identities[playground.entry_id][0], name_by_user=None)
+    await hass.async_block_till_done()
+    check(playground, playground.entry_id, "New service")
+    check(playground, NOTE_HISTORY_TARGET, "Desk")
+    note_device, _, calendar = identities[NOTE_HISTORY_TARGET]
+    entities.async_update_entity(calendar, name="Custom calendar")
+    registry.async_update_device(note_device, name_by_user="New desk")
+    await hass.async_block_till_done()
+    assert entities.async_get(calendar).name == "Custom calendar"
+    assert board_display_name(hass, playground, note=True) == "New desk"
+    assert await hass.config_entries.async_reload(playground.entry_id)
+    await hass.async_block_till_done()
+    assert entities.async_get(calendar).name == "Custom calendar"
+    assert entities.async_get(calendar).device_id == note_device
+    check(loaded[0], loaded[0].entry_id, "Gallery")
+    entities.async_update_entity(calendar, name=None)
+    await hass.async_block_till_done()
+    check(playground, playground.entry_id, "New service")
+    check(playground, NOTE_HISTORY_TARGET, "New desk")
 
 
 async def test_device_trigger_works_with_activity_recording_disabled(hass, playground):
@@ -341,6 +504,106 @@ async def test_device_trigger_works_with_activity_recording_disabled(hass, playg
         )
     finally:
         remove()
+
+
+async def test_playground_siblings_filter_live_events_with_both_activity_feeds_off(
+    hass, playground
+):
+    from custom_components.vestahome.activity import deliver_publication, preferences
+    from custom_components.vestahome.domain.history import NOTE_HISTORY_TARGET
+    from custom_components.vestahome.publication_activity import PublicationActivity
+    from custom_components.vestahome.publication_events import PublicationEvents
+
+    disabled = dict.fromkeys(DEFAULTS, False)
+    hass.config_entries.async_update_entry(
+        playground, options={**playground.options, OPTION: disabled, NOTE_OPTION: disabled}
+    )
+    await hass.async_block_till_done()
+    registry = device_registry.async_get(hass)
+    targets = [playground.entry_id, NOTE_HISTORY_TARGET]
+    device_ids, actions, removers = {}, {}, []
+
+    async def assert_live_routing():
+        # Drain each event separately. Swapping two kinds would still give
+        # every callback one invocation if both events shared a single drain.
+        for target, kind in actions:
+            origin = Context()
+            if kind == "published":
+                with CONTEXT.set(origin):
+                    PublicationEvents(hass, target, virtual=True).emit(
+                        str(uuid4()), kind, activity=False
+                    )
+            else:
+                emit(hass, target, kind, context=origin, note=target == NOTE_HISTORY_TARGET)
+            await hass.async_block_till_done()
+            for route, invoked in actions.items():
+                if route != (target, kind):
+                    invoked.assert_not_awaited()
+                    continue
+                invoked.assert_awaited_once()
+                event = invoked.await_args.args[0]["trigger"]["event"]
+                assert event.data["entry_id"] == target
+                if target == NOTE_HISTORY_TARGET:
+                    assert event.data["config_entry_id"] == playground.entry_id
+                if target == NOTE_HISTORY_TARGET or kind != "published":
+                    assert event.data["kind"] == kind
+                assert event.context is origin
+                invoked.reset_mock()
+
+    try:
+        for target in targets:
+            device = registry.async_get_device_by_identifier((DOMAIN, target), playground.entry_id)
+            assert device is not None
+            device_ids[target] = device.id
+            result = await hass.services.async_call(
+                DOMAIN,
+                "refresh_board",
+                {"device_id": device.id},
+                blocking=True,
+                return_response=True,
+            )
+            assert result["outcome"] == "refreshed"
+            for kind in ("published", "rotation_started"):
+                actions[target, kind] = AsyncMock()
+                removers.append(
+                    await async_attach_trigger(
+                        hass,
+                        {"device_id": device.id, "type": kind},
+                        actions[target, kind],
+                        {"trigger_data": {}, "variables": {}},
+                    )
+                )
+        assert len(set(device_ids.values())) == 2
+        await assert_live_routing()
+        # Leave the automations attached across entry reload. A retained Activity
+        # handoff from before reload is never a fresh publication or a new run.
+        occurred = datetime.now(UTC).isoformat()
+        retained = [
+            PublicationActivity(str(uuid4()), playground.entry_id, note, "manual", occurred)
+            for note in (False, True)
+        ]
+        assert await hass.config_entries.async_reload(playground.entry_id)
+        await hass.async_block_till_done()
+        for target, identity in device_ids.items():
+            device = registry.async_get_device_by_identifier((DOMAIN, target), playground.entry_id)
+            assert device is not None and device.id == identity
+            assert (
+                preferences(playground, NOTE_OPTION if target == NOTE_HISTORY_TARGET else OPTION)
+                == disabled
+            )
+        for record in retained:
+            assert deliver_publication(hass, record)
+        hass.bus.async_fire(
+            EVENT,
+            dict(entry_id=NOTE_HISTORY_TARGET, config_entry_id=str(uuid4()), kind="published"),
+        )
+        await hass.async_block_till_done()
+        for invoked in actions.values():
+            invoked.assert_not_awaited()
+        await assert_live_routing()
+    finally:
+        for remove in removers:
+            remove()
 
 
 async def test_real_automation_attaches_device_trigger_without_activity_recording(hass, playground):
@@ -499,20 +762,31 @@ async def test_native_trigger_filters_target_and_kind_and_detaches(hass, playgro
 async def test_native_calendar_rejects_late_result_after_entry_unload(
     hass, playground, monkeypatch
 ):
-    status_owner(hass, playground).async_set_updated_data({"next_publication": None})
+    set_empty_status(hass, playground)
     calendar = native_calendar.BoardScheduleCalendar(hass, playground)
+    assert calendar.available
     entered, release = asyncio.Event(), asyncio.Event()
     start = datetime(2030, 1, 1, tzinfo=UTC)
 
     async def held(*_args):
         entered.set()
         await release.wait()
-        return [{"start": start, "end": start + timedelta(minutes=1), "uid": "synthetic"}]
+        return [
+            dict(
+                start=start,
+                end=start + timedelta(minutes=1),
+                uid="synthetic",
+                private=False,
+                author=None,
+                repeat="once",
+                publication_type="board",
+            )
+        ]
 
     monkeypatch.setattr(native_calendar, "calendar_events", held)
     task = hass.async_create_task(calendar.async_get_events(hass, start, start + timedelta(days=1)))
     try:
-        await entered.wait()
+        await asyncio.wait_for(entered.wait(), 2)
         assert not task.done()
         assert await hass.config_entries.async_unload(playground.entry_id)
     finally:
@@ -526,8 +800,9 @@ async def test_native_calendar_rejects_late_result_after_entry_unload(
 async def test_native_calendar_projection_error_is_private_and_does_not_refresh_board(
     hass, playground, monkeypatch
 ):
-    status_owner(hass, playground).async_set_updated_data({"next_publication": None})
+    set_empty_status(hass, playground)
     calendar = native_calendar.BoardScheduleCalendar(hass, playground)
+    assert calendar.available
     projection = AsyncMock(side_effect=ValueError("synthetic-private-schedule-content"))
     refresh = AsyncMock()
     monkeypatch.setattr(native_calendar, "calendar_events", projection)

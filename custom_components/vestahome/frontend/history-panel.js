@@ -10,7 +10,8 @@ import {friendlyDateTime,fullDateTime} from './date-display.js';
 import {authorBadge,appendAuthorPreview} from './author-badge.js';
 import {recordIdentity,recordTargetBit} from './record-identity.js';
 import {appendRecordListFrame} from './record-row.js';
-import {recordNavigationIndex,recordPageSize,recordSelectAllKey,recordSelection} from './record-navigation.js';
+import {chronologicalPage,recordNavigationIndex,recordPageSize,recordSelectAllKey,recordSelection} from './record-navigation.js';
+import {rotationTicks} from './rotation-metadata.js';
 import {buttonFamily} from './button-families.js';
 import {boardFeedback} from './board-feedback.js';
 import {observeQuietly} from './quiet-observation.js';
@@ -30,6 +31,9 @@ const revision=value=>typeof value==='string'&&/^(0|[1-9][0-9]{0,18})$/.test(val
 const bytes=value=>new TextEncoder().encode(value).length;
 const mixedHistoryScope=scope=>scope?.schema_version===5&&id(scope.collection)&&typeof scope.snapshot==='string'&&/^[0-9a-f]{64}$/.test(scope.snapshot);
 const isNote=entry=>entry?.target_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID||entry?.product==='Note';
+// History accepts UTC seconds, Python microseconds and .NET ticks. Comparing
+// Date objects alone drops the final digits and can invert adjacent records.
+const historyTimeline=page=>chronologicalPage(page,(a,b)=>Number(rotationTicks(b.published_utc)-rotationTicks(a.published_utc)));
 export const historyFrameCompatible=(entry,noteEditor)=>Boolean(entry)&&
   Boolean(noteEditor)===(entry.kind==='rotation'?rotationHistoryProduct(entry)==='Note':isNote(entry));
 function validateHistoryFrame(record,values) {
@@ -39,7 +43,7 @@ function validateHistoryFrame(record,values) {
 function paintHistoryFrame(renderer,host,message,display) {
   return renderStoredBoardPreview(host,message,display,'History preview',renderer);
 }
-const summaryKeys=['id','target_id','target_name','source','published_utc'];
+const summaryKeys=['id','target_id','target_name','source','published_utc','product'];
 function summary(value) {
   require(object(value)&&id(value.id)&&(isNote(value)&&value.source==='playground'||value.target_id===null&&value.source==='unknown'||typeof value.target_id==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(value.target_id)));
   require(typeof value.target_name==='string'&&value.target_name.trim()===value.target_name&&value.target_name.length>0&&value.target_name.length<=80&&!/[\u0000-\u001f\u007f-\u009f\ud800-\udfff]/u.test(value.target_name));
@@ -80,7 +84,7 @@ export class HistoryClient {
         summary(result.record);require(result.record.id===payload.identity);validateHistoryFrame(result.record,this.values);
       } else {
         require(Array.isArray(result.entries)&&result.entries.length<=30);
-        const seen=new Set();for(const entry of result.entries){summary(entry);require(!Object.hasOwn(entry,'message')&&!seen.has(entry.id));seen.add(entry.id);Object.freeze(entry);}
+        const seen=new Set();for(const entry of result.entries){summary(entry);require(!Object.hasOwn(entry,'message')&&!Object.hasOwn(entry,'definition')&&!seen.has(entry.id));seen.add(entry.id);Object.freeze(entry);}
         Object.freeze(result.entries);
         if(payload.op==='delete') {
           const receipt=result.deletion;require(result.store_id===payload.store_id&&object(receipt)&&receipt.operation_id===payload.operation_id&&revision(receipt.revision)&&BigInt(receipt.revision)===BigInt(payload.revision)+1n&&BigInt(result.revision)>=BigInt(receipt.revision)&&receipt.deleted_count===payload.identities.length);
@@ -124,7 +128,7 @@ export class HistoryPanel {
     this.workspace=workspace;this.metadata=metadata;this.renderer=renderer;this.client=new HistoryClient(workspace.values);this.epoch=0;this.working=false;
     this.button=workspace.shadowRoot.querySelector('[data-open-manage]');
     this.dialog=document.createElement('dialog');this.dialog.className='history-panel';this.dialog.setAttribute('aria-labelledby','history-title');this.dialog.dataset.publishHistory='';
-    this.dialog.innerHTML=`<h2 id="history-title">${UI_LABELS.History}</h2><p>Boards and rotations · newest first · last 30 across all boards. Select to preview; Ctrl toggles and Shift extends the selection.</p><p data-notice role="status" aria-live="polite"></p><div data-entries role="listbox" aria-label="Board History" aria-multiselectable="true"></div><section data-detail hidden><div class="board" data-preview role="img"></div></section><footer><span data-count aria-live="polite"></span><button data-refresh>refresh</button><button data-initialize hidden>Initialize History</button><button data-check-history-original hidden>Check original deletion</button><button data-delete-selected hidden disabled>${UI_LABELS.DeleteTitleCase}</button><button data-close>Close</button><button data-load class="primary" disabled>${UI_LABELS.UseInPlayground}</button></footer>`;
+    this.dialog.innerHTML=`<h2 id="history-title">${UI_LABELS.History}</h2><p>Boards and rotations · newest first · last 30 across all boards. Select to preview; Ctrl toggles and Shift extends the selection.</p><p data-notice role="status" aria-live="polite"></p><div data-entries role="listbox" aria-label="${UI_LABELS.History}" aria-multiselectable="true"></div><section data-detail hidden><div class="board" data-preview role="img"></div></section><footer><span data-count aria-live="polite"></span><button data-refresh>refresh</button><button data-initialize hidden>Initialize History</button><button data-check-history-original hidden>Check original deletion</button><button data-delete-selected hidden disabled>${UI_LABELS.DeleteTitleCase}</button><button data-close>Close</button><button data-load class="primary" disabled>${UI_LABELS.UseInPlayground}</button></footer>`;
     workspace.shadowRoot.append(this.dialog);
     this.rotationHistory=new RotationHistory(this);
     this.q('[data-entries]').tabIndex=-1;
@@ -147,6 +151,8 @@ export class HistoryPanel {
   }
   q(selector) {if(selector==='[data-detail]'&&this.detail)return this.detail;if(selector==='[data-preview]'&&this.previewElement)return this.previewElement;return this.dialog.querySelector(selector);}
   connect(hass) {this.client.connect(hass);}
+  get noteEditor(){return this.editor?.product==='Note';}
+  get canInitialize(){return !this.noteEditor&&this.scope?.initialized===false;}
   refreshFocus() {return this.manager?.refreshFocus()||this.q('[data-refresh]');}
   disconnect() {this.client.disconnect();this.dialog.close();this.retirePresentation();}
   retirePresentation(){
@@ -165,7 +171,7 @@ export class HistoryPanel {
     const bulkDelete=count>1&&this.scope?.schema_version===5;
     this.q('[data-delete-selected]').hidden=!bulkDelete;
     this.q('[data-delete-selected]').disabled=this.working||pending||this.historyRevisionRejected||!bulkDelete;
-    this.q('[data-initialize]').disabled=this.isNoteHistoryScope||this.working||pending||this.historyRevisionRejected;
+    this.q('[data-initialize]').disabled=!this.canInitialize||this.working||pending||this.historyRevisionRejected;
     this.q('[data-check-history-original]').hidden=!pending;this.q('[data-count]').textContent='';
     for(const row of this.q('[data-entries]').children) {
       row.querySelector('[data-history-select]').setAttribute('aria-selected',String(this.selection?.has(row.dataset.identity)));
@@ -174,7 +180,7 @@ export class HistoryPanel {
     this.readRetry?.sync();this.manager?.syncRefresh?.();
   }
   ask(kind,entry=null,focus=null) {
-    if(this.isNoteHistoryScope&&kind!=='delete'||this.working||this.client.pending||this.historyRevisionRejected)return;
+    if(!this.canInitialize&&kind!=='delete'||this.working||this.client.pending||this.historyRevisionRejected)return;
     this.retirePreview();
     if(kind==='delete'&&entry){this.selection=new Set([entry.id]);this.anchor=entry.id;this.clear();this.controls();}
     const identities=this.scope?.entries.filter(value=>this.selection?.has(value.id)).map(value=>value.id)??[];
@@ -209,7 +215,7 @@ export class HistoryPanel {
     const scope=this.scope,selection=this.selection,preview=this.preview;
     const current=recordReadCurrent(this,this.dialog,()=>scope===this.scope&&selection===this.selection&&preview===this.preview&&!this.working&&!this.confirm.open&&!this.client.pending);
     return observeQuietly(this,{current,read:()=>this.readHistoryPage(),
-      apply:page=>{if(this.historyRevisionRejected||JSON.stringify(page)!==JSON.stringify(scope)){this.adopt(page,{retain:true});this.controls();}},
+      apply:page=>{if(this.historyRevisionRejected||JSON.stringify(historyTimeline(page))!==JSON.stringify(scope)){this.adopt(page,{retain:true});this.controls();}},
       failed:error=>{this.readFailed(error);this.controls();}});
   }
   async readHistoryPage(){return await this.rotationHistory?.page()??await this.client.list();}
@@ -226,8 +232,9 @@ export class HistoryPanel {
       const exact=fresh.entries.find(candidate=>candidate.id===entry.id);
       if(this.adopt(fresh,{retain:true})===false)return null;
       if(!exact||!matchesProjectionValue(entry,exact))return null;
-      rebase(fresh);valid();
-      try{return await read(fresh,exact);}
+      const reviewed=this.scope;
+      rebase(reviewed);valid();
+      try{return await read(reviewed,exact);}
       catch(next){if(next.code!=='stale_history')throw next;return null;}
     }
   }
@@ -261,7 +268,10 @@ export class HistoryPanel {
       tooltipDate.textContent = fullDateTime(entry.published_utc);
       tooltip.append(authorBadge(entry.author, {accent: entry.author_accent, showTooltip: false}), tooltipDate);
       themedTooltip(date, tooltip);
-      choice.setAttribute('aria-description',entry.kind==='rotation'?ROTATION_LABELS.RotationHistoryPublished:entry.source==='playground'?'Playground':entry.source==='observed'?'Observed physical board':'Published physical board');buttonFamily(choice,'Secondary');choice.append(badge,authorBadge(entry.author,{accent:entry.author_accent}),label);
+      const description=entry.kind==='rotation'?ROTATION_LABELS.RotationHistoryPublished:
+        entry.source==='unknown'?entry.target_name:entry.source==='playground'?'Playground':
+        entry.source==='observed'?'Observed physical board':'Published physical board';
+      choice.setAttribute('aria-description',description);buttonFamily(choice,'Secondary');choice.append(badge,authorBadge(entry.author,{accent:entry.author_accent}),label);
       const actions=document.createElement('div');actions.className='history-actions';actions.setAttribute('role','group');actions.setAttribute('aria-label',`${entry.target_name} actions`);appendRecordListFrame(row,choice,null,actions,{selectionClass:'record-row-selection'});
       for(const [action,text] of [['delete',UI_LABELS.DeleteTitleCase],['load',entry.kind==='rotation'?ROTATION_LABELS.UseInLibrary:UI_LABELS.UseInPlayground]]) {
         const button=document.createElement('button');button.type='button';button.dataset.rowAction=action;button.textContent=text;button.setAttribute('aria-label',`${text}: ${entry.target_name}`);
@@ -275,7 +285,8 @@ export class HistoryPanel {
   }
   admitHistoryRevision(page){
     const prior=this.admittedHistoryRevision,hass=this.workspace._hass;
-    const scope=JSON.stringify([page.store_id,page.collection,page.policy_revision,this.client.generation,Boolean(this.isNoteHistoryScope)]);
+    // The editor controls reuse, not which timeline revision was verified.
+    const scope=JSON.stringify([page.store_id,page.collection,page.policy_revision,this.client.generation]);
     if(prior?.scope===scope&&prior.authority(hass)&&BigInt(page.revision)<prior.revision){
       this.historyRevisionRejected=true;
       if(!this.scope){const entries=this.q('[data-entries]');entries.replaceChildren();entries.dataset.listState='unavailable';}
@@ -289,8 +300,9 @@ export class HistoryPanel {
   }
   adopt(page,{retain=false}={}) {
     if(!this.admitHistoryRevision(page))return false;
+    page=historyTimeline(page);
     const host=this.q('[data-entries]'),focused=this.workspace?.shadowRoot?.activeElement,scrollTop=host.scrollTop,scrollLeft=host.scrollLeft;
-    const context=JSON.stringify([page.store_id,page.schema_version,page.collection,page.policy_revision,this.epoch,this.client.generation,this.metadata.display,[...this.workspace.values],this.workspace.specialBit,Boolean(this.isNoteHistoryScope),new Date().toDateString()]);
+    const context=JSON.stringify([page.store_id,page.schema_version,page.collection,page.policy_revision,this.epoch,this.client.generation,this.metadata.display,[...this.workspace.values],this.workspace.specialBit,this.noteEditor,new Date().toDateString()]);
     const sameContext=retain&&this.historyContext===context&&this.historyConnection===this.workspace._hass?.connection&&this.historyRenderer===this.renderer;
     const focusedRow=retain?focused?.closest?.('.history-row'):null,focusId=focusedRow?.dataset.identity,focusAction=focused?.dataset?.rowAction;
     const selection=retainRecordSelection(page.entries,this.selection,sameContext);
@@ -301,7 +313,7 @@ export class HistoryPanel {
     this.hover?.cancel();this.scope=page;this.selection=selection;this.anchor=anchor;
     if(!selected){if(!sameContext||this.selected||this.preview)this.clear();}else this.selected=selected;
     boardFeedback(this.q('[data-notice]'),this.client.pending?'An original deletion needs its outcome checked.':'',this.client.pending?'error':'idle');
-    this.q('[data-initialize]').hidden=this.isNoteHistoryScope||page.initialized!==false;
+    this.q('[data-initialize]').hidden=!this.canInitialize;
     const records=new Map();
     for(const [index,entry]of page.entries.entries()){
       const signature=JSON.stringify(entry),prior=retainedProjectionRow(this.historyRows,entry.id,host,sameContext);
@@ -392,10 +404,10 @@ export class HistoryPanel {
     });
   }
   canLoad(entry){
-    if(this.historyRevisionRejected||!historyFrameCompatible(entry,this.isNoteHistoryScope))return false;
+    if(this.historyRevisionRejected||!historyFrameCompatible(entry,this.noteEditor))return false;
     if(entry.kind==='rotation')return mixedHistoryScope(this.scope)&&
-      (!this.isNoteHistoryScope||typeof this.workspace.openNoteLibrary==='function');
-    return !this.isNoteHistoryScope||typeof this.loadNoteFrame==='function';
+      typeof this.workspace.libraryPanel?.openEditorLibrary==='function';
+    return !this.noteEditor||typeof this.editor?.load==='function';
   }
   load() {
     if(this.working||!this.preview||this.selection?.size!==1||!this.canLoad(this.preview.record))return;const capture=this.preview,entry=this.selected,scope=this.scope;
@@ -405,7 +417,7 @@ export class HistoryPanel {
       valid();
       if(this.preview!==capture||this.workspace.draft.revision!==capture.draftRevision||this.workspace.session.generation!==capture.session)throw failure('stale_history');
       if(!this.canLoad(record))throw failure('stale_history');
-      if(isNote(record)){if(this.loadNoteFrame(record.message))this.dialog.close();return;}
+      if(this.noteEditor){if(this.editor.load(record.message))this.dialog.close();return;}
       this.workspace.stopPreview();this.workspace.edit(()=>this.workspace.draft.load(record.message,this.workspace.values));this.loaded=true;this.dialog.close();this.workspace.input.focus();
     });
   }
@@ -414,12 +426,12 @@ export class HistoryPanel {
     const scope=this.scope,connection=this.workspace._hass.connection,editor=this.workspace.libraryPanel?.rotation;
     if(!editor)return;
     return this.run(async valid=>{
-      const product=rotationHistoryProduct(entry),trigger=this.manager?.noteHistoryOpener??this.button;
+      const product=rotationHistoryProduct(entry),trigger=this.editor?.trigger??this.button;
       const current=()=>{valid();if(this.scope!==scope||this.workspace._hass.connection!==connection||!this.canLoad(entry))throw failure('stale_history');};
-      const openLibrary=product==='Note'?()=>this.workspace.openNoteLibrary(trigger):null;
+      const openLibrary=()=>this.workspace.libraryPanel.openEditorLibrary(trigger);
       const adopted=await editor.useHistory(check=>this.rotationHistory.readAll(scope,entry,check),current,{product,openLibrary});current();
       if(adopted){this.rotationDestination={editor,epoch:editor.epoch,connection};this.dialog.close();}
     });
   }
-  closeFocus(){const destination=this.rotationDestination;return destination&&destination.editor.active&&destination.editor.owner.library.open&&destination.epoch===destination.editor.epoch&&destination.connection===this.workspace._hass.connection?destination.editor.tab:this.manager?.noteHistoryOpener??(this.loaded?this.workspace.input:this.button);}
+  closeFocus(){const destination=this.rotationDestination;return destination&&destination.editor.active&&destination.editor.owner.library.open&&destination.epoch===destination.editor.epoch&&destination.connection===this.workspace._hass.connection?destination.editor.tab:this.loaded?this.workspace.input:this.editor?.trigger??this.button;}
 }

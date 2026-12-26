@@ -31,7 +31,7 @@ public static partial class AppText
     public const string CopyLive = "Copy Live";
     public const string CopyLiveHelp = "Copy the current Live board to Playground";
     public const string LiveBoardHeading = "Live board";
-    public const string GraphicButton = "Library";
+    public const string OpenLibraryButton = "Library";
     public const string ClearPlaygroundTooltip = "Clear the playground board";
     public const string OpenLibraryTooltip = "Open the library";
     public const string OpenManage = "Open schedules and history";
@@ -53,7 +53,7 @@ public static partial class AppText
     public const string SaveBoardHeading = "Save board";
     public const string LibraryPreviewLabel = "preview";
     public const string Overwrite = "overwrite";
-    public const string OverwriteRecoveryHelp = "The previous contents will be kept in Deleted\nThe existing category and position will stay unchanged.";
+    public const string OverwriteRecoveryHelp = "The previous contents will be kept in Deleted.";
     public const string LibraryCategoriesHeading = "Categories";
     public const string LibraryNewCategoryDropHelp = "Click to create a category, or drop a board here to create a category and move it there.";
     public const string LibraryCategoryAddHelp = "Create a new Library category.";
@@ -188,6 +188,8 @@ public static partial class AppText
     public const string AdvancedEditorLocalNotice = "Advanced edits remain local until applied.";
     public const string AdvancedEditorPlaygroundChanged = "The Playground changed. Reopen Advanced before applying this source.";
     public const string AdvancedEditorValid = "valid Flagship message · 6 rows × 22 columns · no unsupported values";
+    public const string AdvancedEditorValidNote = "valid Note message · 3 rows × 15 columns · no unsupported values";
+    public const string AdvancedEditorReplaced = "unsupported characters replaced";
     public const string AdvancedEditorApplied = "Advanced composition applied to the playground.";
     public const string AdvancedEditorReferences = "Vestaboard references:";
     public const string AdvancedEditorVbmlReference = "VBML guide";
@@ -209,6 +211,12 @@ public static partial class AppText
     public const string ScheduleConflict = "Another active schedule already uses this board and time.";
     public const string ScheduleDelivered = "The scheduled board was published.";
     public const string SchedulePublishNow = "publish now";
+    public const string ScheduleResume = "resume";
+    public const string HideBoard = "hide";
+    public const string ShowBoard = "show";
+    public const string AcknowledgeHiddenBoardReview = "acknowledge hidden board review";
+    public const string AcknowledgeVisibleBoardReview = "acknowledge visible board review";
+    public const string BoardVisibilityReviewMissing = "Home Assistant has no matching record of the previous change. Review the current visibility and acknowledge it to continue.";
     public const string StartupMissedScheduleAlertHeading = "Scheduled publish missed";
     public const string StartupMissedScheduleIgnore = "ignore";
     public const string StartupMissedScheduleReview = "go to schedule";
@@ -324,13 +332,7 @@ public static partial class AppText
     public const string SaveMessageAmbiguousCollision = "More than one existing board of this type has this name. Rename those items in Library before saving; nothing was overwritten.";
     public const string SaveMessageCollisionChanged = "The existing board changed. Save again to review the current match; nothing was overwritten.";
     public const string OverwriteExistingBoardHeading = "Overwrite existing board";
-    public const string BundledOverwriteRecoveryHelp = "Your board will replace this board in its category. The bundled original stays in Deleted. Restoring it keeps your saved replacement active under a unique revised name.";
-    public const string RestoreOriginalHeading = "Restore bundled original?";
-    public const string RestoreOriginalAction = "restore original";
-    public const string RestoreSelectedBoardsHeading = "Restore deleted boards?";
-    public const string RestoreSelectedBoardsHelp = "Restore the selected boards in one action. Bundled originals return with their bundled names. Active replacements stay in Saved as name - revised, with a sequence number if needed; their contents, category and position are unchanged. Selected saved boards are restored after originals, with unused names. Newer boards are never overwritten. Already-deleted replacements stay in Deleted unless selected.";
-    public const string RestoreOriginalHelp = "Restore the bundled original with its bundled name. Any active saved replacement stays in Saved as name - revised, with a sequence number if needed. Its contents, category and position are unchanged. Already-deleted replacements stay in Deleted.";
-    public static string FormatOverwriteBoard(string name, string category) => $"{name} · {category}";
+    public static string FormatOverwriteBoard(string name) => $"{name}:";
     public static string FormatRestoredNameSuffix(int number) => $" (restored {number})";
     public const string LibraryNewCategoryDrop = AddLibraryCategory;
     public const string LibraryCategoryNameRequired = "Enter a category name of 1–80 characters.";
@@ -349,10 +351,14 @@ public static partial class AppText
     public const string LibraryUnsavedChanges = "Library changes are not saved. Retry before exiting; unsaved changes will be lost.";
     public const string RetryLibrarySave = "Retry save";
     public const string DeletedTemplateDetail = "Template";
-    public const string MovingSavedBoards = "Moving selected boards…";
     public const string UpdatingSavedRotations = "Updating saved rotations…";
     public const string LoadingRotationPreview = "Loading preview…";
-    public const string NoGraphicsAvailable = "no boards are available in this category";
+    public const string NoBoardsInCategory = "no boards are available in this category";
+    public static string EmptyLibraryCategory(Core.Devices.VestaboardDeviceType product, bool rotations = false) =>
+        $"no {product} {(rotations ? "rotations" : "boards")} in this category";
+
+    public static string EmptyLibraryRecords(Core.Devices.VestaboardDeviceType product, bool saved, bool rotations = false) =>
+        $"no {(saved ? "saved" : "deleted")} {product} {(rotations ? "rotations" : "boards")}";
     public const string DeleteSavedMessagesConfirmationTitle = DeleteSavedMessages + "?";
     public const string CancelSelectedPublishes = "Cancel selected publishes";
     public static string FormatCancelPublishConfirmation(int count) => count == 1

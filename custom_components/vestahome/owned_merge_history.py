@@ -1,10 +1,13 @@
 """Dedicated historical import; no publication callback, provider or send permit."""
 
 import json
+from dataclasses import replace
 
 from .domain.history import HistoryError
 from .domain.library import LibraryError
+from .domain.publication_content import encode
 from .owned_merge import apply, original, resolve_original
+from .owned_merge_wire import board_frame
 from .publication_author import computer_actor
 
 
@@ -23,6 +26,46 @@ def metadata(connection):
 def capture_key(text):
     head, _, fraction = text.removesuffix("Z").partition(".")
     return head + "." + fraction.ljust(7, "0")
+
+
+def captured_target_name(label):
+    # WPF captures this label at publication time. It identifies the display
+    # name in historical data without supplying an HA device ID.
+    prefix = "Published to "
+    name = label.removeprefix(prefix).strip()
+    if (
+        not label.startswith(prefix)
+        or not name
+        or len(name.encode("utf-16-le")) // 2 > 80
+        or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in name)
+    ):
+        return "Unknown board"
+    return name
+
+
+def restore_captured_target_names(connection, summaries):
+    """Recover names from the exact import origin for previously imported rows."""
+    missing = {
+        summary.identity
+        for summary in summaries
+        if summary.source == "unknown" and summary.target_name == "Unknown board"
+    }
+    if not missing:
+        return summaries
+    placeholders = ",".join("?" for _ in missing)
+    names = dict(
+        connection.execute(
+            "SELECT canonical,name FROM owned_merge_origins "
+            f"WHERE kind='history' AND canonical IN ({placeholders})",
+            tuple(missing),
+        )
+    )
+    return tuple(
+        replace(summary, target_name=captured_target_name(names[summary.identity]))
+        if summary.identity in missing and summary.identity in names
+        else summary
+        for summary in summaries
+    )
 
 
 def authors(repository):
@@ -104,10 +147,10 @@ def execute(host, access, request, before_commit):
                     revision,
                     canonical,
                     None,
-                    "Unknown board",
+                    captured_target_name(entry["name"]),
                     "unknown",
                     entry["captured_utc"],
-                    json.dumps(entry["message"], separators=(",", ":")),
+                    json.dumps(encode(board_frame(entry)), separators=(",", ":")),
                 ),
             )
             repository._prune_entries(connection, state.store_id)

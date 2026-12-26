@@ -100,7 +100,7 @@ test('A held Flagship draft load rechecks display authority before editing',()=>
 test('Graphic solid colors use admitted order, readable tooltips and selection; other artwork has no controls',()=>withDocument(async()=>{
   const {value,item}=fixture();value.graphicColors=node();const colors=['Red','Orange','Yellow','Green','Blue','Violet','White','Black'];value.selected={...item,color_pattern:true,colors,color:'Blue'};
   value.drawGraphicColors();assert.equal(value.graphicColors.style.visibility,'visible');assert.equal(value.graphicColors.children[0].textContent,UI_LABELS.GraphicColorMode);
-  const buttons=value.patternControls.buttons;assert.deepEqual(buttons.map(button=>button.attributes['aria-label']),colors);assert.equal(buttons[4].attributes['aria-pressed'],'true');assert.equal(buttons[4].children[1].children[1].textContent,'Blue');assert.equal(buttons[4].children[1].children[0].dataset.color,'Blue');
+  const buttons=value.patternControls.buttons;assert.deepEqual(buttons.map(button=>button.attributes['aria-label']),['Red','Orange','Yellow','Green','Blue','Violet','White']);assert.equal(buttons[4].attributes['aria-pressed'],'true');assert.equal(buttons[4].children[1].children[1].textContent,'Blue');assert.equal(buttons[4].children[1].children[0].dataset.color,'Blue');
   value.selected={...item,color_pattern:false,colors,color:'Blue'};value.drawGraphicColors();assert.equal(value.graphicColors.style.visibility,'hidden');assert.equal(value.patternControls.buttons,buttons);assert.equal(buttons.every(button=>button.disabled),true);assert.equal(value.patternControls.swatches.style.visibility,'hidden');assert.equal(value.patternControls.swatches.inert,true);assert.equal(value.patternControls.swatches.attributes['aria-hidden'],'true');
   value.selected={...item,color_pattern:true,colors,color:'Red',hidden:true};value.drawGraphicColors();assert.equal(value.graphicColors.style.visibility,'hidden');
   assert.equal(value.patternControls.swatches.style.visibility,'hidden');
@@ -142,6 +142,15 @@ test('Pattern gestures change only local previews, retain the same native inputs
   controls.random.checked=true;controls.random.onchange();assert.equal(draws,2);assert.equal(controls.swatches.style.visibility,'hidden');assert.equal(controls.swatches.inert,true);assert.equal(controls.swatches.attributes['aria-hidden'],'true');assert.notEqual(controls.swatches.hidden,true);assert.ok(controls.buttons.every(button=>button.disabled));assert.equal(controls.range.attributes.list,undefined);assert.equal(value.graphicColors.children.some(child=>child.tag==='datalist'),false);assert.deepEqual(value.selected.message.bits.flat().map(cell=>cell==='Blank'),solid.bits.flat().map(cell=>cell==='Blank'));
   assert.equal(value.selectGraphicColor('Red'),false);controls.solid.checked=true;controls.solid.onchange();assert.equal(controls.swatches.style.visibility,'visible');assert.equal(controls.swatches.inert,false);assert.equal(controls.swatches.attributes['aria-hidden'],'false');assert.equal(value.patternState.color,'Blue');assert.equal(value.patternControls.range,controls.range);
   value.selected=null;value.drawGraphicColors();value.selected=original;value.drawGraphicColors();assert.equal(value.patternState.color,'Blue');assert.equal(value.patternState.percent,37.5);assert.equal(draws,2);
+  assert.equal(value.selectGraphicColor('Black'),false);
+  assert.equal(value.patternState.color,'Blue');
+  assert.equal(value.selectGraphicColor('White'),true);
+  const white=value.selected.message;
+  assert.ok(white.bits.flat().includes('White'));
+  assert.equal(value.configureGraphicPattern({randomColors:true}),true);
+  assert.equal(value.selected.message.bits.flat().includes('Black'),false);
+  assert.equal(value.configureGraphicPattern({randomColors:false}),true);
+  assert.deepEqual(value.selected.message,white);
   value.working=true;value.syncGraphicPatternControls();assert.equal(controls.range.disabled,true);assert.equal(value.configureGraphicPattern({percent:50}),false);assert.equal(draws,2);
 }));
 
@@ -149,7 +158,12 @@ test('Generated pattern load checks original admission before loading the captur
   for(const mode of ['ok','flag','palette','revision','generation','selection']){
     const {value,item}=fixture();value.graphicColors=node();const original={...item,color_pattern:true,colors:PATTERN_COLORS,color:'Orange',replacement_id:null};value.selected=original;value.patternState=new ColorPatternState({seedSource:()=>42});value.drawGraphicColors();value.configureGraphicPattern({randomColors:true,percent:37.5});const expected=createColorPattern(value.patternState.snapshot());value.events=[];
     value.client.variant=()=>assert.fail('Do not replace a generated preview with a solid variant');value.client.get=async(_id,op)=>{assert.equal(op,'get_original');const result={...original};if(mode==='flag')result.color_pattern=false;if(mode==='palette')result.colors=['Blue'];if(mode==='revision')result.revision='changed';if(mode==='selection')value.selected={...value.selected};return result;};if(mode==='generation')value.client.page=async()=>({generation:'10'});value.workspace.edit=operation=>operation();value.workspace.draft={load:message=>value.events.push(message)};
-    if(mode==='ok'){await value.loadSelected();assert.deepEqual(value.events,[expected]);assert.equal(value.loaded,true);}else{await assert.rejects(value.loadSelected(),{code:mode==='generation'?'stale_generation':'stale_revision'});assert.deepEqual(value.events,[]);}
+    if(mode==='ok'){
+      await value.loadSelected();
+      assert.deepEqual(value.events,[expected]);
+      assert.equal(value.events[0].bits.flat().includes('Black'),false);
+      assert.equal(value.loaded,true);
+    }else{await assert.rejects(value.loadSelected(),{code:mode==='generation'?'stale_generation':'stale_revision'});assert.deepEqual(value.events,[]);}
   }
 }));
 function fixture(kind='item') {
@@ -164,6 +178,24 @@ function fixture(kind='item') {
   value.names={normalize:name=>{if(!name.trim())throw {code:'invalid_library_name'};return name.trim();}};
   value.installLibraryContext();return {value,row,library,shadow,viewport,item,category};
 }
+
+test('Note keeps its Save draft when the shared category command refreshes the catalog',()=>withDocument(async()=>{
+  const {value}=fixture('category'),picker=node('select'),parent=node('dialog'),child=node('dialog');
+  parent.open=child.open=true;
+  parent.querySelector=()=>picker;
+  const draft={epoch:3,message:{retained:true},records:{epoch:3}};
+  const selected=[];
+  Object.assign(value,{save:parent,categoryParent:parent,categoryCreate:child,capture:draft,noteLibraryOpener:{},
+    boardPresentation:draft.records,refreshCategory:async(_valid,id)=>{assert.equal(id,'new');value.boardPresentation.epoch++;},
+    loadNoteSaveCategories:(select,id)=>{assert.equal(select,picker);selected.push(id);}});
+  await value.finishCategoryCreation({references:[{id:'new',revision:'1'}]},()=>{});
+  assert.deepEqual(selected,['new']);
+  assert.equal(value.capture,draft);
+  assert.equal(draft.epoch,4);
+  assert.equal(value.focusAfterElement,picker);
+  assert.equal(child.open,false);
+  assert.equal(parent.open,true);
+}));
 
 test('Note uses the shared category commands with exact review and keeps mixed deletion explicit',()=>withDocument(async()=>{
   const {value,row,category}=fixture('category'),actions=[],refreshed=[];
@@ -214,6 +246,44 @@ test('Note uses the shared category commands with exact review and keeps mixed d
   value.boardPresentation.epoch++;
   await assert.rejects(value.saveInlineCategory(),{code:'stale_generation'});
   assert.equal(actions.length,3);
+}));
+
+for(const product of ['Note','Flagship'])test(`${product} category rename rechecks authority and the captured rail before dispatch`,()=>withDocument(async()=>{
+  for(const change of ['permission','policy','generation','rail','none']){
+    const {value,row,category}=fixture('category'),calls=[];
+    const policy={collection:'catalog',generation:'9',policy_revision:'2',manage_categories:true};
+    value.view='saved';
+    value.pageScope.authority={collection:'catalog',policy_revision:'2'};
+    if(product==='Note'){
+      value.noteLibraryOpener=row;
+      value.boardPresentation={epoch:1,category:category.id,reviewPage:{collection:'catalog',generation:'9',revision:'2',connection:1},
+        categoryProjection:value.categoryPage,client:{generation:1}};
+    }
+    Object.assign(value.client,{owned:true,ownedPolicy:async()=>policy});
+    value.refreshCategory=async()=>calls.push('refresh');
+    value.mutation=async(command,args,valid,options)=>{
+      valid();options.checkCurrent();
+      assert.equal(options.expectedCollection,'catalog');
+      assert.equal(options.expectedGeneration,'9');
+      assert.equal(options.expectedPolicyRevision,'2');
+      assert.deepEqual(args,{identity:category.id,revision:'2',name:'Updated'});
+      calls.push(command);
+      return {references:[]};
+    };
+    await value.openLibraryContext(row);
+    await value.chooseLibraryContext('edit');
+    value.inlineCategory.input.value='Updated';
+    if(change==='permission')policy.manage_categories=false;
+    if(change==='policy')policy.policy_revision='3';
+    if(change==='generation')policy.generation='10';
+    if(change==='rail'){
+      if(value.noteLibraryOpener)value.boardPresentation.categoryProjection={...value.categoryPage};
+      else value.categoryPage={...value.categoryPage};
+    }
+    if(change==='none')await value.saveInlineCategory();
+    else await assert.rejects(value.saveInlineCategory(),{code:['permission','policy'].includes(change)?'connected_unauthorized':'stale_generation'});
+    assert.deepEqual(calls,change==='none'?['rename_category','refresh']:[]);
+  }
 }));
 
 test('Library menu entries and label case match WPF exactly, with no Saved/All/Deleted menu',()=>{

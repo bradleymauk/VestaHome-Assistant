@@ -29,7 +29,6 @@ from custom_components.vestahome.library_receipts import RECEIPT_WINDOW
 from custom_components.vestahome.native_attribution import SCOPE, receipt
 from custom_components.vestahome.native_playground_authority import access
 from custom_components.vestahome.native_removals import NativeRemovals
-from custom_components.vestahome.publication_originals import PublicationOriginals
 from custom_components.vestahome.schedule_store import ScheduleStore
 from tests import owned_merge_backup_fixture as merge
 from tests.test_history_repository import capture
@@ -45,8 +44,8 @@ class AttributionBackupCases:
         self.collection = selector.validate_startup().collection_id
         self.library = selector.repository
         self.actor = access(self.library)
-        self.history = HistoryInstallation(self.data / "history.sqlite3")
-        self.schedules = ScheduleStore(self.data / "schedules.sqlite3")
+        self.history = HistoryInstallation(self.data / "publication.sqlite3")
+        self.schedules = ScheduleStore(self.data / "publication.sqlite3", history=self.history)
 
     def product_scope(self):
         return self.library.note_scope() if self.product == "Note" else nullcontext()
@@ -69,7 +68,8 @@ class AttributionBackupCases:
         token, command, arguments, generation, warning = prepared
         with self.product_scope():
             return self.library.execute(
-                self.actor,
+                self.actor.authority,
+                self.actor.actor,
                 token,
                 command,
                 arguments,
@@ -135,7 +135,7 @@ class AttributionBackupCases:
         self.actors()
         expected = self.archive()
         manifest = json.loads((self.destination / backup.COMPLETE).read_bytes())
-        self.assertEqual(manifest["version"], 11)
+        self.assertEqual(manifest["version"], backup.BACKUP_VERSION)
         self.assertIn(backup.ATTRIBUTION_DATABASE, manifest["stores"])
         archived = AttributionStore(self.destination / backup.ATTRIBUTION_DATABASE)
         self.assertEqual(archived.snapshot(), expected.attribution)
@@ -189,7 +189,7 @@ class AttributionBackupCases:
 
     def test_retention_refuses_an_archive_with_an_older_publication_original(self):
         self.actors()
-        originals = PublicationOriginals(self.data)
+        originals = self.history
         actor = "a" * 64
         original = dict(
             collection=self.collection,
@@ -202,19 +202,23 @@ class AttributionBackupCases:
             fingerprint="b" * 64,
             state="uncertain",
         )
-        originals.retain(actor, original, first=True)
+        originals.retain_publication_original(actor, original, first=True)
         sealed = self.archive()
         published = dict(original, state="published")
-        originals.retain(actor, published, first=False)
+        originals.retain_publication_original(actor, published, first=False)
         before = self.audit.snapshot()
         plan = retention.plan_retention(self.data)
         with self.assertRaisesRegex(backup.BackupError, "attribution_retention_changed"):
             retention.apply_retention(self.data, self.destination, plan, confirm=True)
         self.assertEqual(self.audit.snapshot(), before)
-        self.assertEqual(originals.read(original["operation"])["receipt"], published)
+        self.assertEqual(
+            originals.read_publication_original(original["operation"])["receipt"], published
+        )
         self.assertEqual(backup.validate_backup(self.destination), sealed)
         self.assertEqual(
-            PublicationOriginals(self.destination).read(original["operation"])["receipt"],
+            HistoryInstallation(self.destination / "publication.sqlite3").read_publication_original(
+                original["operation"]
+            )["receipt"],
             original,
         )
 
@@ -224,14 +228,16 @@ class AttributionBackupCases:
 
         def try_write_original():
             with self.assertRaisesRegex(LibraryError, "publication_original_unavailable"):
-                originals.retain(actor, next_original, first=True)
+                originals.retain_publication_original(actor, next_original, first=True)
 
         with patch.object(retention, "_before_commit", side_effect=try_write_original):
             self.assertEqual(
                 retention.apply_retention(self.data, fresh_archive, plan, confirm=True), 2
             )
-        self.assertIsNone(originals.read(next_original["operation"]))
-        self.assertEqual(originals.read(original["operation"])["receipt"], published)
+        self.assertIsNone(originals.read_publication_original(next_original["operation"]))
+        self.assertEqual(
+            originals.read_publication_original(original["operation"])["receipt"], published
+        )
 
     def test_retention_refuses_an_archive_missing_a_new_library_original(self):
         self.actors()

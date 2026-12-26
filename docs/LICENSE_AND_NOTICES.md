@@ -33,11 +33,15 @@ References: [Unicode terms](https://www.unicode.org/license.txt) and
 
 ## Covered material and release review
 
-The current integration includes its Unicode notice at
-[UNICODE-LICENSE.txt](../custom_components/vestahome/UNICODE-LICENSE.txt).
-Preserve that notice with its covered data. Other copied vector/material and
-substantial example content require their own source/permission review.
-This page is not a complete software bill of materials or a grant for third-party examples.
+The [runtime inventory](DEPENDENCIES.md#runtime-inventory-for-the-proposed-beta)
+identifies the host packages and the development bundle boundary. Check these
+files in the release archive as part of the [permissions review](https://github.com/bradleymauk/VestaHome-Assistant/issues/3).
+
+| Material | Review before release |
+| --- | --- |
+| Unicode data | Keep [the notice](../custom_components/vestahome/UNICODE-LICENSE.txt) with the [hashtag character data](../custom_components/vestahome/hashtag-characters-v1.json) and [case folding data](../custom_components/vestahome/hashtag-casefold-v1.json). |
+| Graphics | Verify the [integration icon](../custom_components/vestahome/brand/icon.png), [frontend icon](../custom_components/vestahome/frontend/icon.png) and inline artwork, including [action](../custom_components/vestahome/frontend/action-icons.js) and [Library](../custom_components/vestahome/frontend/library-icons.js) vectors. Review copied artwork separately from icon names resolved by HA. |
+| VBML examples | The [Advanced editor samples](../custom_components/vestahome/frontend/official-vbml-sources.js) include a Note example. Confirm redistribution permission and any required notices for each example retained. |
 
 The final beta must include its approved application terms and applicable
 third-party notices. The privately prepared legal wording and internal audit

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import './library-session.mjs';
 import assert from 'node:assert/strict';
 import {BoardHover} from '../../custom_components/vestahome/frontend/board-hover.js';
 import {HistoryPanel} from '../../custom_components/vestahome/frontend/history-panel.js';
@@ -20,7 +21,7 @@ test('Schedules reject malformed metadata and never accept board payloads in row
   for(const change of [value=>value.entries.push(value.entries[0]),value=>value.generation='01',value=>value.entries[0].state='published',value=>value.entries[0].message=message,value=>value.quiet.periods[0].start='26:00']){const value=structuredClone(page());change(value);assert.throws(()=>schedulePage(value));}
 });
 test('Schedule lost reply retains the exact original operation and blocks unrelated writes until explicitly checked',async()=>{
-  let lose=true;const calls=[],hass={connection:{},callWS:async command=>{
+  let lose=true;const calls=[],hass={connection:{},user:{is_admin:true,id:'test'},callWS:async command=>{
     calls.push(JSON.parse(command.payload));
     if(lose)throw new Error('synthetic lost reply');
     return {payload:JSON.stringify({...page(),operation_id:operation,original_outcome:'committed'})};
@@ -30,9 +31,11 @@ test('Schedule lost reply retains the exact original operation and blocks unrela
   assert.ok(client.pending);
   await assert.rejects(client.change({...payload,request_id:id}));
   lose=false;
-  await client.reconcile();
-  assert.deepEqual(calls,[payload,{op:'original',request:payload},{op:'list'}]);
-  assert.equal(client.pending,null);
+  const reopened=new ScheduleClient(()=>hass,new Set(['Blank']));
+  assert.deepEqual(reopened.pending,client.pending);
+  await reopened.reconcile();
+  assert.deepEqual(calls,[payload,{op:'original',request:client.pending},{op:'list'}]);
+  assert.equal(reopened.pending,null);
 });
 test('Schedule detail reads and replies are fenced to their displayed store and connection',async()=>{
   let hass={connection:{},callWS:async()=>({payload:JSON.stringify({state:'ready',store_id:id,generation:'2',entry:{id,message}})})};

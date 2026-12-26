@@ -69,7 +69,6 @@ class CredentialExchangeTests(unittest.IsolatedAsyncioTestCase):
         from custom_components.vestahome.board_management import BoardManagement
         from custom_components.vestahome.board_save_transaction import CombinedBoardSave
         from custom_components.vestahome.board_settings_host import DATA_KEY, BoardSettingsHost
-        from tests.test_board_save import MemoryJournal
         from tests.test_board_settings import MemoryStore
 
         native, entries, devices = native_fixture.native_fixture()
@@ -89,7 +88,7 @@ class CredentialExchangeTests(unittest.IsolatedAsyncioTestCase):
         entries.async_unload = unload
         metadata = BoardSettingsHost(MemoryStore())
         metadata.management = BoardManagement(
-            metadata, CombinedBoardSave(metadata.store, MemoryJournal(), execute, native), native
+            metadata, CombinedBoardSave(metadata.store, execute, native), native
         )
         await metadata.read()
         native.hass.data = {DATA_KEY: metadata}

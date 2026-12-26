@@ -1,9 +1,9 @@
 import {ROTATION_LABELS} from './board-labels.js';
 import {measureLibraryWork} from './library-timing.js';
 import {libraryError} from './library-client.js';
-import {installBoardTargetPicker} from './board-identity.js';
+import {installBoardTargetPicker,workspaceTargets} from './board-identity.js';
 import {friendlyDateTime} from './date-display.js';
-import {VIRTUAL_NOTE_DISPLAY_NAME,VIRTUAL_NOTE_PLAYBACK_TARGET_ID} from './note-board-settings.js';
+import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID} from './note-board-settings.js';
 import {captureBrowserAuthority} from './record-read-scope.js';
 
 // Borrow the main page's exact native target and current session. No polling,
@@ -16,17 +16,19 @@ export class RotationTargetPreview{
   }
   key(board){return board.publication_mode==='direct'?board.entry_id:board.shared_board||board.entry_id;}
   choicesKey(rows){return JSON.stringify(rows.map(row=>[row.entry_id,row.shared_board,row.name,row.virtual,row.appearance,row.area_id,row.publication_mode]));}
-  native(){const workspace=this.editor.owner.workspace,matches=(workspace.capabilities?.boards||[]).filter(row=>this.key(row)===this.editor.target.value);return matches.length===1?matches[0]:null;}
+  native(){const matches=this.flagshipChoices().filter(row=>this.key(row)===this.editor.target.value);return matches.length===1?matches[0]:null;}
   flagshipChoices(){
-    const rows=this.editor.owner.workspace.capabilities?.boards??[];
+    const rows=workspaceTargets(this.editor.owner.workspace).filter(row=>row.product!=='Note');
     return this.editor.directFlagship?rows.filter(row=>row.publication_mode==='direct'&&!row.virtual):rows;
   }
   noteChoices(){
     const workspace=this.editor.owner.workspace,note=workspace.notePlayground,active=note?.physicalTarget;
     const direct=this.editor.directNote;
-    const rows=(workspace.capabilities?.note_boards??(active?[active]:[])).filter(row=>row.publication_mode===(direct?'direct':'connected')
+    const targets=workspaceTargets(workspace).filter(row=>row.product==='Note');
+    const rows=targets.filter(row=>!row.virtual&&row.publication_mode===(direct?'direct':'connected')
       &&(direct||row.shared_board||row.entry_id===active?.entry_id));
-    if(!direct)rows.unshift({entry_id:VIRTUAL_NOTE_PLAYBACK_TARGET_ID,name:VIRTUAL_NOTE_DISPLAY_NAME,product:'Note',virtual:true});
+    const virtual=targets.find(row=>row.virtual);
+    if(!direct&&virtual)rows.unshift({...virtual,entry_id:VIRTUAL_NOTE_PLAYBACK_TARGET_ID});
     return rows;
   }
   selectedNote(){
@@ -59,7 +61,7 @@ export class RotationTargetPreview{
     const editor=this.editor,owner=editor.owner,workspace=owner.workspace,session=workspace.session,connection=workspace._hass?.connection;
     if(this.repair||!this.nativeEntry||session?.entryId!==this.nativeEntry||workspace.entryId!==this.nativeEntry||!session.ready
       ||!connection||connection.connected===false||owner.working||owner.client?.unresolved||editor.pending||owner.carouselMutations?.active
-      ||workspace.capabilities?.boards?.some(row=>row.entry_id===this.nativeEntry))return;
+      ||this.flagshipChoices().some(row=>row.entry_id===this.nativeEntry))return;
     const scope=this.repairScope;
     if(!scope||scope.session!==session||scope.generation!==session.generation||scope.stream!==session.stream||scope.connection!==connection)
       this.repairScope={session,generation:session.generation,stream:session.stream,connection,attempts:0,state:null};
@@ -73,16 +75,16 @@ export class RotationTargetPreview{
       ||owner.working||owner.carouselMutations?.active||owner.client?.unresolved||editor.pending||workspace.entryId!==entry||session.entryId!==entry||editor.target.value!==selection)throw libraryError('library_session_changed');};
     this.repairTask=Promise.resolve().then(async()=>{
       check();await this.refreshTargets(check);check();
-      const matches=workspace.capabilities.boards.filter(row=>row.entry_id===entry);
+      const matches=this.flagshipChoices().filter(row=>row.entry_id===entry);
       if(matches.length===1){this.populate(this.key(matches[0]));this.update();editor.sync?.();}
     }).catch(()=>{/* Optional metadata recovery never writes or replays a publication. A later valid stream state may retry within the bound. */})
       .finally(()=>{if(this.repair===ticket)this.repair=null;});
   }
   async refreshTargets(check){
     if(this.editor.note&&!this.editor.physicalNote){check();return;}
-    const workspace=this.editor.owner.workspace,hass=workspace._hass,connection=hass?.connection;
+    const workspace=this.editor.owner.workspace,hass=workspace._hass,connection=hass?.connection,baseline=workspace.capabilities;
     const capabilities=await hass.callWS({type:'vestahome/capabilities'});check();
-    if(workspace._hass?.connection!==connection||connection?.connected===false)throw libraryError('library_session_changed');
+    if(workspace.capabilities!==baseline||workspace._hass?.connection!==connection||connection?.connected===false)throw libraryError('library_session_changed');
     if(!Array.isArray(capabilities?.boards)||capabilities.boards.length>256)throw libraryError('invalid_library_response');
     // Refresh only native target metadata; do not rebuild the workspace or draft.
     if(this.editor.physicalNote){
@@ -108,7 +110,7 @@ export class RotationTargetPreview{
     const editor=this.editor,workspace=editor.owner.workspace,board=this.native(),session=workspace.session;
     if(board)this.nativeEntry=board.entry_id;
     else this.repairTarget();
-    const current=workspace.capabilities?.boards?.find(row=>row.entry_id===workspace.entryId);
+    const current=this.flagshipChoices().find(row=>row.entry_id===workspace.entryId);
     const currentKey=current&&this.key(current);
     if(editor.active&&!this.selecting&&currentKey&&Array.from(editor.target.options).some(option=>option.value===currentKey)&&editor.target.value!==currentKey){editor.target.value=currentKey;return this.update();}
     this.editor.target.syncSelectionPicker?.();
@@ -142,12 +144,12 @@ export class RotationTargetPreview{
     const note=editor.owner.workspace.notePlayground;
     this.synchronizeChoices();
     editor.target.syncSelectionPicker?.();
-    const target=this.selectedNote();
-    const snapshot=this.usesActiveNotePreview(target)?note?.snapshot
+    const target=this.selectedNote(),choice=target??this.noteChoices().find(row=>row.virtual&&this.key(row)===editor.target.value);
+    const snapshot=!choice?null:this.usesActiveNotePreview(target)?note?.snapshot
       :this.noteObservation?.current()?this.noteObservation.snapshot:null;
-    const signature=JSON.stringify([editor.target.value,target?.name,snapshot?.revision,snapshot?.bits]);
+    const signature=JSON.stringify([editor.target.value,choice?.name,snapshot?.revision,snapshot?.bits]);
     if(this.capture?.note===true&&this.capture.signature===signature)return;
-    this.clear();this.capture={note:true,signature};this.name.textContent=target?.name??VIRTUAL_NOTE_DISPLAY_NAME;
+    this.clear();this.capture={note:true,signature};this.name.textContent=choice?.name??'';
     if(snapshot?.visible){editor.owner.board(this.preview,editor.noteFrame(snapshot.bits));this.dot.dataset.state='connected';}
     else this.status.textContent=ROTATION_LABELS.LiveTargetUnavailable;
   }
@@ -163,7 +165,8 @@ export class RotationTargetPreview{
     const authority=captureBrowserAuthority(workspace._hass);
     const current=()=>editor.active&&editor.owner.library.open&&workspace.isConnected!==false
       &&authority(workspace._hass)&&editor.epoch===epoch&&editor.target.value===target&&editor.targetSelectionRevision===selection
-      &&(physical?this.selectedNote()?.entry_id===physical.entry_id:target===VIRTUAL_NOTE_PLAYBACK_TARGET_ID&&!editor.directNote);
+      &&(physical?this.selectedNote()?.entry_id===physical.entry_id&&this.selectedNote()?.shared_board===physical.shared_board
+        :target===VIRTUAL_NOTE_PLAYBACK_TARGET_ID&&this.noteChoices().some(row=>row.virtual));
     this.noteObservation=null;
     this.update();
     if(!current()||this.usesActiveNotePreview(physical))return;

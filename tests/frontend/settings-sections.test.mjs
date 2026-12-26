@@ -204,7 +204,10 @@ test('Data diagnostics use a friendly snapshot date and retain the precise time'
   const nodes=new Map(),q=selector=>{if(!nodes.has(selector))nodes.set(selector,recordNode());return nodes.get(selector);};
   const value=Object.create(SettingsInformation.prototype);value.settings={q};
   const captured=new Date(),timestamp=q('[data-diagnostics-captured]');
-  value.drawData({captured_at:captured.toISOString()});
+  const stores={library:1000,publication:2000,attribution:3000,settings:4000,roles:5000};
+  value.drawData({captured_at:captured.toISOString(),stores});
+  const sizes=q('[data-diagnostics-stores]').children.map(row=>row.children[1].textContent);
+  assert.deepEqual(sizes.sort(),Object.values(stores).map(size=>storageSize(size)).sort());
   assert.match(timestamp.textContent,/^Snapshot at Today, /);
   assert.equal(timestamp.title,captured.toLocaleString());
   value.drawData(null,'Unavailable');
@@ -221,8 +224,13 @@ test('Read-only detail rows use text nodes and About has pinned safe links plus 
 });
 test('Rendered About links retain separate-tab isolation after sharing their DOM owner',()=>withRecordDom(()=>{
   const nodes=new Map(),q=selector=>{if(!nodes.has(selector))nodes.set(selector,recordNode());return nodes.get(selector);};
-  const settings={q,dialog:recordNode('dialog'),workspace:{libraryPanel:{renderer(){},client:{unresolved:false}},capabilities:{glyphs:{},display:{}}}};
+  const letters=Object.fromEntries([...'ABOUT'].map(letter=>[letter,letter]));
+  const settings={q,dialog:recordNode('dialog'),workspace:{libraryPanel:{client:{unresolved:false}},capabilities:{glyphs:letters,display:letters}}};
   new SettingsInformation(settings);
+  const thumbnail=q('[data-about-board]');
+  assert.equal(thumbnail.getAttribute('data-note-preview-frame'),'');
+  assert.equal(thumbnail.getAttribute('data-flagship-preview'),null);
+  assert.equal(thumbnail.children.map(cell=>cell.textContent||' ').join(''),' '.repeat(20)+'ABOUT'+' '.repeat(20));
   const links=q('[data-about-links]').children;
   assert.equal(links.length,4);
   assert.deepEqual(links.map(link=>link.href),[PACKAGE_INFO.documentation,PACKAGE_INFO.issue_tracker,'mailto:'+SHARED_LINKS.SupportEmail,SHARED_LINKS.VestaboardWebsiteUri]);

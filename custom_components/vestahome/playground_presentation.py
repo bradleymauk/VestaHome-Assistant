@@ -1,12 +1,16 @@
 """HA virtual-target presentation without changing native configuration/state."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .const import CONF_PLAYGROUND, DOMAIN
 from .domain.assistant_playground import (
     ASSISTANT_PLAYGROUND_NAME,
+    ASSISTANT_PLAYGROUND_NOTE_NAME,
     assistant_playground_identity,
 )
+from .domain.board_save import board_name
+from .domain.board_settings import BoardSettingsError
+from .domain.history import NOTE_HISTORY_TARGET
 from .gateway_approvals import ApprovalError
 from .gateway_management_host import STATE_KEY
 
@@ -26,13 +30,52 @@ def paired(hass):
     return state is not None and any(row["approved"] for row in state["computers"].values())
 
 
-def board_display_name(hass, entry):
-    """Apply the fixed virtual labels; physical names retain their existing value."""
-    if entry.data.get(CONF_PLAYGROUND) is True:
+def _bounded_name(value):
+    try:
+        return board_name(value.strip()) if type(value) is str else None
+    except BoardSettingsError:
+        return None
+
+
+def device_name_override(device):
+    """Apply the shared wire limit without truncating a registry alias."""
+    return _bounded_name(getattr(device, "name_by_user", None))
+
+
+def entry_board_name(entry):
+    """Default for the primary device. A virtual Note owns a separate name."""
+    name = _bounded_name(entry.title)
+    if entry.data.get(CONF_PLAYGROUND) is True and name in (None, "Playground"):
         return ASSISTANT_PLAYGROUND_NAME
-    return (
-        entry.title if type(entry.title) is str and len(entry.title) <= 256 else "Configured board"
+    return name or "Configured board"
+
+
+def board_display_name(hass, entry, *, note=False):
+    """Resolve one target's effective HA name on the event loop."""
+    from .board_settings_host import DATA_KEY
+
+    fallback = ASSISTANT_PLAYGROUND_NOTE_NAME if note else entry_board_name(entry)
+    owner = getattr(hass, "data", {}).get(DATA_KEY)
+    if owner is None or owner.management is None:
+        return fallback
+    target = NOTE_HISTORY_TARGET if note else entry.entry_id
+    device = owner.management.native.devices.async_get_device_by_identifier(
+        (DOMAIN, target), entry.entry_id
     )
+    return device_name_override(device) or fallback
+
+
+async def sync_entry_device_name(hass, entry):
+    """Change the integration-provided default only, preserving the device alias."""
+    from homeassistant.helpers import device_registry
+
+    if hass.config_entries.async_get_entry(entry.entry_id) is not entry:
+        return
+    devices = device_registry.async_get(hass)
+    device = devices.async_get_device_by_identifier((DOMAIN, entry.entry_id), entry.entry_id)
+    name = entry_board_name(entry)
+    if device is not None and device.name != name:
+        devices.async_update_device(device.id, name=name)
 
 
 def playground_devices(entry):
@@ -41,13 +84,11 @@ def playground_devices(entry):
 
 
 def playground_device(entry):
-    return entry.entry_id, entry.title, "Playground"
+    return entry.entry_id, entry_board_name(entry), "Playground"
 
 
 def playground_note_device():
-    from .domain.history import NOTE_HISTORY_TARGET
-
-    return NOTE_HISTORY_TARGET, "Playground Assistant Note", "Playground Note"
+    return NOTE_HISTORY_TARGET, ASSISTANT_PLAYGROUND_NOTE_NAME, "Playground Note"
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -58,9 +99,7 @@ class AssistantPlaygroundTarget:
     native: str
     special_bit: str
 
-    @property
-    def name(self):
-        return ASSISTANT_PLAYGROUND_NAME
+    name: str = field(default=ASSISTANT_PLAYGROUND_NAME, compare=False)
 
 
 def assistant_playground_target(hass, resolve):
@@ -100,5 +139,8 @@ def assistant_playground_target(hass, resolve):
     if bit not in {"Heart", "Degree"}:
         return None
     return AssistantPlaygroundTarget(
-        assistant_playground_identity(current.identity.coordinator), entry.entry_id, bit
+        assistant_playground_identity(current.identity.coordinator),
+        entry.entry_id,
+        bit,
+        board_display_name(hass, entry),
     )

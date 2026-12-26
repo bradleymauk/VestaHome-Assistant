@@ -8,6 +8,8 @@ from homeassistant.helpers import area_registry
 from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType
 
 from .const import CONF_ORIGIN, CONF_PRODUCT, DOMAIN
+from .domain.board_save import board_name
+from .domain.board_settings import BoardSettingsError
 from .domain.configuration import (
     ConnectionDraft,
     InvalidCredential,
@@ -197,12 +199,11 @@ class BoardSetupFlow:
                 user_input.get("area_id", ""),
                 user_input.get("polling", True),
             )
-            if (
-                not name
-                or len(name) > 256
-                or any(ord(char) < 32 for char in name)
-                or name.casefold() == "playground"
-            ):
+            try:
+                board_name(name)
+            except BoardSettingsError:
+                errors["name"] = "invalid_name"
+            if name.casefold() == "playground":
                 errors["name"] = "invalid_name"
             special_bit = user_input.get("special_bit", "Heart")
             if (

@@ -8,6 +8,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from custom_components.vestahome.library_installation import InstallationRepository  # noqa: E402
+from custom_components.vestahome.native_playground_authority import access  # noqa: E402
 from custom_components.vestahome.template_store import TemplateStore  # noqa: E402
 from tools.validate import deny_network  # noqa: E402
 
@@ -21,21 +23,24 @@ def main():
     phase, directory = sys.argv[1], Path(sys.argv[2]).resolve()
     if not directory.is_dir() or not directory.name.startswith("vestahome-starters-"):
         raise ValueError("Disposable starter fixture required")
-    store = TemplateStore(directory / "templates.sqlite3")
+    owner = InstallationRepository(directory / "content" / "library.sqlite3")
+    owner.validate_existing()
+    library = owner.repository
+    store = TemplateStore(library, access(library), lambda: None)
     if phase == "initialize":
-        store._before_commit = crash
+        library._before_commit = crash
         store.initialize()
     elif phase in ("before", "after"):
         if phase == "before":
 
             def spill(connection):
                 connection.execute("PRAGMA cache_size=1")
-                connection.execute("UPDATE states SET hidden=hidden")
+                connection.execute("UPDATE template_states SET hidden=hidden")
                 crash()
 
-            store._before_commit = spill
+            library._before_commit = spill
         else:
-            store._after_commit = crash
+            library._after_commit = crash
         store.mutate(**json.loads(sys.stdin.read(8192)))
     raise AssertionError("Crash phase not reached")
 

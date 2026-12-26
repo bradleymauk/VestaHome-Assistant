@@ -1,11 +1,20 @@
 # HA-003 persistent Publish History
 
-Owner resumed this slice on 2026-10-18. Delivery state and evidence belong in
-TODO.md. This document owns the operational History boundary, not Library data
+Repository Issues track delivery and acceptance. TODO.md retains historical
+evidence. This document owns the operational History boundary, not Library data
 or a frozen cross-platform schema. Advanced Workbench, AI and optional mobile
 remain outside this work.
 
 ## WPF reference and intended desktop behavior
+
+In the browser the Schedule and History window captures the active editor once
+after outstanding work drains. A changed draft, identity or disconnected
+session cancels opening. Both products browse the same mixed timeline. Only a
+matching editor can adopt a Board or Rotation through the normal editor adapter.
+Leaving the History tab retires the observation subscription. Closing the
+window releases the editor binding but keeps any unresolved deletion bound to
+its original request and actor. Recovery verifies that receipt and then reads
+the active page, without submitting the deletion again.
 
 The reviewed Windows source is VestaHome commit 300dea4: PlaygroundViewModel
 constructs PlaygroundLibrarySession with a working History limit of 30. Its
@@ -46,7 +55,7 @@ content must not become a successful Publish History record. Observations have
 their own typed source, not a synthetic acknowledgement. Refresh/readback must
 not duplicate an accepted send. Passive monitoring still does not write History.
 
-Fresh installed History creates typed schema eight. Installed admission and
+Fresh installed History creates the current typed schema. Installed admission and
 guarded hot-journal recovery require that schema. An unsupported History file
 stays untouched. The History dialog and authenticated command have no upgrade action.
 
@@ -57,11 +66,11 @@ content-free failures, independently of HA and persistence. Records contain a
 canonical UUID, bounded stable target ID/display label, physical/playground/observed
 source, canonical UTC publication instant and a complete immutable logical board.
 They contain no endpoint, key or protocol character codes. History remains
-private message content and must be included in future backup/privacy handling.
+private message content. The sealed content export needs the same protection.
 
 history_repository.py is a synchronous worker-only fresh-file SQLite owner with
 its own application identity, separate from the Library. It creates and admits
-only schema eight, including in offline fixtures. Historical imports use the
+only the current schema, including in offline fixtures. Historical imports use the
 same entries and retention rules as live capture and recover through their
 original import receipts. Flagship Current, History and publication originals
 settle through the current transaction, with the Library attached read-only
@@ -74,24 +83,31 @@ state fail admission unchanged. The only writable startup exception is guarded
 SQLite-owned hot-journal rollback, described below; there is no reset or manual
 journal repair. SQL work is forbidden on an active event loop. Explicit injection
 now shares Library's retained worker, cancellation shield and shutdown drain;
-the domain host selects history.sqlite3 privately beside Library.
+the domain host selects `publication.sqlite3` privately beside Library.
 
 Each admitted owner pins the store identity. Operations reject replacement by
-another store instead of silently adopting it. One transaction appends the next
-sequence, prunes excess operational entries and advances revision. Ordering uses
-that sequence, not wall-clock timestamps. Metadata reads return at most thirty
+another store instead of silently adopting it. One transaction assigns the next
+sequence, prunes excess operational entries, and advances the revision. The
+sequence records commit order. Display and retention use the publication instant
+and identity so historical imports share the same ordering. Metadata reads return at most thirty
 summaries without selecting board payloads; preview retrieves one bounded logical
 message under the displayed revision. Startup separately validates all retained
 payloads. Field-size guards bound SQL-to-Python reads even when stored checks have
 been bypassed. This is bounded History, not a user-content capacity policy.
 
-Append is an internal publication-owner operation, not an exposed browser write.
-It requires typed acknowledged status, the immutable captured record and original
-expected revision. An exact retry of a retained record at its original revision
-does not append or advance revision; mismatched reuse fails. Unknown/evicted stale
-captures fail rather than being reinserted after retention. A lost reply is not
-permission to send to a physical board again. This is a local retained-record
-reconciliation rule, not an indefinite durable operation receipt or remote API.
+Only the publication owner can append a physical acknowledgement. It submits
+the typed acknowledgement and immutable capture without reading a global
+History revision first. After SQLite acquires the writer lock, settlement
+uses the admitted revision in that transaction. Independent boards can finish
+together. Each new capture needs a distinct identity. History, publisher and
+saved Board attribution, enabled Activity, and any associated original or
+Schedule outcome commit together. A rollback preserves the pre-send claim.
+After a lost reply, check the original outcome without sending again.
+
+Reconciliation of a retained capture requires the exact record and original
+expected revision. An exact retry leaves the revision unchanged. Altered reuse
+and stale retries after eviction or deletion fail. Reviewed virtual Current
+changes keep their own revision checks.
 
 ## Confirmed History management (HA-003)
 
@@ -115,7 +131,7 @@ newest thirty receipts. Exact replay returns that receipt plus current metadata,
 without another delete or revision advance; altered reuse is refused. A missing/
 expired receipt at a stale revision fails closed. Deleted/evicted publication
 captures with their old revisions cannot resurrect entries. Receipts and their
-integrity digest are included by native backup, with no new backup path.
+integrity digest are included in the publication database export.
 
 The component retains a frozen unresolved deletion across modal close and
 connection changes, but not page reload. It blocks new deletion while
@@ -124,10 +140,8 @@ operation with `original_only: true`. A missing receipt leaves History and
 the pending review intact. Authorization can be
 revoked by the server AFTER a commit, so an unauthorized reply retains the same
 unresolved request until an authorized check; it is not proof of rollback.
-Upgrade confirmation also captures the connection generation and refuses to
-submit after that connection changes. An authoritative
-stale/refused result requires refreshing and reviewing before any new action;
-it is not reported as successful deletion. A reload loses that client descriptor,
+An authoritative stale or refused result requires refreshing and reviewing
+before any new action. A reload loses that client descriptor,
 so review the refreshed History before taking a new destructive action. No
 indefinite receipt or cross-reload client persistence is claimed.
 
@@ -163,24 +177,27 @@ acceptance, which remains pending. No passive observed-history capture is added.
 4. Execute authenticated HA/browser cases for list/preview/transfer, connection and
    administrator changes, owner/session fencing, keyboard focus and undo. No public
    append, implicit publish or schedule execution is added.
-5. Add installed backup/restore and interface evidence for the selected runtime
-   arrangement. The explicit verified backup candidate below is not an installed
-   HA backup policy or restore workflow. Synthetic process-exit/rollback tests are not
-   hardware power-loss or installed HA proof. CI/deployment remains deferred.
+5. Qualify host backup hooks, computer approval review, offline export verification
+   and restart recovery on the selected runtime. Synthetic process exits do not
+   establish hardware power-loss behavior or installed HA acceptance.
 
 ## Atomic virtual publication
 
 `history_publication.py` admits the current Library schema and its bound native
 controller authority on the retained worker. History owns both virtual Current
 frames. Flagship attaches the verified Library read-only and rechecks the exact
-schema, collection and generation inside the transaction. Note attaches the
-Schedule partition when it has to settle occurrences with Current and History.
-Both adapters use the same transaction owner for capture and attribution.
+schema, collection and generation inside the transaction. Both products settle
+applicable Schedule occurrences and Rotation execution rows in the same
+`publication.sqlite3` transaction as Current, History, retained publication
+outcomes and queued Activity. The same database stores target preferences and
+native save receipts. Hide settles startup and applicable Schedule changes
+under that write lock. Board Settings operations leave visible History unchanged.
 
 The participants use DELETE journaling. Writable participants use
 EXTRA synchronization. An unsupported journal mode aborts admission. One
 SQLite commit updates Current, appends or prunes History, advances its revision,
-and settles the attached original when supplied. The design relies on
+and settles the original when supplied. Transactions with additional writable
+participants such as attribution rely on
 SQLite's attached-file rollback/super-journal guarantees and the underlying local
 filesystem obeying SQLite's locking, sync and deletion assumptions. Primary
 sources reviewed 2026-10-18: [ATTACH](https://www.sqlite.org/lang_attach.html) and
@@ -192,29 +209,33 @@ It returns the committed Current without advancing either store. A newer Current
 rejects that retry rather than reverting the board. Intervening physical History
 captures alone do not invalidate an otherwise exact retained virtual retry.
 No automatic replay or physical POST is introduced. Failure before commit rolls
-back both files; failure after commit can be reconciled with that same capture.
+back the participating writes. Failure after commit can be reconciled with that same capture.
 
 Fresh Library tests cover reopen, full-retention rollback, stale revisions,
 exact and reused captures, newer-Current fencing, lost replies, real locks on
 either database, WAL rejection, changed admission identity, missing, foreign or
-replaced files, and event-loop rejection. Rejection tests verify that schema-4
-and schema-6 Library files cannot enter publication. Installed backup/restore
+replaced files, and event-loop rejection. Rejection tests verify that legacy
+Library files cannot enter publication. Installed host backup
 and HA/browser acceptance have separate gates. Actual process-exit recovery is
 covered below.
 
 ## Shared worker and shutdown ownership
 
 LibraryService optionally accepts an explicitly supplied HistoryRepository.
-LibraryHost injects the registered owner at the private domain history.sqlite3 path
-and admits the existing store after Library startup.
-There is no automatic creation, registration, deployment or manual journal repair.
+LibraryHost injects the registered owner at the private domain
+`publication.sqlite3` path and admits the existing store after Library startup.
+The companion `publication.sqlite3.registered` marker binds the database UUID
+and starts with `VestaHome Publication 1`.
+An explicitly admitted first-use operation can initialize the store on the
+retained worker. Startup admits existing data, including guarded SQLite journal
+recovery where applicable.
 history_configured reports injection only, not readiness. history_error on the
 host reports the last History startup result, not delivery or per-operation status.
 
 Internal typed operations provide History startup, bounded metadata, a single
 revision-fenced preview, acknowledged capture and the atomic virtual publication.
-They all use the existing Library admission gate: at most one retained executor
-operation and no waiting queue across either store. Immutable validated captures
+They use the Library worker's bounded queue. Writers run one at a time and
+later reads wait for a queued writer. Immutable validated captures
 and exact typed status cross the worker boundary, not mutable browser dictionaries.
 The installation selector resolves its selected Library only on that worker.
 Separate wire/coordinator adapters below own browser and publication admission.
@@ -275,25 +296,25 @@ History revision, Current and unchanged Library generation are checked together.
 These are nineteen deterministic process exits, not injected failures inside
 SQLite's commit algorithm, filesystem fault injection or power-loss evidence.
 
-## History backup and restore
+## History backup and verification
 
 History participates in the [coherent content bundle](CONTENT_BACKUP.md) with
 Library, Current, Schedule, and retained originals. The retained Library worker
 holds the participating SQLite read snapshots through copying and verification.
 A caller that cancels the read still leaves the worker responsible for draining
-the operation. Restoration validates the entire bundle and keeps execution on
-hold until the operator reviews it. The former Library/History pair-only API has
-been retired.
+the operation. Verification checks the entire sealed bundle offline. The
+application cannot install an archive as a running data directory. Restart
+uses the original registered store and preserves unresolved claims.
 
 ## Publish ownership and authenticated History surface
 
-The host selects `<HA config>/vestahome/history.sqlite3`, independent of board
-entries and never under www. Startup only admits; it never initializes. The admin
-History dialog offers an explicit Cancel-first initialization confirmation. This
-applies to fresh and existing installations: a new empty History can be reserved
-only when neither its database nor registration exists. Missing/damaged registered
-data needs recovery, not initialization. Refused initialization leaves an already
-admitted store usable. Publish, refresh and reads never initialize a store.
+The host selects `<HA config>/vestahome/publication.sqlite3` with the companion
+`publication.sqlite3.registered` marker. Board entries are independent of this
+private path. A first-use operation can reserve a new store when both files are
+absent. Fresh installations use publication schema 16 (optimized) directly.
+Admission checks the current file and its exact registration. Missing or damaged registered data
+needs explicit recovery. Refused initialization leaves an already admitted store
+usable. Passive refresh and reads leave fresh storage uninitialized.
 
 history_capture.py owns immutable submitted message/target/name snapshots.
 PlaygroundCoordinator uses the shared atomic Current/History operation; unavailable
@@ -312,8 +333,9 @@ The Windows-style right action rail opens History; schedules remain unimplemente
 
 Admin-only vestahome/history accepts a bounded JSON payload parsed/serialized on the
 shared worker. Duplicate/unknown fields, invalid types and unsupported operations
-are rejected. Only list, displayed store-UUID/revision-fenced get and explicitly
-confirmed initialize exist; no browser append/delete/publish/restore. Lists return
+are rejected. The interface supports list, exact reads bound to the displayed
+store UUID and revision, confirmed initialization and confirmed deletion with
+original lookup. The browser cannot append, publish or restore History. Lists return
 at most thirty UTC/source summaries without message payloads. A connection lease
 and post-await administrator/domain-owner checks suppress private late replies
 after disconnect, rights loss, owner replacement or shutdown.

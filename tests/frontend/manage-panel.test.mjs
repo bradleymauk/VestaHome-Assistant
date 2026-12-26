@@ -27,25 +27,57 @@ function fixture(){
   return {manager,events,tabs};
 }
 
-test('Note uses the existing History and Schedule views and retires the product mode on close',async()=>{
-  const {manager,events,tabs}=fixture(),trigger={};
-  manager.workspace={isConnected:true,_hass:{connection:{}}};
-  await manager.openForNote(trigger,undefined,'history');
-  assert.equal(manager.noteHistoryOpener,trigger);
-  assert.equal(manager.history.isNoteHistoryScope,true);
-  assert.equal(manager.scheduled.noteMode,trigger);
-  assert.equal(manager.scheduled.noteScheduleScope,'virtual-boards');
+for(const product of ['Flagship','Note'])test(product+' owns one editor across History and Schedule, including teardown',async()=>{
+  const {manager,events,tabs}=fixture(),trigger=manager.button={};
+  const note=product==='Note',load=()=>true;
+  manager.workspace={isConnected:true,_hass:{connection:{}},notePlayground:{active:note,canBrowse:true,loadCaptured:()=>load}};
+  manager.scheduled.client={};
+  await manager.open();
+  const editor=manager.history.editor;
+  assert.equal(editor.trigger,trigger);
+  assert.equal(editor.product,product);
+  assert.equal(editor.load,note?load:undefined);
+  assert.equal(manager.scheduled.noteMode,note?trigger:null);
+  assert.equal(manager.scheduled.noteScheduleScope,note?'virtual-boards':null);
   assert.equal(tabs[0].hidden,undefined);
   await manager.open('scheduled');
+  assert.equal(manager.history.editor,editor);
+  assert.equal(manager.historyWatch,null);
   assert.deepEqual(events,['window',{name:'history',args:[true]},'close history',{name:'scheduled',args:[false,true]}]);
-  manager.endNoteHistory();
-  assert.equal(manager.history.isNoteHistoryScope,false);
+  manager.retire();
+  assert.equal(manager.history.editor,null);
   assert.equal(manager.scheduled.noteMode,null);
   assert.equal(manager.scheduled.noteScheduleScope,null);
-  manager.dialog.close();
-  await manager.openForNote(trigger,undefined,'scheduled','desk-note');
+});
+
+test('Note original review opens Schedule while physical Note keeps its own target',async()=>{
+  const {manager}=fixture();manager.button={};
+  manager.workspace={isConnected:true,_hass:{connection:{}},notePlayground:{active:true,canBrowse:true,loadCaptured:()=>()=>true}};
+  manager.scheduled.client={pendingNoteSchedule:{}};
+  await manager.open();
+  assert.equal(manager.active,'scheduled');
+  assert.equal(manager.scheduled.noteScheduleScope,'virtual-boards');
+  manager.retire();
+  manager.workspace.notePlayground.physicalTarget={entry_id:'desk-note'};
+  await manager.open('scheduled');
   assert.equal(manager.scheduled.noteScheduleScope,'physical-target');
   assert.equal(manager.scheduled.physicalNoteScheduleEntry,'desk-note');
+});
+
+for(const note of [true,false])test('History delayed open rechecks authority and draft before capturing '+(note?'Note':'Flagship'),async()=>{
+  for (const change of ['user','draft','retire']){
+    const {manager}=fixture(),held=Promise.withResolvers();
+    manager.history.workDrain=held.promise;
+    manager.workspace={draft:{},isConnected:true,_hass:{connection:{},user:{id:'first'}},notePlayground:{active:note,canBrowse:true,loadCaptured:()=>assert.fail('stale capture')}};
+    manager.scheduled.client={};
+    const opening=manager.open();
+    if(change==='user')manager.workspace._hass.user={id:'second'};
+    else if(change==='draft')manager.workspace.draft={};
+    else manager.closeEditor();
+    held.resolve();await opening;
+    assert.equal(manager.dialog.open,false);
+    assert.equal(manager.history.editor??null,null);
+  }
 });
 
 test('History reads on observation while visible and drops its subscription on close',async()=>{

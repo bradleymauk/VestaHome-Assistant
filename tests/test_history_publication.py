@@ -31,7 +31,7 @@ class HistoryPublicationTests(unittest.TestCase):
         )
         installation = InstallationRepository(directory / "content" / "library.sqlite3")
         installation.validate_startup()
-        history = HistoryRepository(installation.database._path.with_name("history.sqlite3"))
+        history = HistoryRepository(installation.database._path.with_name("publication.sqlite3"))
         history.create()
         return history, installation.repository
 
@@ -120,10 +120,13 @@ class HistoryPublicationTests(unittest.TestCase):
 
     def test_wal_in_either_file_rejected_without_retuning_or_publication(self):
         history, library = self.stores()
-        for path in (history._path, library.database._path):
+        for path, diagnostic in (
+            (history._path, "invalid_history_store"),
+            (library.database._path, "unsafe_publication_journal"),
+        ):
             with closing(sqlite3.connect(path, autocommit=True)) as connection:
                 self.assertEqual(connection.execute("PRAGMA journal_mode=WAL").fetchone(), ("wal",))
-                with self.assertRaisesRegex(HistoryError, "unsafe_publication_journal"):
+                with self.assertRaisesRegex(HistoryError, diagnostic):
                     self.publish(history, library, capture(source="playground"), 0, 0)
                 self.assertEqual(connection.execute("PRAGMA journal_mode").fetchone(), ("wal",))
                 connection.execute("PRAGMA journal_mode=DELETE")

@@ -8,7 +8,8 @@ and compatibility values require the approved beta candidate.
 Use a desktop browser and a supported Home Assistant installation. You need an
 administrator for installation and initial integration setup. Check
 [compatibility](COMPATIBILITY.md), then follow
-[installation and upgrades](INSTALLATION.md).
+[installation and upgrades](INSTALLATION.md). Start with fresh VestaHome data
+and pairing. Keep earlier development installations separate.
 
 The Windows app is optional. A virtual Playground needs no physical board.
 A physical board needs the supported Local API, its address, and its credentials;

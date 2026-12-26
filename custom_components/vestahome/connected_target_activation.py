@@ -149,11 +149,11 @@ async def activate(host, access, request, admission, fence, register):
                         commit,
                     )
                 )
-                check()
                 # Activation does not run due jobs; the existing next timer pass
                 # treats pre-pairing due times as startup-overdue, never catch-up.
                 if new_handoff:
-                    scheduler.startup = True
+                    scheduler.advance_due_cutoff()
+                check()
         finally:
             scheduler.activation_pending = False
             scheduler.wake.set()

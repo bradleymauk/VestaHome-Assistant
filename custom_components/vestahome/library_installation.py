@@ -47,6 +47,7 @@ class InstallationRepository:
         self._bound_repository = None
         self._collection_id = None
         self._release_catalog = True
+        self._rotation_history_resolver = lambda: None
 
     @classmethod
     def for_catalog_fixture(cls, path):
@@ -121,4 +122,6 @@ class InstallationRepository:
         text = self._read_catalog()
         from .connected_library_repository import ConnectedLibraryRepository
 
-        return ConnectedLibraryRepository(self.database._path, text)
+        repository = ConnectedLibraryRepository(self.database._path, text)
+        repository._rotation_history_resolver = self._rotation_history_resolver
+        return repository

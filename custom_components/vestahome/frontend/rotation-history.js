@@ -24,14 +24,17 @@ export class RotationHistory{
   }
   async page(){
     const panel=this.panel,hass=panel.workspace._hass,epoch=panel.epoch;
+    const current=captureBrowserAuthority(hass);
     const status=await hass.callWS({type:'vestahome/library',action:'status'});
-    if(epoch!==panel.epoch||!panel.dialog.open||panel.workspace._hass?.connection!==hass?.connection)throw new Error('History changed.');
+    if(epoch!==panel.epoch||!panel.dialog.open||!current(panel.workspace._hass)||hass.connection?.connected===false)throw new Error('History changed.');
     if(status?.state!=='ready')throw new Error('History unavailable.');
-    // Legacy stores cannot interpret v2 policy requests. Keep their ordinary
-    // History owner; a failed connected request must never downgrade to it.
+    // A native Rotation can already have published before shared execution is provisioned.
+    // Only a host without a connected catalog uses the ordinary History owner.
     if(status.connected!==true)return null;
-    const policy=await this.request({op:'policy'});if(policy.rotation_execution!==1)return null;
-    const page=this.validate(await this.request({op:'rotation_history_mixed',collection:policy.collection,...(panel.isNoteHistoryScope?{product:'Note'}:{})}),policy.collection);
+    const policy=await this.request({op:'policy'});
+    // Both editors review the same timeline. The opening editor limits reuse,
+    // while the reviewed snapshot defines the scope of a deletion.
+    const page=this.validate(await this.request({op:'rotation_history_mixed',collection:policy.collection}),policy.collection);
     if(page.policy_revision!==policy.policy_revision)throw new Error('History changed.');
     return page;
   }
@@ -46,7 +49,7 @@ export class RotationHistory{
     }
     return page;
   }
-  deletion(scope,payload){return Object.freeze({...payload,op:'rotation_history_hide',collection:scope.collection,snapshot:scope.snapshot,confirmed:true,...(this.panel.isNoteHistoryScope?{product:'Note'}:{})});}
+  deletion(scope,payload){return Object.freeze({...payload,op:'rotation_history_hide',collection:scope.collection,snapshot:scope.snapshot,confirmed:true});}
   async remove(payload,recovering=false){
     const request={op:payload.op,collection:payload.collection,operation:payload.operation_id,snapshot:payload.snapshot,
       identities:payload.identities,confirmed:payload.confirmed,...(payload.product?{product:payload.product}:{}),

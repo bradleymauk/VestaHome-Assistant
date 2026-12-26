@@ -82,7 +82,7 @@ Escape collapses it. Selection-wide color/delete/single-character edits are one
 undo action, with anchor/caret restored by history. Owner deferred iPhone/mobile control; touch
 gestures and mobile interaction review are not active implementation requirements.
 Keep transition descriptions distinct from claims about actual
-physical timing/order. TODO.md owns implementation priority/status.
+physical timing/order. Repository Issues track implementation priority and status.
 
 Owner subsequently requested alignment in the current desktop pass: the six
 Windows-equivalent whole-draft alignment actions join copy, colors and transitions.

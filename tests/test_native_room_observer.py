@@ -25,7 +25,6 @@ from custom_components.vestahome.native_room_observer import (
 )
 from tests import test_connected_library_host as host_fixture
 from tests.test_board_management import native_fixture
-from tests.test_board_save import MemoryJournal
 from tests.test_board_settings import MemoryStore
 from tests.test_connected_library import ConnectedLibraryFixture
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
@@ -135,9 +134,9 @@ class NativeRoomObserverTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioT
         async def execute(call):
             return call()
 
-        store, journal = MemoryStore(), MemoryJournal()
+        store = MemoryStore()
         owner = BoardSettingsHost(store)
-        transaction = CombinedBoardSave(store, journal, execute, self.native)
+        transaction = CombinedBoardSave(store, execute, self.native)
         manager = owner.management = BoardManagement(owner, transaction, self.native)
         self.observer.observe = manager.observe_external_rooms
         reviewed = await owner.run_management(lambda: manager.dispatch("read", None, lambda: None))
@@ -152,13 +151,13 @@ class NativeRoomObserverTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioT
                 lambda: None,
             )
         )
-        self.assertTrue(journal.value.completed)
+        self.assertTrue(store.intent.completed)
         await self.fire()
-        self.assertTrue(journal.value.completed)
+        self.assertTrue(store.intent.completed)
         generation = await self.generation()
         self.devices.device.area_id = "area-b"
         await self.fire(payload={"area_id": "forged"})
-        self.assertIsNone(journal.value)
+        self.assertIsNone(store.intent)
         self.assertTrue(owner.ready)
         self.assertEqual(await self.generation(), generation + 1)
         self.assertIsNone(
@@ -202,9 +201,9 @@ class NativeRoomObserverTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioT
         before = await self.generation()
         self.devices.device.name_by_user = "  Synthetic alias  "
         await self.fire()
-        self.assertEqual(self.observer.snapshot[3], ((original[0].entry_id, "Synthetic alias"),))
+        self.assertEqual(self.observer.snapshot[0][0].name, "Synthetic alias")
         self.assertEqual(await self.generation(), before + 1)
-        self.assertEqual(self.native.capture(), original)
+        self.assertEqual(self.observer.snapshot[0], tuple(self.native.capture()))
         self.assertEqual(self.devices.writes, [])
         self.assertEqual(self.entries.writes, [])
         await self.fire()
@@ -212,7 +211,7 @@ class NativeRoomObserverTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioT
         self.devices.device.name_by_user = None
         await self.fire()
         self.assertEqual(await self.generation(), before + 2)
-        self.assertEqual(self.observer.snapshot[3], ())
+        self.assertEqual(self.observer.snapshot[0], tuple(original))
 
     async def test_no_room_and_explicit_entity_override_stay_independent(self):
         generation = await self.generation()
@@ -258,7 +257,7 @@ class NativeRoomObserverTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioT
         await self.fire("area")
         await self.fire("floor")
         self.assertEqual(await self.generation(), generation)
-        self.assertEqual(self.observer.snapshot, ((), None, (), ()))
+        self.assertEqual(self.observer.snapshot, ((), None, ()))
 
     async def test_signal_task_drops_unrelated_caller_attribution(self):
         inherited = contextvars.ContextVar("private-caller-context", default=None)
@@ -510,6 +509,26 @@ class NativeRoomObserverTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioT
             await self.fire()
             self.assertEqual(await self.generation(), generation + 1)
             self.assertEqual(self.observer.snapshot[2][0][2], "area-b")
+            notifications = []
+            owner._refresh_notify = notifications.append
+
+            async def observe(before, after, admission):
+                admission()
+                self.assertNotEqual(before, after)
+                return not after[0].virtual
+
+            owner.management.observe_external_rooms = observe
+            self.devices.device.name_by_user = "Gallery"
+            await self.fire()
+            self.assertEqual(notifications, [("boards",)])
+            self.entries.entry.data = {"playground": True}
+            self.devices.note_device = SimpleNamespace(id="note", area_id=None)
+            await self.fire()
+            notifications.clear()
+            self.devices.note_device.name_by_user = "Note"
+            await self.fire()
+            await self.fire()
+            self.assertEqual(notifications, [("boards", "note_current")])
 
     async def test_entity_reference_budget_rejects_excess_without_silent_truncation(self):
         rows = ((f"sensor.{index}", "device-a", None) for index in range(4097))

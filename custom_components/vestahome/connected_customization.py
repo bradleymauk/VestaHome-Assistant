@@ -13,7 +13,15 @@ from .gateway_approvals import ApprovalError
 
 FIELDS = frozenset({"name", "accent", "preview"})
 RETIREMENT_PROBE = "00000000-0000-4000-8000-000000000156"
-PROFILE_REFRESH_SCOPES = ("computers", "library", "schedules", "history")
+PROFILE_REFRESH_SCOPES = (
+    "computers",
+    "library",
+    "schedules",
+    "history",
+    "note_library",
+    "note_schedules",
+    "note_history",
+)
 
 
 def field_value(field, value):

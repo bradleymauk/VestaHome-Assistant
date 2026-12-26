@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {RotationHistory} from '../../custom_components/vestahome/frontend/rotation-history.js';
-import {HistoryClient,historySelection,historyDeletion} from '../../custom_components/vestahome/frontend/history-panel.js';
+import {HistoryClient,historySelection,historyDeletion,historyFrameCompatible} from '../../custom_components/vestahome/frontend/history-panel.js';
 const collection='11111111-1111-4111-8111-111111111111',single='22222222-2222-4222-8222-222222222222',run='33333333-3333-4333-8333-333333333333';
 const page=()=>({collection,schema_version:5,store_id:collection,revision:'1',policy_revision:'1',snapshot:'a'.repeat(64),initialized:true,entries:[{id:single,identity:single,kind:'board',target_name:'Single',published_utc:'2026-11-01T12:00:00Z'},{id:run,identity:run,kind:'rotation',revision:'3',target_name:'Rotation',published_utc:'2026-11-01T11:00:00Z'}]});
 
@@ -18,6 +18,16 @@ test('Mixed History negotiates store capability before v2 policy and never downg
     if(connected){reader.request=async()=>{throw new Error('revoked');};await assert.rejects(reader.page(),/revoked/);}
   }
 });
+test('Native Rotation history remains visible before shared execution is provisioned',async()=>{
+  const hass={connection:{},callWS:async()=>({state:'ready',connected:true})};
+  const reader=new RotationHistory({epoch:1,dialog:{open:true},workspace:{_hass:hass}});
+  reader.request=async request=>{
+    if(request.op==='policy')return {collection,policy_revision:'1'};
+    assert.deepEqual(request,{op:'rotation_history_mixed',collection});
+    return page();
+  };
+  assert.deepEqual((await reader.page()).entries.map(row=>row.kind),['board','rotation']);
+});
 test('Mixed History rejects metadata read under a different policy than its opening check',async()=>{
   const hass={connection:{},callWS:async()=>({state:'ready',connected:true})};
   const reader=new RotationHistory({epoch:1,dialog:{open:true},workspace:{_hass:hass}});
@@ -26,10 +36,12 @@ test('Mixed History rejects metadata read under a different policy than its open
 });
 
 test('Mixed History retires capability replies after closing or replacing the connection',async()=>{
-  for(const mode of ['closed','epoch','connection']){
+  for(const mode of ['closed','epoch','connection','user','disconnected']){
     let release;const hass={connection:{},callWS:()=>new Promise(resolve=>{release=resolve;})},panel={epoch:1,dialog:{open:true},workspace:{_hass:hass}},reader=new RotationHistory(panel);
     reader.request=()=>assert.fail('Retired status must not read policy');const pending=reader.page();
     if(mode==='closed')panel.dialog.open=false;else if(mode==='epoch')panel.epoch++;else panel.workspace._hass={connection:{}};
+    if(mode==='user')panel.workspace._hass={...hass,user:{id:'other'}};
+    if(mode==='disconnected'){panel.workspace._hass=hass;hass.connection.connected=false;}
     release({state:'ready',connected:true});await assert.rejects(pending,/History changed/);
   }
 });
@@ -49,7 +61,25 @@ test('Mixed board and rotation selection uses the same range and exact-snapshot 
   const selection=historySelection(scope.entries,[single],run,{shiftKey:true,anchor:single});assert.deepEqual(selection.identities,[single,run]);
   const command=reader.deletion(scope,historyDeletion(scope,selection.identities,collection));assert.equal(command.op,'rotation_history_hide');assert.equal(command.snapshot,scope.snapshot);assert.deepEqual(command.identities,[single,run]);assert.equal(command.confirmed,true);
 });
-test('A lost mixed Board and Rotation deletion checks only the exact original for each product',async()=>{
+test('Both browser editors review one Board and Rotation timeline and reuse only compatible frames',async()=>{
+  for(const note of [false,true]){
+    const hass={connection:{},callWS:async()=>({state:'ready',connected:true})};
+    const reader=new RotationHistory({epoch:1,dialog:{open:true},workspace:{_hass:hass}});
+    const scope=page();
+    scope.entries[1].product='Note';
+    reader.request=async request=>{
+      if(request.op==='policy')return {rotation_execution:1,collection,policy_revision:'1'};
+      assert.deepEqual(request,{op:'rotation_history_mixed',collection});
+      return scope;
+    };
+    const reviewed=await reader.page();
+    assert.deepEqual(reviewed.entries.map(row=>historyFrameCompatible(row,note)),[!note,note]);
+    const payload=reader.deletion(reviewed,historyDeletion(reviewed,[single,run],collection));
+    assert.equal(Object.hasOwn(payload,'product'),false);
+    assert.equal(payload.snapshot,reviewed.snapshot);
+  }
+});
+test('A lost mixed deletion checks only the exact original, including previously scoped Note requests',async()=>{
   for(const note of [false,true]){
     const scope=page(),requests=[];let lost=true;
     const callWS=async message=>{
@@ -60,9 +90,10 @@ test('A lost mixed Board and Rotation deletion checks only the exact original fo
       return {payload:JSON.stringify({version:2,result})};
     };
     const hass={connection:{connected:true},user:{id:'synthetic-admin',is_admin:true},callWS};
-    const panel={epoch:1,dialog:{open:true},workspace:{_hass:hass},isNoteHistoryScope:note};
+    const panel={epoch:1,dialog:{open:true},workspace:{_hass:hass}};
     const reader=new RotationHistory(panel),client=new HistoryClient(new Set(['Blank']));
-    const payload=reader.deletion(scope,historyDeletion(scope,[single,run],collection));
+    const command=reader.deletion(scope,historyDeletion(scope,[single,run],collection));
+    const payload=note?Object.freeze({...command,product:'Note'}):command;
     const remove=()=>client.delete(payload,(request,recovering)=>reader.remove(request,recovering));
     client.connect(hass);
     await assert.rejects(remove(),/reply lost/);

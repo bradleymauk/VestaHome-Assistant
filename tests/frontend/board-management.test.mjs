@@ -1,26 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {boardManagementSnapshot,BoardSettingsClient} from '../../custom_components/vestahome/frontend/board-settings-client.js';
+import {boardManagementSnapshot,boardWorkspaceSnapshot,BoardSettingsClient} from '../../custom_components/vestahome/frontend/board-settings-client.js';
+import {VIRTUAL_NOTE_STARTUP_ENTRY_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from '../../custom_components/vestahome/frontend/note-board-settings.js';
 import {BoardSettingsPanel,boardIdentityPreview} from '../../custom_components/vestahome/frontend/board-settings-panel.js';
 import {BoardNativeActions} from '../../custom_components/vestahome/frontend/board-native-actions.js';
+import {NativeRoomRefresh} from '../../custom_components/vestahome/frontend/native-room-refresh.js';
 import {BOARD_TEXT as T} from '../../custom_components/vestahome/frontend/board-management-text.js';
 import {UI_LABELS as P} from '../../custom_components/vestahome/frontend/shared-labels.js';
 import {configurationFile} from '../../custom_components/vestahome/frontend/board-configuration-file.js';
-import {PlaygroundRoomSetup} from '../../custom_components/vestahome/frontend/playground-room-setup.js';
 
-const row=(virtual=false)=>({entry_id:virtual?'playground':'physical',name:virtual?'Playground':'Physical',virtual,device_id:virtual?'device-p':'device-a',area_id:null,polling:!virtual,available:true,appearance:'Black'});
+const row=(virtual=false)=>({entry_id:virtual?'playground':'physical',name:virtual?'Playground Assistant':'Physical',virtual,device_id:virtual?'device-p':'device-a',area_id:null,polling:!virtual,available:true,appearance:'Black'});
 const snapshot=(extra={})=>({version:2,revision:'0',baseline:'a'.repeat(64),preferred_entry_id:null,boards:[row(),row(true)],areas:[{area_id:'living',name:'Living room'}],recovery:null,...extra});
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 
-test('Decorative board identity previews center names, place location below and mark overflow',()=>{
+test('Settings board previews center only the name and mark overflow',()=>{
   const glyphs=Object.fromEntries([...'ABCDEFGHIJKLMNOPQRSTUVWXYZ: .?'].map(character=>[character,character===' '?'Blank':character]));
-  const bits=boardIdentityPreview('Kitchen board','Kitchen',glyphs);assert.equal(bits.length,132);
-  assert.equal(bits.slice(48,61).join(''),'KITCHENBlankBOARD');assert.equal(bits.slice(110,127).join(''),'LOCATION:BlankKITCHEN');
-  const long=boardIdentityPreview('A'.repeat(200),'B'.repeat(200),glyphs);assert.equal(long.length,132);assert.deepEqual(long.slice(-3),['.','.','.']);assert.ok(long.includes('.'));
-  const note=boardIdentityPreview('Desk Note','Library',glyphs,'Note');
+  const bits=boardIdentityPreview('Kitchen board',glyphs);assert.equal(bits.length,132);
+  assert.equal(bits.slice(48,61).join(''),'KITCHENBlankBOARD');assert.ok(bits.slice(66).every(bit=>bit==='Blank'));
+  const long=boardIdentityPreview('A'.repeat(200),glyphs);assert.equal(long.length,132);assert.deepEqual(long.slice(-3),['.','.','.']);
+  const note=boardIdentityPreview('Desk Note',glyphs,'Note');
   assert.equal(note.length,45);
-  assert.equal(note.slice(3,12).join(''),'DESKBlankNOTE');
-  assert.deepEqual(note.slice(30,33),['R','Y','Blank']);
+  assert.equal(note.slice(18,27).join(''),'DESKBlankNOTE');
+  assert.ok(note.slice(30).every(bit=>bit==='Blank'));
 });
 class Element {
   constructor(tag='div'){this.tagName=tag;this.children=[];this.dataset={};this.classList={add(){}};this.value='';this.textContent='';this.open=false;}
@@ -40,7 +41,7 @@ class Element {
   dispatchEvent(event){this.emit(event.type);}
   showModal(){this.open=true;}
   close(){this.open=false;this.onclose?.();}
-  remove(){this.removed=true;}
+  remove(){this.removed=true;if(this.parent)this.parent.children=this.parent.children.filter(child=>child!==this);}
   focus(){this.focused=true;}
   click(){this.clicked=true;}
   reportValidity(){return true;}
@@ -60,17 +61,19 @@ function fixture(){
   panel.native=new BoardNativeActions(panel);return {panel,nodes};
 }
 
-test('Playground Assistant Note Settings renders its title and room without using the published frame',()=>dom(()=>{
-  const {panel}=fixture();
-  panel.snapshot={areas:[{area_id:'office',name:'Office'}]};
+const noteMetadata=(extra={})=>({target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,device_id:'device-note',revision:0,visible:true,profile:{area_id:null,appearance:'Black'},...extra});
+
+test('Playground Assistant Note Settings renders its title without the room or published frame',()=>dom(()=>{
+  const {panel,nodes}=fixture();
   panel.workspace.capabilities.glyphs=Object.fromEntries([...'ABCDEFGHIJKLMNOPQRSTUVWXYZ: .?'].map(letter=>[letter,letter===' '?'Blank':letter]));
   panel.workspace.capabilities.display=panel.workspace.capabilities.glyphs;
-  panel.note={snapshot:{profile:{area_id:'office',appearance:'White'},visible:true,bits:Array(45).fill('X')}};
-  const preview=panel.noteCard().children[1];
+  panel.adopt(boardWorkspaceSnapshot({boards:snapshot({areas:[{area_id:'office',name:'Office'}]}),
+    note:noteMetadata({profile:{area_id:'office',appearance:'White'}})}));
+  const preview=nodes.get('[data-board-rows]').children.at(-1).children[1];
   const lines=Array.from({length:3},(_,row)=>preview.children.slice(row*15,row*15+15).map(cell=>cell.textContent||' ').join('').trim());
   assert.equal(preview.dataset.finish,'White');
   assert.equal(preview.children.length,45);
-  assert.deepEqual(lines,['PLAYGROUND','ASSISTANT NOTE','OFFICE']);
+  assert.deepEqual(lines,['PLAYGROUND','ASSISTANT NOTE','']);
 }));
 
 test('Combined codec freezes native metadata, Areas and recovery; unknown or malformed authority is refused',()=>{
@@ -81,28 +84,53 @@ test('Combined codec freezes native metadata, Areas and recovery; unknown or mal
 });
 
 test('Combined client routes only management commands and recovery requires an explicit recorded baseline',async()=>{
-  const calls=[],hass={connection:{},user:{id:'admin',is_admin:true},callWS:async command=>{calls.push(command);return snapshot();}},client=new BoardSettingsClient(()=>hass,{management:true});
-  await client.read();await client.save({baseline:'a'.repeat(64)});await client.recover('b'.repeat(64),true);
-  assert.deepEqual(calls.map(call=>[call.type,call.action]),[['vestahome/board_management','read'],['vestahome/board_management','save'],['vestahome/board_management','keep_current']]);
+  const pending=snapshot({baseline:'b'.repeat(64),recovery:{can_finish:false,requested:{preferred_entry_id:null,boards:[]}}});
+  const calls=[],hass={connection:{},user:{id:'admin',is_admin:true},callWS:async command=>{
+    calls.push(command);
+    if(command.action==='read_workspace')return {boards:snapshot(),note:noteMetadata()};
+    return command.action==='save'?pending:snapshot();
+  }},client=new BoardSettingsClient(()=>hass);
+  await client.readWorkspace();await client.save({baseline:'a'.repeat(64)});await client.recover('b'.repeat(64),true);
+  assert.deepEqual(calls.map(call=>[call.type,call.action]),[['vestahome/board_management','read_workspace'],['vestahome/board_management','save'],['vestahome/board_management','keep_current']]);
   assert.deepEqual(JSON.parse(calls[2].settings),{baseline:'b'.repeat(64),confirm:true});
   hass.callWS=async()=>{throw {code:'board_settings_changed',message:'private'};};await assert.rejects(client.save({}));assert.equal(client.uncertain,true);assert.equal(calls.length,3);
 });
 
+test('A lost recovery reply consumes its exact review and only permits an authoritative read',async()=>{
+  for(const keep of [false,true]){
+    const calls=[],before=snapshot({recovery:{can_finish:true,requested:{preferred_entry_id:null,boards:[]}}});
+    const hass={connection:{},user:{id:'admin',is_admin:true},callWS:async command=>{
+      calls.push(command.action);
+      if(command.action==='read_workspace')return {boards:calls.length===1?before:snapshot(),note:noteMetadata()};
+      throw Error('lost after recovery');
+    }};
+    const client=new BoardSettingsClient(()=>hass);
+    await client.readWorkspace();
+    await assert.rejects(client.recover('b'.repeat(64),keep));
+    await assert.rejects(client.recover(before.baseline,keep));
+    await assert.rejects(client.recover(before.baseline,keep));
+    assert.equal(client.uncertain,true);
+    await client.readWorkspace();
+    assert.equal(client.uncertain,false);
+    assert.deepEqual(calls,['read_workspace',keep?'keep_current':'finish','read_workspace']);
+  }
+});
+
 test('Recovery snapshot keeps Save blocked until an authoritative review is completed',async()=>{
   let reply=snapshot({recovery:{can_finish:false,requested:{preferred_entry_id:null,boards:[]}}});
-  const client=new BoardSettingsClient(()=>({connection,user:{id:'admin',is_admin:true},callWS:async()=>reply}),{management:true}),connection={};
-  await client.read();assert.equal(client.uncertain,true);await assert.rejects(client.save({}));reply=snapshot();await client.recover(reply.baseline,true);assert.equal(client.uncertain,false);
+  const client=new BoardSettingsClient(()=>({connection,user:{id:'admin',is_admin:true},callWS:async command=>command.action==='read_workspace'?{boards:reply,note:null}:reply})),connection={};
+  await client.readWorkspace();assert.equal(client.uncertain,true);await assert.rejects(client.save({}));reply=snapshot();await client.recover(reply.baseline,true);assert.equal(client.uncertain,false);
 });
 
 test('Settings retain the Assistant name on open, cancel and explicit Save without changing the native before-image',()=>dom(async()=>{
   const {panel,nodes}=fixture();panel.workspace.entryId='playground';panel.workspace.name=new Element();panel.adopt(boardManagementSnapshot(snapshot()));
   assert.equal(nodes.get('[data-board-rows]').children[1].children[0].children[0].textContent,'Playground Assistant');
   assert.equal(panel.workspace.name.textContent,'Playground Assistant');assert.equal(panel.workspace.capabilities.boards[1].name,'Playground Assistant');
-  assert.equal(panel.fields.get('playground').name.value,'Playground Assistant');assert.equal(panel.fields.get('playground').name.readOnly,true);
-  assert.equal(panel.snapshot.boards[1].name,'Playground');assert.equal(panel.dirty(),false);
-  panel.editing='playground';panel.cancelEditor();assert.equal(panel.fields.get('playground').name.value,'Playground Assistant');
+  assert.equal(panel.fields.get('playground').name.value,'Playground Assistant');assert.equal(panel.fields.get('playground').name.readOnly,false);
+  assert.equal(panel.snapshot.boards[1].name,'Playground Assistant');assert.equal(panel.dirty(),false);
+  panel.editing='playground';panel.fields.get('playground').name.value='Draft';panel.cancelEditor();assert.equal(panel.fields.get('playground').name.value,'Playground Assistant');
   let saved;panel.client.save=async draft=>{saved=draft;return boardManagementSnapshot(snapshot());};await panel.save();
-  assert.equal(saved.native_before[1].name,'Playground');assert.equal(saved.native_after[1].name,'Playground Assistant');
+  assert.equal(saved.native_before[1].name,'Playground Assistant');assert.equal(saved.native_after[1].name,'Playground Assistant');
   assert.equal(panel.workspace.name.textContent,'Playground Assistant');
 }));
 
@@ -197,6 +225,25 @@ test('Settings board loading keeps the footer silent while pending and still rep
   assert.ok(nodes.get('[data-board-error]').textContent);assert.equal(nodes.get('[data-board-status]').textContent,'');
 }));
 
+test('Reopening Settings retires a held workspace read without blocking or unlocking its successor',()=>dom(async()=>{
+  const {panel}=fixture(),old=deferred(),fresh=deferred(),calls=[];
+  const hass=panel.workspace.hass;hass.user={id:'admin',is_admin:true};
+  hass.callWS=command=>{calls.push(command.action);return calls.length===1?old.promise:fresh.promise;};
+  panel.client=new BoardSettingsClient(()=>hass);
+  const retired=panel.open();
+  panel.close();
+  const replacement=panel.open();
+  assert.deepEqual(calls,['read_workspace','read_workspace']);
+  old.resolve({boards:snapshot(),note:null});
+  await retired;
+  assert.equal(panel.client.busy,true);
+  assert.equal(panel.snapshot,null);
+  fresh.resolve({boards:snapshot({revision:'1'}),note:noteMetadata()});
+  await replacement;
+  assert.equal(panel.snapshot.revision,'1');
+  assert.equal(panel.snapshot.boards.length,3);
+}));
+
 test('Settings board saving keeps the footer silent and retains uncertain-outcome recovery',()=>dom(async()=>{
   const {panel,nodes}=fixture(),save=deferred();panel.adopt(boardManagementSnapshot(snapshot()));panel.client.save=()=>save.promise;
   const work=panel.save();
@@ -206,36 +253,158 @@ test('Settings board saving keeps the footer silent and retains uncertain-outcom
   assert.equal(nodes.get('[data-board-status]').textContent,'');
 }));
 
-test('Physical Board hide and show lost replies are resolved by a read, for both products',()=>dom(async()=>{
-  for(const product of ['Flagship','Note']){
+test('Hide and show for all four targets recover a lost reply with a single read and no resend',()=>dom(async()=>{
+  for(const product of ['Flagship','Note'])for(const virtual of [false,true]){
     const {panel,nodes}=fixture(),calls=[];
-    let visible=true,revision=0;
-    const current=()=>snapshot({revision:String(revision),boards:[{...row(),...(product==='Note'?{product}:{}),visible},row(true)]});
+    const virtualNote=virtual&&product==='Note',entry=virtualNote?VIRTUAL_NOTE_STARTUP_ENTRY_ID:row(virtual).entry_id;
+    let visible=true,revision=0,preferred=entry;
+    const current=()=>({
+      boards:snapshot({revision:String(virtualNote?Number(!preferred):revision),preferred_entry_id:preferred,
+        boards:virtualNote?[row(true)]:[{...row(virtual),...(product==='Note'?{product}:{}),visible}]}),
+      note:virtualNote?noteMetadata({visible,revision}):null,
+    });
     const hass=panel.workspace.hass;hass.user={id:'admin',is_admin:true};
     hass.callWS=async command=>{
       calls.push(command.action);
-      if(command.action==='read_workspace')return {boards:current(),note:null};
-      assert.equal(command.action,'save');
-      const draft=JSON.parse(command.settings);
-      assert.equal(draft.revision,String(revision));
-      visible=!draft.hidden_entry_ids.includes('physical');revision++;
+      if(command.action==='read_workspace')return current();
+      assert.equal(command.action,'save_target');
+      assert.deepEqual(JSON.parse(command.settings),{revision:current().boards.revision,baseline:'a'.repeat(64),entry_id:entry,
+        ...(virtualNote?{target_revision:revision}:{}),visible:!visible});
+      visible=!visible;revision++;preferred=null;
       throw Error('synthetic reply lost after commit');
     };
-    panel.client=new BoardSettingsClient(()=>hass,{management:true});
-    panel.adopt(boardManagementSnapshot(current()));
+    panel.client=new BoardSettingsClient(()=>hass);
+    panel.adopt(boardWorkspaceSnapshot(current()));
+    const target=virtualNote?VIRTUAL_NOTE_WORKSPACE_TARGET_ID:entry;
+    const reviewed=()=>panel.snapshot.boards.find(board=>board.entry_id===target);
     for(const requested of [false,true]){
-      const card=nodes.get('[data-board-rows]').children[0];
+      const card=nodes.get('[data-board-rows]').children.find(row=>row.dataset.boardId===target);
       const button=card.querySelectorAll('button').find(candidate=>candidate.title===(requested?'show':'hide'));
       assert.ok(button);
       await button.onclick();
       assert.equal(panel.client.uncertain,true);
-      assert.equal(panel.snapshot.boards[0].visible,!requested);
+      assert.equal(reviewed().visible,!requested);
       assert.equal(panel.canNativeAction(),false);
+      await button.onclick();
       await panel.open();
       assert.equal(panel.client.uncertain,false);
-      assert.equal(panel.snapshot.boards[0].visible,requested);
+      assert.equal(reviewed().visible,requested);
+      assert.equal(panel.snapshot.preferred_entry_id,null);
+      assert.equal(nodes.get('[data-preferred]').value,'');
     }
-    assert.deepEqual(calls,['save','read_workspace','save','read_workspace']);
+    assert.deepEqual(calls,['save_target','read_workspace','save_target','read_workspace']);
+  }
+}));
+
+test('Virtual room-only edits use native device availability and registry review without changing Current',()=>dom(async()=>{
+  for(const target of ['playground',VIRTUAL_NOTE_WORKSPACE_TARGET_ID]){
+    const {panel}=fixture(),hass=panel.workspace.hass,commands=[];
+    const boards=snapshot(),note=noteMetadata();
+    const binding=target==='playground'?boards.boards[1]:note;
+    binding.device_id=null;
+    panel.adopt(boardWorkspaceSnapshot({boards,note}));
+    assert.equal(panel.fields.get(target).area.disabled,true);
+    binding.device_id='synthetic-device';
+    hass.user={id:'admin',is_admin:true};
+    hass.callWS=async command=>{
+      commands.push(command);
+      if(target==='playground')binding.area_id='living';
+      else note.profile.area_id='living';
+      boards.baseline='b'.repeat(64);
+      return {boards,note};
+    };
+    panel.client=new BoardSettingsClient(()=>hass);
+    panel.adopt(boardWorkspaceSnapshot({boards,note}));
+    panel.editing=target;
+    assert.equal(panel.fields.get(target).area.disabled,false);
+    panel.fields.get(target).area.value='living';
+    await panel.save();
+    assert.equal(panel.client.uncertain,false);
+    assert.equal(panel.snapshot.baseline,boards.baseline);
+    assert.equal(panel.snapshot.boards.at(-1).target_revision,0);
+    assert.equal(panel.fields.get(target).area.value,'living');
+    assert.equal(commands.length,1);
+    assert.equal(commands[0].action,'save_target');
+    assert.equal(JSON.parse(commands[0].settings).baseline,'a'.repeat(64));
+  }
+}));
+
+test('Virtual room assignments and clearing use Settings only and reconcile lost replies with one read',()=>dom(async()=>{
+  for(const target of ['playground',VIRTUAL_NOTE_WORKSPACE_TARGET_ID]){
+    const {panel}=fixture(),hass=panel.workspace.hass,calls=[];
+    const envelope={boards:snapshot(),note:noteMetadata()};
+    const binding=target==='playground'?envelope.boards.boards[1]:envelope.note.profile;
+    hass.user={id:'admin',is_admin:true};
+    hass.callWS=async command=>{
+      assert.equal(command.type,'vestahome/board_management');
+      calls.push(command.action);
+      if(command.action==='read_workspace')return envelope;
+      assert.equal(command.action,'save_target');
+      binding.area_id=JSON.parse(command.settings).profile.area_id;
+      envelope.boards.baseline=(binding.area_id?'b':'c').repeat(64);
+      throw Error('Reply lost after assignment');
+    };
+    panel.client=new BoardSettingsClient(()=>hass);
+    await panel.open();
+    for(const area of ['living','']){
+      panel.editing=target;
+      panel.fields.get(target).area.value=area;
+      await panel.save();
+      assert.equal(panel.client.uncertain,true);
+      await panel.save();
+      await panel.open();
+      assert.equal(panel.client.uncertain,false);
+      assert.equal(panel.fields.get(target).area.value,area);
+      assert.equal(binding.area_id,area||null);
+    }
+    assert.deepEqual(calls,['read_workspace','save_target','read_workspace','save_target','read_workspace']);
+  }
+}));
+
+test('Both virtual editors save color and room independently of the startup draft and share its save and clear',()=>dom(async()=>{
+  for(const isNote of [false,true]){
+    const {panel,nodes}=fixture(),calls=[],hass=panel.workspace.hass;
+    const entry=isNote?VIRTUAL_NOTE_STARTUP_ENTRY_ID:'playground',id=isNote?VIRTUAL_NOTE_WORKSPACE_TARGET_ID:entry;
+    const envelope={boards:snapshot(),note:noteMetadata()};
+    hass.user={id:'admin',is_admin:true};
+    hass.callWS=async command=>{
+      calls.push(command.action);
+      if(command.action==='read_workspace')return envelope;
+      const draft=JSON.parse(command.settings),{boards,note}=envelope;
+      if(command.action==='set_startup'){
+        assert.deepEqual(draft,{revision:boards.revision,baseline:boards.baseline,preferred_entry_id:boards.preferred_entry_id?null:entry});
+        boards.preferred_entry_id=draft.preferred_entry_id;
+        boards.revision=String(Number(boards.revision)+1);
+        return envelope;
+      }
+      const profile={appearance:'White',area_id:'living',...(isNote?{}:{special_bit:'Heart'})};
+      assert.deepEqual(draft,{revision:'0',baseline:boards.baseline,entry_id:entry,...(isNote?{target_revision:0}:{}),profile});
+      if(isNote){note.profile=profile;note.revision++;}
+      else{Object.assign(boards.boards[1],profile);boards.revision='1';}
+      return envelope;
+    };
+    panel.client=new BoardSettingsClient(()=>hass);
+    await panel.open();
+    const card=()=>nodes.get('[data-board-rows]').children.find(row=>row.dataset.boardId===id);
+    card().children[2].children[2].onclick();
+    card().children[2].children[0].onclick();
+    assert.equal(panel.editing,id);
+    assert.equal(panel.fields.get(id).area.disabled,false);
+    panel.fields.get(id).area.value='living';
+    panel.inputs.get(id).value='White';
+    await panel.save();
+    assert.equal(panel.editing,null);
+    assert.equal(panel.fields.get(id).area.value,'living');
+    assert.equal(panel.inputs.get(id).value,'White');
+    assert.equal(panel.snapshot.preferred_entry_id,null);
+    assert.equal(nodes.get('[data-preferred]').value,entry);
+    await panel.save();
+    assert.equal(panel.snapshot.preferred_entry_id,entry);
+    card().children[2].children[2].onclick();
+    await panel.save();
+    assert.equal(panel.snapshot.preferred_entry_id,null);
+    assert.equal(panel.dirty(),false);
+    assert.deepEqual(calls,['read_workspace','save_target','set_startup','set_startup']);
   }
 }));
 
@@ -252,6 +421,160 @@ test('Connection Test cannot publish feedback after its connection is replaced',
   const {panel,nodes}=fixture(),read=deferred();panel.adopt(boardManagementSnapshot(snapshot()));panel.workspace.hass.callWS=()=>read.promise;
   const work=panel.testConnection(panel.snapshot.boards[0]);panel.workspace.hass={connection:{}};read.resolve({});await work;
   assert.equal(nodes.get('[data-board-status]').children.length,0);assert.equal(nodes.get('[data-board-error]').textContent,'');
+}));
+
+test('Retained card actions resolve the newly reviewed target and retired controls cannot write',()=>dom(async()=>{
+  const {panel,nodes}=fixture(),tested=[],removed=[];
+  panel.adopt(boardManagementSnapshot(snapshot()));
+  const card=nodes.get('[data-board-rows]').children[0],actions=card.children[2].children;
+  const remove=actions.find(action=>action.title?.startsWith(T.remove)),check=actions.find(action=>action.textContent===T.test);
+  panel.adopt(boardManagementSnapshot(snapshot({revision:'1'})));
+  assert.equal(nodes.get('[data-board-rows]').children[0],card);
+  panel.testConnection=board=>tested.push(board);
+  panel.native.remove=board=>removed.push(board);
+  await check.onclick();await remove.onclick();
+  assert.equal(tested[0],panel.snapshot.boards[0]);
+  assert.equal(removed[0],panel.snapshot.boards[0]);
+  panel.adopt(boardManagementSnapshot(snapshot({boards:[row(true)]})));
+  await check.onclick();await remove.onclick();
+  assert.equal(tested.length,1);
+  assert.equal(removed.length,1);
+}));
+
+test('A peer holding the shared Settings lease after commit cannot invalidate a verified favorite',()=>dom(async()=>{
+  for(const target of ['playground',VIRTUAL_NOTE_STARTUP_ENTRY_ID]){
+    const {panel,nodes}=fixture(),hass=panel.workspace.hass,calls=[];
+    const note=noteMetadata(),boards=snapshot({preferred_entry_id:target,revision:'1'});
+    hass.user={id:'admin',is_admin:true};
+    hass.callWS=async command=>{
+      calls.push(command.action);
+      if(command.action==='set_startup')return {boards,note};
+      // Another tab is reading the committed state when our reply arrives.
+      throw {code:'settings_busy'};
+    };
+    panel.client=new BoardSettingsClient(()=>hass);
+    panel.adopt(boardWorkspaceSnapshot({boards:snapshot(),note}));
+    nodes.get('[data-preferred]').value=target;
+    await panel.save();
+    assert.deepEqual(calls,['set_startup']);
+    assert.equal(panel.client.uncertain,false);
+    assert.equal(panel.snapshot.preferred_entry_id,target);
+    assert.equal(panel.snapshot.boards.at(-1).target_revision,note.revision);
+    assert.equal(nodes.get('[data-board-error]').textContent,'');
+  }
+}));
+
+test('A favorite notification cannot take the workspace read lease from the saving panel',()=>dom(async()=>{
+  for(const target of ['playground',VIRTUAL_NOTE_STARTUP_ENTRY_ID]){
+    const {panel,nodes}=fixture(),workspace=panel.workspace,hass=workspace.hass;
+    const note=noteMetadata(),initial=snapshot(),result=snapshot({preferred_entry_id:target,revision:'1'});
+    workspace.settingsPanel={dialog:panel.settings.dialog,boards:panel};
+    const observer=workspace.nativeRoomRefresh=new NativeRoomRefresh(workspace);
+    let reads=0,writes=0,leased=false,collisions=0;
+    const held=deferred();
+    hass.user={id:'admin',is_admin:true};
+    hass.callWS=async command=>{
+      if(command.action==='set_startup'){
+        writes++;
+        // The post-commit notification can reach the browser before the reply.
+        void observer.refresh();
+        void observer.refresh();
+        return {boards:result,note};
+      }
+      assert.equal(command.action,'read_workspace');
+      if(leased){collisions++;throw {code:'settings_busy'};}
+      leased=true;reads++;
+      await held.promise;
+      leased=false;
+      return {boards:result,note};
+    };
+    panel.client=new BoardSettingsClient(()=>hass);
+    panel.adopt(boardWorkspaceSnapshot({boards:initial,note}));
+    nodes.get('[data-preferred]').value=target;
+    const saving=panel.save();
+    await new Promise(resolve=>setImmediate(resolve));
+    held.resolve();
+    await saving;
+    await observer.task;
+    assert.equal(collisions,0);
+    assert.equal(writes,1);
+    assert.equal(reads,1);
+    assert.equal(panel.client.uncertain,false);
+    assert.equal(panel.snapshot.preferred_entry_id,target);
+    assert.equal(nodes.get('[data-board-error]').textContent,'');
+    assert.equal(nodes.get('[data-board-status]').textContent,'');
+  }
+}));
+
+test('A peer change during favorite readback refreshes once after the local receipt',()=>dom(async()=>{
+  const {panel,nodes}=fixture(),workspace=panel.workspace,hass=workspace.hass;
+  workspace.settingsPanel={dialog:panel.settings.dialog,boards:panel};
+  const observer=workspace.nativeRoomRefresh=new NativeRoomRefresh(workspace);
+  const note=noteMetadata(),initial=snapshot(),local=snapshot({revision:'1',preferred_entry_id:'playground'});
+  const peer=snapshot({revision:'2',preferred_entry_id:VIRTUAL_NOTE_STARTUP_ENTRY_ID});
+  const calls=[];
+  hass.user={id:'admin',is_admin:true};
+  hass.callWS=async command=>{
+    calls.push(command.action);
+    if(command.action==='set_startup'){
+      void observer.refresh();
+      void observer.refresh();
+      return {boards:local,note};
+    }
+    return {boards:peer,note};
+  };
+  panel.client=new BoardSettingsClient(()=>hass);
+  panel.adopt(boardWorkspaceSnapshot({boards:initial,note}));
+  nodes.get('[data-preferred]').value='playground';
+  await panel.save();
+  await observer.task;
+  assert.deepEqual(calls,['set_startup','read_workspace']);
+  assert.equal(panel.snapshot.preferred_entry_id,VIRTUAL_NOTE_STARTUP_ENTRY_ID);
+  assert.equal(nodes.get('[data-preferred]').value,VIRTUAL_NOTE_STARTUP_ENTRY_ID);
+  assert.equal(panel.client.uncertain,false);
+}));
+
+test('A favorite review retired behind a pending metadata read stays unsent',()=>dom(async()=>{
+  const {panel,nodes}=fixture(),workspace=panel.workspace,hass=workspace.hass;
+  workspace.settingsPanel={dialog:panel.settings.dialog,boards:panel};
+  const observer=workspace.nativeRoomRefresh=new NativeRoomRefresh(workspace);
+  const held=deferred(),calls=[],initial={boards:snapshot(),note:noteMetadata()};
+  hass.user={id:'admin',is_admin:true};
+  hass.callWS=async command=>{calls.push(command.action);return held.promise;};
+  panel.client=new BoardSettingsClient(()=>hass);
+  panel.adopt(boardWorkspaceSnapshot(initial));
+  nodes.get('[data-preferred]').value='playground';
+  const pending=observer.refresh();
+  const saving=panel.save();
+  panel.settings.pageName='home';
+  held.resolve(initial);
+  await Promise.all([pending,saving]);
+  assert.deepEqual(calls,['read_workspace']);
+  assert.equal(panel.client.uncertain,false);
+  assert.equal(panel.busy,false);
+}));
+
+test('Leaving Settings during a favorite write requires a read on return, including for a cleared favorite',()=>dom(async()=>{
+  const {panel,nodes}=fixture(),held=deferred(),calls=[];
+  const initial=snapshot({preferred_entry_id:'playground'});
+  const hass=panel.workspace.hass;hass.user={id:'owner',is_admin:true};
+  hass.callWS=async command=>{
+    calls.push(command.action);
+    if(command.action==='set_startup')return held.promise;
+    return {boards:snapshot({revision:'1'}),note:null};
+  };
+  panel.client=new BoardSettingsClient(()=>hass);
+  panel.adopt(boardManagementSnapshot(initial));
+  nodes.get('[data-preferred]').value='';
+  const sending=panel.save();
+  panel.settings.pageName='home';
+  held.resolve({boards:snapshot({revision:'1'}),note:null});await sending;
+  assert.equal(panel.client.uncertain,true);
+  panel.settings.pageName='boards';
+  await panel.save();await panel.open();
+  assert.deepEqual(calls,['set_startup','read_workspace']);
+  assert.equal(panel.snapshot.preferred_entry_id,null);
+  assert.equal(panel.client.uncertain,false);
 }));
 
 test('Delete is explicit, physical-only, one-shot, and fenced against a replaced confirmation snapshot',()=>dom(async()=>{
@@ -281,7 +604,6 @@ test('A confirmed physical Note update reaches the picker before the fallback is
   const {panel}=fixture(),workspace=panel.workspace,seen=[];
   const physical={...row(),visible:false},note={...row(),entry_id:'note-id',product:'Note',name:'Renamed Note'};
   workspace.entryId=physical.entry_id;workspace.picker={value:physical.entry_id};
-  workspace.applyPhysicalNoteMetadata=verified=>{workspace.capabilities.note_boards=verified.boards.filter(board=>board.product==='Note');};
   workspace.updatePicker=()=>seen.push(workspace.capabilities.note_boards.map(board=>board.name));
   workspace.selectEditorTarget=async target=>seen.push(target);
   panel.adopt(boardManagementSnapshot(snapshot({boards:[physical,note]})));
@@ -350,7 +672,7 @@ test('A lost native configuration import reply is recovered through Settings wit
     const {panel}=fixture(),calls=[];const hass=panel.workspace.hass;
     hass.user={id:'admin',is_admin:true};
     const initial=snapshot();let saved=initial;
-    panel.client=new BoardSettingsClient(()=>hass,{management:true});
+    panel.client=new BoardSettingsClient(()=>hass);
     panel.adopt(boardManagementSnapshot(initial));
     hass.callApi=async(method,path,input)=>{
       calls.push([method,path]);
@@ -376,38 +698,6 @@ test('A lost native configuration import reply is recovered through Settings wit
     assert.equal(calls.filter(([method])=>method==='POST').length,1);
     assert.deepEqual(calls.at(-1),['vestahome/board_management','read_workspace']);
   }
-}));
-
-test('First-use Playground room choice stays inline and never assigns before an explicit dropdown choice',()=>dom(async()=>{
-  const {panel}=fixture(),workspace=panel.workspace,calls=[],host=new Element('form');
-  workspace.capabilities.boards=[{virtual:true,room_setup_required:true}];workspace.hasAttribute=()=>true;
-  const pending=()=>({version:1,required:true,entry_id:'playground',review:'b'.repeat(64),settings:snapshot()});
-  workspace.hass.callWS=async command=>{calls.push(command);return command.action==='read'?pending():{version:1,required:false,entry_id:null,review:null,settings:snapshot()};};
-  const setup=new PlaygroundRoomSetup(workspace);await setup.check();assert.equal(setup.section,undefined);assert.equal(calls.length,1);
-  workspace.nativeRoomRefresh={apply:()=>setup.mount(host)};
-  setup.mount(host);assert.equal(setup.section.tagName,'section');assert.equal(workspace.shadowRoot.querySelectorAll('dialog').length,0);assert.equal(setup.saveButton,undefined);
-  assert.equal(calls.length,1);setup.select.value='';await setup.select.onchange();assert.equal(calls.length,2);assert.equal(JSON.parse(calls[1].settings).area_id,null);assert.equal(setup.section,null);assert.equal(workspace.capabilities.boards[0].room_setup_required,undefined);
-}));
-
-test('Inline Playground room uncertainty requires fresh read and retired controls cannot replay or assign',()=>dom(async()=>{
-  const {panel}=fixture(),workspace=panel.workspace,host=new Element('form'),calls=[];workspace.capabilities.boards=[{virtual:true,room_setup_required:true}];
-  const pending={version:1,required:true,entry_id:'playground',review:'c'.repeat(64),settings:snapshot()};
-  workspace.hass.callWS=async command=>{calls.push(command);if(command.action==='assign')throw Error('lost reply');return pending;};
-  const setup=new PlaygroundRoomSetup(workspace);setup.mount(host);await setup.task;const retired=setup.select;retired.value='living';await retired.onchange();
-  assert.equal(setup.client.uncertain,true);assert.equal(retired.disabled,true);await retired.onchange();assert.equal(calls.filter(row=>row.action==='assign').length,1);
-  await setup.read();assert.equal(setup.client.uncertain,false);setup.registryChanged();await setup.select.onchange();assert.equal(calls.filter(row=>row.action==='assign').length,1);
-  setup.unmount();await retired.onchange();assert.equal(calls.filter(row=>row.action==='assign').length,1);assert.equal(setup.section,null);
-}));
-
-test('A retired inline room read cannot block or repaint its replacement and no write is replayed',()=>dom(async()=>{
-  const {panel}=fixture(),workspace=panel.workspace,old=deferred(),replacement=deferred(),calls=[];
-  workspace.capabilities.boards=[{virtual:true,room_setup_required:true}];
-  const pending={version:1,required:true,entry_id:'playground',review:'d'.repeat(64),settings:snapshot()};
-  workspace.hass.callWS=command=>{calls.push(command);return calls.length===1?old.promise:replacement.promise;};
-  const setup=new PlaygroundRoomSetup(workspace);setup.mount(new Element('form'));const retired=setup.task;setup.unmount();
-  setup.mount(new Element('form'));const active=setup.task;assert.notEqual(active,retired);assert.equal(calls.length,2);
-  old.resolve(pending);await retired;assert.equal(setup.task,active);assert.equal(setup.section,null);
-  replacement.resolve(pending);await active;assert.equal(setup.section.tagName,'section');assert.equal(calls.filter(row=>row.action==='assign').length,0);
 }));
 
 test('Native setup starts only the selected integration; late initial flow is cancelled after close',()=>dom(async()=>{
@@ -445,7 +735,7 @@ test('Physical setup stages full details before explicit authentication and clea
   const actions=panel.native;actions.hass=panel.workspace.hass;actions.show({type:'form',flow_id:'flow-a',step_id:'board',data_schema:[{name:'board_id',default:'synthetic-board-id'},{name:'origin',default:'http://synthetic.invalid'}]},null);
   const dialog=actions.dialog,buttons=dialog.querySelectorAll('button'),form=dialog.querySelectorAll('form')[0],local=buttons.find(button=>button.textContent===T.localApi),back=buttons.find(button=>button.textContent===T.back);
   assert.equal(T.back,'back');assert.equal(T.next,'next');assert.equal(form.hidden,true);assert.equal(buttons.find(button=>button.dataset.setupUnavailable==='true').disabled,true);local.onclick();assert.equal(form.children[0].hidden,false);assert.equal(form.children[1].hidden,true);assert.deepEqual(calls,[]);
-  const next=buttons.find(button=>button.textContent===T.next),name=form.querySelectorAll('input').find(field=>field.maxLength===256);name.value='Studio';
+  const next=buttons.find(button=>button.textContent===T.next),name=form.querySelectorAll('input').find(field=>field.maxLength===100);name.value='Studio';
   await next.onclick();assert.equal(actions.setupStage,'authentication');assert.equal(calls[0][2].action,'check_address');assert.equal(calls[0][2].name,'Studio');
   actions.key.value='throw-away-synthetic';actions.dialog.querySelectorAll('button').find(button=>button.textContent===T.back).onclick();assert.equal(actions.key.value,'');assert.equal(actions.setupStage,'details');
   await actions.dialog.querySelectorAll('button').find(button=>button.textContent===T.next).onclick();assert.equal(calls.length,2);
@@ -587,6 +877,46 @@ test('Appearance samples render their label on the board using logical glyphs',(
 
 test('Unknown native flow forms are closed, redacted and never submitted',()=>dom(async()=>{
   const {panel,nodes}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const calls=[];panel.workspace.hass.callApi=async(...args)=>{calls.push(args);return {type:'form',flow_id:'flow-a',step_id:'unsupported-private'};};await panel.native.begin();assert.equal(panel.native.dialog,null);assert.equal(calls.length,2);assert.equal(calls[1][0],'DELETE');assert.ok(!nodes.get('[data-board-error]').textContent.includes('unsupported-private'));
+}));
+
+test('An interrupted registry-only Note edit reviews the exact proposed name before Finish',()=>dom(async()=>{
+  const {panel,nodes}=fixture(),requested={preferred_entry_id:null,boards:[],note_name:'Office display'};
+  const recovery={can_finish:true,requested};
+  panel.adopt(boardManagementSnapshot(snapshot({recovery})));
+  const items=nodes.get('[data-board-recovery]').querySelectorAll('li');
+  assert.deepEqual([...items].map(item=>item.textContent),['Playground Assistant Note · Office display']);
+  for(const note_name of ['',null,'Changed\nname']){
+    assert.throws(()=>boardManagementSnapshot(snapshot({recovery:{...recovery,requested:{...requested,note_name}}})));
+  }
+}));
+
+test('Note profile recovery shows the recorded appearance and native room, then reads back without replaying the edit',()=>dom(async()=>{
+  const {panel,nodes}=fixture(),hass=panel.workspace.hass,calls=[];
+  const profile={appearance:'White',area_id:'living'};
+  const requested={preferred_entry_id:VIRTUAL_NOTE_STARTUP_ENTRY_ID,boards:[],note:profile};
+  const recovery={can_finish:true,requested};
+  assert.throws(()=>boardManagementSnapshot(snapshot({recovery:{...recovery,requested:{...requested,note:{...profile,frame:{}}}}})));
+  hass.user={id:'admin',is_admin:true};
+  hass.callWS=async command=>{
+    calls.push(command.action);
+    if(command.action==='finish'){
+      assert.deepEqual(JSON.parse(command.settings),{baseline:'a'.repeat(64),confirm:true});
+      return snapshot();
+    }
+    if(calls.length===1)return {boards:snapshot({recovery}),note:noteMetadata()};
+    return {boards:snapshot({preferred_entry_id:VIRTUAL_NOTE_STARTUP_ENTRY_ID}),note:noteMetadata({revision:1,profile})};
+  };
+  panel.client=new BoardSettingsClient(()=>hass);
+  panel.confirm=async()=>true;
+  await panel.open();
+  assert.equal(panel.client.uncertain,true);
+  const item=nodes.get('[data-board-recovery]').querySelectorAll('li')[0];
+  assert.match(item.textContent,/Playground Assistant Note.*White.*Living room.*Startup default/);
+  await panel.recover(false);
+  assert.deepEqual(calls,['read_workspace','finish','read_workspace']);
+  assert.equal(panel.client.uncertain,false);
+  assert.equal(panel.fields.get(VIRTUAL_NOTE_WORKSPACE_TARGET_ID).area.value,'living');
+  assert.equal(panel.inputs.get(VIRTUAL_NOTE_WORKSPACE_TARGET_ID).value,'White');
 }));
 
 test('Recovery confirmation cannot act on replacement metadata; accepted recovery sends its displayed baseline',()=>dom(async()=>{

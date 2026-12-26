@@ -3,54 +3,102 @@
 from dataclasses import replace
 from uuid import UUID
 
+from .domain import rotation_json
 from .domain.library import LibraryError
 from .domain.library_names import comparison_key, normalize_name
-from .domain.saved_rotation import ROOT_ID, SavedRotation, SavedRotationError
+from .domain.saved_rotation import ROOT_ID, RotationMetadata, SavedRotation, SavedRotationDecoder
 from .library_database import LibraryStorageError
 from .library_recent import rotation_ticks
-from .library_tag_records import read_rotation_tags, tag_table, write_rotation_tags
+from .library_records import metadata_assignments
+from .library_tag_records import checked_tags, read_rotation_tags, tag_table, write_rotation_tags
 
-SAVED_ROW_COLUMNS = (
-    "id,category_id,revision,owner_group,private,created_utc,payload,deleted,product"
+MUTATION_LIMIT = 240 * 1024
+METADATA_COLUMNS = (
+    "r.id,r.category_id,r.revision,r.owner_group,r.private,r.created_utc,r.name,r.deleted,"
+    "r.product,r.deleted_utc,r.entry_count,r.definition_bytes,r.name_key"
 )
+SAVED_ROWS = (
+    "rotations r LEFT JOIN rotation_definitions d ON d.rotation_id=r.id AND d.product=r.product"
+)
+SAVED_ROW_COLUMNS = METADATA_COLUMNS + ",d.payload"
 
 
-def find_active_name_matches(connection, groups, key, excluding):
-    owners = tuple(group or "" for group in groups)
-    placeholders = ",".join("?" for _ in owners)
-    # Match the expression in the partial unique index, including the unowned namespace.
-    return connection.execute(
-        "SELECT id,product FROM rotations WHERE deleted=0 AND name_key=?"
-        + f" AND COALESCE(owner_group,'') IN ({placeholders}) AND id IS NOT ? LIMIT 2",
-        (key.encode("utf-8"), *owners, excluding),
-    ).fetchall()
+class ActiveRotationNames:
+    """One product and effective owner, including aliases, in the caller's transaction."""
+
+    def __init__(self, connection, product, groups):
+        self.connection = connection
+        owners = tuple(group or "" for group in groups)
+        self.parameters = (product, *owners)
+        placeholders = ",".join("?" for _ in owners)
+        # Match the partial unique index, including the unowned namespace.
+        self.scope = f"deleted=0 AND product=? AND COALESCE(owner_group,'') IN ({placeholders})"
+
+    def matches(self, key, *, excluding=None):
+        # A second match across aliases prevents disclosing an ambiguous overwrite target.
+        rows = self.connection.execute(
+            f"SELECT id FROM rotations WHERE {self.scope} AND name_key=? AND id IS NOT ? LIMIT 2",
+            (*self.parameters, key.encode("utf-8"), excluding),
+        )
+        return tuple(identity for (identity,) in rows)
+
+    def occupied(self, key):
+        return bool(self.matches(key))
+
+    def count(self):
+        return self.connection.execute(
+            f"SELECT COUNT(*) FROM rotations WHERE {self.scope}", self.parameters
+        ).fetchone()[0]
 
 
 def schema_statements():
-    from .rotation_run_records import schema_statements as execution_schema
+    from .rotation_run_records import SOURCE_RETIREMENTS
 
-    recent = rotation_ticks(
-        "(CASE WHEN deleted=1 THEN json_extract(payload,'$.deletedUtc') ELSE created_utc END)"
+    recent = rotation_ticks("COALESCE(deleted_utc,created_utc)")
+    # A changed source index or replaced definition retires the content proof.
+    # Only the complete content writer can re-establish it, in the same transaction.
+    invalidate = tuple(
+        f"CREATE TRIGGER invalidate_{table}_{action} AFTER {action} ON {table} "
+        f"BEGIN UPDATE rotations SET definition_bytes=0 WHERE id IN ({keys}) "
+        "AND definition_bytes<>0; END"
+        for table in ("rotation_sources", "rotation_definitions")
+        for action, keys in (
+            ("INSERT", "NEW.rotation_id"),
+            ("DELETE", "OLD.rotation_id"),
+            ("UPDATE", "OLD.rotation_id,NEW.rotation_id"),
+        )
     )
     return (
-        *execution_schema(),
+        SOURCE_RETIREMENTS,
+        "CREATE INDEX rotation_retirement_generation ON rotation_source_retirements(generation)",
+        "CREATE TABLE rotation_history_registration(singleton INTEGER PRIMARY KEY CHECK(singleton=1),store_id TEXT NOT NULL CHECK(length(store_id)=36)) STRICT",
         "CREATE TABLE rotation_categories(id TEXT PRIMARY KEY,name TEXT NOT NULL,name_key BLOB NOT NULL,parent_id TEXT REFERENCES rotation_categories(id),revision INTEGER NOT NULL CHECK(revision>0)) STRICT",
         "CREATE UNIQUE INDEX rotation_category_names ON rotation_categories(parent_id,name_key)",
-        "CREATE TABLE rotations(id TEXT PRIMARY KEY,category_id TEXT NOT NULL REFERENCES rotation_categories(id),revision INTEGER NOT NULL CHECK(revision>0),owner_group TEXT,private INTEGER NOT NULL CHECK(private IN (0,1)),created_utc TEXT NOT NULL,payload TEXT NOT NULL CHECK(length(CAST(payload AS BLOB))<=3145728) "
-        "CHECK(json_type(payload,'$.tags') IS NULL),"
+        "CREATE TABLE rotations(id TEXT PRIMARY KEY,category_id TEXT NOT NULL REFERENCES rotation_categories(id),"
+        "revision INTEGER NOT NULL CHECK(revision>0),owner_group TEXT,private INTEGER NOT NULL CHECK(private IN (0,1)),"
+        "created_utc TEXT NOT NULL,name TEXT NOT NULL CHECK(length(CAST(name AS BLOB)) BETWEEN 1 AND 320),"
         "creator TEXT,lineage TEXT NOT NULL,name_key BLOB NOT NULL,deleted INTEGER NOT NULL CHECK(deleted IN (0,1)),"
+        "deleted_utc TEXT,entry_count INTEGER NOT NULL CHECK(entry_count>=0),"
+        f"definition_bytes INTEGER NOT NULL CHECK(definition_bytes BETWEEN 0 AND {rotation_json.MAX_CHARACTERS}),"
         "product TEXT NOT NULL CHECK(product IN ('Flagship','Note')),"
         f"recent_ticks INTEGER GENERATED ALWAYS AS ({recent}) STORED NOT NULL,"
-        "CHECK(private=0 OR owner_group IS NOT NULL),"
-        "CHECK((product='Flagship' AND json_type(payload,'$.definition.product') IS NULL) OR "
-        "(product='Note' AND json_extract(payload,'$.definition.product') IS 'Note'))) STRICT",
+        "CHECK(private=0 OR owner_group IS NOT NULL),CHECK(deleted=(deleted_utc IS NOT NULL)),"
+        "UNIQUE(id,product)) STRICT",
+        "CREATE TABLE rotation_definitions(rotation_id TEXT PRIMARY KEY,product TEXT NOT NULL,"
+        "payload TEXT NOT NULL CHECK(json_type(payload,'$.tags') IS NULL) "
+        f"CHECK(length(CAST(payload AS BLOB)) BETWEEN 1 AND {rotation_json.MAX_CHARACTERS}) "
+        "CHECK(json_type(payload,'$.entries') IS 'array'),"
+        "CHECK((product='Flagship' AND json_type(payload,'$.product') IS NULL) OR "
+        "(product='Note' AND json_extract(payload,'$.product') IS 'Note')),"
+        "FOREIGN KEY(rotation_id,product) REFERENCES rotations(id,product) ON DELETE CASCADE) STRICT",
         "CREATE INDEX rotation_product_members ON rotations(product,deleted,id)",
         "CREATE INDEX rotation_category_members ON rotations(category_id,product,deleted,id)",
         "CREATE INDEX rotation_product_recent ON rotations(product,deleted,recent_ticks DESC,id)",
         "CREATE INDEX rotation_category_recent ON rotations(category_id,product,deleted,recent_ticks DESC,id)",
-        "CREATE UNIQUE INDEX rotation_names ON rotations(COALESCE(owner_group,''),name_key) WHERE deleted=0",
+        "CREATE UNIQUE INDEX rotation_names ON rotations(product,COALESCE(owner_group,''),name_key) WHERE deleted=0",
         "CREATE TABLE rotation_sources(rotation_id TEXT NOT NULL REFERENCES rotations(id) ON DELETE CASCADE,entry_id TEXT NOT NULL,source_id TEXT NOT NULL,PRIMARY KEY(rotation_id,entry_id)) STRICT",
         "CREATE INDEX rotation_source_lookup ON rotation_sources(source_id,rotation_id)",
+        *invalidate,
         tag_table("rotation_tag_keys", "rotation_id", "rotations"),
         "CREATE INDEX rotation_tag_lookup ON rotation_tag_keys(tag_key,rotation_id)",
     )
@@ -64,9 +112,9 @@ def initialize(connection):
 
 
 def read(records, identity, *, product="Flagship"):
-    scope = " AND product=?" if product is not None else ""
+    scope = " AND r.product=?" if product is not None else ""
     row = records.connection.execute(
-        f"SELECT {SAVED_ROW_COLUMNS} FROM rotations WHERE id=?{scope}",
+        f"SELECT {SAVED_ROW_COLUMNS} FROM {SAVED_ROWS} WHERE r.id=?{scope}",
         (identity,) if product is None else (identity, product),
     ).fetchone()
     if row is None:
@@ -74,44 +122,110 @@ def read(records, identity, *, product="Flagship"):
     return decode_saved_row(row, read_rotation_tags(records.connection, identity))
 
 
-def decode_saved_row(row, tags, *, decoder=None):
-    """Decode the same authoritative fields for point reads and bounded admission."""
-    try:
-        value = (
-            SavedRotation.from_storage_json(row[6], product=row[8], tags=tags)
-            if decoder is None
-            else decoder.from_storage_json(row[6], tags=tags)
+def read_metadata(records, identity, *, product):
+    return read_metadata_batch(records, (identity,), product=product)[0]
+
+
+def read_metadata_batch(records, identities, *, product):
+    """Check the entire bounded selection before its first update, in review order."""
+    marks = ",".join("?" for _ in identities)
+    rows = {
+        row[0]: row
+        for row in records.connection.execute(
+            f"SELECT {METADATA_COLUMNS} FROM rotations r WHERE r.id IN ({marks}) AND r.product=?",
+            (*identities, product),
         )
+    }
+    if len(rows) != len(identities):
+        raise LibraryError("unknown_rotation")
+    tags = {identity: [] for identity in identities}
+    for identity, key, display, slot in records.connection.execute(
+        f"SELECT rotation_id,tag_key,display,slot FROM rotation_tag_keys WHERE rotation_id IN ({marks})",
+        identities,
+    ):
+        tags[identity].append((key, display, slot))
+    return [decode_metadata(rows[key], checked_tags(tags[key])) for key in identities]
+
+
+def decode_metadata(row, tags):
+    try:
         if (
-            row[8] != value.definition.product
-            or row[7] != int(value.deleted)
-            or row[:6]
-            != (
-                value.id,
-                value.category_id,
-                value.revision,
-                value.owner_group,
-                int(value.private),
-                value.created_utc,
-            )
+            row[2] < 1
+            or row[4] not in (0, 1)
+            or row[7] not in (0, 1)
+            or comparison_key(row[6]).encode("utf-8") != row[12]
         ):
             raise ValueError()
-        return value
+        return RotationMetadata(
+            row[0],
+            row[6],
+            row[1],
+            tags,
+            bool(row[4]),
+            row[3],
+            row[2],
+            row[5],
+            bool(row[7]),
+            row[9],
+            row[8],
+            row[10],
+            row[11],
+        )
     except ValueError, TypeError:
         raise LibraryStorageError("invalid_library_store") from None
 
 
+def decode_saved_row(row, tags, *, decoder=None):
+    metadata = decode_metadata(row, tags)
+    try:
+        payload = row[13]
+        if type(payload) is not str or len(payload.encode("utf-8")) != metadata.definition_bytes:
+            raise ValueError()
+        decoder = decoder or SavedRotationDecoder(product=metadata.product)
+        definition = decoder.definition(payload)
+        if (
+            definition.product != metadata.product
+            or len(definition.entries) != metadata.entry_count
+        ):
+            raise ValueError()
+        return SavedRotation(
+            metadata.id,
+            metadata.name,
+            definition,
+            metadata.category_id,
+            tags,
+            metadata.private,
+            metadata.owner_group,
+            metadata.revision,
+            metadata.created_utc,
+            metadata.deleted,
+            metadata.deleted_utc,
+        )
+    except ValueError, TypeError, KeyError, RecursionError, OverflowError:
+        raise LibraryStorageError("invalid_library_store") from None
+
+
 def write(records, value, *, creator, lineage):
+    """Replace admitted content and its source evidence inside the Library transaction."""
     if type(value) is not SavedRotation or value.revision < 1:
         raise LibraryError("invalid_saved_rotation")
-    encoded = value.to_storage_json()
-    SavedRotation.from_storage_json(encoded, product=value.definition.product, tags=value.tags)
+    product = value.definition.product
+    encoded = rotation_json.to_json(value.definition)
+    # Validate the nested document bound also enforced by portable content readers.
+    if (
+        rotation_json.from_data(rotation_json.object_from_json(encoded), product=product)
+        != value.definition
+    ):
+        raise LibraryStorageError("invalid_library_store")
     connection = records.connection
     changed = connection.execute(
-        "INSERT INTO rotations(id,category_id,revision,owner_group,private,created_utc,payload,creator,lineage,name_key,deleted,product) "
-        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET category_id=excluded.category_id,revision=excluded.revision,"
-        "owner_group=excluded.owner_group,private=excluded.private,created_utc=excluded.created_utc,payload=excluded.payload,"
-        "name_key=excluded.name_key,deleted=excluded.deleted WHERE rotations.product=excluded.product",
+        "INSERT INTO rotations(id,category_id,revision,owner_group,private,created_utc,name,creator,lineage,"
+        "name_key,deleted,deleted_utc,product,entry_count,definition_bytes) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,0) ON CONFLICT(id) DO UPDATE SET "
+        "category_id=excluded.category_id,revision=excluded.revision,owner_group=excluded.owner_group,"
+        "private=excluded.private,created_utc=excluded.created_utc,name=excluded.name,name_key=excluded.name_key,"
+        "deleted=excluded.deleted,deleted_utc=excluded.deleted_utc,entry_count=excluded.entry_count,"
+        "definition_bytes=0 WHERE rotations.product=excluded.product",
         (
             value.id,
             value.category_id,
@@ -119,88 +233,90 @@ def write(records, value, *, creator, lineage):
             value.owner_group,
             int(value.private),
             value.created_utc,
-            encoded,
+            value.name,
             creator,
             lineage,
             comparison_key(value.name).encode("utf-8"),
             int(value.deleted),
-            value.definition.product,
+            value.deleted_utc,
+            product,
+            len(value.definition.entries),
         ),
+    )
+    if changed.rowcount != 1:
+        raise LibraryStorageError("invalid_library_store")
+    changed = connection.execute(
+        "INSERT INTO rotation_definitions(rotation_id,product,payload) VALUES(?,?,?) "
+        "ON CONFLICT(rotation_id) DO UPDATE SET payload=excluded.payload "
+        "WHERE rotation_definitions.product=excluded.product",
+        (value.id, product, encoded),
     )
     if changed.rowcount != 1:
         raise LibraryStorageError("invalid_library_store")
     connection.execute("DELETE FROM rotation_sources WHERE rotation_id=?", (value.id,))
-    connection.executemany(
+    sources = connection.executemany(
         "INSERT INTO rotation_sources VALUES(?,?,?)",
         ((value.id, str(entry.id), str(entry.board_id)) for entry in value.definition.entries),
     )
+    if sources.rowcount != len(value.definition.entries):
+        raise LibraryStorageError("invalid_library_store")
     write_rotation_tags(connection, value.id, value.tags)
-    records.changed = True
-    return value
-
-
-def move_category(records, previous, category):
-    value = replace(previous, category_id=category, revision=previous.revision + 1)
-    encoded = _encode_mutation(value)
-    records.connection.execute(
-        "UPDATE rotations SET category_id=?,revision=?,payload=? WHERE id=?",
-        (category, value.revision, encoded, value.id),
+    sealed = connection.execute(
+        "UPDATE rotations SET definition_bytes=? WHERE id=? AND revision=? AND definition_bytes=0",
+        (len(encoded), value.id, value.revision),
     )
+    if sealed.rowcount != 1:
+        raise LibraryStorageError("invalid_library_store")
     records.changed = True
     return value
 
 
-def _encode_mutation(value):
-    try:
-        return value.to_storage_json(limit=240 * 1024)
-    except SavedRotationError:
-        raise LibraryError("rotation_too_large") from None
-
-
-def write_metadata(records, previous, value):
-    """Update lifecycle or tags without rewriting unchanged occurrence rows."""
+def write_metadata(records, previous, value, *, limit=MUTATION_LIMIT):
+    """Edit the exact reviewed row, leaving content and source evidence untouched."""
     if (
-        type(previous) is not SavedRotation
-        or type(value) is not SavedRotation
+        type(previous) is not RotationMetadata
+        or type(value) is not RotationMetadata
         or value.revision != previous.revision + 1
-        or value.definition is not previous.definition
         or any(
             getattr(value, key) != getattr(previous, key)
-            for key in ("id", "category_id", "owner_group", "private", "created_utc")
+            for key in (
+                "id",
+                "owner_group",
+                "private",
+                "created_utc",
+                "product",
+                "entry_count",
+                "definition_bytes",
+            )
         )
     ):
         raise LibraryError("invalid_saved_rotation")
-    # Keep validating the unchanged source index and reviewed authoritative tags.
-    sources = set(
-        records.connection.execute(
-            "SELECT entry_id,source_id FROM rotation_sources WHERE rotation_id=?", (value.id,)
-        )
-    )
-    tags = read_rotation_tags(records.connection, value.id)
-    if (
-        sources != {(str(entry.id), str(entry.board_id)) for entry in previous.definition.entries}
-        or tags != previous.tags
-    ):
-        raise LibraryStorageError("invalid_library_store")
-    encoded = _encode_mutation(value)
-    # No second parse of captured boards is needed. SQLite retains the same
-    # receipt, generation, attribution and commit boundary.
+    if value.wire_size() > limit:
+        raise LibraryError("rotation_too_large")
+    previous_key = comparison_key(previous.name).encode("utf-8")
+    assignments, parameters = metadata_assignments(previous, value, previous_key=previous_key)
+    if value.deleted != previous.deleted:
+        assignments.append("deleted=?")
+        parameters.append(int(value.deleted))
+    if value.deleted_utc != previous.deleted_utc:
+        assignments.append("deleted_utc=?")
+        parameters.append(value.deleted_utc)
     changed = records.connection.execute(
-        "UPDATE rotations SET revision=?,payload=?,name_key=?,deleted=? "
-        "WHERE id=? AND revision=? AND name_key=?",
+        f"UPDATE rotations SET {','.join(assignments)} "
+        "WHERE id=? AND revision=? AND name_key=? AND category_id=? AND product=? AND definition_bytes=?",
         (
-            value.revision,
-            encoded,
-            comparison_key(value.name).encode("utf-8"),
-            int(value.deleted),
+            *parameters,
             value.id,
             previous.revision,
-            comparison_key(previous.name).encode("utf-8"),
+            previous_key,
+            previous.category_id,
+            previous.product,
+            previous.definition_bytes,
         ),
     )
     if changed.rowcount != 1:
         raise LibraryStorageError("invalid_library_store")
-    if tags != value.tags:
+    if previous.tags != value.tags:
         write_rotation_tags(records.connection, value.id, value.tags)
     records.changed = True
     return value
@@ -235,9 +351,15 @@ def remove_source(records, identity):
 
 
 def validate(records, check):
-    from .rotation_run_records import validate as validate_runs
+    from .domain.rotation_json import identity as validate_identity
+    from .rotation_run_records import validate_source_retirements
 
-    validate_runs(records, check)
+    validate_source_retirements(records, check)
+    registration = records.connection.execute(
+        "SELECT store_id FROM rotation_history_registration WHERE singleton=1"
+    ).fetchone()
+    if registration is not None:
+        validate_identity(registration[0])
     # Lifecycle/private changes share the same SQL owner; playback owners will
     # fence their captured runs separately rather than replay these edits.
     connection = records.connection
@@ -250,8 +372,6 @@ def validate(records, check):
         "SELECT id,name,name_key,parent_id FROM rotation_categories"
     ):
         check()
-        from .domain.rotation_json import identity as validate_identity
-
         validate_identity(identity)
         if (
             normalize_name(name) != name

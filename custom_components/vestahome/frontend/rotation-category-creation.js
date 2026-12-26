@@ -1,6 +1,6 @@
 import {readRotationCategoryOrder} from './rotation-category-order.js';
 import {libraryError} from './library-client.js';
-import {createUuid} from './original-checkpoint.js';
+import {addRotationCategory,writeRotation} from './rotation-commands.js';
 import {UI_LABELS,ROTATION_LABELS} from './board-labels.js';
 import {SAVE_CATEGORY_ADD} from './library-layout.js';
 import {categoryNameConflict} from './library-names.js';
@@ -43,9 +43,9 @@ export class RotationCategoryCreation{
     if(expectedGeneration!==null&&fresh.generation!==expectedGeneration)throw libraryError('stale_generation');
     const current=fresh.entries.find(row=>row.parent===null);
     if(before.collection!==fresh.collection||before.policyRevision!==fresh.policyRevision||current?.id!==root.id||current.revision!==root.revision)throw new Error('Rotation category changed.');
-    const client=(editor.client??editor.owner.client),identity=createUuid(),normalized=editor.owner.names.normalize(name);
-    const result=await client.mutate('rotation_add_category',{identity,name:normalized,parent:root.id},
-      {expectedGeneration:fresh.generation,expectedCollection:fresh.collection,expectedPolicyRevision:fresh.policyRevision,requestDelta:true});check();
+    const client=editor.client??editor.owner.client,normalized=editor.owner.names.normalize(name);
+    const change=addRotationCategory(root,normalized),{identity}=change.args;
+    const result=await writeRotation(client,fresh,check,change,{requestDelta:true});check();
     if(result.status!=='committed')return null;
     if(result.affected!=='1'||result.references?.length!==0)throw new Error('Category creation was not confirmed.');
     const projected=verifiedCategory(result,fresh,identity,normalized,root.id);

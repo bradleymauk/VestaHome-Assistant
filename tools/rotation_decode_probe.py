@@ -5,26 +5,32 @@ import json
 import pstats
 import sys
 from contextlib import closing
-from functools import partial
+from dataclasses import replace
+from itertools import batched
 from statistics import median
 from time import perf_counter
 from unittest.mock import patch
 from uuid import UUID
 
 from custom_components.vestahome import rotation_validation
-from custom_components.vestahome.domain.saved_rotation import SavedRotation, SavedRotationDecoder
+from custom_components.vestahome.domain.saved_rotation import SavedRotationDecoder
 from custom_components.vestahome.library_catalog_schema import _immutable_baseline
 from custom_components.vestahome.library_installation import InstallationRepository
-from custom_components.vestahome.library_tag_records import read_rotation_tags
 from tools.delete_latency_probe import Fixture, check_probe_toolchain
+from tools.startup_validation_probe import PointDecoder, definition_payloads
 from tools.validate import deny_network
 
 
-class PointDecoder:
-    """Decode stored envelopes without the bounded definition reuse."""
-
-    def __init__(self, *, product="Flagship"):
-        self.from_storage_json = partial(SavedRotation.from_storage_json, product=product)
+def unique_definition(index, value):
+    first, *rest = value.definition.entries
+    bits = first.message.bits
+    first_row = ("A" if index % 2 else "B", *bits[0][1:])
+    entry = replace(
+        first,
+        id=UUID(int=1_000_000 + index),
+        message=replace(first.message, bits=(first_row, *bits[1:])),
+    )
+    return replace(value, definition=replace(value.definition, entries=(entry, *rest)))
 
 
 def measure(count, unique):
@@ -33,26 +39,11 @@ def measure(count, unique):
         if unique:
             with closing(fixture.repository.database._connect(readonly=False)) as connection:
                 connection.execute("BEGIN IMMEDIATE")
-                for index, (identity, payload) in enumerate(
-                    connection.execute("SELECT id,payload FROM rotations")
-                ):
-                    value = json.loads(payload)
-                    entry = value["definition"]["entries"][0]
-                    entry["id"] = str(UUID(int=1_000_000 + index))
-                    entry["message"]["bits"][0][0] = "A" if index % 2 else "B"
-                    connection.execute(
-                        "UPDATE rotations SET payload=? WHERE id=?", (json.dumps(value), identity)
-                    )
-                    connection.execute(
-                        "UPDATE rotation_sources SET entry_id=? WHERE rotation_id=? AND source_id=?",
-                        (entry["id"], identity, entry["board"]),
-                    )
+                fixture.rewrite_rotations(connection, unique_definition)
                 connection.execute("COMMIT")
-        with closing(fixture.repository.database._connect(readonly=True)) as connection:
-            payloads = [
-                (payload, read_rotation_tags(connection, identity))
-                for identity, payload in connection.execute("SELECT id,payload FROM rotations")
-            ]
+        payloads = definition_payloads(fixture, count)
+        if len(set(payloads)) != (len(payloads) if unique else 1):
+            raise AssertionError("Unexpected definition reuse in the synthetic store.")
         samples = {mode: [] for mode in ("before", "after")}
         codecs = {mode: [] for mode in samples}
         metadata = None
@@ -74,10 +65,13 @@ def measure(count, unique):
                 if result != metadata:
                     raise AssertionError("Startup metadata changed.")
                 started = perf_counter()
-                for offset in range(0, len(payloads), 64):
-                    decoder = PointDecoder() if mode == "before" else SavedRotationDecoder()
-                    for payload, tags in payloads[offset : offset + 64]:
-                        decoder.from_storage_json(payload, tags=tags)
+                decoder = PointDecoder if mode == "before" else SavedRotationDecoder
+                for batch in batched(payloads, rotation_validation.BATCH_SIZE, strict=False):
+                    decoders = {
+                        product: decoder(product=product) for product in ("Flagship", "Note")
+                    }
+                    for product, payload in batch:
+                        decoders[product].definition(payload)
                 codecs[mode].append((perf_counter() - started) * 1000)
         return dict(
             boards=count,

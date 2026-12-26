@@ -161,6 +161,19 @@ class Fixture:
                 )
             connection.execute("COMMIT")
 
+    @staticmethod
+    def rewrite_rotations(connection, transform):
+        """Reseed disposable rows through the production definition and index writer."""
+        records = ConnectedRecords(connection, 0)
+        rows = connection.execute(
+            "SELECT id,product,creator,lineage FROM rotations ORDER BY id"
+        ).fetchall()
+        for index, (identity, product, creator, lineage) in enumerate(rows):
+            current = rotation_records.read(records, identity, product=product)
+            rotation_records.write(
+                records, transform(index, current), creator=creator, lineage=lineage
+            )
+
     def close(self):
         self.temporary.cleanup()
 
@@ -301,7 +314,7 @@ class Profile:
             )
             for module, name, label in (
                 (library_receipts, "reserve", "receipt.reserve"),
-                (library_receipts, "lookup", "receipt.lookup"),
+                (fixture.repository, "_find_original", "receipt.lookup"),
                 (connected_library_repository, "fingerprint", "receipt.fingerprint"),
                 (connected_library_delta, "project_board_row", "delta.project"),
             ):

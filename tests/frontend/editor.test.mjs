@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { Draft, validateMessage, boardText, boardClipboard, writeCopy, COLOR_VALUES, TRANSITIONS, transitionIntensity, transitionOptions, transitionLimit, transitionGroups, previewTimeline, applicationPreviewTimeline, PreviewPlayer } from '../../custom_components/vestahome/frontend/editor.js';
+import { Draft, validateMessage, writeCopy, COLOR_VALUES, TRANSITIONS, transitionIntensity, transitionOptions, transitionLimit, transitionGroups, previewTimeline, applicationPreviewTimeline, PreviewPlayer } from '../../custom_components/vestahome/frontend/editor.js';
 
 const glyphs = Object.fromEntries([... ' ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'].map(c=>[c,c===' '?'Blank':c.toUpperCase()]));
 const values = new Set(['Blank', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ']);
@@ -24,17 +24,22 @@ test('Application flap speed changes cadence without mutating the logical source
   assert.deepEqual(source,before);assert.deepEqual(target,Array(132).fill('A'));assert.deepEqual(applicationPreviewTimeline(source,source,flapOrder,'Black'),[]);
 });
 
-test('Full-board clipboard serialization round-trips colors and blank geometry',()=>{
-  const cells=Array(132).fill('Blank');cells[0]='A';cells[24]='Red';cells[131]='Blue';const original=[...cells],text=boardClipboard(cells),target=new Draft(glyphs),vocabulary=new Set([...values,'Red','Blue']);
-  target.paste(text,vocabulary);assert.deepEqual(target.cells,cells);assert.deepEqual(cells,original);target.history();assert.deepEqual(target.cells,Array(132).fill('Blank'));
-  target.select(1);assert.throws(()=>target.paste(text,vocabulary));assert.deepEqual(target.cells,Array(132).fill('Blank'));
-  assert.throws(()=>boardClipboard([]));assert.throws(()=>boardClipboard(Array(132).fill(1)));
+test('Full selection copies exact colors and blanks without shifting at the board edge',()=>{
+  for(const product of ['Flagship','Note']){
+    const source=new Draft(glyphs,product),target=new Draft(glyphs,product),vocabulary=new Set([...values,'Red','Blue']);
+    source.cells[0]='A';source.cells[source.columns+2]='Red';source.cells[source.cellCount-1]='Blue';
+    source.select(source.cellCount-1,true);
+    const original=source.snapshot(),text=source.copy();
+    target.paste(text,vocabulary);assert.deepEqual(target.cells,original.cells);assert.deepEqual(source.snapshot(),original);
+    target.history();assert.deepEqual(target.cells,Array(source.cellCount).fill('Blank'));
+    target.select(1);assert.throws(()=>target.paste(text,vocabulary));assert.deepEqual(target.cells,Array(source.cellCount).fill('Blank'));
+  }
 });
 
 test('single selected bit copies only that logical cell and pastes at the final cell',()=>{
   for(const value of ['A','Red','Blank']) {
     const source=new Draft(glyphs);source.cells[24]=value;source.select(24);
-    const text=source.copy({A:'A',Blank:' '});
+    const text=source.copy();
     assert.equal(text,value);
     const target=new Draft(glyphs);target.select(131);
     target.paste(text,new Set([...values,'Red']));
@@ -107,7 +112,7 @@ test('rectangular selection supports reversed bounds, fill/delete and selection-
 
 test('logical rectangle copy/paste preserves colors, validates canonical documents and rejects overflow atomically',()=>{
   const draft=new Draft(glyphs);draft.select(0);draft.select(23,true);draft.paint('Red');
-  const text=draft.copy({});const target=new Draft(glyphs);target.select(25);target.paste(text,new Set([...values,'Red']));
+  const text=draft.copy();const target=new Draft(glyphs);target.select(25);target.paste(text,new Set([...values,'Red']));
   assert.deepEqual(target.indices(),[25,26,47,48]);assert.ok(target.indices().every(index=>target.cells[index]==='Red'));
   target.history();assert.ok(target.cells.every(value=>value==='Blank'));
   for(const bad of [text.replace('Red','Unknown'),text.replace('"version":1','"version":1,"version":1'),text.replace('"version":1','"version":2'),'{bad',text.slice(0,-1)+',"extra":0}']) {
@@ -173,7 +178,7 @@ test(`${product} aligns, copies, pastes and clears its whole typed draft`,()=>{
   assert.equal(draft.message().bits[rows-1][2],'B');
   const frame=draft.message();
   draft.select(0);draft.select(rows*columns-1,true);
-  const copied=draft.copy({A:'A',B:'B',Blank:' ',Degree:'°',Heart:'♥'});
+  const copied=draft.copy();
   const replacement=new Draft({},product);
   replacement.paste(copied,accepted);
   assert.deepEqual(replacement.message(),frame);
@@ -213,19 +218,10 @@ test('transition descriptors include default omission and all six existing strat
   assert.throws(()=>transitionIntensity('unknown',0,0));
 });
 
-test('plain-text copy retains six rows, blanks and characters without native codes', () => {
-  const cells=Array(132).fill('Blank'); cells[0]='A'; cells[1]='Red'; cells[131]='Degree';
-  const text=boardText(cells,{Blank:' ',A:'A',Degree:'°'});
-  const rows=text.split('\n');
-  assert.equal(rows.length,6); assert.ok(rows.every(row=>row.length===22));
-  assert.equal(rows[0].slice(0,3),'A  '); assert.equal(rows[5][21],'°');
-  assert.throws(()=>boardText([],{}));
-});
-
-test('full-board text copy pastes back without skipping automatically wrapped rows', () => {
-  const source=new Draft(glyphs); source.write('A'.repeat(132));
+test('Full-board text paste preserves explicit line breaks after automatically wrapped rows', () => {
+  const source=new Draft(glyphs);source.write('A'.repeat(132));
   const target=new Draft(glyphs);
-  target.write(boardText(source.cells,{A:'A'}));
+  target.write(Array(6).fill('A'.repeat(22)).join('\n'));
   assert.deepEqual(target.cells,source.cells); assert.equal(target.caret,131);
   assert.equal(target.undoStack.length,1); target.history();
   assert.ok(target.cells.every(cell=>cell==='Blank'));

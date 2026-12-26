@@ -42,7 +42,7 @@ class HistoryServiceTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.pool.shutdown, wait=True)
         self.calls, self.threads = 0, []
         self.store = InstallationRepository(self.path)
-        self.history_owner = HistoryInstallation(self.path.with_name("history.sqlite3"))
+        self.history_owner = HistoryInstallation(self.path.with_name("publication.sqlite3"))
         await self.run_worker(self.store.validate_startup)
         await self.run_worker(self.history_owner.initialize)
         self.history = await self.run_worker(lambda: self.history_owner.repository)
@@ -92,7 +92,7 @@ class HistoryServiceTests(unittest.IsolatedAsyncioTestCase):
         state, summaries = await self.service.async_history_metadata()
         self.assertEqual((state.revision, summaries), (0, ()))
         record = capture()
-        saved = await self.service.async_record_history(record, PublishStatus.ACKNOWLEDGED, 0)
+        saved = await self.service.async_record_history(record, PublishStatus.ACKNOWLEDGED)
         self.assertEqual(await self.service.async_history_get(record.summary.identity, 1), record)
         self.assertEqual((await self.service.async_history_metadata())[0], saved)
         self.assertTrue(all(ident != threading.get_ident() for ident in self.threads))
@@ -105,7 +105,7 @@ class HistoryServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_cancelled_deletion_retains_shared_worker_and_exact_receipt(self):
         await self.host.async_start()
         record = capture()
-        state = await self.service.async_record_history(record, PublishStatus.ACKNOWLEDGED, 0)
+        state = await self.service.async_record_history(record, PublishStatus.ACKNOWLEDGED)
         request = json.dumps(
             {
                 "op": "delete",
@@ -139,7 +139,7 @@ class HistoryServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_native_websocket_delete_rolls_back_when_admin_is_revoked_before_commit(self):
         await self.host.async_start()
         record = capture()
-        state = await self.service.async_record_history(record, PublishStatus.ACKNOWLEDGED, 0)
+        state = await self.service.async_record_history(record, PublishStatus.ACKNOWLEDGED)
         root = Path(__file__).parents[1] / "custom_components/vestahome"
         adapter = production_body(
             root / "history_websocket.py",
@@ -240,13 +240,31 @@ class HistoryServiceTests(unittest.IsolatedAsyncioTestCase):
         record = capture()
         for status in (PublishStatus.FAILED, PublishStatus.UNCERTAIN, "acknowledged"):
             with self.assertRaisesRegex(HistoryError, "unconfirmed_history"):
-                await self.service.async_record_history(record, status, 0)
+                await self.service.async_record_history(record, status)
         with self.assertRaises(LibraryError):
-            await self.service.async_record_history({}, PublishStatus.ACKNOWLEDGED, 0)
-        await self.service.async_record_history(record, PublishStatus.ACKNOWLEDGED, 0)
+            await self.service.async_record_history({}, PublishStatus.ACKNOWLEDGED)
+        with self.assertRaisesRegex(HistoryError, "unconfirmed_history"):
+            await self.service.async_record_history(
+                capture(source="playground"), PublishStatus.ACKNOWLEDGED
+            )
+        await self.service.async_record_history(record, PublishStatus.ACKNOWLEDGED)
         with self.assertRaisesRegex(HistoryError, "stale_history"):
             await self.service.async_history_get(record.summary.identity, 0)
         self.assertEqual(self.service.state, "ready")
+
+    async def test_fresh_ack_cannot_reuse_a_retained_capture_identity(self):
+        from dataclasses import replace
+
+        await self.host.async_start()
+        first, second = capture(), capture(1)
+        await self.service.async_record_history(first, PublishStatus.ACKNOWLEDGED)
+        state = await self.service.async_record_history(second, PublishStatus.ACKNOWLEDGED)
+        for repeated in (first, replace(first, message=second.message)):
+            with self.assertRaisesRegex(HistoryError, "history_identity_reused"):
+                await self.service.async_record_history(repeated, PublishStatus.ACKNOWLEDGED)
+        self.assertEqual(
+            await self.service.async_history_metadata(), (state, (second.summary, first.summary))
+        )
 
     async def test_cancelled_capture_holds_shared_gate_until_commit_finishes(self):
         await self.host.async_start()
@@ -254,7 +272,7 @@ class HistoryServiceTests(unittest.IsolatedAsyncioTestCase):
         entered, release, block = self.held()
         with block:
             task = asyncio.create_task(
-                self.service.async_record_history(record, PublishStatus.ACKNOWLEDGED, 0)
+                self.service.async_record_history(record, PublishStatus.ACKNOWLEDGED)
             )
             try:
                 await self.wait_thread(entered)
@@ -346,7 +364,7 @@ class HistoryServiceTests(unittest.IsolatedAsyncioTestCase):
         try:
             with block:
                 task = asyncio.create_task(
-                    self.service.async_record_history(capture(), PublishStatus.ACKNOWLEDGED, 0)
+                    self.service.async_record_history(capture(), PublishStatus.ACKNOWLEDGED)
                 )
                 try:
                     await self.wait_thread(entered)
@@ -399,7 +417,7 @@ class HistoryServiceTests(unittest.IsolatedAsyncioTestCase):
             self.history, "_before_commit", side_effect=RuntimeError("private synthetic payload")
         ):
             with self.assertRaisesRegex(LibraryStorageError, "^library_unavailable$"):
-                await self.service.async_record_history(capture(), PublishStatus.ACKNOWLEDGED, 0)
+                await self.service.async_record_history(capture(), PublishStatus.ACKNOWLEDGED)
         self.assertEqual(self.service.state, "failed")
         await self.host.async_start()
         self.assertEqual(self.service.state, "ready")
@@ -411,7 +429,7 @@ class HistoryServiceTests(unittest.IsolatedAsyncioTestCase):
         entered, release, block = self.held()
         with block:
             task = asyncio.create_task(
-                self.service.async_record_history(record, PublishStatus.ACKNOWLEDGED, 0)
+                self.service.async_record_history(record, PublishStatus.ACKNOWLEDGED)
             )
             stopping = None
             try:

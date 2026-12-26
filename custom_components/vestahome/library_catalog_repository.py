@@ -34,12 +34,21 @@ class CatalogRepository:
         return LibraryRecords(connection, generation)
 
     def __init__(self, path, text, *, new_id=uuid4, now=lambda: datetime.now(UTC)):
+        from .history_installation import PUBLICATION_DATABASE, HistoryInstallation
+
         self.database, self.text = LibraryDatabase(path), text
         self.new_id, self.now = new_id, now
         self._admitted = False
+        self._default_rotation_history = HistoryInstallation(
+            self.database._path.with_name(PUBLICATION_DATABASE)
+        )
+        self._rotation_history_resolver = lambda: None
 
-    def _refresh_scope(self):
-        return "library"
+    def _rotation_history(self):
+        return self._rotation_history_resolver() or self._default_rotation_history
+
+    def _refresh_scopes(self, records):
+        return ("library",)
 
     def _transaction(
         self,
@@ -49,7 +58,7 @@ class CatalogRepository:
         startup=False,
         recover=False,
         before_commit=None,
-        attach=None,
+        rotation=False,
     ):
         _off_loop()
         if not startup and not self._admitted:
@@ -57,27 +66,57 @@ class CatalogRepository:
         if before_commit is not None and not write:
             raise LibraryError("invalid_operation")
         try:
+            from .rotation_storage import HISTORY_ALIAS, admit_history, attach_history
+
             with policy_stage("sql_open"), validation_section("sql_open"):
                 connection = self.database._connect(readonly=not (write or recover))
             with closing(connection):
+                rotation_history = self._rotation_history() if rotation else None
+                marker_id = None
                 with policy_stage("transaction_setup"):
-                    if attach is not None:
-                        attach(connection)
                     if write:
                         attribution_store.prepare(connection)
+                    if rotation_history is not None:
+                        marker_id = attach_history(
+                            connection,
+                            rotation_history,
+                            self.database._path,
+                            required=rotation,
+                            write=write,
+                        )
                     connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 try:
-                    with policy_stage("metadata"):
-                        metadata = self.database._metadata(
-                            connection, integrity=False, expected_version=self.schema_version
-                        )
                     if recover:
                         connection.execute("PRAGMA query_only=ON")
-                    records = self._records(connection, metadata.generation)
-                    with policy_stage("catalog_setup"):
-                        catalog = (
-                            records if startup else CatalogRecords(records, self.text, now=self.now)
+                    if startup or marker_id:
+                        # Startup validates the whole store. Attached execution can write
+                        # registration or retirement evidence before catalog admission.
+                        with policy_stage("metadata"):
+                            metadata = self.database._metadata(
+                                connection, integrity=False, expected_version=self.schema_version
+                            )
+                        records = self._records(connection, metadata.generation)
+                        catalog = records
+                    else:
+                        catalog = CatalogRecords(
+                            connection, self.text, records_factory=self._records, now=self.now
                         )
+                        metadata, records = catalog.metadata, catalog.records
+                    if marker_id:
+                        admit_history(
+                            connection,
+                            rotation_history,
+                            marker_id,
+                            metadata.collection_id,
+                            register=rotation and write,
+                        )
+                        records.rotation_schema = HISTORY_ALIAS
+                        if write:
+                            from .rotation_run_records import reconcile_source_retirements
+
+                            reconcile_source_retirements(records)
+                        if not startup:
+                            catalog = CatalogRecords.from_records(records, self.text, now=self.now)
                     result = operation(catalog)
                     if records.changed:
                         connection.execute(
@@ -94,7 +133,7 @@ class CatalogRepository:
                     if records.changed:
                         from .refresh_changes import changed
 
-                        changed(self, self._refresh_scope())
+                        changed(self, *self._refresh_scopes(records))
                     if write:
                         self._after_commit()
                     return result

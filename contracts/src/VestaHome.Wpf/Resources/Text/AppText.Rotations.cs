@@ -36,6 +36,7 @@ public static partial class AppText
     public const string RotationClearEditor = "clear rotation editor";
 
     public const string RotationDeliveryGap = "Some rotation publication notifications could not be recovered.";
+    public const string SavedLibraryUnavailable = "Saved could not be refreshed.";
     public const string DeletedUnavailable = "Deleted could not be refreshed.";
     public const string DeletedRotationPurgeReviewExpired = "The reviewed rotations or access changed. Select the rotations again to confirm deletion.";
     public const string DeletedDateUnavailable = "date unavailable";
@@ -44,8 +45,15 @@ public static partial class AppText
     public const string DeleteRotationsConfirmation = "Delete the {0} selected rotations?";
     public const string DeletedRotationsPurgeButton = "Permanently delete rotations";
     public const string RotationConfirm = "confirm";
-    public static string FormatRotationCategoryDeletion(int count, string? destination = null) =>
-        $"It contains {count} {(count == 1 ? "rotation" : "rotations")}. Rotations will be reassigned to {destination ?? SavedMessagesHeading}.";
+    public static string FormatRotationCategoryDeletion(int count, string? destination = null, int childCount = 0)
+    {
+        string parent = destination ?? SavedMessagesHeading;
+        string rotations = $"{count} {(count == 1 ? "rotation" : "rotations")}";
+        if (childCount == 0) return $"It contains {rotations}. Rotations will be reassigned to {parent}.";
+        string children = $"{childCount} {(childCount == 1 ? "subcategory" : "subcategories")}";
+        return count == 0 ? $"It contains {children}. Subcategories will move to {parent}."
+            : $"It contains {rotations} and {children}. Both will move to {parent}.";
+    }
     public const string RotationHistoryPage = "{0}–{1} of {2} acknowledged boards";
     public const string RotationAdd = "add board";
     public const string RotationFrequency = "Rotation Frequency (minutes)";
@@ -67,6 +75,7 @@ public static partial class AppText
     public const string RotationStateBlocked = "Blocked";
     public const string RotationStateAcknowledged = "Uncertainty acknowledged";
     public const string ScheduleRotationConflict = "Missed: another user's rotation is running on this board.";
+    public const string ScheduleOccurrenceConflict = "Missed: another schedule used this time.";
     public const string RotationChanged = "The Library or connection changed. Refresh before continuing.";
     public const string NoDeletedRotations = "no deleted rotations";
     public const string RotationReview = "This change affects another user's rotation. Confirm the reviewed change to continue.";

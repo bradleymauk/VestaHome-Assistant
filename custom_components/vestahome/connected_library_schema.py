@@ -8,8 +8,9 @@ from .library_recent import time_key
 from .library_records import _timestamp
 from .library_schema import create_schema, schema_statements
 from .library_validation_pages import metadata_rows
+from .template_store import SCHEMA as TEMPLATE_SCHEMA
 
-OPERATION_PRODUCT_VERSION = 18
+OPERATION_PRODUCT_VERSION = 24
 OPERATION_PRODUCT_COLUMN = (
     "product TEXT NOT NULL DEFAULT 'Flagship' CHECK(product IN ('Flagship','Note'))"
 )
@@ -25,8 +26,6 @@ def connected_statements():
     from . import (
         connected_board_deletions,
         connected_board_savers,
-        rotation_delivery_feed,
-        rotation_history_savers,
     )
 
     return (
@@ -45,25 +44,22 @@ def connected_statements():
             + ") STRICT",
         )
         + PRODUCT_BROWSE_INDEXES
+        + TEMPLATE_SCHEMA
         + (
             connected_board_savers.STATEMENT,
             connected_board_deletions.STATEMENT,
-            rotation_history_savers.STATEMENT,
-            rotation_delivery_feed.STATEMENT,
         )
     )
 
 
 def initialize(connection, text, collection_id):
     """Only an empty, explicitly owned transaction; caller owns rollback/commit."""
-    from .rotation_delivery_feed import seed
-
     require_fresh_catalog_transaction(connection)
     create_schema(connection, _identity(collection_id), schema_statements())
     seed_catalog(connection, text)
     for statement in connected_statements():
         connection.execute(statement)
-    seed(connection)
+    connection.execute("INSERT INTO template_metadata VALUES(1,NULL,0)")
     connection.execute(f"PRAGMA application_id={APPLICATION_ID}")
     connection.execute(f"PRAGMA user_version={OPERATION_PRODUCT_VERSION}")
 

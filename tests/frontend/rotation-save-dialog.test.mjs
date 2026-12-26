@@ -1,13 +1,18 @@
 import test from 'node:test';
+import './library-session.mjs';
 import assert from 'node:assert/strict';
 import {RotationDraftReview} from '../../custom_components/vestahome/frontend/rotation-draft-review.js';
 import {RotationEditor} from '../../custom_components/vestahome/frontend/rotation-editor.js';
+import {RotationBrowser} from '../../custom_components/vestahome/frontend/rotation-browser.js';
 import {LibraryPanel} from '../../custom_components/vestahome/frontend/library-panel.js';
 
 const id=n=>n.toString(16).padStart(8,'0')+'-1111-4111-8111-111111111111';
 const flush=async()=>{for(let i=0;i<24;i++)await Promise.resolve();};
 const authority={collection:id(8),generation:'3',policy_revision:'2'};
 const existing={id:id(3),revision:'4',name:'Existing',category_id:id(1),kind:'rotation',trashed:false,can_edit:true,private:false};
+const frame={version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))};
+const draft={version:1,frequency_minutes:5,duration_minutes:20,
+  entries:[{id:id(6),board:id(7),message:frame,transition:null}]};
 function node(tag){
   return {tag,dataset:{},children:[],value:'',textContent:'',isConnected:false,attributes:{},classList:{add(){}},
     append(...children){for(const child of children){child.parent=this;this.children.push(child);}},replaceChildren(...children){this.children=[];this.append(...children);},
@@ -20,11 +25,12 @@ async function fixture(action,{match=null,original=null}={}){
   const previousDocument=globalThis.document,previousOption=globalThis.Option;globalThis.document={createElement:node};globalThis.Option=class{constructor(text,value){this.text=text;this.value=value;this.dataset={};}};
   try{
     const dialogs=[],calls=[],requests=[],fields=new Map([['[data-rotation-name]',{value:'Draft title'}],['[data-rotation-category]',{value:id(1)}]]),editor={entries:[{},{}],saved:original,host:{querySelector:selector=>fields.get(selector)},
-      owner:{names:{normalize(value){const name=value.trim();if(!name||name.length>80)throw Error('invalid');return name;},key:value=>value.trim().toUpperCase()},client:{async ownedPolicy(){return authority;},async mutate(command,args){calls.push({command,args});return {status:'committed',references:[{id:args.identity,revision:'9'}]};}}},
-      definition:()=>({entries:[{id:'captured'}]}),draftSnapshot:()=> 'captured-draft',markDraftClean(){this.cleaned=true;},
+      owner:{workspace:{values:new Set(['Blank'])},names:{normalize(value){const name=value.trim();if(!name||name.length>80)throw Error('invalid');return name;},key:value=>value.trim().toUpperCase()},client:{async ownedPolicy(){return authority;},async mutate(command,args){calls.push({command,args});return {status:'committed',references:[{id:args.identity,revision:'9'}]};}}},
+      definition:()=>draft,draftSnapshot:()=> 'captured-draft',markDraftClean(){this.cleaned=true;},
       async request(op,args,policy){requests.push({op,args,policy});
         if(op==='rotation_categories')return {format:1,generation:'3',entries:[{id:id(1),name:'Rotations',parent:null},{id:id(2),name:'Other',parent:id(1)}],next:null};
         if(op==='rotation_metadata')return original;
+        if(op==='rotation_get')return {policy_revision:authority.policy_revision,entry:{...original,definition:draft}};
         if(op==='rotation_find_name')return {generation:'3',policy_revision:'2',blocked:false,entry:match};
         assert.fail('Unexpected Save read '+op);}};
     const review=new RotationDraftReview(editor);review.show=(dialog,focus)=>{dialogs.push(dialog);dialog.open=true;focus?.focus();};
@@ -43,9 +49,36 @@ test('Draft review uses secondary cancel/save, a default primary overwrite, and 
   assert.deepEqual(buttons.map(button=>button.dataset.buttonFamily),['Secondary','Secondary','Primary']);assert.equal(buttons[1].disabled,true);assert.equal(buttons[2].focused,true);assert.equal(dialog.children[1].className,'rotation-review-help text-primary');buttons[1].onclick();assert.equal(dialog.open,true);buttons[0].onclick();assert.equal(await pending,'cancel');
 }));
 
+for(const product of ['Note','Flagship'])test(product+' Saved Copy retains its private floor and independent tags through a fresh Save',()=>fixture(async({review,form,calls,editor,fields})=>{
+  const message=product==='Flagship'?frame:{version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))};
+  const tags=['Office','Straße','Café','Music','Blue'];
+  const definition={...draft,...(product==='Note'?{product,version:2}:{}),
+    entries:[6,10].map(n=>({id:id(n),board:id(n+1),message,transition:null}))};
+  const row={...existing,private:true,tags,definition};
+  editor.owner.library={open:true};editor.owner.librarySession=1;editor.owner.client.owned=true;
+  editor.owner.client.validateRotationSources=async()=>{};
+  for(const key of ['[data-frequency]','[data-duration]','[data-rotation-status]'])fields.set(key,{value:''});
+  const request=editor.request;
+  Object.assign(editor,{savedSelect:{},product,active:true,cleanDraft:editor.draftSnapshot(),epoch:1,rotationsNav:{open:true},render(){},
+    useHistory:RotationEditor.prototype.useHistory,showNavigation:async()=>{},run:async cb=>cb(()=>{}),
+    request:async (op,...args)=>op==='rotation_get'?row:request(op,...args),
+    draftEntries:value=>structuredClone(value.definition.entries),definition:()=>({...definition,entries:editor.entries})});
+  const browser={editor,records:new Map([[row.id,row]]),canCopy:()=>true,epoch:1};
+  assert.equal(await RotationBrowser.prototype.copy.call(browser,row),true);
+  assert.equal(editor.saved,null);
+  const pending=review.save(()=>{});await flush();
+  const controls=form();controls.name.value='Separate name';controls.category.value=row.category_id;
+  await controls.save.onclick();assert.equal(await pending,true);
+  assert.equal(calls.length,1);
+  const {args}=calls[0];assert.notEqual(args.identity,row.id);assert.equal(args.revision,'0');
+  assert.equal(args.private,true);assert.deepEqual(args.tags,tags);assert.equal(editor.copyMetadata,null);
+  editor.copyMetadata={private:true,tags};
+  RotationEditor.prototype.resetDraft.call(editor,true);assert.equal(editor.copyMetadata,null);
+}));
+
 test('Invalid names stay in the form; a committed save uses the captured definition and selected category',()=>fixture(async({review,form,calls,editor,fields})=>{
   const pending=review.save(()=>{});await flush();const controls=form();controls.name.value=' ';await controls.save.onclick();assert.ok(controls.error.textContent);assert.deepEqual(calls,[]);assert.equal(controls.dialog.open,true);
-  controls.name.value=' New rotation ';controls.category.value=id(2);await controls.save.onclick();assert.equal(await pending,true);assert.equal(calls[0].command,'rotation_save');assert.equal(calls[0].args.name,'New rotation');assert.equal(calls[0].args.category_id,id(2));assert.deepEqual(calls[0].args.definition,{entries:[{id:'captured'}]});assert.equal(editor.cleaned,true);assert.equal(fields.get('[data-rotation-name]').value,'New rotation');
+  controls.name.value=' New rotation ';controls.category.value=id(2);await controls.save.onclick();assert.equal(await pending,true);assert.equal(calls[0].command,'rotation_save');assert.equal(calls[0].args.name,'New rotation');assert.equal(calls[0].args.category_id,id(2));assert.deepEqual(calls[0].args.definition,draft);assert.equal(editor.cleaned,true);assert.equal(fields.get('[data-rotation-name]').value,'New rotation');
 }));
 
 test('Enter in the name field submits once while composition and key repeat do not submit',()=>fixture(async({review,form,calls})=>{
@@ -77,11 +110,11 @@ test('An unavailable name stays in the dialog without revealing a record or send
   controls.cancel.onclick();assert.equal(await pending,false);
 }));
 
-test('A replacement revision that changes during confirmation cannot dispatch a save',()=>fixture(async({review,editor,form,calls,requests})=>{
+for(const [field,value] of [['revision','5'],['private',true]])test('A replacement whose '+field+' changes during confirmation cannot dispatch a save',()=>fixture(async({review,editor,form,calls,requests})=>{
   const request=editor.request;let confirmed=false;
   editor.request=async(op,...args)=>{
     const reply=await request.call(editor,op,...args);
-    return op==='rotation_find_name'&&confirmed?{...reply,entry:{...reply.entry,revision:'5'}}:reply;
+    return op==='rotation_find_name'&&confirmed?{...reply,entry:{...reply.entry,[field]:value}}:reply;
   };
   review.readReviewedDefinition=async()=>({entries:[]});
   review.decision=async()=>{confirmed=true;return 'overwrite';};
@@ -91,9 +124,9 @@ test('A replacement revision that changes during confirmation cannot dispatch a 
   assert.deepEqual(calls,[]);assert.equal(editor.cleaned,undefined);
 },{match:existing}));
 
-test('Note overwrite uses one exact preview for confirmation and archive verification',()=>fixture(async({review,editor,form})=>{
-  editor.note=true;editor.product='Note';let previews=0,writes=0;
-  const definition={frequency_minutes:5,duration_minutes:20,entries:[{id:id(4),board:id(7),message:{bits:[[1]]}}]};
+for(const product of ['Flagship','Note'])test(`${product} overwrite uses one exact preview for confirmation and archive verification`,()=>fixture(async({review,editor,form})=>{
+  editor.note=product==='Note';editor.product=product;let previews=0,writes=0;
+  const definition={frequency_minutes:5,duration_minutes:20,entries:[{id:id(4),board:id(7),message:{bits:[[1]]},transition:null}]};
   editor.definition=()=>definition;
   review.readReviewedDefinition=async(row)=>{assert.equal(row.revision,'4');previews++;return {...definition,duration_minutes:10};};
   review.decision=async()=> 'overwrite';
@@ -115,8 +148,37 @@ test('Collision preview is a current authorized point read and stale replacement
   }
 });
 
-test('Renaming an edited record without a collision preserves its identity and exact revision',()=>fixture(async({review,form,calls})=>{
-  const pending=review.save(()=>{});await flush();const controls=form();controls.name.value='Renamed';await controls.save.onclick();assert.equal(await pending,true);assert.equal(calls[0].args.identity,id(3));assert.equal(calls[0].args.revision,'4');assert.equal(calls[0].args.private,true);
+for(const product of ['Flagship','Note'])for(const [command,name,category] of [
+  ['rotation_rename','Renamed',id(1)],['rotation_move','Existing',id(2)],['rotation_rename','Renamed',id(2)],
+])test(product+' linked draft saves '+name+' in '+category+' without reading or sending a definition',()=>fixture(async({review,form,editor,calls,requests})=>{
+  editor.product=product;editor.note=product==='Note';editor.cleanDraft=editor.draftSnapshot();
+  editor.definition=()=>assert.fail('A clean linked rename cannot request the draft definition');
+  editor.owner.client.mutate=async(action,args,proof)=>{
+    calls.push({action,args});
+    assert.equal(Object.hasOwn(proof,'expectedArchive'),false);
+    return {status:'committed',references:[{id:args.identity,revision:'5'}]};
+  };
+  const pending=review.save(()=>{});await flush();
+  const controls=form();controls.name.value=name;controls.category.value=category;
+  await controls.save.onclick();assert.equal(await pending,true);
+  assert.deepEqual(calls,[{action:command,args:{identity:existing.id,revision:existing.revision,
+    ...(name===existing.name?{}:{name}),...(category===existing.category_id?{}:{category_id:category})}}]);
+  assert.deepEqual(requests.map(row=>row.op),['rotation_categories','rotation_metadata','rotation_find_name']);
+  assert.deepEqual(editor.saved,{id:existing.id,revision:'5',category_id:category,private:true});
+  assert.equal(editor.cleaned,true);
+},{original:{...existing,private:true}}));
+
+test('A linked draft with a timing change keeps the full save and archive review',()=>fixture(async({review,form,editor,calls})=>{
+  editor.definition=()=>({...draft,duration_minutes:40});
+  editor.owner.client.mutate=async(action,args,proof)=>{
+    calls.push({action,args});
+    assert.equal(proof.expectedArchive,true);
+    return {status:'committed',references:[{id:args.identity,revision:'5'},{id:id(7),revision:'1'}]};
+  };
+  const pending=review.save(()=>{});await flush();const controls=form();
+  controls.name.value='New name and timing';controls.category.value=id(2);await controls.save.onclick();
+  assert.equal(await pending,true);assert.equal(calls[0].action,'rotation_save');
+  assert.equal(calls[0].args.definition.duration_minutes,40);assert.equal(calls[0].args.private,true);
 },{original:{...existing,private:true}}));
 
 test('A noncommitted result cannot mark the draft clean or complete save-before-navigation',()=>fixture(async({review,form,editor})=>{

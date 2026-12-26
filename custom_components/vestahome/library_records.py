@@ -19,6 +19,24 @@ ITEM_DETAIL_COLUMNS = ",".join(f"i.{column}" for column in ITEM_COLUMNS.split(",
 ITEM_METADATA_COLUMNS = ITEM_COLUMNS.replace(",payload,", ",")
 
 
+def metadata_assignments(previous, value, *, previous_key=None):
+    """Keep unchanged indexed columns out of the Board and Rotation SET lists."""
+    assignments, parameters = ["revision=?"], [value.revision]
+    if value.name != previous.name:
+        assignments.append("name=?")
+        parameters.append(value.name)
+        if previous_key is None:
+            previous_key = comparison_key(previous.name).encode("utf-8")
+        key = comparison_key(value.name).encode("utf-8")
+        if key != previous_key:
+            assignments.append("name_key=?")
+            parameters.append(key)
+    if value.category_id != previous.category_id:
+        assignments.append("category_id=?")
+        parameters.append(value.category_id)
+    return assignments, parameters
+
+
 def _name_probe_keys(keys):
     if (
         type(keys) not in (tuple, list)
@@ -89,10 +107,17 @@ def _timestamp(value):
 class LibraryRecords:
     """Indexed primitives used only inside the caller's one explicit transaction."""
 
+    @property
+    def reviewed_edit(self):
+        """Only a connected single-Board edit can hold pre-write validation evidence."""
+        return None
+
     def __init__(self, connection, generation, *, products=False):
         self.connection, self.generation = connection, generation
         self.products = products
         self.changed = False
+        self.rotation_schema = None
+        self.source_retirement_schema = "main"
         # Only immutable decoded payloads, scoped to this owned transaction.
         # Every item still rereads and validates its SQL metadata and tags.
         self._decoded_messages = {}
@@ -267,21 +292,19 @@ class LibraryRecords:
 
             remove_source(self, item.id)
 
-    def write_item_metadata(self, item, expected_revision):
+    def write_item_metadata(self, previous, item):
         """Update an active Board without rewriting its frame or tags."""
         mutable_board_identity(item.id)
+        if item.id != previous.id or item.revision != previous.revision + 1:
+            raise LibraryError("stale_revision")
+        assignments, parameters = metadata_assignments(previous, item)
+        if item.captured_utc != previous.captured_utc:
+            assignments.append("captured_utc=?")
+            parameters.append(item.captured_utc)
         updated = self.connection.execute(
-            "UPDATE main.items SET name=?,name_key=?,category_id=?,captured_utc=?,revision=? "
+            f"UPDATE main.items SET {','.join(assignments)} "
             "WHERE id=? AND revision=? AND trashed=0",
-            (
-                item.name,
-                comparison_key(item.name).encode("utf-8"),
-                item.category_id,
-                item.captured_utc,
-                item.revision,
-                item.id,
-                expected_revision,
-            ),
+            (*parameters, item.id, previous.revision),
         )
         if updated.rowcount != 1:
             raise LibraryError("stale_revision")

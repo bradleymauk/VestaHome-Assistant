@@ -3,7 +3,10 @@
 import hashlib
 from datetime import UTC, datetime
 
-from .domain.assistant_playground import VIRTUAL_NOTE_SCHEDULE_STORE_ID
+from .domain.assistant_playground import (
+    ASSISTANT_PLAYGROUND_NOTE_NAME,
+    VIRTUAL_NOTE_SCHEDULE_STORE_ID,
+)
 from .domain.message import NoteMessage
 from .domain.scheduling import ScheduleError, definition
 from .schedule_wire import validate_request
@@ -11,8 +14,13 @@ from .schedule_wire import validate_request
 _MUTATIONS = ("create", "edit", "resume", "delete", "delete_selected")
 
 
-def connected_note_snapshot(result, operation):
+def connected_note_snapshot(
+    result, operation, access, roles, *, target_name=ASSISTANT_PLAYGROUND_NOTE_NAME
+):
     """Map the typed Note ledger to the connected Schedule projection."""
+    from .connected_board_savers import saver_display
+    from .domain.connected_scheduling import schedule_author
+
     generation = result["revision"]
     if operation == "schedule_original":
         receipt = result["receipt"]
@@ -34,6 +42,16 @@ def connected_note_snapshot(result, operation):
     for row in result["entries"]:
         reason = next((label for field, label in reasons if row.get(field)), "")
         editable = result["visible"] and row["state"] != "missed"
+        ownership = row.get("ownership", {})
+        group = ownership.get("group")
+        attribution = schedule_author(
+            ownership,
+            access.owner(group) if group is not None else None,
+            roles.get("customizations"),
+            redacted=row["redacted"],
+        )
+        if not row["redacted"] and "board_saver" in row:
+            attribution["last_saver"] = saver_display(row["board_saver"], roles)
         entries.append(
             {
                 key: row[key]
@@ -59,9 +77,7 @@ def connected_note_snapshot(result, operation):
                 can_retime=editable and row["can_retime"],
                 quiet_conflict=row.get("quiet_conflict", False),
                 quiet_approved=row.get("quiet_approved", False),
-                author=None,
-                author_accent=None,
-                creator_computer=None,
+                **attribution,
             )
         )
     if operation == "schedule_get":
@@ -80,7 +96,7 @@ def connected_note_snapshot(result, operation):
         }
     target = dict(
         id=VIRTUAL_NOTE_SCHEDULE_STORE_ID,
-        name="Playground Assistant Note",
+        name=target_name,
         special_bit="Heart",
         product="Note",
     )
@@ -155,6 +171,7 @@ async def execute_note_schedule(
     confirmed=False,
     quiet=None,
     board_saver=None,
+    saved_board_id=None,
 ):
     """Use the same typed scheduling operation and receipt checks on both carriers."""
     if type(request) is not dict or request.get("product") != "Note":
@@ -217,6 +234,7 @@ async def execute_note_schedule(
             quiet=quiet,
             confirmed=confirmed,
             board_saver=board_saver,
+            saved_board_id=saved_board_id,
         )
     admission()
     return result

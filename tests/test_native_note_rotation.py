@@ -13,23 +13,26 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
+from custom_components.vestahome import schedule_wire
+from custom_components.vestahome.attribution_store import AttributionStore
 from custom_components.vestahome.domain.history import HistoryError, identity
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
 from custom_components.vestahome.domain.publication_content import decode, encode, product
 from custom_components.vestahome.domain.rotation_execution import RunStatus, SlotOutcome
-from custom_components.vestahome.domain.rotation_sources import CAPTURED_NOTE_SOURCE_ID
+from custom_components.vestahome.domain.rotation_sources import CAPTURED_BOARD_SOURCE_ID
 from custom_components.vestahome.domain.rotations import (
     BoardRotation,
     RotationEntry,
     RotationTransition,
 )
-from custom_components.vestahome.domain.scheduling import ScheduleError, definition
+from custom_components.vestahome.domain.scheduling import ScheduleError, definition_content
 from custom_components.vestahome.errors import DeliveryUncertain, LocalApiError
 from custom_components.vestahome.frontend_targets import shared_execution_required
 from custom_components.vestahome.library_database import LibraryStorageError
+from custom_components.vestahome.library_host import LibraryHost
 from custom_components.vestahome.library_installation import InstallationRepository
-from custom_components.vestahome.library_service import LibraryService
+from custom_components.vestahome.native_read import NativeRead, NativeScopeChanged
 from custom_components.vestahome.native_rotation_host import (
     NativeRotationHost,
     native_rotation_actor,
@@ -42,13 +45,13 @@ from custom_components.vestahome.schedule_runtime import ScheduleRuntime
 from custom_components.vestahome.schedule_store import ScheduleStore
 from custom_components.vestahome.schedule_wire import (
     NATIVE_SCHEDULE_MAX_BYTES,
-    decode_request,
+    NativeSchedulePayload,
     dispatch,
-    validate_request,
 )
 from custom_components.vestahome.schedule_wire import encode as encode_wire
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 from tests.test_schedule_authority import production_body
+from tests.test_scheduling import original_reference
 
 
 class NativeNoteRotationTests(unittest.IsolatedAsyncioTestCase):
@@ -60,12 +63,14 @@ class NativeNoteRotationTests(unittest.IsolatedAsyncioTestCase):
         root = Path(temp.name)
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.addCleanup(self.pool.shutdown)
-        self.store = ScheduleStore(root / "schedules.sqlite3")
-        repository = InstallationRepository(root / "content" / "library.sqlite3")
-        await self.worker(self.store.initialize)
-        self.service = LibraryService(repository, self.worker, schedules=self.store)
+        content = root / "content"
+        self.store = ScheduleStore(content / "publication.sqlite3")
+        repository = InstallationRepository(content / "library.sqlite3")
+        self.library = LibraryHost(repository, self.worker, schedules=self.store)
+        self.service = self.library.service
         self.addAsyncCleanup(self.service.async_close)
         await self.service.async_start()
+        await self.worker(self.store.initialize)
         self.sent = []
         self.action_slots = []
         self.uncertain = False
@@ -111,7 +116,7 @@ class NativeNoteRotationTests(unittest.IsolatedAsyncioTestCase):
             tuple(
                 RotationEntry(
                     uuid4(),
-                    CAPTURED_NOTE_SOURCE_ID,
+                    CAPTURED_BOARD_SOURCE_ID,
                     NoteMessage.blank(),
                     RotationTransition(strategy),
                 )
@@ -149,9 +154,43 @@ class NativeNoteRotationTests(unittest.IsolatedAsyncioTestCase):
         )
         return change, await self.request(change)
 
+    async def test_native_status_reads_idle_before_execution_and_rechecks_authority(self):
+        owner = SimpleNamespace(
+            scheduler=self.scheduler,
+            service=self.service,
+            _stop_task=None,
+            connected_schedules=None,
+        )
+        hass = SimpleNamespace(data={"vestahome_library": owner})
+        read = NativeRead(hass)
+        targets = {
+            "physical-note": self.target,
+            "physical-flagship": SimpleNamespace(product="Flagship"),
+        }
+        self.scheduler.resolve = targets.get
+        for entry_id in targets:
+            self.assertEqual(await read.rotation_status(entry_id), "idle")
+        self.assertIsNone(await read.rotation_status("unbound"))
+        self.visible = False
+        self.assertIsNone(await read.rotation_status("physical-note"))
+        self.visible = True
+        self.assertFalse(self.native.runtime.initialized)
+        self.assertEqual(self.sent, [])
+        original = self.service._read
+
+        async def change_authority(call):
+            result = await original(call)
+            self.shared = True
+            return result
+
+        with patch.object(self.service, "_read", change_authority):
+            with self.assertRaises(NativeScopeChanged):
+                await read.rotation_status("physical-note")
+        self.assertIsNone(await read.rotation_status("physical-note"))
+
     async def test_native_schedule_receipt_and_elapsed_slots(self):
         change, page = await self.create(repeat="daily")
-        original = await self.request({"op": "original", "request": change})
+        original = await self.request(original_reference(change))
         self.assertEqual(original["operation_id"], change["request_id"])
         self.assertIsNotNone(original["original_outcome"])
         await self.scheduler.tick()
@@ -187,13 +226,125 @@ class NativeNoteRotationTests(unittest.IsolatedAsyncioTestCase):
         self.configure_flagship()
         await self.test_native_schedule_receipt_and_elapsed_slots()
 
+    async def test_cancelled_note_slot_claim_drains_without_dispatch_or_replay(self):
+        await self.check_cancelled_claim(slot=True)
+
+    async def test_cancelled_flagship_slot_claim_drains_without_dispatch_or_replay(self):
+        self.configure_flagship()
+        await self.check_cancelled_claim(slot=True)
+
+    async def test_cancelled_schedule_claim_drains_before_the_next_tick(self):
+        await self.check_cancelled_claim(slot=False)
+
+    async def check_cancelled_claim(self, *, slot):
+        await self.create()
+        await self.scheduler.tick()
+        self.now += timedelta(minutes=1)
+        entered, release = asyncio.Event(), asyncio.Event()
+        finishing, finish = asyncio.Event(), asyncio.Event()
+        owner = self.native.runtime if slot else self.scheduler
+        call = owner.call
+
+        async def hold_reply(method, *args, **kwargs):
+            if (
+                method == self.store.finish
+                or getattr(method, "__name__", None) == "finish_physical"
+            ):
+                finishing.set()
+                await finish.wait()
+            result = await call(method, *args, **kwargs)
+            if method == owner.store.claim:
+                entered.set()
+                await release.wait()
+            return result
+
+        with patch.object(owner, "call", new=hold_reply):
+            task = asyncio.create_task(self.scheduler.tick())
+            try:
+                for barrier in (entered, finishing):
+                    await asyncio.wait_for(barrier.wait(), 5)
+                    task.cancel()
+                    await asyncio.sleep(0)
+                    self.assertFalse(task.done())
+                    release.set()
+                self.assertTrue(self.scheduler.running)
+                if slot:
+                    target = self.native.target_key("physical-note")
+                    self.assertTrue(self.native.runtime.gate(target).locked())
+                self.assertEqual(self.sent, [])
+            finally:
+                release.set()
+                finish.set()
+                with self.assertRaises(asyncio.CancelledError):
+                    await asyncio.wait_for(task, 5)
+        self.assertFalse(self.native.runtime.clocks)
+        self.assertFalse(self.native.runtime.operations)
+        await self.native.runtime.close()
+        reopened = self.service._schedules = ScheduleStore(self.store.path)
+        self.native = self.scheduler.native_rotations = NativeRotationHost(self.scheduler)
+        self.addAsyncCleanup(self.native.runtime.close)
+        await self.scheduler.tick()
+        (row,) = (await self.worker(reopened.snapshot))["entries"]
+        reason = "rotation_conflict" if slot else "target_unavailable"
+        self.assertEqual((row["state"], row["reason"], row["claim"]), ("missed", reason, None))
+        runs = await self.scheduler.call(self.native.store.history, 10)
+        if slot:
+            (run,) = runs
+            self.assertEqual(
+                (run.status, run.last.outcome), (RunStatus.BLOCKED, SlotOutcome.BLOCKED)
+            )
+        else:
+            self.assertEqual(len(runs), 0)
+        self.assertEqual(self.sent, [])
+
+    async def test_first_slot_rollback_keeps_both_claims_until_restart_without_resending(self):
+        await self.create()
+        await self.scheduler.tick()
+        self.now += timedelta(minutes=1)
+        history = await self.worker(lambda: self.store.history.repository)
+        settle = self.store.settle_publication_in_transaction
+        stages = []
+
+        def after_slot(connection, captured, *args, **kwargs):
+            stages.append(
+                connection.execute(
+                    "SELECT outcome FROM main.rotation_run_slots WHERE slot=0"
+                ).fetchone()
+            )
+            if len(stages) == 1:
+                raise OSError("interrupted between slot and occurrence")
+            return settle(connection, captured, *args, **kwargs)
+
+        with (
+            patch.object(self.store, "settle_publication_in_transaction", after_slot),
+            patch.object(history, "_before_commit", side_effect=OSError("rollback")) as commit,
+        ):
+            await self.scheduler.tick()
+        self.assertEqual(stages, [("published",), ("published",)])
+        commit.assert_called_once()
+        (row,) = (await self.worker(self.store.snapshot))["entries"]
+        (run,) = await self.scheduler.call(self.native.store.history, 10)
+        self.assertEqual((row["state"], row["claim"]), ("claimed", str(run.id)))
+        self.assertEqual(run.last.outcome, SlotOutcome.CLAIMED)
+        await self.native.runtime.close()
+        reopened = self.service._schedules = ScheduleStore(self.store.path)
+        self.native = self.scheduler.native_rotations = NativeRotationHost(self.scheduler)
+        self.addAsyncCleanup(self.native.runtime.close)
+        await self.scheduler.tick()
+        await self.scheduler.tick()
+        (row,) = (await self.worker(reopened.snapshot))["entries"]
+        self.assertEqual((row["state"], row["reason"]), ("uncertain", "interrupted"))
+        original = await self.scheduler.call(self.native.store.original, run.id)
+        self.assertEqual(original.status, RunStatus.UNCERTAIN)
+        self.assertEqual(len(self.sent), 1)
+
     async def test_flagship_recovery_uses_exact_current_without_replay(self):
         self.configure_flagship()
         await self.test_uncertain_original_requires_matching_review_and_never_resends()
 
     async def test_flagship_stop_uses_the_same_authorized_runtime(self):
         self.configure_flagship()
-        await self.test_direct_note_stop_service_interrupts_the_exact_runtime()
+        await self.test_direct_note_stop_service_with_fresh_library_interrupts_exact_runtime()
 
     async def test_flagship_authority_change_between_slots_blocks_later_send(self):
         self.configure_flagship()
@@ -325,7 +476,7 @@ class NativeNoteRotationTests(unittest.IsolatedAsyncioTestCase):
         original = await self.scheduler.call(self.native.store.original, run_id)
         self.assertEqual(original.last.outcome, SlotOutcome.PUBLISHED)
         self.assertEqual(len(self.sent), 1)
-        receipt = await self.request({"op": "original", "request": change})
+        receipt = await self.request(original_reference(change))
         self.assertIsNotNone(receipt["original_outcome"])
 
         await self.native.runtime.close()
@@ -546,15 +697,64 @@ class NativeNoteRotationTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(len(self.sent), 1)
 
-    async def test_direct_note_stop_service_interrupts_the_exact_runtime(self):
-        root = Path(__file__).parents[1] / "custom_components/vestahome"
-        entry = SimpleNamespace(entry_id="physical-note")
-        library = SimpleNamespace(
-            connected_library=None,
-            scheduler=self.scheduler,
-            service=self.service,
-            _stop_task=None,
+    async def test_native_note_history_before_execution_provisioning(self):
+        await self.check_native_history()
+
+    async def test_native_flagship_history_before_execution_provisioning(self):
+        self.configure_flagship()
+        await self.check_native_history()
+
+    async def check_native_history(self):
+        from custom_components.vestahome.connected_library_authority import ServerActor
+
+        self.library.scheduler = self.scheduler
+        self.service._history = self.store.history
+        await self.library.async_attach_existing_connected(lambda: None)
+        controller = ServerActor(None, "admin", "offline", True)
+
+        async def send(op, **fields):
+            payload = json.dumps(dict(version=2, op=op, **fields))
+            reply = await self.library.connected_library.request(controller, payload, lambda: None)
+            return json.loads(reply)["result"]
+
+        policy = await send("policy")
+        self.assertNotIn("rotation_execution", policy)
+        collection = policy["collection"]
+        actor, operation = native_rotation_actor("admin"), str(uuid4())
+        await self.native.start_now(
+            "physical-note",
+            operation,
+            self.rotation,
+            actor,
+            lambda: None,
+            lambda: None,
+            confirmed=False,
         )
+        page = await send("rotation_history_mixed", collection=collection)
+        (row,) = page["entries"]
+        self.assertEqual(row["identity"], operation)
+        self.assertEqual(row["source"], "physical")
+        self.assertEqual(row["author"], "VestaHome Assistant")
+        point = await send(
+            "rotation_history_get",
+            collection=collection,
+            identity=operation,
+            revision=row["revision"],
+            cursor=0,
+            **({"product": "Note"} if self.target.product == "Note" else {}),
+        )
+        self.assertEqual([slot["slot"] for slot in point["slots"]], [0])
+        self.assertEqual(len(self.sent), 1)
+
+    async def test_direct_note_stop_service_with_fresh_library_interrupts_exact_runtime(self):
+        from custom_components.vestahome.native_actions import execute
+
+        entry = SimpleNamespace(entry_id="physical-note")
+        library = self.library
+        library.scheduler = self.scheduler
+        await library.async_attach_existing_connected(lambda: None)
+        self.assertIsNotNone(library.connected_library)
+        self.assertFalse(shared_execution_required(library))
         hass = SimpleNamespace(data={"owner": library})
         user = SimpleNamespace(is_admin=False, is_active=True)
 
@@ -562,16 +762,6 @@ class NativeNoteRotationTests(unittest.IsolatedAsyncioTestCase):
             return user
 
         hass.auth = SimpleNamespace(async_get_user=read_user)
-        execute = production_body(
-            root / "native_actions.py",
-            "execute",
-            dict(
-                __package__="custom_components.vestahome",
-                SERVICES={"stop_rotation"},
-                LibraryError=LibraryError,
-                uuid4=uuid4,
-            ),
-        )
         call = SimpleNamespace(
             data={"config_entry_id": "physical-note"},
             service="stop_rotation",
@@ -595,7 +785,26 @@ class NativeNoteRotationTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
                 await execute(hass, call)
             user.is_admin = True
+            # Provisioning can change execution mode without replacing the Library.
+            async with self.native.runtime.gate(self.native.target_key(entry.entry_id)):
+                held = asyncio.create_task(execute(hass, call))
+                await asyncio.sleep(0)
+                library.native_execution_unprovisioned = False
+            with self.assertRaisesRegex(LibraryError, "connected_policy_required"):
+                await held
+            # Once provisioned, loss of the shared owner cannot enable native Stop.
+            with patch.object(library, "connected_library", None):
+                with self.assertRaisesRegex(LibraryError, "connected_policy_required"):
+                    await execute(hass, call)
+            self.assertEqual(
+                (await self.native.active(entry.entry_id, lambda: None))["operation"], operation
+            )
+            library.native_execution_unprovisioned = True
             self.assertEqual((await execute(hass, call))["outcome"], "stopped")
+            await self.native.runtime.close()
+            self.service._schedules = ScheduleStore(self.store.path)
+            self.native = self.scheduler.native_rotations = NativeRotationHost(self.scheduler)
+            self.addAsyncCleanup(self.native.runtime.close)
             self.assertEqual((await execute(hass, call))["outcome"], "idle")
         self.assertEqual(
             await self.native.original(entry.entry_id, operation, actor, lambda: None),
@@ -603,7 +812,7 @@ class NativeNoteRotationTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(len(self.sent), 1)
 
-    async def test_native_websocket_uses_regular_ledger_and_refuses_shared_fallback(self):
+    def native_socket(self):
         root = Path(__file__).parents[1] / "custom_components/vestahome"
         entry = object()
         lease = production_body(root / "library_websocket.py", "_RequestLease", {})
@@ -621,14 +830,12 @@ class NativeNoteRotationTests(unittest.IsolatedAsyncioTestCase):
                 _loaded_board=lambda _hass, key: (
                     (entry, self.target) if key == "physical-note" else None
                 ),
-                NATIVE_SCHEDULE_MAX_BYTES=NATIVE_SCHEDULE_MAX_BYTES,
+                NativeSchedulePayload=NativeSchedulePayload,
                 ASSISTANT_ACTOR=ASSISTANT_ACTOR,
                 shared_execution_required=shared_execution_required,
-                decode_request=decode_request,
-                validate_request=validate_request,
                 decode=decode,
                 encode=encode_wire,
-                definition=definition,
+                definition_content=definition_content,
                 identity=identity,
                 product=product,
                 BoardRotation=BoardRotation,
@@ -666,6 +873,171 @@ class NativeNoteRotationTests(unittest.IsolatedAsyncioTestCase):
             send_result=lambda _id, reply: replies.append(json.loads(reply["payload"])),
             send_error=lambda _id, code, _msg: replies.append(code),
         )
+        return adapter, hass, connection, replies
+
+    def schedule_client(self):
+        adapter, hass, connection, replies = self.native_socket()
+
+        async def send(request):
+            count = len(replies)
+            await adapter(
+                hass,
+                connection,
+                dict(
+                    id=count + 1,
+                    type="vestahome/schedules",
+                    payload=request if type(request) is str else encode_wire(request),
+                ),
+            )
+            self.assertEqual(len(replies), count + 1)
+            self.assertFalse(connection.subscriptions)
+            return replies[-1]
+
+        return send
+
+    def rotation_change(self, page, size):
+        definition = encode(self.rotation)
+        entries = definition["definition"]["entries"]
+        definition["definition"]["entries"] = [
+            entries[index % 2] | {"id": str(uuid4())} for index in range(size)
+        ]
+        return dict(
+            op="create",
+            store_id=page["store_id"],
+            generation=page["generation"],
+            request_id=str(uuid4()),
+            id=str(uuid4()),
+            definition=dict(
+                target_id="physical-note",
+                local="2099-01-01T12:01",
+                repeat="once",
+                options={},
+                message=definition,
+            ),
+        )
+
+    async def check_large_schedule(self, size):
+        send = self.schedule_client()
+        audit = self.service.attribution_store = AttributionStore(
+            self.store.path.with_name("attribution.sqlite3")
+        )
+        create = self.rotation_change(await send({"op": "list"}), size)
+        self.assertGreater(len(encode_wire(create)), 16_384)
+        self.assertLess(len(encode_wire(create).encode()), NATIVE_SCHEDULE_MAX_BYTES)
+        saved = await send(create)
+        self.assertIsInstance(saved, dict)
+        edit = create | dict(
+            op="edit",
+            request_id=str(uuid4()),
+            generation=saved["generation"],
+            definition=create["definition"] | {"local": "2099-01-02T12:01"},
+        )
+        edited = await send(edit)
+        self.assertIsInstance(edited, dict)
+        self.assertEqual(edited["operation_id"], edit["request_id"])
+        self.service.attribution_store = AttributionStore(audit.path)
+        self.service._schedules = ScheduleStore(self.store.path)
+        send = self.schedule_client()
+        for operation in (create, edit):
+            original = await send(original_reference(operation))
+            self.assertEqual(original["operation_id"], operation["request_id"])
+            self.assertEqual(original["original_outcome"], "committed")
+            self.assertEqual(original["generation"], edited["generation"])
+        current = await send(
+            dict(
+                op="get",
+                store_id=create["store_id"],
+                generation=edited["generation"],
+                id=create["id"],
+            )
+        )
+        self.assertEqual(current["entry"]["revision"], 2)
+        self.assertEqual(current["entry"]["local"], edit["definition"]["local"])
+        self.assertEqual(current["entry"]["message"], create["definition"]["message"])
+        actor = await self.worker(
+            partial(
+                self.service.attribution_store.resolve,
+                create["store_id"],
+                "schedule_creator",
+                create["id"],
+            )
+        )
+        self.assertEqual(actor, ASSISTANT_ACTOR)
+        self.assertEqual(len((await self.worker(self.store.snapshot))["receipts"]), 2)
+        self.assertFalse(self.sent)
+
+    async def test_note_schedule_fifty_entries(self):
+        await self.check_large_schedule(50)
+
+    async def test_note_schedule_maximum_entries(self):
+        await self.check_large_schedule(120)
+
+    async def test_flagship_schedule_fifty_entries(self):
+        self.configure_flagship()
+        await self.check_large_schedule(50)
+
+    async def test_flagship_schedule_maximum_entries(self):
+        self.configure_flagship()
+        await self.check_large_schedule(120)
+
+    async def test_native_schedule_validates_utf8_and_shape_before_any_change(self):
+        send = self.schedule_client()
+        audit = self.service.attribution_store = AttributionStore(
+            self.store.path.with_name("attribution.sqlite3")
+        )
+        page = await send({"op": "list"})
+        create = self.rotation_change(page, 50)
+        raw = encode_wire(create)
+        padded = raw + " " * (NATIVE_SCHEDULE_MAX_BYTES - len(raw.encode()))
+        multi = raw.replace("physical-note", "physical-n\u00f6t\u00e9")
+        multi += " " * (NATIVE_SCHEDULE_MAX_BYTES - len(multi.encode()))
+        self.assertLess(len(multi) + 1, NATIVE_SCHEDULE_MAX_BYTES)
+        # At the byte limit the non-ASCII target reaches domain validation.
+        self.assertEqual(await send(multi), "invalid_schedule")
+        duplicate = raw.replace('"repeat":"once"', '"repeat":"once","repeat":"once"')
+        self.assertNotEqual(duplicate, raw)
+        for bad in (multi + " ", padded + " ", raw[:-1], duplicate, create | {"actor": "fake"}):
+            self.assertEqual(await send(bad), "invalid_schedule_request")
+        self.assertEqual(await send(self.rotation_change(page, 121)), "invalid_schedule")
+        self.assertEqual(await send({"op": "list"}), page)
+        self.assertFalse(await self.worker(audit.snapshot))
+        self.assertFalse((await self.worker(self.store.snapshot))["receipts"])
+        self.assertFalse(self.sent)
+        with patch.object(
+            schedule_wire, "decode_request", wraps=schedule_wire.decode_request
+        ) as decoded:
+            saved = await send(padded)
+        self.assertEqual(decoded.call_count, 1)
+        self.assertEqual(saved["operation_id"], create["request_id"])
+
+    async def test_native_schedule_rechecks_authority_before_large_commit(self):
+        adapter, hass, connection, replies = self.native_socket()
+        audit = self.service.attribution_store = AttributionStore(
+            self.store.path.with_name("attribution.sqlite3")
+        )
+        page = await self.request({"op": "list"})
+        create = self.rotation_change(page, 120)
+
+        def revoke(_connection):
+            connection.user.is_admin = False
+
+        with patch.object(self.store, "_before_commit", side_effect=revoke):
+            await adapter(
+                hass,
+                connection,
+                {"id": 1, "type": "vestahome/schedules", "payload": encode_wire(create)},
+            )
+        self.assertEqual(replies, ["unauthorized"])
+        self.assertFalse(connection.subscriptions)
+        self.assertEqual(await self.request({"op": "list"}), page)
+        self.assertFalse(await self.worker(audit.snapshot))
+        self.assertFalse((await self.worker(self.store.snapshot))["receipts"])
+        self.assertFalse(self.sent)
+
+    async def test_native_websocket_uses_regular_ledger_and_refuses_shared_fallback(self):
+        adapter, hass, connection, replies = self.native_socket()
+        owner = hass.data["owner"]
+        user = connection.user
         page = await self.request({"op": "list"})
         change = dict(
             op="create",

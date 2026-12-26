@@ -56,9 +56,9 @@ Do not confuse these three review surfaces:
 | Previously prepared committed ZIP and its separate addendum | Offline package/source/hash consistency and the features actually included by that commit | Later worktree features, current installed acceptance or deployment permission |
 | Current local product-UI review | Product Library client/UI and production wire/storage over disposable synthetic data | HA auth/runtime/restart acceptance, live deployment, keys or physical delivery |
 
-TODO.md owns exact identities and evidence. Its archive preserves older checkpoints
+TODO.md records historical identities and evidence. Its archive preserves older checkpoints
 without making them current installation instructions. Do not test an old package
-expecting later History deletion/upgrade, and do not describe the static Library
+expecting later History deletion, and do not describe the static Library
 as database-backed. A new package needs explicit commit/review and its own identity.
 
 The ZIP's PRIVATE_PREVIEW.json records the exact source Git commit, integration
@@ -90,7 +90,7 @@ dependency, and the versioned static files listed below. Syntax/import-file chec
 not execute HA and are not installed acceptance. Keep any later instruction erratum
 beside the unchanged ZIP with its own digest and the original archive identity;
 never edit/relabel an already identified package to make updated notes appear
-committed. TODO.md owns prepared artifact identities and outstanding gates.
+committed. TODO.md records prepared artifact identities. Repository Issues own outstanding gates.
 
 ## A. Recommended first: local production-UI review
 
@@ -287,21 +287,19 @@ HA backup procedure. This checklist does not authorize copying live databases,
 manual journal edits, deleting registration, hand-editing .storage, testing on
 private messages or weakening the existing deployment/quality gates.
 
-History-management follow-up code (after the prepared 46698dd archive) adds
-confirmed deletion and an explicit schema-one upgrade. That archive and its
-digest-bound addendum do not include this implementation. A future separately
+The prepared 46698dd archive and its digest-bound addendum predate confirmed
+History deletion. A future separately
 approved package/pilot must record its own identity and test Cancel-first
 single/bulk deletion, Ctrl/Shift selection, adjacent focus, reopen, unchanged
 Current/Saved and exact original-request reconciliation after a simulated lost
-reply. An older History store must remain unchanged until Upgrade History is
-explicitly confirmed; verify preserved entries/UUID/registration and the approved
-coherent backup/rollback before that upgrade. Do not use production/private
+reply. Use the current registered publication database in a fresh disposable
+installation. Check that incompatible data stays untouched. There is no History
+upgrade action. Do not use production/private
 publishes merely to test destructive operations. These are future acceptance
 steps, not approval to deploy, mutate an existing store or reopen the CI gate.
 
-For the previously prepared committed package and its addendum, History deletion/
-upgrade is excluded; the follow-up source above needs its own reviewed package and
-explicit acceptance scope. History restore, physical-ACK capture/publication and
+The follow-up source above needs its own reviewed package and explicit
+acceptance scope. Physical-ACK capture/publication and
 scheduling execution remain outside this board-free pilot. HA AI/Advanced Workbench
 stay deferred and mobile is optional lowest priority, not a prerequisite. The
 limited initialization/capture/browse/transfer checks do not establish full

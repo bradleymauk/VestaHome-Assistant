@@ -141,6 +141,9 @@ LABEL_NAMES = {
         "ApiKeyLabel",
         "Playground",
         "AlignmentLabel",
+        "AlignmentScope",
+        "AlignmentBoard",
+        "AlignmentRow",
         "TransitionsHeading",
         "TransitionTypeLabel",
         "TransitionStepSizeLabel",
@@ -326,6 +329,8 @@ LABEL_NAMES = {
         "SettingsApplication",
         "SettingsDescription",
         "StartupBoard",
+        "NoPhysicalVestaboards",
+        "NoCategories",
     ),
     "AppText.Diagnostics.cs": ("DiagnosticsHeading", "DiagnosticsRefresh"),
     "AppText.About.cs": (

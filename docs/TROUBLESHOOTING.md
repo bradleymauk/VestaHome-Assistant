@@ -54,6 +54,11 @@ make a preview appear.
 
 ## Uncertain outcomes
 
+If Schedule says no change was sent, keep the tab open and check that the
+browser permits session storage for Home Assistant. Review any earlier
+pending action before trying again. If storage is available and the warning
+persists, contact support.
+
 Use **check original** when offered. It asks about the operation already sent;
 it does not grant permission to start another copy. If its result is still
 unknown, retain the recovery information and contact support. Do not clear

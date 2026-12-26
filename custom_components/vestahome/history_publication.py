@@ -17,6 +17,7 @@ from .domain.message import LogicalMessage
 from .history_repository import HistoryRepository, _off_loop
 from .library_database import APPLICATION_ID as LIBRARY_APPLICATION_ID
 from .publication_author import ASSISTANT_ACTOR
+from .publication_originals import VirtualOriginal, settle_permit
 from .virtual_board_current import publish_flagship, read_flagship
 
 
@@ -35,26 +36,35 @@ def settle_publication(
     schedule=None,
     activity=(),
     rotation=None,
+    replacement=None,
 ):
     """Own Current, History, attribution, Activity and original settlement."""
     from .publication_activity import append as enqueue_activity
 
+    if replacement is not None and (rotation is not None or write_current is None or not captures):
+        raise HistoryError("invalid_history_publication")
+    if rotation is not None:
+        if schedule is not None and schedule is not rotation.schedule:
+            raise HistoryError("stale_history_publication")
+        schedule = rotation.schedule
     events = dict(activity)
     activity_queued = False
+    schedule_settled = False
+    replaced = None
 
     def attach(connection):
         if prepare is not None:
             prepare(connection)
-        if original is not None:
-            original[0].attach(connection)
         if schedule is not None:
-            schedule.attach(connection, history._path)
+            schedule.admit(connection, history._path)
         if rotation is not None:
             rotation.attach(connection, history._path)
 
     def commit(connection, state):
-        nonlocal activity_queued
+        nonlocal activity_queued, schedule_settled, replaced
         current = write_current(connection, state) if write_current is not None else None
+        if replacement is not None:
+            replaced = replacement.settle(connection)
         if not captures and write_current is not None:
             history._advance(connection, state, state.revision)
         for record in captures:
@@ -70,34 +80,47 @@ def settle_publication(
             state = updated
         if verify_current is not None:
             verify_current(current)
-        if original is not None:
-            journal, actor, receipt = original
-            journal.settle_attached(connection, actor, receipt)
-        if schedule is not None:
-            schedule.settle(connection)
+        if isinstance(original, VirtualOriginal):
+            if write_current is None or not captures:
+                raise HistoryError("invalid_history_publication")
+            original.insert(connection)
+        elif original is not None:
+            settle_permit(connection, *original)
+        result = state if write_current is None else current
+        settle_schedule = schedule is not None
         if rotation is not None:
             run, changed = rotation.settle(connection)
             if not changed and write_current is not None:
                 # An already-settled slot cannot advance virtual Current again.
                 raise HistoryError("stale_history_publication")
+            settle_schedule = settle_schedule and changed
             if changed and rotation.activity is not None:
                 enqueue_activity(connection, rotation.activity)
                 activity_queued = True
             if write_current is None:
-                return run
-        return state if write_current is None else current
+                result = run
+        if settle_schedule:
+            schedule.settle(connection, rotation=run if rotation is not None else None)
+            schedule_settled = True
+        return result
 
     def refresh():
+        # The repository calls this after COMMIT, before a lost worker reply
+        # can prevent the target gate from retiring the predecessor's clock.
+        if replacement is not None:
+            replacement.committed = replaced
         scope = refresh_scope() if callable(refresh_scope) else refresh_scope
-        if not activity_queued:
+        if not activity_queued and not schedule_settled:
             return scope
         scopes = (scope,) if isinstance(scope, str) else scope
-        return (*scopes, "publication_activity")
+        if schedule_settled and "schedules" not in scopes:
+            scopes = (*scopes, "schedules")
+        return (*scopes, "publication_activity") if activity_queued else scopes
 
     def authorize_commit():
         if before_commit is not None:
             before_commit()
-        if schedule is not None:
+        if schedule_settled:
             schedule.authorize_commit()
 
     return history._run(
@@ -150,6 +173,7 @@ def publish_playground(
     attribution=None,
     schedule=None,
     activity=(),
+    replacement=None,
 ):
     """Commit both stores or neither; exact retained retry never republishes."""
     _off_loop()
@@ -157,6 +181,8 @@ def publish_playground(
         type(record) is not HistoryRecord
         or type(history) is not HistoryRepository
         or record.summary.source != "playground"
+        or replacement is not None
+        and replacement.target != record.summary.target_id
         or not isinstance(record.message, LogicalMessage)
         or type(current_revision) is not int
         or not 0 <= current_revision < 2**63 - 1
@@ -221,6 +247,8 @@ def publish_playground(
             current = publish_flagship(
                 connection, current, record.message, current_revision, record.summary.published_utc
             )
+        elif replacement is not None:
+            raise HistoryError("stale_history_publication")
         return current
 
     def verify_current(current):
@@ -244,11 +272,11 @@ def publish_playground(
         prepare=attach,
         verify_current=verify_current,
         before_commit=authorize_commit,
-        refresh_scope=("history", "schedules") if schedule is not None else "history",
         original=original,
         attribution=attribution,
         schedule=schedule,
         activity=activity,
+        replacement=replacement,
     )
     access.check()
     return result

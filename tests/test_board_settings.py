@@ -118,21 +118,20 @@ class DomainTests(unittest.TestCase):
 class StoreTests(unittest.TestCase):
     def setUp(self):
         root = self.enterContext(tempfile.TemporaryDirectory(prefix="vestahome-settings-test-"))
-        self.store = BoardSettingsStore(Path(root) / "boards")
+        self.store = BoardSettingsStore(Path(root))
         self.initial = self.store.load()
         self.proposed = self.initial.edit(draft(), {"board-a"})
 
-    def test_retired_preferences_document_is_preserved_without_import(self):
-        self.store.directory.mkdir()
-        retired = self.store.directory / "settings.json"
-        raw = b'{"version":2,"revision":"1"}'
-        retired.write_bytes(raw)
-        with self.assertRaises(BoardSettingsError):
-            self.store.load()
-        with self.assertRaises(BoardSettingsError):
-            self.store.save(self.initial, self.proposed)
-        self.assertEqual(retired.read_bytes(), raw)
-        self.assertFalse(self.store.path.exists())
+    def test_missing_publication_marker_never_reinitializes_settings(self):
+        self.store.save(self.initial, self.proposed)
+        self.store._publication._marker.unlink()
+        before = self.store.path.read_bytes()
+        for store in (self.store, BoardSettingsStore(self.store.directory)):
+            with self.assertRaises(BoardSettingsError):
+                store.load()
+            with self.assertRaises(BoardSettingsError):
+                store.save(self.initial, self.proposed)
+        self.assertEqual(self.store.path.read_bytes(), before)
 
     def test_prior_sqlite_schema_is_refused_without_rewriting(self):
         self.store.save(self.initial, self.proposed)
@@ -146,7 +145,7 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.store.path.read_bytes(), before)
 
     def test_browsing_creates_nothing_and_save_reopens_complete_generation(self):
-        self.assertFalse(self.store.directory.exists())
+        self.assertFalse(self.store.path.exists())
         self.store.save(self.initial, self.proposed)
         self.assertEqual(BoardSettingsStore(self.store.directory).load(), self.proposed)
         before = self.store.path.read_bytes()
@@ -161,19 +160,20 @@ class StoreTests(unittest.TestCase):
             second.save(self.initial, self.initial)
         self.assertEqual(self.store.path.read_bytes(), before)
 
-    def test_partial_first_save_stays_unavailable_and_is_never_reset(self):
+    def test_rollback_of_first_settings_save_retains_registered_publication_store(self):
         with (
             patch.object(self.store, "_before_commit", side_effect=OSError("synthetic")),
             self.assertRaises(BoardSettingsError),
         ):
             self.store.save(self.initial, self.proposed)
         before = self.store.path.read_bytes()
-        with self.assertRaises(BoardSettingsError):
-            BoardSettingsStore(self.store.directory).load()
+        self.assertEqual(BoardSettingsStore(self.store.directory).load(), self.initial)
+        self.assertTrue(self.store._publication._marker.is_file())
         self.assertEqual(self.store.path.read_bytes(), before)
 
     def test_corrupt_missing_and_future_databases_are_preserved(self):
-        self.store.directory.mkdir()
+        self.store.save(self.initial, self.proposed)
+        self.store.path.unlink()
         with self.assertRaises(BoardSettingsError):
             self.store.load()
         future = bytearray(100)
@@ -224,6 +224,18 @@ class MemoryStore:
     def __init__(self):
         self.state = BoardSettings()
         self.writes = 0
+        self.intent = None
+        self.intent_writes = 0
+
+    def inspect(self):
+        return self.load(), self.intent
+
+    def replace_intent(self, expected, proposed):
+        if self.intent != expected:
+            raise BoardSettingsError("stale_board_settings")
+        self.intent = proposed
+        self.intent_writes += 1
+        return proposed
 
     def load(self):
         return self.state

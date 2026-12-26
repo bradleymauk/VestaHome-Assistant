@@ -31,11 +31,11 @@ can subsequently save the rendered board as an ordinary real Library item.
 
 ## Durable lifecycle boundary
 
-`templates.sqlite3` is a separate metadata-only store in the same private domain
-directory. It does not alter, migrate or replace Library or History schemas.
-Browsing/default previews do not create a file. Enable template recovery is an
-explicit first-use action. Existing, corrupt, foreign, future or interrupted
-first-use files are never reset or replaced automatically.
+The Library database owns the template metadata and original receipts.
+Opening a page or preview does not enable template recovery. Explicit first use
+assigns the template identity and inserts the overlays in one transaction.
+An interrupted first use rolls back, leaving the Library intact. A damaged
+overlay fails closed and cannot be replaced by another enable request.
 
 Four fixed IDs have revision/hidden/purged overlays, plus a store identity,
 generation and at most 256 receipts. No parameter text, user board, source, key
@@ -50,17 +50,14 @@ Cancel-first confirmation and cannot restore a
 purged starter through the Library. Cancel, preview and restoration cannot
 change the Playground. The named template group now shares the exact Deleted
 selection set with current-page boards. A mixed Restore/Delete selected review
-uses [one cross-store transaction](MIXED_LIBRARY_RECOVERY.md), not two standalone
-actions. Template-only batches retain the original template receipt. Full WPF parity and
+uses [one Library transaction](MIXED_LIBRARY_RECOVERY.md). Template-only batches retain the original template receipt. Full WPF parity and
 installation/backup acceptance are not implied.
 
-The main Library worker owns all template SQL and rendering, without a second
-executor or waiting queue. Cancellation cannot release an active worker; shutdown
-drains it. Standalone sidecar faults are reported independently and do not mark Library
-storage failed. Semantic reads are read-only. Only SQLite's specific read-only
-rollback error permits one existing-file recovery attempt after validating the
-owned SQLite header/application ID/schema version; the validator itself remains
-read-only. No arbitrary file repair, journal deletion or fallback is provided.
+The connected Library worker owns the database, request authorization and
+commit. Read-only requests can share the ordinary reader queue. A queued writer
+fences later reads. Cancellation before the final authority check denies the
+write. After commit, the original receipt is authoritative. The Library startup
+owner handles SQLite journal recovery. Template errors do not reset the Library.
 
 ## Authentication and review
 
@@ -80,6 +77,6 @@ Offline tests cover default provenance, every logical cell, bounded parameters,
 safe substitution, overflow, malformed requests, transaction rollback, original
 receipts, process exits before/after COMMIT, partial initialization, worker
 cancellation/drain, codec/session fences and undoable transfer. Actual Linux
-HA/auth/browser cases are authored separately; TODO.md owns current execution
+HA/auth/browser cases are authored separately. Repository Issues track current execution
 evidence and remaining installed/browser/accessibility acceptance. These checks
 do not establish hardware or physical power-loss behavior.

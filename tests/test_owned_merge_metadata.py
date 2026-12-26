@@ -7,7 +7,8 @@ from uuid import UUID, uuid4
 from custom_components.vestahome.connected_library_wire import dispatch
 from custom_components.vestahome.domain.hashtags import HashtagSet
 from custom_components.vestahome.domain.library import LibraryError
-from custom_components.vestahome.domain.message import LogicalMessage
+from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
+from custom_components.vestahome.domain.publication_content import encode
 from custom_components.vestahome.domain.rotations import BoardRotation, RotationEntry
 from custom_components.vestahome.domain.saved_rotation import ROOT_ID, SavedRotation
 from custom_components.vestahome.owned_merge import board
@@ -92,16 +93,66 @@ class MetadataMergeTests(ConnectedLibraryFixture, unittest.TestCase):
             tags=tags or [],
         )
 
-    def rotation(self, identity, source, *, name="Rotation", tags=None, private=False):
+    def rotation(self, identity, source, *, name="Rotation", tags=None, private=False, frame=None):
+        frame = LogicalMessage.blank() if frame is None else frame
         return json.loads(
             SavedRotation(
                 identity,
                 name,
-                BoardRotation((RotationEntry(uuid4(), UUID(source), LogicalMessage.blank()),)),
+                BoardRotation((RotationEntry(uuid4(), UUID(source), frame),)),
                 tags=HashtagSet(tags or []),
                 private=private,
             ).to_json()
         )
+
+    def test_rotation_merge_allocates_names_and_remaps_sources_within_product(self):
+        source = str(uuid4())
+        originals = []
+        allocations = {}
+        for product, frame in (("Flagship", LogicalMessage.blank()), ("Note", NoteMessage.blank())):
+            incoming = self.payload(
+                "board", self.entry(name=product) | {"message": encode(frame)}, source=source
+            )
+            canonical = self.call(incoming)["canonical"]
+            names = allocations[product] = []
+            for _ in range(2):
+                identity = str(uuid4())
+                entry = self.rotation(identity, incoming["identity"], frame=frame)
+                payload = self.payload("rotation", entry, source=source, identity=identity)
+                result = self.call(payload)
+                self.assertEqual(result["state"], "committed")
+                names.append(result["name"])
+                stored = self.request(
+                    "alice",
+                    "rotation_get",
+                    collection=payload["collection"],
+                    identity=result["canonical"],
+                    product=product,
+                )
+                self.assertEqual(stored["name"], result["name"])
+                self.assertEqual(stored["definition"]["entries"][0]["board"], canonical)
+                original = {key: value for key, value in payload.items() if key != "entry"}
+                originals.append((original | {"op": "merge_metadata_original"}, result))
+            self.assertEqual(names[0], "Rotation")
+            self.assertNotEqual(names[0], names[1])
+        self.assertEqual(allocations["Note"], allocations["Flagship"])
+        self.repository.validate_startup()
+        generation = self.generation()
+        for request, receipt in originals:
+            self.assertEqual(self.call(request), receipt)
+        self.assertEqual(self.generation(), generation)
+
+    def test_rotation_merge_cannot_use_a_canonical_board_from_the_other_product(self):
+        source = str(uuid4())
+        board_entry = self.payload("board", self.entry(), source=source)
+        self.call(board_entry)
+        identity = str(uuid4())
+        entry = self.rotation(identity, board_entry["identity"], frame=NoteMessage.blank())
+        payload = self.payload("rotation", entry, source=source, identity=identity)
+        result = self.call(payload)
+        self.assertEqual((result["state"], result["reason"]), ("held", "merge_rotation_source"))
+        self.assertIsNone(result["canonical"])
+        self.assertEqual(self.call(payload), result)
 
     def test_tags_survive_name_collision_and_exact_origin_replay_preserves_later_edit(self):
         first = self.payload("board", self.entry(tags=["Straße", "Board"]))

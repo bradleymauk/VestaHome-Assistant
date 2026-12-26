@@ -134,7 +134,7 @@ class PublishHistory:
                 # Presentation errors cannot reinterpret device acknowledgement.
                 pass
 
-    async def async_virtual(self, record, current_revision, *, admission=None):
+    async def async_virtual(self, record, current_revision, *, admission=None, replacement=None):
         self._status(record, "pending")
         stage = "prepare"
         try:
@@ -156,6 +156,7 @@ class PublishHistory:
                     record=record,
                     history_revision=state.revision,
                     activity=activity,
+                    replacement=replacement,
                 )
             else:
                 schedule = SCHEDULE_PUBLICATION_COMMIT.get()
@@ -165,6 +166,7 @@ class PublishHistory:
                     state.revision,
                     **({"schedule": schedule} if schedule is not None else {}),
                     **({"activity": activity} if activity else {}),
+                    **({"replacement": replacement} if replacement is not None else {}),
                 )
         except BaseException as error:
             capture_failure(stage, error)
@@ -189,6 +191,7 @@ class PublishHistory:
         task = asyncio.create_task(
             self._record(record, original=original, schedule=schedule, activity=activity),
             name="vestahome-publish-history",
+            eager_start=False,  # Retain the child before its first shutdown-fenced SQL call.
         )
         try:
             self.service.retain_history_capture(task)
@@ -243,11 +246,9 @@ class PublishHistory:
     async def _record(self, record, *, original=None, schedule=None, activity=()):
         try:
             await self.service.async_prepare_history_capture()
-            state, _ = await self.service.async_history_metadata()
             await self.service.async_record_history(
                 record,
                 PublishStatus.ACKNOWLEDGED,
-                state.revision,
                 **({"original": original} if original is not None else {}),
                 **({"schedule": schedule} if schedule is not None else {}),
                 **({"activity": activity} if activity else {}),

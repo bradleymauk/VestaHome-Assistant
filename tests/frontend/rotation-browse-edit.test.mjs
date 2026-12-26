@@ -23,7 +23,7 @@ test('Browsing synchronizes selection controls without reading a definition or r
 });
 
 test('Explicit Edit loads an unchanged draft and opens Boards with a clean baseline',async()=>{
-  const {editor,events,value}=fixture();await editor.load();assert.deepEqual(editor.saved,{id:value.id,revision:value.revision,category_id:value.category_id});assert.equal(editor.entries.length,2);assert.equal(editor.boardsNav.open,true);assert.equal(editor.rotationsNav.open,false);assert.equal(editor.draftSnapshot(),editor.cleanDraft);assert.equal(events.includes('decision'),false);
+  const {editor,events,value}=fixture();await editor.load();assert.deepEqual(editor.saved,{id:value.id,revision:value.revision,category_id:value.category_id,private:false});assert.equal(editor.entries.length,2);assert.equal(editor.boardsNav.open,true);assert.equal(editor.rotationsNav.open,false);assert.equal(editor.draftSnapshot(),editor.cleanDraft);assert.equal(events.includes('decision'),false);
   assert.deepEqual(events.slice(-3),['clear source selection','clear browser','render']);
 });
 
@@ -50,7 +50,7 @@ test('Cancel, cancelled saving and failed or uncertain saving preserve the curre
 test('Save-before-Edit waits for a successful save and keeps the captured destination',async()=>{
   const {editor,events,value}=fixture({dirty:true,decision:'save'});let finish;editor.draftReview.save=()=>new Promise(resolve=>{finish=resolve;});
   const pending=editor.load();await Promise.resolve();assert.equal(events.some(event=>event.op==='rotation_get'),false);editor.savedSelect.value='another';finish(true);await pending;
-  assert.deepEqual(editor.saved,{id:value.id,revision:value.revision,category_id:value.category_id});assert.deepEqual(events.find(event=>event.op==='rotation_get').args,{identity:'destination',presentation:true});
+  assert.deepEqual(editor.saved,{id:value.id,revision:value.revision,category_id:value.category_id,private:false});assert.deepEqual(events.find(event=>event.op==='rotation_get').args,{identity:'destination',presentation:true});
 });
 
 test('Stale, deleted, inaccessible and replaced destinations cannot replace the draft',async()=>{

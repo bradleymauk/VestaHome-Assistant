@@ -78,6 +78,7 @@ async def test_physical_ack_records_once_without_replacing_observed_current(hass
             {
                 "id": 1,
                 "type": SEND_COMMAND,
+                "operation": str(uuid4()),
                 "entry_id": loaded.entry_id,
                 "message": target.to_json(),
             },
@@ -93,7 +94,7 @@ async def test_physical_ack_records_once_without_replacing_observed_current(hass
 @pytest.mark.parametrize("existing", [False, True])
 async def test_history_capture_keeps_actual_ack_and_never_retries_post(hass, loaded, existing):
     coordinator = loaded.runtime_data
-    path = Path(hass.config.path("vestahome", "history.sqlite3"))
+    path = Path(hass.config.path("vestahome", "publication.sqlite3"))
     invalid = b"synthetic invalid History store"
     if existing:
         await hass.async_add_executor_job(path.write_bytes, invalid)
@@ -109,13 +110,18 @@ async def test_history_capture_keeps_actual_ack_and_never_retries_post(hass, loa
             {
                 "id": 1,
                 "type": SEND_COMMAND,
+                "operation": str(uuid4()),
                 "entry_id": loaded.entry_id,
                 "message": LogicalMessage.blank().to_json(),
             },
         )
-        assert result["success"] and coordinator.publish_status == "acknowledged"
-        assert coordinator.history_status == ("failed" if existing else "saved")
-        send.assert_awaited_once()
+        if existing:
+            assert not result["success"]
+            send.assert_not_awaited()
+        else:
+            assert result["success"] and coordinator.publish_status == "acknowledged"
+            assert coordinator.history_status == "saved"
+            send.assert_awaited_once()
     assert hass.data[DATA_KEY].service.state == "ready"
     if existing:
         assert await hass.async_add_executor_job(path.read_bytes) == invalid
@@ -168,7 +174,7 @@ async def test_committed_deletion_lost_reply_reconciles_only_original_request(ha
         ),
         LogicalMessage.blank(),
     )
-    state = await owner.service.async_record_history(record, PublishStatus.ACKNOWLEDGED, 0)
+    state = await owner.service.async_record_history(record, PublishStatus.ACKNOWLEDGED)
     payload = {
         "op": "delete",
         "store_id": state.store_id,

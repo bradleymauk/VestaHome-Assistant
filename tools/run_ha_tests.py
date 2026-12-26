@@ -19,6 +19,15 @@ sys.path.insert(0, str(ROOT))
 
 from tools.review_ha_lock import read_pins  # noqa: E402 - Script-root bootstrap.
 
+# Select the two required cases by node ID so a removal fails collection even
+# when the companion registry and service modules still have passing tests.
+NATIVE_TARGETS = (
+    "tests/ha/test_native_features.py::test_playground_siblings_filter_live_events_with_both_activity_feeds_off",
+    "tests/ha/test_native_features.py::test_calendar_names_follow_exact_devices_and_entry_titles",
+    "tests/ha/test_native_calendar_service.py",
+    "tests/ha/test_board_room_lifecycle.py",
+)
+
 
 def deny_network(event, arguments):
     if event == "socket.__new__" and (UNIX_FAMILY is None or arguments[1] != UNIX_FAMILY):
@@ -71,6 +80,7 @@ def configure_upstream_warning_filter():
 
 def run_required_tests(configuration, tests, temporary, *, coverage=False):
     """Share fatal-warning/no-skip/file-log admission, not a network exception."""
+    selections = (tests,) if isinstance(tests, str) else tests
     original_handler = logging.FileHandler.__init__
 
     def guarded_handler(instance, filename, *arguments, **keywords):
@@ -113,7 +123,7 @@ def run_required_tests(configuration, tests, temporary, *, coverage=False):
                 "--basetemp",
                 str(temporary),
                 *coverage_options,
-                str(ROOT / tests),
+                *(str(ROOT / item) for item in selections),
             ],
             plugins=[RequiredResults()],
         )
@@ -126,6 +136,11 @@ def parse_arguments(arguments=None):
         "--native-attribution",
         action="store_true",
         help="Run only the BACK-078 native lifecycle fixture; all isolation and no-skip checks still apply.",
+    )
+    scope.add_argument(
+        "--native-targets",
+        action="store_true",
+        help="Exercise Playground trigger routing, registry names, rooms and calendar services.",
     )
     scope.add_argument(
         "--coverage",
@@ -145,7 +160,11 @@ def main(arguments=None):
     # A private Unix socketpair is required by asyncio's event-loop self-pipe.
     # No network socket, DNS, bind/connect or external Unix service is admitted.
     sys.addaudithook(deny_network)
-    tests = "tests/ha/test_native_attribution.py" if options.native_attribution else "tests/ha"
+    tests = "tests/ha"
+    if options.native_attribution:
+        tests = "tests/ha/test_native_attribution.py"
+    elif options.native_targets:
+        tests = NATIVE_TARGETS
     return run_required_tests("tests/pytest-ha.ini", tests, temporary, coverage=options.coverage)
 
 

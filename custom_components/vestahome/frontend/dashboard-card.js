@@ -106,7 +106,7 @@ export class VestaHomeCardEditor extends HTMLElement {
   showNoteChoice(note){
     const previous=this.boards.find(board=>board.entry_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
     const current=note?noteBoardIdentity(note):null;
-    if(previous?.appearance===current?.appearance&&previous?.area_id===current?.area_id)return;
+    if(previous?.appearance===current?.appearance&&previous?.area_id===current?.area_id&&previous?.name===current?.name)return;
     this.boards=this.boards.filter(board=>board.entry_id!==VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
     if(current)this.boards.push(current);
     this.status.textContent=this.boards.length?'':'No configured boards are available.';
@@ -174,7 +174,7 @@ export class VestaHomeCard extends VestaHomeView {
     return entry;
   }
   syncBoardHeading(){
-    if(this.cardProduct==='Note'&&!this.isVirtualNoteCard)this.update();
+    if(this.cardProduct==='Note'||this.isVirtualNoteCard)this.update();
     else super.syncBoardHeading();
   }
   async load(recoveredCapabilities){

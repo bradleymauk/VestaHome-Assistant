@@ -2,6 +2,7 @@
 
 import asyncio
 from unittest.mock import patch
+from uuid import uuid4
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
@@ -38,6 +39,7 @@ def request(entry, **changes):
     return {
         "id": 1,
         "type": SEND_COMMAND,
+        "operation": str(uuid4()),
         "entry_id": entry.entry_id,
         "message": TARGET.to_json(),
         **changes,
@@ -61,12 +63,11 @@ async def test_setup_registers_once_without_capturing_an_entry(hass):
 
 async def test_admin_acknowledgement_is_not_current_or_echoed_content(hass, loaded):
     client, responses = connection(hass)
+    command = request(loaded, strategy="row", step_size=2)
     with patch(SEND) as send:
-        result = await dispatch(
-            hass, client, responses, request(loaded, strategy="row", step_size=2)
-        )
+        result = await dispatch(hass, client, responses, command)
     assert result["success"]
-    assert result["result"] == {"publish_status": "acknowledged"}
+    assert result["result"] == {"publish_status": "acknowledged", "operation": command["operation"]}
     send.assert_awaited_once_with(
         hass, loaded.runtime_data._draft, TARGET, strategy="row", step_size=2
     )

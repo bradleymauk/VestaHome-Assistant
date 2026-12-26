@@ -102,6 +102,14 @@ def _allow(condition):
     return "Allowed" if condition else "Denied"
 
 
+def supports_board_privacy(resource, private):
+    return not (private and resource.catalog_asset is not None)
+
+
+def supports_board_tags(resource):
+    return resource.kind == "LibraryItem" and resource.catalog_asset is None
+
+
 def evaluate(principal, action, resource):
     """Authoritative action rule / client presentation decision; unknown facts deny."""
     if not _valid(principal, resource) or type(action) is not str or action not in ACTIONS:

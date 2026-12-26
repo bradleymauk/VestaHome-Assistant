@@ -67,6 +67,49 @@ class LibraryPage:
     previous_cursor: PageCursor | None = None
 
 
+def check_page_cursor(cursor, collection, generation, scope, *, categories=False):
+    """Admit Board cursors before either the user or combined SQL query."""
+    if cursor is None:
+        return
+    if (
+        type(cursor) is not PageCursor
+        or cursor.collection_id != collection
+        or cursor.scope != scope
+        or type(cursor.generation) is not int
+        or type(cursor.position) is not int
+        or not (0 if categories else 1) <= cursor.position <= 2**63 - 1
+    ):
+        raise LibraryError("invalid_page_cursor")
+    _identity(cursor.identity)
+    if cursor.generation != generation:
+        raise LibraryError("stale_page")
+
+
+def item_page_tail(cursor, limit, *, backwards):
+    """Continue the rank/time key and identity order shared by the Board SQL plans."""
+    seek = ""
+    args = ()
+    if cursor is not None:
+        seek = (
+            " AND sort_key>=? AND (sort_key>? OR (sort_key=? AND id<?))"
+            if backwards
+            else " AND sort_key<=? AND (sort_key<? OR (sort_key=? AND id>?))"
+        )
+        args = (cursor.position, cursor.position, cursor.position, cursor.identity)
+    order = " ORDER BY sort_key ASC,id DESC" if backwards else " ORDER BY sort_key DESC,id"
+    return seek + order + " LIMIT ?", (*args, limit + 1)
+
+
+def board_visibility(visibility=None, *, product=None):
+    """Extend an admitted Board visibility predicate with an exact product scope."""
+    condition, parameters = visibility or ("1", ())
+    if product is not None:
+        if product not in ("Flagship", "Note"):
+            raise LibraryError("invalid_product")
+        return f"({condition}) AND device_type=?", (*parameters, product)
+    return condition, parameters
+
+
 def page(
     records,
     *,
@@ -101,30 +144,12 @@ def page(
         trashed,
     )
     if product is not None:
-        if product not in ("Flagship", "Note"):
-            raise LibraryError("invalid_product")
         scope = (*scope, product)
+    condition, visibility_parameters = board_visibility(visibility, product=product)
     collection = records.connection.execute(
         "SELECT collection_id FROM collection WHERE singleton=1"
     ).fetchone()[0]
-    if cursor is not None:
-        if (
-            type(cursor) is not PageCursor
-            or cursor.collection_id != collection
-            or cursor.scope != scope
-            or type(cursor.generation) is not int
-            or type(cursor.position) is not int
-            or cursor.position < (0 if categories else 1)
-            or cursor.position > 2**63 - 1
-        ):
-            raise LibraryError("invalid_page_cursor")
-        _identity(cursor.identity)
-        if cursor.generation != records.generation:
-            raise LibraryError("stale_page")
-    condition, visibility_parameters = visibility or ("1", ())
-    if product is not None:
-        condition = f"({condition}) AND device_type=?"
-        visibility_parameters = (*visibility_parameters, product)
+    check_page_cursor(cursor, collection, records.generation, scope, categories=categories)
     if categories:
         count_columns = (
             f", (SELECT count(*) FROM items WHERE category_id=categories.id AND trashed=0 AND ({condition})),"
@@ -138,6 +163,7 @@ def page(
             sql += " AND position>=? AND (position>? OR (position=? AND id>?))"
             parameters.extend((cursor.position, cursor.position, cursor.position, cursor.identity))
         sql += " ORDER BY position,id LIMIT ?"
+        parameters.append(limit + 1)
     else:
         category_name = (
             "COALESCE(deleted_category_name,(SELECT name FROM categories WHERE id=items.category_id))"
@@ -160,19 +186,9 @@ def page(
         if category_id is not None:
             sql += " AND category_id=?"
             parameters.append(category_id)
-        if cursor is not None:
-            sql += (
-                " AND sort_key>=? AND (sort_key>? OR (sort_key=? AND id<?))"
-                if backwards
-                else " AND sort_key<=? AND (sort_key<? OR (sort_key=? AND id>?))"
-            )
-            parameters.extend((cursor.position, cursor.position, cursor.position, cursor.identity))
-        sql += (
-            " ORDER BY sort_key ASC,id DESC LIMIT ?"
-            if backwards
-            else " ORDER BY sort_key DESC,id LIMIT ?"
-        )
-    parameters.append(limit + 1)
+        tail, tail_parameters = item_page_tail(cursor, limit, backwards=backwards)
+        sql += tail
+        parameters.extend(tail_parameters)
     rows = records.connection.execute(sql, parameters).fetchall()
     selected = rows[:limit]
     if backwards:

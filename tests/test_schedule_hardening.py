@@ -25,9 +25,13 @@ from custom_components.vestahome.domain.publication_content import encode
 from custom_components.vestahome.domain.scheduling import (
     LIMIT,
     ScheduleError,
-    due_slots,
     next_local,
+    plan_due_slots,
     recurrence_settlement,
+)
+from custom_components.vestahome.history_installation import (
+    PUBLICATION_DATABASE,
+    HistoryInstallation,
 )
 from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.library_service import LibraryService
@@ -37,15 +41,8 @@ from custom_components.vestahome.schedule_wire import dispatch
 from tests.test_animation_player import SocketFreeTestLoop
 
 
-class ScheduleApprovalCompatibilityTests(unittest.TestCase):
-    def test_canonical_virtual_note_rows_keep_existing_quiet_hours_approvals(self):
-        # These digests were produced by Schedule schema 11 for Note's former
-        # history target and bare frame. They remain valid on canonical rows.
-        historical = {
-            "once": "8c7d553f9821ec213cb8ee019cd04b64797b64b760887b4e882da99c4c7c0618",
-            "daily": "206ddd1faa4b67005a6b04f34b038cd7dce7c285b5cb57c407d58f89b575b500",
-            "weekly": "f44b4ebd5e8b2a5a427c79bd7775d3bb5e9f79c927898b362fa569e4e256e9d6",
-        }
+class ScheduleApprovalTests(unittest.TestCase):
+    def test_virtual_note_approval_binds_typed_frame_target_and_zone(self):
         frame = NoteMessage.blank()
         canonical = {
             "target_id": VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
@@ -56,14 +53,17 @@ class ScheduleApprovalCompatibilityTests(unittest.TestCase):
         }
         changed = frame.to_data()
         changed["bits"][0][0] = "Heart"
-        for repeat, fingerprint in historical.items():
+        for repeat in ("once", "daily", "weekly"):
             with self.subTest(repeat=repeat):
+                fingerprint = signature(canonical | {"repeat": repeat})
                 row = canonical | {
                     "repeat": repeat,
                     "ownership": {"approval": {"definition": fingerprint}},
                 }
-                self.assertEqual(signature(row), fingerprint)
                 self.assertTrue(approved(row))
+                self.assertFalse(approved(row | {"zone": "America/New_York"}))
+                self.assertFalse(approved(row | {"target_id": str(uuid4())}))
+                self.assertFalse(approved(row | {"message": frame.to_data()}))
                 self.assertFalse(
                     approved(row | {"message": encode(NoteMessage.from_data(changed))})
                 )
@@ -82,7 +82,7 @@ class ScheduleHardeningTests(unittest.TestCase):
         temporary = TemporaryDirectory(prefix="vestahome-schedule-hardening-")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.store = ScheduleStore(self.root / "schedules.sqlite3")
+        self.store = ScheduleStore(self.root / PUBLICATION_DATABASE)
         self.store.initialize()
 
     def create(self, *, local="2026-10-19T12:01", repeat="daily"):
@@ -107,6 +107,26 @@ class ScheduleHardeningTests(unittest.TestCase):
                 )
         self.assertEqual(self.store.snapshot(), before)
 
+    def test_interrupted_schedule_enable_keeps_history_and_can_retry(self):
+        history = HistoryInstallation(self.root / "fresh-publication.sqlite3")
+        original_history_id = history.initialize().store_id
+        schedules = ScheduleStore(history._store._path, history=history)
+        files_before = set(self.root.iterdir())
+
+        def interrupt():
+            raise ScheduleError("interrupted")
+
+        with self.assertRaisesRegex(ScheduleError, "interrupted"):
+            schedules.initialize(before_commit=interrupt)
+        reopened_history = HistoryInstallation(schedules.path)
+        self.assertEqual(reopened_history.validate_startup().store_id, original_history_id)
+        reopened_schedules = ScheduleStore(schedules.path, history=reopened_history)
+        self.assertEqual(reopened_schedules.snapshot(), {"state": "uninitialized"})
+        enabled = reopened_schedules.initialize()
+        self.assertNotEqual(enabled["store_id"], original_history_id)
+        self.assertEqual(ScheduleStore(schedules.path).snapshot(), enabled)
+        self.assertEqual(set(self.root.iterdir()), files_before)
+
     def test_retired_schedule_schema_is_refused_without_rewriting(self):
         self.create()
         with closing(sqlite3.connect(self.store.path, autocommit=True)) as connection:
@@ -119,7 +139,7 @@ class ScheduleHardeningTests(unittest.TestCase):
 
     def test_metadata_lists_and_original_lookup_do_not_select_definition_payloads(self):
         created = self.create()
-        connect = self.store._connect
+        connect = self.store.history._store._connect
 
         def authorize(action, table, column, _schema, _source):
             if (
@@ -135,7 +155,7 @@ class ScheduleHardeningTests(unittest.TestCase):
             connection.set_authorizer(authorize)
             return connection
 
-        with patch.object(self.store, "_connect", side_effect=scoped):
+        with patch.object(self.store.history._store, "_connect", side_effect=scoped):
             page = self.store.read_entries_metadata()
             original = self.store.read_snapshot(original=created["request_id"])
             self.assertEqual([row["id"] for row in page["entries"]], [created["id"]])
@@ -158,7 +178,7 @@ class ScheduleHardeningTests(unittest.TestCase):
         for singleton in (0, 2, -1):
             with closing(sqlite3.connect(self.store.path, autocommit=True)) as connection:
                 connection.execute("PRAGMA ignore_check_constraints=ON")
-                connection.execute("UPDATE state SET singleton=?", (singleton,))
+                connection.execute("UPDATE schedule_state SET singleton=?", (singleton,))
             original = self.store.path.read_bytes()
             for operation in (
                 self.store.snapshot,
@@ -175,7 +195,7 @@ class ScheduleHardeningTests(unittest.TestCase):
         original = self.store.path.read_bytes()
         with closing(sqlite3.connect(self.store.path, autocommit=True)) as connection:
             connection.execute("BEGIN IMMEDIATE")
-            connection.execute("DELETE FROM state")
+            connection.execute("DELETE FROM schedule_state")
             with self.assertRaisesRegex(ScheduleError, "invalid_schedule_store"):
                 self.store._save(connection, value)
             connection.execute("ROLLBACK")
@@ -243,8 +263,8 @@ class ScheduleHardeningTests(unittest.TestCase):
             [(first["id"], "active"), (future["id"], "claimed")],
         )
         self.assertEqual(
-            due_slots(candidates, now, lambda row: row["target_id"]),
-            due_slots(self.store.snapshot()["entries"], now, lambda row: row["target_id"]),
+            list(plan_due_slots(candidates, now, lambda: now)),
+            list(plan_due_slots(self.store.snapshot()["entries"], now, lambda: now)),
         )
 
     def test_due_index_drift_cannot_hide_an_occurrence_from_admission(self):
@@ -414,7 +434,7 @@ class ScheduleHardeningTests(unittest.TestCase):
         with self.assertRaisesRegex(ScheduleError, "invalid_schedule_store"):
             self.store.read_snapshot(original=second["request_id"])
 
-    def test_corrupt_singleton_cannot_be_sealed_into_a_four_store_backup(self):
+    def test_corrupt_schedule_singleton_prevents_sealing_the_execution_database(self):
         from tests.test_content_backup import current_installation
 
         installation = current_installation(self.root)
@@ -422,7 +442,7 @@ class ScheduleHardeningTests(unittest.TestCase):
         content_backup.backup(self.root, self.root / "before-corruption")
         with closing(sqlite3.connect(self.store.path, autocommit=True)) as connection:
             connection.execute("PRAGMA ignore_check_constraints=ON")
-            connection.execute("UPDATE state SET singleton=2")
+            connection.execute("UPDATE schedule_state SET singleton=2")
         destination = self.root / "backup"
         with self.assertRaises(content_backup.BackupError):
             content_backup.backup(self.root, destination)
@@ -498,15 +518,20 @@ class ScheduleHardeningRuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         temporary = TemporaryDirectory(prefix="vestahome-schedule-runtime-hardening-")
         self.addCleanup(temporary.cleanup)
-        root = Path(temporary.name)
+        # Library startup must exclusively create the shared storage directory.
+        root = Path(temporary.name) / "content"
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.addCleanup(self.pool.shutdown, wait=True)
-        self.store = ScheduleStore(root / "schedules.sqlite3")
-        self.library = InstallationRepository(root / "content" / "library.sqlite3")
-        await self.worker(self.store.initialize)
-        self.service = LibraryService(self.library, self.worker, schedules=self.store)
+        publication = root / PUBLICATION_DATABASE
+        history = HistoryInstallation(publication)
+        self.store = ScheduleStore(publication, history=history)
+        self.library = InstallationRepository(root / "library.sqlite3")
+        self.service = LibraryService(
+            self.library, self.worker, history=history, schedules=self.store
+        )
         self.addAsyncCleanup(self.service.async_close)
         await self.service.async_start()
+        await self.worker(self.store.initialize)
         self.sends = 0
 
         async def publish(_message, *, admission=None, **_options):
@@ -544,7 +569,7 @@ class ScheduleHardeningRuntimeTests(unittest.IsolatedAsyncioTestCase):
         def corrupt():
             with closing(sqlite3.connect(self.store.path, autocommit=True)) as connection:
                 connection.execute("PRAGMA ignore_check_constraints=ON")
-                connection.execute("UPDATE state SET singleton=2")
+                connection.execute("UPDATE schedule_state SET singleton=2")
 
         await self.worker(corrupt)
         for _ in range(2):

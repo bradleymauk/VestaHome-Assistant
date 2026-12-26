@@ -1,5 +1,5 @@
 import {dialogChrome,confirmDialogOnEnter} from './dialog-chrome.js';
-import {BOARD_LABELS,UI_LABELS,permanentBoardDeletePrompt} from './board-labels.js';
+import {BOARD_LABELS,UI_LABELS,OVERWRITE_PREVIOUS_CONTENTS,permanentBoardDeletePrompt,permanentRotationDeletePrompt} from './board-labels.js';
 import {libraryError} from './library-client.js';
 
 export function unknownLibraryOriginal(client){
@@ -38,9 +38,11 @@ export function createOwnedLibraryConsent(client,{sequence,boardName,rotationNam
 export function installOwnedLibraryWrites(panel){
   const q=(root,selector)=>root.querySelector(selector),dialog=document.createElement('dialog');
   dialog.className='durable-library owned-library-review';dialog.setAttribute('aria-label','Review Shared Library change');
-  dialog.innerHTML='<h2>Review Shared Library change</h2><div data-save-fields hidden></div><div class="save-review-action"><p data-summary></p><button data-save-confirm class="primary" hidden>confirm change</button></div><p data-before-label hidden>Current saved board</p><div class="board" data-before hidden></div><p data-after-label hidden>New board content</p><div class="board" data-after hidden></div><div data-current-review hidden></div><footer><button data-close>cancel</button><button data-submit class="primary">confirm change</button></footer>';
+  dialog.innerHTML='<h2>Review Shared Library change</h2><div data-save-fields hidden></div><div class="save-review-action"><p data-summary></p><button data-save-confirm class="primary" hidden>confirm change</button></div><p data-overwrite-help hidden></p><p data-before-label hidden>Current saved board</p><div class="board" data-before hidden></div><p data-after-label hidden>New board content</p><div class="board" data-after hidden></div><div data-current-review hidden></div><footer><button data-close>cancel</button><button data-submit class="primary">confirm change</button></footer>';
+  q(dialog,'[data-overwrite-help]').textContent=OVERWRITE_PREVIOUS_CONTENTS;
   const style=document.createElement('style');style.textContent='dialog.owned-library-review{width:min(680px,calc(100% - 40px));max-width:680px}.owned-library-review [data-current-review] details{padding:8px 0}.owned-library-review summary{cursor:pointer}.owned-library-review [data-current-review] .board{margin-top:8px}';panel.workspace.shadowRoot.append(style);
   panel.workspace.shadowRoot.append(dialog);dialogChrome(dialog);
+  style.textContent+=' .owned-library-review[data-overwrite-review] [data-overwrite-help]{color:var(--vh-text-secondary)}.owned-library-review[data-overwrite-review] :is([data-before],[data-after]){width:calc(100% - 60px);margin-inline:30px}';
   confirmDialogOnEnter(dialog,'[data-save-confirm]:not([hidden]),[data-submit]:not([hidden]):not([data-explicit-review])');
   const names=document.createElement('ul'),submit=q(dialog,'[data-submit]');
   q(dialog,'[data-summary]').after(names);
@@ -52,12 +54,14 @@ export function installOwnedLibraryWrites(panel){
 
   submit.onclick=()=>{if(dialog.open&&settle)finish(true);};
   q(dialog,'[data-save-confirm]').onclick=()=>submit.click();
-  const show=(summary,before=null,after=null,acknowledge=false,items=[],purgeNames=[],saveFields=null,overwrite=false)=>{
+  const show=(summary,before=null,after=null,acknowledge=false,review=null,purgeNames=[],saveFields=null,overwrite=false)=>{
     finish(false);q(dialog,'[data-summary]').textContent=summary;
     const purge=purgeNames.length>0,heading=overwrite?BOARD_LABELS.OverwriteExistingBoardHeading:
       purge?BOARD_LABELS.DeleteManageItemsConfirmationTitle:'Review Shared Library change';
     const saving=saveFields!==null;
     dialog.toggleAttribute('data-save-review',saving);
+    dialog.toggleAttribute('data-overwrite-review',overwrite);
+    q(dialog,'[data-overwrite-help]').hidden=!overwrite;
     dialog.toggleAttribute('data-permanent-delete',purge);dialog.setAttribute('aria-label',saving?UI_LABELS.SaveBoardHeading:heading);q(dialog,'h2').textContent=saving?UI_LABELS.SaveBoardHeading:heading;
     const fields=q(dialog,'[data-save-fields]');fields.replaceChildren();fields.hidden=!saving;
     if(saving){
@@ -72,11 +76,11 @@ export function installOwnedLibraryWrites(panel){
     for(const [selector,message] of [['[data-before]',before],['[data-after]',after]]){const host=q(dialog,selector);host.hidden=!message;host.replaceChildren();if(message)panel.board(host,message);}
     q(dialog,'[data-before-label]').hidden=!(saving||overwrite)||!before;q(dialog,'[data-after-label]').hidden=!(saving||overwrite)||!after;
     const current=q(dialog,'[data-current-review]');current.replaceChildren();current.hidden=!acknowledge;
-    for(const item of items){const row=document.createElement('details'),title=document.createElement('summary'),preview=document.createElement('div');title.textContent=`${item.name} · ${item.trashed||item.hidden||item.purged?'Deleted':'Saved'}`;preview.className='board';row.append(title,preview);row.addEventListener('toggle',()=>{if(row.open&&!preview.childElementCount)panel.board(preview,item.message);});current.append(row);}
+    if(acknowledge&&review)renderOriginalReview(current,review,(host,message)=>panel.board(host,message));
     dialog.showModal();q(dialog,'[data-close]').focus();return new Promise(resolve=>{settle=resolve;});
   };
   const confirmPurge=(labels,kind='board')=>show(kind==='rotation'
-    ?`Delete the ${labels.length} selected rotation${labels.length===1?'':'s'}? This cannot be undone.`
+    ?permanentRotationDeletePrompt(labels.length)
     :permanentBoardDeletePrompt(labels.length),null,null,false,[],labels);
   const bindClient=(client,options)=>{
     client.confirmOwnedChange=createOwnedLibraryConsent(client,{...options,sequence:()=>panel.bulkSequence,confirmPurge});
@@ -87,7 +91,12 @@ export function installOwnedLibraryWrites(panel){
       ??[panel.target,panel.selected].find(row=>row?.id===id)?.name,
     rotationName:id=>panel.recordRotations?.catalog?.entries.find(row=>row.id===id)?.name,
   });
-  const confirmLibraryReview=review=>show(`Review ${review.boards} currently visible boards below. The original outcome remains unknown. Acknowledge only after reviewing the current Library; this will not resend the action.`,null,null,true,review.items);
+  const confirmLibraryReview=review=>{
+    const kind=review.scope.startsWith('rotation')?'rotations':'boards';
+    const count=review.rotations.length+review.boards;
+    const shared=review.categories.length?' and shared categories for both Note and Flagship':'';
+    return show(`Review ${count} currently visible ${kind}${shared}. The original outcome remains unknown. Acknowledge only after reviewing the current Library. This will not resend the action.`,null,null,true,review);
+  };
   const reviewCurrent=host=>panel.run(host,async valid=>{
     const view=panel.view,scope=panel.pageScope,note=panel.noteLibraryOpener;
     const current=()=>{
@@ -107,11 +116,40 @@ export function installOwnedLibraryWrites(panel){
   }
   return {
     bindClient,confirmPurge,reviewCurrent,confirmLibraryReview,
-    confirmOverwrite:(name,before,after)=>show(`${name}. ${UI_LABELS.OverwriteRecoveryHelp}`,before,after,false,[],[],null,true),
+    confirmOverwrite:(name,before,after)=>show(`${name}:`,before,after,false,[],[],null,true),
     confirmCurrentReview:(message='Acknowledge the original outcome after reviewing the current Library. This will not resend the action.')=>show(message,null,null,true),
     cancel(){finish(false);},
     sync(){
       for(const button of reviewButtons){button.hidden=!unknownLibraryOriginal(panel.client);button.disabled=panel.working;}
     },
   };
+}
+
+export function renderOriginalReview(host,review,paint){
+  if(review.categories.length){
+    const list=document.createElement('ol');
+    for(const category of review.categories){
+      const name=document.createElement('li');name.textContent=category.name;list.append(name);
+    }
+    host.append(list);
+  }
+  for(const item of [...review.items,...review.rotations]){
+    const row=document.createElement('details'),title=document.createElement('summary');
+    title.textContent=[item.product,item.name,item.trashed||item.hidden||item.purged?'Deleted':'Saved',
+      item.categoryName,item.private||item.ownership?.private?'Private':null,...(item.tags??[]).map(tag=>'#'+tag)].filter(Boolean).join(' · ');
+    row.append(title);
+    row.addEventListener('toggle',()=>{
+      if(!row.open){row.replaceChildren(title);return;}
+      if(row.childElementCount>1)return;
+      if(item.definition){
+        const timing=document.createElement('p');
+        timing.textContent=`Every ${item.definition.frequency_minutes} minutes for ${item.definition.duration_minutes} minutes`;
+        row.append(timing);
+      }
+      for(const {message} of item.definition?.entries??[item]){
+        const preview=document.createElement('div');preview.className='board';row.append(preview);paint(preview,message);
+      }
+    });
+    host.append(row);
+  }
 }

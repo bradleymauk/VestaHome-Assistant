@@ -90,8 +90,8 @@ publication outcome. A failed publication Activity handoff can retry only its
 metadata. The HA bus does not acknowledge Recorder commits. If the process
 stops after the bus accepts an event and before SQLite records the handoff,
 Recorder can receive the same `activity_id` again. Automations and attached
-scripts do not replay. Explicit content restore clears pending notifications
-in the restored copy.
+scripts do not replay. Offline export verification leaves pending deliveries
+unchanged and emits no Activity.
 
 Successful physical reads establish an in-memory observation baseline. First and
 unchanged reads are quiet; acknowledgements seed readback suppression. Physical

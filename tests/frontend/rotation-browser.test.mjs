@@ -1,4 +1,5 @@
 import test from 'node:test';
+import './library-session.mjs';
 import assert from 'node:assert/strict';
 import {RotationBrowser,ROTATION_BROWSER_PAGE_SIZE} from '../../custom_components/vestahome/frontend/rotation-browser.js';
 import {RotationEditor} from '../../custom_components/vestahome/frontend/rotation-editor.js';
@@ -92,9 +93,9 @@ test('Direct Note Stop uses the exact reviewed run and only reads after a lost r
 }));
 
 test('Note Rotation admits the selected compatible target and retires a held reply after reselection',async()=>{
-  const first={entry_id:'note-one',name:'One',publication_mode:'direct'};
-  const second={entry_id:'note-two',name:'Two',publication_mode:'direct'};
-  const differentMode={entry_id:'note-connected',name:'Connected',publication_mode:'connected',shared_board:id(9)};
+  const first={entry_id:'note-one',product:'Note',name:'One',publication_mode:'direct'};
+  const second={entry_id:'note-two',product:'Note',name:'Two',publication_mode:'direct'};
+  const differentMode={entry_id:'note-connected',product:'Note',name:'Connected',publication_mode:'connected',shared_board:id(9)};
   const physicalTarget=first,calls=[];
   let release;
   const hass={user:{id:'rotation-owner',is_admin:true},connection:{connected:true},callWS(wire){
@@ -305,22 +306,25 @@ for(const stale of [false,true])test(`A ${stale?'stale':'verified late'} Rotatio
   assert.equal(editor.pending,stale?pending:null);
   assert.deepEqual(requests,['rotation_publish_original','target_observed','rotation_publish_original']);
 }));
-function fixture(count=2){
-  const message={version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))},definition={version:1,frequency_minutes:5,duration_minutes:20,entries:[1,2].map(n=>({id:id(n),board:id(99),message,transition:null}))};
+function fixture(count=2,note=false){
+  const rows=note?3:6,columns=note?15:22;
+  const message={version:1,rows,columns,bits:Array.from({length:rows},()=>Array(columns).fill('Blank'))};
+  const definition={...(note?{version:2,product:'Note'}:{version:1}),frequency_minutes:5,duration_minutes:20,
+    entries:[1,2].map(n=>({id:id(n),board:id(99),message,transition:null}))};
   const items=Array.from({length:count},(_,n)=>({id:id(n+10),revision:'3',name:'Rotation '+n,category_id:id(3),created_utc:'2026-11-03T14:00:00Z',author:'Alex',author_accent:'#f59e0b',can_edit:true,trashed:false,definition})),calls=[],host=recordNode(),editor={active:true,epoch:1,entries:[{draft:'preserved'}],savedSelect:{value:''},rotationsNav:{open:true},navigation:{selected:'',items,byCategory:new Map([[id(3),items]])},
-    owner:{working:false,client:{unresolved:false,async mutate(command,args){calls.push({command,args});return {status:'committed'};}},workspace:{values:new Set(['Blank'])},board(host,message){assert.equal(message.bits.length,6);host.dataset.rendered='';}},
+    owner:{working:false,client:{unresolved:false,async mutate(command,args){calls.push({command,args});return {status:'committed'};}},workspace:{values:new Set(['Blank'])},board(host,message){assert.equal(message.bits.length,rows);assert.equal(message.bits[0].length,columns);host.dataset.rendered='';}},
     async request(op,args){calls.push({op,args});return structuredClone(op==='rotation_get_batch'?{generation:args.generation,entries:args.identities.map(identity=>items.find(row=>row.id===identity))}:items.find(row=>row.id===args.identity));},selectSaved(){calls.push('selection');browser.sync();},load(){calls.push('edit');},retryRotationBrowse(){calls.push('refresh');},async refreshSources(){calls.push('refresh');},async run(action){this.owner.working=true;try{await action(()=>{if(this.retired)throw Error('retired');});}finally{this.owner.working=false;browser.sync();}}};
   Object.assign(editor.navigation,{loaded:true,collection:id(100),generation:'1',policyRevision:'1'});editor.owner.client.ownedPolicy=async()=>({collection:editor.navigation.collection,generation:editor.navigation.generation,policy_revision:editor.navigation.policyRevision});const browser=new RotationBrowser(editor,host);editor.browser=browser;editor.browse=RotationEditor.prototype.browse;return {browser,editor,host,items,calls};
 }
 
-async function backfillFixture(note=false){
-  const value=fixture(24),{browser,editor,items}=value,nav=editor.navigation,owner=editor.owner;
+async function backfillFixture(note=false,count=24){
+  const value=fixture(count,note),{browser,editor,items}=value,nav=editor.navigation,owner=editor.owner;
   for(const item of items){Object.assign(item,{kind:'rotation',deleted_utc:null,private:false,available:true,tags:[],ownership:{private:false}});item.occurrences=item.definition.entries.map(entry=>({id:entry.id,board:entry.board,private:false,synced:true,last_saver:null}));}
   nav.selected=id(3);nav.categories=[];
   if(note){
     editor.note={};
+    editor.product='Note';
     editor.render=()=>{};
-    editor.applyNoteRotationReceipt=RotationEditor.prototype.applyNoteRotationReceipt;
     nav.categories=[{id:id(3)},{id:id(4)}];
   }
   nav.update=(_categories,rows,scope)=>{Object.assign(nav,scope,{items:rows});nav.byCategory.set(id(3),rows.filter(row=>row.category_id===id(3)));};
@@ -331,10 +335,45 @@ async function backfillFixture(note=false){
   value.move=async index=>{
     const prior=nav.items.find(row=>row.id===items[index].id),{definition,occurrences,...metadata}=prior,row={...metadata,revision:'4',category_id:id(4)},base=nav.generation;
     generation=String(BigInt(base)+1n);
-    return RotationEditor.prototype.applyBrowseRotationDelta.call(editor,{generation,affected:null,references:[{id:row.id,revision:'4'}],delta:{format:1,collection:id(100),base_generation:base,generation,policy_revision:'1',category_order:null,entries:[],rotations:[row],definition_unchanged:true}},prior,id(4),()=>{});
+    const source={id:prior.id,revision:prior.revision,category_id:prior.category_id,trashed:false,can_edit:true};
+    return RotationEditor.prototype.applyBrowseRotationDelta.call(editor,{generation,affected:null,references:[{id:row.id,revision:'4'}],delta:{format:1,collection:id(100),base_generation:base,generation,policy_revision:'1',category_order:null,entries:[],rotations:[row],definition_unchanged:true}},source,id(4),()=>{});
   };
   return value;
 }
+
+for(const note of [false,true])for(const action of ['rename','delete'])test(`${note?'Note':'Flagship'} editor ${action} retains the active window, counts and unaffected occurrences`,()=>withRecordDom(async()=>{
+  const {browser,editor,items,calls}=await backfillFixture(note,3),nav=editor.navigation,prior=items[0],retained=browser.records.get(items[1].id);
+  nav.window={category:id(3),counts:new Map([[id(3),12],[id(4),0]]),generation:'1',next:{generation:'1'}};
+  editor.applyBrowseRotationDelta=RotationEditor.prototype.applyBrowseRotationDelta;
+  editor.owner.client.ownedPolicy=async()=>({collection:nav.collection,policy_revision:'1',generation:'2'});
+  editor.saved={id:prior.id,revision:prior.revision,category_id:prior.category_id};
+  editor.savedSelect.value=prior.id;
+  const {definition,occurrences,...metadata}=prior,deleting=action==='delete';
+  const row={...metadata,revision:'4',...(deleting?{trashed:true,available:false,deleted_utc:'2026-11-04T10:00:00Z'}:{name:'Updated'})};
+  const result={status:'committed',generation:'2',affected:null,references:[{id:prior.id,revision:'4'}],
+    delta:{format:1,collection:nav.collection,base_generation:'1',generation:'2',policy_revision:'1',category_order:null,
+      entries:[],rotations:[row],...(!deleting?{definition_unchanged:true}:{})}};
+  if(deleting){
+    editor.owner.client.mutate=async(command,args,options)=>{
+      assert.equal(command,'rotation_delete');assert.equal(options.requestDelta,true);
+      assert.deepEqual(args,{identity:prior.id,revision:prior.revision});return result;
+    };
+    let resets=0;editor.resetDraft=()=>{resets++;};
+    await RotationEditor.prototype.delete.call(editor);
+    assert.equal(resets,1);assert.equal(editor.saved,null);assert.equal(browser.records.has(prior.id),false);
+  }else{
+    const args={identity:prior.id,category_id:prior.category_id,name:row.name};
+    const categories={collection:nav.collection,generation:'1',policyRevision:'1'};
+    assert.equal(await RotationEditor.prototype.applyRotationSaveReceipt.call(editor,result,{args,categories,prior},()=>{}),true);
+    assert.equal(browser.records.get(prior.id).name,row.name);
+    assert.deepEqual(browser.records.get(prior.id).definition,definition);
+  }
+  assert.deepEqual(calls,[]);
+  assert.equal(browser.verified.generation,'2');
+  assert.equal(browser.records.get(items[1].id).occurrences,retained.occurrences);
+  assert.equal(nav.window.next.generation,'2');
+  assert.equal(nav.window.counts.get(id(3)),deleting?11:12);
+}));
 
 for(const note of [false,true])test(`${note?'Note':'Flagship'} queued exact move receipts keep rows stable and backfill three previews in one verified batch`,()=>withRecordDom(async()=>{
   const {browser,editor,host,items,calls,move}=await backfillFixture(note),list=host.children[0],retained=list.children[5],focus=retained.querySelector('.record-row-select');
@@ -488,7 +527,7 @@ test('Changed or incomplete move proofs never advance occurrence-preview authori
     const {browser,editor,items}=fixture(1),prior=items[0];await browser.read(()=>{});
     const proof={definition_unchanged:true,collection:editor.navigation.collection,policy_revision:'1',base_generation:'1',generation:'2'};
     proof[field]=field==='definition_unchanged'?false:field==='collection'?id(900):'9';
-    browser.retainMoveDefinition(prior,{...prior,revision:'4'},false,proof);
+    browser.adoptMetadataChange(prior,{...prior,revision:'4'},proof);
     assert.equal(browser.verified.generation,'1',field);
   }
 }));

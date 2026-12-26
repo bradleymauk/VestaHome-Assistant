@@ -23,6 +23,8 @@ _OPERATIONS = frozenset(
         "library_peer_delta",
         "prepare",
         "execute",
+        "direct",
+        "reconcile_direct",
         "reconcile",
         "physical_board_import_review",
         "physical_board_import_commit",
@@ -32,6 +34,7 @@ _OPERATIONS = frozenset(
 _COMMANDS = frozenset(
     {
         "rotation_move",
+        "rotation_rename",
         "rotation_save",
         "rotation_delete",
         "rotation_restore",

@@ -1,4 +1,4 @@
-"""Registry notifications invalidate presentation, never assign or copy a room."""
+"""Observe native device names and areas without copying registry values to the catalog."""
 
 import asyncio
 import contextvars
@@ -18,10 +18,14 @@ def native_snapshot(native, rooms, collection, entities=()):
     """Capture actual device assignments and override references on the HA loop."""
     boards = tuple(sorted(native.capture(), key=lambda row: row.entry_id))
     if not boards:
-        return (), None, (), ()
+        return (), None, ()
     catalog = room_catalog(rooms, collection)
     room_ids = {row["id"] for row in catalog["rooms"]}
-    if any(row.area_id is not None and row.area_id not in room_ids for row in boards):
+    if any(
+        area is not None and area not in room_ids
+        for row in boards
+        for area in (row.area_id, getattr(row, "note_area_id", None))
+    ):
         raise LibraryError("shared_board_registry_changed")
     # Entity overrides remain independent HA state. They are never selected as
     # the device's room or written back to the registry/portable profile.
@@ -41,8 +45,7 @@ def native_snapshot(native, rooms, collection, entities=()):
         ):
             raise LibraryError("shared_board_registry_changed")
         overrides.append(row)
-    names = tuple(sorted(native.display_name_overrides(boards).items()))
-    return boards, catalog["revision"], tuple(sorted(overrides)), names
+    return boards, catalog["revision"], tuple(sorted(overrides))
 
 
 class NativeRoomObserver:
@@ -233,6 +236,7 @@ def attach(hass, library, native, rooms):
 
     async def observe(before, after, admission):
         from .board_settings_host import DATA_KEY
+        from .refresh_changes import changed
 
         owner = hass.data[DATA_KEY]
         while getattr(owner, "busy", False):
@@ -241,7 +245,22 @@ def attach(hass, library, native, rooms):
         # Tests and early composition may expose only the native read adapter.
         method = getattr(owner.management, "observe_external_rooms", None)
         if method is not None:
-            await method(before, tuple(native.capture()), admission)
+            current = tuple(native.capture())
+            retired = await method(before, current, admission)
+
+            def note_metadata(rows):
+                return tuple(
+                    (row.note_device_id, row.note_name, row.note_area_id)
+                    for row in rows
+                    if row.virtual
+                )
+
+            # The raw registry event can precede completed-receipt retirement.
+            # Notify readers again only after the new baseline is available.
+            if note_metadata(before) != note_metadata(current):
+                changed(owner, "boards", "note_current")
+            elif retired:
+                changed(owner, "boards")
 
     library.native_room_observer = observer = NativeRoomObserver(
         library,

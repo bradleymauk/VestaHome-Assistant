@@ -98,7 +98,7 @@ def original(value, color=None, *, product="Flagship"):
     }
 
 
-def page(value):
+def page(value, *, include_original_flag=True):
     return {
         "generation": str(value.generation),
         "entries": [
@@ -107,7 +107,7 @@ def page(value):
                 "name": entry.name,
                 "revision": str(entry.revision),
                 "category_id": entry.category_id,
-                "is_original": entry.is_original,
+                **({"is_original": entry.is_original} if include_original_flag else {}),
                 **wire.summary_details(entry),
             }
             for entry in value.entries

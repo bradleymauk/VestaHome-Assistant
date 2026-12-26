@@ -115,9 +115,26 @@ For sequential rotation Delete/Restore profiling, run the pinned Python with
 `-B -W error -m tools.rotation_bulk_probe --sizes 512 2500 --selections 64 128 200
 --samples 3`. The development-only probe allocates its own disposable stores,
 uses at most 64 targets per transaction and reconciles every original. Strict
-stored-payload reads remain at both admission and mutation. Lifecycle updates
-encode once and verify unchanged source/tag indexes instead of rebuilding them.
+role and revision checks use a bounded target query per batch at Prepare and
+Execute. The writer reads typed metadata for the exact selection together.
+Soft deletion and restoration preserve source and tag rows.
 See `docs/ROTATION_LIFECYCLE_PROFILE_2026-11-22.md` for results and limits.
+
+For simple edits, count application SQL calls from BEGIN through COMMIT.
+Report Prepare and Execute together for reserved writes. A direct edit has
+one write transaction. Trace instrumentation and timings must use separate
+iterations with the same product, authority, tags, source count and delta
+request. Include the role and reply checks in elapsed service time and keep
+any prior policy fetch separate. A successful direct metadata edit verifies
+roles at entry, before commit and again before returning the reply. Board
+deltas use the last verified image for display names. Count those reads
+separately from Library SQL. Exercise the attribution store in timing runs.
+Category moves and ordering leave that file unopened. Renames retain both
+the action stamp and the record stamp in the content transaction. Purge
+still needs the store to retire display stamps. Measure receipt pruning at
+the window boundary separately. See the direct-operation tests in
+`tests/test_rotation_category_removal.py` and the browser writer tests in
+`tests/frontend/owned-library-writer.test.mjs`.
 
 Offline policy/admission profiling uses the production client and bulk writer:
 `node --permission --allow-fs-read=./ --import ./tests/frontend/isolation.mjs tools/policy_admission_probe.mjs`.
@@ -227,7 +244,10 @@ entity is resolved through its stable registry identity after renames.
 Removed/unavailable selections remain visible for explicit replacement/clearing.
 
 For an action that itself publishes, call `vestahome.publish_from_action` with
-`entry_id` and a complete logical `message` object (or its portable JSON string).
+`entry_id`, a unique `operation` UUID and a complete logical `message` object
+(or its portable JSON string). Retain the UUID for this attempt. To check it
+without dispatch, supply the same entry and UUID, omit the message and set
+`original_only` to true. Only a confirmed original returns success.
 The bridge requires trusted action-origin context, uses the normal publisher,
 Quiet Hours/role/rotation admission and records Assistant as the new publisher.
 Its follow-up action is suppressed across targets. Independent manual/scheduled
@@ -257,27 +277,39 @@ The original revision/files baseline remains unchanged. The existing explicit
 tools/import_contracts.py --source command reads only these reviewed text paths
 from the source checkout and verifies every hash before writing snapshots or
 generated labels. --check verifies the resulting checked-in evidence offline.
-Overrides must be retired into a future reviewed commit pin; importing never
-updates hashes automatically and this does not permit a protocol baseline refresh.
+After the reviewed Windows sources are committed, bind those labels to the
+full commit ID using the authenticated importer from the Assistant root.
 
-Independent Python/Home Assistant implementation for Vestaboard Flagship,
+```sh
+python -B -W error tools/import_contracts.py --source <windows-checkout> --label-revision <full-commit-id>
+python -B -W error tools/import_contracts.py --check
+```
+
+Review the label diff, source snapshots and lock together. The importer
+records the source commit in `textResourceRevision` and the individual
+hashes in `textResourceOverrides`. The latter remain necessary because the
+protocol baseline has its own revision. A label refresh leaves it intact.
+
+Independent Python/Home Assistant implementation for Vestaboard Flagship and Note,
 governed by VestaHome's shared logical contracts. It does not load .NET code.
 
 Templates functionality is deferred and its Library tab is hidden in both
 products. The retained [template owners](TEMPLATE_PRESETS.md), compilers,
-mixed-recovery transactions and four-store backups preserve existing data; they
+mixed-recovery transactions and sealed content exports preserve existing data. They
 do not expose an active Templates or mixed-template Deleted interface. Source/data
 editors and AI remain deferred; no live installation or full desktop parity is implied.
 
 This is a development foundation, **not a HACS release or ready for live use**.
 
-The fresh role-bound Library backend uses schema nine with atomic ownership,
-privacy and archive lineage; group-scoped names; and guarded v2 browser/client
-operations on the normal retained worker. Core and Python share strict ownership
+The fresh role-bound Library uses schema 24 (optimized) with atomic ownership,
+privacy, archive lineage and guarded v2 browser/client operations on the retained
+worker. Active Rotation names are unique per product and effective owner,
+including aliases. Deleted Rotations release their names. The same checks
+apply to name review, save, restore and automatic merge. Core and Python share strict ownership
 metadata vectors. Read-only clients may receive private data, while server writes
 enforce current role and ownership. Everyone can view Quiet Hours; only Admin or
-the HA controller can edit them. Fresh setup exclusively creates Library schema 18 (optimized)
-content and empty role authority in a new directory. Existing connected stores require their
+the HA controller can edit them. Fresh setup creates the Library
+and empty role authority in a new directory. Existing connected stores require their
 canonical policy. Reviewed enrollment creates a User group and reconnect preserves
 its role. The HA
 Users screen supports reviewed role/link/replacement/approval and restore
@@ -294,8 +326,8 @@ spec/connected-library-v2.md and spec/connected-identity-integration-v2.md.
 Portable shared preferences have an explicitly composed backend with complete
 versioned profiles, revision-checked updates and retained original outcomes.
 The approved client carrier binds settings to the exact resumed principal and
-per-board profile permissions. Combined content bundle four preserves settings
-and originals through explicit restore/activation. An explicitly composed private
+per-board profile permissions. The sealed content export includes shared settings
+and originals for offline verification. An explicitly composed private
 participant now persists native bindings, receives credentials/removals and returns
 metadata-only original receipts on the exact approved carrier. It is not encrypted
 at rest; ordinary HA backups may contain board credentials. Content bundles exclude
@@ -318,7 +350,7 @@ records traced boundaries, the confirmed BACK-110 shutdown follow-up and focused
 frontend consolidation work. Repository Issues own the active backlog; TODO is
 an index and historical archive.
 
-The role-bound paired Library uses owned merge on schema 18 (optimized). Backup and
+The role-bound paired Library uses owned merge on schema 24 (optimized). Backup and
 attribution maintenance include its exact original outcomes in the Library
 snapshot, even when an operation leaves the content generation unchanged.
 The pinned v1 adoption codec remains historical interoperability evidence.
@@ -369,24 +401,28 @@ do not recreate missing stores. Setup, activation, pairing approval and Resume
 remain separate.
 
 Installation, the retained Library backup worker, and the offline operator
-require Library schema 18 (optimized). The paired interop peer uses the installed catalog.
-Fresh creation installs schema 18 (optimized) and its scoped indexes directly.
-Storage, startup corruption, and catalog transaction fault tests use the
-installed schema 18 (optimized). Header refusal tests check that retired headers are
-preserved. Catalog wire tests use the installed role-bound v2 commands for
+require Library schema 24 (optimized). Fresh creation installs the metadata,
+definition and index tables directly. There is no migration. The paired
+interop peer uses the installed catalog. Storage and fault tests use the
+same layout. Header refusal tests check that retired headers are preserved.
+For both products, deny definition payload reads and writes while testing
+rename, move, bulk soft delete and restore, and category removal. Check that
+changes to source links invalidate metadata admission and that startup and
+backup validation reject inconsistent definitions. Check exact original
+lookup after a lost reply and rollback of generation and receipts on failure.
+Catalog wire tests use the installed role-bound v2 commands for
 variants, replacement, and original-outcome recovery. The current gateway
 tests also verify that retired Library read, mutation, and adoption frames
 cannot enter its worker. Historical pinned vectors remain authenticated.
-Saved edits, Board
-lifecycle changes, forward and backward windows, and concurrent, expired, and
-restored Library receipts run against the installed schema in the current tests.
-Current socket
-tests cover page cancellation, read-only SQLite previews, and original recovery
+Tests exercise Saved edits, Board lifecycle changes, forward and backward
+windows, receipt expiry and original lookup after reopening the same store.
+Socket tests cover page cancellation, read-only SQLite previews and original recovery
 for Note and Flagship. Installed HA uses the role-bound Library gateway
 and returns an authenticated refusal to older adoption probes.
-Managed gateway startup opens Library schema 18 (optimized) and the private schema-1
-SQLite provisioning journal. Backup, validation and restore use the current
-[content bundle contract](CONTENT_BACKUP.md).
+Managed gateway startup opens Library schema 24 (optimized) and the private
+SQLite provisioning journal. The [content bundle contract](CONTENT_BACKUP.md)
+defines offline export, validation and attribution maintenance. The provisioning
+journal and HA config entries remain outside that export.
 
 The installed Library crash tests submit browser commands for Note
 and Flagship. The child process interrupts real SQLite commits on disposable
@@ -507,12 +543,10 @@ the pinned runtime and `tools/check_gateway_discovery.py --vectors <explicit-fil
 Actual installed HTTPS/discovery acceptance and the isolated HA view tests remain
 separate from the socket-free foundation gate.
 
-BACK-055's unregistered gateway authorization foundation is described in
-[architecture](ARCHITECTURE.md#unregistered-gateway-authorization-foundation-back-055).
-It now has private durable approval storage and restart-safe, explicit activation,
-but adds no pairing endpoint or synchronization. Its foundation tests run in the
-offline gate below; the authored real-HA identity tests require
-the separate isolated Linux lane, not an owner's installation or credentials.
+See the [BACK-055 gateway authorization boundary](ARCHITECTURE.md#gateway-principal-and-private-authorization-foundation-back-055)
+for trusted principal resolution, durable approval storage and restart checks.
+Foundation tests run in the offline gate below. Real HA identity tests require
+the separate isolated Linux lane with synthetic credentials.
 
 An unregistered typed Pair/Resume/Unpair binding consumer also has an explicit
 candidate-vector checker. It takes `--vectors` and `--sha256` arguments via
@@ -560,8 +594,10 @@ independently expected restore-checkpoint comparison. It has no installed identi
 adapter or independent checkpoint persistence provider; mutable ledger/checkpoint
 composition remains gated. See [identity ownership](ARCHITECTURE.md#offline-persistent-coordinatorhistory-owner-back-055).
 
-The internal [content backup boundary](CONTENT_BACKUP.md) covers Library,
-Templates, History and Schedule together with their registered participants.
+The internal [content backup boundary](CONTENT_BACKUP.md) covers Library
+including template state, roles, shared settings, attribution and the
+registered `publication.sqlite3` database with Board Settings, Current,
+History, Schedule, Rotation execution, original outcomes and pending Activity.
 The content bundle is a sealed export for offline verification and attribution
 retention review. A sealed export cannot start as an active Library.
 The package-owned offline `content_admin` module exposes the maintenance workflow
@@ -619,7 +655,7 @@ native Home Assistant validation have separate coverage.
 
 Library/storage changes additionally require the network-free synthetic scale gate:
 `python -B -W error tools/validate_library_storage.py`. It uses owned temporary
-1k/2k/2.5k Library schema 18 (optimized) stores for each product and runs in the Windows and Linux
+1k/2k/2.5k Library schema 24 (optimized) stores for each product and runs in the Windows and Linux
 scale lanes. The gate uses the current browser protocol and packaged Color Field.
 See [storage validation](LIBRARY_STORAGE_VALIDATION.md) for measurements,
 abrupt-process recovery evidence, limits and remaining admission work.
@@ -720,6 +756,8 @@ network/file-log isolation are documented in
 [HA test environment](HA_TEST_ENVIRONMENT.md). The ordinary foundation gate
 still runs without HA. Installing dependencies requires public package-download
 access; the actual HA test process forbids external network/DNS/service access.
+Use the [native target selection](HA_TEST_ENVIRONMENT.md#native-device-routing-and-calendar-selection)
+for isolated sibling trigger, room and calendar name verification.
 
 An additional optional Linux-only HTTP/frontend gate installs one separately
 reviewed HA asset wheel after the socket-free suite. It serves disposable HA on

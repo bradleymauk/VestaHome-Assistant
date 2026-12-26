@@ -2,9 +2,11 @@
 
 import asyncio
 import json
+import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -12,12 +14,13 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
+from custom_components.vestahome import content_backup, rotation_run_records
 from custom_components.vestahome.connected_library_authority import ConnectedAuthority, ServerActor
 from custom_components.vestahome.connected_library_repository import ConnectedLibraryRepository
 from custom_components.vestahome.connected_library_wire import dispatch
 from custom_components.vestahome.connected_role_store import ConnectedRoleStore
-from custom_components.vestahome.domain import rotation_run_json
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
+from custom_components.vestahome.domain.history import HistoryError
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.domain.rotation_execution import (
     RunError,
@@ -31,6 +34,7 @@ from custom_components.vestahome.domain.rotations import (
     RotationEntry,
     RotationTiming,
 )
+from custom_components.vestahome.history_installation import HistoryInstallation
 from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.rotation_run_records import (
@@ -38,6 +42,7 @@ from custom_components.vestahome.rotation_run_records import (
     RotationConflict,
     RotationOriginalArchived,
     RotationRuns,
+    insert_run,
 )
 from custom_components.vestahome.rotation_runtime import RotationRuntime, RotationSourceUnavailable
 from tests.test_connected_library import Fence, live
@@ -108,6 +113,12 @@ class RotationRuntimeFixture:
             admission=live,
             before_commit=before_commit,
         )
+
+    def history_sql(self, statement, values=()):
+        with closing(
+            sqlite3.connect(self.path.with_name("publication.sqlite3"), autocommit=True)
+        ) as connection:
+            return connection.execute(statement, values).fetchone()
 
     def change(self, command, arguments):
         def send(request):
@@ -284,14 +295,10 @@ class RotationRuntimeTests(RotationRuntimeFixture, unittest.IsolatedAsyncioTestC
         retained = replace(invalid, revision=1, status=RunStatus.INTERRUPTED)
 
         def restore(records):
-            records.connection.execute(
-                "INSERT INTO rotation_runs VALUES(?,?,?,?)",
-                (
-                    str(invalid.id),
-                    str(invalid.target),
-                    hashlib.sha256(rotation_run_json.to_json(invalid).encode()).digest(),
-                    rotation_run_json.to_json(retained),
-                ),
+            insert_run(
+                records,
+                retained,
+                hashlib.sha256(rotation_run_json.to_json(invalid).encode()).digest(),
             )
 
         await self.call(self.store._write, restore)
@@ -343,6 +350,14 @@ class RotationRuntimeTests(RotationRuntimeFixture, unittest.IsolatedAsyncioTestC
         active = replace(self.run, definition=BoardRotation(self.run.definition.entries[:2]))
         await self.call(self.store.admit, active)
         await self.call(self.delete, self.items[1].id, self.items[1].revision)
+        projected = await self.call(self.store.original, active.id)
+        self.assertEqual(projected.status, RunStatus.INTERRUPTED)
+        self.assertIsNone(await self.call(self.store.active_status, active.target))
+        await self.call(self.delete, self.items[0].id, self.items[0].revision)
+        self.assertEqual(await self.call(self.store.original, active.id), projected)
+        # The Library commit leaves execution rows untouched. The next execution
+        # write folds terminal status into its own retention transaction.
+        await self.call(self.store.end, active.id, RunStatus.COMPLETED)
         count = await self.call(
             lambda: self.transaction(
                 lambda records: records.connection.execute(
@@ -355,9 +370,8 @@ class RotationRuntimeTests(RotationRuntimeFixture, unittest.IsolatedAsyncioTestC
         with self.assertRaises(RotationOriginalArchived) as original:
             await self.call(self.store.original, identities[0])
         self.assertEqual(original.exception.original[0], str(identities[0]))
-        self.assertEqual(
-            (await self.call(self.store.original, active.id)).status, RunStatus.INTERRUPTED
-        )
+        self.assertEqual(await self.call(self.store.original, active.id), projected)
+        self.assertEqual(self.sent, [])
         await self.call(self.library.validate_startup)
 
     async def test_deletion_during_claim_drains_ack_or_preserves_uncertainty_without_replay(self):
@@ -469,6 +483,30 @@ class RotationRuntimeTests(RotationRuntimeFixture, unittest.IsolatedAsyncioTestC
             await task
         self.assertEqual(len(self.sent), 4)
 
+    async def test_failed_rotation_does_not_block_unrelated_schedules_or_run_its_own(self):
+        from unittest.mock import patch
+
+        other = uuid4()
+        self.runtime.clocks[self.run.target] = (self.run.id, 0)
+        executed = []
+
+        async def fail(*_args):
+            raise OSError("synthetic target failure")
+
+        async def observe(target, advance):
+            if advance is not None:
+                await advance()
+            executed.append(target)
+
+        with patch.object(self.runtime, "_tick_target", fail), self.assertRaises(RunError):
+            await self.runtime.tick(
+                {
+                    self.run.target: lambda advance: observe(self.run.target, advance),
+                    other: lambda advance: observe(other, advance),
+                }
+            )
+        self.assertEqual(executed, [other])
+
     async def test_preflight_skip_retires_source_even_when_available_again(self):
         skipped = self.run.definition.entries[0].board_id
         attempts = []
@@ -507,18 +545,118 @@ class RotationRuntimeTests(RotationRuntimeFixture, unittest.IsolatedAsyncioTestC
 
     async def _check_restart(self):
         await self.call(self.store.admit, self.run)
-        await self.call(self.store.claim, self.run.id, 0)
-        await self.runtime.initialize()
-        result = await self.runtime.start(self.run)
+        claimed = await self.call(self.store.claim, self.run.id, 0)
+        reopened = ConnectedLibraryRepository(self.path, self.library.text)
+        await self.call(reopened.validate_startup)
+
+        row = await self.call(
+            self.transaction,
+            lambda records: records.connection.execute(
+                "SELECT r.revision, s.slot, s.entry_id, s.outcome "
+                "FROM rotation_runs r JOIN rotation_run_slots s ON s.run_id=r.id WHERE r.id=?",
+                (str(self.run.id),),
+            ).fetchone(),
+            repository=reopened,
+        )
+        self.assertEqual(row, (claimed.revision, 0, str(claimed.last.entry), "claimed"))
+        reopened_store = RotationRuns(
+            partial(self.transaction, repository=reopened), self.store.available
+        )
+        resumed = RotationRuntime(reopened_store, self.call, self.publish, self.authorize)
+        self.addAsyncCleanup(resumed.close)
+        await resumed.initialize()
+        result = await resumed.start(self.run)
         self.assertEqual(result.status, RunStatus.UNCERTAIN)
+        self.assertEqual(result.last, claimed.last)
         self.assertEqual(self.sent, [])
         with self.assertRaises(RunError):
-            await self.runtime.start(replace(self.run, id=uuid4()))
+            await resumed.start(replace(self.run, id=uuid4()))
         with self.assertRaises(RunError):
-            await self.runtime.publish_single(
+            await resumed.publish_single(
                 self.run.target, self.run.group, lambda: self.publish(self.run, result.last)
             )
         self.assertEqual(self.sent, [])
+
+    async def test_missing_immutable_definition_closes_startup_readiness(self):
+        await self.runtime.start(self.run)
+        (payload,) = await self.call(
+            self.history_sql,
+            "DELETE FROM rotation_run_definitions WHERE run_id=? RETURNING payload",
+            (str(self.run.id),),
+        )
+        try:
+            reopened = HistoryInstallation(self.path.with_name("publication.sqlite3"))
+            with self.assertRaisesRegex(HistoryError, "invalid_history_store"):
+                await self.call(reopened.validate_startup)
+            with self.assertRaisesRegex(HistoryError, "history_not_admitted"):
+                await self.call(lambda: reopened.repository)
+        finally:
+            await self.call(
+                self.history_sql,
+                "INSERT INTO rotation_run_definitions VALUES(?,?)",
+                (str(self.run.id), payload),
+            )
+
+    async def test_missing_registered_rotation_history_never_becomes_an_empty_original_store(self):
+        await self.runtime.start(self.run)
+        original = await self.call(self.store.original, self.run.id)
+        self.assertEqual(len(self.sent), 1)
+
+        def move_registered_store_and_read_original():
+            files = (
+                self.path.with_name("publication.sqlite3"),
+                self.path.with_name("publication.sqlite3.registered"),
+            )
+            held_files = tuple(path.with_name(path.name + ".held") for path in files)
+            for path, held in zip(files, held_files, strict=True):
+                path.rename(held)
+            try:
+                reopened = ConnectedLibraryRepository(self.path, self.library.text)
+                reopened.validate_startup()
+                store = RotationRuns(
+                    partial(self.transaction, repository=reopened), self.store.available
+                )
+                with self.assertRaisesRegex(LibraryStorageError, "rotation_history_unavailable"):
+                    store.original(self.run.id)
+                self.assertFalse(any(path.exists() for path in files))
+            finally:
+                for path, held in zip(files, held_files, strict=True):
+                    held.rename(path)
+            restored = ConnectedLibraryRepository(self.path, self.library.text)
+            restored.validate_startup()
+            return RotationRuns(
+                partial(self.transaction, repository=restored), self.store.available
+            ).original(self.run.id)
+
+        self.assertEqual(await self.call(move_registered_store_and_read_original), original)
+        self.assertEqual(len(self.sent), 1)
+
+    async def test_claim_and_settlement_write_only_execution_rows(self):
+        await self.call(self.store.admit, self.run)
+        statements = []
+
+        def traced(operation, *, write):
+            def observe(records):
+                connection = records.connection
+                connection.set_trace_callback(statements.append)
+                try:
+                    return operation(records)
+                finally:
+                    connection.set_trace_callback(None)
+
+            return self.transaction(observe, write=write)
+
+        store = RotationRuns(traced, self.store.available)
+        claim = await self.call(store.claim, self.run.id, 0)
+        settled = await self.call(store.settle, self.run.id, 0, SlotOutcome.PUBLISHED, claim=claim)
+        mutations = [
+            statement for statement in statements if statement.startswith(("INSERT", "UPDATE"))
+        ]
+        self.assertTrue(any("rotation_run_slots" in statement for statement in mutations))
+        self.assertTrue(any("rotation_runs" in statement for statement in mutations))
+        self.assertFalse(any("rotation_run_definitions" in statement for statement in mutations))
+        self.assertEqual(settled.definition, self.run.definition)
+        self.assertEqual(settled.last.outcome, SlotOutcome.PUBLISHED)
 
     async def test_uncertain_acknowledgement_is_revision_bound_and_never_resends(self):
         await self.call(self.store.admit, self.run)
@@ -585,12 +723,17 @@ class RotationRuntimeTests(RotationRuntimeFixture, unittest.IsolatedAsyncioTestC
         await self.runtime.close()
 
     async def test_acknowledged_slot_remains_published_when_the_observer_fails(self):
-        async def fail(_run, _slot):
+        def fail():
             raise RuntimeError("Synthetic observer failure")
 
-        self.runtime.acknowledged = fail
-        with self.assertRaises(RuntimeError):
-            await self.runtime.start(self.run)
+        async def publish(run, slot):
+            await self.publish(run, slot)
+            return fail
+
+        self.runtime.publish = publish
+        with self.assertLogs("custom_components.vestahome.rotation_runtime", level="ERROR"):
+            result = await self.runtime.start(self.run)
+        self.assertEqual(result.last.outcome, SlotOutcome.PUBLISHED)
         original = await self.call(self.store.original, self.run.id)
         self.assertEqual(original.last.outcome, SlotOutcome.PUBLISHED)
         await self.runtime.tick()
@@ -618,14 +761,45 @@ class RotationRuntimeTests(RotationRuntimeFixture, unittest.IsolatedAsyncioTestC
         self.assertEqual(
             len(await self.call(self.store.history, 1000)), RETAINED_TERMINAL_PAYLOADS + 1
         )
+        self.assertEqual((await self.call(self.store.history, 1))[0].id, candidate.id)
+        for sql, index in (
+            (
+                "SELECT id FROM rotation_runs ORDER BY started_utc DESC,id LIMIT 1",
+                "rotation_runs_recent",
+            ),
+            ("SELECT id FROM rotation_runs WHERE status='active'", "rotation_runs_open"),
+            (
+                "SELECT at_utc FROM rotation_run_slots WHERE run_id='sample' "
+                "AND outcome='published' ORDER BY slot LIMIT 1",
+                "rotation_run_slots_published",
+            ),
+        ):
+            plan = await self.call(
+                self.transaction,
+                lambda records, sql=sql: records.connection.execute(
+                    "EXPLAIN QUERY PLAN " + sql
+                ).fetchall(),
+                write=False,
+            )
+            self.assertTrue(any(index in detail for _, _, _, detail in plan), plan)
         with self.assertRaises(RotationOriginalArchived) as expired:
             await self.call(self.store.original, oldest.id)
         self.assertEqual(expired.exception.original[0], str(oldest.id))
+        self.assertIsNone(
+            await self.call(
+                self.transaction,
+                lambda records: records.connection.execute(
+                    "SELECT 1 FROM rotation_run_slots WHERE run_id=? UNION ALL "
+                    "SELECT 1 FROM rotation_run_definitions WHERE run_id=?",
+                    (str(oldest.id), str(oldest.id)),
+                ).fetchone(),
+            )
+        )
         with self.assertRaises(RotationOriginalArchived):
             await self.call(self.store.admit, oldest)
-        backup = self.path.with_name("backup.sqlite3")
-        await self.call(self.library.backup, backup)
-        recovered = ConnectedLibraryRepository(backup, self.library.text)
+        backup = self.path.parent.parent / "backup"
+        await self.call(content_backup.backup, self.path.parent, backup)
+        recovered = ConnectedLibraryRepository(backup / self.path.name, self.library.text)
         await self.call(recovered.validate_startup)
         restored = RotationRuns(
             partial(self.transaction, repository=recovered), self.store.available
@@ -645,37 +819,26 @@ class RotationRuntimeTests(RotationRuntimeFixture, unittest.IsolatedAsyncioTestC
 
     async def test_startup_reuses_a_run_decode_only_within_one_snapshot(self):
         await self.runtime.start(self.run)
+        history = self.library._rotation_history()
         with patch.object(
-            rotation_run_json, "from_json", wraps=rotation_run_json.from_json
+            rotation_run_records, "_decode_record", wraps=rotation_run_records._decode_record
         ) as decode:
-            await self.call(self.library.validate_startup)
+            await self.call(history.validate_startup)
             self.assertEqual(decode.call_count, 1)
-            await self.call(self.library.validate_startup)
+            await self.call(history.validate_startup)
             self.assertEqual(decode.call_count, 2)
 
     async def test_scalar_projection_corruption_is_rejected_at_startup(self):
         await self.runtime.start(self.run)
-        await self.call(
-            self.transaction,
-            lambda records: records.connection.execute(
-                "UPDATE rotation_runs SET target=?", (str(uuid4()),)
-            ),
-            write=True,
-        )
-        reopened = ConnectedLibraryRepository(self.path, self.library.text)
-        with self.assertRaisesRegex(LibraryStorageError, "invalid_library_store"):
+        await self.call(self.history_sql, "UPDATE rotation_runs SET target=?", (str(uuid4()),))
+        reopened = HistoryInstallation(self.path.with_name("publication.sqlite3"))
+        with self.assertRaisesRegex(HistoryError, "invalid_history_store"):
             await self.call(reopened.validate_startup)
-        with self.assertRaisesRegex(LibraryStorageError, "catalog_startup_required"):
-            await self.call(
-                self.transaction, lambda _records: None, write=False, repository=reopened
-            )
+        with self.assertRaisesRegex(HistoryError, "history_not_admitted"):
+            await self.call(lambda: reopened.repository)
         # Restore only this fixture's deliberately corrupted scalar projection
         # so normal owned shutdown can still validate and drain the test store.
         await self.call(
-            self.transaction,
-            lambda records: records.connection.execute(
-                "UPDATE rotation_runs SET target=?", (str(self.run.target),)
-            ),
-            write=True,
+            self.history_sql, "UPDATE rotation_runs SET target=?", (str(self.run.target),)
         )
         await self.call(reopened.validate_startup)

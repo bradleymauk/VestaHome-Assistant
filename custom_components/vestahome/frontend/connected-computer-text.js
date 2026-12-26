@@ -43,7 +43,7 @@ export const CONNECTED_COMPUTER_TEXT=Object.freeze({
   forget:'forget computer',forgetTitle:'Forget this computer?',confirmForget:'forget computer',
   forgetWarning:'Remove this revoked computer from the Computers list. Connecting it again requires a new pairing. Existing content, authorship and recovery records are retained.',
   reviewTitle:'Review computer access',checkOriginal:'check original result',
-  privateWarning:'These computers will share ownership of saved boards, private content, Trash and schedules. VestaHome Assistant will still hide private content.',
+  privateWarning:'Linked computers share ownership of saved Boards, Rotations, Deleted items and schedules, including private content. Home Assistant administrators can manage private Library items without making them public.',
   replaceWarning:'The source computer will lose access. Its existing records and authorship will be preserved. Schedules are not replayed.',
   groupWarning:'A role change applies to every computer in this ownership group.',
   hold:'Restored access needs review. Releasing this hold keeps auto-approval off and requires fresh approval of every computer.',

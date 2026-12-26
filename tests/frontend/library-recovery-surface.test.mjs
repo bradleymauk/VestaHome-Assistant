@@ -6,15 +6,15 @@ import {recordNode,withRecordDom} from './record-test-dom.mjs';
 function fixture(){
   const root=recordNode('dialog'),layout=recordNode(),footer=recordNode('footer'),error=recordNode('p'),status=recordNode('p'),outcome=recordNode(),original=recordNode('button'),target=recordNode('button'),scope={activeElement:null};
   error.dataset.error='';status.dataset.status='';outcome.className='outcome';outcome.hidden=true;original.dataset.reconcile='';outcome.append(original);footer.append(error,status);root.append(layout,footer,outcome);root.open=true;root.getRootNode=()=>scope;
-  const surface=installLibraryRecoverySurface(root,layout,{label:'Library recovery',focusTarget:()=>target});surface.sync();
+  const surface=installLibraryRecoverySurface(root,footer,{label:'Library recovery',focusTarget:()=>target});surface.sync();
   return {root,layout,footer,error,status,outcome,original,target,scope,...surface};
 }
 
-test('Recovery rehosts the same live nodes in content, keeping handlers and an empty action footer',()=>withRecordDom(()=>{
+test('Recovery rehosts the same live nodes in the action footer and keeps handlers',()=>withRecordDom(()=>{
   const value=fixture();let checks=0;value.original.onclick=()=>checks++;
-  assert.equal(value.host.parentElement,value.layout);assert.equal(value.host.attributes.role,'region');assert.equal(value.host.attributes['aria-label'],'Library recovery');
+  assert.equal(value.host.parentElement,value.footer);assert.equal(value.host.attributes.role,'region');assert.equal(value.host.attributes['aria-label'],'Library recovery');
   for(const node of [value.error,value.status,value.outcome])assert.equal(node.parentElement,value.host);
-  assert.equal(value.footer.children.length,0);assert.equal(value.host.hidden,true);
+  assert.equal(value.footer.children.length,1);assert.equal(value.host.hidden,true);
   value.outcome.hidden=false;value.sync();assert.equal(value.host.hidden,false);assert.equal(checks,0);
   value.original.click();assert.equal(checks,1);
 }));

@@ -5,40 +5,36 @@ import hashlib
 import hmac
 import json
 import re
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from uuid import uuid4
 
 from .domain import note_scheduling
-from .domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
+from .domain.assistant_playground import (
+    ASSISTANT_PLAYGROUND_NOTE_NAME,
+    VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
+)
 from .domain.board_settings import identity as area_identity
-from .domain.history import NOTE_HISTORY_TARGET, HistoryRecord, HistorySummary, identity
+from .domain.history import NOTE_HISTORY_TARGET, HistoryRecord, HistorySummary
 from .domain.library import LibraryError
 from .domain.message import NoteMessage, validate_board_frame
 from .domain.publication_content import encode as encode_publication
-from .domain.scheduling import LIMIT, ScheduleError, definition_payload, pause_active
+from .domain.scheduling import (
+    LIMIT,
+    ScheduleError,
+    definition_payload,
+    pause_active,
+    require_reviewed_zone,
+)
 from .gateway_approvals import ApprovalError
 from .gateway_commit_fence import CommitFence
 from .publication_author import ASSISTANT_ACTOR, schedule_creator_actor
+from .revision_originals import document as revision_document
 
 TARGET_ID = NOTE_HISTORY_TARGET
 STORAGE_KEY = "vestahome.note_playground"
 VISIBILITY_SIGNAL = "vestahome_note_playground_visibility"
-NOTE_STORAGE_FIELDS = frozenset(
-    {
-        "revision",
-        "frame",
-        "published_utc",
-        "receipts",
-        "visible",
-        "favorite",
-        "schedules",
-        "schedule_receipts",
-        "schedule_revision",
-        "profile",
-        "startup_hidden_revision",
-    }
-)
-MAX_RECEIPTS = 256
+MAX_SCHEDULE_RECEIPTS = 256
 _DIGEST = re.compile(r"[a-f0-9]{64}")
 _SCHEDULE_FRAME_KEY = uuid4().bytes
 
@@ -55,78 +51,29 @@ def note_profile(value):
     return dict(value)
 
 
-def _favorite_fingerprint(favorite):
-    return hashlib.sha256(b"favorite:true" if favorite else b"favorite:false").hexdigest()
-
-
 def _visibility_fingerprint(visible):
     return hashlib.sha256(b"visibility:true" if visible else b"visibility:false").hexdigest()
 
 
-def _validate_receipts(receipts, revision, frame, preferences):
-    if type(receipts) is not list or len(receipts) > MAX_RECEIPTS:
-        raise ValueError("Invalid Note receipts.")
-    owners = set()
-    commits = set()
-    for row in receipts:
-        if type(row) is not dict or set(row) != {
-            "owner",
-            "expected",
-            "revision",
-            "committed",
-            "fingerprint",
-        } | ({"kind"} if row.get("kind") in ("favorite", "visibility") else set()):
-            raise ValueError("Invalid Note receipts.")
-        owner, expected, settled = row["owner"], row["expected"], row["revision"]
-        if (
-            type(owner) is not list
-            or len(owner) != 3
-            or type(owner[0]) is not str
-            or _DIGEST.fullmatch(owner[0]) is None
-            or type(expected) is not int
-            or expected < 0
-            or type(settled) is not int
-            or not 0 <= settled <= revision
-            or type(row["committed"]) is not bool
-            or type(row["fingerprint"]) is not str
-            or _DIGEST.fullmatch(row["fingerprint"]) is None
-        ):
-            raise ValueError("Invalid Note receipts.")
-        identity(owner[1])
-        identity(owner[2])
-        key = tuple(owner)
-        if key in owners or settled == expected:
-            raise ValueError("Invalid Note receipts.")
-        owners.add(key)
-        favorite = row.get("kind") == "favorite"
-        if favorite and row["fingerprint"] not in {
-            _favorite_fingerprint(False),
-            _favorite_fingerprint(True),
-        }:
-            raise ValueError("Invalid Note receipts.")
-        visibility = row.get("kind") == "visibility"
-        if visibility and (
-            not row["committed"]
-            or row["fingerprint"]
-            not in {
-                _visibility_fingerprint(False),
-                _visibility_fingerprint(True),
-            }
-        ):
-            raise ValueError("Invalid Note receipts.")
-        if row["committed"]:
-            if settled != expected + 1 or settled in commits:
-                raise ValueError("Invalid Note receipts.")
-            if settled == revision:
-                if favorite:
-                    fingerprint = _favorite_fingerprint(preferences["favorite"])
-                elif visibility:
-                    fingerprint = _visibility_fingerprint(preferences["visible"])
-                else:
-                    fingerprint = hashlib.sha256(frame.to_json().encode()).hexdigest()
-                if row["fingerprint"] != fingerprint or favorite and not preferences["visible"]:
-                    raise ValueError("Invalid Note receipts.")
-            commits.add(settled)
+def _validate_original(row, revision, frame, preferences, owner=None):
+    """Check one retained original against the reviewed owner and Current."""
+    settings = isinstance(row, dict) and "kind" in row
+    revision_document(row, settings=settings)
+    if (owner is not None and tuple(row["owner"]) != tuple(owner)) or row["revision"] > revision:
+        raise ValueError("Invalid Note original.")
+    if settings and row["fingerprint"] not in {
+        _visibility_fingerprint(False),
+        _visibility_fingerprint(True),
+    }:
+        raise ValueError("Invalid Note visibility original.")
+    if row["committed"] and row["revision"] == revision:
+        fingerprint = (
+            _visibility_fingerprint(preferences["visible"])
+            if settings
+            else hashlib.sha256(frame.to_json().encode()).hexdigest()
+        )
+        if row["fingerprint"] != fingerprint:
+            raise ValueError("Invalid Note original.")
 
 
 class NotePlayground:
@@ -149,9 +96,17 @@ class NotePlayground:
         self._lock = asyncio.Lock()
         self.visibility_epoch = 0
         self.target_presentation_epoch = 0
+        self.native_area = None
+        self.native_name = None
         self.startup_visibility_revision = None
         self._rotation_presentation = None
         self.last_observed_at = None
+
+    @property
+    def display_name(self):
+        return (
+            self.native_name() if self.native_name is not None else ASSISTANT_PLAYGROUND_NOTE_NAME
+        )
 
     def activity(self, kind, **details):
         if self._activity is not None:
@@ -174,31 +129,43 @@ class NotePlayground:
             self._adopt_startup_visibility(preferences)
             return self._current_snapshot(frame, revision, preferences)
 
+    async def settings_snapshot(self):
+        """Read reviewed target metadata without coupling Settings to a frame."""
+        async with self._lock:
+            preferences = await self._store.async_load_preferences()
+            revision = preferences["revision"]
+            self._adopt_startup_visibility(preferences)
+            return {
+                "target_id": TARGET_ID,
+                "revision": revision,
+                "visible": preferences["visible"],
+                "profile": self._profile(preferences),
+            }
+
+    def _profile(self, preferences):
+        profile = preferences.get("profile", {"appearance": "Black", "area_id": None})
+        return (
+            profile | {"area_id": self.native_area()} if self.native_area is not None else profile
+        )
+
     async def target_presentation(self):
         """Capture catalog metadata when this target has verified storage."""
         async with self._lock:
             try:
-                _, _, preferences = await self._load_current()
+                preferences = await self._store.async_load_preferences()
             except OSError, ValueError:
                 return None
             return (
                 self.target_presentation_epoch,
                 preferences["visible"],
-                preferences.get("profile", {}),
+                self._profile(preferences),
             )
 
     async def schedules(self, access=None, quiet=None):
         async with self._lock:
-            load = getattr(self._store, "async_load_schedule_metadata", None)
-            data = await load() if load is not None else None
-            metadata = data is not None
-            _, _, _, preferences, rows, _, revision = (
-                self._review_loaded(data, schedule_metadata=True)
-                if metadata
-                else await self._load_schedule_read()
-            )
+            _, _, preferences, rows, _, revision = await self._load_schedule_read(metadata=True)
             return self._schedule_snapshot(
-                revision, rows, preferences, access, quiet, metadata=metadata
+                revision, rows, preferences, access, quiet, metadata=True
             )
 
     async def native_schedule_visibility(self):
@@ -212,7 +179,7 @@ class NotePlayground:
     async def schedule_original(self, actor, request_id):
         """Return commit evidence only for the actor that submitted the schedule change."""
         async with self._lock:
-            _, _, _, _, _, receipts, revision = await self._load_schedule_read(
+            _, _, _, _, receipts, revision = await self._load_schedule_read(
                 original=(actor, request_id)
             )
             settled = next(
@@ -232,7 +199,7 @@ class NotePlayground:
     async def schedule_preview(self, revision, row_id, access=None, quiet=None):
         """Read one permitted frame at the exact reviewed Schedule revision."""
         async with self._lock:
-            _, _, _, preferences, rows, _, current = await self._load_schedule_read(entry=row_id)
+            _, _, preferences, rows, _, current = await self._load_schedule_read(entry=row_id)
             if type(revision) is not int or revision != current:
                 raise ScheduleError("stale_schedules")
             row = next((item for item in rows if item["id"] == row_id), None)
@@ -272,18 +239,13 @@ class NotePlayground:
         quiet=None,
         confirmed=False,
         board_saver=None,
+        saved_board_id=None,
     ):
         """Admit a typed edit under the same serialization as visibility and publication."""
-        if (
-            before_commit is not None
-            and getattr(self._store, "async_save_with_history", None) is None
-        ):
-            raise ScheduleError("schedules_unavailable")
         async with self._lock:
             (
                 frame,
                 current,
-                receipts,
                 preferences,
                 rows,
                 schedule_receipts,
@@ -330,6 +292,8 @@ class NotePlayground:
                     raise ScheduleError("connected_unauthorized")
                 if board_saver is not None:
                     row["board_saver"] = list(board_saver)
+                    if saved_board_id is not None:
+                        row["saved_board_id"] = saved_board_id
                     note_scheduling.validate(row)
                 note_scheduling.future(local, timezone, now)
                 candidate, updated = row, rows
@@ -354,15 +318,17 @@ class NotePlayground:
                     raise ScheduleError("connected_unauthorized")
                 updated = [item for item in rows if item is not row]
                 if action == "resume":
+                    if access is not None:
+                        require_reviewed_zone(row, timezone)
                     candidate = note_scheduling.resume(row, local, now)
                 elif action in ("edit", "retime"):
                     if row["state"] == "missed":
                         raise ScheduleError("invalid_note_schedule")
                     if proposed is not None and encode_publication(proposed) != row["message"]:
                         raise ScheduleError("invalid_schedule_edit")
-                    edited = row | {"local": local, "repeat": repeat}
+                    edited = row | {"local": local, "repeat": repeat, "zone": timezone}
                     note_scheduling.validate(edited)
-                    note_scheduling.future(local, row["zone"], now)
+                    note_scheduling.future(local, timezone, now)
                     candidate = edited
             if candidate is not None:
                 if "ownership" in candidate and access is not None and action in ("edit", "resume"):
@@ -393,12 +359,11 @@ class NotePlayground:
                     "outcome": "committed",
                     "committed_revision": schedule_revision,
                 }
-                schedule_receipts = [*schedule_receipts, settled][-MAX_RECEIPTS:]
+                schedule_receipts = [*schedule_receipts, settled][-MAX_SCHEDULE_RECEIPTS:]
                 note_scheduling.validate_receipts(schedule_receipts, schedule_revision)
             await self._save(
                 frame,
                 current + 1,
-                receipts,
                 preferences,
                 updated,
                 schedule_receipts,
@@ -410,56 +375,35 @@ class NotePlayground:
             result = self._schedule_snapshot(schedule_revision, updated, preferences, access, quiet)
             return result | {"receipt": self._schedule_receipt(settled)} if settled else result
 
-    async def dispatch_schedules(self, now, *, started=None, review_owned=None, admission=None):
-        """Commit due virtual occurrences and the resulting frame together."""
+    @asynccontextmanager
+    async def review_scheduled_frame(self, observed, *, review_active, admission):
+        """Hold the exact Current review through the coordinator's atomic settlement."""
         async with self._lock:
-            if admission is not None:
-                admission()
-            load_due = getattr(self._store, "async_load_for_dispatch", None)
-            if load_due is None:
-                data, due = await self._store.async_load(), None
-            else:
-                data, due = await load_due(now, review_active=review_owned is not None)
+            admission()
+            data, evidence = await self._store.async_load_for_dispatch(
+                observed, review_active=review_active
+            )
             (
                 frame,
                 current,
-                receipts,
                 preferences,
                 rows,
                 schedule_receipts,
                 schedule_revision,
             ) = self._review_loaded(data)
             if not preferences["visible"] or not rows:
+                yield None
                 return
-            owned = [
-                row
-                for row in rows
-                if row["state"] == "active" and row.get("ownership", {}).get("group")
-            ]
-            before_commit = None
-            dispatch_rows = rows
-            quiet = None
-            if review_owned is not None:
-                denied, before_commit, quiet = await review_owned(owned)
-                dispatch_rows = pause_active(rows, lambda row: row["id"] in denied)
-            elif owned:
-                return
-            published = []
-            next_frame, updated = note_scheduling.settle(
-                dispatch_rows,
-                frame,
-                now,
-                started,
-                published=published,
-                candidates=None if due is None else {row[0] for row in due.occurrences},
-                rotation_reservations=() if due is None else due.rotation_reservations,
-                quiet=quiet,
-            )
-            if next_frame != frame or updated != rows:
+
+            async def commit(active, decisions, dispatched_at, check, due, *, replacement=None):
+                next_frame, updated, published = note_scheduling.settle(
+                    active, frame, dispatched_at, decisions
+                )
+                if next_frame == frame and updated == rows:
+                    return
                 await self._save(
                     next_frame,
                     current + 1,
-                    receipts,
                     preferences,
                     updated,
                     schedule_receipts,
@@ -467,15 +411,18 @@ class NotePlayground:
                     captures=tuple(
                         self._capture(
                             value,
-                            now,
+                            dispatched_at,
                             schedule_creator_actor(row) or ASSISTANT_ACTOR,
                             tuple(row["board_saver"]) if "board_saver" in row else None,
+                            name=self.display_name,
                         )
                         for row, value in published
                     ),
                     dispatch_due=due,
+                    replacement=replacement,
+                    require_clear_rotation=bool(published),
                     admission=admission,
-                    before_commit=before_commit,
+                    before_commit=check,
                     activity_source="schedule",
                 )
                 for _ in published:
@@ -494,6 +441,8 @@ class NotePlayground:
                         )
                         self.activity("schedule_skipped", source="schedule", reason=reason)
 
+            yield rows, evidence, commit
+
     def _schedule_snapshot(
         self, revision, rows, preferences, access, quiet=None, *, metadata=False
     ):
@@ -510,6 +459,9 @@ class NotePlayground:
             )
             if not permissions["redacted"]:
                 fields += ("clock_gap", "schedule_conflict", "quiet_blocked")
+                if access is not None:
+                    # Only the connected projection consumes these internal references.
+                    fields += ("ownership", "board_saver")
             summary = {"target": TARGET_ID, "product": "Note"} | {
                 key: row[key] for key in fields if key in row
             }
@@ -547,30 +499,23 @@ class NotePlayground:
         revision,
         *,
         visible=None,
-        favorite=None,
-        profile=None,
         admission=None,
-        admit_area_change=None,
         visibility_original=None,
         before_commit=None,
         startup_clear=None,
     ):
-        """Use absolute changes and reject stale or hidden-favorite requests."""
+        """Apply a reviewed visibility change under the target lock."""
         if (
             type(revision) is not int
-            or sum(value is not None for value in (visible, favorite, profile)) != 1
-            or any(value is not None and type(value) is not bool for value in (visible, favorite))
+            or type(visible) is not bool
             or startup_clear is not None
-            and (visible is not False or not hasattr(self._store, "async_save_with_history"))
+            and visible is not False
         ):
             raise ValueError("Invalid Note preferences.")
-        if profile is not None:
-            profile = note_profile(profile)
         async with self._lock:
             (
                 frame,
                 current,
-                receipts,
                 previous,
                 rows,
                 schedule_receipts,
@@ -579,44 +524,24 @@ class NotePlayground:
             if admission is not None:
                 admission()
             original = (
-                await self._original(visibility_original, receipts, current, frame, previous)
+                await self._original(visibility_original, current, frame, previous)
                 if visibility_original is not None
                 else None
             )
             if visibility_original is not None and admission is not None:
                 admission()
             if visibility_original is not None and (
-                visible is None
-                or visible == previous["visible"]
-                or before_commit is None
-                or not hasattr(self._store, "async_save_with_history")
-                or original is not None
+                visible == previous["visible"] or before_commit is None or original is not None
             ):
                 return self._snapshot(frame, current, previous) | {"committed": False}
-            if revision != current or (favorite is True and not previous["visible"]):
+            if revision != current:
                 return self._snapshot(frame, current, previous) | {"committed": False}
-            updated = (
-                previous | {"profile": profile}
-                if profile is not None
-                else self._preferences(previous, visible, favorite)
-            )
+            updated = previous | {"visible": visible}
             if visible is False:
                 if previous["visible"]:
                     updated["startup_hidden_revision"] = current + 1
                 rows = pause_active(rows, lambda _row: True)
             if updated != previous:
-                area = profile["area_id"] if profile is not None else None
-                check_area = (
-                    admit_area_change is not None
-                    and profile is not None
-                    and area != previous.get("profile", {}).get("area_id")
-                )
-
-                def commit_admission():
-                    if admission is not None:
-                        admission()
-                    admit_area_change(area)
-
                 current += 1
                 receipt = (
                     {
@@ -633,18 +558,16 @@ class NotePlayground:
                 await self._save(
                     frame,
                     current,
-                    receipts,
                     updated,
                     rows,
                     schedule_receipts,
                     schedule_revision=schedule_revision
                     + (updated["visible"] != previous["visible"]),
-                    admission=commit_admission if check_area else admission,
+                    admission=admission,
                     before_commit=before_commit,
                     startup_clear=startup_clear,
                     original=receipt,
                     visibility_changed=updated["visible"] != previous["visible"],
-                    profile_changed=updated.get("profile") != previous.get("profile"),
                 )
             return self._snapshot(frame, current, updated) | {"committed": True}
 
@@ -653,24 +576,10 @@ class NotePlayground:
             preferences.get("startup_hidden_revision", 0) if preferences["visible"] else None
         )
 
-    @staticmethod
-    def _preferences(previous, visible, favorite):
-        if visible is not None:
-            return previous | {
-                "visible": visible,
-                "favorite": visible and previous["favorite"],
-            }
-        return previous | {"favorite": favorite}
-
     async def review_visibility(self, owner, admission):
         """Read visibility and one exact retained result under the preference lock."""
         async with self._lock:
-            current = getattr(self._store, "async_load_current", None)
-            frame, revision, receipts, preferences, _, _, _ = (
-                self._review_loaded(await current()) if current is not None else await self._load()
-            )
-            admission()
-            original = await self._original(owner, receipts, revision, frame, preferences)
+            (_, revision, preferences, _, _, _), original = await self._review_original(owner)
             admission()
             if original is not None and original.get("kind") != "visibility":
                 raise ValueError("Note operation identity was already used.")
@@ -680,6 +589,14 @@ class NotePlayground:
                 else original["fingerprint"] == _visibility_fingerprint(True)
             )
             return revision, preferences["visible"], settled
+
+    async def _review_original(self, owner):
+        current, original = await self._store.async_read_current_original(owner)
+        loaded = self._review_loaded(current)
+        if original is not None:
+            frame, revision, preferences, *_ = loaded
+            _validate_original(original, revision, frame, preferences, owner)
+        return loaded, original
 
     async def publication(
         self,
@@ -695,57 +612,47 @@ class NotePlayground:
         activity_context=None,
         rotation_options=None,
         permit_original=None,
+        replacement=None,
+        require_clear_rotation=False,
     ):
-        """Settle or recover one exact actor-bound publication or preference change."""
+        """Settle or recover one exact actor-bound publication."""
         if type(actor) is not str or _DIGEST.fullmatch(actor) is None:
             raise ValueError("Invalid Note actor.")
         async with self._lock:
             op = request["op"]
-            current = (
-                getattr(self._store, "async_load_current", None)
-                if op in {"publish_original", "board_settings_original"}
-                else None
-            )
+            operation = request["operation"]
+            owner = (actor, request["collection"], operation)
+            if op not in {"publish_execute", "publish_original"}:
+                raise ValueError("Invalid Note operation.")
+            recovery = op == "publish_original"
+            if recovery:
+                await check()
+                loaded, original = await self._review_original(owner)
+            else:
+                loaded = await self._load()
             (
                 frame,
                 revision,
-                receipts,
                 preferences,
                 rows,
                 schedule_receipts,
                 schedule_revision,
-            ) = self._review_loaded(await current()) if current is not None else await self._load()
+            ) = loaded
             await check()
-            operation = request["operation"]
-            owner = (actor, request["collection"], operation)
-            original = await self._original(owner, receipts, revision, frame, preferences)
-            await check()
-            favorite = op in {"board_settings_update", "board_settings_original"}
-            if original is not None and original.get("kind") != ("favorite" if favorite else None):
+            if not recovery:
+                original = await self._original(owner, revision, frame, preferences)
+                await check()
+            if original is not None and "kind" in original:
                 raise ValueError("Note operation identity was already used.")
-            if op in {"publish_execute", "board_settings_update"}:
+            if op == "publish_execute":
+                proposed = request["frame"]
                 if (
-                    favorite
-                    and before_commit is not None
-                    and not hasattr(self._store, "async_save_with_history")
-                ):
-                    raise ValueError("Paired Note settings require the transactional Note store.")
-                proposed = request["favorite"] if favorite else request["frame"]
-                if (
-                    (
-                        type(proposed) is not bool
-                        if favorite
-                        else not isinstance(proposed, NoteMessage)
-                    )
+                    not isinstance(proposed, NoteMessage)
                     or type(request["revision"]) is not int
                     or request["revision"] < 0
                 ):
                     raise ValueError("Invalid Note change.")
-                fingerprint = (
-                    _favorite_fingerprint(proposed)
-                    if favorite
-                    else hashlib.sha256(proposed.to_json().encode()).hexdigest()
-                )
+                fingerprint = hashlib.sha256(proposed.to_json().encode()).hexdigest()
                 expected = request["revision"]
                 if permit_original is not None and (expected != revision or original is not None):
                     raise LibraryError("publication_changed")
@@ -761,13 +668,12 @@ class NotePlayground:
                     if committed:
                         if not preferences["visible"]:
                             raise ValueError("Note target is hidden.")
-                        if favorite:
-                            if preferences["favorite"] == proposed:
-                                raise ValueError("Note favorite is unchanged.")
-                            preferences = self._preferences(preferences, None, proposed)
-                        else:
-                            frame = proposed
-                            captures = (self._capture(frame, datetime.now(UTC), publisher, saver),)
+                        frame = proposed
+                        captures = (
+                            self._capture(
+                                frame, datetime.now(UTC), publisher, saver, name=self.display_name
+                            ),
+                        )
                         revision += 1
                     original = {
                         "owner": list(owner),
@@ -776,12 +682,9 @@ class NotePlayground:
                         "revision": revision,
                         "committed": committed,
                     }
-                    if favorite:
-                        original["kind"] = "favorite"
                     await self._save(
                         frame,
                         revision,
-                        receipts,
                         preferences,
                         rows,
                         schedule_receipts,
@@ -793,6 +696,8 @@ class NotePlayground:
                         activity_source=activity_source,
                         original=original if permit_original is None else None,
                         permit_original=permit_original,
+                        replacement=replacement if captures else None,
+                        require_clear_rotation=require_clear_rotation and bool(captures),
                     )
                     if captures:
                         from .activity import publication_activity_kind
@@ -825,13 +730,10 @@ class NotePlayground:
                 "receipt": receipt,
             }
 
-    async def _original(self, owner, receipts, revision, frame, preferences):
-        read = getattr(self._store, "async_read_original", None)
-        if read is None:
-            return next((row for row in receipts if tuple(row["owner"]) == owner), None)
-        original = await read(owner)
+    async def _original(self, owner, revision, frame, preferences):
+        original = await self._store.async_read_original(owner)
         if original is not None:
-            _validate_receipts([original], revision, frame, preferences)
+            _validate_original(original, revision, frame, preferences, owner)
         return original
 
     def _current_snapshot(self, frame, revision, preferences):
@@ -841,26 +743,27 @@ class NotePlayground:
             result["rotation_transition"] = dict(hint[1])
         return result
 
-    @staticmethod
-    def _snapshot(frame, revision, preferences):
+    def _snapshot(self, frame, revision, preferences):
         result = {
             "target_id": TARGET_ID,
             "frame": frame.to_data(),
             "revision": revision,
             "visible": preferences["visible"],
-            "favorite": preferences["favorite"],
         }
-        if "profile" in preferences:
-            result["profile"] = preferences["profile"]
+        if "profile" in preferences or self.native_area is not None:
+            result["profile"] = self._profile(preferences)
         return result
 
     @staticmethod
-    def _capture(frame, at, publisher=None, saver=None):
+    def _capture(frame, at, publisher=None, saver=None, *, name=ASSISTANT_PLAYGROUND_NOTE_NAME):
+        # History has a shorter portable name limit than Board Settings.
+        if len(name.encode("utf-16-le")) > 160:
+            name = ASSISTANT_PLAYGROUND_NOTE_NAME
         return HistoryRecord(
             HistorySummary(
                 str(uuid4()),
                 TARGET_ID,
-                "Playground Assistant Note",
+                name,
                 "playground",
                 at.astimezone(UTC).isoformat().replace("+00:00", "Z"),
             ),
@@ -879,7 +782,6 @@ class NotePlayground:
         self,
         frame,
         revision,
-        receipts,
         preferences,
         rows,
         schedule_receipts,
@@ -893,10 +795,11 @@ class NotePlayground:
         rotation_options=None,
         activity_source=None,
         visibility_changed=False,
-        profile_changed=False,
         startup_clear=None,
         original=None,
         permit_original=None,
+        replacement=None,
+        require_clear_rotation=False,
     ):
         # A cancelled carrier stops waiting only after the atomic save drains.
         if captures:
@@ -927,61 +830,60 @@ class NotePlayground:
         }
         if schedule_receipts:
             data["schedule_receipts"] = schedule_receipts
-        with_history = getattr(self._store, "async_save_with_history", None)
-        if permit_original is not None and with_history is None:
-            raise LibraryError("publication_target_unavailable")
+        if captures and delivery is not None and delivery.settlement is not None:
+            # A duplicate slot rolls back Current in the same transaction. The
+            # keyed slot is the original, even if the reply is lost after commit.
+            if not delivery.settlement.virtual or permit_original:
+                raise LibraryError("rotation_execution_changed")
+            original = None
+        if replacement is None and require_clear_rotation:
+            # A detached Rotation owner must not leave an older run eligible to send.
+            from .rotation_run_records import RotationReplacement
+
+            replacement = RotationReplacement(VIRTUAL_NOTE_PLAYBACK_TARGET_ID, None)
         fence = None
         if admission is not None:
             admission()
-            if with_history is not None:
-                fence = CommitFence(admission)
+            fence = CommitFence(admission)
 
-                commit = before_commit
+            commit = before_commit
 
-                def claim():
-                    try:
-                        fence.claim()
-                    except ApprovalError:
-                        raise ScheduleError("blocked") from None
-                    if commit is not None:
-                        commit()
+            def claim():
+                try:
+                    fence.claim()
+                except ApprovalError:
+                    raise ScheduleError("blocked") from None
+                if commit is not None:
+                    commit()
 
-                before_commit = claim
+            before_commit = claim
         reservation_fields = {"reservation": reservation} if reservation is not None else {}
-        if hasattr(self._store, "async_read_original"):
-            if original is not None:
-                reservation_fields["original"] = original
-        else:
-            data["receipts"] = (
-                receipts if original is None else [*receipts, original][-MAX_RECEIPTS:]
-            )
+        if original is not None:
+            reservation_fields["original"] = original
         if activity:
             reservation_fields["activity"] = activity
         if permit_original is not None:
             reservation_fields["permit_original"] = permit_original
+        if replacement is not None:
+            reservation_fields["replacement"] = replacement
         if dispatch_due is not None:
             reservation_fields["dispatch_due"] = dispatch_due
         if startup_clear is not None:
             reservation_fields["startup_clear"] = startup_clear
         if captures and delivery is not None and delivery.settlement is not None:
             reservation_fields["rotation"] = delivery.settlement
+        from .publication_scope import drain_publication_task
+
         save = asyncio.create_task(
-            with_history(
+            self._store.async_save_with_history(
                 data,
                 history_captures,
                 before_commit=before_commit,
                 **reservation_fields,
             )
-            if with_history is not None
-            else self._store.async_save(data)
         )
         try:
-            await asyncio.shield(save)
-        except asyncio.CancelledError:
-            if fence is not None:
-                fence.retire()
-            await save
-            raise
+            await drain_publication_task(save, retire=fence.retire if fence is not None else None)
         finally:
             if fence is not None:
                 fence.retire()
@@ -989,7 +891,7 @@ class NotePlayground:
                 self._adopt_startup_visibility(preferences)
                 if visibility_changed:
                     self.visibility_epoch += 1
-                if visibility_changed or profile_changed:
+                if visibility_changed:
                     self.target_presentation_epoch += 1
                 if rotation_options is not None:
                     self._rotation_presentation = (revision, dict(rotation_options))
@@ -1029,29 +931,27 @@ class NotePlayground:
         return None, ()
 
     async def _load_current(self):
-        load = getattr(self._store, "async_load_current", self._store.async_load)
-        data = await load()
+        data = await self._store.async_load_current()
         if data is None:
-            return NoteMessage.blank(), 0, {"visible": True, "favorite": False}
-        frame, revision, _, preferences, _ = self.validate_storage(data)
+            return NoteMessage.blank(), 0, {"visible": True}
+        frame, revision, preferences, _ = self.validate_storage(data)
         return frame, revision, preferences
 
     async def _load(self):
         return self._review_loaded(await self._store.async_load())
 
-    async def _load_schedule_read(self, *, entry=None, original=None):
-        load = getattr(self._store, "async_load_schedule_read", None)
-        if load is None:
-            return await self._load()
-        return self._review_loaded(await load(entry=entry, original=original))
+    async def _load_schedule_read(self, *, entry=None, original=None, metadata=False):
+        data = await self._store.async_load_schedule_read(
+            entry=entry, original=original, metadata=metadata
+        )
+        return self._review_loaded(data, schedule_metadata=metadata)
 
     def _review_loaded(self, data, *, schedule_metadata=False):
         if data is None:
             return (
                 NoteMessage.blank(),
                 0,
-                [],
-                {"visible": True, "favorite": False},
+                {"visible": True},
                 [],
                 [],
                 0,
@@ -1064,29 +964,29 @@ class NotePlayground:
 
     @staticmethod
     def schedule_revision(data):
-        """Legacy payloads start at their last shared revision, preserving old receipts."""
-        revision = data.get("schedule_revision", data["revision"])
+        revision = data.get("schedule_revision")
         if type(revision) is not int or not 0 <= revision <= data["revision"]:
             raise ValueError("Invalid Note Schedule revision.")
         return revision
 
     @staticmethod
-    def validate_storage(data, *, schedule_metadata=False):
+    def validate_storage(data, *, schedule_metadata=False, original=None):
         """Admit a persisted Note payload through the same checks as the live owner."""
         if type(data) is not dict:
             raise ValueError("Invalid Note storage.")
         revision = data.get("revision")
         if type(revision) is not int or revision < 0:
             raise ValueError("Invalid Note storage revision.")
-        receipts = data.get("receipts", [])
+        if "receipts" in data:
+            raise ValueError("Invalid Note storage.")
         frame = validate_board_frame("Note", data.get("frame"))
         note_scheduling.validate_receipts(
             data.get("schedule_receipts", []), NotePlayground.schedule_revision(data)
         )
-        visible, favorite = data.get("visible", True), data.get("favorite", False)
-        if type(visible) is not bool or type(favorite) is not bool or (favorite and not visible):
+        visible = data.get("visible", True)
+        if type(visible) is not bool:
             raise ValueError("Invalid Note preferences.")
-        preferences = {"visible": visible, "favorite": favorite}
+        preferences = {"visible": visible}
         if "published_utc" in data:
             published = data["published_utc"]
             if type(published) is not str or len(published) > 32 or not published.endswith("Z"):
@@ -1102,11 +1002,11 @@ class NotePlayground:
             preferences["startup_hidden_revision"] = hidden_revision
         if "profile" in data:
             preferences["profile"] = note_profile(data["profile"])
-        _validate_receipts(receipts, revision, frame, preferences)
+        if original is not None:
+            _validate_original(original, revision, frame, preferences)
         return (
             frame,
             revision,
-            receipts,
             preferences,
             note_scheduling.validate_rows(
                 data.get("schedules", []),

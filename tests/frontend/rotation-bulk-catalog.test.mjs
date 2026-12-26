@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {deletedFixture} from './deleted-rotation-fixture.mjs';
-import {withRecordDom} from './record-test-dom.mjs';
+import {recordNode,withRecordDom} from './record-test-dom.mjs';
 
 async function run(f,command){
   const work=f.view.lifecycle(command);
@@ -11,8 +11,8 @@ async function run(f,command){
   }
   await work;
 }
-async function fixture(document,count,command='restore'){
-  const f=await deletedFixture(document,count+1);
+async function fixture(document,count,command='restore',product=null){
+  const f=await deletedFixture(document,count+1,product);
   if(command==='delete'){f.owner.view='saved';for(const row of f.state.entries)Object.assign(row,{trashed:false,deleted_utc:null});}
   await f.initialize();await f.view.selectSection('rotations');
   f.owner.pageScope={generation:'100',authority:{collection:f.collection,policy_revision:'4'},category_id:null,trashed:command!=='delete',recent:true,users_only:command==='delete'};
@@ -23,6 +23,37 @@ async function fixture(document,count,command='restore'){
   return f;
 }
 
+for(const product of [null,'Note'])for(const retained of [true,false])
+  test((product??'Flagship')+' lost delete settles only the reviewed draft revision with a '+(retained?'retained':'retired')+' sequence',()=>withRecordDom(async document=>{
+    const f=await fixture(document,129,'delete',product);
+    const {owner,view,state,client}=f,rows=view.filtered(),target=rows[64],suffix=rows[128];
+    owner.purge=recordNode('dialog');
+    const draft={entries:[{id:'edited'}],cleanDraft:'preserve',savedSelect:{value:target.id},client,
+      saved:{id:target.id,revision:target.revision}};
+    Object.assign(owner.rotation,draft);
+    state.mode='unknown';state.failAt=2;
+    await run(f,'delete');
+    assert.equal(client.pending.phase,'unknown');assert.equal(owner.rotation.saved,draft.saved);
+    if(!retained)owner.bulkSequence=null;
+    const original=await client.reconcile();
+    if(product==='Note'){
+      owner.noteLibraryOpener=true;owner.boardPresentation={client};
+      await owner.refreshRecoveredNoteRotations(original,()=>{});
+    }else await owner.confirmRecovered(owner.library,original,()=>{});
+    await view.windowTask;
+    if(product==='Note')assert.equal(view.rows.has(suffix.id),true);
+    assert.equal(owner.rotation.saved,null);assert.equal(owner.rotation.savedSelect.value,'');
+    assert.equal(owner.rotation.entries,draft.entries);assert.equal(owner.rotation.cleanDraft,draft.cleanDraft);
+    assert.equal(owner.bulkSequence,null);
+    assert.equal(state.requests.filter(row=>row.op==='reconcile').length,1);
+    for(const op of ['prepare','execute']){
+      const writes=state.requests.filter(row=>row.op===op);
+      assert.deepEqual(writes.map(row=>row.arguments.targets.length),[64,64]);
+      assert.equal(writes.some(row=>row.arguments.targets.some(item=>item.identity===suffix.id)),false);
+    }
+    assert.equal(state.entries.find(row=>row.id===suffix.id).trashed,false);
+  }));
+
 for(const count of [128,129,200])for(const command of ['delete','restore','purge'])test(`${count} rotation ${command} reuses the verified catalog with fresh per-batch proof`,()=>withRecordDom(async document=>{
   const f=await fixture(document,count,command),survivor=f.view.filtered().at(-1),row=f.view.rows.get(survivor.id).row;
   await run(f,command);
@@ -32,7 +63,8 @@ for(const count of [128,129,200])for(const command of ['delete','restore','purge
   assert.equal(f.owner.itemNext.generation,f.owner.pageScope.generation);
   assert.deepEqual(f.owner.categoryPage.counts,{active:'7',deleted:'8'});assert.equal(f.owner.policyWatch.context.scope,f.owner.pageScope);
   assert.equal(f.state.requests.filter(request=>['rotation_items','rotation_categories'].includes(request.op)).length,0);
-  assert.equal(f.state.requests.filter(request=>request.op==='policy').length,1+3*Math.ceil(count/64));
+  // The post-confirmation purge proof also admits its first batch.
+  assert.equal(f.state.requests.filter(request=>request.op==='policy').length,(command==='purge'?0:1)+3*Math.ceil(count/64));
   assert.equal(f.q('[data-error]').textContent,'');
 }));
 

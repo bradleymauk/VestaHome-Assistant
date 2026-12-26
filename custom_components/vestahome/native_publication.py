@@ -38,7 +38,7 @@ def capture_native_publication_context(hass, *, standalone_only=False):
         if (
             hass.data.get(DATA_KEY) is not owner
             or getattr(owner, "_stop_task", None) is not None
-            or getattr(getattr(owner, "service", None), "backup_paused", False)
+            or getattr(getattr(owner, "service", None), "publications_blocked", False)
             or execution_owner() is not execution
         ):
             raise LibraryError("connected_policy_required")
@@ -73,6 +73,7 @@ async def native_virtual_note_publication(
         admission=admission,
         activity_context=CONTEXT.get(),
         rotation_options=transition,
+        require_clear_rotation=frame is not None,
     )
 
 
@@ -87,12 +88,14 @@ async def publish_native_frame(
     lookup,
     authorize,
     actor,
+    operation,
     options=None,
     quiet_override=False,
     direct_note_only=False,
 ):
     from .board_settings_host import board_visible
     from .connected_library_authority import ServerActor
+    from .native_publication_original import block_unsent, reserve
 
     owner, execution, current = capture_native_publication_context(hass)
     virtual = getattr(coordinator, "virtual", False)
@@ -127,8 +130,50 @@ async def publish_native_frame(
         )
 
     admission()
-    with publication_scope(
-        ASSISTANT_ACTOR, PublicationScope(access) if access is not None else None
-    ):
-        await coordinator.async_publish(message, admission=admission, **(options or {}))
+    service = getattr(owner, "service", None)
+    if service is None or not getattr(coordinator, "atomic_schedule_settlement", False):
+        raise LibraryError("publication_original_unavailable")
+    if virtual and access is None:
+        from .library_service import _playground_owner
+
+        access = await service._read(
+            lambda: _playground_owner(service._repository, service._history_owner())[1]
+        )
+    admission()
+    original = None
+    entered = False
+
+    def dispatch():
+        nonlocal entered
+        admission()
+        entered = True
+
+    # Backup and shutdown must also drain the interval from claim to adapter
+    # admission, including settlement of a dispatch that never reached I/O.
+    service.begin_publication_history()
+    try:
+        original = await reserve(
+            service,
+            operation,
+            actor,
+            entry_id,
+            product,
+            virtual,
+            message,
+            options or {},
+            quiet_override,
+        )
+        admission()
+        if original is None:
+            return PublicationOutcome.PUBLISHED
+        scope = PublicationScope(access, preflight=admission, original=original)
+        with publication_scope(ASSISTANT_ACTOR, scope):
+            await coordinator.async_publish(message, admission=dispatch, **(options or {}))
         return PublicationOutcome.PUBLISHED
+    except BaseException:
+        # Once admitted, a provider failure may represent a lost acknowledgement.
+        if not entered and not virtual and original is not None:
+            await block_unsent(service, original)
+        raise
+    finally:
+        service.end_publication_history()

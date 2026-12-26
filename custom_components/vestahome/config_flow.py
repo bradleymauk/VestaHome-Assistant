@@ -16,6 +16,7 @@ from .const import (
     DOMAIN,
     PLAYGROUND_UNIQUE_ID,
 )
+from .domain.assistant_playground import ASSISTANT_PLAYGROUND_NAME
 from .domain.configuration import (
     ConnectionDraft,
     InvalidCredential,
@@ -122,10 +123,9 @@ class VestaHomeConfigFlow(BoardSetupFlow, ConfigFlow, domain=DOMAIN):
         await self.async_set_unique_id(PLAYGROUND_UNIQUE_ID)
         self._abort_if_unique_id_configured()
         if user_input is not None:
-            from .playground_room_setup import COMPLETE
-
             return self.async_create_entry(
-                title="Playground", data={CONF_PLAYGROUND: True}, options={COMPLETE: False}
+                title=ASSISTANT_PLAYGROUND_NAME,
+                data={CONF_PLAYGROUND: True},
             )
         return self.async_show_form(step_id="playground", data_schema=probatio.Schema({}))
 

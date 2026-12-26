@@ -26,6 +26,7 @@ from .errors import (
     OperationBusy,
 )
 from .history_capture import PublishHistory
+from .playground_presentation import board_display_name
 from .presentation_source import Listener, PresentationSource
 
 _LOGGER = logging.getLogger(__name__)
@@ -68,7 +69,7 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage 
             PublishHistory(
                 history_owner.service,
                 entry.entry_id,
-                lambda: entry.title,
+                lambda: board_display_name(hass, entry),
                 "physical",
                 self._notify_presentation,
             )
@@ -310,9 +311,11 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage 
         if self._read_task is not None:
             self._read_task.cancel()
         dispatched = False
+        registered = False
         try:
             if capture_history:
                 self._history.service.begin_publication_history()
+                registered = True
             async with self._read_lock:
                 if self._closing or generation != self._generation:
                     raise asyncio.CancelledError()
@@ -396,7 +399,7 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage 
             self._publish_status = PublishStatus.FAILED
             raise
         finally:
-            if capture_history:
+            if registered:
                 self._history.service.end_publication_history()
             self._send_task = None
             self._publishing = False

@@ -112,7 +112,7 @@ test('Reviewed WPF board labels preserve current owner wording, casing and punct
     DeleteHistoryConfirmationHelp:'This permanently removes the selected publishes from history',
     SettingsVestaboards:'Vestaboards',
     SettingsDescription:'Manage your Vestaboards and application preferences.',
-    OverwriteRecoveryHelp:'The previous contents will be kept in Deleted\nThe existing category and position will stay unchanged.',
+    OverwriteRecoveryHelp:'The previous contents will be kept in Deleted.',
     GraphicDensityTooltip:'Adjust how many board positions the board fills.',
     LibraryCategoryEdit:'edit',
     GraphicColorField:'Color Field',

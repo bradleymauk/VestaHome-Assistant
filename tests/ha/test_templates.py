@@ -63,14 +63,14 @@ async def test_template_reply_never_survives_connection_admin_or_owner_change(
     owner = hass.data[DATA_KEY]
     entered, release = asyncio.Event(), asyncio.Event()
 
-    async def held(_payload):
+    async def held(_call, **_options):
         entered.set()
         await release.wait()
         return '{"parameters":"synthetic private fields"}'
 
     client, responses = connection(hass)
     try:
-        with patch.object(owner.service, "async_templates_request", side_effect=held):
+        with patch.object(owner.connected_library, "_call", side_effect=held):
             client.async_handle(
                 {"id": 1, "type": COMMAND, "payload": json.dumps({"op": operation})}
             )
