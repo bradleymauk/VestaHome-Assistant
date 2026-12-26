@@ -83,9 +83,8 @@ async def installation(
         return_value=LogicalMessage.blank(),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.data["vestahome_library"].service.async_history_request(
-        '{"op":"initialize","confirm":true}'
-    )
+    state, entries = await hass.data["vestahome_library"].service.async_history_metadata()
+    assert state.revision == 0 and not entries
     await hass.async_block_till_done()
     # HA's general idle helper does not own this retained background worker.
     # Finish fixture setup observations before the first browser captures policy.

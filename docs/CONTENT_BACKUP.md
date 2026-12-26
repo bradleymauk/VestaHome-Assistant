@@ -6,6 +6,20 @@ rejects a sealed export as an active data directory. There is no content restore
 staging, activation or migration command. Normal restart uses the existing
 installation and its retained originals.
 
+For an authorized pre-release reset, treat the entire VestaHome data directory
+as one unit. Stop writers, retain the matching code and complete private data
+for rollback, then allow setup to create fresh stores at an absent path.
+Do not replace only `publication.sqlite3` and its marker. After Rotation
+registration, `library.sqlite3` retains the publication store ID and the
+publication database retains the Library collection ID. A mismatched pair
+closes admission even if both databases are individually valid. Never edit
+the registrations to bypass that check.
+
+After restart, verify Library browsing and successful native status reads for
+both Playgrounds. Check that the same identities and calendar labels remain
+after the first scheduled refresh. A loaded workspace alone does not establish
+storage readiness.
+
 Backup and validation require the installed Library
 schema and packaged Color Field catalog. They open existing stores and fail
 if the source directory disappears during admission.
