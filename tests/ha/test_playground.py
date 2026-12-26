@@ -42,9 +42,9 @@ async def playground(hass, request):
     with patch("custom_components.vestahome.coordinator.async_verify_connection") as verify:
         assert await hass.config_entries.async_setup(entry.entry_id)
         verify.assert_not_called()
-    await hass.data[DATA_KEY].service.async_history_request(
-        json.dumps({"op": "initialize", "confirm": True})
-    )
+    # Installed Note setup already owns first use of the shared publication store.
+    state, entries = await hass.data[DATA_KEY].service.async_history_metadata()
+    assert state.revision == 0 and not entries
     yield entry
     if entry.state is ConfigEntryState.LOADED:
         assert await hass.config_entries.async_unload(entry.entry_id)

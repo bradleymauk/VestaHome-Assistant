@@ -13,6 +13,7 @@ from custom_components.vestahome import async_setup
 from custom_components.vestahome.domain.history import HistoryRecord, HistorySummary
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.domain.publication import PublishStatus
+from custom_components.vestahome.history_installation import HistoryInstallation
 from custom_components.vestahome.history_websocket import COMMAND, LEASE
 from custom_components.vestahome.library_host import DATA_KEY
 from custom_components.vestahome.websocket import SEND_COMMAND
@@ -28,24 +29,31 @@ async def request(hass, payload, *, admin=True):
     )
 
 
-async def test_admin_first_use_and_bounded_history_reads_without_board(hass):
+async def test_admin_first_use_and_bounded_history_reads_without_board(hass, tmp_path):
     assert await async_setup(hass, {})
-    denied = await request(hass, {"op": "initialize", "confirm": True}, admin=False)
-    assert denied["error"]["code"] == "unauthorized"
-    result = await request(hass, {"op": "initialize", "confirm": True})
-    assert result["success"]
-    page = json.loads(result["result"]["payload"])
-    assert page["revision"] == "0" and page["entries"] == []
-    refused = await request(hass, {"op": "append", "message": "private"})
-    assert refused["error"]["code"] == "invalid_history_request"
-    assert "private" not in str(refused)
+    # Exercise explicit first use separately from the already registered Note store.
+    path = tmp_path / "publication.sqlite3"
+    with patch.object(hass.data[DATA_KEY].service, "_history", HistoryInstallation(path)):
+        denied = await request(hass, {"op": "initialize", "confirm": True}, admin=False)
+        assert denied["error"]["code"] == "unauthorized"
+        assert not await hass.async_add_executor_job(path.exists)
+        result = await request(hass, {"op": "initialize", "confirm": True})
+        assert result["success"]
+        page = json.loads(result["result"]["payload"])
+        assert page["revision"] == "0" and page["entries"] == []
+        refused = await request(hass, {"op": "append", "message": "private"})
+        assert refused["error"]["code"] == "invalid_history_request"
+        assert "private" not in str(refused)
 
 
 async def test_deletion_requires_admin_and_history_upgrade_is_retired(hass):
     assert await async_setup(hass, {})
-    result = await request(hass, {"op": "initialize", "confirm": True})
+    result = await request(hass, {"op": "list"})
     page = json.loads(result["result"]["payload"])
     assert page["schema_version"] == 5
+    assert page["revision"] == "0" and page["entries"] == []
+    duplicate = await request(hass, {"op": "initialize", "confirm": True})
+    assert duplicate["error"]["code"] == "history_already_exists"
     base = {"store_id": page["store_id"], "revision": "0", "confirm": True}
     operation = base | {
         "op": "delete",
@@ -63,7 +71,6 @@ async def test_deletion_requires_admin_and_history_upgrade_is_retired(hass):
 
 
 async def test_physical_ack_records_once_without_replacing_observed_current(hass, loaded):
-    await request(hass, {"op": "initialize", "confirm": True})
     target = LogicalMessage([["A"] * 22 for _ in range(6)])
     coordinator = loaded.runtime_data
     with (
@@ -91,12 +98,12 @@ async def test_physical_ack_records_once_without_replacing_observed_current(hass
     assert coordinator.history_status == "saved"
 
 
-@pytest.mark.parametrize("existing", [False, True])
-async def test_history_capture_keeps_actual_ack_and_never_retries_post(hass, loaded, existing):
+@pytest.mark.parametrize("corrupt", [False, True])
+async def test_history_capture_keeps_actual_ack_and_never_retries_post(hass, loaded, corrupt):
     coordinator = loaded.runtime_data
     path = Path(hass.config.path("vestahome", "publication.sqlite3"))
     invalid = b"synthetic invalid History store"
-    if existing:
+    if corrupt:
         await hass.async_add_executor_job(path.write_bytes, invalid)
     with (
         patch("custom_components.vestahome.coordinator.async_publish_message") as send,
@@ -115,17 +122,18 @@ async def test_history_capture_keeps_actual_ack_and_never_retries_post(hass, loa
                 "message": LogicalMessage.blank().to_json(),
             },
         )
-        if existing:
+        if corrupt:
             assert not result["success"]
             send.assert_not_awaited()
         else:
             assert result["success"] and coordinator.publish_status == "acknowledged"
             assert coordinator.history_status == "saved"
             send.assert_awaited_once()
-    assert hass.data[DATA_KEY].service.state == "ready"
-    if existing:
+    if corrupt:
+        assert hass.data[DATA_KEY].service.state == "failed"
         assert await hass.async_add_executor_job(path.read_bytes) == invalid
     else:
+        assert hass.data[DATA_KEY].service.state == "ready"
         page = json.loads((await request(hass, {"op": "list"}))["result"]["payload"])
         assert len(page["entries"]) == 1
 
@@ -166,7 +174,6 @@ async def test_pending_history_reply_is_fenced_by_connection_admin_and_owner(has
 @pytest.mark.parametrize("mode", ["disconnect", "revoke", "replace"])
 async def test_committed_deletion_lost_reply_reconciles_only_original_request(hass, mode):
     assert await async_setup(hass, {})
-    assert (await request(hass, {"op": "initialize", "confirm": True}))["success"]
     owner = hass.data[DATA_KEY]
     record = HistoryRecord(
         HistorySummary(
@@ -231,8 +238,8 @@ async def test_committed_deletion_lost_reply_reconciles_only_original_request(ha
 async def test_active_observations_capture_once_but_passive_reads_and_first_view_stay_quiet(
     hass, loaded
 ):
-    initialized = await request(hass, {"op": "initialize", "confirm": True})
-    assert initialized["success"]
+    initial = await request(hass, {"op": "list"})
+    assert json.loads(initial["result"]["payload"])["entries"] == []
     coordinator = loaded.runtime_data
     blank = LogicalMessage.blank()
     changed = LogicalMessage(tuple(("A",) * 22 for _ in range(6)))

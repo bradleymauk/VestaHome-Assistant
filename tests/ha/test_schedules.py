@@ -13,6 +13,7 @@ import pytest
 from custom_components.vestahome import async_setup
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.library_host import DATA_KEY
+from custom_components.vestahome.schedule_store import ScheduleStore
 from custom_components.vestahome.schedule_websocket import LEASE
 from tests.ha.test_websocket import dispatch
 from tests.ha.test_websocket import loaded as loaded
@@ -29,23 +30,28 @@ async def request(hass, payload, *, admin=True):
     )
 
 
-async def test_schedule_first_use_requires_admin_and_browsing_never_creates(hass):
+async def test_schedule_first_use_requires_admin_and_browsing_never_creates(hass, tmp_path):
     assert await async_setup(hass, {})
-    response = await request(hass, {"op": "list"})
-    assert json.loads(response["result"]["payload"]) == {"state": "uninitialized"}
-    refused = await request(hass, {"op": "initialize", "confirm": True}, admin=False)
-    assert refused["error"]["code"] == "unauthorized"
-    initialized = await request(hass, {"op": "initialize", "confirm": True})
-    assert json.loads(initialized["result"]["payload"])["entries"] == []
-    malformed = await request(hass, {"op": "initialize", "confirm": 1})
-    assert malformed["error"]["code"] == "invalid_schedule_request"
+    # Note setup registers the installed ledger. Use a separate empty store for first use.
+    path = tmp_path / "publication.sqlite3"
+    with patch.object(hass.data[DATA_KEY].service, "_schedules", ScheduleStore(path)):
+        response = await request(hass, {"op": "list"})
+        assert json.loads(response["result"]["payload"]) == {"state": "uninitialized"}
+        refused = await request(hass, {"op": "initialize", "confirm": True}, admin=False)
+        assert refused["error"]["code"] == "unauthorized"
+        assert not await hass.async_add_executor_job(path.exists)
+        initialized = await request(hass, {"op": "initialize", "confirm": True})
+        assert json.loads(initialized["result"]["payload"])["entries"] == []
+        malformed = await request(hass, {"op": "initialize", "confirm": 1})
+        assert malformed["error"]["code"] == "invalid_schedule_request"
 
 
 async def test_create_never_sends_and_explicit_manual_original_never_replays(hass, loaded):
     owner = hass.data[DATA_KEY]
-    page = json.loads(
-        (await request(hass, {"op": "initialize", "confirm": True}))["result"]["payload"]
-    )
+    page = json.loads((await request(hass, {"op": "list"}))["result"]["payload"])
+    assert page["state"] == "ready" and page["generation"] == "0" and page["entries"] == []
+    initialized = await request(hass, {"op": "initialize", "confirm": True})
+    assert json.loads(initialized["result"]["payload"]) == page
     future = (
         (datetime.now(UTC) + timedelta(minutes=10))
         .astimezone(ZoneInfo(hass.config.time_zone))

@@ -18,6 +18,8 @@ async def wait_replies(hass, replies, count):
 
 async def test_normal_browser_observation_ack_coalescing_and_revoke_terminal(hass):
     assert await async_setup(hass, {})
+    owner = hass.data[DATA_KEY]
+    host_listeners = set(owner.refresh_changes.listeners)
     client, replies = connection(hass)
     client.async_handle({"id": 1, "type": "vestahome/observe", "scopes": ["library"]})
     await wait_replies(hass, replies, 2)
@@ -28,7 +30,7 @@ async def test_normal_browser_observation_ack_coalescing_and_revoke_terminal(has
         "sequence": "1",
         "scopes": ["library"],
     }
-    owner = hass.data[DATA_KEY]
+    assert len(owner.refresh_changes.listeners - host_listeners) == 1
     for _ in range(100):
         owner.refresh_changes.notify(("library",))
     await hass.async_block_till_done()
@@ -47,7 +49,7 @@ async def test_normal_browser_observation_ack_coalescing_and_revoke_terminal(has
         "closed": True,
         "reason": "authority_changed",
     }
-    assert not owner.refresh_changes.listeners
+    assert owner.refresh_changes.listeners == host_listeners
 
 
 async def test_real_area_registry_change_invalidates_board_metadata_only(hass):

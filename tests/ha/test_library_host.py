@@ -55,7 +55,7 @@ async def test_domain_setup_owns_one_library_and_normal_stop_closes_admission(ha
     assert owner.service.state == "ready"
     assert owner.service.catalog_supported
     page = await connected(owner, "items")
-    assert len(page["entries"]) == 30 and all(entry["is_original"] for entry in page["entries"])
+    assert [(row["name"], row["is_original"]) for row in page["entries"]] == [("Color field", True)]
     assert owner.error is None
     token, result = await create(owner)
     assert await async_setup(hass, {})

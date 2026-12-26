@@ -103,7 +103,8 @@ async def test_fresh_catalog_status_and_original_review_use_registered_admin_bou
             responses,
             payload={"version": 2, "op": "find_original", "name": "Color Field"},
         )
-        assert protected["error"]["code"] == "protected_name"
+        # The built-in asset fails Overwrite admission before name validation.
+        assert protected["error"]["code"] == "connected_unauthorized"
         denied, replies = connection(hass, admin=False)
         assert (await call(hass, denied, replies, action="status"))["error"][
             "code"
