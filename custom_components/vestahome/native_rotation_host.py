@@ -7,7 +7,6 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 
 from .activity import emit_target
 from .attribution_store import PUBLICATION_ACTOR
-from .connected_library_repository import is_connected_repository
 from .domain.library import LibraryError
 from .domain.message import LogicalMessage, NoteMessage
 from .domain.rotation_execution import RunError, RunRecord, RunStatus
@@ -15,7 +14,7 @@ from .domain.rotation_sources import CAPTURED_BOARD_SOURCE_ID, is_blank_source
 from .domain.scheduling import ScheduleError
 from .gateway_approvals import ApprovalError
 from .gateway_commit_fence import CommitFence
-from .library_installation import InstallationRepository
+from .library_installation import resolve_connected_repository
 from .publication_author import assistant_group
 from .rotation_run_records import RotationConflict, RotationRuns
 from .rotation_runtime import RotationRuntime, finish_rotation_work
@@ -74,10 +73,8 @@ class NativeRotationHost:
         return self._rotation_transaction(operation, write, lambda: None, None)
 
     def _rotation_transaction(self, operation, write, admission, before_commit):
-        repository = self.scheduler.service._repository
-        if type(repository) is InstallationRepository:
-            repository = repository.repository
-        if not is_connected_repository(repository):
+        repository = resolve_connected_repository(self.scheduler.service._repository)
+        if repository is None:
             raise ScheduleError("connected_policy_required")
 
         return repository._native_rotation_transaction(

@@ -10,7 +10,7 @@ from uuid import UUID
 
 from custom_components.vestahome.domain import library
 from custom_components.vestahome.library_catalog_schema import _immutable_baseline
-from custom_components.vestahome.library_installation import InstallationRepository
+from tests.catalog_fixture import catalog_installation
 from tools.delete_latency_probe import Fixture, check_probe_toolchain
 from tools.validate import deny_network
 
@@ -53,9 +53,7 @@ def measure(count):
                 with ExitStack() as stack:
                     for module in aliases:
                         stack.enter_context(patch.object(module, "_identity", tracked))
-                    owner = InstallationRepository.for_catalog_fixture(
-                        fixture.repository.database._path
-                    )
+                    owner = catalog_installation(fixture.repository.database._path)
                     started = perf_counter()
                     actual = owner.validate_startup()
                     samples[mode].append((perf_counter() - started) * 1000)

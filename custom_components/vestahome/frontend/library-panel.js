@@ -38,7 +38,7 @@ import {catalogBoardName,catalogCategoryName} from './catalog-display-text.js';
 import {installOwnedLibraryWrites} from './owned-library-ui.js';
 import {UI_LABELS as SHARED_UI_LABELS} from './board-labels.js';
 import {BOARD_LABELS,ROTATION_LABELS,LIBRARY_RECOVERY_LABEL,OVERWRITE_PREVIOUS_CONTENTS,permanentBoardDeletePrompt,savedBoardDeletePrompt} from './board-labels.js';
-import {LIBRARY_BUNDLED_ICON,libraryChevron,bundledMark,trashButton,libraryTrashButtons,boardStatusBadge} from './library-icons.js';
+import {LIBRARY_BUNDLED_ICON,libraryChevron,bundledMark,trashButton,libraryTrashButtons,boardStatusBadge,paintBoardStatuses} from './library-icons.js';
 import {blankLibraryMessage,captureLibraryBoardViewport,captureLibraryFocus,captureLibraryListScroll,installLibraryLayout,installLibraryRecoverySurface,installSaveCategoryAction,installCategoryAddOption,SAVE_CATEGORY_ADD,libraryDragPreview,matchesProjectionValue} from './library-layout.js';
 import {canReadLibraryBoardSelection,canReadLibraryPresentation,canUseVerifiedLibraryContent,captureBoardView,isPresentationAttached,libraryReadFailure,libraryWriteBlocked,publishLibraryBoardFrame,recordReadCurrent} from './record-read-scope.js';
 import {ROTATION_BLANK_ID,ROTATION_COLOR_FIELD_ID,rotationSourceEntries,rotationSourceCategories} from './rotation-blank-source.js';
@@ -3198,14 +3198,9 @@ export class LibraryPanel {
       else appendAuthorPreview(visual,item,{date:item.captured_utc,dateForUnknown:true});
     }
     if(label.textContent!==libraryDisplayName(item))label.textContent=libraryDisplayName(item);
-    const statuses=[...(item.ownership?.private===true?['private']:[]),...(this.client.owned?[this.client.unresolved?'pending':'synced']:[])],status=JSON.stringify(statuses);
-    if(!retained||record.status!==status||JSON.stringify([...badges.children].map(node=>node.dataset.boardStatus))!==status){
-      badges.replaceChildren();
-      if(item.ownership?.private===true)badges.append(boardStatusBadge('private'));
-      if(this.client.owned)badges.append(boardStatusBadge(this.client.unresolved?'pending':'synced'));
-    }
+    paintBoardStatuses(badges,{isPrivate:item.ownership?.private===true,synced:this.client.owned,pending:this.client.unresolved});
     if(!retained)button.replaceChildren(visual,label,badges);
-    return {...record,cells,display,context,revision:item.revision,original:item.is_original,variant:this.workspace.specialBit,renderer:this.renderer,origin,status};
+    return {...record,cells,display,context,revision:item.revision,original:item.is_original,variant:this.workspace.specialBit,renderer:this.renderer,origin};
   }
   async renderItems(valid,retainedBoards=null,prepared=null,metadataOnly=false) {
     const ticket={};this.renderTicket=ticket;

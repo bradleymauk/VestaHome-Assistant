@@ -55,10 +55,8 @@ export class ManagePanel {
       if(this.active==='scheduled')return !panel.schedulePending&&panel.readFailed===true;
       return !panel.client.pending&&!panel.scope&&Boolean(panel.q('[data-notice]').textContent);
     }});
-    for(const [name,panel]of [['history',history],['scheduled',scheduled]]){
-      const action=panel.q('[data-refresh]'),feedback=panel.q(name==='history'?'[data-notice]':'[data-status]');action.hidden=true;
-      panel.readRetry={button:this.refreshAction,sync:()=>this.syncRefresh()};
-    }
+    // The tab owns its retry command. Only the manager presents it and restores focus.
+    for(const panel of [history,scheduled])panel.q('[data-refresh]').hidden=true;
   }
   syncRefresh(){const panel=this[this.active];if(this.refreshAction)this.refreshAction.disabled=!panel||panel.working||panel.q('[data-refresh]').disabled;this.refreshMenu?.sync();if(this.refreshFooter)this.refreshFooter.hidden=this.refreshAction.hidden;}
   refreshFocus(){return !this.refreshAction.hidden?this.refreshAction:this.dialog.querySelector(`[data-manage-tab="${this.active}"]`);}

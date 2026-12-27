@@ -11,8 +11,8 @@ from custom_components.vestahome.domain.hashtags import HashtagSet
 from custom_components.vestahome.domain.library import LibraryItem
 from custom_components.vestahome.library_catalog_schema import _immutable_baseline
 from custom_components.vestahome.library_database import LibraryStorageError
-from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.library_tag_records import BOARD_TAG_PROJECTION
+from tests.catalog_fixture import catalog_installation
 from tools.delete_latency_probe import Fixture, check_probe_toolchain
 from tools.validate import deny_network
 
@@ -53,9 +53,7 @@ def measure(count):
                 ),
                 patch.object(scan, "category_metadata_fields", wraps=decode) as admit,
             ):
-                InstallationRepository.for_catalog_fixture(
-                    fixture.repository.database._path
-                ).validate_startup()
+                catalog_installation(fixture.repository.database._path).validate_startup()
                 admissions[mode] = admit.call_count
         for repeat in range(6):
             for mode in ("before", "after") if repeat % 2 == 0 else ("after", "before"):
@@ -65,9 +63,7 @@ def measure(count):
                         scan, "validate_items", previous_scan if mode == "before" else current
                     ),
                 ):
-                    owner = InstallationRepository.for_catalog_fixture(
-                        fixture.repository.database._path
-                    )
+                    owner = catalog_installation(fixture.repository.database._path)
                     started = perf_counter()
                     actual = owner.validate_startup()
                     samples[mode].append((perf_counter() - started) * 1000)

@@ -1,8 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {ManagePanel,installManageCollection} from '../../custom_components/vestahome/frontend/manage-panel.js';
+import {HistoryPanel} from '../../custom_components/vestahome/frontend/history-panel.js';
+import {SchedulePanel} from '../../custom_components/vestahome/frontend/schedule-panel.js';
 import {UI_LABELS} from '../../custom_components/vestahome/frontend/board-labels.js';
 import {observationConnection} from './rotation-refresh-fixture.mjs';
+
+for(const Panel of [HistoryPanel,SchedulePanel])test(Panel.name+' updates the shared recovery footer once per control change',()=>{
+  const manager=Object.create(ManagePanel.prototype),refresh={disabled:false};
+  let updates=0;
+  const panel={
+    manager,client:{},workspace:{},dialog:{querySelectorAll:()=>[]},edit:{open:false},
+    q:selector=>selector==='[data-refresh]'?refresh:{children:[]},
+    syncConnected(){},syncCancelSelection(){},
+    readRetry:{sync:()=>manager.syncRefresh()},
+  };
+  manager.active=Panel===HistoryPanel?'history':'scheduled';
+  manager[manager.active]=panel;
+  manager.refreshAction={};
+  manager.refreshMenu={sync(){updates++;}};
+  for(const disabled of [true,false]){
+    refresh.disabled=disabled;
+    updates=0;
+    Panel.prototype.controls.call(panel);
+    assert.equal(updates,1);
+    assert.equal(manager.refreshAction.disabled,disabled);
+  }
+});
 
 test('Both managed panels keep their original footer outside the rounded collection without replacing nodes or handlers',()=>{
   const previous=globalThis.document;

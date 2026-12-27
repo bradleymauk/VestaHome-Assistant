@@ -15,7 +15,7 @@ from uuid import UUID
 from custom_components.vestahome import rotation_validation
 from custom_components.vestahome.domain.saved_rotation import SavedRotationDecoder
 from custom_components.vestahome.library_catalog_schema import _immutable_baseline
-from custom_components.vestahome.library_installation import InstallationRepository
+from tests.catalog_fixture import catalog_installation
 from tools.delete_latency_probe import Fixture, check_probe_toolchain
 from tools.startup_validation_probe import PointDecoder, definition_payloads
 from tools.validate import deny_network
@@ -50,9 +50,7 @@ def measure(count, unique):
         for repeat in range(6):
             for mode in ("before", "after") if repeat % 2 == 0 else ("after", "before"):
                 _immutable_baseline.cache_clear()
-                owner = InstallationRepository.for_catalog_fixture(
-                    fixture.repository.database._path
-                )
+                owner = catalog_installation(fixture.repository.database._path)
                 with patch.object(
                     rotation_validation,
                     "SavedRotationDecoder",
@@ -94,9 +92,7 @@ def main():
         try:
             profile = cProfile.Profile()
             profile.runcall(
-                InstallationRepository.for_catalog_fixture(
-                    fixture.repository.database._path
-                ).validate_startup
+                catalog_installation(fixture.repository.database._path).validate_startup
             )
             pstats.Stats(profile).strip_dirs().sort_stats("cumtime").print_stats(30)
         finally:

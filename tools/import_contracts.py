@@ -69,6 +69,25 @@ LIBRARY_NAMES = ROOT / "custom_components/vestahome/domain/_library_names.py"
 UI_LABELS = ROOT / "custom_components/vestahome/frontend/shared-labels.js"
 UI_RESOURCES = ROOT / "custom_components/vestahome/frontend/settings-resources.js"
 GRAPHIC_CATALOG = ROOT / "contracts/spec/graphic-catalog-v1.json"
+# Reviewed for the next authenticated AppText promotion. The current lock
+# must still reproduce its exact label set until the Windows source is committed.
+QUIET_HOURS_PROMOTION = (
+    "QuietHoursHelp",
+    "SharedQuietHoursReadOnly",
+    "SharedQuietHoursReview",
+    "SharedQuietHoursReviewHelp",
+    "SharedQuietHoursConfirm",
+    "SharedQuietHoursPending",
+    "SharedQuietHoursMissing",
+    "SharedQuietHoursSession",
+    "SharedQuietHoursSaved",
+    "SharedQuietHoursDisabled",
+    "SharedQuietHoursConflict",
+    "SharedQuietHoursConflictApproved",
+    "SharedQuietHoursApproved",
+    "SharedQuietHoursScheduleTitle",
+    "SharedQuietHoursApproveSchedule",
+)
 LABEL_NAMES = {
     "AppText.Rotations.cs": (
         "RotationEdit",
@@ -401,10 +420,26 @@ def canonical_label_source(filename, text):
     return text
 
 
+def pinned_label_names(contents):
+    """Keep the authenticated working pin reproducible until the next promotion."""
+    data = contents["src/VestaHome.Wpf/Resources/Text/AppText.QuietHours.cs"]
+    if hashlib.sha256(data).hexdigest() == (
+        "5c47a0570314587f5755230a8cf868f0759afbe555b2c4a5a4e92f288ee4c353"
+    ):
+        return LABEL_NAMES
+    return promotion_label_names()
+
+
+def promotion_label_names():
+    allowlist = LABEL_NAMES.copy()
+    allowlist["AppText.QuietHours.cs"] += QUIET_HOURS_PROMOTION
+    return allowlist
+
+
 def generated_ui_labels(contents):
     """Reuse a reviewed literal-only WPF label subset; never execute C# source."""
     labels = {}
-    for filename, names in LABEL_NAMES.items():
+    for filename, names in pinned_label_names(contents).items():
         text = contents["src/VestaHome.Wpf/Resources/Text/" + filename].decode("utf-8")
         text = canonical_label_source(filename, text)
         for name in names:
@@ -494,7 +529,7 @@ def refresh_ui_labels(source, revision):
 
     overrides = {}
     changed = {}
-    for filename, names in LABEL_NAMES.items():
+    for filename, names in promotion_label_names().items():
         path = "src/VestaHome.Wpf/Resources/Text/" + filename
         data = git_blob(source, revision, path)
         regions = re.findall(

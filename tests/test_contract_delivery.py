@@ -12,7 +12,11 @@ from tools import import_contracts
 
 class ContractDeliveryTests(unittest.TestCase):
     def test_pinned_text_regions_match_the_explicit_import_allowlist(self):
-        for filename, names in import_contracts.LABEL_NAMES.items():
+        contents = {
+            path: (import_contracts.ROOT / "contracts" / path).read_bytes()
+            for path in import_contracts.PATHS
+        }
+        for filename, names in import_contracts.pinned_label_names(contents).items():
             path = import_contracts.ROOT / "contracts/src/VestaHome.Wpf/Resources/Text" / filename
             regions = re.findall(
                 r"^\s*#region Pinned to HA[ \t]*\n(.*?)^\s*#endregion",
@@ -116,7 +120,7 @@ class ContractDeliveryTests(unittest.TestCase):
             path: (import_contracts.ROOT / "contracts" / path).read_bytes()
             for path in import_contracts.PATHS
         }
-        for filename, names in import_contracts.LABEL_NAMES.items():
+        for filename, names in import_contracts.pinned_label_names(contents).items():
             path = "src/VestaHome.Wpf/Resources/Text/" + filename
             for name in names:
                 declaration = f"public const string {name} =".encode()

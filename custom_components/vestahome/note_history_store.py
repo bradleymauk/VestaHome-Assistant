@@ -273,11 +273,12 @@ class NoteHistoryStore:
         original=None,
         permit_original=None,
         replacement=None,
+        publication_base=None,
     ):
         if "receipts" in data:
             raise HistoryError("invalid_history_store")
         NotePlayground.validate_storage(data, original=original)
-        expected = self._observed
+        expected = (publication_base, []) if publication_base is not None else self._observed
         previous, previous_rows = expected or (None, [])
         previous_data = previous or {}
         previous_schedule_revision = (
@@ -309,7 +310,17 @@ class NoteHistoryStore:
         if any(record.summary.target_id != NOTE_HISTORY_TARGET for record in captures):
             raise HistoryError("invalid_history_record")
 
-        def write_current(connection, state):
+        if publication_base is not None and (
+            "note_schedules" in scopes
+            or "boards" in scopes
+            or data.get("schedule_receipts")
+            or reservation is not None
+            or dispatch_due is not None
+            or startup_clear is not None
+        ):
+            raise HistoryError("stale_note_history_state")
+
+        def settle_schedule(connection, state):
             nonlocal scopes
             check_reservations = dispatch_due is not None and bool(dispatch_due.occurrences)
             previous, ledger, _ = self._read(
@@ -339,6 +350,17 @@ class NoteHistoryStore:
             if startup_clear is not None:
                 store, previous_intent, intent = startup_clear
                 store.settle_hidden_note_startup(connection, previous_intent, intent)
+            return ledger
+
+        def write_current(connection, state):
+            if publication_base is None:
+                ledger = settle_schedule(connection, state)
+            else:
+                # The binding and all target revisions, including Schedule,
+                # are fenced without decoding unrelated occurrences or receipts.
+                if self._read_current(connection, state) != publication_base:
+                    raise HistoryError("stale_note_history_state")
+                ledger = {"store_id": publication_base["schedule_ledger"]}
             if original is not None:
                 if self._read_original(connection, original["owner"]) is not None:
                     raise HistoryError("stale_note_history_state")

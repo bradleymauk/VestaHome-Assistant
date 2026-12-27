@@ -4,7 +4,6 @@ import json
 from functools import partial
 
 from .connected_library_authority import ConnectedAuthority, ServerActor
-from .connected_library_repository import is_connected_repository
 from .connected_library_wire import (
     BoardSettingsRequest,
     HistoryRequest,
@@ -28,7 +27,7 @@ from .domain.library import LibraryError
 from .domain.shared_settings import SharedSettings, SharedSettingsError
 from .gateway_approvals import ApprovalError
 from .gateway_commit_fence import CommitFence
-from .library_installation import InstallationRepository
+from .library_installation import resolve_connected_repository
 from .library_read_timing import scheduled_read
 from .rotation_publication import RotationPublicationRequest
 
@@ -79,10 +78,8 @@ def read_only_request(request):
 
 
 def attach(service, store, before_commit):
-    repository = service._repository
-    if type(repository) is InstallationRepository:
-        repository = repository.repository
-    if not is_connected_repository(repository):
+    repository = resolve_connected_repository(service._repository)
+    if repository is None:
         raise LibraryError("unsupported_connected_library")
     if store.path.parent != repository.database._path.parent or store.path.name != ROLE_DATABASE:
         raise LibraryError("connected_unauthorized")

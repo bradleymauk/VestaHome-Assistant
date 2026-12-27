@@ -11,7 +11,6 @@ from unittest.mock import patch
 from custom_components.vestahome.author_presentation import present
 from custom_components.vestahome.history_repository import HistoryRepository
 from custom_components.vestahome.history_wire import dispatch
-from custom_components.vestahome.library_service import _history_request
 from custom_components.vestahome.owned_merge_history import authors
 from tools.validate import deny_network
 
@@ -28,7 +27,7 @@ def main():
     with TemporaryDirectory(prefix="vestahome-empty-history-probe-") as directory:
         owner = HistoryRepository(Path(directory) / "publication.sqlite3")
         owner.create()
-        paths = (lambda: prior(owner), lambda: _history_request(owner, '{"op":"list"}'))
+        paths = (lambda: prior(owner), lambda: dispatch(owner, '{"op":"list"}'))
         expected = paths[0]()
         samples = ([], [])
         for iteration in range(40):

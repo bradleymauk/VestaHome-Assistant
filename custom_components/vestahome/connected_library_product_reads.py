@@ -32,25 +32,9 @@ MUTATIONS = {
 }
 
 
-def mutation_arguments(command, arguments):
-    if command == "overwrite" and type(arguments) is dict and "transfer_ownership" in arguments:
-        from .connected_library_wire import overwrite_arguments
-
-        return overwrite_arguments(arguments, mutation_arguments)
-    if command in {"copy", "set_tags", "set_privacy"}:
-        from .connected_library_wire import arguments as shared_arguments
-
-        return shared_arguments(command, arguments)
-    private = None
-    if command == "create" and type(arguments) is dict and "private" in arguments:
-        private = arguments["private"]
-        if type(private) is not bool:
-            raise LibraryError("invalid_operation")
-        arguments = {key: part for key, part in arguments.items() if key != "private"}
-    arguments = wire._arguments(command, arguments, MUTATIONS, frame_reader=NoteMessage.from_json)
-    if private is not None:
-        arguments["private"] = private
-    return arguments
+def note_board_arguments(command, value):
+    """Restrict commands to the Note catalog and decode its typed frame."""
+    return wire._arguments(command, value, MUTATIONS, frame_reader=NoteMessage.from_json)
 
 
 @dataclass(frozen=True, slots=True)

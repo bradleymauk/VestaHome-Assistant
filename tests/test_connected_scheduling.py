@@ -20,7 +20,6 @@ from custom_components.vestahome.gateway_commit_fence import CommitFence
 from custom_components.vestahome.gateway_shared_settings import BoardBindings
 from custom_components.vestahome.history_repository import HistoryRepository
 from custom_components.vestahome.library_host import DATA_KEY, LibraryHost
-from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.note_history_store import NoteHistoryStore
 from custom_components.vestahome.note_playground import NotePlayground
 from custom_components.vestahome.schedule_runtime import ScheduleRuntime
@@ -28,6 +27,7 @@ from custom_components.vestahome.schedule_store import ScheduleStore
 from custom_components.vestahome.schedule_wire import dispatch
 from custom_components.vestahome.shared_settings_host import SharedSettingsHost
 from custom_components.vestahome.shared_settings_store import SharedSettingsStore
+from tests.catalog_fixture import catalog_installation
 from tests.schedule_due_fixture import review_due
 from tests.test_connected_library import ConnectedLibraryFixture, live
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
@@ -51,7 +51,7 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         self.store = ScheduleStore(self.directory / "publication.sqlite3")
         await self.worker(self.store.initialize)
         self.library = LibraryHost(
-            InstallationRepository.for_catalog_fixture(self.repository.database._path),
+            catalog_installation(self.repository.database._path),
             self.worker,
             schedules=self.store,
         )

@@ -8,7 +8,7 @@ from time import perf_counter
 
 from custom_components.vestahome.domain import rotation_json
 from custom_components.vestahome.library_catalog_schema import _immutable_baseline
-from custom_components.vestahome.library_installation import InstallationRepository
+from tests.catalog_fixture import catalog_installation
 from tools.delete_latency_probe import Fixture, check_probe_toolchain
 from tools.validate import deny_network
 
@@ -41,7 +41,7 @@ def measure(count):
         samples, codecs = [], []
         for _ in range(5):
             _immutable_baseline.cache_clear()
-            owner = InstallationRepository.for_catalog_fixture(fixture.repository.database._path)
+            owner = catalog_installation(fixture.repository.database._path)
             started = perf_counter()
             owner.validate_startup()
             samples.append((perf_counter() - started) * 1000)

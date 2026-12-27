@@ -579,7 +579,7 @@ class NotePlayground:
     async def review_visibility(self, owner, admission):
         """Read visibility and one exact retained result under the preference lock."""
         async with self._lock:
-            (_, revision, preferences, _, _, _), original = await self._review_original(owner)
+            (_, revision, preferences, _, _, _), original, _ = await self._review_original(owner)
             admission()
             if original is not None and original.get("kind") != "visibility":
                 raise ValueError("Note operation identity was already used.")
@@ -596,7 +596,7 @@ class NotePlayground:
         if original is not None:
             frame, revision, preferences, *_ = loaded
             _validate_original(original, revision, frame, preferences, owner)
-        return loaded, original
+        return loaded, original, current
 
     async def publication(
         self,
@@ -624,12 +624,10 @@ class NotePlayground:
             owner = (actor, request["collection"], operation)
             if op not in {"publish_execute", "publish_original"}:
                 raise ValueError("Invalid Note operation.")
-            recovery = op == "publish_original"
-            if recovery:
-                await check()
-                loaded, original = await self._review_original(owner)
-            else:
-                loaded = await self._load()
+            # The write rechecks this same Current and target lineage. Neither a
+            # manual publication nor a Rotation slot changes Schedule rows.
+            await check()
+            loaded, original, publication_base = await self._review_original(owner)
             (
                 frame,
                 revision,
@@ -639,9 +637,6 @@ class NotePlayground:
                 schedule_revision,
             ) = loaded
             await check()
-            if not recovery:
-                original = await self._original(owner, revision, frame, preferences)
-                await check()
             if original is not None and "kind" in original:
                 raise ValueError("Note operation identity was already used.")
             if op == "publish_execute":
@@ -696,6 +691,7 @@ class NotePlayground:
                         activity_source=activity_source,
                         original=original if permit_original is None else None,
                         permit_original=permit_original,
+                        publication_base=publication_base,
                         replacement=replacement if captures else None,
                         require_clear_rotation=require_clear_rotation and bool(captures),
                     )
@@ -800,6 +796,7 @@ class NotePlayground:
         permit_original=None,
         replacement=None,
         require_clear_rotation=False,
+        publication_base=None,
     ):
         # A cancelled carrier stops waiting only after the atomic save drains.
         if captures:
@@ -858,6 +855,8 @@ class NotePlayground:
 
             before_commit = claim
         reservation_fields = {"reservation": reservation} if reservation is not None else {}
+        if publication_base is not None:
+            reservation_fields["publication_base"] = publication_base
         if original is not None:
             reservation_fields["original"] = original
         if activity:

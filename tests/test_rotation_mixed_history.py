@@ -123,15 +123,64 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
 
         prepared = await self.prepare_rotation("controller")
         await self.execute_rotation(prepared, "controller")
-        with patch(
-            "custom_components.vestahome.domain.rotation_run_json.from_json",
-            side_effect=AssertionError("List read a run payload"),
+        with (
+            patch(
+                "custom_components.vestahome.rotation_run_records.read",
+                side_effect=AssertionError("List hydrated an execution"),
+            ),
+            patch(
+                "custom_components.vestahome.history_wire.dispatch",
+                side_effect=AssertionError("Internal projection reentered the native wire"),
+            ),
         ):
             page = await self.api("controller", "rotation_history_mixed")
+            connected = await self.api("alice", "history_list")
+        self.assertEqual([row["id"] for row in connected["entries"]], [prepared["operation"]])
         self.assertEqual([row["identity"] for row in page["entries"]], [prepared["operation"]])
         self.assertNotIn("definition", page["entries"][0])
         policy = await self.send("controller", "policy")
         self.assertEqual(page["policy_revision"], policy["policy_revision"])
+
+    async def test_both_products_share_one_indexed_tombstone_read_for_all_board_keys(self):
+        from datetime import timedelta
+
+        from custom_components.vestahome.domain.history_identity import history_key
+        from custom_components.vestahome.rotation_mixed_history import _rows
+
+        def inspect(records):
+            entries = [
+                dict(
+                    id=str(uuid4()),
+                    product="Note" if index % 2 else "Flagship",
+                    published_utc=(self.now + timedelta(seconds=index)).isoformat(),
+                )
+                for index in range(30)
+            ]
+            hidden = [history_key("board", entry["id"]) for entry in entries[:2]]
+            connection = records.connection
+            connection.executemany(
+                "INSERT INTO rotation_history_hidden VALUES(?)", ((key,) for key in hidden)
+            )
+            lookup_counts = []
+            for count in (1, 30):
+                sql = []
+                connection.set_trace_callback(sql.append)
+                try:
+                    rows = _rows(None, records, {"entries": entries[:count]})
+                finally:
+                    connection.set_trace_callback(None)
+                lookups = [query for query in sql if "FROM rotation_history_hidden WHERE" in query]
+                lookup_counts.append(len(lookups))
+                self.assertEqual(
+                    [row["identity"] for row in rows],
+                    [row["id"] for row in reversed(entries[2:count])],
+                )
+            return lookup_counts
+
+        counts = await self.worker(
+            lambda: self.library.connected_rotations.transaction(inspect, write=True)
+        )
+        self.assertEqual(counts, [1, 1])
 
     async def test_global_retention_does_not_reveal_an_expired_run_after_a_newer_entry_is_hidden(
         self,

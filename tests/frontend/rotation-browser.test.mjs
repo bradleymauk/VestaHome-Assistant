@@ -10,6 +10,15 @@ import {CarouselMutations} from '../../custom_components/vestahome/frontend/caro
 import {LibraryPanel} from '../../custom_components/vestahome/frontend/library-panel.js';
 const id=n=>n.toString(16).padStart(8,'0')+'-1111-4111-8111-111111111111';
 
+test('Closing a Rotation menu restores focus only for the original current row',()=>withRecordDom(async document=>{
+  const {browser,host,event,editor}=await contextFixture(document);
+  const request=event();let focused=0;request.target.focus=()=>focused++;
+  host.listeners.get('contextmenu')(request);
+  browser.contextMenu.close();assert.equal(focused,1);
+  host.listeners.get('contextmenu')(event());editor.epoch++;
+  browser.contextMenu.close();assert.equal(focused,1);
+}));
+
 for(const product of ['Note','Flagship'])test(`Direct ${product} Rotation recovers the exact lost start reply without resending`,()=>withRecordDom(async()=>{
   const host=recordNode(),status=recordNode();status.dataset.rotationStatus='';host.append(status);
   const target={entry_id:'direct-'+product,name:product,publication_mode:'direct',shared_board:id(408)};

@@ -9,8 +9,8 @@ from custom_components.vestahome.domain.graphic_catalog import parse_catalog
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.library_database import LibraryStorageError
-from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.library_records import LibraryRecords
+from tests.catalog_fixture import catalog_installation
 from tests.test_connected_library import CANDLE, ConnectedLibraryFixture, Fence
 
 
@@ -20,7 +20,7 @@ class InstalledCatalogWireTests(ConnectedLibraryFixture, unittest.TestCase):
         return self.reopen()
 
     def reopen(self):
-        owner = InstallationRepository.for_catalog_fixture(self.path)
+        owner = catalog_installation(self.path)
         owner.validate_startup()
         return owner.repository
 

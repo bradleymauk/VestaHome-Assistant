@@ -6,7 +6,7 @@ from types import MappingProxyType
 from .domain.history import NOTE_HISTORY_TARGET, HistoryError
 from .domain.history_identity import history_key
 from .domain.library import LibraryError
-from .library_service import _history_request
+from .history_wire import project
 from .rotation_mixed_history import history_product, retained_rows
 
 
@@ -41,14 +41,12 @@ def _read_captured_history(host, captured, point, resolve_actor):
         if point
         else {"op": "list"}
     )
-    return json.loads(
-        _history_request(
-            service._history_owner(),
-            json.dumps(query),
-            service.attribution_store,
-            resolve_actor,
-            include_saver=request.get("include_saver", False),
-        )
+    return project(
+        service._history_owner(),
+        query,
+        service.attribution_store,
+        resolve_actor,
+        include_saver=request.get("include_saver", False),
     )
 
 
@@ -167,7 +165,7 @@ def read(host, captured, fence, portable):
         response = mixed_history(history, access, request, admission, fence)
         check_collection()
         return _encode(response)
-    if request["op"] in {"rotation_history", "rotation_history_get"}:
+    if request["op"] == "rotation_history_get":
         from .rotation_history import read as read_rotation
 
         resolve_actor = host.history_authors(access.verified_roles())

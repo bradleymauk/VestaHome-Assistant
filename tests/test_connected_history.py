@@ -17,8 +17,8 @@ from custom_components.vestahome.domain.publication import PublishStatus
 from custom_components.vestahome.gateway_shared_settings import BoardBindings
 from custom_components.vestahome.history_installation import HistoryInstallation
 from custom_components.vestahome.library_host import LibraryHost
-from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.publication_author import computer_actor
+from tests.catalog_fixture import catalog_installation
 from tests.test_connected_library import ConnectedLibraryFixture, live
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 
@@ -39,7 +39,7 @@ class ConnectedHistoryTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         await self.worker(installation.initialize)
         self.history = await self.worker(lambda: installation.repository)
         self.library = LibraryHost(
-            InstallationRepository.for_catalog_fixture(self.repository.database._path),
+            catalog_installation(self.repository.database._path),
             self.worker,
             history=installation,
         )
@@ -94,12 +94,15 @@ class ConnectedHistoryTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         self.assertNotIn("target_id", entry)
         self.assertNotIn("native_secret", json.dumps(page))
         self.assertNotIn("message", entry)
-        point = await self.send(
-            "history_get",
-            store_id=page["store_id"],
-            revision=page["revision"],
-            identity=self.identity,
-        )
+        with patch.object(
+            LogicalMessage, "to_json", side_effect=AssertionError("Frame was re-encoded")
+        ):
+            point = await self.send(
+                "history_get",
+                store_id=page["store_id"],
+                revision=page["revision"],
+                identity=self.identity,
+            )
         self.assertEqual(point["record"]["message"], json.loads(self.record.message.to_json()))
         after = await self.send()
         self.assertEqual(after, page)
@@ -183,7 +186,7 @@ class ConnectedHistoryTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
     async def test_role_loss_during_history_projection_blocks_the_response(self):
         from custom_components.vestahome import author_presentation
 
-        present = author_presentation.present
+        present = author_presentation.present_document
 
         def revoke(*args, **kwargs):
             value = present(*args, **kwargs)
@@ -195,7 +198,7 @@ class ConnectedHistoryTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
             return value
 
         with (
-            patch.object(author_presentation, "present", revoke),
+            patch.object(author_presentation, "present_document", revoke),
             self.assertRaisesRegex(LibraryError, "connected_unauthorized"),
         ):
             await self.send()

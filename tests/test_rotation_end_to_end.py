@@ -120,10 +120,11 @@ class RotationEndToEndTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         self.assertEqual(
             (await host.call(host.store.original, run.id)).status, RunStatus.INTERRUPTED
         )
-        history = await self.api("alice", "rotation_history")
+        history = await self.api("alice", "history_list")
         self.assertEqual(len(history["entries"]), 2)
         self.assertEqual(len(self.sends), 2)
         for row in history["entries"]:
+            self.assertEqual(row["kind"], "rotation")
             evidence = await host.call(host.store.original, UUID(row["id"]))
             self.assertEqual(evidence.publisher, run.publisher)
 

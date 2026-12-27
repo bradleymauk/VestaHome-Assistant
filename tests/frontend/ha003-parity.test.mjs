@@ -48,7 +48,7 @@ async function documentFixture(action){const before=globalThis.document;globalTh
 test('Shared board hover admits only a current read, never changes selection, and clears on close/scroll/Escape',()=>documentFixture(async()=>{
   const dialog=node(),row=node(),view={innerWidth:1000,innerHeight:600,addEventListener(){},removeEventListener(){}};row.ownerDocument={defaultView:view};const paints=[],hover=new BoardHover(dialog,(_,board)=>paints.push(board));
   await hover.show(row,async()=>({name:'Template',message}),()=>true);assert.equal(hover.host.hidden,false);assert.deepEqual(paints,[message]);dialog.listeners.get('scroll')();assert.equal(hover.host.hidden,true);
-  const wait=deferred(),task=hover.show(row,()=>wait.promise,()=>true);hover.cancel();wait.resolve({name:'Stale',message});await task;assert.equal(paints.length,1);
+  const wait=deferred(),read=()=>wait.promise;hover.bind(row,read);const task=hover.show(row,read,()=>true);row.listeners.get('blur')();wait.resolve({name:'Stale',message});await task;assert.equal(paints.length,1);
   await hover.show(row,async()=>({name:'History',message}),()=>false);assert.equal(paints.length,1);
   await hover.show(row,async()=>({name:'History',message}),()=>true);let stopped=0;dialog.listeners.get('keydown')({key:'Escape',preventDefault(){stopped++;},stopPropagation(){stopped++;}});assert.equal(stopped,2);assert.equal(hover.host.hidden,true);
 }));

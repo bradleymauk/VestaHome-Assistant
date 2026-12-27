@@ -16,7 +16,7 @@ from .execution_targets import publication_visible
 from .room_catalog import room_catalog
 
 
-async def read(host, access, request, admission, *, include_note=False):
+async def read(host, access, request, admission):
     """Read portable display metadata without creating profiles, bindings or jobs.
 
     Catalog presence identifies a target; it is neither a write grant nor proof
@@ -56,7 +56,7 @@ async def read(host, access, request, admission, *, include_note=False):
         if profile is None:
             continue
         product = profile["device_type"]
-        if product != "Flagship" and format_number != 2 and not include_note:
+        if product != "Flagship" and format_number != 2:
             continue
         native = binding.native[identity]
         coordinator = resolve(native)

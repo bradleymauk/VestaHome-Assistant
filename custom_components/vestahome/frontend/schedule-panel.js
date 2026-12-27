@@ -677,7 +677,7 @@ export class SchedulePanel {
     this.q('[data-check-schedule-original]').hidden=!this.schedulePending;
     this.q('[data-review-original]').hidden=this.originalUsesNoteScope||!this.client.connected
       ?!this.page?.originalMissing||!this.schedulePending:!this.client.writer.pending;
-    this.syncConnected();this.syncCancelSelection();this.readRetry?.sync();this.manager?.syncRefresh?.();
+    this.syncConnected();this.syncCancelSelection();this.manager?.syncRefresh?.();
     if(focused?.disabled)focused.closest?.('.schedule-row')?.querySelector('.schedule-select')?.focus({preventScroll:true});
     if(this.scheduledMode)this.workspace.update();
   }
@@ -702,7 +702,7 @@ export class SchedulePanel {
     const retained=retainControls?[...this.dialog.querySelectorAll('button:not(:disabled)')]:[];
     for(const control of retained)control.dataset.retainedReadControl='';
     if(!background)for(const control of this.dialog.querySelectorAll('button'))control.disabled=!control.matches('[data-close],[data-cancel]');
-    this.q('[data-refresh]').disabled=true;this.readRetry?.sync();this.manager?.syncRefresh?.();
+    this.q('[data-refresh]').disabled=true;this.manager?.syncRefresh?.();
     try{if(this.observation)await this.observation;if(!current())return;const page=await operation();if(!current())return;if(page){this.adopt(page);afterAdopt?.();}const error=page?.publication_outcome&&page.publication_outcome!=='published'?page.publication_outcome==='blocked'?'No publication: admission was blocked. The schedule is unchanged.':'Publication outcome: '+page.publication_outcome.replaceAll('_',' ')+'. Review before deciding on another publication.':'';boardFeedback(this.q('[data-status]'),error,error?'error':'idle');}
     catch(error){if(current())onFailure(error);}
     finally{for(const control of retained)delete control.dataset.retainedReadControl;finish();if(this.workDrain===drain)this.workDrain=null;this.working=false;if(current()){this.controls();if(!background&&!this.edit.open&&!this.confirm.open){const target=focused?.isConnected&&this.dialog.contains(focused)&&!focused.disabled?focused:this.refreshFocus();target.focus({preventScroll:true});}}this.connectedWatch?.poke();}

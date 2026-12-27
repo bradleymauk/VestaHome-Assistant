@@ -17,6 +17,7 @@ from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.library_host import LibraryHost
 from custom_components.vestahome.library_installation import InstallationRepository
+from tests.catalog_fixture import catalog_installation
 from tests.library_header_fixture import seed_retired_library_header
 from tests.storage_failure_evidence import storage_failure_evidence
 from tests.test_connected_library import live
@@ -30,9 +31,7 @@ class ConnectedEnrollmentTests(unittest.IsolatedAsyncioTestCase):
         self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.addCleanup(self.pool.shutdown, wait=True)
-        self.repository = InstallationRepository.for_catalog_fixture(
-            self.directory / "vestahome" / "library.sqlite3"
-        )
+        self.repository = catalog_installation(self.directory / "vestahome" / "library.sqlite3")
         self.library = LibraryHost(self.repository, self.worker)
         self.addAsyncCleanup(self.library.async_stop, None)
         await self.library.async_start()

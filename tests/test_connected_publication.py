@@ -25,13 +25,13 @@ from custom_components.vestahome.gateway_shared_settings import BoardBindings
 from custom_components.vestahome.history_capture import PublishHistory
 from custom_components.vestahome.history_installation import HistoryInstallation
 from custom_components.vestahome.library_host import LibraryHost
-from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.note_history_store import NoteHistoryStore
 from custom_components.vestahome.note_playground import TARGET_ID, NotePlayground
 from custom_components.vestahome.publication_author import computer_actor
 from custom_components.vestahome.schedule_store import ScheduleStore
 from custom_components.vestahome.shared_settings_host import SharedSettingsHost
 from custom_components.vestahome.shared_settings_store import SharedSettingsStore
+from tests.catalog_fixture import catalog_installation
 from tests.test_connected_library import ConnectedLibraryFixture, live
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 from tests.test_note_playground import MemoryStore, frame_with
@@ -51,7 +51,7 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.addCleanup(self.pool.shutdown, wait=True)
         self.library = LibraryHost(
-            InstallationRepository.for_catalog_fixture(self.repository.database._path),
+            catalog_installation(self.repository.database._path),
             self.worker,
             history=HistoryInstallation(self.directory / "publication.sqlite3"),
         )
@@ -144,6 +144,58 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         self.target.data = NoteMessage.blank()
         with self.assertRaisesRegex(LibraryError, "publication_target_unavailable"):
             await self.send("alice", "target_observed", collection=self.collection, target=BOARD)
+        self.assertEqual(self.sends, [])
+
+    async def test_current_checks_selected_binding_without_rebuilding_catalog(self):
+        self.target.data = LogicalMessage.blank()
+        self.target.last_update_success = True
+        sibling = str(uuid4())
+
+        async def refresh():
+            self.binding = BoardBindings(
+                {BOARD: "synthetic", sibling: "other"}, frozenset({BOARD, sibling})
+            )
+
+        self.target.async_request_refresh = refresh
+        with patch(
+            "custom_components.vestahome.connected_targets.read",
+            side_effect=AssertionError("Current must not require catalog presentation"),
+        ):
+            request = dict(collection=self.collection, target=BOARD)
+            result = await self.send("alice", "target_current", **request)
+            self.assertEqual(result["message"], self.target.data.to_data())
+        self.assertEqual(self.sends, [])
+
+    async def test_current_rejects_retired_authority_or_target_before_handoff(self):
+        self.target.data = LogicalMessage.blank()
+        self.target.last_update_success = True
+        for change in ("binding", "closed", "role", "hidden"):
+            with self.subTest(change=change):
+                self.target.closed = False
+                self.binding = BoardBindings({BOARD: "synthetic"}, frozenset({BOARD}))
+                scheduler = SimpleNamespace(
+                    target_visible=lambda _native: True,
+                    target_visibility_stamp=lambda _native: 1,
+                )
+
+                async def refresh(change=change, scheduler=scheduler):
+                    if change == "binding":
+                        self.binding = BoardBindings({BOARD: "other"}, frozenset({BOARD}))
+                    elif change == "closed":
+                        self.target.closed = True
+                    elif change == "role":
+                        self.roles.execution_epoch += 1
+                    else:
+                        scheduler.target_visible = lambda _native: False
+
+                self.target.async_request_refresh = refresh
+                with (
+                    patch.object(self.library, "scheduler", scheduler),
+                    self.assertRaises(LibraryError),
+                ):
+                    await self.send(
+                        "alice", "target_current", collection=self.collection, target=BOARD
+                    )
         self.assertEqual(self.sends, [])
 
     async def test_note_current_exposes_startup_without_a_second_preference_writer(self):
@@ -581,7 +633,7 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         from custom_components.vestahome.attribution_store import AttributionStore
         from custom_components.vestahome.domain.publication import PublishStatus
         from custom_components.vestahome.history_repository import HistoryRepository
-        from custom_components.vestahome.library_service import _history_request
+        from custom_components.vestahome.history_wire import dispatch
 
         store = HistoryRepository(self.directory / "attributed-publication.sqlite3")
         store.create()
@@ -592,7 +644,7 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
             capture,
         )
         return json.loads(
-            _history_request(
+            dispatch(
                 store,
                 '{"op":"list"}',
                 attribution,

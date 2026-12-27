@@ -49,7 +49,6 @@ class StatusProjection(TypedDict, total=False):
     rotation: str | None
     visibility_stamp: tuple[object, int] | None
     visible: bool
-    observed: datetime | None
 
 
 class NativeStatus(DataUpdateCoordinator[StatusProjection]):
@@ -101,12 +100,7 @@ class NativeStatus(DataUpdateCoordinator[StatusProjection]):
     @callback
     def note_publication(self) -> None:
         if self.note and self.current():
-            from .note_playground import STORAGE_KEY
-
-            note = self.hass.data.get(STORAGE_KEY)
-            if note is not None:
-                self.published = note.last_observed_at
-                self.push()
+            self.push()
 
     async def _async_update_data(self) -> StatusProjection:
         try:
@@ -152,7 +146,6 @@ class NativeStatus(DataUpdateCoordinator[StatusProjection]):
                             "current_start": current_start,
                             "visibility_stamp": stamp,
                             "visible": visible,
-                            "observed": note.last_observed_at if visible else None,
                             "rotation": rotation,
                         }
                         if self.current() and note.visibility_epoch == epoch
@@ -283,10 +276,10 @@ class BoardStatusSensor(CoordinatorEntity[NativeStatus], SensorEntity):
                 return "ready" if visible else "unavailable"
             if not visible:
                 return None
-            if self.key == "last_observation":
-                return data.get("observed")
-            if self.key == "last_publication":
-                return status.published or data.get("observed")
+            if self.key in {"last_observation", "last_publication"}:
+                # A virtual commit is also its observation. Read the admitted
+                # owner on push rather than waiting for another schedule read.
+                return stamp[0].last_observed_at
         if self.key == "connection_status":
             return "ready" if status.board.last_update_success else "unavailable"
         if self.key == "last_observation":

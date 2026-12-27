@@ -15,7 +15,9 @@ const state={current,read_success:true,stale:false,last_observed_at:new Date().t
 const connection={connected:true,addEventListener:(n,cb)=>{if(!listeners.has(n))listeners.set(n,new Set());listeners.get(n).add(cb);},removeEventListener:(n,cb)=>listeners.get(n)?.delete(cb),subscribeMessage:async cb=>{Object.assign(state,await libraryRequest({type:'vestahome/current',entry_id:'demo-living'}));callbacks.add(cb);cb({sequence:++sequence,state:structuredClone(state)});return()=>callbacks.delete(cb);}};
 let sends=0;
 const libraryRequest=reviewLibraryTransport({origin:location.origin,token:'__REVIEW_LIBRARY_TOKEN__'});
-const hass={connection,callWS:async command=>{
+// Match the disposable ReviewBrowser actor across reloads. The production
+// writer must be able to retain a user-scoped original before dispatch.
+const hass={user:{id:'synthetic-admin',is_admin:true},connection,callWS:async command=>{
     if(['vestahome/source_preview','vestahome/publish_actions','vestahome/board_management','vestahome/profile','vestahome/computers','vestahome/gateway/manage','vestahome/gateway/provision'].includes(command.type))return libraryRequest(command);
   if(['vestahome/library','vestahome/templates','vestahome/history','vestahome/schedules'].includes(command.type)){const reply=await libraryRequest(command);if(command.type==='vestahome/schedules'){const next=await libraryRequest({type:'vestahome/current',entry_id:'demo-living'});Object.assign(state,next);document.getElementById('count').textContent=`${next.simulated_sends} simulated sends · nothing delivered`;for(const callback of callbacks)callback({sequence:++sequence,state:structuredClone(state)});}return reply;}
   if(command.type==='vestahome/capabilities'){const settings=await libraryRequest({type:'vestahome/board_management',action:'read'});return {...metadata,preferred_entry_id:settings.preferred_entry_id,boards:settings.boards.map(board=>({entry_id:board.entry_id,name:board.name,virtual:board.virtual,...(board.appearance?{appearance:board.appearance}:{})}))};}

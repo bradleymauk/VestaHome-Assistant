@@ -98,9 +98,13 @@ export class RotationTargetPreview{
     this.update();
   }
   update(){return measureLibraryWork('rotation-target-preview',()=>this.updateVisual());}
-  updateStatusTooltip(status,checkedAt){
+  showCurrentStatus(board,stale,checkedAt){
+    const status=stale?ROTATION_LABELS.LiveTargetStale:ROTATION_LABELS.LiveTargetConnected;
+    this.preview.title=status;
+    this.status.textContent=stale?status:'';
+    this.dot.dataset.state=stale?'stale':'connected';
     const valid=typeof checkedAt==='string'&&Number.isFinite(Date.parse(checkedAt));
-    this.dot.title=`${status}\nLast checked: ${valid?friendlyDateTime(checkedAt):'not yet checked'}`;
+    this.dot.title=board.virtual?status:`${status}\nLast checked: ${valid?friendlyDateTime(checkedAt):'not yet checked'}`;
     this.dot.setAttribute('aria-label',this.dot.title);
   }
   updateVisual(){
@@ -121,23 +125,22 @@ export class RotationTargetPreview{
     // session on every pass. Include content rather than object identity so an
     // in-place state/display update cannot leave a stale private preview.
     const capture={session,connection:workspace._hass?.connection,checkedAt,signature:JSON.stringify([
-      workspace.entryId,editor.target.value,board?.entry_id,board?.shared_board,board?.name,
+      workspace.entryId,editor.target.value,board?.entry_id,board?.shared_board,board?.name,board?.virtual,
       session?.entryId,session?.ready,session?.state?.current,session?.state?.stale,
       workspace.isConnected,workspace._hass?.connection?.connected,
       editor.owner.metadata?.display,workspace.specialBit,workspace.values?.has([...board?.name||''][0]?.toUpperCase())])};
     if(this.capture&&this.capture.session===capture.session&&this.capture.connection===capture.connection&&this.capture.signature===capture.signature){
       if(liveState&&this.capture.checkedAt!==checkedAt){
-        this.updateStatusTooltip(this.preview.title,checkedAt);
+        this.showCurrentStatus(board,liveState.stale,checkedAt);
         this.capture.checkedAt=checkedAt;
       }
       return;
     }
-    this.capture=null;this.preview.replaceChildren();this.bit.replaceChildren();this.name.textContent=board?.name||'';this.status.textContent='';this.preview.removeAttribute('title');this.dot.dataset.state='unavailable';this.dot.title=ROTATION_LABELS.LiveTargetUnavailable;this.dot.setAttribute('aria-label',this.dot.title);
+    this.resetVisual(board);
     if(!liveState){this.status.textContent=ROTATION_LABELS.LiveTargetUnavailable;this.capture=capture;return;}
-    editor.owner.board(this.preview,liveState.current);const initial=[...board.name][0]?.toUpperCase();if(editor.owner.renderer&&workspace.values)editor.owner.renderer(this.bit,[workspace.values.has(initial)?initial:'Blank'],editor.owner.metadata.display);this.dot.dataset.state=liveState.stale?'stale':'connected';
-    this.preview.title=liveState.stale?ROTATION_LABELS.LiveTargetStale:ROTATION_LABELS.LiveTargetConnected;
-    this.updateStatusTooltip(this.preview.title,checkedAt);
-    this.status.textContent=liveState.stale?ROTATION_LABELS.LiveTargetStale:'';this.capture=capture;
+    editor.owner.board(this.preview,liveState.current);const initial=[...board.name][0]?.toUpperCase();if(editor.owner.renderer&&workspace.values)editor.owner.renderer(this.bit,[workspace.values.has(initial)?initial:'Blank'],editor.owner.metadata.display);
+    this.showCurrentStatus(board,liveState.stale,checkedAt);
+    this.capture=capture;
   }
   updateNote(){
     const {editor}=this;
@@ -145,12 +148,13 @@ export class RotationTargetPreview{
     this.synchronizeChoices();
     editor.target.syncSelectionPicker?.();
     const target=this.selectedNote(),choice=target??this.noteChoices().find(row=>row.virtual&&this.key(row)===editor.target.value);
-    const snapshot=!choice?null:this.usesActiveNotePreview(target)?note?.snapshot
+    const workspace=editor.owner.workspace;
+    const snapshot=!choice||workspace.isConnected===false||workspace._hass?.connection?.connected===false?null:this.usesActiveNotePreview(target)?note?.snapshot
       :this.noteObservation?.current()?this.noteObservation.snapshot:null;
-    const signature=JSON.stringify([editor.target.value,choice?.name,snapshot?.revision,snapshot?.bits]);
+    const signature=JSON.stringify([editor.target.value,choice?.name,choice?.virtual,snapshot?.visible,snapshot?.revision,snapshot?.bits,snapshot?.stale,snapshot?.last_observed_at]);
     if(this.capture?.note===true&&this.capture.signature===signature)return;
-    this.clear();this.capture={note:true,signature};this.name.textContent=choice?.name??'';
-    if(snapshot?.visible){editor.owner.board(this.preview,editor.noteFrame(snapshot.bits));this.dot.dataset.state='connected';}
+    this.resetVisual(choice);this.capture={note:true,signature};
+    if(snapshot?.visible){editor.owner.board(this.preview,editor.noteFrame(snapshot.bits));this.showCurrentStatus(choice,snapshot.stale,snapshot.last_observed_at);}
     else this.status.textContent=ROTATION_LABELS.LiveTargetUnavailable;
   }
   usesActiveNotePreview(target){
@@ -175,5 +179,10 @@ export class RotationTargetPreview{
       if(current()){this.noteObservation={current,snapshot};this.update();}
     }catch{/* Optional preview leaves the publication controls usable. */}
   }
-  clear(){this.repair=null;this.repairScope=null;this.nativeEntry=null;this.capture=null;this.preview.replaceChildren();this.preview.removeAttribute('title');this.bit.replaceChildren();this.name.textContent=this.status.textContent='';this.dot.dataset.state='unavailable';this.dot.title='';this.dot.setAttribute('aria-label',ROTATION_LABELS.LiveTargetUnavailable);}
+  resetVisual(board){
+    this.capture=null;this.preview.replaceChildren();this.preview.removeAttribute('title');this.bit.replaceChildren();
+    this.name.textContent=board?.name??'';this.status.textContent='';
+    this.dot.dataset.state='unavailable';this.dot.title=ROTATION_LABELS.LiveTargetUnavailable;this.dot.setAttribute('aria-label',this.dot.title);
+  }
+  clear(){this.repair=null;this.repairScope=null;this.nativeEntry=null;this.resetVisual(null);}
 }

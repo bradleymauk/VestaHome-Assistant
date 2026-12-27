@@ -4,7 +4,7 @@ import {RotationCarousel,rotationOccurrenceCaption} from '../../custom_component
 import {validateRotation} from '../../custom_components/vestahome/frontend/rotation-definition.js';
 import {RotationEditor} from '../../custom_components/vestahome/frontend/rotation-editor.js';
 import {connectedScheduleRow} from '../../custom_components/vestahome/frontend/connected-schedule-reader.js';
-import {recordNode} from './record-test-dom.mjs';
+import {recordNode,withRecordDom} from './record-test-dom.mjs';
 import {isBundledSource} from '../../custom_components/vestahome/frontend/bundled-source-identities.js';
 import {renderBoard} from '../../custom_components/vestahome/frontend/board-renderer.js';
 const first='11111111-1111-4111-8111-111111111111',second='22222222-2222-4222-8222-222222222222';
@@ -25,20 +25,26 @@ test('Unchanged carousel availability does not perform a layout pass',()=>{
   assert.equal(option.disabled,false);assert.equal(layouts,2);
 });
 
-test('Rotation refresh retains occurrence previews, cells and unchanged badges while painting current values',()=>{
-  const previous=globalThis.document;globalThis.document={createElement:tag=>recordNode(tag)};
-  try{
+test('Rotation refresh retains unchanged pixels and badges while updating saver, privacy and sync',()=>withRecordDom(()=>{
     const entries=definition().entries,carousel=new RotationCarousel(recordNode(),(node,value)=>renderBoard(node,value.bits.flat(),{A:'a'},-1,[],'Preview'));
     const occurrences=entries.map(item=>({id:item.id,board:item.board,private:true,synced:true,last_saver:null}));
+    occurrences[0].last_saver={name:'Codex',accent:'#3B82F6',saved_utc:'2026-11-20T12:00:00Z'};
     carousel.render(entries,first,{occurrences,synced:true});
+    const option=carousel.items.children[0],author=option.querySelector('.author-preview');
+    assert.equal(author.getAttribute('aria-label'),'Codex');assert.equal(author.style['--vh-author-accent'],'#3B82F6');assert.equal(author.tabIndex,-1);
+    assert.match(option.getAttribute('aria-label'),/Codex.*private/);
     const preview=carousel.items.children[0].children[0],cells=[...preview.children].slice(0,132),status=carousel.items.children[0].children[2],badges=[...status.children];
+    assert.deepEqual(badges.map(node=>node.dataset.boardStatus),['private','synced']);
     entries[0].message.bits[0][0]='A';carousel.render(entries,second,{occurrences,synced:true});
     assert.ok(carousel.items.children[0].children[0]===preview);assert.ok(cells.every((cell,index)=>preview.children[index]===cell));assert.equal(cells[0].textContent,'a');assert.ok(badges.every((badge,index)=>status.children[index]===badge));
-    occurrences[0].private=false;carousel.render(entries,second,{occurrences,synced:true});
-    assert.equal(status.children.length,1);assert.equal(carousel.items.children[0].getAttribute('aria-selected'),'false');
+    occurrences[0].private=false;occurrences[0].last_saver=null;carousel.render(entries,second,{occurrences,synced:true});
+    assert.equal(option.querySelectorAll('.author-preview').length,1);
+    assert.equal(option.querySelector('.author-preview').getAttribute('aria-label'),'Unknown author');
+    assert.deepEqual([...status.children].map(node=>node.dataset.boardStatus),['synced']);assert.equal(option.getAttribute('aria-selected'),'false');
+    occurrences[0].synced=false;carousel.render(entries,second,{occurrences,synced:true});
+    assert.equal(status.children.length,0);
     carousel.dispose();assert.equal(carousel.records.size,0);
-  }finally{globalThis.document=previous;}
-});
+}));
 
 test('Rotation timing accepts the approved endpoints and refuses invalid intervals',()=>{
   for(const frequency of [2,5,60])for(const duration of [10,20,240])assert.equal(validateRotation({...definition(),frequency_minutes:frequency,duration_minutes:duration},values).frequency_minutes,frequency);

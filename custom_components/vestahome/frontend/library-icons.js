@@ -36,6 +36,22 @@ export function boardStatusBadge(state) {
   badge.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + glyph + '</svg>';
   return badge;
 }
+export const boardStatusStyles=`
+  [data-board-status="synced"]{color:var(--vh-library-sync-color,#18bcf2);}
+  [data-board-status="pending"]{color:var(--vh-text-secondary);}
+`;
+
+// A pending command can replace a badge independently of the retained row.
+// Compare the rendered states so returning to a verified page repairs stale badges.
+export function paintBoardStatuses(host,{isPrivate,synced,pending=false},...after){
+  const states=[];
+  if(isPrivate)states.push('private');
+  if(synced)states.push(pending?'pending':'synced');
+  if(host.children.length===states.length+after.length&&
+    states.every((state,index)=>host.children[index].dataset.boardStatus===state)&&
+    after.every((node,index)=>host.children[states.length+index]===node))return;
+  host.replaceChildren(...states.map(boardStatusBadge),...after);
+}
 // Shared WPF Theme.Inputs disclosure: 18-DIP circle and centered 4-by-8 chevron.
 export const LIBRARY_EXPANDER_ICON='<svg class="settings-category-expander-icon" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8.5"/><path d="M7 5l4 4-4 4"/></svg>';
 

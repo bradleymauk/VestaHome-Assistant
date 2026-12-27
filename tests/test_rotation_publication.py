@@ -9,6 +9,7 @@ from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.rotation_json import to_data
 from custom_components.vestahome.history_installation import HistoryInstallation
 from tests import test_connected_rotation_host as fixture
+from tests.rotation_evidence import recent_runs
 from tests.test_connected_library import ConnectedLibraryFixture, live
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 from tests.test_shared_settings import BOARD
@@ -295,9 +296,14 @@ class RotationPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncio
         receipt = await self.execute_rotation(prepared)
         self.assertTrue(receipt["first_acknowledged"])
         self.assertEqual(receipt["rotation_name"], "Private title")
-        row = (await self.api("bob", "rotation_history"))["entries"][0]
+        row = (await self.api("bob", "history_list"))["entries"][0]
+        self.assertEqual(row["kind"], "rotation")
         detail = await self.api(
-            "bob", "rotation_history_get", identity=row["id"], revision=row["revision"], cursor=0
+            "bob",
+            "rotation_history_get",
+            identity=row["id"],
+            revision=row["rotation_revision"],
+            cursor=0,
         )
         feed = await self.api(
             "bob",
@@ -381,7 +387,8 @@ class RotationPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncio
         self.assertEqual(baseline["deliveries"], [])
         self.assertIsNone(await self.api("alice", "rotation_publish_original", operation=operation))
         self.assertIsNone(await self.api("alice", "rotation_publish_pending", target=BOARD))
-        self.assertEqual((await self.api("alice", "rotation_history"))["entries"], [])
+        with self.assertRaisesRegex(LibraryError, "invalid_operation"):
+            await self.api("alice", "rotation_history")
         self.assertEqual((await self.api("controller", "rotation_history_mixed"))["entries"], [])
         with self.assertRaisesRegex(LibraryError, "history_unavailable"):
             await self.api("alice", "history_list")
@@ -1017,7 +1024,7 @@ class RotationPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncio
                 self.now += timedelta(minutes=1)
                 await self.library.scheduler.tick()
         commit.assert_called_once()
-        (run,) = await host.call(host.store.history, 10)
+        (run,) = await host.call(recent_runs, host.store, 10)
         self.assertEqual((run.status, run.last.outcome), (RunStatus.ACTIVE, SlotOutcome.SKIPPED))
         self.assertEqual(self.sends, [])
         reopened = ScheduleStore(self.store.path)

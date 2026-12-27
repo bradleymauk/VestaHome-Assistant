@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {withRecordDom,recordNode} from './record-test-dom.mjs';
 import {RotationComposerLayout} from '../../custom_components/vestahome/frontend/rotation-composer-layout.js';
 import {RotationTargetPreview} from '../../custom_components/vestahome/frontend/rotation-target-preview.js';
+import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID} from '../../custom_components/vestahome/frontend/note-board-settings.js';
+import {ROTATION_LABELS} from '../../custom_components/vestahome/frontend/board-labels.js';
 import {RotationEditor} from '../../custom_components/vestahome/frontend/rotation-editor.js';
 import {RotationCarousel} from '../../custom_components/vestahome/frontend/rotation-components.js';
 import {LibraryPanel} from '../../custom_components/vestahome/frontend/library-panel.js';
@@ -245,6 +247,23 @@ test('One hundred editor retire/reopen cycles clear drag state and reject late d
 test('Live target uses exact trusted IDs and the existing main selector/session without new polling',()=>withRecordDom(async document=>{
   const {editor,preview,workspace,painted,calls}=targetFixture(document);preview.update();assert.equal(painted.at(-1),workspace.session.state.current);assert.equal(preview.dot.dataset.state,'connected');
   editor.target.value=id(2);preview.selecting=true;await preview.select(()=>{});preview.selecting=false;assert.deepEqual(calls,['native-b']);assert.equal(preview.name.textContent,'Beta');workspace.entryId='native-a';preview.update();assert.equal(editor.target.value,id(1));assert.equal(calls.length,1);
+}));
+
+for(const note of [false,true])test(`${note?'Note':'Flagship'} virtual Rotation preview and accessible status agree across reconnect`,()=>withRecordDom(document=>{
+  const {editor,preview,workspace,painted}=targetFixture(document);
+  if(note){
+    editor.note=true;editor.noteFrame=bits=>bits;
+    workspace.notePlayground={snapshot:{visible:true,bits:['A'],revision:1}};
+    editor.target.value=VIRTUAL_NOTE_PLAYBACK_TARGET_ID;
+  }else workspace.capabilities.boards[0].virtual=true;
+  for(const connected of [true,false,true]){
+    workspace._hass={connection:{connected}};preview.update();
+    const label=connected?ROTATION_LABELS.LiveTargetConnected:ROTATION_LABELS.LiveTargetUnavailable;
+    assert.equal(preview.dot.dataset.state,connected?'connected':'unavailable');
+    assert.equal(preview.dot.title,label);assert.equal(preview.dot.getAttribute('aria-label'),label);
+    assert.equal(preview.status.textContent,connected?'':label);
+  }
+  assert.equal(painted.length,2);
 }));
 
 test('Unchanged target control updates retain the live preview and still synchronize picker availability',()=>withRecordDom(document=>{

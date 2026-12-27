@@ -53,6 +53,18 @@ function fixture({product='Flagship',active=340,deleted=16,cost=250,receipt=null
 }
 async function fakeTime(f,action){const previous=globalThis.performance;globalThis.performance={now:f.clock};try{await action();}finally{globalThis.performance=previous;}}
 
+test('Move to new category verifies both ordered references after checkpoint recovery',()=>{
+  const {writer,pending}=fixture();
+  pending.receiptExpectation={...pending.receiptExpectation,newCategory:true};
+  const result={generation:'8',references:[{id:id(2),revision:'1'},{id:id(1),revision:'2'}],affected:null};
+  assert.equal(writer.verifyOutcome(result,pending),result);
+  for(const references of [result.references.slice(1),result.references.slice().reverse(),
+    [result.references[0],{id:id(3),revision:'2'}],[result.references[0],{id:id(1),revision:'1'}],
+    [{id:id(2),revision:'2'},result.references[1]]]){
+    assert.throws(()=>writer.verifyOutcome({...result,references},pending),{code:'invalid_library_response'});
+  }
+});
+
 test('Save requires explicit overwrite review even when prepare does not require a policy confirmation',async()=>{
   const f=fixture({active:1,deleted:0});
   f.client.pending=null;

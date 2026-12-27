@@ -23,7 +23,7 @@ const validExpectation=value=>object(value)&&count(value.generation)&&(
   ||Object.keys(value).length===2&&count(value.removedRevision)&&value.removedRevision!=='0'
   ||Object.keys(value).length===2&&Number.isInteger(value.affected)&&value.affected>=1&&value.affected<=64
   ||(Object.keys(value).length===3||Object.keys(value).length===4&&id(value.identity)&&value.revision!=='0'
-    &&(value.archived===true||value.unchanged===true))&&count(value.revision)
+    &&(value.archived===true||value.unchanged===true||value.newCategory===true))&&count(value.revision)
     &&(value.identity===null?value.revision==='0':id(value.identity)));
 function receiptExpectation(generation,command,args,archive){
   const {identity,revision}=args;
@@ -35,6 +35,8 @@ function receiptExpectation(generation,command,args,archive){
     case 'purge':return {generation,kind:'empty'};
     case 'reorder_items':case 'reorder_categories':return {generation,kind:'empty',unchanged:true};
     case 'delete_category':return {generation,kind:'members'};
+    case 'move_to_new_category':case 'move_graphic_to_new_category':
+      return {generation,identity,revision,newCategory:true};
     case 'rotation_purge':return {generation,removedRevision:revision};
     case 'replace_original':return args.review.target_id===null?{generation,identity:null,revision:'0'}
       :{generation,identity:args.review.target_id,revision:args.review.linked_revision,archived:true};
@@ -272,7 +274,14 @@ export class OwnedLibraryWriter {
     this.require(unchanged||BigInt(result.generation)===BigInt(expected.generation)+1n);
     const [reference,archive]=result.references;
     const affected=expected.removedRevision??expected.affected;
-    if(expected.kind==='empty')this.require(!reference&&result.affected===null);
+    // A compound move returns the newly created category first, then the
+    // reviewed board. The same evidence must survive a lost Execute reply.
+    if(expected.newCategory===true){
+      this.require(result.affected===null&&result.references.length===2
+        &&reference.id!==expected.identity&&reference.revision==='1'
+        &&archive.id===expected.identity&&BigInt(archive.revision)===BigInt(expected.revision)+1n);
+    }
+    else if(expected.kind==='empty')this.require(!reference&&result.affected===null);
     else if(expected.kind==='members')this.require(!reference&&result.affected!==null);
     else if(affected!==undefined)this.require(!reference&&result.affected===String(affected));
     else{

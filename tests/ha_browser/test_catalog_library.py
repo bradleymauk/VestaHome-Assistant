@@ -4,14 +4,20 @@ from unittest.mock import patch
 
 from playwright.async_api import expect
 
+from custom_components.vestahome.connected_library_host import read_only_request
+from custom_components.vestahome.connected_library_wire import (
+    LibraryRequestEnvelope,
+    decode_request,
+)
+from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.library_host import DATA_KEY
+from tests.ha_browser.library_ui import settle_carousel
 from tests.ha_browser.test_library import (
     change,
     confirm_shared_change,
     create_category,
     item_action,
     library_dialog,
-    reopen_library,
     save_dialog,
     seed,
     select_category,
@@ -26,6 +32,14 @@ async def color_field(library):
     await library.locator('[data-view="boards"]').click()
     await library.get_by_role("button", name="Color Field", exact=True).click()
     await expect(library.locator("[data-pattern-density]")).to_be_enabled()
+
+
+async def seed_birthday(hass):
+    """Carousel and category tests exercise editable user content on a fresh installation."""
+    category = (await change(hass, "add_category", "Birthday")).references[0][0]
+    for name in ("Cake", "Balloon", "Candle"):
+        await change(hass, "create", name, category, LogicalMessage.blank())
+    return category
 
 
 async def assert_carousel_centerline(library):
@@ -55,22 +69,24 @@ async def test_single_graphic_card_and_both_carousel_arrows_share_the_centerline
 
 
 async def test_library_stable_tabs_empty_graphics_divider_and_modal_category_creation(
-    installation, browser_page
+    installation, browser_page, hass
 ):
     workspace = await open_workspace(installation, browser_page)
+    await seed_birthday(hass)
     library = await library_dialog(workspace, "boards")
     initial = await library.bounding_box()
     assert initial is not None
     await expect(library.locator(".outcome")).to_be_hidden()
     await expect(library.locator("[data-rename]")).to_be_hidden()
     await expect(library.locator("[data-move]")).to_be_hidden()
+    await expect(library.locator("[data-thumbnail]")).to_have_count(4)
     thumbnails = await library.locator("[data-thumbnail]").all()
     widths = []
     for thumbnail in thumbnails:
         bounds = await thumbnail.bounding_box()
         assert bounds is not None and bounds["width"] > 50
         widths.append(bounds["width"])
-    assert len(widths) == 4 and max(widths) - min(widths) < 1
+    assert max(widths) - min(widths) < 1
     await assert_carousel_centerline(library)
     await expect(library.locator("[data-library-paging]")).to_have_count(0)
     await expect(library.locator("[data-detail] .cell")).to_have_count(132)
@@ -164,7 +180,6 @@ async def test_carousel_keyboard_and_horizontal_wheel_cross_only_bounded_thumbna
 async def test_deleted_rows_show_type_and_target_named_recovery_or_confirmed_purge(
     installation, browser_page, hass
 ):
-    """Authored native mixed-row/cancel/reload evidence for the deferred runner."""
     workspace = await open_workspace(installation, browser_page)
     page, _ = browser_page
     for name in ("Recover target", "Purge target"):
@@ -172,38 +187,40 @@ async def test_deleted_rows_show_type_and_target_named_recovery_or_confirmed_pur
         identity, revision = result.references[0]
         await change(hass, "delete", identity, revision)
     await seed(hass, "Recover target")
+    await seed(hass, "Candle")
     draft = await workspace.evaluate("element=>element.draft.snapshot()")
     with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
         library = await library_dialog(workspace, view="boards")
-        await select_category(library, "Birthday")
+        await select_category(library, "Saved")
         await library.get_by_role("button", name="Candle", exact=True).click()
         await item_action(library, "delete").click()
         await confirm_shared_change(workspace)
         await expect(library.get_by_role("button", name="Candle", exact=True)).to_have_count(0)
         await select_category(library, "All categories")
         await library.locator('[data-view="deleted"]').click()
-        original = library.locator('[data-deleted-row]:has([data-item][aria-label="Candle"])')
+        candle = library.locator('[data-deleted-row]:has([data-item][aria-label="Candle"])')
         target = library.locator('[data-deleted-row]:has([data-item][aria-label="Recover target"])')
         purge_target = library.locator(
             '[data-deleted-row]:has([data-item][aria-label="Purge target"])'
         )
-        await expect(original.locator("[data-deleted-type]")).to_contain_text("deleted: ")
+        await expect(candle.locator("[data-deleted-type]")).to_contain_text("deleted: ")
         await expect(target.locator("[data-deleted-type]")).to_contain_text("deleted: ")
-        await expect(original.locator(".deleted-board-origin")).to_be_visible()
+        await expect(candle.locator(".deleted-board-origin")).to_have_count(0)
         await expect(target.locator(".deleted-board-origin")).to_have_count(0)
         assert await target.locator("[data-deleted-action]").evaluate_all(
             "nodes=>nodes.map(node=>node.dataset.deletedAction)"
         ) == ["purge", "restore"]
         assert await target.locator("button button").count() == 0
-        await original.locator("[data-item]").click()
-        await expect(original.locator('[data-deleted-action="restore"]')).to_be_enabled()
+        await candle.locator("[data-item]").click()
+        await expect(candle.locator('[data-deleted-action="restore"]')).to_be_enabled()
         await target.locator('[data-deleted-action="restore"]').click()
         await expect(target).to_have_count(0)
         await expect(library.locator("[data-status]")).to_have_text("")
-        await expect(original).to_be_visible()
+        await expect(candle).to_be_visible()
         await purge_target.locator('[data-deleted-action="purge"]').click()
-        review = workspace.get_by_role("dialog", name="Delete permanently?", exact=True)
-        await expect(review.locator("[data-close]")).to_be_focused()
+        review = workspace.locator("dialog[data-permanent-delete][open]")
+        await expect(review).to_have_accessible_name("Delete permanently?")
+        await expect(review.locator("footer [data-close]")).to_be_focused()
         await expect(review.locator("[data-recovery-items]")).to_have_text("Purge target")
         await expect(review.locator("p").first).to_have_text(
             "Delete the 1 selected board? This cannot be undone."
@@ -213,14 +230,9 @@ async def test_deleted_rows_show_type_and_target_named_recovery_or_confirmed_pur
         await purge_target.locator('[data-deleted-action="purge"]').click()
         await review.locator("[data-submit]").click()
         await expect(purge_target).to_have_count(0)
-        await expect(original).to_be_visible()
-        await original.locator('[data-deleted-action="restore"]').click()
-        original_review = workspace.get_by_role(
-            "dialog", name="Restore bundled original?", exact=True
-        )
-        # An original without an active saved replacement restores directly.
-        await expect(original).to_have_count(0)
-        await expect(original_review).not_to_be_visible()
+        await expect(candle).to_be_visible()
+        await candle.locator('[data-deleted-action="restore"]').click()
+        await expect(candle).to_have_count(0)
         assert await workspace.evaluate("element=>element.draft.snapshot()") == draft
         await library.locator("[data-close]").click()
         await page.reload()
@@ -280,6 +292,7 @@ async def test_deleted_keyboard_navigation_changes_selection_not_storage_or_edit
 
 async def test_boards_category_removal_reviews_full_scope(installation, browser_page, hass):
     workspace = await open_workspace(installation, browser_page)
+    await seed_birthday(hass)
     library = await library_dialog(workspace)
     rail = library.locator("[data-category-rail]")
     birthday = rail.get_by_role("button", name="Birthday (3)", exact=True)
@@ -338,7 +351,7 @@ async def test_wpf_category_context_inline_edit_double_click_and_protected_saved
     await expect(name).to_be_focused()
     await name.fill("   ")
     await expect(editor.get_by_role("button", name="save", exact=True)).to_be_disabled()
-    await name.fill("Birthday")
+    await name.fill("Color")
     await name.press("Enter")
     await expect(library.locator("[data-error]")).to_have_text("Category already exists")
     await expect(editor).to_be_visible()
@@ -368,8 +381,8 @@ async def test_pattern_keyboard_modes_density_focus_and_cancel_have_no_backend_w
     current = await workspace.locator("[data-current]").inner_text()
     library = await library_dialog(workspace)
     await color_field(library)
-    service = hass.data[DATA_KEY].service
-    with patch.object(service, "async_request", wraps=service.async_request) as requests:
+    service = hass.data[DATA_KEY].connected_library
+    with patch.object(service, "request", wraps=service.request) as requests:
         blue = library.locator('[data-graphic-color="Blue"]')
         await blue.click()
         density = library.locator("[data-pattern-density]")
@@ -398,10 +411,18 @@ async def test_pattern_keyboard_modes_density_focus_and_cancel_have_no_backend_w
         assert await preview_colors(library) == solid
         await random.check()
         assert await preview_colors(library) == mixed
-        requests.assert_not_called()
+        await library.locator("[data-close]").click()
+        await expect(library).not_to_be_visible()
+        # Health reads may race a keyboard gesture. No prepare, direct or
+        # execute request may reach the owner, even if it would be rejected.
+        for call in requests.call_args_list:
+            payload = call.args[1]
+            envelope = (
+                payload if isinstance(payload, LibraryRequestEnvelope) else decode_request(payload)
+            )
+            assert read_only_request(envelope.value), envelope.value.get("op")
     assert await workspace.evaluate("element=>element.draft.snapshot()") == draft
     await expect(workspace.locator("[data-current]")).to_have_text(current)
-    await library.locator("[data-close]").click()
     library = await library_dialog(workspace)
     await color_field(library)
     await expect(library.locator('[data-pattern-mode="random"]')).to_be_checked()
@@ -484,7 +505,8 @@ async def test_solid_pattern_color_preview_load_and_cancel_never_save_or_publish
         await library.get_by_role("button", name="Color Field", exact=True).click()
         colors = library.locator(".graphic-colors")
         await expect(colors).to_be_visible()
-        await expect(colors.locator("[data-graphic-color]")).to_have_count(8)
+        await expect(colors.locator("[data-graphic-color]")).to_have_count(7)
+        await expect(colors.locator('[data-graphic-color="Black"]')).to_have_count(0)
         blue = colors.get_by_role("button", name="Blue", exact=True)
         await blue.focus()
         # Enter keyboard modality; programmatic focus after clicking the carousel
@@ -522,13 +544,9 @@ async def test_mixed_catalog_carousel_drag_order_move_and_new_category_survive_r
     workspace = await open_workspace(installation, browser_page)
     page, _ = browser_page
     draft = await workspace.evaluate("element=>element.draft.snapshot()")
-    created = await seed(hass, "Mixed saved")
+    birthday = await seed_birthday(hass)
+    await change(hass, "create", "Mixed saved", birthday, LogicalMessage.blank())
     library = await library_dialog(workspace)
-    birthday = await library.locator('[data-category] option:has-text("Birthday")').get_attribute(
-        "value"
-    )
-    await change(hass, "move", *created.references[0], birthday)
-    await reopen_library(workspace, library)
     await select_category(library, "Birthday")
     await library.locator('[data-view="boards"]').click()
     labels = library.locator("[data-items] .item-label")
@@ -542,6 +560,7 @@ async def test_mixed_catalog_carousel_drag_order_move_and_new_category_survive_r
         original = await preview_colors(library)
         await expect(candle).to_have_attribute("draggable", "true")
         # Rounded corners are outside the button hit area in Firefox.
+        await settle_carousel(library)
         await candle.drag_to(saved, target_position={"x": 12, "y": 12})
         ordered = ["Candle", *[name for name in initial if name != "Candle"]]
         await expect(labels).to_have_text(ordered)
@@ -559,6 +578,7 @@ async def test_mixed_catalog_carousel_drag_order_move_and_new_category_survive_r
         )
         destination = library.locator(f'[data-category-id="{color_id}"]')
         await expect(destination).to_have_accessible_name("Color (1)")
+        await settle_carousel(library)
         await candle.drag_to(destination)
         await expect(destination).to_have_accessible_name("Color (2)")
         await destination.click()
@@ -631,8 +651,7 @@ async def test_deleted_selected_saved_recovery_is_direct_and_preserves_colliding
             await library.get_by_role("button", name=name, exact=True).click()
             await item_action(library, "delete").click()
             await expect(library.get_by_role("button", name=name, exact=True)).to_have_count(0)
-        # Saved-name collisions get a recovered name; only active bundled
-        # replacements require the cancel-first original-restoration review.
+        # A colliding saved name gets a recovered name without overwriting the newer item.
         await seed(hass, "Recovery one")
         await library.locator('[data-view="deleted"]').click()
         first = library.get_by_role("button", name="Recovery one", exact=True)
@@ -667,53 +686,30 @@ async def test_bulk_permanent_delete_cancel_confirm_and_reload_preserve_unselect
         created = await seed(hass, name)
         await change(hass, "delete", *created.references[0])
     with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
-        library = await library_dialog(workspace)
-        await select_category(library, "Birthday")
-        await library.locator('[data-view="boards"]').click()
-        await library.get_by_role("button", name="Candle", exact=True).click()
-        await expect(item_action(library, "delete")).to_be_enabled()
-        await item_action(library, "delete").click()
-        await confirm_shared_change(workspace)
-        await select_category(library, "All categories")
-        await library.locator('[data-view="deleted"]').click()
-        await library.get_by_role("button", name="Candle", exact=True).click()
-        await expect(library.locator('[data-view="boards"]')).to_be_enabled()
+        library = await library_dialog(workspace, "deleted")
+        generation = int(
+            await workspace.evaluate("element=>element.libraryPanel.pageScope.generation")
+        )
+        await library.get_by_role("button", name="Trash two", exact=True).click()
         await library.get_by_role("button", name="Trash one", exact=True).click(
             modifiers=["Control"]
         )
         await expect(library.locator("[data-purge-selected]")).to_be_visible()
         await expect(library.locator("[data-purge]")).to_be_hidden()
-        generation = int(
-            await workspace.evaluate("element=>element.libraryPanel.pageScope.generation")
-        )
         await library.locator("[data-purge-selected]").click()
-        review = workspace.get_by_role("dialog", name="Delete permanently?", exact=True)
-        await expect(review.locator("[data-close]")).to_be_focused()
-        # The review contains eligible rows only. Immutable originals cannot be
-        # promoted into a purge command by selecting them beside a user save.
-        await expect(review.locator("[data-recovery-items] li")).to_have_count(1)
-        await expect(review.locator("[data-recovery-items]")).not_to_contain_text("Candle")
-        await expect(review.locator("[data-recovery-items]")).to_contain_text("Trash one")
-        await expect(review.locator("p").first).to_have_text(
-            "Delete the 1 selected board? This cannot be undone."
-        )
-        await review.locator("[data-close]").click()
-        await expect(library.get_by_role("button", name="Trash one", exact=True)).to_be_visible()
-        assert (
-            int(await workspace.evaluate("element=>element.libraryPanel.pageScope.generation"))
-            == generation
-        )
-        await expect(library.get_by_role("button", name="Candle", exact=True)).to_be_visible()
-        await expect(library.get_by_role("button", name="Trash one", exact=True)).to_be_visible()
-        await library.get_by_role("button", name="Trash two", exact=True).click()
-        await library.get_by_role("button", name="Trash one", exact=True).click(
-            modifiers=["Control"]
-        )
-        await library.locator("[data-purge-selected]").click()
+        review = workspace.locator("dialog[data-permanent-delete][open]")
+        await expect(review).to_have_accessible_name("Delete permanently?")
+        await expect(review.locator("footer [data-close]")).to_be_focused()
+        await expect(review.locator("[data-recovery-items]")).not_to_contain_text("Keep deleted")
         await expect(review.locator("[data-recovery-items] li")).to_have_count(2)
         await expect(review.locator("[data-recovery-items]")).to_contain_text("Trash two")
         await expect(review.locator("[data-recovery-items]")).to_contain_text("Trash one")
         await review.locator("[data-close]").click()
+        assert (
+            int(await workspace.evaluate("element=>element.libraryPanel.pageScope.generation"))
+            == generation
+        )
+        await expect(library.get_by_role("button", name="Trash one", exact=True)).to_be_visible()
         await expect(library.get_by_role("button", name="Trash two", exact=True)).to_be_visible()
         await library.locator("[data-purge-selected]").click()
         await review.locator("[data-submit]").click()
@@ -723,7 +719,6 @@ async def test_bulk_permanent_delete_cancel_confirm_and_reload_preserve_unselect
             int(await workspace.evaluate("element=>element.libraryPanel.pageScope.generation"))
             == generation + 1
         )
-        await expect(library.get_by_role("button", name="Candle", exact=True)).to_be_visible()
         await expect(library.get_by_role("button", name="Trash one", exact=True)).to_have_count(0)
         await expect(library.get_by_role("button", name="Trash two", exact=True)).to_have_count(0)
         await expect(library.get_by_role("button", name="Keep deleted", exact=True)).to_be_visible()
@@ -735,99 +730,50 @@ async def test_bulk_permanent_delete_cancel_confirm_and_reload_preserve_unselect
         await library.locator('[data-view="deleted"]').click()
         await expect(library.get_by_role("button", name="Trash one", exact=True)).to_have_count(0)
         await expect(library.get_by_role("button", name="Trash two", exact=True)).to_have_count(0)
-        await expect(library.get_by_role("button", name="Candle", exact=True)).to_be_visible()
         await expect(library.get_by_role("button", name="Keep deleted", exact=True)).to_be_visible()
         publish.assert_not_called()
 
 
-async def test_restore_all_bundled_without_replacements_restores_across_categories_directly(
-    installation, browser_page, hass
-):
+async def test_color_field_has_no_edit_delete_or_restore_actions(installation, browser_page):
     workspace = await open_workspace(installation, browser_page)
-    with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
-        library = await library_dialog(workspace)
-        await library.locator('[data-view="boards"]').click()
-        for category, name in (("Birthday", "Candle"), ("Sports", "Scoreboard")):
-            await select_category(library, category)
-            await library.get_by_role("button", name=name, exact=True).click()
-            await item_action(library, "delete").click()
-            await confirm_shared_change(workspace)
-            await expect(library.get_by_role("button", name=name, exact=True)).to_have_count(0)
-        await library.locator('[data-view="deleted"]').click()
-        await library.locator("[data-restore-bundled]").click()
-        review = workspace.get_by_role("dialog", name="Restore deleted boards?", exact=True)
-        await expect(library.locator("[data-deleted-row]")).to_have_count(0)
-        await expect(review).not_to_be_visible()
-        await library.locator('[data-view="boards"]').click()
-        await select_category(library, "Birthday")
-        await expect(library.get_by_role("button", name="Candle", exact=True)).to_be_visible()
-        await select_category(library, "Sports")
-        await expect(library.get_by_role("button", name="Scoreboard", exact=True)).to_be_visible()
-        publish.assert_not_called()
+    library = await library_dialog(workspace, "boards")
+    await color_field(library)
+    field = library.get_by_role("button", name="Color Field", exact=True)
+    await field.click(button="right")
+    await expect(workspace.locator("[data-library-context]")).not_to_be_visible()
+    await expect(library.locator("[data-delete]")).not_to_be_visible()
+    await expect(library.locator("[data-rename]")).not_to_be_visible()
+    await field.press("Delete")
+    await expect(field).to_be_visible()
+    await library.locator('[data-view="deleted"]').click()
+    await expect(library.locator("[data-restore-bundled]")).not_to_be_visible()
+    await expect(library.locator("[data-deleted-row]")).to_have_count(0)
 
 
-async def test_catalog_preview_save_cancel_replacement_reload_and_original_restore(
-    installation, browser_page, hass
-):
+async def test_color_field_name_cannot_replace_the_builtin_after_reload(installation, browser_page):
     workspace = await open_workspace(installation, browser_page)
     page, _ = browser_page
-    assert hass.data[DATA_KEY].service.catalog_supported
     with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
-        library = await library_dialog(workspace)
-        await expect(library.locator('[data-view="boards"]')).to_have_attribute(
-            "aria-pressed", "true"
-        )
-        await select_category(library, "Birthday")
-        await library.locator('[data-view="boards"]').click()
-        candle = library.get_by_role("button", name="Candle", exact=True)
-        await candle.click()
-        await expect(library.locator("[data-rename]")).not_to_be_visible()
-        await expect(library.locator("[data-detail] .cell")).to_have_count(132)
-        before = await preview_colors(library)
-        await library.locator("[data-close]").click()
-
         await workspace.locator("[data-clear]").click()
         await workspace.locator("[data-input]").press("Home")
         await page.keyboard.insert_text("NEW")
         await expect(workspace.locator("[data-draft] .cell").first).to_have_text("N")
         save = await save_dialog(workspace)
-        await save.locator("[data-library-name]").fill("Candle")
-        await save.locator("[data-close]").click()
-        library = await library_dialog(workspace)
-        await select_category(library, "Birthday")
-        await library.get_by_role("button", name="Candle", exact=True).click()
-        assert await preview_colors(library) == before
-        await library.locator("[data-close]").click()
-        save = await save_dialog(workspace)
-        await save.locator("[data-library-name]").fill("Candle")
+        await save.locator("[data-library-name]").fill("Color Field")
         await save.locator("[data-submit]").click()
-        overwrite = workspace.get_by_role("dialog", name="Overwrite existing board", exact=True)
-        await expect(overwrite.locator("[data-existing-name]")).to_have_text(
-            "Candle · bundled board / current replacement"
+        await expect(save.locator("[data-error]")).to_have_text(
+            "Your current access does not permit this change."
         )
-        await expect(overwrite.locator("[data-close]")).to_be_focused()
-        await overwrite.locator("[data-submit]").click()
-        await expect(overwrite).not_to_be_visible()
-        await expect(save).not_to_be_visible()
+        await expect(
+            workspace.get_by_role("dialog", name="Overwrite existing board", exact=True)
+        ).not_to_be_visible()
+        await save.locator("[data-close]").click()
         await page.reload()
         await expect(workspace.locator("[data-library]")).to_be_enabled()
         library = await library_dialog(workspace)
-        await select_category(library, "Birthday")
-        await library.get_by_role("button", name="Candle", exact=True).click()
-        await expect(library.locator("[data-detail] .cell").first).to_have_text("N")
-
-        await library.locator('[data-view="deleted"]').click()
-        await library.get_by_role("button", name="Candle", exact=True).click()
-        await item_action(library, "restore").click()
-        restore = workspace.get_by_role("dialog", name="Restore bundled original?", exact=True)
-        await expect(restore.locator("[data-close]")).to_be_focused()
-        await restore.locator("[data-submit]").click()
-        await expect(restore).not_to_be_visible()
-        await select_category(library, "Saved")
-        await expect(library.get_by_role("button", name="Candle", exact=True)).to_have_count(0)
-        await select_category(library, "Birthday")
-        await library.get_by_role("button", name="Candle", exact=True).click()
-        await expect(library.locator("[data-rename]")).not_to_be_visible()
+        await expect(library.get_by_role("button", name="Color Field", exact=True)).to_have_count(0)
+        await color_field(library)
+        assert await preview_colors(library) == ["Orange"] * 132
         publish.assert_not_called()
 
 
@@ -837,6 +783,7 @@ async def test_wpf_carousel_context_delete_keyboard_cancel_and_session_undo(
     workspace = await open_workspace(installation, browser_page)
     page, _ = browser_page
     draft = await workspace.evaluate("element=>element.draft.snapshot()")
+    await seed_birthday(hass)
     library = await library_dialog(workspace)
     await select_category(library, "Birthday")
     await library.locator('[data-view="boards"]').click()
@@ -845,7 +792,7 @@ async def test_wpf_carousel_context_delete_keyboard_cancel_and_session_undo(
         await candle.click(button="right")
         menu = workspace.locator("[data-library-context]")
         await expect(menu).to_be_visible()
-        await expect(menu.get_by_role("menuitem")).to_have_text(["delete"])
+        await expect(menu.get_by_role("menuitem")).to_have_text(["edit", "delete"])
         await expect(candle).to_have_attribute("aria-pressed", "true")
         box = await menu.bounding_box()
         viewport = page.viewport_size
@@ -856,7 +803,7 @@ async def test_wpf_carousel_context_delete_keyboard_cancel_and_session_undo(
         await menu.press("Escape")
         await expect(candle).to_be_focused()
         await candle.press("Shift+F10")
-        await expect(menu.get_by_role("menuitem", name="delete", exact=True)).to_be_focused()
+        await expect(menu.get_by_role("menuitem", name="edit", exact=True)).to_be_focused()
         await menu.get_by_role("menuitem", name="delete", exact=True).click()
         await confirm_shared_change(workspace)
         await expect(candle).not_to_be_visible()

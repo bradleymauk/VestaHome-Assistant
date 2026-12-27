@@ -14,9 +14,24 @@ def present(
     document = json.loads(encoded)
     if type(document) is not dict:
         return encoded
+    result = present_document(
+        document,
+        store,
+        scope=scope,
+        resolve_actor=resolve_actor,
+        imported_actors=imported_actors,
+        include_saver=include_saver,
+    )
+    return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+
+
+def present_document(
+    document, store, *, scope=None, resolve_actor=None, imported_actors=None, include_saver=False
+):
+    """Enrich a detached projection before the transport encodes it."""
     scope = document.get("collection_id", document.get("store_id", scope))
-    if not scope:
-        return encoded
+    if not scope or (store is None and not imported_actors):
+        return document
     rows = (store.snapshot() or ()) if store is not None else ()
     entries = document.get("entries", [])
     for key in ("record", "entry"):
@@ -71,4 +86,4 @@ def present(
         )
         if resolve_actor is not None:
             entry["author_accent"] = profile["accent"] if profile is not None else None
-    return json.dumps(document, ensure_ascii=False, separators=(",", ":"))
+    return document

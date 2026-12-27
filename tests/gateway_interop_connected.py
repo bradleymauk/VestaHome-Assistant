@@ -23,6 +23,7 @@ from custom_components.vestahome.library_installation import (
 )
 from custom_components.vestahome.note_history_store import open_installed_note
 from custom_components.vestahome.schedule_store import ScheduleStore
+from tests.catalog_fixture import catalog_installation, fixture_catalog
 from tests.test_history_repository import capture
 
 
@@ -74,7 +75,7 @@ async def setup(peer, delta_boards=None, metadata_rotations=0, *, current_schema
 
     def seed():
         directory = fixture.root / "connected"
-        text = packaged_catalog(release=current_schema)
+        text = packaged_catalog() if current_schema else fixture_catalog()
         directory.mkdir()
         repository = ConnectedLibraryRepository(directory / "library.sqlite3", text)
         repository.create_fresh()
@@ -238,7 +239,7 @@ async def setup(peer, delta_boards=None, metadata_rotations=0, *, current_schema
         (
             InstallationRepository(roles.path.with_name("library.sqlite3"))
             if current_schema
-            else InstallationRepository.for_catalog_fixture(roles.path.with_name("library.sqlite3"))
+            else catalog_installation(roles.path.with_name("library.sqlite3"))
         ),
         fixture.execute,
         history=history,

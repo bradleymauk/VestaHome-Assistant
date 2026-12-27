@@ -1,6 +1,7 @@
 // Semantic text roles match WPF's role names; typography is independent of color.
 // Host themes supply the accent; fixed product surfaces still need legible text.
 const pending=new WeakMap(),applied=new WeakMap();
+const defaultAccent='#18bcf2';
 const parse=value=>{
   if(/^#[0-9a-f]{3}$/i.test(value))return [...value.slice(1)].map(channel=>parseInt(channel+channel,16));
   if(/^#[0-9a-f]{6}$/i.test(value))return [1,3,5].map(index=>parseInt(value.slice(index,index+2),16));
@@ -14,17 +15,17 @@ function resolvedAccent(host,value){
   if(parse(value))return value;
   // Let the browser resolve named/HSL colors; never interpret theme text as HTML.
   // Context-dependent or translucent values cannot define an opaque action fill.
-  if(!value||/\b(?:currentcolor|inherit|initial|unset|revert|var)\b/i.test(value))return '#18bcf2';
+  if(!value||/\b(?:currentcolor|inherit|initial|unset|revert|var)\b/i.test(value))return defaultAccent;
   const document=host.ownerDocument,probe=document?.createElement?.('span');
-  if(!probe)return '#18bcf2';
+  if(!probe)return defaultAccent;
   probe.hidden=true;probe.style.color=value;
-  if(!probe.style.color)return '#18bcf2';
+  if(!probe.style.color)return defaultAccent;
   // Unslotted light-DOM children of a custom element have no computed color.
-  try{(host.shadowRoot||host).append(probe);const normalized=document.defaultView.getComputedStyle(probe).color;return parse(normalized)?normalized:'#18bcf2';}
+  try{(host.shadowRoot||host).append(probe);const normalized=document.defaultView.getComputedStyle(probe).color;return parse(normalized)?normalized:defaultAccent;}
   finally{probe.remove();}
 }
 export function accentPalette(accent,surface='#1b1e21',additionalSurfaces=[]){
-  const rgb=parse(accent)||[24,188,242],backgrounds=[surface,...additionalSurfaces].map(value=>parse(value)||[27,30,33]);
+  const rgb=parse(accent)||parse(defaultAccent),backgrounds=[surface,...additionalSurfaces].map(value=>parse(value)||[27,30,33]);
   const minimumContrast=foreground=>Math.min(...backgrounds.map(background=>ratio(foreground,background)));
   const white=[255,255,255],dark=[23,26,29],black=[0,0,0],target=minimumContrast(white)>=minimumContrast(black)?255:0;
   let foreground=rgb;
@@ -51,7 +52,7 @@ export function cancelAccentRefresh(host){
 }
 export const TEXT_ROLES=Object.freeze(['Title','Accent','Primary','Secondary','Error','Success','Warning','Disabled','OnAccent']);
 export const textThemeStyles=`
-  :host{--vh-accent-color:var(--primary-color,#18bcf2);--vh-border-subtle:color-mix(in srgb,var(--vh-accent-color) 28%,var(--card-background-color,#1c2023));--divider-color:var(--vh-border-subtle);--vh-brand-orange:#f59e0b;--vh-error-color:#f04747;--vh-success-color:#22c55e;--vh-warning-color:#f59e0b;
+  :host{--vh-accent-color:var(--primary-color,${defaultAccent});--vh-border-subtle:color-mix(in srgb,var(--vh-accent-color) 28%,var(--card-background-color,#1c2023));--divider-color:var(--vh-border-subtle);--vh-brand-orange:#f59e0b;--vh-error-color:#f04747;--vh-success-color:#22c55e;--vh-warning-color:#f59e0b;
     --vh-text-title:var(--vh-accent-color);--vh-text-accent:var(--vh-accent-color);--vh-text-primary:#f6f1e8;--vh-text-secondary:#a8a29a;
     --vh-text-error:var(--vh-error-color);--vh-text-success:var(--vh-success-color);--vh-text-warning:var(--vh-warning-color);--vh-text-disabled:#7d807f;--vh-text-on-accent:#171a1d;--vh-success-fill:#166534;}
   h1,h2,h3,.text-title,.dialog-titlebar>:is(h1,h2,h3),.settings-section-heading>:is(h2,h3){color:var(--vh-text-title);}

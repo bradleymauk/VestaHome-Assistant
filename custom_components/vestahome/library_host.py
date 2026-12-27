@@ -9,7 +9,7 @@ from .domain.history import HistoryError
 from .domain.library import LibraryError
 from .history_installation import PUBLICATION_DATABASE, HistoryInstallation
 from .library_database import LibraryStorageError
-from .library_installation import InstallationRepository
+from .library_installation import InstallationRepository, resolve_connected_repository
 from .library_service import LibraryService
 from .schedule_store import ScheduleStore
 
@@ -92,14 +92,11 @@ class LibraryHost:
 
     async def async_attach_existing_connected(self, admission):
         """Normal startup reopens existing role-bound content without creating policy."""
-        from .connected_library_repository import is_connected_repository
         from .connected_role_store import ConnectedRoleStore
 
         def select():
-            repository = self.service._repository
-            if type(repository) is InstallationRepository:
-                repository = repository.repository
-            if not is_connected_repository(repository):
+            repository = resolve_connected_repository(self.service._repository)
+            if repository is None:
                 raise LibraryError("unsupported_library_schema")
             return ConnectedRoleStore(
                 repository.database._path.with_name(ConnectedRoleStore.filename)

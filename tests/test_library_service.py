@@ -22,6 +22,7 @@ from custom_components.vestahome.library_installation import InstallationReposit
 from custom_components.vestahome.library_receipts import ORDER_IDS, REQUEST_BYTES
 from custom_components.vestahome.library_recent import time_key
 from tests import current_library_worker as current
+from tests.catalog_fixture import catalog_installation
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 
 
@@ -30,7 +31,7 @@ class LibraryServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_installed_startup_rejects_retired_headers_with_content_unchanged(self):
         path = self.path.parent / "vestahome" / self.path.name
-        repository = InstallationRepository.for_catalog_fixture(path)
+        repository = catalog_installation(path)
         await self.run_worker(repository.validate_startup)
         self.assertEqual(
             await self.run_worker(repository.database.header_version), OPERATION_PRODUCT_VERSION
@@ -56,9 +57,7 @@ class LibraryServiceTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(path.parent.with_name(".vestahome-library-upgrades").exists())
 
     async def test_fresh_connected_board_indexes_cover_product_category_and_recent_reads(self):
-        repository = InstallationRepository.for_catalog_fixture(
-            self.path.parent / "vestahome" / self.path.name
-        )
+        repository = catalog_installation(self.path.parent / "vestahome" / self.path.name)
 
         def explain():
             repository.validate_startup()

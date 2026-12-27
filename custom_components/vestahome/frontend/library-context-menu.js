@@ -8,6 +8,14 @@ export function libraryMenuPosition(point,size,viewport) {
 // point/generation checks and durable actions remain with their existing owners.
 export class LibraryContextMenu {
   constructor(api) {
+    if(!api.dialog){
+      const {workspace,label}=api;
+      const dialog=document.createElement('dialog'),choices=document.createElement('div');
+      dialog.className='library-context';choices.setAttribute('role','menu');
+      if(label){dialog.setAttribute('aria-label',label);choices.setAttribute('aria-label',label);}
+      dialog.append(choices);workspace.shadowRoot.append(dialog);
+      api={...api,dialog,choices,viewport:()=>workspace.ownerDocument.defaultView,active:()=>workspace.shadowRoot.activeElement};
+    }
     this.api=api;
     const {dialog}=api;
     dialog.onclose=()=>{if(!dialog.open)this.close(false);};
@@ -19,7 +27,7 @@ export class LibraryContextMenu {
     const target=this.target;this.target=null;this.scrollPositions=null;
     this.viewport?.removeEventListener('resize',this.resize);this.viewport=null;this.resize=null;
     if(this.api.dialog.open)this.api.dialog.close();this.api.choices.replaceChildren();
-    if(restore&&target?.row.isConnected&&!target.row.disabled&&this.api.canRestore())target.row.focus();
+    if(restore&&target?.row.isConnected&&!target.row.disabled&&this.api.canRestore(target))target.row.focus();
   }
   show(target,actions,event) {
     this.close(false);this.target=target;

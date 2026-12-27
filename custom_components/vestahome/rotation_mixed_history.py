@@ -7,23 +7,22 @@ refresh performs idempotent retention maintenance, without provider operations.
 
 import hashlib
 import json
+from itertools import batched
 
-from .domain.history import NOTE_HISTORY_TARGET, HistoryError
+from .domain.history import HISTORY_LIMIT, NOTE_HISTORY_TARGET, HistoryError
 from .domain.history_identity import history_key
 from .domain.library import LibraryError
-from .library_service import _history_request
+from .history_wire import project
 
 
 def _normal(owner, resolve_actor):
     service = owner.connected.library.service
     try:
-        return json.loads(
-            _history_request(
-                service._history_owner(),
-                '{"op":"list"}',
-                service.attribution_store,
-                resolve_actor,
-            )
+        return project(
+            service._history_owner(),
+            {"op": "list"},
+            service.attribution_store,
+            resolve_actor,
         )
     except HistoryError as error:
         if error.code not in {"history_not_configured", "history_not_admitted"}:
@@ -31,8 +30,23 @@ def _normal(owner, resolve_actor):
         return None
 
 
+def _hidden(connection, keys):
+    """Use the indexed, kind-specific selection key in bounded batches."""
+    hidden = set()
+    for batch in batched(keys, 128, strict=False):
+        placeholders = ",".join("?" for _ in batch)
+        hidden.update(
+            row[0]
+            for row in connection.execute(
+                f"SELECT id FROM rotation_history_hidden WHERE id IN ({placeholders})",  # noqa: S608 -- bounded placeholders only
+                batch,
+            )
+        )
+    return hidden
+
+
 def _visible_runs(records):
-    """Filter tombstones before SQLite extracts retained JSON metadata.
+    """Filter tombstones before SQLite extracts retained run metadata.
 
     Keep only 128 identities per scan chunk, inside the caller's transaction.
     Neither the tombstones nor any authority survives this projection.
@@ -49,14 +63,7 @@ def _visible_runs(records):
     cursor = records.connection.execute("SELECT id FROM rotation_runs ORDER BY id")
     while batch := cursor.fetchmany(128):
         keys = {identity: history_key("rotation", identity) for (identity,) in batch}
-        placeholders = ",".join("?" for _ in keys)
-        hidden = {
-            row[0]
-            for row in records.connection.execute(
-                f"SELECT id FROM rotation_history_hidden WHERE id IN ({placeholders})",  # noqa: S608 -- bounded placeholders only
-                tuple(keys.values()),
-            )
-        }
+        hidden = _hidden(records.connection, keys.values())
         visible = [identity for identity, key in keys.items() if key not in hidden]
         if not visible:
             continue
@@ -77,19 +84,12 @@ _RUN_METADATA = """
 
 
 def _rows(resolve_actor, records, normal, *, maintain_retention=True):
-    rows = (
-        [
-            dict(row, id=history_key("board", row["id"]), identity=row["id"], kind="board")
-            for row in normal["entries"]
-            if records.connection.execute(
-                "SELECT 1 FROM rotation_history_hidden WHERE id=?",
-                (history_key("board", row["id"]),),
-            ).fetchone()
-            is None
-        ]
-        if normal
-        else []
-    )
+    boards = [
+        dict(row, id=history_key("board", row["id"]), identity=row["id"], kind="board")
+        for row in (normal["entries"] if normal else ())
+    ]
+    hidden = _hidden(records.connection, (row["id"] for row in boards))
+    rows = [row for row in boards if row["id"] not in hidden]
     # SQLite projects only metadata into Python. Never deserialize hundreds of
     # retained logical definitions to render a bounded History list.
     for item in _visible_runs(records):
@@ -118,11 +118,11 @@ def _rows(resolve_actor, records, normal, *, maintain_retention=True):
     rows.sort(key=lambda row: row["id"])
     rows.sort(key=lambda row: datetime.fromisoformat(row["published_utc"]), reverse=True)
     if maintain_retention:
-        for row in rows[30:]:
+        for row in rows[HISTORY_LIMIT:]:
             records.connection.execute(
                 "INSERT OR IGNORE INTO rotation_history_hidden VALUES(?)", (row["id"],)
             )
-    return rows[:30]
+    return rows[:HISTORY_LIMIT]
 
 
 def _product_rows(rows, value, *, expose_product=False):

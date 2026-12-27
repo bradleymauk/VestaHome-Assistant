@@ -1,13 +1,12 @@
 """Connected virtual commits retain actual caller authority and loop-side fences."""
 
 from .connected_library_authority import AccessContext
-from .connected_library_repository import is_connected_repository
 from .connected_role_rows import ROLE_DATABASE
 from .domain.connected_access import Resource, evaluate
 from .domain.library import LibraryError
 from .gateway_approvals import ApprovalError
 from .gateway_commit_fence import CommitFence
-from .library_installation import InstallationRepository
+from .library_installation import resolve_connected_repository
 from .publication_scope import (
     PUBLICATION_SCOPE,
     ROTATION_DELIVERY,
@@ -74,12 +73,12 @@ async def publish(
         authorized()
 
     def worker():
-        repository = service._repository
-        if type(repository) is InstallationRepository:
-            repository = repository.repository
-        if not is_connected_repository(
-            repository
-        ) or publication.authority.store.path != repository.database._path.with_name(ROLE_DATABASE):
+        repository = resolve_connected_repository(service._repository)
+        if (
+            repository is None
+            or publication.authority.store.path
+            != repository.database._path.with_name(ROLE_DATABASE)
+        ):
             raise LibraryError("connected_unauthorized")
         authorized()
         history = service._history_owner()

@@ -4,6 +4,7 @@ import {HistoryClient,HistoryPanel,historySelection,historyDeletion,historyCaptu
 import {Draft} from '../../custom_components/vestahome/frontend/editor.js';
 import {historyCapturedTime,capturedTime} from '../../custom_components/vestahome/frontend/library-client.js';
 import {recordNode} from './record-test-dom.mjs';
+import {loseCommittedHistoryReply} from './history-reply-loss.mjs';
 
 const values=new Set(['Blank','A']),store='00000000-0000-0000-0000-000000000001',identity='00000000-0000-0000-0000-000000000002';
 
@@ -247,11 +248,17 @@ test('History deletion receipts bind original operation, count and revision, eve
   }
 });
 test('An uncertain History deletion survives reconnect and only checks the exact original request',async()=>{
-  const payload=historyDeletion(scope,[identity],operation),requests=[],c=client({});let fail=true;
-  const hass={connection:{connected:true},callWS:async request=>{requests.push(JSON.parse(request.payload));if(fail)throw new Error('lost reply');return {payload:JSON.stringify({schema_version:5,store_id:store,revision:'4',entries:[],deletion:{operation_id:operation,revision:'4',deleted_count:1}})};}};
-  c.connect(hass);await assert.rejects(c.delete(payload));assert.equal(c.pending,payload);
+  const payload=historyDeletion(scope,[identity],operation),requests=[],c=client({});
+  const connection={connected:true,async sendMessagePromise(request){
+    requests.push(JSON.parse(request.payload));
+    return {payload:JSON.stringify({schema_version:5,store_id:store,revision:'4',entries:[],deletion:{operation_id:operation,revision:'4',deleted_count:1}})};
+  }};
+  const hass={connection,callWS:request=>connection.sendMessagePromise(request)},workspace={_hass:hass};
+  loseCommittedHistoryReply(workspace);
+  c.connect(hass);await assert.rejects(c.delete(payload),{code:'invalid_history_response'});assert.equal(c.pending,payload);
+  assert.equal(workspace.reviewCommittedDelete,operation);
   await assert.rejects(c.delete(historyDeletion(scope,[second],second)),{code:'history_action_pending'});
-  c.disconnect();c.connect(hass);fail=false;await c.delete(c.pending);assert.deepEqual(requests,[payload,{...payload,original_only:true}]);assert.equal(c.pending,null);
+  c.disconnect();c.connect(hass);await c.delete(c.pending);assert.deepEqual(requests,[payload,{...payload,original_only:true}]);assert.equal(c.pending,null);
 });
 
 test('A late deletion response after observation retirement retains its original instead of consuming the receipt',async()=>{
@@ -372,9 +379,12 @@ test('History confirmation defaults to Cancel and freezes the exact selection wi
 }));
 
 test('History single and bulk confirmation invoke deletion once with no second confirmation stage',()=>{
-  for(const ids of [[identity],[identity,third]])for(const mode of ['confirm','cancel','scope','epoch','connection','closed']){
-    const {value}=panel(),payload={identities:ids},calls=[];value.client.generation=1;
-    value.confirm=historyNode('dialog');value.confirmAction={kind:'delete',payload,scope:value.scope,epoch:value.epoch,generation:1};
+  for(const ids of [[identity],[identity,third]])for(const mode of ['confirm','cancel','scope','epoch','connection','client','closed']){
+    const {value}=panel(),calls=[];value.client.generation=1;value.selection=new Set(ids);value.scope=scope;
+    value.confirm=historyNode('dialog');value.confirm.querySelector=()=>historyNode();
+    value.ask('delete');const {payload}=value.confirmAction;
+    assert.deepEqual(payload.identities,ids);
+    if(mode==='client')value.client={...value.client};
     if(mode==='cancel')value.confirmAction=null;
     if(mode==='scope')value.scope={...value.scope};
     if(mode==='epoch')value.epoch++;
@@ -395,6 +405,24 @@ test('Confirmed deletion clears the old preview and focuses the adjacent survivo
     if(survivors.length)assert.equal(value.q('[data-entries]').children[0].querySelector('[data-history-select]').focused,true);else assert.equal(value.q('[data-refresh]').focused,true);
   }
 }));
+
+test('An original check waiting for a read cannot become a fresh deletion after owner replacement',async()=>{
+  for(const op of ['delete','rotation_history_hide'])for(const change of ['client','adapter','pending','actor']){
+    const {value}=panel(),held=Promise.withResolvers(),calls=[];
+    const payload={...historyDeletion(scope,[identity],operation),op};
+    value.workspace._hass={user:{id:'first',is_admin:true},connection:{}};
+    value.client={generation:1,readDrain:held.promise,pending:payload,delete:async()=>calls.push('delete')};
+    value.rotationHistory={remove:async()=>calls.push('mixed')};
+    const original=value.client,checking=value.remove(payload);
+    if(change==='client')value.client={...original,pending:null};
+    if(change==='adapter')value.rotationHistory={...value.rotationHistory};
+    if(change==='pending')original.pending=null;
+    if(change==='actor')value.workspace._hass.user.id='other';
+    held.resolve();await checking;
+    assert.deepEqual(calls,[],op+' '+change);
+    if(change!=='pending')assert.equal(original.pending,payload);
+  }
+});
 
 test('Checking an original from a different History scope adopts only the active list',()=>historyDocument(async()=>{
   const {value}=panel(),c=client({}),hass={connection:{connected:true}};

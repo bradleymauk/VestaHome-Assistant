@@ -1,7 +1,6 @@
 """Single-loop async Library service; host owns registration, path and executor."""
 
 import asyncio
-import json
 import logging
 import math
 import sqlite3
@@ -16,9 +15,10 @@ from .domain.message import LogicalMessage
 from .domain.publication import PublishStatus
 from .history_installation import PUBLICATION_DATABASE, HistoryInstallation
 from .history_publication import publish_playground as publish_with_history
+from .history_wire import dispatch as dispatch_history
 from .library_catalog_repository import CatalogRepository
 from .library_database import LibraryStorageError
-from .library_installation import InstallationRepository
+from .library_installation import InstallationRepository, resolve_connected_repository
 from .library_pages import PageCursor
 from .library_receipts import ORDER_IDS, OperationToken
 from .library_work import LibraryWork
@@ -113,11 +113,10 @@ def _publish_with_history(
 
 
 def _playground_owner(repository, history):
-    from .connected_library_repository import is_connected_repository
     from .native_playground_authority import access
 
-    owner = repository.repository if isinstance(repository, InstallationRepository) else repository
-    if not is_connected_repository(owner):
+    owner = resolve_connected_repository(repository)
+    if owner is None:
         raise LibraryError("unsupported_connected_library")
     if not isinstance(history, HistoryInstallation):
         raise HistoryError("history_not_configured")
@@ -177,38 +176,6 @@ def _backup_content(
     ):
         raise BackupError("invalid_content_backup_owners")
     return backup(directory, destination, timeout=timeout)
-
-
-def _history_request(
-    history,
-    payload,
-    attribution=None,
-    resolve_actor=None,
-    *,
-    include_saver=False,
-    before_commit=None,
-):
-    from .author_presentation import present
-    from .history_wire import dispatch
-    from .owned_merge_history import authors
-
-    encoded = dispatch(history, payload, before_commit=before_commit)
-    # Dispatch already performs fresh store admission. An empty projection has
-    # no author/saver subjects, so a second admitted read cannot decorate it.
-    document = json.loads(encoded)
-    if document.get("entries") == [] and not any(
-        key in document for key in ("record", "entry", "id")
-    ):
-        return encoded
-    repository = getattr(history, "repository", history)
-    imported = authors(repository) if hasattr(repository, "_run") else {}
-    return present(
-        encoded,
-        attribution,
-        resolve_actor=resolve_actor,
-        imported_actors=imported,
-        include_saver=include_saver,
-    )
 
 
 def _freeze(value):
@@ -661,13 +628,10 @@ class LibraryService:
         history = self._history_owner()
 
         def prepare():
-            repository = self._repository
-            if type(repository) is InstallationRepository:
-                repository = repository.repository
-            from .connected_library_repository import is_connected_repository
+            repository = resolve_connected_repository(self._repository)
             from .native_playground_authority import access
 
-            if is_connected_repository(repository):
+            if repository is not None:
                 access(repository).check()
             if type(history) is HistoryInstallation:
                 history.prepare_capture()
@@ -683,7 +647,7 @@ class LibraryService:
         return await self._wait(
             self._launch(
                 partial(
-                    _history_request,
+                    dispatch_history,
                     self._history_owner(),
                     payload,
                     self.attribution_store,

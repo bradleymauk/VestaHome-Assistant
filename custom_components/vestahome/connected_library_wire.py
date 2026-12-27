@@ -145,11 +145,16 @@ def permits_gateway_preview(envelope):
     return value["op"] in {"rotation_get", "rotation_get_batch"}
 
 
-def arguments(command, value):
+def arguments(command, value, *, note=False):
+    read = catalog_wire.arguments
+    if note:
+        from .connected_library_product_reads import note_board_arguments
+
+        read = note_board_arguments
     if command == "set_tags":
         return wire.arguments(command, value)
     if command == "overwrite" and type(value) is dict and "transfer_ownership" in value:
-        return overwrite_arguments(value, catalog_wire.arguments)
+        return overwrite_arguments(value, read)
     if command in {"set_privacy", "copy"}:
         required = {"identity", "revision"} | (
             {"private"} if command == "set_privacy" else {"name", "category_id"}
@@ -165,12 +170,11 @@ def arguments(command, value):
             )
     elif command == "create":
         wire.fields(value, {"name", "category_id", "message"}, {"private"})
-        result = catalog_wire.arguments(
-            command, {key: part for key, part in value.items() if key != "private"}
-        )
+        # Create defaults to public before receipt matching. Omitted Copy inherits.
+        result = read(command, {key: part for key, part in value.items() if key != "private"})
         result["private"] = False
     else:
-        return catalog_wire.arguments(command, value)
+        return read(command, value)
     if "private" in value:
         if type(value["private"]) is not bool:
             raise LibraryError("invalid_operation")
@@ -274,7 +278,6 @@ def parse(payload):
         return result
     if op in {
         "rotation_execution",
-        "rotation_history",
         "rotation_history_get",
         "rotation_deliveries",
         "rotation_history_mixed",
@@ -337,11 +340,11 @@ def parse(payload):
             raise LibraryError("invalid_operation")
         result["product"] = "Note"
     if op in {"prepare", "execute", "direct"}:
-        if note_board:
-            from .connected_library_product_reads import mutation_arguments
-
-            return wire.connected_mutation(value, mutation_arguments, note=True)
-        return wire.connected_mutation(value, arguments)
+        return wire.connected_mutation(
+            value,
+            lambda command, fields: arguments(command, fields, note=note_board),
+            note=note_board,
+        )
     elif op == "reconcile_direct":
         wire.fields(value, {"version", "op", "collection", "generation", "nonce"} | product_field)
         result.update(
@@ -976,7 +979,6 @@ def _dispatch_request(repository, authority, actor, op, request, fence, attribut
     if op in {
         "history_list",
         "history_get",
-        "rotation_history",
         "rotation_history_get",
         "rotation_history_mixed",
         "rotation_history_hide",

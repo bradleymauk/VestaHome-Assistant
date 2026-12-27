@@ -29,9 +29,9 @@ from custom_components.vestahome.domain.message import LogicalMessage, NoteMessa
 from custom_components.vestahome.domain.saved_rotation import ROOT_ID as ROTATION_ROOT
 from custom_components.vestahome.library_catalog_records import CatalogRecords
 from custom_components.vestahome.library_database import LibraryStorageError
-from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.library_records import LibraryRecords
 from custom_components.vestahome.library_tag_records import write as write_tags
+from tests.catalog_fixture import catalog_installation
 
 ROOT = Path(__file__).resolve().parents[1]
 CANDLE = "b34fa6e0-4d76-4fcb-9f82-51dad74b0002"
@@ -53,7 +53,7 @@ class ConnectedLibraryFixture:
 
     @staticmethod
     def open_installation(path):
-        return InstallationRepository.for_catalog_fixture(path)
+        return catalog_installation(path)
 
     def create_repository(self, path, text):
         repository = ConnectedLibraryRepository(path, text)
@@ -159,6 +159,41 @@ class ConnectedLibraryFixture:
 
 
 class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
+    def test_public_create_has_one_identity_across_review_commit_and_restart(self):
+        for product, frame in (("Flagship", self.message), ("Note", NoteMessage.blank().to_data())):
+            scope = {"product": product} if product == "Note" else {}
+            for explicit in (True, False):
+                with self.subTest(product=product, explicit_at_review=explicit):
+                    args = dict(
+                        name=f"Public {product} {explicit}",
+                        category_id=SAVED_CATEGORY_ID,
+                        message=frame,
+                    )
+                    common = dict(command="create", generation=self.generation(), **scope)
+                    public = args | {"private": False}
+                    prepared = self.request(
+                        "alice", "prepare", arguments=public if explicit else args, **common
+                    )
+                    token = prepared["token"]
+                    execute = dict(token=token, confirmed=False, **common)
+                    result = self.request(
+                        "alice", "execute", arguments=args if explicit else public, **execute
+                    )
+                    self.repository = ConnectedLibraryRepository(
+                        self.repository.database._path, self.text
+                    )
+                    self.repository.validate_startup()
+                    original = self.request("alice", "reconcile", token=token, **scope)
+                    self.assertEqual(original, result)
+                    generation = self.generation()
+                    with self.assertRaisesRegex(LibraryError, "operation_mismatch"):
+                        self.request(
+                            "alice", "execute", arguments=args | {"private": True}, **execute
+                        )
+                    self.assertEqual(self.generation(), generation)
+                    peer = self.request("bob", "get", identity=result["references"][0][0], **scope)
+                    self.assertEqual(peer["message"], frame)
+
     def test_transfer_matches_the_destination_product_and_alias_namespace(self):
         def link_owner_group(state):
             computers = state["computers"]
@@ -1887,7 +1922,7 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertFalse(hasattr(self.repository, "get"))
         self.assertFalse(hasattr(self.repository, "page_items"))
         self.assertFalse(hasattr(self.repository, "page_categories"))
-        installation = InstallationRepository.for_catalog_fixture(self.repository.database._path)
+        installation = catalog_installation(self.repository.database._path)
         installation.validate_startup()
         self.assertIs(type(installation.repository), ConnectedLibraryRepository)
         self.assertEqual(self.repository.database._path.read_bytes(), before)

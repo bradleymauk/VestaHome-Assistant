@@ -51,10 +51,19 @@ export class RotationComposerLayout{
     // disabled-action tooltips, outside the scrolling/overlapping layout.
     this.minimum.hidden=true;this.minimum.className='sr-only';this.minimum.id='rotation-minimum-help';
     editor.host.replaceChildren(body,this.minimum);this.footer=footer;footer.hidden=true;const libraryFooter=editor.owner.library.querySelector('footer');libraryFooter.insertBefore(footer,libraryFooter.firstChild);
-    const dialog=document.createElement('dialog'),choices=document.createElement('div');dialog.className='library-context';choices.setAttribute('role','menu');dialog.append(choices);editor.owner.workspace.shadowRoot.append(dialog);
-    this.menu=new LibraryContextMenu({dialog,choices,surface:editor.owner.library,canRestore:()=>editor.active,viewport:()=>editor.owner.workspace.ownerDocument.defaultView,active:()=>editor.owner.workspace.shadowRoot.activeElement,choose:action=>{const target=this.menu.target;this.menu.close(false);if(!target||target.epoch!==editor.epoch||this.occurrenceBlocked(target))return;if(action==='add')return editor.add(target.id);if(action==='remove')editor.removeOccurrence(target.id);}});
     const source=event=>{if(!editor.boardsNav.open)return null;const row=event.target.closest('[data-item]');return row&&(editor.sourceEntries??editor.owner.pageEntries)?.some(item=>item.id===row.dataset.item)&&row.dataset.item!==ROTATION_COLOR_FIELD_ID?{row,id:row.dataset.item,kind:'source'}:null;};
     const destination=event=>{const row=event.target.closest('[data-occurrence]');return row&&carousel.contains(row)&&editor.entries.some(entry=>entry.id===row.dataset.occurrence)?{row,id:row.dataset.occurrence,kind:'occurrence'}:null;};
+    const current=target=>{
+      if(!target||!editor.active||!editor.owner.library.open||target.epoch!==editor.epoch||this.occurrenceBlocked(target))return false;
+      const resolve=target.kind==='source'?source:destination;
+      return resolve({target:target.row})?.id===target.id;
+    };
+    this.menu=new LibraryContextMenu({workspace:editor.owner.workspace,surface:editor.owner.library,canRestore:current,
+      choose:action=>{
+        const target=this.menu.target;this.menu.close(false);if(!current(target))return;
+        if(action==='add')return editor.add(target.id);
+        if(action==='remove')editor.removeOccurrence(target.id);
+      }});
     editor.owner.library.addEventListener('contextmenu',event=>{const target=destination(event)||source(event);if(!target||this.occurrenceBlocked(target))return;event.preventDefault();event.stopPropagation();this.menu.show({...target,epoch:editor.epoch},[{action:target.kind==='source'?'add':'remove',label:target.kind==='source'?ROTATION_LABELS.AddOccurrence:ROTATION_LABELS.RemoveOccurrence}],event)?.focus();},true);
     editor.owner.library.addEventListener('dblclick',event=>{const target=destination(event)||source(event);if(!target||this.occurrenceBlocked(target))return;event.preventDefault();event.stopPropagation();if(target.kind==='source')return editor.add(target.id);editor.removeOccurrence(target.id);},true);
     carousel.addEventListener('keydown',event=>{if(this.localDraftBlocked()||event.isComposing||event.repeat||event.ctrlKey||event.metaKey||event.shiftKey)return;const target=destination(event);if(!target)return;if(event.key==='Delete'){event.preventDefault();event.stopPropagation();editor.removeOccurrence(target.id);}else if(event.altKey&&['ArrowLeft','ArrowRight'].includes(event.key)){event.preventDefault();event.stopPropagation();editor.moveOccurrence(target.id,event.key==='ArrowLeft'?-1:1);}},true);

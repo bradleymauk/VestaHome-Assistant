@@ -96,7 +96,7 @@ export const boardIdentityStyles=`
   .board-identity{display:flex;align-items:center;gap:12px;min-width:0;flex:1;text-align:start;}
   .board-identity-bit{display:grid;place-items:center;box-sizing:border-box;flex:none;width:40px;height:40px;border:1px solid var(--vh-accent-color);border-radius:3px;background:var(--vh-bit-surface,linear-gradient(#303233 49%,#252728 49%));color:var(--vh-text-primary);font:500 26px/1 ui-monospace,monospace;}
   .board-identity-bit[data-finish="White"]{background:var(--vh-bit-white-surface,linear-gradient(#f7f6f0 49%,#ecebe5 49%));color:#202326;}
-  .board-identity-bit[data-virtual="true"]{color:#18bcf2;}
+  .board-identity-bit[data-virtual="true"]{color:var(--vh-virtual-identity-color,#18bcf2);}
   .board-identity>span:not(.board-identity-details):not(.board-identity-bit){display:grid;gap:4px;min-width:0;flex:1;}
   .board-identity strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;}
   .board-identity-room{display:flex;align-items:center;gap:6px;min-height:20px;line-height:20px;color:var(--vh-text-secondary);font-weight:400;}

@@ -1099,14 +1099,13 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
         status.current = lambda: False
         self.assertTrue(all(not row.available for row in values.values()))
 
-        note = NS(visibility_epoch=1)
+        note = NS(visibility_epoch=1, last_observed_at=observed)
         status.note = True
         status.current = lambda: True
         status.published = None
         status.data = {
             "visible": True,
             "visibility_stamp": (note, 1),
-            "observed": observed,
             "rotation": "idle",
             "next_publication": observed,
         }
@@ -1117,6 +1116,9 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(note_values["connection_status"].native_value, "ready")
         self.assertIs(note_values["last_observation"].native_value, observed)
         self.assertIs(note_values["last_publication"].native_value, observed)
+        note.last_observed_at = observed + timedelta(minutes=1)
+        self.assertIs(note_values["last_observation"].native_value, note.last_observed_at)
+        self.assertIs(note_values["last_publication"].native_value, note.last_observed_at)
         self.assertEqual(note_values["rotation"].native_value, "idle")
         self.assertIs(note_values["next_publication"].native_value, observed)
         summary = note_values["next_publication_summary"]
@@ -1126,6 +1128,8 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(note_values["next_publication"].native_value)
         note.visibility_epoch += 1
         self.assertEqual(note_values["connection_status"].native_value, "unavailable")
+        self.assertIsNone(note_values["last_observation"].native_value)
+        self.assertIsNone(note_values["last_publication"].native_value)
         self.assertIsNone(note_values["next_publication"].native_value)
         self.assertIsNone(summary.native_value)
 

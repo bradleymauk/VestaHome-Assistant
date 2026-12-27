@@ -23,9 +23,9 @@ from tests.ha_browser.test_workspace import open_workspace
 
 
 @pytest.fixture
-async def virtual_workspace(installation, browser_page, hass):
-    _, origin, _, _ = installation
-    page, _ = browser_page
+async def virtual_entry(installation, hass):
+    # The Playground entry registers both virtual devices. Saving a Note room
+    # requires its own registry device before the workspace captures a baseline.
     entry = MockConfigEntry(
         domain="vestahome",
         title="Playground",
@@ -39,15 +39,25 @@ async def virtual_workspace(installation, browser_page, hass):
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         try:
-            await page.goto(f"{origin}/vestahome?entry_id={entry.entry_id}")
-            workspace = page.locator("vestahome-workspace")
-            await expect(workspace.locator("[data-send]")).to_be_enabled(timeout=15000)
-            yield workspace, entry
+            yield entry
             send.assert_not_called()
             read.assert_not_called()
         finally:
             if entry.state is ConfigEntryState.LOADED:
                 assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def open_virtual_workspace(browser_page, entry):
+    page, origin = browser_page
+    await page.goto(f"{origin}/vestahome?entry_id={entry.entry_id}")
+    workspace = page.locator("vestahome-workspace")
+    await expect(workspace.locator("[data-send]")).to_be_enabled(timeout=15000)
+    return workspace
+
+
+@pytest.fixture
+async def virtual_workspace(virtual_entry, browser_page):
+    return await open_virtual_workspace(browser_page, virtual_entry), virtual_entry
 
 
 async def install_current_clock(workspace):
@@ -60,7 +70,7 @@ async def install_current_clock(workspace):
 
 @pytest.mark.parametrize("drop_reply", [False, True])
 async def test_note_profile_survives_publication_and_original_review(
-    installation, browser_page, hass, drop_reply
+    virtual_entry, browser_page, hass, drop_reply
 ):
     room = area_registry.async_get(hass).async_create("Note Office")
     from custom_components.vestahome.board_settings_host import DATA_KEY
@@ -69,7 +79,7 @@ async def test_note_profile_survives_publication_and_original_review(
     saved = await edit_note_profile(hass.data[DATA_KEY], "White", room.id)
     assert saved["note"]["profile"]["area_id"] == room.id
 
-    workspace = await open_workspace(installation, browser_page)
+    workspace = await open_virtual_workspace(browser_page, virtual_entry)
     picker = workspace.get_by_role("combobox", name="Board", exact=True)
     await picker.click()
     await workspace.locator(f'.board-target-options [data-area-value="{TARGET_ID}"]').click()
@@ -77,18 +87,23 @@ async def test_note_profile_survives_publication_and_original_review(
     await expect(workspace).to_have_attribute("finish", "White")
     await workspace.evaluate(
         """(element, dropReply)=>{
-          const note=element.notePlayground, getHass=note.getHass, changed=note.changed;
-          const trace=element.notePublicationReview={sends:0,originals:0,profiles:[]};
-          note.getHass=()=>{
-            const hass=getHass();
-            return {...hass,callWS:async command=>{
-              if(command.type==='vestahome/current'&&command.operation)trace.originals++;
-              if(command.type!=='vestahome/send')return hass.callWS(command);
-              trace.sends++;
-              const reply=await hass.callWS(command);
+          const note=element.notePlayground, changed=note.changed;
+          const connection=element._hass.connection,send=connection.sendMessagePromise.bind(connection);
+          const trace=element.notePublicationReview={sends:[],originals:[],committed:[],profiles:[]};
+          connection.sendMessagePromise=async(command,...args)=>{
+            const library=command.type==='vestahome/library'&&command.action==='request';
+            const payload=library?JSON.parse(command.payload):command;
+            if(library?payload.op==='publish_original':command.type==='vestahome/current'&&command.operation)
+              trace.originals.push(payload.operation);
+            if(library?payload.op!=='publish_execute':command.type!=='vestahome/send')return send(command,...args);
+            trace.sends.push(payload.operation);
+            const reply=await send(command,...args);
+            const receipt=library?JSON.parse(reply.payload).result:reply;
+            if(receipt?.operation===payload.operation&&(library?receipt.state==='published':receipt.receipt?.committed)){
+              trace.committed.push(receipt.operation);
               if(dropReply)throw new Error('Synthetic dropped Note publication reply');
-              return reply;
-            }};
+            }
+            return reply;
           };
           note.changed=()=>{
             if(note.snapshot)trace.profiles.push(note.snapshot.profile??null);
@@ -110,9 +125,11 @@ async def test_note_profile_survives_publication_and_original_review(
     await expect(workspace).to_have_attribute("finish", "White")
     await expect(picker).to_contain_text("Note Office")
     trace = await workspace.evaluate("element=>element.notePublicationReview")
-    assert trace["sends"] == 1
-    assert trace["originals"] == int(drop_reply)
-    assert trace["profiles"] and all(profile == saved["profile"] for profile in trace["profiles"])
+    assert len(trace["sends"]) == 1 and trace["sends"][0]
+    assert trace["committed"] == trace["sends"]
+    assert trace["originals"] == (trace["sends"] if drop_reply else [])
+    expected = {key: saved["note"]["profile"][key] for key in ("appearance", "area_id")}
+    assert trace["profiles"] and all(profile == expected for profile in trace["profiles"])
 
 
 async def test_copy_live_layout_and_tabbed_guide(virtual_workspace):
@@ -275,7 +292,6 @@ async def test_history_lost_committed_reply_checks_exact_original_without_redele
     await capture.press("A")
     await workspace.locator("[data-send]").click()
     await expect(workspace.locator("[data-send]")).to_be_enabled()
-    await expect(workspace.locator("[data-send]")).to_be_enabled()
     await expect(workspace.locator("main [data-notice]")).not_to_be_visible()
     await workspace.locator("[data-open-manage]").click()
     history = workspace.locator("[data-publish-history]")
@@ -285,24 +301,22 @@ async def test_history_lost_committed_reply_checks_exact_original_without_redele
     original = await workspace.evaluate(
         "element=>({current:element.session.state.current,draft:[...element.draft.cells],revision:element.draft.revision})"
     )
-    await workspace.evaluate("""element=>{
-      const panel=element.historyPanel,original=panel.client.hass,requests=element.reviewHistoryDeletes=[];
-      const wrapper=Object.create(original);wrapper.callWS=async request=>{
-        const payload=request.type==='vestahome/history'?JSON.parse(request.payload):null;
-        if(payload?.op==='delete')requests.push(payload);
-        const result=await original.callWS(request);
-        if(payload?.op==='delete'&&requests.length===1)throw new Error('Synthetic reply lost after committed deletion');
-        return result;
-      };element.reviewHistoryHass=wrapper;panel.connect(wrapper);
-    }""")
+    # The offline client tests execute this same hook with both receipt formats.
+    hook = Path(__file__).parents[1] / "frontend/history-reply-loss.mjs"
+    await workspace.evaluate(hook.read_text(encoding="utf-8").removeprefix("export "))
     await delete.click()
     confirmation = workspace.locator('dialog[aria-labelledby="history-initialize-title"]')
     await confirmation.locator("[data-confirm]").click()
     await expect(history.locator("[data-notice]")).to_contain_text("outcome is not confirmed")
+    assert await workspace.evaluate("""element=>{
+      const [request]=element.reviewHistoryDeletes;
+      return element.reviewHistoryDeletes.length===1&&!!element.reviewCommittedDelete
+        &&element.reviewCommittedDelete===(request.operation??request.operation_id);
+    }""")
     await expect(history.locator("[data-delete-selected]")).to_be_disabled()
     if reconnect:
         await workspace.evaluate(
-            "element=>{element.historyPanel.disconnect();element.historyPanel.connect(element.reviewHistoryHass);}"
+            "element=>{element.historyPanel.disconnect();element.historyPanel.connect(element._hass);}"
         )
         await workspace.locator("[data-open-manage]").click()
     check_original = history.get_by_role("button", name="Check original deletion")
@@ -458,51 +472,29 @@ async def test_virtual_current_external_publish_detach_target_change_and_unload(
     await expect(workspace.get_by_role("region", name="Live board", exact=True)).to_be_visible()
 
 
-async def test_real_playground_publish_reopen_and_clear_undo(installation, browser_page, hass):
-    _, origin, _, _ = installation
+async def test_real_playground_publish_reopen_and_clear_undo(virtual_workspace, browser_page):
+    workspace, _ = virtual_workspace
     page, _ = browser_page
-    entry = MockConfigEntry(
-        domain="vestahome",
-        title="Playground",
-        unique_id=PLAYGROUND_UNIQUE_ID,
-        data={CONF_PLAYGROUND: True},
-    )
-    entry.add_to_hass(hass)
-    with (
-        patch("custom_components.vestahome.coordinator.async_publish_message") as send,
-        patch("custom_components.vestahome.coordinator.async_verify_connection") as read,
-    ):
-        assert await hass.config_entries.async_setup(entry.entry_id)
-        try:
-            await page.goto(f"{origin}/vestahome?entry_id={entry.entry_id}")
-            workspace = page.locator("vestahome-workspace")
-            await expect(workspace.locator("[data-send]")).to_be_enabled(timeout=15000)
-            await expect(
-                workspace.get_by_role("region", name="Live board", exact=True)
-            ).to_be_visible()
-            capture = workspace.locator("[data-input]")
-            await capture.focus()
-            await page.keyboard.insert_text("HELLO")
-            await workspace.locator("[data-send]").click()
-            await expect(workspace.locator("[data-current] .cell").first).to_have_text("H")
-            await expect(workspace.locator("[data-send]")).to_be_enabled()
-            await expect(workspace.locator("main [data-notice]")).not_to_be_visible()
-            await page.reload()
-            await expect(workspace.locator("[data-send]")).to_be_enabled(timeout=15000)
-            await expect(workspace.locator("[data-current] .cell").first).to_have_text("H")
-            await expect(workspace.locator("[data-draft] .cell").first).to_have_text("")
-            await capture.focus()
-            await page.keyboard.insert_text("EDIT")
-            await workspace.locator("[data-clear]").click()
-            await expect(workspace.locator("[data-draft] .cell").first).to_have_text("")
-            await capture.focus()
-            await capture.press("Control+z")
-            await expect(workspace.locator("[data-draft] .cell").first).to_have_text("E")
-            await expect(workspace.locator("[data-current] .cell").first).to_have_text("H")
-            send.assert_not_called()
-            read.assert_not_called()
-        finally:
-            assert await hass.config_entries.async_unload(entry.entry_id)
+    await expect(workspace.get_by_role("region", name="Live board", exact=True)).to_be_visible()
+    capture = workspace.locator("[data-input]")
+    await capture.focus()
+    await page.keyboard.insert_text("HELLO")
+    await workspace.locator("[data-send]").click()
+    await expect(workspace.locator("[data-current] .cell").first).to_have_text("H")
+    await expect(workspace.locator("[data-send]")).to_be_enabled()
+    await expect(workspace.locator("main [data-notice]")).not_to_be_visible()
+    await page.reload()
+    await expect(workspace.locator("[data-send]")).to_be_enabled(timeout=15000)
+    await expect(workspace.locator("[data-current] .cell").first).to_have_text("H")
+    await expect(workspace.locator("[data-draft] .cell").first).to_have_text("")
+    await capture.focus()
+    await page.keyboard.insert_text("EDIT")
+    await workspace.locator("[data-clear]").click()
+    await expect(workspace.locator("[data-draft] .cell").first).to_have_text("")
+    await capture.focus()
+    await capture.press("Control+z")
+    await expect(workspace.locator("[data-draft] .cell").first).to_have_text("E")
+    await expect(workspace.locator("[data-current] .cell").first).to_have_text("H")
 
 
 @pytest.mark.parametrize("width", [1280, 1024, 800])

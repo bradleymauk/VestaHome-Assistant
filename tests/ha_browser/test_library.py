@@ -1,5 +1,6 @@
 """Permanent Library UI against isolated HA/SQLite; no owner's HA/keys/board."""
 
+import re
 from unittest.mock import patch
 
 import pytest
@@ -185,7 +186,7 @@ async def test_category_drag_saved_protection_and_external_drop_rejection(
     events = rail.get_by_role("button", name="Events (0)", exact=True)
     await events.drag_to(birthday, target_position={"x": 12, "y": 12})
     await expect(library.locator("[data-category] option")).to_have_text(
-        ["All categories", "Events", "Birthday", "Saved"]
+        ["All categories", "Color", "Events", "Birthday", "Saved"]
     )
     saved = rail.get_by_role("button", name="Saved (1)", exact=True)
     await expect(saved).to_have_attribute("draggable", "false")
@@ -265,16 +266,30 @@ async def test_category_rail_fails_closed_when_item_and_count_generations_disagr
     library = await library_dialog(workspace)
     await workspace.evaluate("""element=>{
       const panel=element.libraryPanel,original=panel.client.page.bind(panel.client);
-      panel.client.page=async(operation,options)=>{const result=await original(operation,options);
-        return operation==='page_categories'?{...result,generation:'9223372036854775807'}:result;};
+      element.staleRailReads=0;
+      const stale=page=>{
+        element.staleRailReads++;
+        return {...page,generation:'9223372036854775807'};
+      };
+      panel.client.page=async(...args)=>{
+        const result=await original(...args);
+        if(args[0]==='page_categories')return stale(result);
+        return result.category_page?{...result,category_page:stale(result.category_page)}:result;
+      };
       panel.categoryPage=null;
     }""")
     await reopen_library(workspace, library)
-    await expect(library.locator("[data-error]")).to_contain_text("Library changed")
+    await expect(library.locator("[data-error]")).to_contain_text(
+        re.compile(r"Library changed|could not be refreshed")
+    )
+    assert await workspace.evaluate("element=>element.staleRailReads") > 0
     await expect(library.locator("[data-items] [data-item]")).to_have_count(0)
     await expect(library.locator("[data-load]")).to_be_disabled()
-    await expect(library.locator("[data-category-rail] button").first).to_be_disabled()
-    await expect(library.locator("[data-category-rail] .category-count").first).to_have_text("—")
+    # An unadmitted first rail may be absent. No stale rows or counts may be usable.
+    await expect(library.locator("[data-category-rail] button:enabled")).to_have_count(0)
+    await expect(
+        library.locator("[data-category-rail] .category-count").filter(has_text=re.compile(r"\d"))
+    ).to_have_count(0)
 
 
 async def test_graphics_fetches_only_visible_thumbnails_and_revalidates_selection(
@@ -341,41 +356,32 @@ async def test_graphics_fetches_only_visible_thumbnails_and_revalidates_selectio
         await expect(library.locator("[data-thumbnail]")).to_have_count(0)
 
 
-async def test_graphics_changed_generation_clears_batch_and_requires_refresh(
+async def test_graphics_overtaken_batch_revalidates_visible_frames_by_exact_revision(
     installation, browser_page, hass
 ):
     workspace = await open_workspace(installation, browser_page)
     for index in range(4):
         await seed(hass, f"Item {index}")
-    library = await library_dialog(workspace)
-    repository = await hass.async_add_executor_job(
-        lambda: hass.data[DATA_KEY].service._repository.repository
-    )
-    original, raced = type(repository).query, []
-
-    def request_previous_generation(current, access, request):
-        if request["op"] == "get_boards" and request.get("presentation") and not raced:
-            raced.append(request["generation"])
-            request = request | {"generation": request["generation"] - 1}
-        return original(current, access, request)
-
-    with patch.object(type(repository), "query", new=request_previous_generation):
-        await reopen_library(workspace, library)
-        await expect(library.locator("[data-error]")).to_contain_text("The Library changed")
-    assert raced
-    await expect(library.locator("[data-thumbnail]")).to_have_count(0)
-    await expect(library.locator("[data-detail] .cell")).to_have_count(132)
-    assert await library.locator("[data-detail] .cell").all_text_contents() == [" "] * 132
-    for row in await library.locator("[data-item]").all():
-        await expect(row).to_be_disabled()
-    for action in ("load", "delete", "rename", "move"):
-        await expect(library.locator(f"[data-{action}]")).to_be_disabled()
-    await reopen_library(workspace, library)
-    await expect(library.locator('[data-view="boards"]')).to_be_enabled()
-    await expect(
-        library.get_by_role("button", name="Changed elsewhere", exact=True)
-    ).to_be_enabled()
-    await expect(library.locator("[data-thumbnail]")).to_have_count(4)
+    # Only the batch is stale. Point reads are safe when each revision and the
+    # closing policy still agree. The rail mismatch case above must fail closed.
+    await workspace.evaluate("""element=>{
+      const client=element.libraryPanel.client,read=client.readRequest.bind(client);
+      const trace=element.frameReads={batch:[],exact:[]};
+      client.readRequest=async(request,...rest)=>{
+        if(request.op==='get_boards'&&request.presentation&&!trace.batch.length){
+          trace.batch=request.identities;
+          request={...request,generation:String(BigInt(request.generation)-1n)};
+        }
+        if(request.expected_revision)trace.exact.push(request.identity);
+        return read(request,...rest);
+      };
+    }""")
+    library = await library_dialog(workspace, "boards")
+    await expect(library.locator("[data-thumbnail] .cell")).to_have_count(528)
+    reads = await workspace.evaluate("element=>element.frameReads")
+    assert len(reads["batch"]) == 4
+    assert set(reads["batch"]) <= set(reads["exact"])
+    await expect(library.locator("[data-error]")).to_be_empty()
 
 
 async def test_graphics_minimum_desktop_bounds_keyboard_delete_and_session_cleanup(
@@ -552,18 +558,30 @@ async def test_category_stale_confirmation_archive_and_identity_safe_restore(
     await category_action(workspace, library, "Delete")
     await remove.locator("[data-submit]").click()
     await expect(remove).not_to_be_visible()
-    await change(hass, "add_category", "Birthday")
+    replacement = await change(hass, "add_category", "Birthday")
     await library.locator('[data-view="deleted"]').click()
     await library.get_by_role("button", name="Candle", exact=True).click()
     await expect(item_action(library, "restore")).to_be_enabled()
     await item_action(library, "restore").click()
     await expect(library.get_by_role("button", name="Candle", exact=True)).to_have_count(0)
     await expect(library.locator("[data-status]")).to_be_empty()
-    await select_category(library, "Saved")
-    await select_category(library, "Birthday (restored 1)")
+    # The visible rail owns the active category list. The retired category and
+    # the newly created namesake must remain separate, including after reload.
+    rail = library.locator("[data-category-rail]")
+    restored = rail.locator(f'[data-category-id="{category.references[0][0]}"]')
+    namesake = rail.locator(f'[data-category-id="{replacement.references[0][0]}"]')
+    await library.locator('[data-view="boards"]').click()
+    await expect(restored).to_have_accessible_name("Birthday (restored 1) (1)")
+    await expect(namesake).to_have_accessible_name("Birthday (0)")
+    await restored.click()
     await expect(library.get_by_role("button", name="Candle", exact=True)).to_be_visible()
-    await select_category(library, "Birthday")
+    await namesake.click()
     await expect(library.locator("[data-items] [data-item]")).to_have_count(0)
+    await library.locator("[data-close]").click()
+    await browser_page[0].reload()
+    library = await library_dialog(workspace, "boards")
+    await expect(restored).to_have_accessible_name("Birthday (restored 1) (1)")
+    await expect(namesake).to_have_accessible_name("Birthday (0)")
 
 
 async def test_category_order_survives_reload_with_saved_tab(installation, browser_page, hass):
@@ -578,7 +596,7 @@ async def test_category_order_survives_reload_with_saved_tab(installation, brows
         rail.get_by_role("button", name="First (0)", exact=True),
         target_position={"x": 12, "y": 12},
     )
-    expected = ["All categories", "Second", "First", "Saved"]
+    expected = ["All categories", "Color", "Second", "First", "Saved"]
     await expect(library.locator("[data-category] option")).to_have_text(expected)
     await library.locator("[data-close]").click()
     await page.reload()
@@ -600,19 +618,20 @@ async def test_category_unknown_commit_reconciles_original_without_second_remova
     remove = workspace.get_by_role("dialog", name="Remove category", exact=True)
     await expect(remove).to_be_visible()
     await expect(remove.locator("[data-keep-category]")).to_be_enabled()
-    repository = await hass.async_add_executor_job(
-        lambda: hass.data[DATA_KEY].service._repository.repository
-    )
-    original, calls = type(repository).execute, []
-
-    def lose_reply(*args, **kwargs):
-        calls.append(1)
-        original(*args, **kwargs)
-        raise RuntimeError("synthetic lost reply")
-
-    with patch.object(type(repository), "execute", new=lose_reply):
-        await remove.locator("[data-keep-category]").click()
-        await expect(remove.locator("[data-error]")).to_contain_text("not confirmed")
+    await workspace.evaluate("""element=>{
+      const client=element.libraryPanel.client,send=client.transport.bind(client);
+      const trace=element.categoryReceipt={sent:[],checked:[]};
+      client.transport=async(channel,request,...rest)=>{
+        const deleting=request.op==='execute'&&request.command==='delete_category';
+        if(deleting)trace.sent.push(request.token);
+        if(request.op==='reconcile')trace.checked.push(request.token);
+        const result=await send(channel,request,...rest);
+        if(deleting&&result?.generation)throw new Error('synthetic lost reply');
+        return result;
+      };
+    }""")
+    await remove.locator("[data-keep-category]").click()
+    await expect(remove.locator("[data-error]")).to_contain_text("not confirmed")
     await expect(remove.locator("[data-submit]")).to_be_disabled()
     await expect(remove.locator("[data-keep-category]")).to_be_disabled()
     await remove.locator("[data-retry-library]").click()
@@ -621,7 +640,9 @@ async def test_category_unknown_commit_reconciles_original_without_second_remova
     await expect(remove).not_to_be_visible()
     await select_category(library, "Saved")
     await expect(library.get_by_role("button", name="Candle", exact=True)).to_be_visible()
-    assert calls == [1]
+    trace = await workspace.evaluate("element=>element.categoryReceipt")
+    assert len(trace["sent"]) == 1
+    assert trace["checked"] == trace["sent"]
 
 
 async def test_permanent_save_collision_move_overwrite_reload_and_undoable_load(
@@ -663,9 +684,11 @@ async def test_permanent_save_collision_move_overwrite_reload_and_undoable_load(
         )
         await save.locator("[data-library-name]").fill("candle")
         await save.locator("[data-submit]").click()
-        overwrite = workspace.get_by_role("dialog", name="Overwrite existing board", exact=True)
-        await expect(overwrite.locator("[data-existing-name]")).to_have_text("Candle · Birthday")
-        await expect(overwrite.locator("[data-existing] .cell").first).to_have_text("O")
+        overwrite = workspace.locator("dialog[data-overwrite-review][open]")
+        await expect(overwrite).to_have_accessible_name("Overwrite existing board")
+        await expect(overwrite.locator("[data-summary]")).to_have_text("Candle:")
+        await expect(overwrite.locator("[data-before] .cell").first).to_have_text("O")
+        await expect(overwrite.locator("[data-after] .cell").first).to_have_text("N")
         await expect(overwrite.locator("[data-close]")).to_be_focused()
         await overwrite.press("Escape")
         await expect(overwrite).not_to_be_visible()
@@ -723,9 +746,10 @@ async def test_permanent_delete_key_name_reuse_restore_and_confirmed_purge(
     await recovered.click()
     await expect(item_action(library, "purge")).to_be_enabled()
     await item_action(library, "purge").click()
-    purge = workspace.get_by_role("dialog", name="Delete permanently?", exact=True)
-    await expect(purge.locator("[data-close]")).to_be_focused()
-    await purge.locator("[data-submit]").click()
+    purge = workspace.locator("dialog[data-permanent-delete][open]")
+    await expect(purge).to_have_accessible_name("Delete permanently?")
+    await expect(purge.locator("footer [data-close]")).to_be_focused()
+    await purge.locator("footer [data-submit]").click()
     await expect(purge).not_to_be_visible()
     await expect(recovered).to_have_count(0)
     await library.locator("[data-close]").click()

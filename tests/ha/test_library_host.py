@@ -104,10 +104,10 @@ async def test_installed_startup_rejects_retired_connected_storage(hass):
     from contextlib import closing
     from pathlib import Path
 
-    from custom_components.vestahome.library_installation import InstallationRepository
+    from tests.catalog_fixture import catalog_installation
 
     database = Path(hass.config.path("vestahome", "library.sqlite3"))
-    previous = InstallationRepository.for_catalog_fixture(database)
+    previous = catalog_installation(database)
     await hass.async_add_executor_job(previous.validate_startup)
 
     def retire_header():

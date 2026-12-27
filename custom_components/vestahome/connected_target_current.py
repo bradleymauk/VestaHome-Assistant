@@ -8,13 +8,21 @@ from .domain.message import LogicalMessage, NoteMessage
 from .execution_targets import (
     capture,
     publication_visibility_stamp,
-    publication_visible,
     review_virtual_note_target,
     target_visibility_is_current,
 )
 
 
 async def read(host, access, request, admission, register_check):
+    roles = host.authority.store
+    role_epoch = roles.execution_epoch
+
+    def authorized():
+        if roles is not host.authority.store or roles.execution_epoch != role_epoch:
+            raise LibraryError("connected_unauthorized")
+
+    register_check(authorized)
+
     async def check():
         admission()
         policy = await host._call(
@@ -31,7 +39,7 @@ async def read(host, access, request, admission, register_check):
         )
         frame, metadata, current = await _virtual_note(host.library, request["target"], recovering)
     else:
-        frame, metadata, current = await _coordinator(host, access, request, admission)
+        frame, metadata, current = await _coordinator(host, request, admission)
     # Recheck the reviewed target across the final policy read and through handoff.
     current()
     register_check(current)
@@ -69,45 +77,65 @@ async def _virtual_note(library, identity, recovering):
     return NoteMessage.from_data(snapshot["frame"]), {"note": note}, current
 
 
-async def _coordinator(host, access, request, admission):
-    from .connected_targets import read as catalog
-
-    before = await catalog(host, access, request, admission, include_note=True)
-    row = next((row for row in before["targets"] if row["id"] == request["target"]), None)
-    if row is None or not row.get("visible", True):
-        raise LibraryError("publication_target_unavailable")
+async def _coordinator(host, request, admission):
     library = host.library
+    if library.shared_settings is None:
+        loader = getattr(library, "connected_board_settings", None)
+        if loader is None or await loader.load_existing() is None:
+            raise LibraryError("shared_settings_unavailable")
     settings, participant = library.shared_settings, library.board_provisioning
-    epoch = settings.host.execution_epoch
-    value = await settings.host.read(admission)
-    binding = participant.host.current_bindings()
     resolve = host.publications.resolve
-    product = row.get("product", "Flagship")
-    target = capture(
-        library, value.document(), binding, request["target"], resolve, product=product
-    )
-    stamp = publication_visibility_stamp(library, target.native)
-    if not publication_visible(library, target.native):
+    if participant is None or resolve is None:
         raise LibraryError("publication_target_unavailable")
+    identity = request["target"]
 
-    def current():
-        target.check(library, resolve)
+    async def read_profile():
+        value = await settings.host.read(admission)
+        if value.context[2] != request["collection"]:
+            raise LibraryError("connected_library_changed")
+        document = value.document()
+        row = next((b for b in document.get("boards", ()) if b["board"] == identity), None)
+        return document, row
+
+    epoch = settings.host.execution_epoch
+    document, profile = await read_profile()
+    binding = participant.host.current_bindings()
+    product = profile["device_type"] if profile is not None else "Flagship"
+    target = capture(library, document, binding, identity, resolve, product=product)
+    stamp = publication_visibility_stamp(library, target.native)
+
+    def check_binding():
         if (
             library.shared_settings is not settings
             or library.board_provisioning is not participant
+            or library.service.backup_paused
+            or settings.host.closed
+            or settings.host.paused
             or settings.host.execution_epoch != epoch
-            or participant.host.current_bindings() is not binding
             or host.publications.resolve is not resolve
-            or not target.coordinator.last_update_success
             or not target_visibility_is_current(library, target.native, stamp)
-            or type(target.coordinator.data)
-            is not (NoteMessage if product == "Note" else LogicalMessage)
+        ):
+            raise LibraryError("publication_target_unavailable")
+        target.check_current_binding(library, resolve, participant.host.current_bindings(), product)
+
+    def current():
+        check_binding()
+        expected = NoteMessage if product == "Note" else LogicalMessage
+        if (
+            not target.coordinator.last_update_success
+            or type(target.coordinator.data) is not expected
         ):
             raise LibraryError("publication_target_unavailable")
 
+    check_binding()
     if request["op"] == "target_current":
         await target.coordinator.async_request_refresh()
-    after = await catalog(host, access, request, admission, include_note=True)
-    if before != after:
-        raise LibraryError("publication_target_unavailable")
+        admission()
+        # Only a concurrent settings edit requires another profile read.
+        if settings.host.execution_epoch != epoch:
+            epoch = settings.host.execution_epoch
+            _, latest = await read_profile()
+            if latest != profile:
+                raise LibraryError("publication_target_unavailable")
+    current()
     return target.coordinator.data, {}, current

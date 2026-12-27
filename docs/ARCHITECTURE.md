@@ -9,6 +9,12 @@ Architecture/specifications remain the durable behavioral owners.
 
 ## Installed storage and recovery
 
+The installed Library loads only the packaged Color Field manifest. Development
+catalogs live in the disposable test and profiling fixtures. Resolve the admitted
+Library on its worker with `resolve_connected_repository` before attaching roles,
+authorizing a Playground or settling a Rotation. Resolution must neither open nor
+repair a store. Each caller still checks its own role file and action authority.
+
 The current candidate starts from a new data directory and fresh pairing.
 Library schema 24 (optimized) holds saved content, source retirements, template
 state and receipts, and owned merge outcomes. Publication schema 16 (optimized)
@@ -123,6 +129,12 @@ Rotation retention precedes product filtering. Only the wire adapter chooses
 the product-specific response shape. Original lookup stays with the settlement
 owner and never dispatches a publish.
 
+The connected list operation is `rotation_history_mixed`. The reader batches
+hidden Board keys and reads run summaries without decoding run definitions.
+Retain the newest 30 visible publications across Boards and Rotations before
+applying the product filter. Only exact detail loads the reviewed run. Keep
+projection values structured until the transport serializes its response.
+
 Virtual Flagship and Note use one History transaction owner for Current,
 captured History, attribution and original-outcome settlement. The typed
 Current writers keep the frame and exact revision checks with their adapters.
@@ -132,7 +144,11 @@ after commit.
 Note publication and visibility original lookups return Current and
 the exact actor-bound original from one read transaction. The reader still
 admits the Schedule identity and checks for collisions between the settings
-and publication original namespaces.
+and publication original namespaces. Manual virtual Note publication and
+Rotation slots use this same bounded read. The write verifies the reviewed
+Current, visibility and Schedule lineage again inside the transaction without
+loading unrelated schedules. Schedule edits, dispatch and Hide retain their
+own occurrence checks.
 Physical Note and Flagship use the same History transaction for a confirmed
 capture, the publisher and Saved Board attribution, and any paired original.
 Acknowledged appends take their sequence inside the SQLite write transaction.

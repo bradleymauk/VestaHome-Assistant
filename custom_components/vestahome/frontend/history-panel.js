@@ -61,6 +61,15 @@ export function historyDeletion(scope,identities,operationId) {
   return Object.freeze({op:'delete',store_id:scope.store_id,revision:scope.revision,operation_id:operationId,identities:Object.freeze([...identities]),confirm:true});
 }
 
+// A replacement client may start at the same generation. Never let an
+// outstanding original check become a new deletion on that client.
+function captureHistoryOwner(panel){
+  const {client,rotationHistory,workspace}=panel,generation=client.generation;
+  const authorized=captureBrowserAuthority(workspace._hass);
+  return ()=>panel.client===client&&panel.rotationHistory===rotationHistory&&panel.workspace===workspace&&
+    client.generation===generation&&authorized(workspace._hass)&&workspace._hass?.connection?.connected!==false;
+}
+
 export class HistoryClient {
   constructor(values) {this.values=values;this.hass=null;this.generation=0;this.busy=false;this.originals=new BrowserOriginals();}
   get pending(){return this.originals.read(this.actor);}
@@ -177,7 +186,7 @@ export class HistoryPanel {
       row.querySelector('[data-history-select]').setAttribute('aria-selected',String(this.selection?.has(row.dataset.identity)));
       for(const button of row.querySelectorAll('[data-row-action]')) {const deleting=button.dataset.rowAction==='delete';button.hidden=count>1;button.disabled=this.working||pending||this.historyRevisionRejected||(deleting?!(this.scope?.schema_version===5):!this.canLoad(this.scope?.entries.find(entry=>entry.id===row.dataset.identity)));}
     }
-    this.readRetry?.sync();this.manager?.syncRefresh?.();
+    this.manager?.syncRefresh?.();
   }
   ask(kind,entry=null,focus=null) {
     if(!this.canInitialize&&kind!=='delete'||this.working||this.client.pending||this.historyRevisionRejected)return;
@@ -186,14 +195,14 @@ export class HistoryPanel {
     const identities=this.scope?.entries.filter(value=>this.selection?.has(value.id)).map(value=>value.id)??[];
     if(kind==='delete'&&(!identities.length||!(this.scope?.schema_version===5)))return;
     let payload=kind==='delete'?historyDeletion(this.scope,identities,createUuid()):null;if(payload&&mixedHistoryScope(this.scope))payload=this.rotationHistory.deletion(this.scope,payload);
-    this.confirmAction={kind,payload,scope:this.scope,epoch:this.epoch,generation:this.client.generation};this.returnFocus=focus??this.q(kind==='delete'?'[data-delete-selected]':'[data-initialize]');
+    this.confirmAction={kind,payload,scope:this.scope,epoch:this.epoch,current:captureHistoryOwner(this)};this.returnFocus=focus??this.q(kind==='delete'?'[data-delete-selected]':'[data-initialize]');
     if(this.confirmRecords){this.confirmRecords.hidden=kind!=='delete';this.confirmRecords.replaceChildren(...(kind==='delete'?this.scope.entries.filter(row=>identities.includes(row.id)).map(row=>{const item=document.createElement('li');item.textContent=[row.target_name,friendlyDateTime(row.published_utc)].join(' · ');return item;}):[]));}
     const text=kind==='delete'?[UI_LABELS.DeleteHistoryConfirmationTitle,UI_LABELS.DeleteHistoryConfirmationHelp,UI_LABELS.DeleteTitleCase]:['Initialize History?','Create a new empty History only if no store or registration exists. Existing or damaged data will never be overwritten. This does not restore missing History.','Initialize History'];
     this.confirm.querySelector('h2').textContent=text[0];this.confirm.querySelector('[data-confirm-description]').textContent=text[1];const submit=this.confirm.querySelector('[data-confirm]');submit.textContent=text[2];submit.classList.remove('delete-button');submit.removeAttribute('aria-label');submit.removeAttribute('title');if(kind==='delete')submit.classList.add('delete-button');this.confirm.showModal();this.confirm.querySelector('[data-cancel]').focus();
   }
   confirmChoice() {
     const action=this.confirmAction;this.confirmAction=null;this.confirm.close();
-    if(!action||!this.dialog.open||this.scope!==action.scope||this.epoch!==action.epoch||this.client.generation!==action.generation)return;
+    if(!action||!this.dialog.open||this.scope!==action.scope||this.epoch!==action.epoch||!action.current())return;
     if(action.kind==='delete')return this.remove(action.payload);
     return this.refresh(true);
   }
@@ -202,13 +211,13 @@ export class HistoryPanel {
     this.clear();this.selection=new Set();this.anchor=null;this.scope=null;this.q('[data-entries]').replaceChildren();this.q('[data-initialize]').hidden=true;boardFeedback(this.q('[data-notice]'),this.client.pending?'Deletion outcome is not confirmed. Check the original deletion; do not start another.':error?.code==='stale_history'?'History changed or the original deletion receipt expired. Refresh and review History before a new action. Nothing was replayed.':'History unavailable. Refresh before continuing.','error');
   }
   async run(operation) {
+    const {client}=this,current=captureHistoryOwner(this);
     if(this.working)return;this.retirePreview();this.focusAfter=null;this.working=true;const epoch=this.epoch,token=this.operation={};let failed=false;this.controls();
-    const generation=this.client.generation,authority=captureBrowserAuthority(this.workspace._hass);
-    const valid=()=>{this.valid(epoch);if(generation!==this.client.generation||!authority(this.workspace._hass))throw failure('history_session_changed');};
+    const valid=()=>{this.valid(epoch);if(!current())throw failure('history_session_changed');};
     let finish;const drain=this.workDrain=new Promise(resolve=>finish=resolve);
     try {this.hover?.cancel();if(this.previewRead)await this.previewRead;if(this.observation)await this.observation;if(this.client.readDrain)await this.client.readDrain;valid();await operation(valid);}
-    catch(error) {if(epoch===this.epoch&&this.dialog.open){failed=true;this.readFailed(error);}}
-    finally {finish();if(this.workDrain===drain)this.workDrain=null;if(this.operation===token){this.working=false;const focus=this.focusAfter;this.focusAfter=null;if(epoch===this.epoch&&this.dialog.open){this.controls();if(failed)(this.client.pending?this.q('[data-check-history-original]'):this.readRetry?.button||this.q('[data-refresh]')).focus?.();else if(focus&&!focus.disabled)focus.focus?.();}}this.manager?.historyWatch?.poke();}
+    catch(error) {if(client===this.client&&epoch===this.epoch&&this.dialog.open){failed=true;this.readFailed(error);}}
+    finally {finish();if(this.workDrain===drain)this.workDrain=null;if(this.operation===token){this.working=false;const focus=this.focusAfter;this.focusAfter=null;if(epoch===this.epoch&&this.dialog.open){this.controls();if(failed)(this.client.pending?this.q('[data-check-history-original]'):this.refreshFocus()).focus?.();else if(focus&&!focus.disabled)focus.focus?.();}}this.manager?.historyWatch?.poke();}
   }
   observe(){
     if(this.working||this.previewRead||this.observation||this.client.busy||!this.dialog.open||this.confirm.open||this.client.pending||!this.scope||!this.workspace.isConnected)return;
@@ -385,18 +394,20 @@ export class HistoryPanel {
             const row=[...this.q('[data-entries]').children].find(row=>row.dataset?.identity===next.selected.id);if(row)row.append(this.q('[data-detail]'));
           }
           this.controls();
-        }catch(error){if(current()){this.readFailed(error);this.controls();(this.client.pending?this.q('[data-check-history-original]'):this.readRetry?.button||this.q('[data-refresh]')).focus?.();}}
+        }catch(error){if(current()){this.readFailed(error);this.controls();(this.client.pending?this.q('[data-check-history-original]'):this.refreshFocus()).focus?.();}}
       }
     }).finally(()=>{if(this.previewRead===drain)this.previewRead=null;this.manager?.historyWatch?.poke();});
     this.previewRead=drain;return drain;
   }
   remove(payload) {
     if(this.working||!payload||this.historyRevisionRejected&&this.client.pending!==payload)return;
+    const {client,rotationHistory}=this,pending=client.pending;
     const before=this.scope?.entries??[],index=before.findIndex(entry=>payload.identities.includes(entry.id));
     return this.run(async valid=>{
-      const send=payload.op==='rotation_history_hide'?(request,recovering)=>this.rotationHistory.remove(request,recovering):undefined;
-      const recovering=this.client.pending===payload;
-      const receipt=await this.client.delete(payload,send);valid();
+      if(client.pending!==pending)throw failure('history_session_changed');
+      const send=payload.op==='rotation_history_hide'?(request,recovering)=>rotationHistory.remove(request,recovering):undefined;
+      const recovering=pending===payload;
+      const receipt=await client.delete(payload,send);valid();
       const page=recovering?await this.readHistoryPage():receipt;
       valid();if(this.adopt(page)===false)return;
       // Focus after run restores controls: a disabled Refresh cannot own focus.

@@ -263,8 +263,6 @@ export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=f
     .library-thumbnail-status{display:flex;justify-content:flex-end;align-items:center;gap:4px;min-height:16px;}
     .library-thumbnail-status svg{display:block;width:16px;height:16px;}
     .library-thumbnail-status [data-board-status="private"]{color:var(--vh-brand-orange);}
-    .library-thumbnail-status [data-board-status="synced"]{color:var(--vh-library-sync-color,#18bcf2);}
-    .library-thumbnail-status [data-board-status="pending"]{color:var(--vh-text-secondary);}
     .desktop-library>p:empty,.desktop-library>.library-hover:empty{display:none}
     .desktop-library>.outcome{margin-top:0}
     .desktop-library>.tabs{justify-content:start;min-height:44px;background:var(--vh-surface-card);border:1px solid var(--divider-color);border-radius:24px;gap:0;padding:0 12px;}

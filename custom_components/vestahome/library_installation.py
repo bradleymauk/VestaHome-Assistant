@@ -11,18 +11,12 @@ from .library_initialization import prepare_path
 from .setup_work import validation_section
 
 
-def packaged_catalog(*, release=False):
-    """Read the installed Color Field manifest or the development fixture."""
+def packaged_catalog():
+    """Read only the manifest shipped inside the installed integration."""
     _off_loop()
     try:
         with validation_section("manifest"):
-            module = Path(__file__).resolve()
-            fixture = module.parents[2] / "contracts/spec/graphic-catalog-v1.json"
-            path = (
-                module.with_name("color-field-catalog-v1.json")
-                if release or not fixture.is_file()
-                else fixture
-            )
+            path = Path(__file__).with_name("color-field-catalog-v1.json")
             with path.open(encoding="utf-8") as source:
                 text = source.read(MAX_CATALOG_CHARACTERS + 1)
             baseline(text)
@@ -46,18 +40,10 @@ class InstallationRepository:
         self._repository = None
         self._bound_repository = None
         self._collection_id = None
-        self._release_catalog = True
         self._rotation_history_resolver = lambda: None
 
-    @classmethod
-    def for_catalog_fixture(cls, path):
-        """Select a synthetic catalog explicitly for disposable development fixtures."""
-        owner = cls(path)
-        owner._release_catalog = False
-        return owner
-
     def _read_catalog(self):
-        return packaged_catalog(release=self._release_catalog)
+        return packaged_catalog()
 
     @property
     def catalog_supported(self):
@@ -125,3 +111,24 @@ class InstallationRepository:
         repository = ConnectedLibraryRepository(self.database._path, text)
         repository._rotation_history_resolver = self._rotation_history_resolver
         return repository
+
+
+def resolve_connected_repository(owner):
+    """Resolve an admitted Library on the worker without opening or repairing files."""
+    _off_loop()
+    from .connected_library_repository import is_connected_repository
+
+    if type(owner) is InstallationRepository:
+        selected = owner.repository
+        if (
+            selected is not owner._bound_repository
+            or selected.database._path != owner.database._path
+        ):
+            raise LibraryStorageError("invalid_library_store")
+    else:
+        selected = owner
+    if not is_connected_repository(selected):
+        return None
+    if not selected._admitted:
+        raise LibraryStorageError("library_not_ready")
+    return selected

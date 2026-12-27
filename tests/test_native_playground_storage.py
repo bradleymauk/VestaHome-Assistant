@@ -15,10 +15,10 @@ from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.history_installation import HistoryInstallation
 from custom_components.vestahome.history_publication import publish_playground
 from custom_components.vestahome.history_repository import HistoryRepository
-from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.library_service import _get_playground, _publish_playground_current
 from custom_components.vestahome.native_playground_authority import access
 from custom_components.vestahome.virtual_board_current import read_flagship
+from tests.catalog_fixture import catalog_installation
 
 
 class NativePlaygroundStorageTests(unittest.TestCase):
@@ -26,9 +26,7 @@ class NativePlaygroundStorageTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.directory = Path(temporary.name) / "content"
-        self.installation = InstallationRepository.for_catalog_fixture(
-            self.directory / "library.sqlite3"
-        )
+        self.installation = catalog_installation(self.directory / "library.sqlite3")
         self.installation.validate_startup()
         self.repository = self.installation.repository
 

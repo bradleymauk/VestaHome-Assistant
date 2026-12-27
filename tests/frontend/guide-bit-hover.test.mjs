@@ -25,9 +25,11 @@ test('Guide range preview keeps logical samples and shortcut together, and Escap
 
 test('Guide pending previews cancel on close and visible previews cancel on scroll or viewport change',()=>fixture(({hover,dialog,row,view})=>{
   const originalSet=globalThis.setTimeout,originalClear=globalThis.clearTimeout,timers=new Map();let serial=0;
-  globalThis.setTimeout=callback=>{timers.set(++serial,callback);return serial;};globalThis.clearTimeout=id=>timers.delete(id);
+  globalThis.setTimeout=(callback,delay)=>{assert.equal(delay,400);timers.set(++serial,callback);return serial;};globalThis.clearTimeout=id=>timers.delete(id);
   try{
     const entry={key:'A',values:['A']};hover.bind(row,entry);
+    row.events.get('pointerenter')({pointerType:'touch'});assert.equal(timers.size,0);
+    row.events.get('focus')({});assert.equal(timers.size,1);row.events.get('blur')();assert.equal(timers.size,0);
     row.events.get('focus')({});assert.equal(timers.size,1);dialog.events.get('close')();assert.equal(timers.size,0);assert.equal(hover.host.hidden,true);
     hover.show(row,entry);dialog.events.get('scroll')();assert.equal(hover.host.hidden,true);assert.equal(view.events.size,0);
     hover.show(row,entry);view.events.get('resize')();assert.equal(hover.host.hidden,true);assert.equal(view.events.size,0);

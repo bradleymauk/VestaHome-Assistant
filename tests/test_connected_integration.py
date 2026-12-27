@@ -36,7 +36,7 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
 
     @staticmethod
     def catalog_text():
-        return packaged_catalog(release=True)
+        return packaged_catalog()
 
     async def test_prepared_note_library_admits_only_with_roles_and_recovers_after_reopen(self):
         from shutil import copyfile

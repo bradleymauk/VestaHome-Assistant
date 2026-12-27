@@ -1,5 +1,5 @@
 import {authorBadge,appendAuthorPreview} from './author-badge.js';
-import {boardStatusBadge} from './library-icons.js';
+import {boardStatusBadge,paintBoardStatuses} from './library-icons.js';
 import {friendlyDate} from './date-display.js';
 import {buttonFamily} from './button-families.js';
 import {recordIdentity} from './record-identity.js';
@@ -79,9 +79,9 @@ export const recordListStyles=`
   :host :is(dialog.durable-library,dialog.history-panel) [data-record-list-metadata]{position:relative;box-sizing:border-box;min-width:0;padding-inline-start:var(--record-list-privacy-width);text-align:start;color:var(--vh-text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
   :host dialog.durable-library [data-record-list-metadata][data-board-category]{display:grid;grid-template-columns:16px 16px minmax(0,1fr);align-items:center;gap:4px;padding-inline-start:0;}
   :host dialog.durable-library .library-record-rotation-row [data-record-list-metadata]{padding-inline-start:40px;}
-  [data-board-category]>[data-board-status]{display:inline-flex;width:16px;height:16px;align-items:center;color:var(--vh-text-accent);}
-  [data-board-category]>[data-board-status="private"]{grid-column:1;grid-row:1;}
-  [data-board-category]>[data-board-status="synced"]{grid-column:2;grid-row:1;color:var(--vh-library-sync-color,#18bcf2);}
+  [data-board-category]>[data-board-status]{display:inline-flex;width:16px;height:16px;align-items:center;}
+  [data-board-category]>[data-board-status="private"]{grid-column:1;grid-row:1;color:var(--vh-text-accent);}
+  [data-board-category]>[data-board-status="synced"]{grid-column:2;grid-row:1;}
   [data-board-category]>[data-board-status]>svg{width:100%;height:100%;}
   [data-board-category-name]{grid-column:3;grid-row:1;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;min-width:0;max-height:36px;line-height:18px;overflow:hidden;overflow-wrap:anywhere;white-space:normal;}
   :host [data-record-list-actions]{display:flex;align-items:center;justify-content:flex-end;gap:var(--vh-action-gap);padding:0;}
@@ -109,18 +109,18 @@ export const recordListStyles=`
   @media(max-width:700px){:host :is(dialog.durable-library,dialog.history-panel) [data-record-list-row]:not(:has([data-saved-editor])){grid-template-columns:minmax(0,1fr);}:host :is(dialog.durable-library,dialog.history-panel) [data-record-list-row]>[data-record-list-selection]{grid-template-columns:minmax(0,1fr);}:host :is(dialog.durable-library,dialog.history-panel) [data-record-list-metadata]{padding-inline-start:55px;}:host :is(dialog.durable-library,dialog.history-panel) [data-record-list-actions]{grid-column:1;}:host dialog.durable-library .rotation-browse-row>[data-record-list-actions]{grid-row:2;}:host dialog.durable-library .rotation-browse-row>.rotation-preview-attribution{grid-row:3;}:host dialog.durable-library .rotation-browse-row>.rotation-record-timing{grid-row:4;}}
 `;
 
+const isPrivateRecord=record=>record.ownership?.private===true||record.private===true;
 export function appendLibraryRecordPreviewBadges(host,record,{date=null,synced=false,author=true}={}){
   if(author)appendAuthorPreview(host,record,{date});
-  const privateRecord=record.ownership?.private===true||record.private===true;
-  if(!privateRecord&&!synced)return;
+  const isPrivate=isPrivateRecord(record);
+  if(!isPrivate&&!synced)return;
   const badges=document.createElement('span');badges.className='library-thumbnail-status library-record-preview-status';
-  if(privateRecord)badges.append(boardStatusBadge('private'));
-  if(synced)badges.append(boardStatusBadge('synced'));
+  paintBoardStatuses(badges,{isPrivate,synced});
   host.append(badges);
 }
 
-export function appendPrivacyBadge(host, record){
-  if(record.ownership?.private!==true&&record.private!==true)return;
+function appendPrivacyBadge(host, record){
+  if(!isPrivateRecord(record))return;
   const badge=boardStatusBadge('private');
   badge.classList.add('library-record-privacy');
   host.insertBefore(badge,host.firstChild);
@@ -130,10 +130,7 @@ export function paintBoardRowCategory(host,record,synced){
   const name=document.createElement('span');
   name.dataset.boardCategoryName='';name.textContent=record.category_name??'';name.title=name.textContent;
   host.dataset.boardCategory='';
-  const badges=[];
-  if(record.ownership?.private===true||record.private===true)badges.push(boardStatusBadge('private'));
-  if(synced)badges.push(boardStatusBadge('synced'));
-  host.replaceChildren(...badges,name);
+  paintBoardStatuses(host,{isPrivate:isPrivateRecord(record),synced},name);
 }
 
 // Shared header geometry for saved records. Action and preview owners retain

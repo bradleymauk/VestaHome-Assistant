@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {withRecordDom} from './record-test-dom.mjs';
-import {boardIdentity,boardIdentityStyles} from '../../custom_components/vestahome/frontend/board-identity.js';
+import {boardIdentity} from '../../custom_components/vestahome/frontend/board-identity.js';
+import {styles} from '../../custom_components/vestahome/frontend/styles.js';
 import {UI_LABELS} from '../../custom_components/vestahome/frontend/shared-labels.js';
 import {ACTION_ICON_PATHS,actionIcon} from '../../custom_components/vestahome/frontend/action-icons.js';
 import {publishActionCard} from '../../custom_components/vestahome/frontend/publish-action-cards.js';
@@ -14,7 +15,7 @@ test('Script cards keep their state badge and primary action without last-start 
  assert.equal(card.querySelector('.publish-action-outcome'),null);assert.equal(card.querySelector('.publish-action-name').textContent,'Selected script');assert.equal(card.querySelector('.script-state-badge').getAttribute('aria-label'),'Ready');assert.equal(card.querySelector('.publish-action-card-actions').children[1].dataset.buttonFamily,'Primary');
 }));
 
-test('Virtual target identity uses the hardware model label and fixed HA blue glyph for both finishes',()=>withRecordDom(()=>{
+test('Virtual identity uses the hardware model and a separate theme color from sync and physical finishes',()=>withRecordDom(()=>{
   for(const appearance of ['Black','White'])for(const product of ['Flagship','Note']){
     const virtual=boardIdentity({name:'Playground Assistant Note',virtual:true,product,appearance},null);
     const physical=boardIdentity({name:'Vestaboard',product,appearance},null);
@@ -22,7 +23,9 @@ test('Virtual target identity uses the hardware model label and fixed HA blue gl
     assert.equal(virtual.querySelector('.board-identity-bit').dataset.virtual,'true');
     assert.equal(physical.querySelector('.board-identity-bit').dataset.virtual,undefined);
   }
-  assert.match(boardIdentityStyles,/\.board-identity-bit\[data-virtual="true"\]\{color:#18bcf2;/);
+  assert.match(styles,/\.board-identity-bit\[data-virtual="true"\]\{color:var\(--vh-virtual-identity-color,#18bcf2\)/);
+  assert.match(styles,/\[data-board-status="synced"\]\{color:var\(--vh-library-sync-color,#18bcf2\)/);
+  for(const token of ['--vh-virtual-identity-color','--vh-library-sync-color'])assert.equal(styles.split(token).length-1,1);
 }));
 
 test('Empty Schedule/History text is read from the authenticated WPF label subset without local overrides',()=>{

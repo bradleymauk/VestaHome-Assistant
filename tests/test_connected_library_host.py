@@ -27,6 +27,7 @@ from custom_components.vestahome.library_host import LibraryHost
 from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.shared_settings_host import SharedSettingsHost
 from custom_components.vestahome.shared_settings_store import SharedSettingsStore
+from tests.catalog_fixture import catalog_installation
 from tests.test_connected_library import ConnectedLibraryFixture, live
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 from tests.test_shared_settings import BOARDS, ZONES, initial, next_state
@@ -660,7 +661,7 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         path = self.directory / "category-permissions.candidate.json"
         path.write_text(json.dumps(candidate), encoding="utf-8")
         self.library = LibraryHost(
-            InstallationRepository.for_catalog_fixture(self.repository.database._path), self.worker
+            catalog_installation(self.repository.database._path), self.worker
         )
         self.addAsyncCleanup(self.library.async_stop, None)
         await self.library.async_start()
@@ -805,7 +806,7 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         # Reconstruct the host and policy owner from the same disposable files,
         # as on HA startup. Recovery is a read on a fresh admitted actor only.
         self.library = LibraryHost(
-            InstallationRepository.for_catalog_fixture(self.repository.database._path), self.worker
+            catalog_installation(self.repository.database._path), self.worker
         )
         self.addAsyncCleanup(self.library.async_stop, None)
         await self.library.async_start()
@@ -884,9 +885,7 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
 
     async def test_normal_startup_reopens_existing_roles_without_creating_or_changing_policy(self):
         host = LibraryHost(
-            InstallationRepository.for_catalog_fixture(
-                self.roles.path.with_name("library.sqlite3")
-            ),
+            catalog_installation(self.roles.path.with_name("library.sqlite3")),
             self.worker,
         )
         self.addAsyncCleanup(host.async_stop, None)
@@ -898,9 +897,7 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         self.assertEqual(before, self.roles.path.read_bytes())
 
     async def test_normal_startup_missing_roles_never_initializes_or_falls_back(self):
-        host = LibraryHost(
-            InstallationRepository.for_catalog_fixture(self.repository.database._path), self.worker
-        )
+        host = LibraryHost(catalog_installation(self.repository.database._path), self.worker)
         self.addAsyncCleanup(host.async_stop, None)
         await host.async_start()
         saved = self.roles.path.with_name("saved-roles.sqlite3")
@@ -958,9 +955,7 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         self.assertTrue(shared_execution_required(reopened))
 
     async def test_normal_startup_corrupt_policy_is_preserved_and_never_selects_legacy_access(self):
-        host = LibraryHost(
-            InstallationRepository.for_catalog_fixture(self.repository.database._path), self.worker
-        )
+        host = LibraryHost(catalog_installation(self.repository.database._path), self.worker)
         self.addAsyncCleanup(host.async_stop, None)
         await host.async_start()
         await self.worker(lambda: self.roles.path.write_text('{"version":1}', encoding="utf-8"))

@@ -39,7 +39,7 @@ from custom_components.vestahome.domain.history import (
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.domain.publication import PublishStatus
-from custom_components.vestahome.domain.scheduling import ScheduleError
+from custom_components.vestahome.domain.scheduling import LIMIT, ScheduleError
 from custom_components.vestahome.gateway_approvals import ApprovalError
 from custom_components.vestahome.gateway_commit_fence import CommitFence
 from custom_components.vestahome.history_installation import HistoryInstallation
@@ -240,7 +240,8 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
             "revision": 0,
             "frame": frame_with("Heart"),
         }
-        published = await note.publication(request, ACTOR, admitted)
+        with patch.object(store, "_read_ledger", side_effect=AssertionError):
+            published = await note.publication(request, ACTOR, admitted)
         lookup = request | {"op": "publish_original"}
         initial = await note.snapshot()
 
@@ -264,6 +265,50 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
                 await note.snapshot()
             with self.assertRaisesRegex(HistoryError, "invalid_note_schedule_ledger"):
                 await note.publication(lookup, ACTOR, admitted)
+
+    async def test_at_capacity_publication_rechecks_current_without_schedule_payloads(self):
+        staged = MemoryStore()
+        now = datetime(2026, 12, 2, 12, tzinfo=UTC)
+        await NotePlayground(staged).change_schedule(
+            0,
+            "create",
+            now,
+            local="2026-12-02T12:01",
+            repeat="once",
+            timezone="UTC",
+            proposed=frame_with("B"),
+            operation=(ACTOR, str(uuid4())),
+        )
+        seed = staged.data["schedules"][0]
+        for offset in range(2, LIMIT + 1):
+            local = (now + timedelta(minutes=offset)).strftime("%Y-%m-%dT%H:%M")
+            staged.data["schedules"].append(seed | {"id": str(uuid4()), "local": local})
+        ledger = ScheduleStore(self.path)
+        await self.execute(ledger.initialize)
+        store = NoteHistoryStore(self.history, ledger, execute=self.execute)
+        await self.execute(bind_seeded_note_partition, store, staged.data)
+        before = await self.execute(ledger.snapshot)
+        self.assertEqual(len(before["note_entries"]), LIMIT)
+        self.assertTrue(before["note_receipts"])
+        note = NotePlayground(store)
+        request = {
+            "op": "publish_execute",
+            "operation": str(uuid4()),
+            "collection": str(uuid4()),
+            "revision": 1,
+            "frame": frame_with("A"),
+        }
+        with (
+            patch.object(ledger, "read_target_in_transaction", side_effect=AssertionError),
+            patch.object(ledger, "apply_virtual_note_change", side_effect=AssertionError),
+        ):
+            published = await note.publication(request, ACTOR, admitted)
+        self.assertTrue(published["receipt"]["committed"])
+        reopened = await self.reopen()
+        lookup = request | {"op": "publish_original"}
+        self.assertEqual(await reopened.publication(lookup, ACTOR, admitted), published)
+        self.assertEqual(await self.execute(ledger.snapshot), before)
+        self.assertEqual(len(await self.history_rows()), 1)
 
     async def test_note_schedule_edit_and_dispatch_keep_unrelated_ledger_rows_opaque(self):
         ledger = ScheduleStore(self.path)
@@ -827,6 +872,61 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(upcoming["local"], "2026-12-03T12:01")
         self.assertEqual(await self.history_rows(), [])
         self.assertIsNotNone((await self.execute(ledger.claim, change["id"], 1))[0])
+
+    async def test_scoped_publication_rolls_back_each_write_before_reopen(self):
+        from custom_components.vestahome import note_history_store, publication_activity
+
+        attribution = AttributionStore(self.path.with_name("attribution.sqlite"))
+        await self.execute(attribution.initialize)
+        note = await self.reopen(attribution=attribution)
+        ledger = ScheduleStore(self.path)
+        before = await self.execute(ledger.snapshot)
+        request = {
+            "op": "publish_execute",
+            "operation": str(uuid4()),
+            "collection": str(uuid4()),
+            "revision": 0,
+            "frame": frame_with("A"),
+        }
+        event = publication_activity.PublicationActivity(
+            str(uuid4()), "synthetic", True, "schedule", datetime.now(UTC).isoformat()
+        )
+
+        def queue():
+            return self.history._run(partial(publication_activity._page, after=0))
+
+        for target, hook in (
+            (note_history_store, "retain_revision"),
+            (NoteHistoryStore, "_write_state"),
+            (HistoryRepository, "_append_record"),
+            (publication_activity, "append"),
+            (attribution, "write"),
+            (HistoryRepository, "_before_commit"),
+        ):
+            with self.subTest(hook=hook):
+                note._publication_activity = lambda _: event
+                with (
+                    patch.object(target, hook, side_effect=OSError("rollback")) as fault,
+                    self.assertRaises(HistoryError),
+                ):
+                    await note.publication(
+                        request,
+                        ACTOR,
+                        admitted,
+                        publisher=ACTOR,
+                        saver=(OTHER_ACTOR, "2026-12-01T12:00:00Z"),
+                    )
+                self.assertTrue(fault.called)
+                note = await self.reopen(attribution=attribution)
+                original = await note.publication(
+                    request | {"op": "publish_original"}, ACTOR, admitted
+                )
+                self.assertEqual(original["revision"], 0)
+                self.assertIsNone(original["receipt"])
+                self.assertEqual(await self.history_rows(), [])
+                self.assertEqual(await self.execute(attribution.snapshot), ())
+                self.assertEqual(await self.execute(queue), [])
+                self.assertEqual(await self.execute(ledger.snapshot), before)
 
     async def test_paired_commit_recovers_once_after_lost_reply_and_restart(self):
         flagship = HistoryRecord(

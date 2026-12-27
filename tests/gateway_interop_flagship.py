@@ -43,7 +43,7 @@ from tests.test_scheduling import NOW, board, definition, request
 class FlagshipFixture(NativeBoardEditTests):
     @staticmethod
     def catalog_text():
-        return packaged_catalog(release=True)
+        return packaged_catalog()
 
     open_installation = InstallationRepository
 

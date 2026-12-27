@@ -32,7 +32,7 @@ class StorageFixture(Fixture):
             raise ValueError("Invalid synthetic product")
         self.product, self.concentrated = product, concentrated
         try:
-            super().__init__(count, catalog_text=packaged_catalog(release=True))
+            super().__init__(count, catalog_text=packaged_catalog())
         except BaseException:
             if hasattr(self, "temporary"):
                 self.close()

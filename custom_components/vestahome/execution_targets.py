@@ -64,6 +64,24 @@ class ExecutionTarget:
         ):
             raise LibraryError("publication_target_unavailable")
 
+    def check_current_binding(self, library, resolve, binding, product):
+        """An unrelated binding may change during a read. Writes keep their full fence."""
+        self.check(library, resolve)
+        if self.provider is not None:
+            if (
+                self.identity in binding.native
+                or self.native in binding.native.values()
+                or not getattr(self.coordinator, "virtual", False)
+            ):
+                raise LibraryError("publication_target_unavailable")
+        elif (
+            self.identity not in binding.available
+            or binding.native.get(self.identity) != self.native
+            or getattr(self.coordinator, "virtual", False)
+            or getattr(self.coordinator, "product", "Flagship") != product
+        ):
+            raise LibraryError("publication_target_unavailable")
+
 
 @dataclass(frozen=True, slots=True, repr=False)
 class VirtualNoteExecutionTarget:

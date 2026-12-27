@@ -19,8 +19,8 @@ export class RotationCategories{
     this.add.ondragover=event=>{this.clearDrops();if(!this.dropSource(event))return;event.preventDefault();event.stopPropagation();this.add.dataset.rotationDrop='';event.dataTransfer.dropEffect='move';};
     this.add.ondragleave=event=>{if(!this.add.contains(event.relatedTarget))delete this.add.dataset.rotationDrop;};
     this.add.ondrop=event=>{const drag=this.dropSource(event,true);this.clearDrops();if(!drag)return;event.preventDefault();event.stopPropagation();const captured={...drag};editor.browser.finishDrag();return this.create(captured);};
-    const dialog=document.createElement('dialog'),choices=document.createElement('div');dialog.className='library-context';choices.setAttribute('role','menu');dialog.append(choices);editor.owner.workspace.shadowRoot.append(dialog);
-    this.menu=new LibraryContextMenu({dialog,choices,surface:editor.owner.library,canRestore:()=>this.active(),viewport:()=>editor.owner.workspace.ownerDocument.defaultView,active:()=>editor.owner.workspace.shadowRoot.activeElement,choose:action=>this.choose(action)});
+    this.menu=new LibraryContextMenu({workspace:editor.owner.workspace,surface:editor.owner.library,
+      canRestore:target=>this.currentCategory(target),choose:action=>this.choose(action)});
     editor.navigation.host.addEventListener('contextmenu',event=>{const row=event.target.closest('[data-rotation-category-id]');if(!row||this.blocked())return;const category=editor.navigation.categories.find(value=>value.id===row.dataset.rotationCategoryId);if(!category?.parent)return;event.preventDefault();event.stopPropagation();this.menu.show({row,category,epoch:editor.epoch},[{action:'edit',label:UI_LABELS.LibraryCategoryEdit},{action:'delete',label:ROTATION_LABELS.RemoveRotationCategory}],event)?.focus();});
     editor.navigation.host.addEventListener('dragover',event=>{const target=this.dropTarget(event);this.clearDrops();if(!target){if(this.editor.browser?.drag&&event.dataTransfer)event.dataTransfer.dropEffect='none';return;}event.preventDefault();event.stopPropagation();event.dataTransfer.dropEffect='move';target.row.dataset.rotationDrop='';});
     editor.navigation.host.addEventListener('dragleave',event=>{const row=event.target.closest('[data-rotation-drop]');if(row&&!row.contains(event.relatedTarget))delete row.dataset.rotationDrop;});
@@ -35,7 +35,8 @@ export class RotationCategories{
   dropTarget(event,readPayload=false){const drag=this.dropSource(event,readPayload),row=event.target.closest('[data-rotation-category-id]');if(!drag||!row)return null;const category=this.editor.navigation.categories.find(value=>value.id===row.dataset.rotationCategoryId);return category&&category.id!==drag.category_id?{category,row}:null;}
   cancel(restore=true){this.sorting?.clear();this.inline.close('category',restore);this.menu?.close(false);}
   sync(){this.add.disabled=this.blocked()||!this.editor.navigation.categories?.some(row=>row.parent===null);for(const button of this.inline.category?.element.querySelectorAll('button,input')||[])button.disabled=this.blocked();this.sorting?.sync();}
-  choose(action){const target=this.menu.target;this.menu.close(false);if(!target||this.blocked()||target.epoch!==this.editor.epoch||!this.editor.navigation.categories.includes(target.category))return;if(action==='edit')this.edit(target.category,target.row);else if(action==='delete')return this.remove(target.category);}
+  currentCategory(target){return !!target&&!this.blocked()&&target.epoch===this.editor.epoch&&this.editor.navigation.categories.includes(target.category);}
+  choose(action){const target=this.menu.target;this.menu.close(false);if(!this.currentCategory(target))return;if(action==='edit')this.edit(target.category,target.row);else if(action==='delete')return this.remove(target.category);}
   edit(category,row){if(this.blocked()||!category.parent||!this.editor.navigation.categories.includes(category))return;this.cancel(false);this.inline.openCategory(category,{row});this.sync();}
   async save(){
     const editing=this.inline.category;if(this.blocked()||!editing)return;

@@ -51,13 +51,10 @@ class RotationPublicationCommit:
     outcome: SlotOutcome = SlotOutcome.PUBLISHED
 
     def library(self):
-        from .connected_library_repository import is_connected_repository
-        from .library_installation import InstallationRepository
+        from .library_installation import resolve_connected_repository
 
-        owner = self.repository
-        if isinstance(owner, InstallationRepository):
-            owner = owner.repository
-        if not is_connected_repository(owner):
+        owner = resolve_connected_repository(self.repository)
+        if owner is None:
             raise RunError()
         return owner
 

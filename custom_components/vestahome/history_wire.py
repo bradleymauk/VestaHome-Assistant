@@ -26,7 +26,9 @@ def _summary(value):
     return result
 
 
-def dispatch(owner, payload, *, before_commit=None):
+def dispatch(
+    owner, payload, attribution=None, resolve_actor=None, *, include_saver=False, before_commit=None
+):
     try:
         if (
             type(payload) is not str
@@ -107,25 +109,52 @@ def dispatch(owner, payload, *, before_commit=None):
             "revision": str(committed),
             "deleted_count": count,
         }
+    result = project(
+        owner,
+        request if op == "get" else {"op": "list"},
+        attribution,
+        resolve_actor,
+        include_saver=include_saver,
+    )
+    if receipt is not None:
+        result["deletion"] = receipt
+    encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+    if len(encoded.encode("utf-8")) > 16 * 1024:
+        raise HistoryError("history_unavailable")
+    return encoded
+
+
+def project(owner, request, attribution, resolve_actor, *, include_saver=False):
+    """Read an already validated list or point on its authority worker."""
+    from .author_presentation import present_document
+    from .owned_merge_history import authors
+
+    if request["op"] not in {"list", "get"}:
+        raise HistoryError("invalid_history_request")
     state, summaries = owner.list_metadata()
     result = {
         "store_id": state.store_id,
         "revision": str(state.revision),
         "schema_version": min(state.schema_version, 5),
     }
-    if receipt is not None:
-        result["deletion"] = receipt
-    if op == "get":
+    if request["op"] == "get":
         if request["store_id"] != state.store_id or int(request["revision"]) != state.revision:
             raise HistoryError("stale_history")
         record = owner.get(request["identity"], state.revision)
         result["record"] = {
             **_summary(record.summary),
-            "message": json.loads(record.message.to_json()),
+            "message": record.message.to_data(),
         }
     else:
         result["entries"] = [_summary(summary) for summary in summaries]
-    encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
-    if len(encoded.encode("utf-8")) > 16 * 1024:
-        raise HistoryError("history_unavailable")
-    return encoded
+        if not summaries:
+            return result
+    repository = getattr(owner, "repository", owner)
+    imported = authors(repository) if hasattr(repository, "_run") else {}
+    return present_document(
+        result,
+        attribution,
+        resolve_actor=resolve_actor,
+        imported_actors=imported,
+        include_saver=include_saver,
+    )

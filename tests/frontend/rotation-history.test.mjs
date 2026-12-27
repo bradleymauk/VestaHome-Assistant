@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {RotationHistory} from '../../custom_components/vestahome/frontend/rotation-history.js';
+import {loseCommittedHistoryReply} from './history-reply-loss.mjs';
 import {HistoryClient,historySelection,historyDeletion,historyFrameCompatible} from '../../custom_components/vestahome/frontend/history-panel.js';
 const collection='11111111-1111-4111-8111-111111111111',single='22222222-2222-4222-8222-222222222222',run='33333333-3333-4333-8333-333333333333';
 const page=()=>({collection,schema_version:5,store_id:collection,revision:'1',policy_revision:'1',snapshot:'a'.repeat(64),initialized:true,entries:[{id:single,identity:single,kind:'board',target_name:'Single',published_utc:'2026-11-01T12:00:00Z'},{id:run,identity:run,kind:'rotation',revision:'3',target_name:'Rotation',published_utc:'2026-11-01T11:00:00Z'}]});
@@ -81,16 +82,17 @@ test('Both browser editors review one Board and Rotation timeline and reuse only
 });
 test('A lost mixed deletion checks only the exact original, including previously scoped Note requests',async()=>{
   for(const note of [false,true]){
-    const scope=page(),requests=[];let lost=true;
-    const callWS=async message=>{
+    const scope=page(),requests=[];
+    const sendMessagePromise=async message=>{
       const request=JSON.parse(message.payload);requests.push(request);
-      if(lost){lost=false;throw new Error('Synthetic reply lost after commit');}
       const result={...scope,revision:'2',entries:[],deletion:{operation_id:collection,deleted_count:2}};
       if(requests.length===2)result.store_id=run;
       return {payload:JSON.stringify({version:2,result})};
     };
-    const hass={connection:{connected:true},user:{id:'synthetic-admin',is_admin:true},callWS};
+    const hass={connection:{connected:true,sendMessagePromise},user:{id:'synthetic-admin',is_admin:true},
+      callWS(message){return this.connection.sendMessagePromise(message);}};
     const panel={epoch:1,dialog:{open:true},workspace:{_hass:hass}};
+    loseCommittedHistoryReply(panel.workspace);
     const reader=new RotationHistory(panel),client=new HistoryClient(new Set(['Blank']));
     const command=reader.deletion(scope,historyDeletion(scope,[single,run],collection));
     const payload=note?Object.freeze({...command,product:'Note'}):command;
@@ -98,7 +100,8 @@ test('A lost mixed deletion checks only the exact original, including previously
     client.connect(hass);
     await assert.rejects(remove(),/reply lost/);
     assert.equal(client.pending,payload);
-    panel.workspace._hass={...hass,connection:{connected:true}};
+    assert.equal(panel.workspace.reviewCommittedDelete,collection);
+    panel.workspace._hass={...hass,connection:{connected:true,sendMessagePromise}};
     client.disconnect();client.connect(panel.workspace._hass);
     await assert.rejects(remove(),/not confirmed/);
     assert.equal(client.pending,payload);

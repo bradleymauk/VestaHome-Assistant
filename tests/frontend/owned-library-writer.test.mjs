@@ -127,6 +127,7 @@ function fixture({warning=false,drop=false,committed=true,failure=null,advance=f
     if(command.startsWith('rotation_')&&command.endsWith('_category'))value.affected=1;
     else if(command==='create'||command==='add_category')value.references.push([identity,'1']);
     else if(command!=='reorder_categories'){
+      if(command==='move_to_new_category'||command==='move_graphic_to_new_category')value.references.push([collection,'1']);
       value.references.push([args.identity,String(BigInt(args.revision)+1n)]);
       if(command==='overwrite'||command==='rotation_save'&&archivesRotation)value.references.push([nonce,'1']);
     }
@@ -206,6 +207,8 @@ test('Owned creation uses a current policy and translates strict v2 committed me
 });
 
 for(const product of ['Flagship','Note'])for(const [command,args] of [
+  ['move_to_new_category',{identity,revision:'2',name:'Events'}],
+  ['move_graphic_to_new_category',{identity,revision:'1',generation:'1',name:'Events'}],
   ['rotation_save',{identity,revision:'0',name:'Private draft',definition:{entries:[]}}],
   ['rotation_rename',{identity,revision:'2',name:'New name',category_id:nonce}],
   ['rotation_move',{identity,revision:'2',category_id:nonce}],
@@ -222,8 +225,10 @@ for(const product of ['Flagship','Note'])for(const [command,args] of [
     const direct=['rotation_rename','rotation_move'].includes(command);
     const change=state.frames.find(frame=>frame.op===(direct?'direct':'execute'));
     const reserved=direct?{collection_id:collection,direct:true,nonce:change.nonce}:{collection_id:collection,sequence:'1',nonce};
+    const compound=command.endsWith('_to_new_category');
     assert.deepEqual(JSON.parse([...storage.values()][0]),{reserved,
-      expectation:{generation:'1',identity,revision:args.revision},scope:'rotations'});
+      expectation:{generation:'1',identity,revision:args.revision,...(compound?{newCategory:true}:{})},
+      scope:compound?'boardCategories':'rotations'});
     const other=new LibraryClient(client.values,product);
     other.connect({...client.hass,user:{id:'other'}});await other.status();await other.ownedPolicy();
     assert.equal(other.pending,null);
@@ -232,7 +237,8 @@ for(const product of ['Flagship','Note'])for(const [command,args] of [
     assert.equal(reloaded.pending.phase,'unknown');
     const recovered=await reloaded.reconcile();
     assert.equal(recovered.status,'committed');
-    assert.deepEqual(recovered.references,[{id:identity,revision:String(Number(args.revision)+1)}]);
+    assert.deepEqual(recovered.references,[...(compound?[{id:collection,revision:'1'}]:[]),
+      {id:identity,revision:String(Number(args.revision)+1)}]);
     const originals=state.frames.filter(frame=>frame.op===(direct?'reconcile_direct':'reconcile'));
     assert.equal(originals.length,1);assert.equal(originals[0].product??'Flagship',product);
     if(direct)assert.deepEqual([originals[0].nonce,originals[0].collection,originals[0].generation],[change.nonce,collection,'1']);

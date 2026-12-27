@@ -6,6 +6,7 @@ import {textThemeStyles} from './text-theme.js';
 import {buttonFamilyStyles} from './button-families.js';
 import {tabThemeStyles} from './tab-theme.js';
 import {boardIdentityStyles} from './board-identity.js';
+import {boardStatusStyles} from './library-icons.js';
 import {brandMarkStyles} from './brand-mark.js';
 import {themedTooltipStyles} from './themed-tooltip.js';
 import {recordListStyles,recordFrameStyles} from './record-row.js';
@@ -13,6 +14,7 @@ import {flagshipPreviewStyles,flagshipPreviewGeometry} from './preview-geometry.
 
 export const styles = `
   ${boardIdentityStyles}
+  ${boardStatusStyles}
   ${brandMarkStyles}
   ${themedTooltipStyles}
   :host([workspace-error]){position:relative;isolation:isolate;overflow:hidden;}
@@ -95,7 +97,6 @@ export const styles = `
   .rotation-carousel-items>[data-occurrence]:has(>.rotation-occurrence-status){grid-template-rows:auto auto 20px;gap:4px;padding-block:4px;}
   .rotation-occurrence-status{display:flex;gap:4px;align-items:center;justify-content:flex-end;min-height:20px;color:var(--vh-text-accent);}
   .rotation-occurrence-status svg{width:14px;height:14px;}
-  .rotation-occurrence-status [data-board-status="synced"]{color:var(--vh-library-sync-color,#18bcf2);}
   .rotation-carousel-items>[data-occurrence]>.board>.author-preview{right:-10px;bottom:-5px;}
   .rotation-actions{display:flex;align-items:end;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:12px}.rotation-actions label{flex:1;min-width:100px}
   .rotation-actions input,.rotation-actions select{width:100%}
@@ -1021,8 +1022,8 @@ export const styles = `
   .schedule-panel .connected-schedule-row .schedule-select>.record-row-metadata{grid-column:4;grid-row:1;align-self:center;}
   :host dialog.schedule-panel .schedule-row-error{--record-row-accent:var(--vh-text-error);border-color:var(--record-row-accent);}
   .connected-schedule-row .record-row-metadata>.schedule-reason{flex-basis:100%;font-weight:600;}
-  .connected-schedule-row .record-row-metadata>[data-board-status]{display:inline-flex;width:16px;height:16px;color:var(--vh-text-accent);}
-  .connected-schedule-row .record-row-metadata>[data-board-status="synced"]{color:var(--vh-library-sync-color,#18bcf2);}
+  .connected-schedule-row .record-row-metadata>[data-board-status]{display:inline-flex;width:16px;height:16px;}
+  .connected-schedule-row .record-row-metadata>[data-board-status="private"]{color:var(--vh-text-accent);}
   .connected-schedule-row [data-board-status]>svg{width:100%;height:100%;}
   .connected-schedule-row:has(.schedule-select[aria-selected="true"]) [data-schedule-action="edit"]:enabled{border-color:var(--vh-text-accent);}
   :host .schedule-panel button[data-button-family="Primary"]{background:var(--vh-accent-color);border-color:var(--vh-text-accent);color:var(--vh-text-on-accent);}

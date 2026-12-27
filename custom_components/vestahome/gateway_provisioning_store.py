@@ -41,12 +41,14 @@ def run_provisioning(call):
 
 def library_collection(repository):
     _off_loop()
-    from .connected_library_repository import is_connected_repository
     from .library_catalog_repository import CatalogRepository
+    from .library_installation import InstallationRepository, resolve_connected_repository
 
     # Metadata-only installation admission, never an unguarded content mutation.
-    selected = repository.repository
-    if not is_connected_repository(selected):
+    if type(repository) is not InstallationRepository:
+        raise ApprovalError()
+    selected = resolve_connected_repository(repository)
+    if selected is None:
         raise ApprovalError()
     return CatalogRepository._transaction(
         selected,

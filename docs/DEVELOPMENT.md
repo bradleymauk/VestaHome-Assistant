@@ -729,6 +729,12 @@ The 2026-11-26 reviewed promotion pins committed VestaHome main source at
 956904e156513fbb87f32863045411876be8cc81 and retires the temporary text overrides.
 Every declaration in an imported `Pinned to HA` region must exactly match the
 explicit label allowlist; the offline gate rejects missing or extra declarations.
+The next AppText promotion includes the reviewed Quiet Hours help and recovery
+labels in `QUIET_HOURS_PROMOTION`. The existing authenticated snapshot stays
+unchanged until an approved Windows commit is available. At promotion, replace
+the matching literals in `shared-quiet-hours-client.js` with generated labels,
+fold the list into `LABEL_NAMES` and remove the temporary pinned digest check.
+Preserve the distinct platform consent and availability instructions.
 Independent adoption, rotation and hashtag evidence retains its own import owner.
 An explicit offline import reads committed Git blobs from a supplied source checkout:
 

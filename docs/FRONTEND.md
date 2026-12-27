@@ -1,5 +1,17 @@
 # HA-003 frontend implementation and validation boundary
 
+ManagePanel owns the shared recovery footer and focus. Each History review
+captures the client, generation, HA user and connection. Recheck those owners
+after waiting for a preview or observation. A replaced client cannot inherit a
+deletion or convert its original check into a new request. Mixed History uses
+`rotation_history_hide` and native History uses `delete`. Each verifies its
+own receipt and recovery adds only `original_only`.
+
+Guide and Board previews share the delay and dismissal behavior in
+`DelayedHover`. Board hover still validates late reads. Rotation menus use
+`LibraryContextMenu` for construction and focus return. The surface that
+opened the menu decides whether its target is still current.
+
 LibraryPanel opens the Board list and routes surface actions for both products.
 The catalog adapter retains bundled graphics and their variants. The typed
 record adapter retains its product cursor and frame reader. Both feed the same
@@ -396,6 +408,10 @@ padding keeps the board clear of the inset keyboard focus ring.
 
 The shared Schedule and History dialog uses the active tab in its visible
 heading and accessible name. Its workspace toolbar action opens History.
+Each tab owns its retry command and reports control changes once to
+`ManagePanel`. The manager presents the active retry in the shared footer.
+When the retry is hidden, focus returns to the active tab. An unresolved
+History mutation retains its own original-outcome action.
 
 Rotation Browse, Saved and Deleted request a first page of Rotation metadata
 for the active product, lifecycle, category and order. Scrolling continues
@@ -1959,6 +1975,10 @@ Native capabilities optionally project shared_board from trusted available
 bindings, never names. Exact shared/native identities link the selectors. The
 footer paints cached pixels, a logical initial/name and themed connectivity dot
 with a stale/connected tooltip. It opens no subscription or polling loop.
+Note and Flagship use one status update for the preview title, visual dot
+and accessible label. Virtual targets omit the physical observation time.
+Disconnecting clears the frame and its connected status together. Recheck
+the selected identity and visibility before displaying the preview again.
 Unmapped/ambiguous targets, retirement or a session belonging to another native
 entry clear old pixels. Portable schedule/desktop target schemas are unchanged.
 
@@ -4464,6 +4484,15 @@ generator with only the border changed to Home Assistant Blue (#18bcf2). Windows
 keeps its orange border. The sidebar uses mdi:alpha-v-box-outline so the V occupies
 more of Home Assistant's standard icon slot than the narrow letter glyph. Sidebar
 size, foreground, selection and contrast remain owned by the Home Assistant theme.
+
+Inside the workspace, `--vh-virtual-identity-color` controls the virtual board
+initial and `--vh-library-sync-color` controls the synced check. Each defaults
+to Home Assistant blue independently of the theme accent and physical flap
+colors. Library thumbnails, record previews, category cells and Rotation
+occurrences use `paintBoardStatuses` for badge ordering and reuse. A pending
+write can change a badge between renders, so a refresh compares the current
+badges with verified metadata even when the frame pixels are unchanged.
+
 # Pairing cards
 
 Deleted rotation badges use the existing action-attribution owner, matching the

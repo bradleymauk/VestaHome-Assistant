@@ -29,6 +29,7 @@ from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.library_installation import (
     InstallationRepository,
     packaged_catalog,
+    resolve_connected_repository,
 )
 from custom_components.vestahome.library_service import LibraryService
 from tests.library_header_fixture import seed_retired_library_header
@@ -384,10 +385,29 @@ class InstallationSelectionTests(unittest.TestCase):
         with self.assertRaisesRegex(LibraryStorageError, "library_store_missing"):
             self.owner.validate_startup()
 
+    def test_worker_resolves_only_the_admitted_owner_at_the_bound_path(self):
+        self.owner.validate_startup()
+        selected = self.owner.repository
+        self.assertIs(resolve_connected_repository(self.owner), selected)
+        self.assertIs(resolve_connected_repository(selected), selected)
+        self.assertIsNone(resolve_connected_repository(object()))
+        other = InstallationRepository(self.path.parent.parent / "other" / self.path.name)
+        other.validate_startup()
+        with patch.object(self.owner, "_repository", other.repository):
+            with self.assertRaisesRegex(LibraryStorageError, "invalid_library_store"):
+                resolve_connected_repository(self.owner)
+        with patch.object(selected, "_admitted", False):
+            with self.assertRaisesRegex(LibraryStorageError, "library_not_ready"):
+                resolve_connected_repository(self.owner)
+
     def test_active_loop_and_unadmitted_calls_never_touch_files(self):
+        with self.assertRaisesRegex(LibraryStorageError, "library_not_ready"):
+            resolve_connected_repository(self.owner)
         with self.assertRaisesRegex(LibraryStorageError, "library_not_ready"):
             _ = self.owner.repository
         with patch("asyncio.get_running_loop", return_value=object()):
+            with self.assertRaisesRegex(LibraryStorageError, "blocking_library_call"):
+                resolve_connected_repository(self.owner)
             for operation in (self.owner.validate_startup, packaged_catalog):
                 with self.assertRaisesRegex(LibraryStorageError, "blocking_library_call"):
                     operation()

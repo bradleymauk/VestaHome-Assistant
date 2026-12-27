@@ -16,6 +16,7 @@ from custom_components.vestahome.domain.rotations import (
     RotationTransition,
 )
 from tests import test_connected_scheduling as fixture
+from tests.rotation_evidence import recent_runs
 from tests.test_connected_library import ConnectedLibraryFixture, live
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 from tests.test_shared_settings import BOARD
@@ -815,7 +816,10 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
             partial(self.library.connected_library.authority.capture, self.actors["alice"])
         )
         target = VIRTUAL_NOTE_PLAYBACK_TARGET_ID
-        run = await rotations.start(access, target, definition, "Note rotation", str(uuid4()), live)
+        with patch.object(storage, "_read_ledger", side_effect=AssertionError):
+            run = await rotations.start(
+                access, target, definition, "Note rotation", str(uuid4()), live
+            )
         self.assertEqual(run.last.outcome, SlotOutcome.PUBLISHED)
         before = await owner.read()
         collection = (await self.send("alice", "policy"))["collection"]
@@ -984,7 +988,7 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         with self.assertRaises(LibraryError):
             await rotations.start(access, BOARD, definition, "Forbidden", str(uuid4()), live)
         self.assertEqual(self.sends, [])
-        self.assertEqual(await rotations.call(rotations.store.history, 100), ())
+        self.assertEqual(await rotations.call(recent_runs, rotations.store, 100), ())
 
     async def test_binding_change_fences_a_running_rotation_without_replay(self):
         rotations = self.library.connected_rotations

@@ -28,7 +28,7 @@ class RotationPublicationRequest:
 def parse(value):
     op = value["op"]
     fields = {"version", "op", "collection"}
-    if op in {"rotation_execution", "rotation_history", "rotation_history_mixed"}:
+    if op in {"rotation_execution", "rotation_history_mixed"}:
         pass
     elif op == "rotation_deliveries":
         fields |= {"after", "epoch", "token"}

@@ -45,6 +45,7 @@ from custom_components.vestahome.rotation_run_records import (
     insert_run,
 )
 from custom_components.vestahome.rotation_runtime import RotationRuntime, RotationSourceUnavailable
+from tests.rotation_evidence import recent_runs
 from tests.test_connected_library import Fence, live
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 
@@ -759,9 +760,9 @@ class RotationRuntimeTests(RotationRuntimeFixture, unittest.IsolatedAsyncioTestC
             await self.call(self.store.settle, candidate.id, 0, SlotOutcome.PUBLISHED)
             await self.call(self.store.end, candidate.id, RunStatus.COMPLETED)
         self.assertEqual(
-            len(await self.call(self.store.history, 1000)), RETAINED_TERMINAL_PAYLOADS + 1
+            len(await self.call(recent_runs, self.store, 1000)), RETAINED_TERMINAL_PAYLOADS + 1
         )
-        self.assertEqual((await self.call(self.store.history, 1))[0].id, candidate.id)
+        self.assertEqual((await self.call(recent_runs, self.store, 1))[0].id, candidate.id)
         for sql, index in (
             (
                 "SELECT id FROM rotation_runs ORDER BY started_utc DESC,id LIMIT 1",

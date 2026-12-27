@@ -12,6 +12,7 @@ from custom_components.vestahome.domain.rotation_execution import RunStatus
 from custom_components.vestahome.domain.rotations import BoardRotation, RotationEntry
 from custom_components.vestahome.domain.scheduling import ScheduleError
 from custom_components.vestahome.publication_author import ASSISTANT_ACTOR, assistant_group
+from tests.rotation_evidence import recent_runs
 from tests.test_connected_rotation_host import ConnectedRotationTests
 from tests.test_scheduling import definition, request
 from tests.test_shared_settings import BOARD
@@ -78,6 +79,7 @@ class RotationSchedulingTests(ConnectedRotationTests):
         self.assertEqual(replace(run, slots=()).definition, run.definition)
 
     async def test_history_contains_only_acknowledged_slots_and_retains_original_author(self):
+        self.library.service._history = self.store.history
         definition, access, _ = await self.rotation()
         definition = BoardRotation(
             (
@@ -90,14 +92,16 @@ class RotationSchedulingTests(ConnectedRotationTests):
         run = await self.library.connected_rotations.start(
             access, BOARD, definition, "Synthetic", str(uuid4()), lambda: None
         )
-        page = await self.send("alice", "rotation_history", collection=self.snapshot["collection"])
+        page = await self.send("alice", "history_list", collection=self.snapshot["collection"])
         self.assertEqual(len(page["entries"]), 1)
+        self.assertEqual(page["entries"][0]["kind"], "rotation")
+        self.assertEqual(page["entries"][0]["id"], str(run.id))
         point = await self.send(
             "alice",
             "rotation_history_get",
             collection=self.snapshot["collection"],
             identity=str(run.id),
-            revision=page["entries"][0]["revision"],
+            revision=page["entries"][0]["rotation_revision"],
         )
         self.assertEqual(len(point["definition"]["entries"]), 1)
         self.assertEqual(len(point["slots"]), 1)
@@ -189,7 +193,7 @@ class RotationSchedulingTests(ConnectedRotationTests):
         await self.library.scheduler.tick()
         self.assertEqual(1, len(self.sends))
         runs = await self.library.connected_rotations.call(
-            self.library.connected_rotations.store.history, 100
+            recent_runs, self.library.connected_rotations.store, 100
         )
         self.assertEqual(1, len(runs))
         from custom_components.vestahome.publication_author import computer_actor
@@ -379,7 +383,7 @@ class RotationSchedulingTests(ConnectedRotationTests):
         self.assertTrue(page["entries"][0]["quiet_approved"])
         self.now += timedelta(minutes=5)
         await self.library.scheduler.tick()
-        (run,) = await host.call(host.store.history, 100)
+        (run,) = await host.call(recent_runs, host.store, 100)
         self.assertEqual(run.last.outcome, SlotOutcome.PUBLISHED)
         self.assertEqual(len(self.sends), 1)
 
@@ -514,7 +518,7 @@ class RotationSchedulingTests(ConnectedRotationTests):
         await self.library.scheduler.tick()
         self.assertEqual(len(self.sends), 1)
         host = self.library.connected_rotations
-        run = (await host.call(host.store.history, 1))[0]
+        run = (await host.call(recent_runs, host.store, 1))[0]
         actors = await host.call(
             host.transaction,
             lambda records: records.connection.execute(
@@ -568,7 +572,7 @@ class RotationSchedulingTests(ConnectedRotationTests):
         self.assertEqual(missed["local"], collision_due.strftime("%Y-%m-%dT%H:%M"))
         self.assertEqual(len(self.sends), 2)
         host = self.library.connected_rotations
-        self.assertEqual(len(await host.call(host.store.history, 1)), 1)
+        self.assertEqual(len(await host.call(recent_runs, host.store, 1)), 1)
 
     async def test_assistant_schedule_has_fixed_private_owner_and_author(self):
         identity, page, _ = await self.add_rotation("controller")

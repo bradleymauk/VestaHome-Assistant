@@ -11,9 +11,17 @@ from custom_components.vestahome.domain.library import LibraryError
 
 class RotationPublicationContractTests(unittest.TestCase):
     def test_shared_history_vectors_use_the_actual_bounded_parser(self):
-        for request in self.vectors()["historyRequests"].values():
-            result = parse(json.dumps(request))
-            self.assertEqual(result["cursor"], request["cursor"])
+        for name, request in self.vectors()["historyRequests"].items():
+            with self.subTest(name=name):
+                result = parse(json.dumps(request))
+                self.assertEqual(result["op"], request["op"])
+                self.assertEqual(result["collection"], request["collection"])
+                if request["op"] == "rotation_history_get":
+                    self.assertEqual(result["cursor"], request["cursor"])
+                else:
+                    self.assertEqual(request["op"], "rotation_history_mixed")
+                    self.assertEqual(result.get("product"), request.get("product"))
+                    self.assertNotIn("cursor", result)
         invalid = dict(self.vectors()["historyRequests"]["point"], cursor=17)
         with self.assertRaises(LibraryError):
             parse(json.dumps(invalid))

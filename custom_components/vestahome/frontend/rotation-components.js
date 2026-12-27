@@ -1,7 +1,7 @@
 import {integerStepper} from './integer-stepper.js';
 import {installCarouselHold} from './carousel-hold.js';
 import {ROTATION_LABELS,UI_LABELS} from './board-labels.js';
-import {libraryChevron,bundledMark,boardStatusBadge} from './library-icons.js';
+import {libraryChevron,bundledMark,paintBoardStatuses} from './library-icons.js';
 import {appendAuthorPreview} from './author-badge.js';
 import {isBundledSource} from './bundled-source-identities.js';
 import {reconcileCategoryRows} from './library-layout.js';
@@ -87,7 +87,12 @@ export class RotationCarousel{
       button.title=label.textContent+(entry.name?' · '+entry.name:'');
       preview.setAttribute('aria-hidden','true');button.setAttribute('aria-label',button.title);
       if(synced){const saver=record.presentation?.last_saver;button.setAttribute('aria-label',button.title+' · '+(bundled?'bundled':saver?.name||UI_LABELS.UnknownAuthor)+(record.presentation?.private?' · private':''));}
-      if(synced){const status=record.status??=document.createElement('span'),privateBadge=!!record.presentation?.private,syncBadge=entry.board!==ROTATION_BLANK_ID&&record.presentation?.synced!==false,key=privateBadge+':'+syncBadge;status.className='rotation-occurrence-status';if(record.statusKey!==key){status.replaceChildren(...(privateBadge?[boardStatusBadge('private')]:[]),...(syncBadge?[boardStatusBadge('synced')]:[]));record.statusKey=key;}if(button.children[0]!==preview||button.children[1]!==label||button.children[2]!==status)button.replaceChildren(preview,label,status);}
+      if(synced){
+        const status=record.status??=document.createElement('span');
+        status.className='rotation-occurrence-status';
+        paintBoardStatuses(status,{isPrivate:record.presentation?.private===true,synced:entry.board!==ROTATION_BLANK_ID&&record.presentation?.synced!==false});
+        if(button.children[0]!==preview||button.children[1]!==label||button.children[2]!==status)button.replaceChildren(preview,label,status);
+      }
       else if(button.children[0]!==preview||button.children[1]!==label||button.children.length!==2)button.replaceChildren(preview,label);
       button.onclick=event=>this.onSelect(entry.id,event);return button;
     });

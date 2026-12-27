@@ -9,8 +9,8 @@ from unittest.mock import patch
 from custom_components.vestahome import library_validation_items
 from custom_components.vestahome.library_catalog_schema import _immutable_baseline
 from custom_components.vestahome.library_database import LibraryDatabase, LibraryStorageError
-from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.library_validation import _rows
+from tests.catalog_fixture import catalog_installation
 from tools.delete_latency_probe import Fixture, check_probe_toolchain
 from tools.validate import deny_network
 
@@ -47,9 +47,7 @@ def measure(count):
             for mode in order:
                 _immutable_baseline.cache_clear()
                 selects = 0
-                owner = InstallationRepository.for_catalog_fixture(
-                    fixture.repository.database._path
-                )
+                owner = catalog_installation(fixture.repository.database._path)
                 with (
                     patch.object(
                         library_validation_items,

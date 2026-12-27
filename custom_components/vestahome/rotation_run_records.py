@@ -859,20 +859,3 @@ class RotationRuns:
             return interrupted
 
         return self._write(apply, maintenance=True)
-
-    def history(self, limit):
-        return self.transaction(lambda records: history(records, limit), write=False)
-
-
-def history(records, limit):
-    if type(limit) is not int or not 1 <= limit <= 1000:
-        raise RunError()
-    if records.rotation_schema is None:
-        return ()
-    return tuple(
-        read(records, row[0])
-        for row in records.connection.execute(
-            "SELECT id FROM rotation_runs ORDER BY started_utc DESC,id LIMIT ?",
-            (limit,),
-        )
-    )

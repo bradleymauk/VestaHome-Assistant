@@ -49,6 +49,7 @@ from custom_components.vestahome.schedule_wire import (
     dispatch,
 )
 from custom_components.vestahome.schedule_wire import encode as encode_wire
+from tests.rotation_evidence import recent_runs
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 from tests.test_schedule_authority import production_body
 from tests.test_scheduling import original_reference
@@ -287,7 +288,7 @@ class NativeNoteRotationTests(unittest.IsolatedAsyncioTestCase):
         (row,) = (await self.worker(reopened.snapshot))["entries"]
         reason = "rotation_conflict" if slot else "target_unavailable"
         self.assertEqual((row["state"], row["reason"], row["claim"]), ("missed", reason, None))
-        runs = await self.scheduler.call(self.native.store.history, 10)
+        runs = await self.scheduler.call(recent_runs, self.native.store, 10)
         if slot:
             (run,) = runs
             self.assertEqual(
@@ -323,7 +324,7 @@ class NativeNoteRotationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stages, [("published",), ("published",)])
         commit.assert_called_once()
         (row,) = (await self.worker(self.store.snapshot))["entries"]
-        (run,) = await self.scheduler.call(self.native.store.history, 10)
+        (run,) = await self.scheduler.call(recent_runs, self.native.store, 10)
         self.assertEqual((row["state"], row["claim"]), ("claimed", str(run.id)))
         self.assertEqual(run.last.outcome, SlotOutcome.CLAIMED)
         await self.native.runtime.close()

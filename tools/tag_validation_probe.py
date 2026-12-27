@@ -12,7 +12,7 @@ from custom_components.vestahome.connected_library_records import ConnectedRecor
 from custom_components.vestahome.domain.hashtags import HashtagSet
 from custom_components.vestahome.library_catalog_schema import _immutable_baseline
 from custom_components.vestahome.library_database import LibraryDatabase, LibraryStorageError
-from custom_components.vestahome.library_installation import InstallationRepository
+from tests.catalog_fixture import catalog_installation
 from tools.delete_latency_probe import Fixture, check_probe_toolchain
 from tools.validate import deny_network
 
@@ -57,9 +57,7 @@ def measure(count):
             for mode in ("point", "scan") if index % 2 == 0 else ("scan", "point"):
                 _immutable_baseline.cache_clear()
                 selects = 0
-                owner = InstallationRepository.for_catalog_fixture(
-                    fixture.repository.database._path
-                )
+                owner = catalog_installation(fixture.repository.database._path)
                 with (
                     patch.object(
                         library_tag_records,
