@@ -5,6 +5,30 @@ adopting a SQL schema or sync envelope. Originals remain immutable package data;
 local metadata owns their assigned category, visibility and carousel placement.
 Stable IDs, not category display names or array positions, own every reference.
 
+## Database design for Board and Rotation categories
+
+HA and WPF store Board and Rotation category identities in separate tables.
+Both store the assignment on the saved item as a category foreign key. Rotation
+categories already have a nullable parent reference. Use stable category IDs
+and keep name, order, and any hierarchy in category metadata. A rename leaves
+item assignments intact. Category identity and membership are independent of
+Flagship or Note frames and physical or virtual targets. A Rotation's category
+is independent of the categories of any source Boards.
+Fresh SQLite stores index category membership for Boards and Rotations,
+including the active versus deleted filter.
+
+Future category work should use the same authorization, revision checks, and
+transaction rules for both kinds of item. A bulk move changes only the affected
+assignments and commits its original receipt and revision together. Return
+authorized count deltas for affected categories and use bounded, indexed
+metadata reads to refill a window when a delta is unavailable. Count and
+membership queries apply the same visibility rules so a private item cannot
+leak through a count. Restore uses the retained category identity and the
+existing category recovery rules. Category metadata never enters a frame or
+device publication request.
+
+Category storage is independent of presentation.
+
 The combined visible category contains each unhidden original and each active
 user record once. A linked original is hidden while its replacement occupies its
 slot. Category/item order edits supply an exact complete identity permutation,
@@ -53,8 +77,7 @@ its former position before Saved. Reused names receive the frozen bounded restor
 suffix; unrelated category IDs must not be merged. Missing retained metadata is
 an error, never permission to attach silently to Saved. Validation/clock/identity
 failure leaves category, payloads, links and visibility unchanged, including no
-newly visible empty category. Restore-original archives an active replacement in
-the same change; already-Deleted replacements are retained without duplication.
+newly visible empty category.
 
 These identity-safe recovery requirements extend the existing HA user reference.
 Complete Windows category identity/reused-name parity is not established here;

@@ -16,8 +16,8 @@ an explicit carrier-budget fallback: retain the verified captured content and
 show unknown attribution. History uses its recorded occurrence savers.
 
 Owner-approved feature (2026-10-31), shared by WPF, independent Home Assistant and
-future macOS, in standalone and integrated modes. TODO BACK-114 owns delivery;
-this document records requirements, not a claim of complete implementation.
+future macOS, in standalone and integrated modes. Repository Issues track
+BACK-114 delivery separately from these requirements.
 
 ## Library navigation update (2026-11-02)
 
@@ -76,7 +76,14 @@ Returning from a name-collision review retains
 the current form input. A successful save uses transient button feedback without
 a persistent status message. Fresh board save and add-category dialogs also start
 with an empty name.
-Saving a trimmed, case-insensitive existing name stages a cancel-first overwrite
+Active Rotation names are unique within each product and existing ownership
+namespace. One owner can use the same name for Note and Flagship. Owner aliases
+share the same namespace. Privacy changes visibility, never name scope. Deleted
+Rotations do not reserve names. Save, rename, copy, restore and merge check
+collisions only in the destination product and owner scope. A hidden conflict
+must never disclose the record or authorize replacement. This rule applies to
+Rotations only and leaves Saved Board naming unchanged.
+Saving a trimmed, case-insensitive existing name in scope stages a cancel-first overwrite
 modal, preserves the target identity/category and revalidates its exact captured
 revision and authority. Connected names retain their existing ownership namespace
 and normal role confirmation. Changed definitions archive the previous payload
@@ -136,9 +143,15 @@ a shared inline editor also used by the Boards category rails. Deletion uses
 the same confirmation as Settings. The Rotation editor's Boards rail shares the Boards tab's
 category order. WPF keeps the dragged category selected after reordering a
 Board or Rotation category. A board dragged from the source carousel can move to an
-existing category where supported. Removing a rotation category with rotations uses the shared category confirmation
-modal. Empty board and rotation categories skip the local confirmation. Removal moves its
-rotations and subcategories to its parent.
+existing category where supported. Empty board and rotation categories skip
+the local confirmation. Before removing a Rotation category, Settings and
+Library review every directly assigned Rotation across both products, including
+Deleted, and every direct subcategory. A nonempty review requires confirmation.
+Removal moves those members to the reviewed parent. Descendant membership
+inside a moved subcategory stays intact. Product-filtered rail counts serve
+navigation only. If a member cannot be viewed and moved, refuse the review
+without revealing names or counts. A change of authority, category, parent or
+Library generation invalidates the review. Cancellation leaves all rows intact.
 
 The Deleted view prepares the first rotation page during its initial refresh
 so opening the Rotations expander can display cached rows immediately. Rotation
@@ -185,8 +198,11 @@ one name line and indented deletion details above the rendered board.
 The shared publication composer owns Publish and recurrence-qualified Schedule
 captions for the main window and rotation editor. Both action buttons briefly show a white checkmark on green
 after a confirmed publish or saved schedule. Cancelled, failed and uncertain
-actions do not show confirmation. Carousels share their tile, dividers, badges, tooltips, spacing and
-overflow-aware paging; a bundled tooltip is only the V mark plus installed.
+actions do not show confirmation. In WPF and HA, the editor places Clear on the left of the centered Preview
+caption row, inside the editor frame. Clear is visible while there is a loaded
+rotation or a draft change to reset. A clean empty editor hides Clear and
+keeps the caption row in place.
+
 The editor uses the same occurrence ordinal, transition, step and delay captions
 as History. Its rounded Accent frame has balanced horizontal clearance between
 the complete carousel, including previous/next controls, and surrounding pane edges, and equal vertical clearance
@@ -215,9 +231,7 @@ page or treats planned/uncertain occurrences as published content.
   Boards/Rotations headings use bold primary text and the
   shared themed disclosure treatment. Color Field is excluded from WPF rotation
   sources and insertion; its corresponding color controls are absent.
-  Backend admission also excludes its stable bundled identity
-  `b34fa6e0-4d76-4fcb-9f82-51dad74b0001` in saves, publications, schedules and
-  rotation imports. Check both incoming and canonical remapped identities.
+  Check both incoming and canonical remapped identities.
   Names, appearances and rendered pixels do not establish this restriction;
   independent saved boards remain eligible. Recovery codecs and original reads
   preserve existing content, tags, privacy and receipts without dispatching it.
@@ -227,8 +241,8 @@ page or treats planned/uncertain occurrences as published content.
   as the Assistant missed reason. This does not prohibit ordinary Color Field
   publication outside rotations or resume deferred Rotation UX work.
 - The immutable lowercase `blank` source appears only on the first page of
-  Rotations' All board-source category. It replaces Color Field as a Rotation
-  source even when Color Field is hidden or purged. Rotations subtract Color
+  Rotations' All board-source category. It provides the built-in Rotation
+  source. Rotations subtract Color
   Field from its actual active category and All counts and add one blank to All;
   the ordinary Boards catalog, counts and actions stay unchanged.
 - `blank` has fixed source identity `0fd4e1d3-afa4-5788-9408-0e1ca5c24eb2`
@@ -288,13 +302,17 @@ page or treats planned/uncertain occurrences as published content.
   at the bottom. Other Library tabs retain their existing footer layout.
   The existing left footer cell shows the current target's scaled live board,
   shared bit/name/location identity and a main-window connectivity dot at the live
-  preview's lower-right edge, with its normal tooltip. It borrows the existing
+  preview's lower-right edge. Its tooltip shows connectivity and the selected
+  board's last checked time in the main window's friendly format, or indicates
+  that the board has not yet been checked. It borrows the existing
   session without new polling or changes to footer/window dimensions. Its board
   selector shares the main page's selection owner; the collapsed item shows only
   the centered bit/name/location identity. Center the board between the left edge
   and timing divider, excluding the external status dot, which is 15% smaller.
   Duration bottom-aligns with Publish/Save. Rotation and the main composer share
   their label/input gap, while only Rotation compacts the selected transition.
+  In WPF, Escape dismisses an open scheduling calendar and returns focus to
+  its date control before Library dismissal can occur.
   Saving opens a modal for name/category and existing save/review
   behavior; no inline save fields remain. Unselected now/schedule choices use
   secondary text; the selected choice uses primary text.
@@ -370,6 +388,11 @@ fence future sends and await already admitted work. Uncertain delivery uses
 retained original lookup and never automatic resend. Restart must not replay an
 interrupted run or create duplicate recurring occurrences. The application owner
 owns a target-scoped run and its clock/cancellation; a view does not own playback.
+Passive recovery uses one admitted uncertain run snapshot. A checkpoint or
+discovery response that outlives a newer publication or settlement cannot
+restore the hold. Windows checks configured physical Note and Flagship targets
+even when their editors are closed. Recovery failures identify the failed phase
+in timing logs without recording target identities or payloads.
 
 The executor skips an intended slot more than one minute late, matching the
 existing schedule lateness policy; it waits for the next boundary and never
@@ -382,7 +405,8 @@ deletion/restoration cannot reenroll a source in an admitted run.
 An unknown delivery holds that target across restart. Original lookup performs
 no send. Explicit acknowledgement binds the reviewed run, revision and owner,
 retains the unknown slot as immutable evidence, and durably releases only the
-hold. It does not resume that run or resend content. A future publication requires
+hold. For an Assistant-owned run, a changed observed board or original outcome
+requires a fresh review. It does not resume that run or resend content. A future publication requires
 a fresh operation. Display-name, appearance and monitoring preference changes
 are not transport-identity changes; replacing the endpoint/credentials/device or
 execution routing fences future native sends even if the setting later changes
@@ -400,6 +424,13 @@ two occurrences remain, stop an active run and make a pending/saved definition
 unavailable, distinguishing insufficient membership from empty content. Preserve
 remaining order and transitions. A board
 already physically displayed is not cleared by membership removal alone.
+
+Windows and Assistant each present a single chronological list per tab for the
+selected target. Schedule interleaves Boards and Rotations by intended time,
+earliest first. History interleaves their publications by instant, newest first.
+Do not create content-type sections, headers, selectors or separate empty states.
+An item keeps its own preview, author, permissions, revision and recovery scope.
+Selecting across Schedule scopes must never send one scope's action to another.
 
 History is immutable evidence of actual publications: removing membership cannot
 erase past sends or rewrite the original publisher. History and Schedule use a
@@ -429,7 +460,8 @@ resolve current name/accent through the existing identity presentation boundary.
 Existing role/private-content rules apply to every referenced board and the
 rotation as a whole. The owner confirmed that any private source makes a saved
 rotation private to that linked user group; public rotations contain only public
-boards. Scheduled runs remain private under the existing schedule rule. Removal
+boards. Under [#82](connected-scheduling-v2.md#rotation-schedule-privacy),
+scheduled runs inherit that floor and can be made more private. Removal
 of a private source must not silently broaden an existing rotation's visibility.
 Only the current linked group's private boards and public boards may be included
 when building a rotation. Another group's private board is never an eligible
@@ -474,9 +506,16 @@ The initial unreleased implementation uses Trash/restore for saved rotations,
 with an explicit purge of an already trashed definition. Trash retains ordered
 content, per-occurrence transitions, timing, independent tags, ownership and the
 privacy floor; it is not available for publishing. Restore preserves identity and
-allocates a unique bounded restored name rather than overwriting another item.
+allocates a bounded restored name unique within the product and owner scope.
+It never overwrites an active item.
 Purge removes content/index associations, retaining identity retirement and
 exact-operation outcomes so stale writes/imports cannot resurrect the item.
+An unrelated Saved move may advance the Library while permanent deletion is
+being confirmed. WPF waits for an admitted local move to settle. Both WPF and
+HA verify the latest authority and the exact reviewed deleted rotations before
+dispatch. If only unrelated content changed, the existing confirmation applies.
+Changed targets or authority require a new selection and confirmation. This
+does not replay a dispatched operation or replace receipt recovery.
 Publication History is unaffected by these saved-definition operations.
 
 Rotation categories form a separate rooted tree. Reject root edits, cycles and
@@ -516,6 +555,14 @@ send nothing. Do not queue an automatic retry after the rotation ends. Recurring
 schedules retain the missed occurrence and advance their series under the existing
 recurrence policy; do not mark all future occurrences Missed. Explicit later
 Publish now uses current admission and any required `cancel` / `override` review.
+For HA virtual Note, a scheduled conflict settles without changing the displayed
+frame or replacing the run. The target gate precedes the Note ledger lock.
+An eligible Board write can replace its own group's exact predecessor only in
+the same commit as Current, History, and applicable original evidence. An open
+slot claim or uncertain run blocks replacement. The ordinary Board permit does
+not bind a foreign run review. Use a separately authorized Stop review before
+publishing in that case. Native standalone and Note-only settlement also
+refuse to advance Current while retained active or uncertain run evidence exists.
 BACK-119/121 must implement and verify this disposition in standalone and
 integrated execution. BRAD: reconcile remaining interrupted-run presentation with
 existing no-replay/Quiet Hours behavior.
@@ -596,9 +643,11 @@ The paired WPF Rotation Save form offers an explicit private choice using
 SavedRotation.IsPrivate. Standalone Rotation Save omits this control entirely
 while retaining any existing privacy floor. New public drafts start unchecked.
 When editing a saved rotation, Save opens with the current draft name and saves
-back to that rotation. A name belonging to a different rotation still requires
-overwrite review. Connected saves use the verified Library snapshot returned
-by the mutation before loading the saved definition.
+back to that rotation. Only a different active Rotation in the same product
+and owner scope can trigger a name collision. Review any permitted overwrite
+against its exact identity and revision. Connected saves verify the receipt
+and reconcile the affected Rotation catalog before loading the saved
+definition. An unrelated Board catalog download is unnecessary.
 Rotation carousel Delete uses the clicked row's identity and revision, and
 checks current authority before sending the change.
 Rotation Browse accepts up to five waiting category moves and five waiting

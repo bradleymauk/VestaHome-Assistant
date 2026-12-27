@@ -311,9 +311,9 @@ External links use `noopener noreferrer` and never open automatically.
 
 `tools/import_contracts.py` authenticates complete WPF AppText.About.cs,
 AppText.Diagnostics.cs and AppLinks.cs blobs at the exact committed revision
-recorded in `contracts/locks/contracts.lock.json`, alongside their SHA-256 hashes. The reviewed
-2026-11-26 promotion uses VestaHome 956904e156513fbb87f32863045411876be8cc81;
-later documentation-only commits need not repin identical source bytes.
+recorded in `contracts/locks/contracts.lock.json`, alongside their SHA-256 hashes.
+Quiet Hours uses the same import for shared help, approvals and recovery.
+See [the import workflow](DEVELOPMENT.md) for label-only updates.
 Only reviewed plain labels and literal official HTTPS/support links are
 generated; C# is never executed. Windows log/autosave/update/channel behavior and
 AI links are not imported as HA functionality. The generated settings-resources.js

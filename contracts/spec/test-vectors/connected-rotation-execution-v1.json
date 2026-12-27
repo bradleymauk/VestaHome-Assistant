@@ -1,6 +1,17 @@
 {
   "version": 1,
   "historyRequests": {
+    "mixed": {
+      "version": 2,
+      "op": "rotation_history_mixed",
+      "collection": "11111111-1111-4111-8111-111111111111"
+    },
+    "mixedNote": {
+      "version": 2,
+      "op": "rotation_history_mixed",
+      "collection": "11111111-1111-4111-8111-111111111111",
+      "product": "Note"
+    },
     "point": {
       "version": 2,
       "op": "rotation_history_get",

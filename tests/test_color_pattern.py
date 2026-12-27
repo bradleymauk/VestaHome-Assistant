@@ -18,16 +18,11 @@ class ColorPatternTests(unittest.TestCase):
         self.assertEqual(document["schemaVersion"], 1)
         self.assertEqual(document["palette"], list(COLORS))
         self.assertEqual(len(document["cases"]), 17)
-        # The authenticated vectors supply inputs, placement and solid colors.
-        # Retire these frozen draws when the seven-color vectors are imported.
-        draws = json.loads((ROOT / "tests/fixtures/color-pattern-random.json").read_text())
         for case in document["cases"]:
             with self.subTest(case=case["id"]):
                 inputs = case["color"], case["randomColors"], case["density"], case["seed"]
                 symbols = "".join(case["rows"])
                 if case["randomColors"]:
-                    stream = iter(draws[str(case["seed"])])
-                    symbols = "".join("." if cell == "." else next(stream) for cell in symbols)
                     self.assertNotIn("K", symbols)
                 expected = [document["legend"][symbol] for symbol in symbols]
                 for product, rows, columns in (("Flagship", 6, 22), ("Note", 3, 15)):

@@ -2,14 +2,16 @@
 
 Status: verified Flagship v1 baseline against current official documentation,
 the official compose endpoint, and reviewed official package source through
-2026-10-07. Future package features outside the documented Flagship v1 shape
-require their own evidence before adoption.
+2026-10-07, with single Note dimensions and Heart behavior verified against
+the official documentation on 2026-12-04. Other board layouts require their
+own evidence before adoption.
 
 ## Local compiler baseline
 
 The .NET Core implementation compiles the five endpoint fixtures plus reviewed
 justified-layout and failure cases to logical `VestaboardMessage` values without
-network access. It supports root props and 6x22 dimensions; component templates
+network access. Both apps support root props and product-specific dimensions
+through their shared VBML compiler; component templates
 and raw-character precedence; documented native-code literals translated behind
 Core; component width/height; horizontal row-flow component regions; absolute x/y
 positioning; word-aware wrapping; left/right/center/justified horizontal layout;
@@ -19,10 +21,10 @@ every wrapped row the common inset derived from the longest row. Vertical
 Malformed JSON and shapes, non-string props, invalid scalar types, missing
 props, invalid codes, bounds, dimensions, and overflow produce stable structured
 errors with JSON paths. Raw grids and template content never crop silently;
-Flagship overflow is always an error.
+overflow is always an error for either product.
 
 Relative components flow left to right. A component starts a new row when its
-width would exceed the 22-column Flagship width; the next row starts after the
+width would exceed the selected board's width; the next row starts after the
 tallest component in the preceding row. Using the tallest height is a strict,
 non-overlapping extension of the official implementation for mixed-height rows;
 the official examples use equal heights within each row. Absolute components
@@ -35,7 +37,7 @@ permissive cropping behavior.
 VBML is a first-class v1 input format. Implementation must follow the current published Vestaboard VBML specification rather than inventing incompatible syntax.
 
 Required outcomes:
-- VBML ultimately compiles to a logical `VestaboardMessage`.
+- VBML compiles to a logical frame for the selected board product.
 - Colors are supported.
 - Errors are structured and source-aware where practical.
 - Native Vestaboard API codes are not exposed to consumers.
@@ -45,7 +47,12 @@ Required outcomes:
 - A payload contains one or more `components` and may contain root `props` and
   root `style`.
 - Root `style.height` and `style.width` select output dimensions. Vestaboard
-  Flagship uses 6 rows by 22 columns; v1 remains restricted to that size.
+  Flagship uses 6 rows by 22 columns and may omit its root sizing. Note must
+  declare exactly 3 rows by 15 columns. A source cannot select a different
+  product than the active draft.
+- Note VBML interprets Heart emoji and the degree sign as logical Heart. Its
+  numeric code 62 means Heart in both inline literals and raw arrays. Flagship
+  retains its Degree mapping.
 - A component supplies `template` or `rawCharacters`. When both are supplied,
   `rawCharacters` overrides `template`.
 - Props use `{{propName}}` syntax and are injected before formatting and before
@@ -98,6 +105,8 @@ vectors must be added to `spec/test-vectors/` for both implementations.
 
 ## Sources
 
+- [Official Vestaboard Note VBML dimensions and Heart mapping](https://docs.vestaboard.com/docs/vbml/#vestaboard-note),
+  retrieved 2026-12-04.
 - Official VBML specification, retrieved 2026-09-25:
   <https://docs.vestaboard.com/docs/vbml/introduction/>
 - Official VBML playground, retrieved 2026-09-25:

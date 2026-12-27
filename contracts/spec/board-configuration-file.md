@@ -79,21 +79,27 @@ clears imported credentials and invalidates pending file/network results.
 HA maps Location to an existing Area by case-insensitive name and selects that
 room in the authentication screen's shared Area picker. The picker preserves HA
 floor/room order, configured icons and indented rooms under non-selectable floors.
-An unmatched location shows an inline error instructing the user to select a room;
-verification is blocked until that selection. A file explicitly naming No Area
-may retain its unassigned selection; an unmatched room cannot be cleared to bypass review.
+An unmatched or ambiguous location needs an explicit selection of a current room
+or No room before verification. HA validates the selected room or the explicit No room
+acknowledgment before saving. Leaving an unresolved picker blank does not acknowledge it.
 Import never creates an Area. The initial product chooser keeps titlebar dismissal
 and omits its footer cancel; import configuration uses one aligned icon/text button.
 
 ## Board deletion
 
-Deleting a physical Vestaboard also removes all its schedule entries, including
-active, paused, missed, uncertain and retained claims. Other targets are unchanged.
-Do not recreate jobs from a late completion. WPF requires schedule persistence
-before the settings-registry removal and rejects removal during an in-flight
-scheduled publish. HA uses its native entry-removal callback and the retained
-schedule worker; native HA removes the config entry before calling that hook.
-These separate stores are not a cross-store atomic transaction. Storage failures
+Deleting a physical Vestaboard removes its local schedule entries, including
+active, paused and missed work. Other targets are unchanged. Do not recreate
+jobs from a late completion. Windows drains in-flight work and rejects removal
+while Assistant owns affected schedules, physical delivery evidence is pending,
+or a Rotation is active or uncertain. A pending intent retains the protected
+binding while SQLite commits the profile, selection, attribution and occurrence
+changes together. On restart, verify the target and store identity, then keep
+the original binding if the profile remains or finish the admitted removal if
+the commit is proven. Never retry delivery during removal or repair.
+
+HA uses its native entry-removal callback and the retained schedule worker.
+Native HA removes the config entry before calling that hook. Its cleanup
+includes uncertain entries and retained claims. Storage failures
 surface through their existing error boundaries and do not initialize/reset a
 corrupt store. Published content History remains a separate data owner.
 After a confirmed HA deletion, refresh the target list once and move an active

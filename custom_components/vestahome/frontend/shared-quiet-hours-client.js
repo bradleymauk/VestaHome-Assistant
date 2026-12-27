@@ -4,14 +4,17 @@ import {SharedSettingsTransport} from './shared-settings-transport.js';
 export const QUIET_TEXT=Object.freeze({
   title:UI_LABELS.QuietHoursHeading,enabled:UI_LABELS.QuietHoursEnabled,
   start:UI_LABELS.QuietHoursStart,end:UI_LABELS.QuietHoursEnd,invalid:UI_LABELS.QuietHoursInvalid,
-  on:'Enabled',off:'Disabled',help:"An end earlier than the start is the following morning.",
-  save:UI_LABELS.Save,confirm:'save shared Quiet Hours',cancel:UI_LABELS.Cancel,refresh:'refresh',original:'check original result',
-  review:'Review shared Quiet Hours',reviewHelp:'Save this exact weekly policy for connected computers. Existing approved schedules retain their recorded approval. Local standalone Quiet Hours stay unchanged.',
-  readOnly:'Only Admin or Home Assistant can change shared Quiet Hours.',unavailable:'Quiet Hours are unavailable. Check the connection and refresh.',
+  on:'Enabled',off:UI_LABELS.SharedQuietHoursDisabled,help:UI_LABELS.QuietHoursHelp,
+  save:UI_LABELS.Save,confirm:UI_LABELS.SharedQuietHoursConfirm,cancel:UI_LABELS.Cancel,refresh:'refresh',original:'check original result',
+  review:UI_LABELS.SharedQuietHoursReview,reviewHelp:UI_LABELS.SharedQuietHoursReviewHelp,
+  readOnly:UI_LABELS.SharedQuietHoursReadOnly,unavailable:'Quiet Hours are unavailable. Check the connection and refresh.',
   admin:'A Home Assistant administrator can manage Quiet Hours.',initialize:'Enable scheduling in Schedule, then refresh Quiet Hours.',
   schedulePending:'Resolve the pending action in Schedule before editing Quiet Hours.',
-  pending:'The outcome is not confirmed. Check the original result before making another change. Nothing will be sent again.',missing:'The original result is unavailable. Nothing has been sent again.',session:'Return to the original connection to check this result.',saved:'Shared Quiet Hours saved.',
-  conflict:'Quiet Hours conflict',conflictApproved:'Quiet Hours conflict · override approved',approved:'Quiet Hours override approved',approve:'approve schedule',approvalTitle:'Approve this schedule during Quiet Hours?',approvalHelp:'Approve only this captured board, target, time and recurrence. The schedule records this approval and will not prompt again at execution. A later policy change can still block an unapproved occurrence.',
+  pending:UI_LABELS.SharedQuietHoursPending,missing:UI_LABELS.SharedQuietHoursMissing,
+  session:UI_LABELS.SharedQuietHoursSession,saved:UI_LABELS.SharedQuietHoursSaved,
+  conflict:UI_LABELS.SharedQuietHoursConflict,conflictApproved:UI_LABELS.SharedQuietHoursConflictApproved,
+  approved:UI_LABELS.SharedQuietHoursApproved,
+  approve:UI_LABELS.SharedQuietHoursApproveSchedule,approvalTitle:UI_LABELS.SharedQuietHoursScheduleTitle,approvalHelp:'Approve only this captured board, target, time and recurrence. The schedule records this approval and will not prompt again at execution. A later policy change can still block an unapproved occurrence.',
 });
 const T=QUIET_TEXT;
 const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join()===keys.slice().sort().join();

@@ -43,9 +43,13 @@ that highlight never edits a logical bit value or its physical color face.
 
 My Name remains editable in both Application and Customization; both locations
 use the same profile, validation and save workflow.
-The required first-run name prompt uses that same accent picker, centered below
-the name input without a visible color label. A fresh profile defaults orange;
-choosing a color does not satisfy or dismiss the required name entry.
+Windows first-run setup shows `Enter your name`, `Select your accent color`
+and `Choose your rendering preference` above their respective controls. Use
+16-DIP primary text, leave 30 device-independent pixels between groups and
+center both pickers. A fresh profile defaults orange. Choosing a color does not satisfy or dismiss the
+required name entry. In setup and Settings, the accent and board preview
+pickers keep their normal brightness and the last accepted selection while
+saving. A failed save preserves that selection and any unsaved name.
 
 Linked computers share Name, Accent color and Simple/Realistic board-preview
 style at ownership-group
@@ -92,8 +96,8 @@ legacy attribution stays unknown; presentation never invents actor provenance.
 
 The first-run window is titled `VestaHome Setup`; it omits the former name-help
 label. Startup and Customization both offer selectable examples labelled `simple`
-and `realistic`, with Realistic selected by default. Examples show the same welcome text
-and color tiles at both edges. Simple uses flat faces without flap shading, seams
+and `realistic`, with Realistic selected by default. Each example shows a single
+bit with the letter `V`. Simple uses flat faces without flap shading, seams
 or hinges. Realistic retains the established rendering. Both preserve bit selection,
 dead-bit indicators, special bits, logical messages and Black/White appearance.
 The accepted preference updates existing and newly created WPF boards and bit
@@ -117,9 +121,7 @@ unknown/unresolvable authors use a tinted accent circle containing `V`. WPF uses
 orange; HA uses HA blue. The first text element, uppercased for display, represents
 known names. Badges expose the complete resolved name as a tooltip/accessibility
 label. Unknown observations never inherit the signed-in/current user's identity.
-Unknown-author badges remain visible but have no author tooltip. They still expose
-their unknown state to accessibility; containing board captions can show a date
-or the bundled `installed` label without a separate unknown-author tooltip.
+Unknown-author badges remain visible but have no author tooltip.
 
 Saved, Deleted, History and Schedule share a two-line name/date metadata layout.
 The circle spans both lines with 3px top/bottom margins and 15px to the text.
@@ -133,9 +135,17 @@ selected-preview template retains board placement and places the author circle
 Boards carousel and preview tooltips show the author circle and created date on
 one line. Selected-preview badge tooltips use the same composition. Dates use
 `MMMM d, yyyy` without a time; absent evidence is explicitly unavailable, never
-fabricated. A bundled asset uses the unknown author and the date label `installed`.
-Restoring a saved item preserves its existing creation attribution rather than
+fabricated. Restoring a saved item preserves its existing creation attribution rather than
 stamping the restorer as its creator.
+
+Paired WPF Rotation Browse, Saved and Deleted use the display name and accent
+from the authorized Rotation record. An explicit deletion actor is shown with
+the deletion date when the server supplies it. When only the creator annotation
+is available, Deleted may display it with the creation date. Display annotations
+carry no ownership or mutation authority and follow the scope of the verified
+record across paging, preview completion and cache readback. The current verified
+profile can update the creator display for the same ownership group without
+changing the recorded deletion actor.
 
 The main-window profile badge shares the board-selector row, inset 5px vertically
 and from the right. Its tooltip is the full name; its context-menu `edit` opens
@@ -162,31 +172,29 @@ names never establish authentication, permission, pairing or synchronization
 authority, and are not included in a board's `.vestahome` credential backup.
 
 Windows allocates a random local actor ID on first successful name save and
-retains it in settings schema 11. Older settings default to an unset profile;
-ordinary stale settings drafts preserve the committed profile and references.
-Registered-board changes and their actor stamps share the settings-file commit.
-Local Library action references now belong to the Library snapshot and SQLite
+retains it in settings schema 14 (optimized). Ordinary stale settings drafts
+preserve the committed profile and references. Standalone target profile
+changes and their board action stamps share the SQLite transaction.
+Local Library action references belong to the Library snapshot and SQLite
 transaction, alongside saves, edits, deletions/purges, publish History and active
 schedule creation/edit metadata. A failed attribution write rolls back content
 and generation too. The decorator advances its baseline only after persistence
-succeeds. Legacy settings attribution is carried into the next atomic Library
-save without overwriting already committed Library references.
+succeeds. Operational attribution does not enter the Windows settings file.
 
 The private SQLite extension has `action_attribution` and a version-one
-`attribution_state` marker. Both are initialized in one transaction for a legacy
-store. Partial/unsupported extensions fail closed. Local private JSON snapshots
-retain and validate the same dictionary before replacement. Snapshot copy,
-transfer verification and exports preserve it; stale editing generations cannot
-discard committed keys. Changes update actor rows without rewriting unchanged
-actor values. This is private local metadata, not a shared-content wire field.
+`attribution_state` marker. The fresh schema initializes both in one transaction.
+Partial or unsupported stores fail closed. Stale editing generations cannot
+discard committed keys. SQLite writes only new or changed references. Private
+action metadata stays local. Shared content carries only its authorized fields.
 
 HA retains stable authenticated administrator actor IDs, displayed as the fixed
-product author. Browser profile reads return `VestaHome Assistant`; saves and
-submitted actor IDs are rejected. The private legacy
-versioned `user-profiles.json` sidecar retains old names and action references using
-bounded validation and atomic replacement on the retained Library worker.
-Library, schedule and publication attribution now uses a separate private,
-version-one `action-attribution.sqlite3` and registration marker. The content
+product author. Browser profile reads return `VestaHome Assistant` from the
+authenticated gateway without storage access. The gateway rejects saves and
+submitted actor IDs. Fresh installations persist actor references through the
+registered SQLite attribution participant. Earlier profile sidecar files are
+preserved and refused by current content backup.
+Library, Schedule and publication attribution use the registered private
+`action-attribution.sqlite3` database with schema 2 (optimized). The content
 owner attaches it before BEGIN and writes actor references before its existing
 commit/fault/revocation seam. All participating databases must be regular disk
 files in the same private directory, use DELETE journals and synchronous EXTRA.
@@ -221,39 +229,93 @@ publisher may differ from the board's creator or saved-item author. Resolve the
 publisher's current name and accent using linked-group customization, preserving
 the stable reference through asynchronous capture and original-outcome lookup.
 Missing provenance stays unknown. `connected-publication-v2.md` owns the routing
-and admission contract; its implementation/validation status remains in TODO.md.
+and admission contract. Repository Issues track implementation and validation.
 
 This is not a complete audit trail: Windows retains the latest stamp per
-action/subject; HA retains first ownership per original/revision. Both bound
-their actor maps to 10,000 records and refuse further writes without evicting
-evidence. HA's explicit offline retention protects every current content scope,
-native board receipt and schedule creator. Only metadata for retired scopes can
-be removed, after exact-plan review, explicit confirmation and verification of a
-complete matching backup. A changed plan/archive or failed SQL commit removes
-nothing. Names and current historical references are not pruned. No automatic
-age-based eviction is authorized.
+action/subject; HA retains first ownership per original/revision. Windows bounds
+its actor map to 10,000 records and HA allows 20,000. Both refuse further
+attributed writes at capacity without evicting
+evidence. HA's explicit offline retention protects native board receipts,
+schedule creators and current content, history and recovery attribution. It may
+remove metadata for retired scopes and redundant Board and Rotation placement,
+category creation and Board ordering stamps in the current Library. An
+operation stamp is eligible only after its nonce leaves the ordinary receipt
+window, including pending reservations. An eligible record stamp must have a
+canonical revision at or below a verified current revision or permanent-deletion
+marker and must have no retained receipt reference. Unknown identities, future
+revisions and unfamiliar subjects stay protected.
 
-Windows exposes explicit maintenance-only plan/archive/apply/restore methods on
+Removal requires an exact-key plan review, explicit confirmation and a complete
+matching verified backup. A changed plan or archive or a failed SQL commit
+removes nothing. Names and current historical references remain available.
+Historical cleanup remains an offline operator action. It may retire canonical
+publisher keys absent from the admitted History entries and retained import
+originals. It may also retire known record display keys proven permanently gone
+by a purge marker, within the marker's revision and outside retained Library,
+merge and adoption references. Purge-operation stamps require a canonical
+nonce outside the ordinary and adoption receipt windows. The review reports
+separate counts for expired History and these additional Library purge keys.
+An allowlisted canonical operation nonce in the current Library scope may
+also be retired once neither ordinary nor adoption receipts or reservations
+retain it and no content, History, scheduling, merge or adoption identity
+matches it. The operation rule excludes record-revision subjects. Report
+this group separately from permanent-purge keys.
+
+HA also retires known
+record-revision display stamps in the same transaction as permanent Board or
+Rotation purge. The deletion marker, operation receipts and nonce stamps remain
+available. Recoverable Deleted items retain authorship and Restore evidence.
+Permanent Board History deletion and rollover retire publisher and saver stamps
+for the exact removed entries in the History transaction. A fresh History entry
+cannot inherit a stale display stamp for an evicted identity. Unknown stamps,
+schedule attribution and native configuration attribution are outside these
+lifecycle rules.
+
+These commands retain caller admission,
+revision and participant integrity checks, the mutation receipt and
+original-outcome lookup. Category metadata updates leave record authorship
+and Restore evidence intact. Combined Board and Rotation record edits retain
+their existing attribution rules.
+
+Windows reclaims display attribution in the SQLite transaction that permanently
+removes a local Board, Rotation or Board History row, including publication
+rollover. Both products and all local writers use the same rule. Only an actual
+row removal nominates its canonical GUID. An absent ID, a category move, and a
+move to recoverable Deleted never qualify. After the final content writes,
+retain the subject if Saved, Deleted, History, Rotation sources or runs,
+a Schedule occurrence or series, or a pending physical claim still uses it.
+Only exact `save`, `save_content`, `edit`, `delete`, `purge`, `publish` and
+`source_author` keys for a verified last removal qualify. Unknown keys, Schedule
+creator and edit stamps, and board settings remain protected.
+
+The transaction checks the 10,000-stamp Library budget after these removals.
+An exhausted protected budget, cancellation or SQL failure rolls back the
+whole change. A successful receipt retires those same keys from the editor.
+Protected paired journals, captured merge/adoption evidence, retired identity
+markers and original receipts remain independently readable. Recovery must
+check the original even after History removal. The paired server alone owns
+its stamps.
+
+For existing orphans Windows exposes explicit maintenance-only
+plan/archive/apply/restore methods on
 the local SQLite record owner. Stop the application and open a fresh owner;
 an owner with an editing baseline refuses maintenance. Ordinary startup, saves,
-settings edits and timers never start retention. The supplied current settings
-snapshot is copied at admission; its profile and legacy attribution keys bind
-the plan. Native/legacy settings references are protected rather than removed
-from a second persistence owner. Maintenance does not prune the settings map or
-the legacy file-only snapshot backend.
+settings edits and timers never start a historical sweep. The current display profile
+binds the plan. Native Board settings attribution stays in SQLite and outside
+the Library maintenance scope.
 
 Plans protect every Saved, recoverable Deleted and retained History identity,
-current schedule identity, every schedule creator, settings-referenced stamp and
+current schedule identity, every schedule creator, and
 unfamiliar action/subject. Only orphan GUID subjects of known Library actions
 (save/edit/delete/purge/publish/edit_schedule) are eligible. The archive hash binds
-store ID, generation, current profile, legacy keys, all actor stamps and eligible
+store ID, generation, current profile, all Library actor stamps and eligible
 keys. Changed generation/profile/references/stamps invalidate the plan. No age
 cutoff or content deletion is implied, and a budget full of protected rows stays
 full. Existing stale editing owners must reload after maintenance.
 
 Archive creation exclusively reserves a new absolute local regular file, flushes
-it to disk and verifies its exact version-one canonical JSON bytes before apply.
-The archive contains the complete pre-removal actor map plus minimal display
+it to disk and verifies its exact canonical JSON bytes under schema 2 (optimized)
+before apply. The archive contains the complete pre-removal Library actor map plus minimal display
 profile evidence; never board layouts, settings credentials or endpoints. Reads
 are bounded to 16 MiB; duplicate/unknown members, future versions, noncanonical
 documents and changed fingerprints fail closed. Existing and partial archive

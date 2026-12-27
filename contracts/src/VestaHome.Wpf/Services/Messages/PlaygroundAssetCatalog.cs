@@ -1,6 +1,7 @@
-using VestaHome.Core.Graphics;
 using VestaHome.Core.Domain;
 using VestaHome.Core.Formatting;
+using VestaHome.Core.Graphics;
+using VestaHome.Core.Devices;
 using VestaHome.Wpf.Models.Graphics;
 using VestaHome.Wpf.Models.Messages;
 using VestaHome.Wpf.Resources.Text;
@@ -10,10 +11,11 @@ namespace VestaHome.Wpf.Services.Messages;
 internal static class PlaygroundAssetCatalog
 {
     public static IReadOnlyList<GraphicCategoryOption> CreateGraphicCategories() =>
-        BundledGraphicCatalog.Categories.Select(static category => new GraphicCategoryOption(CatalogDisplayText.Category(category.Id, category.Name),
-            category.Assets.Select(static asset => new GraphicPresetOption(
-                CatalogDisplayText.Preset(asset.Preset),
-                asset.Preset, asset.SupportsColor, asset.DeviceType, asset.DefaultColor)).ToArray())).ToArray();
+        BundledGraphicCatalog.Categories.Select(static category => new GraphicCategoryOption(
+            CatalogDisplayText.Category(category.Id, category.Name),
+            category.Assets.SelectMany(static asset => new[] { asset.DeviceType, VestaboardDeviceType.Note }
+                .Select(product => new GraphicPresetOption(CatalogDisplayText.Preset(asset.Preset),
+                    asset.Preset, asset.SupportsColor, product, asset.DefaultColor))).ToArray())).ToArray();
 
     public static IReadOnlyList<GraphicColorOption> CreateGraphicColors() =>
     [
@@ -24,7 +26,6 @@ internal static class PlaygroundAssetCatalog
         new(AppText.ColorBlue, VestaboardBitValue.Blue),
         new(AppText.ColorViolet, VestaboardBitValue.Violet),
         new(AppText.ColorWhite, VestaboardBitValue.White),
-        new(AppText.ColorBlack, VestaboardBitValue.Black),
     ];
 
     public static IReadOnlyList<MessageTemplateOption> CreateTemplates() =>

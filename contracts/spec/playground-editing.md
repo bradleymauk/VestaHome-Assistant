@@ -37,8 +37,14 @@ Library/Publish History retention. Owner decisions recorded 2026-10-18:
 - Cut writes the copied data before blanking selection; failed clipboard writes
   leave content and undo untouched. Browser clipboard access has a browser-specific
   recoverable fallback; it must not falsely report success or cut without copying.
-- Clear preserves selection and records only content/draft changes. Alignment
-  resets selection to the first bit. Neither operation publishes.
+- Clear preserves selection and records only content/draft changes. The
+  alignment selector defaults to `board` and uses the same selected and
+  unselected text treatment as `now` / `schedule`. Board alignment resets
+  selection to the first bit. The `row` mode moves the whole
+  occupied span of each selected row independently, or uses the active row for
+  a single focused cell. It preserves internal blanks and the selection,
+  disables vertical alignment, and records all changed rows as one undo step.
+  Neither operation publishes.
 - Palette mouse-open focuses the current color (Red fallback); keyboard-open
   starts at Red. Arrow/Tab navigation wraps its three-column choices. Escape or
   outside click dismisses without applying; dismissal restores editor focus.

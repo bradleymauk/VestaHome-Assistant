@@ -271,14 +271,9 @@ Offline tests do not replace the authored real-HA registry/service tests in
 tests/ha/test_publish_actions.py or installed backup/runtime acceptance.
 
 
-Reviewed uncommitted WPF text can be pinned in contracts/locks/contracts.lock.json through
-textResourceOverrides (AppText sources only, SHA-256 of LF-normalized UTF-8).
-The original revision/files baseline remains unchanged. The existing explicit
-tools/import_contracts.py --source command reads only these reviewed text paths
-from the source checkout and verifies every hash before writing snapshots or
-generated labels. --check verifies the resulting checked-in evidence offline.
-After the reviewed Windows sources are committed, bind those labels to the
-full commit ID using the authenticated importer from the Assistant root.
+Promote reviewed WPF labels from an approved Windows commit. The importer
+reads Git blobs and rejects text overrides without a full source revision.
+For a label-only update, run these commands from the Assistant root.
 
 ```sh
 python -B -W error tools/import_contracts.py --source <windows-checkout> --label-revision <full-commit-id>
@@ -725,16 +720,13 @@ each selected contract. `contracts/` contains byte-for-byte LF snapshots, not a
 second specification owner. The pinned WPF AppText source subset additionally
 owns matching command-bar wording/case, generated into shared-labels.js; HA-only
 messages remain local. Normal tests/checks never download or update these inputs.
-The 2026-11-26 reviewed promotion pins committed VestaHome main source at
-956904e156513fbb87f32863045411876be8cc81 and retires the temporary text overrides.
+The main baseline at d301c14b5067b82d3b9b3b8d6102c1c1ce98d3d9 includes
+the shared Quiet Hours labels and seven-color random Color Field vectors.
+The browser and Python tests read expected cells directly from the vectors.
 Every declaration in an imported `Pinned to HA` region must exactly match the
 explicit label allowlist; the offline gate rejects missing or extra declarations.
-The next AppText promotion includes the reviewed Quiet Hours help and recovery
-labels in `QUIET_HOURS_PROMOTION`. The existing authenticated snapshot stays
-unchanged until an approved Windows commit is available. At promotion, replace
-the matching literals in `shared-quiet-hours-client.js` with generated labels,
-fold the list into `LABEL_NAMES` and remove the temporary pinned digest check.
-Preserve the distinct platform consent and availability instructions.
+Quiet Hours help and recovery use the generated labels. Platform consent
+and availability instructions remain local.
 Independent adoption, rotation and hashtag evidence retains its own import owner.
 An explicit offline import reads committed Git blobs from a supplied source checkout:
 

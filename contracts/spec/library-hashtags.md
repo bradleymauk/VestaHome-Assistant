@@ -2,9 +2,9 @@
 
 Owner-approved scope (2026-10-31): complete the non-UX foundation before the first
 release so release 2 needs only presentation, interaction and accessibility work.
-TODO BACK-105 owns the feature, BACK-122 the backend foundation, and
+BACK-105 owns the feature, BACK-122 the backend foundation, and
 BACK-118/120/121 its rotation/storage, connected and recovery acceptance consumers.
-This document defines required behavior. TODO.md owns implementation status and
+This document defines required behavior. Repository Issues track implementation and
 the distinction between offline backend proof and installed release acceptance.
 
 ## Confirmed metadata contract
@@ -14,8 +14,7 @@ the distinction between offline backend proof and installed release acceptance.
 - Saved boards and saved rotations have their own tag sets under their normal
   content ownership. A rotation does not inherit, union or rewrite the tags of
   its member boards. A board's tag edit cannot mutate a rotation or active run.
-- Bundled originals, including protected Color field, do not have hashtags.
-  Do not create catalog or linked-user tag overlays. An independently saved copy
+- Do not create catalog or linked-user tag overlays. An independently saved copy
   is a saved board and can have its own tags; it does not change the original.
 - Tag editing follows the existing edit/overwrite permission for its saved board
   or rotation, including its confirmation requirement. User edits are own-group;
@@ -46,6 +45,22 @@ the distinction between offline backend proof and installed release acceptance.
   UNICODE-LICENSE.txt carries the applicable Unicode License V3 notice. Runtime
   consumers use the frozen data rather than culture or SQLite collation defaults.
 
+## Database design for tag sets
+
+Each independently saved Board and Rotation can store zero through five
+distinct hashtags. Use the same admission rules for Flagship and Note and
+for content created against physical or virtual targets. Keep the normalized
+key and display spelling with the saved record. Replace the set and its
+lookup entries in one transaction under the record's expected revision.
+Enforce uniqueness per record and normalized key. Fresh HA and WPF SQLite
+schemas require an array of at most five tags in saved Board and Rotation
+metadata. Reject a sixth distinct tag atomically and preserve the prior set.
+
+Tags belong to the saved content record. They are independent of frame,
+target, publication, and Schedule occurrence records. A Rotation has its own
+five-tag capacity even when its source Boards also have tags.
+Tag storage is independent of presentation.
+
 ## Required backend behavior before release
 
 1. **Models and persistence.** Implement validated immutable tag values/sets and
@@ -60,9 +75,7 @@ the distinction between offline backend proof and installed release acceptance.
    boundaries. Provide any/all membership semantics and scoped distinct-tag
    retrieval needed by future selectors; no FTS, ranking or universal search
    language is required. Paging/cursors must bind the tag query and current
-   authority. Counts/suggestions cannot reveal peer-private tags. Queries preserve
-   stable item identity and ordering; bundled originals are never tag results.
-   Metadata-only board/rotation queries validate projected metadata in the current
+   authority. Counts/suggestions cannot reveal peer-private tags. Metadata-only board/rotation queries validate projected metadata in the current
    transaction without decoding logical board bits. Full logical payload
    validation remains mandatory at startup, full content reads and mutation
    admission. Metadata summaries do not prove that a payload can be published;
@@ -121,6 +134,5 @@ polish in WPF/HA and future macOS. It must reuse the already-shipped metadata,
 permissions, query, sync and recovery paths, with no feature-specific schema or
 carrier extension left to implement. Broader full-text/AI search is separate.
 
-Bundled tag overlays are excluded by the owner's later clarification; their
-collision policy is therefore unnecessary. Automatic merging remains prompt-free
+Automatic merging remains prompt-free
 under the existing item/origin policies, with recoverable source metadata.

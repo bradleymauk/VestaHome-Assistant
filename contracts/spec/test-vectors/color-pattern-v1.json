@@ -74,12 +74,12 @@
       "randomColors": true,
       "density": 1,
       "rows": [
-        "RVVBGROKRBYRRBYGRYKRWO",
-        "ROOYBGOWGBYOGRVVBRBWRG",
-        "YBBGWGBRGYVWBBYOGVWYOV",
-        "VWRYWYWWGROVWBVRVWOYOR",
-        "BVGRGGBWRVYVWVYBVYYBWV",
-        "BKVVGGRRRWBVYGKVKGYVKG"
+        "RVBGGROWRBORRGYYRYWRVO",
+        "ROOOGGOVGGYOGRBVGRGVRG",
+        "YBGGVYBRYOBVBGYOGBVYOB",
+        "VWRYVYVWGROBVBVRBVOYOR",
+        "GBYRGYBVRVYBWBYGBOYGVB",
+        "BWVVYGRRRVGVYGWBWYOBWG"
       ]
     },
     {
@@ -104,12 +104,12 @@
       "randomColors": true,
       "density": 0.35,
       "rows": [
-        ".RV.VB..G.RO.K.R.B...Y",
-        "R...R.B...YGR..Y....KR",
-        "W..OR.O.OY..B...GO.WG.",
-        "B.Y....O.GRV.V.....B.R",
-        "....B...W..R.GY.B.BGW.",
-        ".....G...BR.GYVWB..B.Y"
+        ".RV.BG..G.RO.W.R.B...O",
+        "R...R.G...YYR..Y....WR",
+        "V..OR.O.OO..G...GO.VG.",
+        "G.Y....O.GRB.V.....G.R",
+        "....G...V..R.GY.B.GGV.",
+        ".....Y...BR.YOBVB..G.Y"
       ]
     },
     {
@@ -119,12 +119,12 @@
       "randomColors": true,
       "density": 0.35,
       "rows": [
-        ".RV.VB..G.RO.K.R.B...Y",
-        "R...R.B...YGR..Y....KR",
-        "W..OR.O.OY..B...GO.WG.",
-        "B.Y....O.GRV.V.....B.R",
-        "....B...W..R.GY.B.BGW.",
-        ".....G...BR.GYVWB..B.Y"
+        ".RV.BG..G.RO.W.R.B...O",
+        "R...R.G...YYR..Y....WR",
+        "V..OR.O.OO..G...GO.VG.",
+        "G.Y....O.GRB.V.....G.R",
+        "....G...V..R.GY.B.GGV.",
+        ".....Y...BR.YOBVB..G.Y"
       ]
     },
     {
@@ -134,12 +134,12 @@
       "randomColors": true,
       "density": 0.5,
       "rows": [
-        "....O..B.OGY.W.O...W..",
-        ".G.....BYYK...WVV...RV",
-        "..KYWKV..KG......W..W.",
-        "K..V.O...G..B.RY.O.Y..",
-        "...O..WR.BGY....Y.O..Y",
-        "OB..WO..Y.OK.WB...R.O."
+        "....O..B.RYO.V.O...W..",
+        ".Y.....BOYW...VBB...RV",
+        "..WYVWB..WG......V..V.",
+        "W..B.O...Y..G.RO.O.Y..",
+        "...O..VR.GYO....Y.O..Y",
+        "OB..VR..Y.OW.VG...R.O."
       ]
     },
     {
@@ -149,12 +149,12 @@
       "randomColors": true,
       "density": 0.28,
       "rows": [
-        "VK......W.BV.........V",
-        "V..Y.......B...K..R...",
-        "....O..V...Y.G...YBYK.",
-        ".....VKO.....W..O....B",
-        "....GV.B...KR.....WWG.",
-        ".YB..........GKBOR.OB."
+        "BW......V.BV.........B",
+        "B..Y.......G...W..R...",
+        "....O..B...Y.Y...YGYW.",
+        ".....BWO.....W..O....B",
+        "....GB.G...WR.....VVY.",
+        ".OG..........YWGOR.OG."
       ]
     },
     {
@@ -164,12 +164,12 @@
       "randomColors": true,
       "density": 0.35,
       "rows": [
-        ".RY.RK..Y.WR.K.Y.Y...W",
-        "B...G.B...VVK..B....RW",
-        "R..VG.W.GB..O...VV.GO.",
-        "R.R....Y.ORY.R.....K.O",
-        "....R...Y..O.VG.G.OGR.",
-        ".....V...WR.WVRYW..O.B"
+        ".RY.RW..Y.VR.W.Y.Y...V",
+        "B...G.B...BBW..G....RV",
+        "R..VG.W.YG..O...VB.YO.",
+        "R.R....O.RRY.R.....W.O",
+        "....R...Y..O.VY.Y.OGR.",
+        ".....B...VR.VBRYW..O.G"
       ]
     },
     {
@@ -179,12 +179,12 @@
       "randomColors": true,
       "density": 0.5,
       "rows": [
-        "....W..Y.RKB.O.R...B..",
-        ".V.....YRYR...VKR...RW",
-        "..GVKRG..BR......W..K.",
-        "R..V.W...Y..B.KV.G.O..",
-        "...V..BW.KGG....B.G..R",
-        "YG..RY..O.VK.OV...B.W."
+        "....V..Y.RWB.O.R...G..",
+        ".B.....YRYR...BWR...RW",
+        "..GBWRG..GR......W..W.",
+        "R..V.V...Y..B.WV.G.O..",
+        "...V..BV.WYG....G.G..R",
+        "YY..RO..O.VW.OB...G.V."
       ]
     },
     {
@@ -194,12 +194,12 @@
       "randomColors": true,
       "density": 0.5,
       "rows": [
-        "....Y..V.WOR.R.B...R..",
-        ".W.....VWOV...OVV...GG",
-        "..GRRYB..WR......B..V.",
-        "V..K.B...V..W.GW.W.Y..",
-        "...B..YK.BOV....R.B..B",
-        "OW..RY..Y.WY.KW...W.R."
+        "....Y..B.VOR.R.G...R..",
+        ".V.....BVRB...OBB...GG",
+        "..GRROB..WR......G..V.",
+        "B..W.G...B..W.YV.V.O..",
+        "...G..OW.GOV....R.B..G",
+        "OV..RY..Y.WY.WV...V.R."
       ]
     },
     {
@@ -224,12 +224,12 @@
       "randomColors": true,
       "density": 0.9999999999999999,
       "rows": [
-        "OBOGYWOWGBYYKWVVRVKYWK",
-        "VKGWWKVOGBRYOYOWRBGYYO",
-        "YOBWOYOKWBROKOKGKOOOOV",
-        "YVBYBOVGKBBBBYOKWYRGWG",
-        "OKGKKBBORRRBWKOWWKYYBB",
-        "VYVBOKGKOWKKGVKBYRWWGB"
+        "OBRYOVOWYBOYWVBBRVWYVW",
+        "BWGVVWBOYGROOYOVRGYOYO",
+        "YOBVRYOWVGROWOWGWOOOOV",
+        "YBBYGOBYWGBGGYOWVYRYVG",
+        "OWGWWBGORRRBVWOVWWYYBG",
+        "BYBBOWYWOVWWGBWBYRVVGG"
       ]
     },
     {

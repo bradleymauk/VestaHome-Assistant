@@ -7,12 +7,13 @@ HTTPS/WSS-only admission in this document for Windows and future macOS clients.
 Local HTTP/WS and optional HTTPS/WSS share LAN admission; HTTPS retains normal
 certificate checks. Installed/runtime acceptance remains separate from offline proof.
 
-The owner-approved automatic owned merge contract in `connected-local-merge.md`
-supersedes this document's manual migration-choice/review UX. The v1 framing,
-repository restrictions, retained originals and compatibility guards below remain
-the description of the existing implementation; they must not be repurposed as
-an automatic owned merge capability by removing confirmations. BACK-103 owns the
-separate implementation and activation.
+[Automatic merge](connected-local-merge.md) owns current handoff and exact
+original recovery. The v1 candidate below preserves historical execution
+and validation evidence. Its manual workflow, development database formats
+and separate adoption-receipt file do not apply to fresh installations.
+Negotiating contract metadata grants no authority to adopt or merge.
+
+## Historical execution candidate
 
 Status: approved execution policies and explicitly composed candidate backend,
 2026-10-26. Installed production capability and provider activation remain gated.
@@ -234,17 +235,14 @@ installed HA/device access or the November-deferred Linux acceptance run.
 One reviewed apply plan becomes one original operation, one bounded transaction
 and one generation advance. It contains only explicit new categories and new
 independent saved-board copies. Keep-local and map-existing choices create no
-records. No overwrite, merge, rename, delete, bundled replacement, template,
-schedule, credential, physical board or publish operation is included. An empty
+records. An empty
 creation set is a local no-op; it reserves no operation and advances no generation.
 
 Before Prepare, revalidate the exact source snapshot, profile/catalog/collection
 stamp, explicit choices and immutable proposal through the retained live review.
 Bind the exact canonical command bytes to the original identity, current trusted
 registration/actor, approval epoch and original stamp. IDs must be canonical,
-nonempty, fresh and mutually unique across every new category and board. Names
-must pass the shared canonical/reserved-name rules, including installed bundled
-names and concurrent user creations. Mapping requires an active existing category
+nonempty, fresh and mutually unique across every new category and board. Mapping requires an active existing category
 at its reviewed revision; a proposed category must occur in this same command.
 
 The server checks the complete expected generation, catalog binding, identities,
@@ -351,8 +349,6 @@ A board targets either a category created in this proposal with null
 `category_revision`, or an existing category with a positive reviewed revision.
 All references to the same existing category agree on that revision, and no
 existing-category reference may collide with a newly created board ID.
-Installed reserved identities, current names/IDs, bundled records and active
-category revisions still require authoritative whole-plan validation later.
 
 `message` is the strict portable logical message v1 (6 rows, 22 columns, 132
 logical names), never provider codes. `captured` is required and uses
@@ -506,42 +502,38 @@ remain bounded by the 262144-byte candidate wire limit. The whole plaintext is
 bounded at 2097152 bytes and three JSON container levels. This private format is
 neither an imported contract nor a new HA schema or capability.
 
-`FileSharedLibraryAdoptionCheckpointStore` takes one explicit dedicated absolute
-local operation directory, original expected profile and approval epoch. There is
-no default path or production composition. It protects the complete envelope
-with CurrentUser DPAPI and a separate hashed purpose string
-`VestaHome|HomeAssistantAdoptionCheckpoint|v1`, distinct from choice drafts,
-read caches, edit recovery and credentials. Ciphertext is bounded at plaintext
-limit plus 65536 bytes. The store zeroes its temporary plaintext/ciphertext byte
-buffers after use.
+The Windows adoption checkpoint owner uses the active Library SQLite database.
+Its recovery partition binds the independently selected profile and approval
+epoch. Each original has a separate row keyed by its hashed request ID.
+The shared CurrentUser protector authenticates the workflow, binding and
+request key together with the complete checkpoint. Plaintext and ciphertext
+have separate byte limits. Temporary protection buffers are zeroed after use.
 
-Construction and a genuinely absent first-use read create nothing. First save
-requires a successful null read and a `prepared` original. Existing partial,
-corrupt, missing, reparse-point, wrong-context/epoch or locked state never repairs
-or reinitializes itself. The store retains exclusive ownership through admitted
-work and disposal. Replacement requires the exact last read/saved object, the
-exact last observed ciphertext digest and one complete legal forward successor;
-forked originals, skipped phases, regression and same-state saves fail.
+Construction and an empty first-use read create no recovery rows. First save
+requires a successful empty read and a `prepared` original. Corrupt or misbound
+rows block recovery and new work in their scope. A missing row from a previously
+observed inventory also blocks progress. The history owns an exclusive scope
+through admitted work and disposal. Replacement requires the exact last
+read or saved object, the exact observed ciphertext and one complete legal
+successor. Forked originals, skipped phases, regression and same-state saves fail.
 
-A same-directory encrypted temporary file is durably flushed before atomic rename.
-That rename is the local commit boundary. An error after it cannot prove rollback;
-failed writes invalidate save admission until explicit reread. Cancellation before
-the boundary retains old evidence; cancellation afterward cannot imply that the
-replacement was undone. Disposal drains actual worker/protection/file work before
-releasing ownership. Encrypted crash orphans are never promoted automatically.
-No file deletion, history eviction, receipt aging or reset API is introduced.
+SQLite compares the original ciphertext and saves its successor in one
+transaction. The commit is the local durability boundary. A failed write
+invalidates save admission until explicit reread. Disposal drains admitted
+worker and protection operations before releasing ownership. The adoption
+workflow never deletes, ages or evicts originals.
 
-Isolated tests use synthetic data and owned temporary paths, including ten actual
-child-process exits before/after initial save, possible Prepare, possible Execute,
-lookup and reconciled-receipt replacement. Existing operation files survive as one
-whole old or new checkpoint. An interrupted initial save remains partial and
-unusable, rather than being promoted from an orphan. This proves local checkpoint
-crash boundaries, not HA transaction crash safety or physical publication.
+Isolated tests use synthetic data and temporary SQLite databases, including
+child-process exits before and after initial save, possible Prepare, possible
+Execute, lookup and reconciled-receipt replacement. Restart admits the last
+committed checkpoint or an empty inventory if initial save never committed.
+The tests exercise local checkpoint durability without HA or a physical board.
 
 The explicit history/exchange composition below supplies placement, capacity and
 independent original-outcome verification. The coherent bundle contract below
-preserves the receipt participant; production capability activation remains gated. A matching
-whole-directory rollback cannot be detected by this ordinary file alone. Reloaded
+preserves the receipt participant. Production capability activation remains
+gated. A coherent rollback of the whole Library database still requires
+independent verification. Reloaded
 metadata never authorizes Resume, execution or replay, and does not complete any
 of those production gates. The owner-deferred Linux harness remains deferred.
 
@@ -603,9 +595,8 @@ delivery while noncooperative owned store work remains retained. Close fences
 admission immediately, cancels/drains actual owner work and disposes the store
 once. Store cleanup failure stays a payload-free failed shutdown outcome. The
 application continues to own the borrowed Resume and drains its actual transport;
-the recovery owner never disposes that connection. Original checkpoint files
-are unchanged by load, review, invalidation and shutdown. No default production
-path, runtime activation, new HA schema or capability is introduced.
+the recovery owner never disposes that connection. Original checkpoint rows
+are unchanged by load, review, invalidation and shutdown.
 
 ## Approved execution policies (2026-10-26)
 
@@ -619,8 +610,8 @@ remain those of the source; the adoption receipt records a separate commit time.
 Any conflict or exhausted ordering/receipt capacity rejects the entire selection.
 No overwrite, rename, partial application or automatic chunking is allowed.
 
-Windows recovery belongs below the VestaHome application-data HomeAssistant
-connection scope, separate from editable Library data. Loading never resends.
+Windows recovery uses a protected, connection-bound partition of the active
+Library SQLite database. Loading never resends.
 Restored evidence must be checked independently against HA; unknown outcomes
 remain unconfirmed. Unresolved evidence is never evicted to admit new work.
 
@@ -683,27 +674,25 @@ prepared/preparing/reserved originals cannot execute; dispatched/reconciling
 originals admit only an explicit non-executing lookup. A pending or failed
 lookup preserves evidence and may repeat only its exact retained lookup bytes.
 
-`SharedLibraryAdoptionHistory` composes those owners below an explicit dedicated
-root, hashes the independently chosen profile and approval epoch, exclusively
-owns the directory, checks every protected original, and enforces a caller-owned
-1..256 operation budget without eviction. Missing first-use reads create
-nothing. Missing, foreign, forked, regressed, partial or over-budget evidence
+`SharedLibraryAdoptionHistory` owns the SQLite recovery scope for the hashed
+profile and approval epoch. It checks every protected original and enforces
+a caller-owned 1..256 operation budget without eviction. An empty first-use
+read creates no checkpoint. Missing, foreign, forked, regressed, partial or over-budget evidence
 fails closed. Every unresolved original blocks new work. A restored committed
 original also blocks new work until explicitly verified with HA during the
 current owner/Resume lifetime; failed verification withdraws that confirmation.
 Unknown outcomes never become rollback claims or resend permission.
 
-`ForApplicationData` selects `HomeAssistant/Adoption` under the caller's chosen
-VestaHome data root, separate from editable Library files, but does not activate
-it at application startup. Load/select/close do not connect or send. The history
-owns stores and drains actual operations before releasing locks; Resume remains
-application-owned. The generic transport validates only bounded, correlated
+`LocalMessageLibraryService` supplies the adoption owner from the active
+Library generation. Load, select and close do not connect or send. The history
+drains admitted operations before releasing its scope, and the application
+owns Resume. The generic transport validates only bounded, correlated
 framing and has no Core dependency. Windows and Python independently validate
 complete logical proposals and original receipts.
 
 The Windows connection service retains explicitly created history and live review
-owners under that selected application-data root. Offline inventory construction
-and loading never Resume, negotiate, resend or create a missing first-use store.
+owners. Offline inventory construction and loading never Resume, negotiate,
+resend or create a recovery row.
 Live review requires explicit compatible negotiation on the retained connection;
 selection changes and re-negotiation invalidate earlier choice reviews. The
 Gateway retains the exact immutable compatibility negotiation at adoption
@@ -775,9 +764,9 @@ participants before renaming the pending marker. Partial targets stay blocked;
 the old installation and immutable source bundle are preserved. Existing restored
 schedule holds remain mandatory. Receipt fingerprints, tokens, original result
 bytes, commit times and pending state travel unchanged; restore/activation never
-resends adoption or publication. Windows recovery metadata stays in its separate
-protected connection history and requires a fresh Resume and original lookup/
-verification against the restored HA data.
+resends adoption or publication. Windows coherent recovery carries the protected
+adoption rows in its SQLite image. Restored originals require a fresh Resume and
+original lookup or verification against the restored HA data.
 
 Attribution retention includes adoption in its exact archive fingerprint and
 holds its read lock while applying a metadata-only retention plan. A newly

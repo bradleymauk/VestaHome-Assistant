@@ -12,15 +12,11 @@ from tools import import_contracts
 
 class ContractDeliveryTests(unittest.TestCase):
     def test_pinned_text_regions_match_the_explicit_import_allowlist(self):
-        contents = {
-            path: (import_contracts.ROOT / "contracts" / path).read_bytes()
-            for path in import_contracts.PATHS
-        }
-        for filename, names in import_contracts.pinned_label_names(contents).items():
+        for filename, names in import_contracts.LABEL_NAMES.items():
             path = import_contracts.ROOT / "contracts/src/VestaHome.Wpf/Resources/Text" / filename
             regions = re.findall(
                 r"^\s*#region Pinned to HA[ \t]*\n(.*?)^\s*#endregion",
-                import_contracts.canonical_label_source(filename, path.read_text(encoding="utf-8")),
+                path.read_text(encoding="utf-8"),
                 re.MULTILINE | re.DOTALL,
             )
             exports = re.findall(r"public const string (\w+) =", "\n".join(regions))
@@ -38,7 +34,10 @@ class ContractDeliveryTests(unittest.TestCase):
             {"src/VestaHome.Wpf/Resources/Text/AppText.cs": 1},
         ):
             with self.subTest(overrides=overrides):
-                document = json.dumps(original | {"textResourceOverrides": overrides})
+                document = json.dumps(
+                    original
+                    | {"textResourceOverrides": overrides, "textResourceRevision": "a" * 40}
+                )
                 with patch.object(Path, "read_text", return_value=document):
                     with self.assertRaises(ValueError):
                         import_contracts.load_lock()
@@ -55,6 +54,12 @@ class ContractDeliveryTests(unittest.TestCase):
             "textResourceOverrides": lock.get("textResourceOverrides", {})
             | {path: hashlib.sha256(changed).hexdigest()}
         }
+        with patch.object(Path, "read_text", return_value=json.dumps(reviewed)):
+            with self.assertRaises(ValueError):
+                import_contracts.load_lock()
+        reviewed["textResourceRevision"] = "a" * 40
+        with patch.object(Path, "read_text", return_value=json.dumps(reviewed)):
+            self.assertEqual(import_contracts.load_lock(), reviewed)
         import_contracts.authenticate(contents | {path: changed}, reviewed)
         with self.assertRaises(ValueError):
             import_contracts.authenticate(contents | {path: changed + b" "}, reviewed)
@@ -120,12 +125,10 @@ class ContractDeliveryTests(unittest.TestCase):
             path: (import_contracts.ROOT / "contracts" / path).read_bytes()
             for path in import_contracts.PATHS
         }
-        for filename, names in import_contracts.pinned_label_names(contents).items():
+        for filename, names in import_contracts.LABEL_NAMES.items():
             path = "src/VestaHome.Wpf/Resources/Text/" + filename
             for name in names:
                 declaration = f"public const string {name} =".encode()
-                if name == "OpenLibraryButton" and declaration not in contents[path]:
-                    declaration = b"public const string GraphicButton ="
                 self.assertIn(declaration, contents[path])
                 for replacement in (
                     b"private const string Ignored =",
@@ -184,7 +187,7 @@ class ContractDeliveryTests(unittest.TestCase):
 
     def test_settings_source_is_authenticated_but_only_reviewed_literal_names_are_generated(self):
         lock = import_contracts.load_lock()
-        self.assertEqual(lock["revision"], "956904e156513fbb87f32863045411876be8cc81")
+        self.assertEqual(lock["revision"], "d301c14b5067b82d3b9b3b8d6102c1c1ce98d3d9")
         contents = {
             path: (import_contracts.ROOT / "contracts" / path).read_bytes()
             for path in import_contracts.PATHS

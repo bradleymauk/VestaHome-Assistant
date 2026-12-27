@@ -1,5 +1,16 @@
 # Library behavior: first shared naming subset
 
+The Library title bar centers the active product filter, `Flagship` or
+`Note`, in the theme's primary text color across all tabs.
+
+On a fresh install, the Flagship and Note Libraries each show a product-sized
+[Color Field](graphic-catalog.md) as their sole bundled Board.
+
+Deleted Board browsing uses a bounded row window with verified category
+counts. Selected rows carry their restore and purge permissions, and their
+exact revisions fence writes and original-outcome recovery. Color Field is
+protected and cannot enter Deleted.
+
 ## Record name navigation
 
 Saved/Deleted Boards and Rotations accept committed printable name input from a
@@ -78,6 +89,11 @@ beside a failed read and keep manual refresh in the relevant screen menu.
 This supersedes the earlier footer Refresh placement. Refresh retains dirty
 drafts where valid, clears unauthorized captures, and never repeats mutations
 or publication; uncertain operations keep their original-result lookup path.
+Saved and Deleted expose **Refresh Library** with failed list reads. Enable the
+action when the current authority permits a new read. Connection settings and
+original-outcome review remain available through their existing recovery controls.
+When Library recovery owns the reconnect action, its panel replaces the
+ordinary Library connection notice on that surface.
 
 ## Advanced source editing
 
@@ -122,9 +138,17 @@ while text fields, selects and editable content retain their own keys. Enter in
 an eligible Saved metadata form invokes its existing Save once; composition,
 repeats, modified keys, busy/retired forms and unresolved originals cannot submit.
 
-Saved action columns size to all visible actions (46px trash, 46px pencil,
-138px primary, two 8px gaps). Category text is ellipsized within its own column
-and cannot extend behind actions. The built-in rotation root is displayed as
+Saved Board and Rotation rows use the shared record header in each app. The
+desktop header reserves 150 units for category metadata, including 26 for the
+privacy badge. WPF Saved and Deleted headers reserve 205 units for this column
+in both Board and Rotation rows. The action column reserves its measured width when the controls
+are hidden by multi-selection (246 units for 46-unit trash, 46-unit pencil,
+138-unit primary, and two 8-unit gaps). Hidden controls cannot receive focus or
+input. Category text is ellipsized within its column and cannot extend behind
+actions. The shared card uses one separator between rows. Rotation previews
+fit within each record, and the occurrence focus ring remains unobscured.
+Selected Deleted Board Restore uses the window background and accent border
+without requiring hover. The built-in rotation root is displayed as
 Saved in navigation, forms, paths and reassignment copy; its persisted name
 Rotations and stable identity remain unchanged.
 
@@ -152,23 +176,13 @@ retain a correctable draft. Changed authority/revision/session cannot redirect a
 edit. An uncertain submitted draft is retired and only its original receipt can
 be resolved; no replay is introduced.
 
-Color field is a permanent protected bundled board: omit edit/delete buttons and
-context menus, reject direct deletion, and move it to Saved when its category is
-deleted. Other bundled originals retain immutable names. Carousel Edit applies
-only to saved boards and replacements and opens their name editor. Cancel before
-save discards a Saved draft. Settings category editing likewise shows cancel
+On first use, Saved has no user-created Boards. The protected Color Field
+remains available under Color in both products. An independent copy follows
+the ordinary naming, category, publication and lifecycle rules for user
+Boards. Carousel Edit opens the selected saved Board's name
+editor. Cancel before save discards a Saved draft. Settings category editing likewise shows cancel
 before a right-aligned save in fixed action slots so the count does not shift.
 The individual `delete` and `overwrite` actions use lowercase in both products.
-Bundled preview badges retain their normal size independently of preview scaling.
-
-The approved connected-role design in
-`connected-computer-roles-and-privacy.md` strengthens Color field protection:
-no actor, including Admin or the HA controller, may overwrite, delete/hide/purge
-or re-categorize it. Category deletion/merge that would move it must be rejected,
-including indirect import/bulk paths. The move-to-Saved behavior above is the
-standalone/older-format baseline. The fresh schema-seven guarded backend now
-enforces the connected invariant, as defined in `connected-library-v2.md`.
-TODO.md tracks client/runtime/UX rollout.
 
 ## Saved and Deleted empty presentation
 
@@ -202,9 +216,10 @@ Only tab transitions conceal old rows; verified deferred refreshes retain their
 current frame, selection, focus and scroll. Rotation publication mode selects
 Publish or Schedule for the primary action; choosing a mode does not execute it.
 
-The exact shared English empty messages are `no saved boards` and
-`no deleted boards`, lowercase with no terminal punctuation. Both products pin
-these literals with regression tests. Display the applicable message centered
+Use `no [product] [records] in this category` in an empty category,
+`no saved [product] [records]` in the empty Saved collection, and
+`no deleted [product] [records]` in the empty Deleted collection. Substitute
+`Flagship` or `Note` and `boards` or `rotations`. Display the message centered
 horizontally and vertically inside the collection surface, in secondary text,
 not beneath it. Show it only for a successfully loaded empty view; loading and
 failure feedback must not imply the store is empty. This is presentation only,
@@ -213,10 +228,19 @@ not a storage, paging, recovery or synchronization change.
 ## Bulk deletion presentation
 
 In both WPF and HA, changing record-list pages clears selection, range anchors
-and prior-page action targets. Never carry a selection or Shift range into a
+and prior-page action targets. Switching Library tabs, Board/Rotation sections,
+or categories clears selection and range anchors even when the same record
+appears in the destination. Never carry a selection or Shift range into a
 different page. This applies to actual page transitions; scrolling or incremental
 loading within a continuous list is not a page transition. Verified bulk batching
 and original-outcome recovery retain their existing authorization and receipt checks.
+WPF holds foreground Library admission through each large selection's verified
+write sequence, then releases it before refreshing the visible rows. Rotation
+previews use their own admission and verify the current snapshot before display.
+When a WPF action queues behind an admitted preview, its handoff reservation
+ends with that projection. The action uses its own admission after rechecking
+the captured selection and authority. The record category and section stay
+fixed while that action is queued so navigation cannot change its target.
 
 Scheduled, Saved and Deleted rows hide individual actions during a multi-selection
 while retaining their layout space. Returning to a single selection restores
@@ -249,11 +273,10 @@ time as HA; carousel positions and alphabetical names are not substitutes. Rotat
 summary reads carry dates without hydrating occurrence messages. Undated records
 sort last, and equal dates use canonical identity order.
 
-An explicit local catalog-format upgrade preserves Library identities, contents,
-links, receipt state, ordering and Current, including undated legacy deletions.
-It requires a verified pre-upgrade backup and never executes pending operations.
-Rollback of that format change must refuse any later content, metadata or receipt
-change rather than overwrite newer work. Startup never silently upgrades or resets.
+Create the [current Library layout](release-compatibility.md) on first use.
+Reopening an existing store verifies its identity and preserves links, receipts,
+ordering and Current. Reject unsupported or incomplete storage without converting,
+resetting or replacing it. Startup cannot replay pending writes.
 
 Save Board and the inline Saved row share a category dropdown ending with an
 orange divider and a centered `add` action styled like Add Board, with no idle
@@ -267,8 +290,8 @@ category creation persists the category and selects it only in the draft; the
 board does not move or rename until explicit row Save. Stale/conflicting row
 changes must not be silently rebased or overwritten. Nothing is published.
 
-`restore all bundled` belongs at the far left of the Library window footer;
-selection-specific commands remain at the right. Library action-row trash
+Selection-specific commands belong at the right of the Library window footer.
+Library action-row trash
 buttons use the shared icon width, independent of which tab owns them.
 WPF Saved and Deleted show the inline board preview for a single selected row.
 An Admin can reorder shared board categories directly on the WPF Boards and
@@ -278,19 +301,82 @@ runs and uses the authoritative order when the write settles. All categories
 and Saved remain pinned. The Saved Boards and Rotations rails remember their
 own categories. The first opening of Saved Rotations selects All Rotations.
 
+### Add Library category popup
+
+Boards defines the Add Library category popup for Boards, Rotations, Saved,
+drop-to-create, save pickers and Settings. Use a 420-unit desktop card, the
+Category name field, inline validation, and right-aligned cancel and add
+actions. Show “Category already exists” while typing an existing name,
+including capitalization or surrounding-space differences. Keep the dialog
+open, disable Add and block Enter until the name changes. A category created by a
+concurrent client is still rejected by the authoritative writer. Cancel and
+Escape leave the invoking draft and saved records intact.
+Enter in the name field invokes the enabled Add action once. A held key or
+an input-composition confirmation does not submit the category.
+
+### Saved category drag parity
+
+The Saved pointer preview represents the grabbed board or the first board of
+the grabbed rotation, including for a multi-selection. Presentation-only
+preview reads retire with the gesture. Add category rejects existing sibling
+names using the Library name comparison and keeps the dialog open for
+correction. Authoritative category creation and receipt verification still
+precede any item move.
+
+In WPF and HA, Saved supports dragging one or multiple selected Boards or
+Rotations into another category of the same kind. Dragging a selected member
+preserves the current multi-selection; a normal click still replaces it.
+Action buttons and editing fields retain their own input. All is a filter,
+never a destination. The protected Saved category accepts moves but cannot be
+drag-sorted; it remains last. Empty categories remain visible as destinations.
+
+Both Saved expanders support the same category sorting as their Browse rails:
+board order follows the authoritative category owner, while rotation order is
+the existing computer/browser-local identity preference, never reparenting.
+Each expanded section has an `add category` button/drop target fixed below its
+scrolling category rows. Clicking creates a category only. Dropping captures the
+exact selection, asks for a name, verifies creation, then moves those same
+revisions into the verified new destination. Cancel sends no write. An admitted
+category remains if the subsequent move cannot proceed.
+
+The gesture is scoped to its original view, section, category, connection and
+authority. Before the first move, verify every selected record; subsequent
+bounded writes use fresh admission and exact expected revisions/generations.
+At most 1,000 loaded identities belong to one gesture. Stop on stale authority,
+revision conflict, cancellation or an uncertain receipt; preserve committed
+prefixes and the original recovery owner without storing/replaying a suffix.
+Pending move rows are hidden. Escape, drag cancellation, navigation, close and
+retirement clear gesture marks and unsubmitted category drafts. In WPF, switching
+Library tabs after a Saved drop is admitted leaves the batch running with fresh
+admission for each write. Preview refresh stays with the active view.
+In WPF and HA Deleted, the protected Saved category is last in both the Boards
+and Rotations filters and appears only when it contains deleted records.
+Moving changes category metadata only, preserving content/definition, identity,
+name, privacy and unrelated metadata under the existing write contracts.
+
+For connected Saved moves of two or more items to an existing category, WPF
+Debug and HA debug logging record one redacted summary. Measure elapsed
+milliseconds from the accepted drop through the first and last verified
+receipts and settlement, with requested and verified totals and a settled or
+incomplete outcome. Record the first render opportunity for final category
+counts when the applicable rail is available. The render value is null when
+the counts cannot be observed. It does not measure monitor presentation.
+For a matched performance sample, use the same records and start and
+destination categories, wait for settlement between runs, and leave the
+category rail visible. Use the per-stage WPF timing log and HA's
+`?vestahome_timing=1` console markers for prepare, receipt and refresh attribution.
+
 The Library's Graphics navigation and related visible references are now Boards,
 preserving existing capitalization; technical preset/command identifiers stay
-unchanged. Deleted bundled previews carry the same lower-left app badge as their
-carousel thumbnails. Their row header also shows an app icon and `bundled` at the
-right, whether collapsed or expanded. The far-left `restore all bundled` button
-includes that app icon before its label. Manage window titles are `VestaHome
+unchanged. Manage window titles are `VestaHome
 Schedule` and `VestaHome Assistant Schedule`. The November 4 refresh update above
 supersedes the earlier visible left-footer placement: menu fallback and inline
 Retry replace routine Refresh buttons. It is not a navigation tab.
 HA Saved selection and keyboard
 focus enclose the whole row, while nested editors/actions retain their own input.
 Add category uses a dotted drag affordance and dotted outline/filled drop target.
-WPF keeps the current category selected after a board drop. A board with
+WPF keeps the current category selected after a board drop and returns keyboard
+focus to that category when the Add category dialog closes. A board with
 pending sync cannot start a drag or be dropped if sync starts mid-gesture.
 In connected WPF, dropping a board on Add Category opens the category dialog
 when the current user can both create a category and move that board. Confirming
@@ -317,6 +403,18 @@ requires user confirmation, WPF releases priority during review and reacquires
 it for commit. Receipt verification, pending original recovery, and the
 verified full refresh fallback still apply.
 
+An unlinked Saved Board rename and category change commits together. HA updates
+the exact SQLite metadata row, preserving the stored frame and tags. It may
+return the single changed Board in the verified receipt delta. WPF checks
+both permissions and the requested destination, preserves the exact frame
+and ownership, and updates the Saved row and category counts. Linked edits
+can affect the original and use the verified full refresh. Original lookup
+returns the stored outcome even when a delta is unavailable.
+The paired Note Saved window uses the same receipt identity and generation
+proof for a rename or a combined rename and move. It applies the updated row,
+preview and category counts together when the existing window still has a valid boundary. Otherwise it reads the affected
+page again under current authority.
+
 Once a second distinct carousel move or soft delete is accepted into the WPF
 board or Rotation Browse queue, its workspace keeps new background merge applies
 deferred across transaction and notification handoffs. Each item retains its own
@@ -327,6 +425,32 @@ The extra scope ends when the queue drains, cannot proceed under its current
 authority/review/recovery state, is cancelled/invalidated, or is disposed. A later
 dispatch must revalidate the existing captured intent; recovery never resumes
 or resends a retired burst.
+
+Switching Library tabs during an admitted Saved Board or Rotation move keeps
+the captured batch running while authority, target revisions and receipts remain
+valid. WPF retires the old presentation and loads the destination through its
+normal read owner. In Saved and Deleted, the Boards and Rotations expanders
+and their category rails also accept navigation during the move. HA loads
+the latest tab, expander, or category choice between verified receipts on
+the same carrier, before admitting the next item. Reopening the source
+rebuilds it from verified data.
+An active Saved destination shows individually verified moved rows as they
+settle. The incremental projection uses committed Board content or a verified
+unchanged Rotation definition under the current authority. Keep unresolved
+rows out of the destination. Where a verified row projection is unavailable,
+the final authorized read supplies it and reconciles the complete list.
+Visible Saved category counts continue to advance after verified receipts
+when the user changes category. Saved row actions remain disabled during
+the batch while ordinary browsing stays available.
+HA highlights a requested Board category immediately and can filter a complete
+verified All categories window while the new read waits. When that window
+cannot answer the request, show loading. The pending projection cannot submit
+row actions. Saved and Deleted reads interrupted by a changing peer generation
+restart at the first page with bounded backoff and the same authority.
+An overlapping background observation can wait for
+a foreground projection read under the same cache, lease and policy scope.
+The observer rechecks authority and reads only a verified cache entry; a failed
+foreground read supplies no result or authority to the observer.
 
 WPF captures the selected board, its revision, and submitted edit values
 before waiting for a Library refresh. Rename, category edits, privacy, delete,
@@ -347,8 +471,9 @@ verification or recovery and does not require a full Library refresh.
 
 Save Board captures the submitted content, name, category, privacy choice,
 and source before waiting. A name lookup uses that submission throughout.
-Closing the editor before lookup completes withdraws the submission. Explicit
-overwrite and confirmation apply to the captured board revision and review.
+Closing the editor before lookup completes withdraws the submission. Saving a
+duplicate name prompts for explicit overwrite of the admitted existing board.
+Confirmation applies to the captured board revision and review.
 
 A rotation create or overwrite can return an authorized metadata delta with
 its verified receipt. A content overwrite that creates a recovery copy
@@ -374,11 +499,16 @@ first-click selection read to finish, but must discard the shortcut if its row,
 session, view or generation becomes obsolete. Activation never publishes,
 schedules, saves, restores or deletes Library content.
 
+While WPF awaits an admitted carousel move in the same workspace, another
+exact, currently verified Board preview remains available for local draft use.
+The moving Board and queued targets remain blocked. If the move leaves an
+unresolved original, the existing recovery guard blocks draft use until the
+original is settled.
+
 ## Naming scope
 
 HA-003 adopts this bounded naming subset for the user-saved Library design.
-It is not the content-sync protocol, a SQL schema, a bundled-catalog manifest or
-evidence of implemented Windows/HA synchronization. Existing Windows behavior is
+Existing Windows behavior is
 the compatibility baseline; neither runtime may silently substitute locale rules.
 
 ## Naming version 1
@@ -410,13 +540,9 @@ that is deliberately not trimmed. Consumers use the expectations directly.
 
 ## Library namespace and mutation requirements
 
-Library presentation uses lowercase `edit` and the protected bundled label
-`Color Field`. HA board context menus offer only `edit` and `delete` for saved
-boards/replacements. Bundled originals offer only `delete`, and protected Color
-Field has no context menu. Board menus omit Move to new category and Item up/down;
-category organization remains separate. Carousel name editing opens a name-only
-popup for the selected saved board or replacement; bundled originals cannot be
-renamed. Saved rows use the direct name/category form described above. Carousel
+HA board context menus offer only `edit` and `delete` for saved
+boards/replacements. Board menus omit Move to new category and Item up/down;
+category organization remains separate. Saved rows use the direct name/category form described above. Carousel
 name-only Save validates the existing namespace and retains the captured date
 and board contents. Cancel/Escape discards that draft; Enter saves it.
 
@@ -437,18 +563,106 @@ the private content. HA History omits the selection
 instruction, preview caption and selection-count caption. Selected and focused
 HA board rows enclose their action buttons within the whole-row treatment;
 scrollable lists reserve balanced horizontal space for the scrollbar.
+A carousel scrollbar owns its thumb, track and arrow gestures. Using the
+scrollbar leaves row selection and item drag admission alone.
+In WPF Saved and Deleted, Ctrl+A selects eligible Boards or Rotations in the
+current category after all matching pages have been verified. Connected Board selection
+loads metadata in bounded pages and uses the same cap for Flagship and Note.
+Apply the selection only if its original scope, selection and keyboard focus
+still match. A cold catalog can hand off to a verified editing snapshot for
+the exact same generation and authority.
+Ctrl+A selects eligible records in multi-select Library, Scheduled and History
+lists. Text inputs and single-select lists retain their native behavior.
+A loaded rotation with zero board entries displays `no boards included`
+centered in the carousel space.
+HA Saved Board pencil and Rotations Browse copy actions use selected-row
+contrast without requiring hover and return to their idle styling on deselection.
+HA Deleted Boards uses the primary style for Restore.
+Collapsed Saved and Deleted board rows show privacy, synchronization and
+category name in that order. Keep the badges and category out of the action
+column. WPF reserves three additional logical pixels after the synchronization
+badge. Wrap the name to two lines, then use an ellipsis. The tooltip shows the
+full name.
+During a WPF Saved category move, row actions keep their reserved space and
+stay disabled through verified settlement. The record viewport remains
+scrollable and category navigation remains available. Board categories filter
+the verified projection immediately. A newly selected rotation category loads
+after the admitted move settles. In HA, Up and Down can still select loaded
+Saved and Deleted rows. Returning to Saved keeps the captured moving rows
+hidden. Valid moves retain the reviewed scope, and uncertainty stops the batch
+and exposes recovery for the original operation.
+Connected WPF Saved moves release foreground Library admission between items.
+Each committed delta is verified against fresh authority. Intermediate verified
+deltas can stay in memory. The final move and full-download fallback persist
+the verified projection through the normal cache owner.
+For HA Saved moves without a separate confirmation, the prepared reservation
+binds the reviewed policy revision as well as the collection and generation.
+The transaction rechecks the reservation's policy, item revision and authorization
+before executing. This permits one fewer client policy read per item while
+retaining receipt verification and original-only recovery.
+Saved category drops update the source and destination counts as each move is
+verified, before preview hydration or the final catalog repaint. Failed or
+uncertain moves do not increase the destination count.
+This applies to Board and Rotation drops started by either HA or WPF. Both
+clients keep Library tabs, expanders, and category navigation usable during the
+move. A newly opened view shows its verified categories, counts, and rows as
+soon as they are available. Preview hydration follows independently. A
+pending preview cannot block navigation, row paint, or the next move receipt.
+When the same authority and row revision still apply, retain the verified
+preview while refreshing. An overtaken read must retry under the current
+navigation scope without a whole-view blank, a manual Refresh Library prompt,
+or a connection-state change. Authority loss, true disconnection, and an
+uncertain write still take their normal recovery paths.
+
+While a bulk move owns foreground admission, clients may fill a bounded
+visible Rotation page progressively. Each preview read binds the current
+policy and the exact Rotation revision in one server transaction. An unrelated
+Board write does not invalidate that proof. Clients discard replies for retired
+navigation or replaced rows. A preview reply authorizes display. Actions still
+require the current collection and the usual write and receipt proofs.
+
+In WPF Saved and Deleted, the Library scroll viewport retains a next-page
+request while the current metadata projection is pending. Switching tabs,
+changing categories, or scrolling away retires that request. When the verified
+projection is ready, its category count determines whether to extend the
+visible window. A pending preview does not delay that extension.
+
+HA Rotation browsing reads its category and row metadata together in a bounded
+Library observation. Oversized results continue with ordinary checked cursors.
+The browse request can retry or retire independently of tab navigation. An
+overtaken Rotation cursor is a retryable stale page.
+
+During Rotation category moves, opening a Board view can publish counts,
+rows and previews from an authorized Board snapshot. Saved and Deleted Board
+expanders use the same read boundary as the main Boards view. Rotation
+receipts do not change Board category membership. The client still requires
+current authority and an exact target proof for any Board change.
+
+One verified Library update feeds the view projections. HA can share an
+active Rotation metadata snapshot and its in-flight request between the main
+Rotations view and Saved Rotations when collection, policy, session and
+generation match. Deleted admission remains separately scoped. A move
+receipt is recorded once and can be projected onto an older compatible
+view. A snapshot that already includes it cannot count it again. WPF's
+connected Board views use the shared authorized Board membership, and
+connected Saved counts are derived from the verified Board or Rotation
+snapshot after each receipt. Each view owns its filters, selection, scroll
+position, and bounded preview loading. Browse metadata does not grant
+permission to change an item.
 Deleted uses the Saved row's name, indented date and category placement. Its
 second line is `deleted: ` followed by the local deletion date/time (empty when
-no deletion timestamp is known). Category, bundled origin and action controls
-are vertically centered. The bundled icon/label ends 35 DIPs before the trash
-action in WPF and 25 CSS pixels before it in HA. Saved and Settings category editors give cancel a contrasting surface
+no deletion timestamp is known). Saved and Settings category editors give cancel a contrasting surface
 and visible border, with sufficient action width to show its complete label.
 WPF category dropdown add rows use the board dropdown's orange divider,
 centered orange link text and transparent idle surface. The add action is a
 footer outside the scrollable category items.
 
-Category name editors save on Enter; Settings category rows also enter edit mode
-on double-click. A rejected duplicate keeps the draft open and gives its name
+Category name editors save on Enter. In a manageable Library category rail,
+Edit in the context menu opens the row's inline rename editor. The Boards rail
+also supports a left double-click to rename. The context menu offers Edit and
+Delete for eligible rows. Ordering
+continues to use the surface's existing ordering gestures. Settings category
+rows also enter edit mode on double-click. A rejected duplicate keeps the draft open and gives its name
 field a red border and red focus treatment. Save Board and Add Library category
 use the same field error treatment. Typing clears the stale field error. HA
 Saved editors omit visible Name/Category headers while retaining accessible names.
@@ -500,6 +714,12 @@ execute a template or publish as a side effect.
 
 ## Confirmation and field-feedback presentation
 
+In WPF Library action dialogs, unmodified Enter invokes the enabled primary
+action once, including from Cancel within a confirmation. The visible record
+deletion review also owns Enter if focus has returned to the containing window.
+Required confirmation inputs and command admission still apply. A nested editor
+or menu retains its own keyboard behavior.
+
 Carousel rename is headed `edit board` in both products, independently of the
 physical Vestaboard settings editor. Name collisions use the current WPF owner
 copy, pinned in HA's local presentation labels; imported/generated contract
@@ -515,6 +735,29 @@ with ordinary singular/plural grammar. Both show the exact selected board names
 as bullets without a saved-board suffix. WPF summaries bind to the staged
 selection, retain it while the current selection changes, and clear on cancel
 or completion. Existing original protection, recovery and mutation guards remain.
+A confirmed selection carries approval into each admitted exact batch. If the
+server asks for confirmation on a single Delete without an existing review,
+show the exact review before retaining a durable client original or dispatching.
+After the client observes a newer Library generation, the older window may
+seed a verified refill. It cannot admit a write. A committed receipt still
+settles its original, and the current view can adopt its verified delta.
+When an unrelated Saved move advances the Library, a reviewed Deleted Board or
+Rotation mutation may use the new generation after verifying the same authority
+and unchanged captured targets. In both apps a Deleted action can wait for an
+admitted Saved move to settle. Permanent deletion presents its own confirmation
+and dismisses it immediately on confirmation. Tab navigation remains available
+while the confirmed action waits. HA admits one recovery intent during a Saved
+move and continues tab reads between verified receipts on its existing carrier.
+HA may also queue one disjoint ordinary Deleted Board action behind an active
+single Restore. A changed target, retired session or unresolved original stops
+dispatch.
+
+Desktop record lists share row geometry, focus paint and reserved action space
+within each app. Each row supplies its metadata and preview. Focus and
+selection keep the action slot in place. Extended selection uses plain click
+to replace, Ctrl-click to toggle and Shift to extend from the anchor.
+Each collection supplies its operation eligibility. Board Browse tiles and
+rotation occurrence carousels retain their tile layouts.
 
 History deletion is headed `Delete history?` and says `This permanently removes
 the selected publishes from history` in both products. Schedule/Deleted
@@ -522,9 +765,10 @@ confirmations retain their own heading and description. WPF Schedule uses a
 calendar with an X for canceling a publish. The confirmation says
 `Cancel publish?` and `Cancel the 1 selected publish?`, with a plural prompt for
 bulk selection. The actions are `keep publish` and `cancel publish`.
-The missed-publish reason shares the horizontal center of the board or carousel
-preview in a separate row between the header and preview. A successful schedule
-edit briefly shows a white checkmark on green on the row's Edit action. Board
+In connected WPF and HA, the missed-publish reason appears beneath recurrence
+and status in the schedule row's metadata, including when the preview is
+collapsed. A successful schedule edit briefly shows a white checkmark on
+green on the row's Edit action. Board
 Save, Rotation Save and Test Connection use the shared confirmation
 treatment. Board Save shows it on the main window button after the save completes.
 Routine read refresh follows the menu/Retry rule above rather than requiring a
@@ -545,6 +789,23 @@ name. Paragraphs preserve WPF help-copy line breaks. Clicking outside an idle
 inline Saved/category edit cancels its draft without persisting or consuming the
 destination action; admitted/unresolved work and nested category dialogs retain
 ownership. Settings Vestaboards retain local selection and whole-card focus.
+In WPF and HA, the Saved board and rotation pencil replaces the edited row
+with an inline Name and Category form. Cancel and Save sit in their own
+right-hand action area, vertically centered on the fields. In Rotations Browse,
+Delete invokes the selected row's delete action and Enter invokes its edit action.
+A focused editor or an explicitly focused alternate action retains its own keys.
+Leave room for the category picker and hide the
+ordinary row glyphs and category label while editing. A whole-rotation drag
+uses the first board in the definition when available. Reordering one board
+within a rotation uses the grabbed board.
+Duplicate names in the record's ownership namespace keep the inline draft
+and category intact, focus the name field, and show one thick red outline
+on the field and one on the row without a message or stacked accent rings.
+Connected namespace and retained-record rules are defined in
+[Connected Library v2](connected-library-v2.md). The Saved category picker
+uses the same divider and Add action as the save form. Adding a category
+selects it in the retained draft. Saving the row remains a separate action.
+The picker trigger keeps its surface on hover, and Cancel stays outlined.
 Settings category edits highlight the whole row, report name errors with red
 field focus and retain keyed rows through confirmed reorder refreshes. Motion
 respects reduced-motion preferences; no optimistic mutation or replay is added.
@@ -559,6 +820,67 @@ History and Schedule carry the last known saver captured with the board
 content independently of the publisher. Draft edits, undo, redo and target
 draft restore carry that saver with the content. Unattributed replacement
 content clears the previous saver.
+On a cold connected WPF read, Boards, Saved, and Deleted can show an authorized
+first page and category counts before catalog continuation or command snapshot
+verification finishes. The first page contains at most 32 records per view.
+Boards starts in rank order and Saved and Deleted start newest first. Exact
+Board frames may fill independently. The continuation and complete command
+snapshot still use the same collection, policy, and generation checks.
+The Flagship cold reader consumes the category pages returned with the first
+Board and Saved pages. It requests only outstanding category continuations,
+or a category page if the transport omitted the embedded page. A verified
+empty Deleted list needs no item read. WPF also reuses a complete Deleted
+page in the command snapshot when HA supplies the catalog ranks. Deleted
+continues to display newest first. Receipt positions use catalog rank order.
+A partial page or missing rank proof for multiple records keeps the scoped
+rank read.
+
+### Bounded background prefetch
+
+Home Assistant and WPF show the first authorized metadata window and verified
+category counts for Boards, Rotations, Saved, and Deleted. Selection and
+visible previews can load as soon as their metadata is available.
+
+After that first window, the active view may warm one next metadata page and
+a bounded batch of nearby previews. Prefetch stops at that boundary until
+navigation makes a new window active. A foreground selection, edit, bulk
+action, or original lookup takes priority over queued warming. An admitted
+prefetch may drain, but it cannot publish into a retired view. Prefetched
+data can satisfy a foreground request without another read when its proof
+still matches.
+
+Key cached pages to the active authority, product, view, filter, ordering,
+and cursor revision. Reuse a frame or Rotation definition only at its verified
+record revision and under current display permission. Cancel queued work on
+navigation, discard retired replies, and retire unauthorized cache entries on
+connection or policy change. Verified move, delete, and restore deltas update
+loaded rows and counts. Discard a continuation if the change invalidates its
+anchor. Keep exact command authorization and original recovery independent
+of prefetch and cache residency.
+
+### Verified restart cache
+
+Paired WPF keeps a small protected cache per HA pairing for Flagship and Note.
+Store the first authorized Library pages, verified category counts, and a
+bounded set of previews. Key each entry to the collection, authorization
+scope, product, view, filter, ordering, and generation. Keep speculative pages
+in memory until a view consumes them.
+
+After a restart, verify the current HA session and policy before displaying
+cached paired content. Matching generations can render directly. A newer
+generation can catch up by applying verified deltas to the cached generation.
+Update counts and loaded records together, and refill visible windows whose
+cursors are invalidated. If the delta is unavailable or the authority no
+longer matches, fetch the first authorized window and its counts. Writes,
+selection reviews, and original-outcome recovery still require their exact
+server proofs.
+
+During the paired Flagship edit-snapshot fallback, an older protected
+snapshot under the same verified policy can supply Board frames. Fresh
+metadata must confirm the exact record revision, category, name, lifecycle
+state, and ownership before reuse. Only the live catalog supplies rows and
+counts. Reads for changed and missing frames use the current generation.
+
 Connected Library board reads may include last-saver display metadata. Content
 saves stamp the admitted server actor and save time without changing ownership.
 Metadata edits retain that stamp, and overwrite recovery retains the previous
@@ -582,10 +904,15 @@ Category picker and reserve a fixed-height error area below the row. Standalone 
 and Rotation forms omit Private entirely and retain the fixed error area. New
 content defaults unchecked. Controls disabled by current authority explain why
 in a tooltip, including when disabled. This presentation change is WPF-only;
-HA's controller interface remains public-only.
+ordinary HA controller creation remains public. The controller can manage
+private records without releasing them or taking ownership.
 
 Connected Board creation/copy uses the existing linked-group private flag and
-authority. Copies retain their existing private default; overwrite retains the
+authority for both Note and Flagship. Copies belong to the copying group
+and inherit the source's visibility unless the creator explicitly changes it.
+Only the warned public peer overwrite transfers ownership under the
+[shared role rules](connected-computer-roles-and-privacy.md#3-permission-matrix).
+Overwrite retains the
 target's private flag and locks this checkbox, with separate Library privacy
 editing unchanged. A new unchecked default never publicizes an existing private
 target. Standalone Board records currently have no privacy field; no Private
@@ -594,7 +921,7 @@ merge defaults.
 
 WPF connected board context menus, including the Rotation editor's source-board
 carousel, add a divider and checkable `private` action for saved boards.
-Standalone and bundled board menus omit both. The Boards menu centers `delete`
+The Boards menu centers `delete`
 and retains the checkbox alignment for `private`.
 The flag reflects the admitted record; toggling calls the existing SetPrivacy
 operation directly, without opening Save or replacing content/identity. The

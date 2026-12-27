@@ -14,14 +14,11 @@ for linked computers, removal of Publishing/Scheduling switches, and a userless/
 computerless HA controller. Private content is hidden in HA too. HA directly
 performs warned/confirmed linking and migration. Versioned role/library/identity/
 scheduling backends now implement those requirements through explicit composition.
-Legacy flags and version-one frames remain separate; they are not reinterpreted
-as roles. Normal setup/UX activation follows the root TODO's consolidated slice.
-No migration of unreleased development stores is required or implied.
+Legacy flags and version-one frames confer no roles.
 
-The explicit role-bound backend is now defined in `connected-library-v2.md`.
-It uses fresh schema-seven content and version-two group roles, and refuses
-legacy unguarded mutations on that content. Default setup/UX is not silently
-activated by these backend APIs; fresh activation may reset development stores.
+[Role-bound Library](connected-library-v2.md) governs first use and reopening
+the current database and registered version-two role policy. Existing stores
+are never reset or migrated. Unguarded mutations are refused.
 
 VestaHome Assistant owns its Shared Library inherently. There is no separate
 Library enablement wizard or per-computer Library switch. Each approved computer

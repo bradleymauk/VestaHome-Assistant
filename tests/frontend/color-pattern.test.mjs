@@ -4,14 +4,10 @@ import {readFileSync} from 'node:fs';
 import {PATTERN_COLORS,createColorPattern,ColorPatternState} from '../../custom_components/vestahome/frontend/color-pattern.js';
 
 const vectors=JSON.parse(readFileSync(new URL('../../contracts/spec/test-vectors/color-pattern-v1.json',import.meta.url),'utf8'));
-// The pin supplies inputs, placement and solid colors. Retire these frozen draws
-// with the authenticated import of the seven-color vectors.
-const draws=JSON.parse(readFileSync(new URL('../fixtures/color-pattern-random.json',import.meta.url),'utf8'));
 test('Browser generator independently matches every cell of both products in all seventeen cases',()=>{
   assert.equal(vectors.schemaVersion,1);assert.deepEqual(PATTERN_COLORS,vectors.palette);assert.equal(vectors.cases.length,17);
   for(const {id,color,randomColors,density,seed,rows:pattern} of vectors.cases){
-    let draw=0;
-    const expected=[...pattern.join('')].map(symbol=>vectors.legend[randomColors&&symbol!=='.'?draws[seed][draw++]:symbol]);
+    const expected=[...pattern.join('')].map(symbol=>vectors.legend[symbol]);
     if(randomColors)assert.equal(expected.includes('Black'),false);
     for(const [product,rows,columns] of [['Flagship',6,22],['Note',3,15]]){
       const message=createColorPattern({color,randomColors,density,seed},product);

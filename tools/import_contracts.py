@@ -69,25 +69,6 @@ LIBRARY_NAMES = ROOT / "custom_components/vestahome/domain/_library_names.py"
 UI_LABELS = ROOT / "custom_components/vestahome/frontend/shared-labels.js"
 UI_RESOURCES = ROOT / "custom_components/vestahome/frontend/settings-resources.js"
 GRAPHIC_CATALOG = ROOT / "contracts/spec/graphic-catalog-v1.json"
-# Reviewed for the next authenticated AppText promotion. The current lock
-# must still reproduce its exact label set until the Windows source is committed.
-QUIET_HOURS_PROMOTION = (
-    "QuietHoursHelp",
-    "SharedQuietHoursReadOnly",
-    "SharedQuietHoursReview",
-    "SharedQuietHoursReviewHelp",
-    "SharedQuietHoursConfirm",
-    "SharedQuietHoursPending",
-    "SharedQuietHoursMissing",
-    "SharedQuietHoursSession",
-    "SharedQuietHoursSaved",
-    "SharedQuietHoursDisabled",
-    "SharedQuietHoursConflict",
-    "SharedQuietHoursConflictApproved",
-    "SharedQuietHoursApproved",
-    "SharedQuietHoursScheduleTitle",
-    "SharedQuietHoursApproveSchedule",
-)
 LABEL_NAMES = {
     "AppText.Rotations.cs": (
         "RotationEdit",
@@ -121,6 +102,21 @@ LABEL_NAMES = {
         "QuietHoursStart",
         "QuietHoursEnd",
         "QuietHoursInvalid",
+        "QuietHoursHelp",
+        "SharedQuietHoursReadOnly",
+        "SharedQuietHoursReview",
+        "SharedQuietHoursReviewHelp",
+        "SharedQuietHoursConfirm",
+        "SharedQuietHoursPending",
+        "SharedQuietHoursMissing",
+        "SharedQuietHoursSession",
+        "SharedQuietHoursSaved",
+        "SharedQuietHoursDisabled",
+        "SharedQuietHoursConflict",
+        "SharedQuietHoursConflictApproved",
+        "SharedQuietHoursApproved",
+        "SharedQuietHoursScheduleTitle",
+        "SharedQuietHoursApproveSchedule",
     ),
     "AppText.Authors.cs": ("UnknownAuthor",),
     "AppText.SpecialBit.cs": ("SpecialBitLabel", "SpecialBitHelp"),
@@ -411,37 +407,11 @@ def generated_settings_resources(contents):
     ).encode("utf-8")
 
 
-def canonical_label_source(filename, text):
-    """Map the older pinned AppText declaration to the runtime label name."""
-    if filename == "AppText.Playground.cs":
-        return text.replace(
-            "public const string GraphicButton =", "public const string OpenLibraryButton ="
-        )
-    return text
-
-
-def pinned_label_names(contents):
-    """Keep the authenticated working pin reproducible until the next promotion."""
-    data = contents["src/VestaHome.Wpf/Resources/Text/AppText.QuietHours.cs"]
-    if hashlib.sha256(data).hexdigest() == (
-        "5c47a0570314587f5755230a8cf868f0759afbe555b2c4a5a4e92f288ee4c353"
-    ):
-        return LABEL_NAMES
-    return promotion_label_names()
-
-
-def promotion_label_names():
-    allowlist = LABEL_NAMES.copy()
-    allowlist["AppText.QuietHours.cs"] += QUIET_HOURS_PROMOTION
-    return allowlist
-
-
 def generated_ui_labels(contents):
     """Reuse a reviewed literal-only WPF label subset; never execute C# source."""
     labels = {}
-    for filename, names in pinned_label_names(contents).items():
+    for filename, names in LABEL_NAMES.items():
         text = contents["src/VestaHome.Wpf/Resources/Text/" + filename].decode("utf-8")
-        text = canonical_label_source(filename, text)
         for name in names:
             matches = re.findall(
                 rf'public const string {name} =\s*("(?:[^"\\\r\n]|\\[nrt"\\])*");', text
@@ -471,6 +441,7 @@ def load_lock():
         or set(lock["files"]) != PATHS
         or any(not re.fullmatch(r"[a-f0-9]{64}", value) for value in lock["files"].values())
         or not isinstance(overrides, dict)
+        or bool(overrides) != (text_revision is not None)
         or (
             text_revision is not None
             and (
@@ -529,7 +500,7 @@ def refresh_ui_labels(source, revision):
 
     overrides = {}
     changed = {}
-    for filename, names in promotion_label_names().items():
+    for filename, names in LABEL_NAMES.items():
         path = "src/VestaHome.Wpf/Resources/Text/" + filename
         data = git_blob(source, revision, path)
         regions = re.findall(
@@ -597,18 +568,8 @@ def import_or_check(source=None):
     for path in sorted(PATHS):
         if source is None:
             data = (ROOT / "contracts" / path).read_bytes()
-        elif path in lock.get("textResourceOverrides", {}) and lock.get("textResourceRevision"):
-            data = git_blob(source, lock["textResourceRevision"], path)
         elif path in lock.get("textResourceOverrides", {}):
-            # Reviewed uncommitted text is pinned by hash, independently of the
-            # unchanged Git baseline. Never accept an automatic source refresh.
-            candidate = (source / path).resolve()
-            if not candidate.is_relative_to(source.resolve()):
-                raise ValueError("Text resource source escaped the checkout.")
-            try:
-                data = candidate.read_bytes().replace(b"\r\n", b"\n")
-            except OSError:
-                raise ValueError("Reviewed text resource is unavailable.") from None
+            data = git_blob(source, lock["textResourceRevision"], path)
         else:
             data = git_blob(source, lock["revision"], path)
         contents[path] = data

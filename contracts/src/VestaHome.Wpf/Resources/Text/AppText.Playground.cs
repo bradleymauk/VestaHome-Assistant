@@ -333,7 +333,6 @@ public static partial class AppText
     public const string SaveMessageCollisionChanged = "The existing board changed. Save again to review the current match; nothing was overwritten.";
     public const string OverwriteExistingBoardHeading = "Overwrite existing board";
     public static string FormatOverwriteBoard(string name) => $"{name}:";
-    public static string FormatRestoredNameSuffix(int number) => $" (restored {number})";
     public const string LibraryNewCategoryDrop = AddLibraryCategory;
     public const string LibraryCategoryNameRequired = "Enter a category name of 1–80 characters.";
     public const string LibraryCategoryReorder = "Reorder category";

@@ -8,6 +8,17 @@ code and sends no overrides. This metadata does not redefine provider animation
 ordering, API behavior or acknowledgement semantics. Collapsed transition
 selectors expose the selected description as their tooltip.
 
+Single-Note and Flagship selectors use the supported strategies for their
+product, including in the virtual Playground and Rotation editor. Note offers
+Classic, Wave, and Drift. Wave and Drift use the Local API transition object
+with a 3 × 15 matrix and at most 15 columns per step. Publish Now and Schedule
+capture the selected settings, and physical Rotations capture them per
+occurrence. The [Vestaboard product guide](https://help.vestaboard.com/transitions)
+identifies Curtain as Flagship-only. The Local API documents a shared per-message
+object with a Flagship example. Offline tests verify the Note request shape and
+admission. Physical Note playback and tuning need a device check. The Note Array
+has no array-wide Local API transition contract.
+
 Existing strategy strings and the Wave/Drift/Curtain aliases were rechecked
 against the official [Local API endpoints documentation](https://docs.vestaboard.com/docs/local-api/endpoints/)
 on 2026-11-05. The catalog adds no strategy or timing parameter.

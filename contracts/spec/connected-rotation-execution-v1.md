@@ -1,5 +1,12 @@
 # Connected rotation execution format one
 
+A Note definition can target the reserved Assistant Note identity or a bound
+physical Note identity. Physical execution checks both the stored product and
+the live coordinator before dispatch and retains the exact target in the run
+and History. The first slot must acknowledge before a scheduled occurrence can
+report publication. An uncertain slot is checked through the retained original.
+
+
 This independently negotiated carrier implements BACK-119/120. It does not
 change the strict legacy single-board publication DTO. Saved metadata format
 two, tag support and owned-merge support do not imply playback.
@@ -24,8 +31,7 @@ preserving published ACKs and uncertain target holds. Pending schedules retired
 to one member become Missed with `rotation_minimum`; empty remains `rotation_empty`.
 Restoration, restart and original lookup never reactivate these runs/schedules.
 
-The bundled Color Field source is ineligible for every rotation regardless of
-actor role. Save, publication prepare, schedule create/edit and merge enforce the
+Save, publication prepare, schedule create/edit and merge enforce the
 stable source rule before new admission, including after canonical remapping.
 Retained codecs and exact originals remain readable and never replay publication.
 Metadata marks an ineligible retained definition unavailable. An interrupted
@@ -36,7 +42,11 @@ Color Field publishes keep their existing authorization.
 `schedule_rotation_change` and `schedule_rotation_get` use the existing connected
 schedule envelope, store/generation checks, retained originals and journal.
 The change envelope has exactly version, op, collection, change, private and
-confirmed. Private must be true. Nested create/edit definitions retain the
+confirmed. The
+[approved #82 rule](connected-scheduling-v2.md#rotation-schedule-privacy)
+requires a Boolean choice for an all-public Rotation and requires true
+if the Rotation or any source is private. Validate the floor under the
+current authority on the server. Nested create/edit definitions retain the
 typed publication-content envelope in message: version 1, kind rotation and
 definition; options is empty. Legacy single-board changes refuse rotations.
 The new request budget is 256 KiB; the existing single-board budget is unchanged.
@@ -49,13 +59,19 @@ Backup validation recognizes only the reserved collection-scoped Assistant owner
 with its fixed creator and controller authorization. Scheduled execution still
 checks current source/access/target, claims once and never replays after restart.
 
-`rotation_history` takes version, op and collection and returns at most 30 run
-summaries. `rotation_history_get` additionally takes identity and canonical
+Use the shared History list for both Boards and Rotations. A paired reader
+uses `history_list`. A controller or authorized administrator can request the
+review snapshot with `rotation_history_mixed`. There is no run-only list.
+`rotation_history_get` takes version, op, collection, identity and canonical
 positive revision and an optional integer cursor (0, 16, 32 ... 112). Point
 replies contain cursor, next_cursor (null on the last page), total and at most
 16 acknowledged slots, their actual
 timestamps and the corresponding logical entries with per-entry transitions.
-Planned, skipped and uncertain content is excluded. Display name/accent resolves
+Planned, skipped and uncertain content is excluded. The actor's original receipt
+retains the reviewed title. For a private Rotation or private source, shared run
+History and delivery notifications use a generic title. When a source is no
+longer visible, the corresponding History entry uses a stable occurrence-local
+Board identifier instead of a link to the Library record. Display name/accent resolves
 the original publisher dynamically. The run ledger is the History evidence;
 rotation slots do not create duplicate ordinary single-board History records.
 Rotation admission can capture a saver for each occurrence when its authorized
@@ -81,23 +97,30 @@ retention. Retention gaps return available later rows and set gap. A mismatched
 epoch or retained position token, or a position ahead of the store, returns
 the new baseline with gap and no replay.
 
-WPF retains its cursor across reconnects for the same collection, client and
-effective group during the desktop session. An initial baseline does not
-replay past sends. An immediate first acknowledgment and its feed row share
-the same run identity and produce one toast. WPF reports feed gaps and
-continues with recoverable deliveries. Older peers retain the bounded
-History-based behavior.
+WPF uses the advertised delivery feed for background notifications and retains
+its cursor across reconnects for the same collection, client and effective
+group during the desktop session. An initial baseline skips earlier sends.
+Flagship and Note request that baseline before an immediate Rotation
+publication. Feed availability is independent of publication authorization.
+The first acknowledgment and its feed row share the same run identity and
+produce one toast. Later acknowledged slots each produce their own toast.
+The selected target's Current reader remains responsible for readback.
+WPF reports feed gaps and continues with recoverable deliveries.
 
 The HA controller's `rotation_history_mixed` refresh projects normal captures
 and acknowledged rotations into one newest-first list, globally limited to 30.
-UTC instants determine order; stable UUID breaks ties. Refresh performs
+Apply product filtering after retention. UTC instants determine order and
+the stable selection UUID breaks ties. Refresh performs
 idempotent retention maintenance using durable visibility tombstones; deleting
 newer entries cannot reveal expired ones. Metadata-only list rows include kind
 board/rotation and no definition. Schema five carries the normal store/revision,
 collection and an exact snapshot digest. `rotation_history_hide` carries
 collection, operation, snapshot, identities (1–30 unique displayed UUIDs) and
-confirmed. One Library transaction commits the visibility tombstones and the
-deletion original; a lost reply checks that same operation, with no publication.
+confirmed. One transaction commits the publication visibility tombstones and the
+deletion original. A lost reply checks the same operation with
+`original_only: true`; a missing original never creates a deletion.
+Note review and deletion carry `product: "Note"` in their scope and operation
+fingerprint. The same Admin admission applies to either product.
 Normal captures and run evidence retain their existing database owners. Neither
 History hiding nor retention removes execution originals, current pointers,
 uncertainty or acknowledged evidence. Native local History uses the same mixed
@@ -120,9 +143,17 @@ Projection schema five additionally carries capture_schema_version (1–4).
 Each row has kind board/rotation and rotation_revision (null for a board,
 canonical positive counter for a rotation), with the existing portable target,
 name, source, publication instant and dynamically resolved author metadata.
+The Rotation source is the run's admitted delivery kind (`physical` or
+`playground`). Both controller and paired History reads use the historical
+value. Later changes to the target roster cannot change it. Permission to
+read published History is independent of permission to start a Rotation.
 Normal points retain their capture schema; rotation points use the bounded
-rotation_history_get carrier. Connected History remains read-only; adding typed
-rows does not grant a computer the controller's History deletion capability.
+rotation_history_get carrier. Connected History is read-only unless the carrier
+advertises administrator History deletion and the current policy authorizes it.
+Note and Flagship use the same reviewed deletion and retained outcome lifecycle.
+The reviewed store, revision, operation, count, and selection fence outcome
+admission. After an uncertain reply, `original_only: true` looks up the exact
+retained operation without replaying the deletion or publishing another change.
 
 All requests use the existing authenticated version-two Library envelope.
 Unknown/duplicate members, noncanonical UUIDs, malformed counters, unsupported
@@ -133,7 +164,10 @@ The existing strict BoardRotation version-one codec owns the nested definition.
 - `rotation_publish_prepare`: version, op, collection, operation, target, name,
   definition. Definition is at most 240 KiB; the label uses Library name rules.
   Every source is authorized, including the absolute peer-private prohibition.
-  Preparation sends nothing.
+  Publishing from a saved selection supplies both `source_id` and `revision`.
+  Preparation and execution verify that the saved Rotation is still visible
+  to the actor, active and exactly matches the captured revision and definition.
+  Preparation sends nothing. A draft omits the saved source reference.
 - `rotation_publish_execute`: version, op, collection, operation, permit,
   confirmed. The permit binds the authenticated actor, whole captured definition,
   target, current run, authority/binding epochs and Quiet Hours review for 30
@@ -153,6 +187,12 @@ The existing strict BoardRotation version-one codec owns the nested definition.
   run revision. Its worker commit rechecks the live request fence. It sends
   nothing and does not resume execution.
 
+Creating a Schedule from a saved selection includes the exact
+`saved_rotation` identity and revision in the Schedule command. The server
+verifies the pair against the saved record before commit and binds it to
+the original outcome. The committed Schedule retains its captured definition
+and checks the authorization and eligibility of its sources at execution.
+
 Preparation/execution receipts have exactly collection, operation, permit,
 target, name (physical target label), zone, quiet_blocked, fingerprint (64 lowercase
 hex SHA-256 characters), state, rotation_name, active_run and first_acknowledged.
@@ -162,6 +202,15 @@ States are prepared, publishing, running, blocked, uncertain or expired. An expi
 permit is a known no-dispatch outcome. A lost/malformed reply requires original
 lookup, never another execute or prepare. Legacy single-board permits cannot
 consume a rotation permit.
+
+Before sending Execute, Windows retains a protected recovery reference bound
+to the approved pairing and collection. It records the operation, target,
+product and operation kind. It omits the permit and definition. After restart
+the exact operation is available even if there is no longer a current uncertain
+run at that target. The server still requires current canonical ownership.
+An unavailable read or uncertain outcome retains the reference. An authoritative
+settled result, reviewed acknowledgement or definitely unsent request can clear
+it.
 
 Original results are null or exactly collection, operation, target, publisher,
 revision, state, archived and acknowledged_slots. State is the retained run
