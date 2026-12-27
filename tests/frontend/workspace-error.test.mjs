@@ -52,6 +52,20 @@ test('Transport loss presents one reconnecting card and retains the draft throug
   assert.equal(f.counts().shows,1);
 });
 
+test('Checking after a retry preserves editor focus unless the user leaves the panel',()=>{
+  for(const leave of [false,true]){
+    const f=fixture(),root=f.host.shadowRoot,editor=root.activeElement;
+    Object.assign(editor,{isConnected:true,focus(){assert.equal(this.inert,false);root.activeElement=this;}});
+    f.overlay.sync('reconnecting');
+    f.nodes.get('[data-workspace-retry]').focus();
+    f.overlay.sync('reconnecting',true);
+    assert.equal(root.activeElement,f.nodes.get('h2'));
+    if(leave)root.activeElement=null;
+    f.overlay.sync(null);
+    assert.equal(root.activeElement,leave?null:editor);
+  }
+});
+
 test('A retained workspace cannot steal sidebar focus or remove unrelated inert state',()=>{
   const f=fixture(),root=f.host.shadowRoot,disabled={inert:true};
   root.activeElement=null;root.children.push(disabled);

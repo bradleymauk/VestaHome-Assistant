@@ -208,6 +208,19 @@ export class LibraryRecovery {
       const expected=scope?.generation??generation,action=this.api.libraryItemCommand(mode,item,expected);
       const options=this.api.client.owned?{...(action.command==='restore'?{requestDelta:true}:{}),expectedGeneration:expected,
         ...(scope?{expectedCollection:scope.collection,expectedPolicyRevision:scope.policyRevision}:{})}:undefined;
+      if(scope&&action.command==='purge'){
+        // The named dialog already collected consent. Bind it to this exact
+        // prepared board and keep checking the live review through dispatch.
+        options.checkCurrent=()=>{
+          valid();
+          if(!this.api.purge.open||this.purgeTarget!==item||this.purgeMode!==mode||this.confirmAuthority!==authority)
+            throw libraryError('library_session_changed');
+        };
+        options.review=({command,arguments:args})=>{
+          options.checkCurrent();
+          return command==='purge'&&args.identity===item.id&&args.revision===item.revision&&Object.keys(args).length===2;
+        };
+      }
       const capture=Object.freeze({id:item.id,name:item.name,is_original:item.is_original===true,command:action.command,prior:item});
       this.deletedActionCapture=capture;const result=await this.api.mutation(action.command,action.args,valid,options);await this.api.finishDeletedAction(capture,result,valid);this.deletedActionCapture=null;this.api.purge.close();
     });

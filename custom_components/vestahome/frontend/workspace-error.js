@@ -40,9 +40,16 @@ export class WorkspaceErrorOverlay {
     this.dialog.querySelector('h2').textContent=reconnecting?'Reconnecting to VestaHome':empty?'No boards are configured':setup?'VestaHome Assistant is waiting to start':'VestaHome Assistant could not start';
     this.dialog.querySelector('#workspace-error-help').textContent=reconnecting?'Waiting for Home Assistant. Your draft is retained.':empty?'Add a Vestaboard or Playground in Integration settings, then check again.':setup?'Home Assistant is retrying setup. Your draft is retained.':'The workspace is unavailable. Your draft is retained.';
     this.dialog.querySelector('[data-log-help]').hidden=empty||reconnecting;
-    this.dialog.querySelector('[data-open-logs]').hidden=reconnecting;
-    this.dialog.querySelector('[data-open-integration]').hidden=reconnecting;
+    const logs=this.dialog.querySelector('[data-open-logs]');
+    const integration=this.dialog.querySelector('[data-open-integration]');
     const retry=this.dialog.querySelector('[data-workspace-retry]');
+    // A hidden or disabled button loses focus before close can restore the draft.
+    // Keep focus in recovery only if the action about to disappear owns it.
+    const active=this.host.shadowRoot.activeElement;
+    if(((offline||checking)&&active===retry)||(reconnecting&&(active===logs||active===integration))){
+      this.dialog.querySelector('h2').focus({preventScroll:true});
+    }
+    logs.hidden=integration.hidden=reconnecting;
     retry.hidden=offline;retry.disabled=offline||checking;
     retry.textContent=checking?'Checking…':reconnecting?'Reconnect':'Check again';
     this.host.toggleAttribute('workspace-reconnecting',reconnecting);

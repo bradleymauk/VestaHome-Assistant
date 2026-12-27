@@ -142,6 +142,24 @@ test('A verified Deleted board restore keeps survivor rows, scroll and the selec
   assert.equal(value.pageScope.category_id,'saved');assert.equal(list.scrollTop,96);
 }));
 
+test('Restoring into a retired category requires fresh categories even with a namesake',async()=>{
+  const {value,entries}=fixture(),policy={collection:'x',policy_revision:'7',generation:'9'};
+  const board={...entries[0],category_id:'retired',category_name:'Birthday',trashed:true};
+  value.view='deleted';value.savedId='saved';value.pageEntries=[board];
+  value.pageScope={generation:'8',category_id:null,trashed:true,authority:policy};
+  value.categoryPage={generation:'8',counts:{active:'0',deleted:'1',saved_active:'0',saved_deleted:'0'},
+    entries:[{id:'replacement',name:'Birthday',active_count:'0',deleted_count:'0'}]};
+  value.client.ownedPolicy=async()=>policy;value.drawCategoryRail=()=>{};value.drawItems=async()=>{};
+  const result={generation:'9',affected:null,references:[{id:board.id,revision:'2'}],delta:{
+    format:1,collection:'x',base_generation:'8',generation:'9',policy_revision:'7',category_order:null,
+    entries:[{...board,revision:'2',trashed:false}],
+  }};
+  assert.equal(await value.applyBoardLifecycleDelta([board],'restore',result,()=>{}),false);
+  assert.equal(value.categoryPage.generation,'8');
+  assert.equal(value.categoryPage.entries[0].active_count,'0');
+  assert.deepEqual(value.pageEntries,[board]);
+});
+
 function queuedDeleteFixture(){
   const {value,entries,rows}=fixture(),reads=[],policies=[],draws=[];
   const survivor={...entries[2],id:'survivor'},refill={...entries[2],id:'refill'};

@@ -267,6 +267,9 @@ async def test_category_rail_fails_closed_when_item_and_count_generations_disagr
     await workspace.evaluate("""element=>{
       const panel=element.libraryPanel,original=panel.client.page.bind(panel.client);
       element.staleRailReads=0;
+      // Keep the production retry budget and every read, advancing only the backoff clock.
+      element.staleRailDelays=[];
+      panel.waitForLibraryPageRetry=async attempt=>{element.staleRailDelays.push(attempt);};
       const stale=page=>{
         element.staleRailReads++;
         return {...page,generation:'9223372036854775807'};
@@ -282,7 +285,8 @@ async def test_category_rail_fails_closed_when_item_and_count_generations_disagr
     await expect(library.locator("[data-error]")).to_contain_text(
         re.compile(r"Library changed|could not be refreshed")
     )
-    assert await workspace.evaluate("element=>element.staleRailReads") > 0
+    assert await workspace.evaluate("element=>element.staleRailReads") >= 15
+    assert await workspace.evaluate("element=>element.staleRailDelays") == list(range(1, 14))
     await expect(library.locator("[data-items] [data-item]")).to_have_count(0)
     await expect(library.locator("[data-load]")).to_be_disabled()
     # An unadmitted first rail may be absent. No stale rows or counts may be usable.
@@ -622,6 +626,7 @@ async def test_category_unknown_commit_reconciles_original_without_second_remova
       const client=element.libraryPanel.client,send=client.transport.bind(client);
       const trace=element.categoryReceipt={sent:[],checked:[]};
       client.transport=async(channel,request,...rest)=>{
+        if(!request)return send(channel,request,...rest);
         const deleting=request.op==='execute'&&request.command==='delete_category';
         if(deleting)trace.sent.push(request.token);
         if(request.op==='reconcile')trace.checked.push(request.token);
@@ -714,7 +719,11 @@ async def test_permanent_save_collision_move_overwrite_reload_and_undoable_load(
         library = await library_dialog(workspace)
         await library.locator('[data-view="deleted"]').click()
         await library.get_by_role("button", name="Candle", exact=True).click()
-        await expect(library.locator("[data-detail] .cell").first).to_have_text("O")
+        # Deleted renders the archived frame inline on the selected row.
+        deleted = library.locator('[data-deleted-row]:has([data-item][aria-pressed="true"])')
+        preview = deleted.get_by_role("img", name="Saved board preview. OLD")
+        await expect(preview).to_be_visible()
+        await expect(preview.locator(".cell").first).to_have_text("O")
         publish.assert_not_called()
 
 

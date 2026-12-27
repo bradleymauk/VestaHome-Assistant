@@ -92,6 +92,35 @@ test('Busy uncertain multiple wrong-view and detached Deleted rows cannot start 
   }
 });
 
+test('A named purge review confirms only its prepared board while the dialog remains open',()=>withDocument(async()=>{
+  const {value,row,item,purge,events}=fixture();
+  value.pageScope.authority={collection:'collection',policy_revision:'1'};
+  value.client.owned=true;
+  value.client.ownedPolicy=async()=>({...value.pageScope.authority,generation:'9'});
+  value.client.get=async()=>item;
+  let writes=0,checkCurrent;
+  value.mutation=async(command,args,_valid,options)=>{
+    checkCurrent=options.checkCurrent;
+    assert.equal(options.expectedCollection,'collection');
+    assert.equal(options.expectedPolicyRevision,'1');
+    assert.equal(options.expectedGeneration,'9');
+    const descriptor={command,arguments:args};
+    assert.equal(options.review({...descriptor,command:'restore'}),false);
+    for(const change of [{identity:'other'},{revision:'4'},{extra:true}])
+      assert.equal(options.review({command,arguments:{...args,...change}}),false);
+    assert.equal(options.review(descriptor),true);
+    writes++;
+    return {};
+  };
+  await value.activateDeletedRow(row,'purge');
+  assert.deepEqual(events,['review']);
+  assert.equal(writes,0);
+  await value.confirmItemAction();
+  assert.equal(writes,1);
+  assert.equal(purge.open,false);
+  assert.throws(checkCurrent,{code:'library_session_changed'});
+}));
+
 test('A disjoint Deleted Board purge queues behind Restore and still requires its own confirmation',()=>withDocument(async()=>{
   const {value,row,item,library,events}=fixture();
   const other={...item,id:'other',name:'Other board',can_purge:true},otherRow=node('button');otherRow.dataset.item=other.id;library.append(otherRow);

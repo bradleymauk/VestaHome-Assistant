@@ -3512,6 +3512,12 @@ export class LibraryPanel {
         ||!bulk&&(result.references[0].id!==row.id||result.references[0].revision!==row.revision))return false;
       removed.add(row.id);countsByCategory.set(row.category_id,(countsByCategory.get(row.category_id)||0)+1);
     }
+    // A restore may reactivate a retired category under a new name. The Board
+    // delta cannot supply its current name, revision or position in the rail.
+    if(!deleting){
+      for(const id of countsByCategory.keys())
+        if(id!==this.savedId&&!categories.entries.some(row=>row.id===id))return false;
+    }
     const anchor=this.itemPageAnchor,backwards=this.itemBackwards,leading=this.itemPrevious,next=this.itemNext;
     const current=recordReadCurrent(this,this.library,()=>this.view===view&&this.pageScope===scope&&this.categoryPage===categories&&this.pageEntries===page
       &&anchor===this.itemPageAnchor&&backwards===this.itemBackwards&&leading===this.itemPrevious&&next===this.itemNext);
@@ -3693,11 +3699,17 @@ export class LibraryPanel {
       ||(command==='restore'&&this.view==='deleted'));
     const result=await this.mutation(action.command,action.args,valid,requestDelta?{requestDelta:true,expectedGeneration:scope.generation,
       expectedCollection:scope.authority?.collection,expectedPolicyRevision:scope.authority?.policy_revision}:undefined);
-    if(requestDelta&&await this.applyBoardLifecycleDelta([selected],command,result,valid,Boolean(queued)))return;
-    if(command==='restore')q(this.library,'[data-status]').textContent='';
-    await this.categories(this.library,null,valid);await this.items(null,valid,offset,{reason:'mutation-fallback'});
+    const projected=requestDelta&&await this.applyBoardLifecycleDelta([selected],command,result,valid,Boolean(queued));
+    if(!projected){
+      if(command==='restore')q(this.library,'[data-status]').textContent='';
+      await this.categories(this.library,null,valid);await this.items(null,valid,offset,{reason:'mutation-fallback'});
+    }
     if(command==='delete'){
-      const remaining=[...this.library.querySelectorAll('[data-item]')],gallery=q(this.library,'[data-items]');
+      valid();
+      const gallery=q(this.library,'[data-items]');
+      // A delta can retain another focused card or defer refill until the last queued delete.
+      if(projected&&(this.deferredBoardDelete||this.focusAfterElement&&this.focusAfterElement!==gallery))return;
+      const remaining=[...this.library.querySelectorAll('[data-item]')];
       gallery.tabIndex=-1;this.focusAfterElement=remaining[Math.min(index,remaining.length-1)]||gallery;
     }
   });}

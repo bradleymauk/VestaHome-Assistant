@@ -462,6 +462,28 @@ test('A successful context deletion returns keyboard focus to the gallery instea
   await value.chooseLibraryContext('delete');assert.equal(remaining.focused,1);assert.equal(row.focused,0);
 }));
 
+test('Verified carousel delete focuses the adjacent card unless another card retained focus',()=>withDocument(async()=>{
+  for(const retained of [false,true]){
+    const {value,row,library,item}=fixture(),first=node('button'),next=node('button');
+    first.dataset.item='first';next.dataset.item='next';
+    item.is_original=false;value.client.owned=true;
+    value.pageScope={...value.pageScope,trashed:false,authority:{collection:'library',policy_revision:'1'}};
+    library.querySelectorAll=()=>[first,row,next];
+    value.run=LibraryPanel.prototype.run;
+    value.categories=value.items=()=>assert.fail('A verified delta must not reload the gallery');
+    value.applyBoardLifecycleDelta=async()=>{
+      row.remove();library.querySelectorAll=()=>[first,next];
+      if(retained)value.focusAfterElement=first;
+      return true;
+    };
+    await value.openLibraryContext(row);
+    assert.equal(value.chooseLibraryContext('delete'),true);
+    await value.carouselMutations.task;
+    assert.equal(next.focused,retained?0:1);assert.equal(first.focused,retained?1:0);
+    assert.equal(row.focused,0);
+  }
+}));
+
 test('Refreshing a carousel after deletion retains a valid window and clamps only an emptied last window',()=>withDocument(async()=>{
   for(const [size,requested,expected] of [[10,4,4],[8,8,4],[1,12,0],[0,4,0]]){
     const {value,library}=fixture();const selector={value:'category'};const base=library.querySelector.bind(library);library.querySelector=key=>key==='[data-category]'?selector:base(key);
