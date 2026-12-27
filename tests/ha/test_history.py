@@ -16,7 +16,7 @@ from custom_components.vestahome.domain.publication import PublishStatus
 from custom_components.vestahome.history_installation import HistoryInstallation
 from custom_components.vestahome.history_websocket import COMMAND, LEASE
 from custom_components.vestahome.library_host import DATA_KEY
-from custom_components.vestahome.websocket import SEND_COMMAND
+from custom_components.vestahome.websocket import GET_COMMAND, SEND_COMMAND
 from tests.ha.test_websocket import dispatch
 from tests.ha.test_websocket import loaded as loaded
 from tests.ha.ws_helpers import connection, drain_registry_changes
@@ -106,6 +106,7 @@ async def test_history_capture_keeps_actual_ack_and_never_retries_post(hass, loa
     coordinator = loaded.runtime_data
     path = Path(hass.config.path("vestahome", "publication.sqlite3"))
     invalid = b"synthetic invalid History store"
+    operation = str(uuid4())
     if corrupt:
         await hass.async_add_executor_job(path.write_bytes, invalid)
     with (
@@ -120,23 +121,34 @@ async def test_history_capture_keeps_actual_ack_and_never_retries_post(hass, loa
             {
                 "id": 1,
                 "type": SEND_COMMAND,
-                "operation": str(uuid4()),
+                "operation": operation,
                 "entry_id": loaded.entry_id,
                 "message": LogicalMessage.blank().to_json(),
             },
         )
+        # A fresh connection checks the same original without issuing another send.
+        reader, replies = connection(hass)
+        original = await dispatch(
+            hass,
+            reader,
+            replies,
+            {"id": 1, "type": GET_COMMAND, "entry_id": loaded.entry_id, "operation": operation},
+        )
         if corrupt:
             assert not result["success"]
+            assert not original["success"] and original["error"]["code"] == "original_unavailable"
             send.assert_not_awaited()
         else:
             assert result["success"] and coordinator.publish_status == "acknowledged"
             assert coordinator.history_status == "saved"
+            assert original["success"] and original["result"]["operation"] == operation
+            assert original["result"]["state"] == "published"
             send.assert_awaited_once()
+    # HistoryError closes publication admission without poisoning the Library worker.
+    assert hass.data[DATA_KEY].service.state == "ready"
     if corrupt:
-        assert hass.data[DATA_KEY].service.state == "failed"
         assert await hass.async_add_executor_job(path.read_bytes) == invalid
     else:
-        assert hass.data[DATA_KEY].service.state == "ready"
         page = json.loads((await request(hass, {"op": "list"}))["result"]["payload"])
         assert len(page["entries"]) == 1
 
