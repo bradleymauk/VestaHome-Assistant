@@ -7,9 +7,9 @@ import {captureBrowserAuthority} from './record-read-scope.js';
 
 export const rotationHistoryProduct=row=>row.product==='Note'||row.target_id===VIRTUAL_NOTE_PLAYBACK_TARGET_ID?'Note':'Flagship';
 
-// The normal History dialog owns selection, focus, confirmation and deletion.
-// This adapter supplies typed run evidence through that same ordered list.
-export class RotationHistory{
+// The History tab owns selection, confirmation and deletion. Manage owns focus.
+// This adapter reads the shared Board and Rotation timeline and its run evidence.
+export class MixedHistory{
   constructor(panel){this.panel=panel;}
   async request(payload,{settleOutcome=false}={}){
     const panel=this.panel,hass=panel.workspace._hass,epoch=panel.epoch;

@@ -3,51 +3,51 @@ import assert from 'node:assert/strict';
 import {ManagePanel,installManageCollection} from '../../custom_components/vestahome/frontend/manage-panel.js';
 import {HistoryPanel} from '../../custom_components/vestahome/frontend/history-panel.js';
 import {SchedulePanel} from '../../custom_components/vestahome/frontend/schedule-panel.js';
+import {historyRenderFixture} from './history-render-fixture.mjs';
+import {scheduleRenderFixture} from './schedule-render-fixture.mjs';
+import {withRecordDom} from './record-test-dom.mjs';
 import {UI_LABELS} from '../../custom_components/vestahome/frontend/board-labels.js';
 import {observationConnection} from './rotation-refresh-fixture.mjs';
 
-for(const Panel of [HistoryPanel,SchedulePanel])test(Panel.name+' updates the shared recovery footer once per control change',()=>{
-  const manager=Object.create(ManagePanel.prototype),refresh={disabled:false};
-  let updates=0;
-  const panel={
-    manager,client:{},workspace:{},dialog:{querySelectorAll:()=>[]},edit:{open:false},
-    q:selector=>selector==='[data-refresh]'?refresh:{children:[]},
-    syncConnected(){},syncCancelSelection(){},
-    readRetry:{sync:()=>manager.syncRefresh()},
-  };
-  manager.active=Panel===HistoryPanel?'history':'scheduled';
-  manager[manager.active]=panel;
-  manager.refreshAction={};
-  manager.refreshMenu={sync(){updates++;}};
-  for(const disabled of [true,false]){
-    refresh.disabled=disabled;
-    updates=0;
-    Panel.prototype.controls.call(panel);
-    assert.equal(updates,1);
-    assert.equal(manager.refreshAction.disabled,disabled);
-  }
-});
+for(const [name,render] of [['history',historyRenderFixture],['scheduled',scheduleRenderFixture]]){
+  test(name+' updates the shared recovery footer once per control change',()=>withRecordDom(document=>{
+    const {panel,cleanup}=render(document,1);
+    try{
+      const {manager}=panel,refresh=panel.q('[data-refresh]');
+      assert.equal(manager.active,name);
+      let updates=0;
+      manager.refreshMenu={sync(){updates++;}};
+      for(const [busy,disabled] of [[true,false],[false,true],[false,false]]){
+        panel.working=busy;
+        refresh.disabled=disabled;
+        updates=0;
+        panel.controls();
+        assert.equal(updates,1);
+        assert.equal(manager.refreshAction.disabled,busy||disabled);
+        assert.equal(refresh.hidden,true);
+      }
+    }finally{cleanup();}
+  }));
+}
 
-test('Both managed panels keep their original footer outside the rounded collection without replacing nodes or handlers',()=>{
-  const previous=globalThis.document;
-  const node=tag=>({tag,children:[],matches(selector){return selector.split(',').includes(this.tag);},append(child){if(child.parent){child.parent.children.splice(child.parent.children.indexOf(child),1);}child.parent=this;this.children.push(child);},insertBefore(child,target){child.parent=this;this.children.splice(this.children.indexOf(target),0,child);}});
-  globalThis.document={createElement:node};
-  try{
-    for(const tag of ['scheduled','history']){
-      const dialog=node(tag),title=node('.dialog-titlebar'),rows=node('rows'),footer=node('footer'),feedback=node('status'),button=node('button');let clicks=0;
-      button.onclick=()=>clicks++;footer.append(feedback);footer.append(button);dialog.append(title);dialog.append(rows);dialog.append(footer);
-      const collection=installManageCollection(dialog,footer);
-      assert.equal(collection.className,'manage-collection');assert.deepEqual(dialog.children,[title,collection,footer]);
-      assert.deepEqual(collection.children,[rows]);assert.deepEqual(footer.children,[feedback,button]);button.onclick();assert.equal(clicks,1);
-    }
-  }finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
-});
+test('Manage retains footer handlers outside its collection',()=>withRecordDom(document=>{
+  const dialog=document.createElement('dialog'),rows=document.createElement('div');
+  const footer=document.createElement('footer'),feedback=document.createElement('p'),button=document.createElement('button');
+  let clicks=0;button.onclick=()=>clicks++;footer.append(feedback,button);dialog.append(rows,footer);
+  const collection=installManageCollection(dialog,footer);
+  assert.equal(collection.className,'manage-collection');assert.deepEqual(dialog.children,[collection,footer]);
+  assert.deepEqual(collection.children,[rows]);assert.deepEqual(footer.children,[feedback,button]);button.click();assert.equal(clicks,1);
+}));
 
 function fixture(){
   const manager=Object.create(ManagePanel.prototype),events=[],tabs=['scheduled','history'].map(name=>({dataset:{manageTab:name},setAttribute(key,value){this[key]=value;}}));
   manager.heading={textContent:''};
   manager.dialog={open:false,querySelectorAll:()=>tabs,querySelector:()=>tabs[0],showModal(){this.open=true;events.push('window');},close(){this.open=false;}};
-  for(const name of ['scheduled','history'])manager[name]={working:false,dialog:{open:false,close(){this.open=false;events.push('close '+name);}},q:()=>({click:()=>events.push('dismiss '+name)}),async open(...args){this.dialog.open=true;events.push({name,args});}};
+  for(const name of ['scheduled','history'])manager[name]={
+    working:false,epoch:0,focusInitial(){},closeFocus(){return null;},
+    dialog:{open:false,show(){this.open=true;},close(){this.open=false;events.push('close '+name);}},
+    async refresh(){assert.ok(this.dialog.open);events.push('refresh '+name);},
+  };
   return {manager,events,tabs};
 }
 
@@ -67,7 +67,7 @@ for(const product of ['Flagship','Note'])test(product+' owns one editor across H
   await manager.open('scheduled');
   assert.equal(manager.history.editor,editor);
   assert.equal(manager.historyWatch,null);
-  assert.deepEqual(events,['window',{name:'history',args:[true]},'close history',{name:'scheduled',args:[false,true]}]);
+  assert.deepEqual(events,['window','refresh history','close history','refresh scheduled']);
   manager.retire();
   assert.equal(manager.history.editor,null);
   assert.equal(manager.scheduled.noteMode,null);
@@ -97,7 +97,7 @@ for(const note of [true,false])test('History delayed open rechecks authority and
     const opening=manager.open();
     if(change==='user')manager.workspace._hass.user={id:'second'};
     else if(change==='draft')manager.workspace.draft={};
-    else manager.closeEditor();
+    else manager.retire();
     held.resolve();await opening;
     assert.equal(manager.dialog.open,false);
     assert.equal(manager.history.editor??null,null);
@@ -115,33 +115,49 @@ test('History reads on observation while visible and drops its subscription on c
   manager.active='history';manager.workspace.isConnected=false;await connection.signal('history');await watch.drain();assert.equal(reads,2);
   manager.stopHistoryWatch();assert.equal(manager.historyWatch,null);
 });
+for(const panel of [HistoryPanel,SchedulePanel])test(panel.name+' refresh cannot open a retired tab or dispatch work',async()=>{
+  const owner=Object.assign(Object.create(panel.prototype),{dialog:{open:false},run:()=>assert.fail('closed tab dispatched')});
+  assert.equal(owner.open,undefined);await owner.refresh();assert.equal(owner.dialog.open,false);
+});
+test('Only a visible recovery action supersedes focus on the active tab',()=>{
+  const {manager,tabs}=fixture();
+  manager.active='scheduled';manager.refreshAction={hidden:true};
+  assert.equal(manager.refreshFocus(),tabs[0]);
+  manager.refreshAction.hidden=false;
+  assert.equal(manager.refreshFocus(),manager.refreshAction);
+});
+
 test('Combined manager opens exactly one existing owner and switches tabs without a new window',async()=>{
-  const {manager,events,tabs}=fixture();await manager.open('history');assert.deepEqual(events,['window',{name:'history',args:[true]}]);assert.equal(tabs[1]['aria-selected'],'true');assert.equal(tabs[0].tabIndex,-1);assert(tabs.every(tab=>!tab.disabled));
+  const {manager,events,tabs}=fixture();await manager.open('history');assert.deepEqual(events,['window','refresh history']);assert.equal(tabs[1]['aria-selected'],'true');assert.equal(tabs[0].tabIndex,-1);assert(tabs.every(tab=>!tab.disabled));
   assert.equal(manager.heading.textContent,`${UI_LABELS.HomeAssistantApplicationName} History`);
-  events.length=0;await manager.open('history');assert.deepEqual(events,[]);await manager.open('scheduled');assert.deepEqual(events,['close history',{name:'scheduled',args:[false,true]}]);assert.equal(tabs[0]['aria-selected'],'true');assert.equal(manager.history.dialog.open,false);assert.equal(manager.scheduled.dialog.open,true);
+  events.length=0;await manager.open('history');assert.deepEqual(events,[]);await manager.open('scheduled');assert.deepEqual(events,['close history','refresh scheduled']);assert.equal(tabs[0]['aria-selected'],'true');assert.equal(manager.history.dialog.open,false);assert.equal(manager.scheduled.dialog.open,true);
   assert.equal(manager.heading.textContent,`${UI_LABELS.HomeAssistantApplicationName} Schedule`);
 });
-test('An admitted owner operation blocks tab changes; X delegates existing close ownership',async()=>{
+test('An admitted operation blocks tab changes and the manager returns focus once on close',async()=>{
   const {manager,events}=fixture();manager.history.working=true;await manager.open('scheduled');assert.deepEqual(events,[]);assert.equal(manager.dialog.open,false);
-  manager.history.working=false;await manager.open('history');events.length=0;manager.dismiss();assert.deepEqual(events,['dismiss history']);
-  manager.history.dialog.open=false;manager.dismiss();assert.equal(manager.dialog.open,false);
+  manager.workspace={isConnected:true};manager.button={focus:()=>events.push('focus opener')};
+  manager.history.working=false;await manager.open('history');events.length=0;
+  manager.dismiss();assert.equal(manager.dialog.open,false);
+  assert.equal(manager.history.dialog.open,false);assert.equal(manager.history.editor,null);
+  manager.finishClose();
+  assert.deepEqual(events,['close history','focus opener']);
 });
 
 test('Loading a managed tab keeps native focus and opacity while guarding another tab activation',async()=>{
   const {manager,tabs,events}=fixture();let release;
-  manager.history.open=async()=>{manager.history.working=true;manager.history.dialog.open=true;await new Promise(resolve=>release=resolve);manager.history.working=false;};
+  manager.history.refresh=async()=>{manager.history.working=true;await new Promise(resolve=>release=resolve);manager.history.working=false;};
   const pending=manager.open('history');await Promise.resolve();await Promise.resolve();
   assert(tabs.every(tab=>!tab.disabled&&tab['aria-disabled']==='true'));
   await manager.open('scheduled');assert.equal(manager.active,'history');assert.equal(manager.scheduled.dialog.open,false);
   release();await pending;assert(tabs.every(tab=>tab['aria-disabled']==='false'));assert.deepEqual(events,['window']);
 });
 test('Failed opening releases tab controls without making a different owner active',async()=>{
-  const {manager,tabs}=fixture();manager.history.open=async()=>{throw new Error('synthetic open');};await assert.rejects(manager.open('history'),/synthetic open/);assert(tabs.every(tab=>!tab.disabled));assert.equal(manager.scheduled.dialog.open,false);
+  const {manager,tabs}=fixture();manager.history.refresh=async()=>{throw new Error('synthetic open');};await assert.rejects(manager.open('history'),/synthetic open/);assert(tabs.every(tab=>!tab.disabled));assert.equal(manager.scheduled.dialog.open,false);
 });
 
 test('A new manager waits for admitted work to drain and only the latest requested tab can open',async()=>{
   const {manager,events}=fixture();let release;manager.history.working=true;manager.history.workDrain=new Promise(resolve=>release=()=>{manager.history.working=false;resolve();});
-  const old=manager.open('history'),latest=manager.open('scheduled');await Promise.resolve();assert.equal(manager.dialog.open,false);assert.equal(events.length,0);release();await Promise.all([old,latest]);assert.equal(manager.active,'scheduled');assert.deepEqual(events,['window',{name:'scheduled',args:[false,true]}]);
+  const old=manager.open('history'),latest=manager.open('scheduled');await Promise.resolve();assert.equal(manager.dialog.open,false);assert.equal(events.length,0);release();await Promise.all([old,latest]);assert.equal(manager.active,'scheduled');assert.deepEqual(events,['window','refresh scheduled']);
 });
 test('Connection retirement while a manager awaits old drainage cannot reopen an obsolete workspace',async()=>{
   const {manager,events}=fixture();let release;manager.workspace={isConnected:true,_hass:{connection:{}}};manager.history.workDrain=new Promise(resolve=>release=resolve);const pending=manager.open('history');manager.workspace._hass.connection={};release();await pending;assert.equal(manager.dialog.open,false);assert.deepEqual(events,[]);
@@ -150,9 +166,18 @@ test('Connection retirement while a manager awaits old drainage cannot reopen an
 test('Escape from a managed non-modal child delegates dismissal, respecting earlier consumers and composition',async()=>{
   const {manager,events}=fixture();await manager.open('history');events.length=0;let prevented=0,stopped=0;
   const event={key:'Escape',preventDefault(){prevented++;},stopPropagation(){stopped++;}};
-  assert.equal(manager.cancelKey(event),true);assert.deepEqual(events,['dismiss history']);assert.equal(prevented,1);assert.equal(stopped,1);
+  assert.equal(manager.cancelKey(event),true);assert.equal(manager.dialog.open,false);assert.equal(prevented,1);assert.equal(stopped,1);
   for(const extra of [{defaultPrevented:true},{isComposing:true},{key:'Enter'}])assert.equal(manager.cancelKey({...event,...extra}),false);
-  assert.equal(events.length,1);
-  manager.history.confirm={open:true,querySelector:()=>({click:()=>events.push('cancel confirmation')})};manager.dismiss();assert.equal(events.at(-1),'cancel confirmation');
-  manager.history.confirm.open=false;manager.history.edit={open:true,querySelector:()=>({click:()=>events.push('cancel editor')})};manager.dismiss();assert.equal(events.at(-1),'cancel editor');
+  assert.deepEqual(events,['close history']);
+});
+
+test('Escape unwinds Schedule confirmation, edit, then Manage one press at a time',async()=>{
+  const {manager,events}=fixture();await manager.open('scheduled');events.length=0;
+  const event={key:'Escape',preventDefault(){},stopPropagation(){}};
+  for(const name of ['confirm','edit']){
+    const inner=manager.scheduled[name]={open:true,querySelector:selector=>{assert.equal(selector,'[data-cancel]');return {click(){inner.open=false;events.push(name);}};}};
+  }
+  manager.cancelKey(event);manager.cancelKey({...event,repeat:true});assert.deepEqual(events,['confirm']);assert(manager.dialog.open);
+  manager.cancelKey(event);assert.deepEqual(events,['confirm','edit']);assert(manager.dialog.open);
+  manager.cancelKey(event);assert.equal(manager.dialog.open,false);
 });

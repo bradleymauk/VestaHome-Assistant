@@ -1,29 +1,19 @@
 // Actual SchedulePanel adoption, selection and painting; synthetic DOM/transport.
 import {SchedulePanel} from '../../custom_components/vestahome/frontend/schedule-panel.js';
 import {connectedScheduleRow} from '../../custom_components/vestahome/frontend/connected-schedule-reader.js';
-import {renderBoard} from '../../custom_components/vestahome/frontend/board-renderer.js';
-import {recordNode} from './record-test-dom.mjs';
+import {managedRecordFixture,recordId as scheduleRenderId} from './managed-record-fixture.mjs';
 
-export const scheduleRenderId=n=>n.toString(16).padStart(8,'0')+'-1111-4111-8111-111111111111';
 export function scheduleRenderFixture(document,size=32){
-  const original=document.createElement,root={activeElement:null},nodes=new Map();let created=0,paints=0;
-  let host;
-  document.createElement=tag=>{
-    created++;const node=original(tag);node.ownerDocument=document;node.getRootNode=()=>root;let text='';
-    Object.defineProperty(node,'textContent',{get:()=>text,set:value=>{text=value;node.replaceChildren();}});
-    node.classList.toggle=(name,on)=>on?node.classList.add(name):node.classList.remove(name);
-    node.matches=selector=>selector.split(',').some(part=>part==='[data-close]'&&Object.hasOwn(node.dataset,'close')||part==='[data-cancel]'&&Object.hasOwn(node.dataset,'cancel'));
-    node.focus=options=>{root.activeElement=node;if(host&&!options?.preventScroll){host.scrollTop=0;host.scrollLeft=0;}};
-    const insert=node.insertBefore.bind(node);node.insertBefore=(child,before)=>{insert(child,before);child.isConnected=true;};return node;
-  };
-  const dialog=document.createElement('dialog'),edit=document.createElement('dialog'),confirm=document.createElement('dialog');host=document.createElement('div');dialog.open=true;edit.open=confirm.open=false;
-  dialog.append(host);host.scrollTop=135;host.scrollLeft=17;const connection={connected:true};
-  const panel=Object.assign(Object.create(SchedulePanel.prototype),{dialog,edit,confirm,epoch:1,working:false,selectedId:null,cancelSelection:new Set(),cancelAnchor:null,
+  const surface=managedRecordFixture(document,'scheduled',Object.create(SchedulePanel.prototype));
+  const {panel,host,root}=surface;
+  host.scrollTop=135;host.scrollLeft=17;
+  const edit=document.createElement('dialog'),confirm=document.createElement('dialog');
+  edit.open=confirm.open=false;
+  const connection={connected:true};
+  Object.assign(panel,{edit,confirm,selectedId:null,cancelSelection:new Set(),cancelAnchor:null,
     workspace:{isConnected:true,_hass:{connection},shadowRoot:root,specialBit:'Heart',values:new Set(['Blank','S','W']),capabilities:{display:{S:'S',W:'W'},boards:[]}},
     client:{connected:true,generation:1,pending:null,writer:{pending:null},reader:{clear(){}},disconnect(){this.generation++;}},
-    connectedWatch:{resume(){},stop(){},poke(){}},
-    renderer:(element,cells,...args)=>{paints++;renderBoard(element,cells,...args);}});
-  panel.q=key=>{if(key==='[data-rows]')return host;if(!nodes.has(key)){const node=document.createElement('div');nodes.set(key,node);dialog.append(node);}return nodes.get(key);};
+    connectedWatch:{resume(){},stop(){},poke(){}}});
   panel.bulkCancel=panel.q('[data-bulk-cancel]');panel.capturedPreview=document.createElement('div');
   edit.querySelector=()=>panel.q('[data-error]');
   const reviewControls=new Map();
@@ -48,5 +38,5 @@ export function scheduleRenderFixture(document,size=32){
   panel.q('[data-refresh]');
   const select=async(index=size-1)=>{const row=host.children[index],choice=row.querySelector('.schedule-select');await panel.selectEntry(panel.page.entries[index],row,choice);};
   const adopt=change=>{const next=structuredClone(panel.page);next.generation=String(BigInt(next.generation)+1n);change?.(next);panel.adopt(next);panel.controls();return next;};
-  return {panel,host,root,page,reads,writes,select,adopt,stats:()=>({created,paints}),cleanup:()=>{document.createElement=original;}};
+  return {...surface,page,reads,writes,select,adopt};
 }

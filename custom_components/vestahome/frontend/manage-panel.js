@@ -10,13 +10,13 @@ import {captureBrowserAuthority,sameBrowserAuthority} from './record-read-scope.
 // live regions continue to work; only the bordered content surface is nested.
 export function installManageCollection(dialog,footer){
   const collection=document.createElement('div');collection.className='manage-collection';
-  for(const child of [...dialog.children])if(child!==footer&&!child.matches('h2,.dialog-titlebar'))collection.append(child);
+  for(const child of [...dialog.children])if(child!==footer)collection.append(child);
   dialog.insertBefore(collection,footer);
   return collection;
 }
 
-// Presentation host only. The existing panels retain their clients, mutations,
-// confirmations and close/session fences; no second scheduling/history model.
+// Manage alone opens a modal and returns focus. Tabs own their reads,
+// mutations, confirmations and session fences.
 export class ManagePanel {
   constructor(workspace,history,scheduled) {
     this.workspace=workspace;this.history=history;this.scheduled=scheduled;
@@ -35,7 +35,7 @@ export class ManagePanel {
       const tab=this.dialog.querySelector(`[data-manage-tab="${name}"]`);tab.id='manage-tab-'+name;tab.setAttribute('aria-controls','manage-panel-'+name);
       panel.dialog.id='manage-panel-'+name;panel.dialog.setAttribute('role','tabpanel');panel.dialog.setAttribute('aria-labelledby',tab.id);
       panel.manager=this;panel.dialog.dataset.managedPanel=name;body.append(panel.dialog);
-      panel.dialog.addEventListener('close',()=>{if(this.dialog.open&&!history.dialog.open&&!scheduled.dialog.open)this.dialog.close();});
+      panel.dialog.addEventListener('close',()=>{if(this.dialog.open&&!history.dialog.open&&!scheduled.dialog.open)this.retire();});
     }
     for(const tab of this.dialog.querySelectorAll('[data-manage-tab]')){
       tab.onclick=()=>this.open(tab.dataset.manageTab);
@@ -45,7 +45,7 @@ export class ManagePanel {
     this.dialog.querySelector(':scope > [data-close]').onclick=()=>this.dismiss();
     this.dialog.oncancel=event=>{event.preventDefault();this.dismiss();};
     this.dialog.addEventListener('keydown',event=>this.cancelKey(event));
-    this.dialog.onclose=()=>{if(this.dialog.open)return;this.stopHistoryWatch();const target=history.closeFocus();this.endEditor();for(const panel of [history,scheduled])if(panel.dialog.open)panel.dialog.close();if(workspace.isConnected&&target?.isConnected!==false)target?.focus();};
+    this.dialog.onclose=()=>this.finishClose();
     workspace.shadowRoot.append(this.dialog);dialogChrome(this.dialog);
     this.refreshAction=document.createElement('button');this.refreshAction.type='button';this.refreshAction.onclick=()=>this[this.active]?.q('[data-refresh]').click();
     this.refreshFooter=document.createElement('footer');this.refreshFooter.className='manage-recovery-footer';this.dialog.append(this.refreshFooter);
@@ -68,9 +68,17 @@ export class ManagePanel {
       read:()=>this.history.scope?this.history.observe():this.history.refresh(),closed:()=>{this.history.epoch++;this.history.client.retire();this.history.confirm.close();this.history.readFailed();this.history.controls();}});
   }
   stopHistoryWatch(){this.historyWatch?.stop();this.historyWatch=null;}
+  finishClose(){
+    if(this.dialog.open)return;
+    const target=this.history.closeFocus()??this.button;
+    if(this.workspace.isConnected&&target?.isConnected!==false)target?.focus();
+  }
   retire(){
     this.openRequest=(this.openRequest||0)+1;
     this.stopHistoryWatch();
+    // Native close events are queued. Invalidate readback immediately so a
+    // late result cannot repaint the old editor or reopen a review.
+    for(const panel of [this.history,this.scheduled])if(panel.dialog.open)panel.dialog.close();
     this.endEditor();
     if(this.dialog.open)this.dialog.close();
   }
@@ -78,6 +86,7 @@ export class ManagePanel {
   // and the schedule authority depend on the selected product.
   beginEditor(note) {
     const physicalEntry=note?.physicalTarget?.entry_id;
+    this.history.loaded=false;this.history.rotationDestination=null;
     this.history.editor=Object.freeze({product:note?'Note':'Flagship',trigger:this.button,load:note?.loadCaptured()});
     this.scheduled.noteMode=note?this.button:null;
     this.scheduled.physicalNoteScheduleEntry=physicalEntry??null;
@@ -89,13 +98,13 @@ export class ManagePanel {
     this.scheduled.physicalNoteScheduleEntry=null;
     this.scheduled.noteScheduleScope=null;
   }
-  closeEditor() {
-    this.openRequest=(this.openRequest||0)+1;
-    if(this.dialog.open)this.dialog.close();
-    else this.endEditor();
+  cancelKey(event){if(event.key!=='Escape'||event.defaultPrevented||event.isComposing)return false;event.preventDefault();event.stopPropagation();if(!event.repeat)this.dismiss();return true;}
+  dismiss(){
+    const owner=this[this.active];
+    const inner=owner?.confirm?.open?owner.confirm:owner?.edit?.open?owner.edit:null;
+    if(inner)inner.querySelector('[data-cancel]').click();
+    else this.retire();
   }
-  cancelKey(event){if(event.key!=='Escape'||event.defaultPrevented||event.isComposing)return false;event.preventDefault();event.stopPropagation();this.dismiss();return true;}
-  dismiss(){const owner=this[this.active];const inner=owner?.confirm?.open?owner.confirm:owner?.edit?.open?owner.edit:null;if(inner){inner.querySelector('[data-cancel]').click();return;}if(owner?.dialog.open)owner.q('[data-close]').click();else this.dialog.close();}
   async openCapturedSchedule(identity,current){
     const hass=this.workspace?._hass;
     await this.open('scheduled');
@@ -119,13 +128,20 @@ export class ManagePanel {
     if(this.dialog.open&&this.active===view&&this[view].dialog.open)return;
     const tabTitle=view==='history'?UI_LABELS.History:UI_LABELS.ScheduleHeading;
     this.heading.textContent=`${UI_LABELS.HomeAssistantApplicationName} ${tabTitle}`;
-    if(!this.dialog.open){this.beginEditor(note);this.history.loaded=false;this.dialog.showModal();}
+    if(!this.dialog.open){this.beginEditor(note);this.dialog.showModal();}
     if(view!=='history')this.stopHistoryWatch();
     this.active=view;
     const tabs=[...this.dialog.querySelectorAll('[data-manage-tab]')];
     for(const tab of tabs){tab.setAttribute('aria-selected',String(tab.dataset.manageTab===view));tab.tabIndex=tab.dataset.manageTab===view?0:-1;tab.setAttribute('aria-disabled','true');}
     for(const name of ['history','scheduled'])if(name!==view&&this[name].dialog.open)this[name].dialog.close();
-    try{if(view==='history')await this.history.open(true);else await this.scheduled.open(false,true);}
+    const panel=this[view];
+    try{
+      panel.epoch++;
+      panel.dialog.show();
+      await panel.refresh();
+      if(request===this.openRequest&&view==='history'&&this.dialog.open&&panel.dialog.open&&current(this.workspace?._hass))
+        panel.focusInitial();
+    }
     finally{if(request===this.openRequest){for(const tab of tabs)tab.setAttribute('aria-disabled','false');this.tabNavigation?.sync();this.syncRefresh();this.watchHistory();}}
   }
 }

@@ -23,13 +23,29 @@ test('Unchanged Schedule observation never enters foreground working or pulses a
   assert.equal(panel.page,scope);assert.equal(panel.selectedId,'selected');assert.equal(action.disabled,false);assert.deepEqual(events,[]);assert.equal(panel.workDrain,null);
 });
 
+test('Schedule refresh waiting on another read cannot cross user or connection changes',async()=>{
+  for(const change of ['user','connection','close']){
+    const {panel}=fixture(),held=deferred();
+    panel.workDrain=held.promise;
+    panel.workspace._hass.user={id:'first'};
+    let reads=0;
+    panel.client.list=()=>{reads++;return structuredClone(panel.page);};
+    const refresh=panel.refresh();
+    if(change==='user')panel.workspace._hass.user={id:'second'};
+    else if(change==='connection')panel.workspace._hass.connection={};
+    else panel.dialog.open=false;
+    held.resolve();await refresh;
+    assert.equal(reads,0,change);
+  }
+});
+
 test('A held explicit Schedule refresh locks active commands without changing their appearance',async()=>{
   const {panel,action}=fixture(),held=deferred(),started=deferred();
   const unavailable={dataset:{scheduleReadOnly:'true'},disabled:true,matches:()=>false};
   const controls=[action,unavailable];
   panel.dialog.querySelectorAll=selector=>selector==='button:not(:disabled)'?controls.filter(button=>!button.disabled):controls;
   panel.client.list=()=>{started.resolve();return held.promise;};
-  const refresh=panel.open(true);
+  const refresh=panel.refresh();
   await started.promise;
   assert.equal(action.disabled,true);
   assert.equal(action.dataset.retainedReadControl,'');
@@ -80,7 +96,7 @@ test('A superseded Schedule list leaves the admitted rows, selection and recover
   const {panel,action,events}=fixture(),page=panel.page;
   panel.client.list=async()=>{throw {code:'connected_schedule_read_superseded'};};
   await panel.observe();
-  await panel.open(true);
+  await panel.refresh();
   assert.equal(panel.page,page);
   assert.equal(panel.selectedId,'selected');
   assert.equal(action.disabled,false);
@@ -113,7 +129,7 @@ test('A native Schedule action error keeps the editor while a list error retires
   await panel.run(async()=>{throw error;});
   assert.equal(panel.page,scope);assert.equal(panel.capture,draft);assert.equal(panel.edit.open,true);
   panel.client.list=async()=>{throw error;};
-  await panel.open(true);
+  await panel.refresh();
   assert.equal(panel.page,null);assert.equal(panel.capture,null);assert.equal(panel.edit.open,false);
 });
 

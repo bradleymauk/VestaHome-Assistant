@@ -272,42 +272,57 @@ class ConnectedLibraryCrashTests(unittest.TestCase):
                 self.assertEqual(self.send(request), receipt)
 
     def test_bulk_delete_restore_and_purge_settle_all_rows_with_one_original(self):
-        self.reopen()
+        steps = (
+            ("delete_selected", 3),
+            ("restore_selected", 0),
+            ("delete_selected", 3),
+            ("purge_selected", 0),
+        )
+        # Each step consumes the preceding commit. A failed restore must stop
+        # its chain before the next delete, without contaminating the sibling.
         for product in PRODUCTS:
-            identities = [self.create(f"{product} {index}", product) for index in range(3)]
-            for command, expected_deleted in (
-                ("delete_selected", 3),
-                ("restore_selected", 0),
-                ("delete_selected", 3),
-                ("purge_selected", 0),
-            ):
-                with self.subTest(product=product, command=command):
-                    before = self.items(product, deleted=True)
-                    retired_before = self.rotation_retirements()
-                    request = self.prepare(
-                        command,
-                        {"identities": identities, "generation": self.read("policy")["generation"]},
-                        product,
-                    )
-                    self.child("before", request)
-                    self.reopen()
-                    self.assertIsNone(self.original(request))
-                    self.assertEqual(self.items(product, deleted=True), before)
-                    self.assertEqual(self.rotation_retirements(), retired_before)
-                    self.child("after", request)
-                    self.reopen()
-                    receipt = self.original(request)
-                    self.assertEqual(receipt["affected"], len(identities))
-                    retired = self.rotation_retirements()
-                    if command == "delete_selected":
-                        self.assertEqual(
-                            {source for source, _ in retired[len(retired_before) :]},
-                            set(identities),
+            with self.subTest(product=product):
+                self.path = Path(self.directory.name) / product / "library.sqlite3"
+                self.reopen()
+                identities = [self.create(f"{product} {index}", product) for index in range(3)]
+                for step, (command, expected_deleted) in enumerate(steps, start=1):
+                    phase = "prepare"
+                    try:
+                        before = self.items(product, deleted=True)
+                        retired_before = self.rotation_retirements()
+                        request = self.prepare(
+                            command,
+                            {
+                                "identities": identities,
+                                "generation": self.read("policy")["generation"],
+                            },
+                            product,
                         )
-                    self.assertEqual(self.send(request), receipt)
-                    self.assertEqual(self.rotation_retirements(), retired)
-                    self.assertEqual(len(self.items(product, deleted=True)), expected_deleted)
-            self.assertFalse(any(row["id"] in identities for row in self.items(product)))
+                        phase = "before commit"
+                        self.child("before", request)
+                        self.reopen()
+                        self.assertIsNone(self.original(request))
+                        self.assertEqual(self.items(product, deleted=True), before)
+                        self.assertEqual(self.rotation_retirements(), retired_before)
+                        phase = "after commit"
+                        self.child("after", request)
+                        self.reopen()
+                        receipt = self.original(request)
+                        self.assertEqual(receipt["affected"], len(identities))
+                        retired = self.rotation_retirements()
+                        if command == "delete_selected":
+                            self.assertEqual(
+                                {source for source, _ in retired[len(retired_before) :]},
+                                set(identities),
+                            )
+                        phase = "receipt replay"
+                        self.assertEqual(self.send(request), receipt)
+                        self.assertEqual(self.rotation_retirements(), retired)
+                        self.assertEqual(len(self.items(product, deleted=True)), expected_deleted)
+                    except Exception as error:
+                        error.add_note(f"Bulk step {step}, {command}, {phase}")
+                        raise
+                self.assertFalse(any(row["id"] in identities for row in self.items(product)))
 
     def rotation_retirements(self):
         with closing(sqlite3.connect(self.path)) as connection:

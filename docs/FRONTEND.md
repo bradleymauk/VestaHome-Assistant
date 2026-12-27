@@ -1,6 +1,8 @@
 # HA-003 frontend implementation and validation boundary
 
-ManagePanel owns the shared recovery footer and focus. Each History review
+`ManagePanel` owns the single Schedule and History modal, its recovery footer, tab activation and return focus.
+The tabs refresh only while open. A refresh never opens a modal. Inline editing
+and separate confirmation dialogs keep their own cancellation. Each History review
 captures the client, generation, HA user and connection. Recheck those owners
 after waiting for a preview or observation. A replaced client cannot inherit a
 deletion or convert its original check into a new request. Mixed History uses
@@ -2056,8 +2058,8 @@ A private Rotation or included Board requires a private schedule. The editor
 retains that floor across drafts and edits, and the server reviews it again.
 Only Assistant-owned private entries expose content to the authenticated HA
 controller. Other groups' private schedules show timing and a placeholder.
-rotation-history.js supplies typed metadata and acknowledged run pages to the
-existing History dialog. Boards and rotations share ordering, keyboard/range
+`mixed-history.js` reads the ordered Board and Rotation timeline and supplies acknowledged run pages to the
+History tab. Boards and rotations share ordering, keyboard/range
 selection and confirmed deletion. Visibility deletion retains exact-operation
 recovery after lost replies and never removes execution evidence. Each run page
 contains at most 16 acknowledged occurrences with previous/next navigation;
@@ -2564,7 +2566,7 @@ expansion. Do not replace HA receipts, pending/uncertain operations, authenticat
 browser clipboard availability or scheduler-host guidance with Windows-specific
 wording merely to share text.
 The manage host explicitly routes
-Escape from embedded non-modal panels to the existing close owner, after any
+Escape from embedded non-modal panels to the manager, after any
 inner editor/confirmation consumes it. Non-interactive managed History hover
 previews cancel without consuming that same Escape, so they do not require an
 extra press to close the window. No action is submitted by cancellation.

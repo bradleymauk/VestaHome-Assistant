@@ -1,7 +1,7 @@
 import test from 'node:test';
 import './library-session.mjs';
 import assert from 'node:assert/strict';
-import {ScheduleClient,SchedulePanel,defaultScheduleLocal,ownScheduleCancel} from '../../custom_components/vestahome/frontend/schedule-panel.js';
+import {ScheduleClient,SchedulePanel,defaultScheduleLocal} from '../../custom_components/vestahome/frontend/schedule-panel.js';
 import {BoardSession} from '../../custom_components/vestahome/frontend/session.js';
 import {Draft} from '../../custom_components/vestahome/frontend/editor.js';
 import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from '../../custom_components/vestahome/frontend/note-board-settings.js';
@@ -215,11 +215,6 @@ test('Rotation inline scheduling shares the verified writer and retires stale au
     if(calls.length){assert.equal(calls[0].definition,definition);assert.equal(calls[0].store_id,identity);assert.equal(calls[0].generation,'1');assert.ok(calls[0].request_id);}
     if(mode==='failure'){const original=panel.client.pending;await assert.rejects(panel.createRotationInline(definition,()=>{},null));assert.equal(panel.client.pending,original);assert.equal(calls.length,1);}
   }
-});
-
-test('Escape unwinds only the innermost schedule editor or review, never its management dialog too',()=>{
-  const closed=[],dialog=name=>({open:true,close(){this.open=false;closed.push(name);}}),main=dialog('main'),edit=dialog('edit'),confirm=dialog('confirm');let prevented=0;const event={preventDefault(){prevented++;},stopPropagation(){}};
-  ownScheduleCancel(event,main,edit,confirm);assert.deepEqual(closed,['confirm']);assert.equal(main.open,true);ownScheduleCancel(event,main,edit,confirm);assert.deepEqual(closed,['confirm','edit']);assert.equal(main.open,true);ownScheduleCancel(event,main,edit,confirm);assert.deepEqual(closed,['confirm','edit','main']);assert.equal(prevented,3);
 });
 
 test('Schedule recovery stores a fingerprint only and survives disconnect and reload',async()=>{

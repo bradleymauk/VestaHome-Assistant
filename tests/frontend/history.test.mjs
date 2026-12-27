@@ -112,6 +112,7 @@ function panel() {
   const events=[],draft=new Draft({A:'A'}),nodes=new Map();
   const value=Object.assign(Object.create(HistoryPanel.prototype),{epoch:1,working:false,scope:{store_id:store,revision:'1',entries:[entry]},selected:entry,metadata:{display:{}},workspace:{isConnected:true,draft,values,session:{generation:1},stopPreview:()=>events.push('stop'),edit:fn=>{events.push('edit');fn();},input:{focus:()=>events.push('focus')}},client:{get:async()=>({...entry,message})},renderer:()=>events.push('preview')});
   value.dialog={open:true,close(){this.open=false;events.push('close');}};
+  value.manager={refreshFocus:()=>value.q('active-tab')};
   value.q=key=>{if(!nodes.has(key))nodes.set(key,Object.assign(historyNode(),{hidden:false}));return nodes.get(key);};value.controls=()=>{};
   return {value,events,draft};
 }
@@ -164,7 +165,7 @@ test('An admitted empty History displays its message in the list, retaining pend
 });
 test('History selection only previews; explicit use is one undoable draft load, never a publish',()=>historyDocument(async()=>{
   const {value,events,draft}=panel();await value.select(entry);assert.deepEqual(events,['preview']);assert.equal(draft.revision,0);assert.equal(draft.cells[0],'Blank');
-  await value.load();assert.deepEqual(events,['preview','stop','edit','close','focus']);assert.equal(draft.cells[0],'A');draft.history();assert.equal(draft.cells[0],'Blank');
+  await value.load();assert.deepEqual(events,['preview','stop','edit','close']);assert.equal(value.closeFocus(),value.workspace.input);assert.equal(draft.cells[0],'A');draft.history();assert.equal(draft.cells[0],'Blank');
 }));
 
 test('History extends only the single selected row; multi-selection clears preview without reading another payload',()=>historyDocument(async()=>{
@@ -395,14 +396,15 @@ test('History single and bulk confirmation invoke deletion once with no second c
   }
 });
 
-test('Confirmed deletion clears the old preview and focuses the adjacent survivor or Refresh',()=>historyDocument(async()=>{
+test('Confirmed deletion clears the old preview and focuses the adjacent survivor or active Manage tab',()=>historyDocument(async()=>{
   for(const survivors of [[entries[1]],[]]){
-    const {value}=panel();value.scope=scope;value.selection=new Set([identity]);value.q('[data-refresh]').focus=function(){this.focused=true;};
+    const {value}=panel();value.scope=scope;value.selection=new Set([identity]);
     value.client.delete=async payload=>({schema_version:5,store_id:store,revision:'4',entries:survivors,deletion:{operation_id:payload.operation_id,revision:'4',deleted_count:1}});
-    const refresh=value.q('[data-refresh]');value.controls=()=>{refresh.disabled=value.working;};
-    refresh.focus=function(){assert.equal(this.disabled,false,'Refresh must be enabled before focus returns');this.focused=true;};
+    const tab=value.manager.refreshFocus();value.controls=()=>{tab.disabled=value.working;};
+    tab.focus=function(){assert.equal(this.disabled,false,'Tab must be enabled before focus returns');this.focused=true;};
     await value.remove(historyDeletion(scope,[identity],operation));assert.equal(value.preview,null);assert.equal(value.selection.size,0);assert.equal(value.workspace.draft.revision,0);
-    if(survivors.length)assert.equal(value.q('[data-entries]').children[0].querySelector('[data-history-select]').focused,true);else assert.equal(value.q('[data-refresh]').focused,true);
+    if(survivors.length)assert.equal(value.q('[data-entries]').children[0].querySelector('[data-history-select]').focused,true);else assert.equal(tab.focused,true);
+    assert.equal(value.q('[data-refresh]').focused,undefined);
   }
 }));
 
@@ -412,10 +414,10 @@ test('An original check waiting for a read cannot become a fresh deletion after 
     const payload={...historyDeletion(scope,[identity],operation),op};
     value.workspace._hass={user:{id:'first',is_admin:true},connection:{}};
     value.client={generation:1,readDrain:held.promise,pending:payload,delete:async()=>calls.push('delete')};
-    value.rotationHistory={remove:async()=>calls.push('mixed')};
+    value.mixedHistory={remove:async()=>calls.push('mixed')};
     const original=value.client,checking=value.remove(payload);
     if(change==='client')value.client={...original,pending:null};
-    if(change==='adapter')value.rotationHistory={...value.rotationHistory};
+    if(change==='adapter')value.mixedHistory={...value.mixedHistory};
     if(change==='pending')original.pending=null;
     if(change==='actor')value.workspace._hass.user.id='other';
     held.resolve();await checking;
@@ -429,7 +431,7 @@ test('Checking an original from a different History scope adopts only the active
   const payload={...historyDeletion(scope,[identity],operation),op:'rotation_history_hide',product:'Note'};
   const active={...scope,revision:'5',entries:[entries[1]]};
   c.connect(hass);c.pending=payload;value.client=c;value.workspace._hass=hass;value.scope=scope;
-  value.rotationHistory={
+  value.mixedHistory={
     remove:async(request,recovering)=>{assert.equal(request,payload);assert.equal(recovering,true);return {...scope,revision:'4',entries:[]};},
     page:async()=>active,
   };

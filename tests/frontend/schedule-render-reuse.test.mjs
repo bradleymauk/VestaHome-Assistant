@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withRecordDom} from './record-test-dom.mjs';
 import {scheduleRenderFixture} from './schedule-render-fixture.mjs';
-import {ScheduleClient,ownScheduleCancel} from '../../custom_components/vestahome/frontend/schedule-panel.js';
+import {ScheduleClient} from '../../custom_components/vestahome/frontend/schedule-panel.js';
 import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from '../../custom_components/vestahome/frontend/note-board-settings.js';
 
 const fixture=action=>withRecordDom(async document=>{
@@ -91,7 +91,7 @@ for(const changed of ['unrelated','content','timing','no-proof'])test('Virtual N
   };
   panel.client=new ScheduleClient(()=>hass,new Set(['Blank']));
   panel.noteMode=true;panel.noteScheduleScope='virtual-boards';
-  await panel.open(true);
+  await panel.refresh();
   const original=panel.page;
   panel.edit.querySelector=selector=>{
     if(!fields.has(selector))fields.set(selector,{});
@@ -107,7 +107,7 @@ for(const changed of ['unrelated','content','timing','no-proof'])test('Virtual N
   revision=4;
   if(changed==='content')note={...note,frame_fingerprint:'b'.repeat(64)};
   if(changed==='timing')note={...note,repeat:'daily'};
-  await panel.open(true);
+  await panel.refresh();
   assert.equal(panel.capture,draft);
   assert.equal(panel.edit.querySelector('[data-repeat]').value,'weekly');
   const ready=changed==='unrelated';
@@ -161,18 +161,18 @@ test('A failed editor refresh preserves the draft until retry and clears it when
     epoch:panel.epoch,definition:{local:'2027-01-02T10:00'}};
   panel.client.verifyScheduleDisplay=async(_,current)=>current();
   panel.client.list=async()=>{throw new Error('synthetic read failure');};
-  await panel.open(true);
+  await panel.refresh();
   assert.equal(panel.capture,draft);assert.equal(panel.edit.open,true);assert.equal(host.children.length,32);
   assert.equal(panel.edit.querySelector('[data-submit]').disabled,true);
   assert.equal(panel.edit.querySelector('[data-refresh-editor]').hidden,false);
   await panel.save();assert.deepEqual(f.writes,[]);
   panel.client.list=async()=>structuredClone(page);
-  await panel.open(true);
+  await panel.refresh();
   assert.equal(panel.capture,draft);assert.equal(panel.edit.querySelector('[data-submit]').disabled,false);
   assert.equal(panel.edit.querySelector('[data-refresh-editor]').hidden,true);
   panel.client.list=async()=>{throw Object.assign(new Error(),{code:'unauthorized'});};
   panel.client.verifyScheduleDisplay=()=>assert.fail('An explicit denial must clear the display.');
-  await panel.open(true);
+  await panel.refresh();
   assert.equal(panel.capture,null);assert.equal(panel.edit.open,false);assert.equal(host.children.length,0);
   assert.deepEqual(f.writes,[]);
 }));
@@ -246,7 +246,8 @@ test('Scheduled edit opens inside the schedule surface and clears the read-only 
   assert.equal(host.inert,true);
   assert.equal(host.querySelector('.schedule-inline-preview'),null);
   assert.equal(choice(host.children[0]).getAttribute('aria-expanded'),'false');
-  ownScheduleCancel({preventDefault(){},stopPropagation(){}},panel.dialog,panel.edit,panel.confirm);
+  panel.edit.querySelector('[data-cancel]').onclick=()=>panel.edit.close();
+  panel.manager.cancelKey({key:'Escape',preventDefault(){},stopPropagation(){}});
   assert.equal(panel.edit.open,false);
   assert.equal(panel.dialog.open,true);
   assert.deepEqual(f.writes,[]);
@@ -442,7 +443,7 @@ test('Note Manage shows Boards and Rotations together and cancels through their 
   f.panel.noteMode=true;
   f.panel.noteScheduleScope='virtual-boards';
   f.panel.client.list=async({note})=>note?boardScope:{...shared,entries:shared.entries.filter(row=>!f.writes.some(change=>change.id===row.id))};
-  await f.panel.open(true);
+  await f.panel.refresh();
   assert.deepEqual(f.panel.page.entries,[rotation,board]);
   assert.equal(f.host.children.length,2);
   assert.equal(f.panel.dialog.querySelector('.note-schedule-kind'),null);

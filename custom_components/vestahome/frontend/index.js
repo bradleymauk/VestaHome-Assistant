@@ -298,7 +298,7 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.stopPreview();
     this.stopCurrentMotion();
     this.libraryPanel?.closeNoteLibrary();
-    this.managePanel?.closeEditor();
+    this.managePanel?.retire();
     if(retire)note.reset();else note.close();
     this.draft=this.flagshipDraft;
     this.switchTransitionSettings('Flagship');

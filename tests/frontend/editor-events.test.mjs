@@ -239,7 +239,7 @@ test('Shared board picker selects Note, preserves the Flagship draft and drops a
   Object.assign(workspace,{_hass:hass,isConnected:true,draft:flagship,notePlayground:note,input:editor,picker,capabilities,entryId:'flagship',
     session:{entryId:'flagship',ready:true,setNotice(){},disconnect(){},async connect(_hass,target){connections.push(target);this.entryId=target;}},
     shadowRoot:root,preview:{getBoundingClientRect:()=>({left:0,top:0,width:100,height:100})},
-    libraryPanel:{library:{},save:{},closeNoteLibrary(){},disconnect(){}},managePanel:{dialog:{},closeEditor(){},retire(){}},
+    libraryPanel:{library:{},save:{},closeNoteLibrary(){},disconnect(){}},managePanel:{dialog:{},retire(){}},
     stopPreview(){},stopCurrentMotion(){},startCurrentMotion(){},applyBoardAppearance(){},update(){this.syncEditorTarget();}});
   workspace.boardSettings={boards:[{entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,product:'Note',name:VIRTUAL_NOTE_DISPLAY_NAME,virtual:true,appearance:'Black',visible:true,target_revision:0}]};
   workspace.updatePicker();

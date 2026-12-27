@@ -646,7 +646,7 @@ export const styles = `
   .manage-calendar-link{margin-inline-start:auto;flex:none;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:26px;padding:0 12px;border:1px solid var(--divider-color);border-radius:6px;background:var(--vh-surface-action);color:var(--vh-text-primary);text-decoration:none;}
   .manage-calendar-link:is(:hover,:focus-visible){border-color:var(--vh-text-accent);outline:2px solid var(--vh-accent-color);outline-offset:-2px;}
   [data-manage-body]{min-height:0;flex:1;display:flex;flex-direction:column}.manage-panel [data-managed-panel]{position:static;box-sizing:border-box;width:100%;max-width:none;height:auto;max-height:none;margin:0;padding:0;border:0;background:transparent;flex:1;min-height:0}
-  .manage-panel [data-managed-panel]:not([open]){display:none}.manage-panel [data-managed-panel]>.dialog-titlebar{display:none}.manage-panel .schedule-panel[open]{display:flex;flex-direction:column;gap:8px}.manage-panel .schedule-panel [data-rows]{overflow:auto;min-height:0;flex:1}
+  .manage-panel [data-managed-panel]:not([open]){display:none}.manage-panel .schedule-panel[open]{display:flex;flex-direction:column;gap:8px}.manage-panel .schedule-panel [data-rows]{overflow:auto;min-height:0;flex:1}
   .manage-panel .manage-collection{display:flex;flex-direction:column;gap:8px;flex:1;min-height:0;border:1px solid var(--divider-color);border-radius:12px;padding:20px;background:var(--vh-surface-card);overflow:hidden;}
   .schedule-panel .note-schedule-kind{align-self:start}
   .manage-panel :is([data-rows],[data-entries]){border:1px solid var(--divider-color);border-radius:8px;background:var(--secondary-background-color,var(--card-background-color));padding:12px;}

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import './library-session.mjs';
 import assert from 'node:assert/strict';
-import {RotationHistory} from '../../custom_components/vestahome/frontend/rotation-history.js';
+import {MixedHistory} from '../../custom_components/vestahome/frontend/mixed-history.js';
 import {RotationHistoryTransfer} from '../../custom_components/vestahome/frontend/rotation-history-transfer.js';
 import {RotationEditor} from '../../custom_components/vestahome/frontend/rotation-editor.js';
 import {ROTATION_LABELS} from '../../custom_components/vestahome/frontend/board-labels.js';
@@ -13,7 +13,7 @@ const id=n=>n.toString(16).padStart(8,'0')+'-1111-4111-8111-111111111111';
 const message=()=>({version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))});
 const definition=count=>({version:1,frequency_minutes:5,duration_minutes:240,entries:Array.from({length:count},(_,index)=>({id:id(index+10),board:id(2),message:message(),transition:null}))});
 function history(count=17){
-  const scope={collection:id(1)},row={identity:id(3),revision:'4'},panel={scope,workspace:{values:new Set(['Blank'])}},reader=new RotationHistory(panel),requests=[],state={policy:'8',hook:null,retired:false};
+  const scope={collection:id(1)},row={identity:id(3),revision:'4'},panel={scope,workspace:{values:new Set(['Blank'])}},reader=new MixedHistory(panel),requests=[],state={policy:'8',hook:null,retired:false};
   reader.request=async request=>{requests.push(request);if(request.op==='policy')return {collection:scope.collection,policy_revision:state.policy};const cursor=request.cursor,total=count,all=definition(count),entries=all.entries.slice(cursor,cursor+16),result={record:{id:row.identity,revision:row.revision,name:'Captured rotation'},cursor,total,next_cursor:cursor+entries.length<count?cursor+entries.length:null,definition:{...all,entries},slots:entries.map((_,index)=>({slot:cursor+index,at_utc:'2026-11-05T12:00:00Z'}))};await state.hook?.(result,request);return result;};
   const check=()=>{if(state.retired)throw Error('retired');};return {reader,scope,row,requests,state,check};
 }
@@ -100,7 +100,7 @@ test('A Note History row previews and opens all captured occurrences in the exis
       owner.noteLibraryOpener=button;
       owner.library.open=true;
     };
-    panel.rotationHistory=new RotationHistory(panel);
+    panel.mixedHistory=new MixedHistory(panel);
     const scope=history.adopt(page=>Object.assign(page.entries[0],{kind:'rotation',target_id:VIRTUAL_NOTE_PLAYBACK_TARGET_ID,revision:'3'}));
     const row=scope.entries[0],captured=definition(17);
     captured.version=2;

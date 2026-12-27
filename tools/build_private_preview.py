@@ -86,7 +86,7 @@ MODULES = (
     "rotation-metadata.js",
     "rotation-components.js",
     "rotation-definition.js",
-    "rotation-history.js",
+    "mixed-history.js",
     "rotation-history-transfer.js",
     "library-policy-watch.js",
     "library-hover-preview.js",

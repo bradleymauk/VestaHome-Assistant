@@ -502,14 +502,12 @@ const ERRORS={
 
 export const INLINE_SCHEDULE_RECOVERY='The schedule outcome is unresolved. Open Schedule / History to check the original action.';
 
-export function ownScheduleCancel(event,dialog,edit=null,confirm=null){event.preventDefault();event.stopPropagation();if(confirm?.open)confirm.close();else if(edit?.open)edit.close();else dialog.close();}
 export class SchedulePanel {
   constructor(workspace,renderer){
     this.workspace=workspace;this.renderer=renderer;this.client=new ScheduleClient(()=>workspace._hass,workspace.values);this.epoch=0;
-    this.dialog=document.createElement('dialog');this.dialog.className='schedule-panel';this.dialog.setAttribute('aria-label','Schedules');this.dialog.innerHTML='<h2>Schedules</h2><p>Runs on Home Assistant while it is running. Overdue work is marked missed, not silently replayed. Uncertain delivery requires explicit review.</p><p data-status role="status"></p><div data-rows></div><footer><button data-initialize>Enable scheduling</button><button data-refresh>refresh</button><button data-check-schedule-original hidden>Check original schedule action</button><button data-review-original hidden>Review current schedules</button><button data-close>Close</button></footer>';
-    this.dialog.setAttribute('aria-label',UI_LABELS.ScheduleHeading);this.dialog.querySelector('h2').textContent=UI_LABELS.ScheduleHeading;
+    this.dialog=document.createElement('dialog');this.dialog.className='schedule-panel';this.dialog.innerHTML='<p>Runs on Home Assistant while it is running. Overdue work is marked missed, not silently replayed. Uncertain delivery requires explicit review.</p><p data-status role="status"></p><div data-rows></div><footer><button data-initialize>Enable scheduling</button><button data-refresh>refresh</button><button data-check-schedule-original hidden>Check original schedule action</button><button data-review-original hidden>Review current schedules</button></footer>';
     this.q('[data-rows]').tabIndex=-1;this.q('[data-rows]').setAttribute('role','listbox');this.q('[data-rows]').setAttribute('aria-label',UI_LABELS.ScheduleHeading);this.q('[data-rows]').setAttribute('aria-multiselectable','true');
-    this.cancelSelection=new Set();this.bulkCancel=document.createElement('button');this.bulkCancel.type='button';this.bulkCancel.hidden=true;cancelPublishButton(this.bulkCancel,UI_LABELS.CancelPublish);this.bulkCancel.onclick=()=>this.ask('delete_selected');this.q('[data-close]').before(this.bulkCancel);
+    this.cancelSelection=new Set();this.bulkCancel=document.createElement('button');this.bulkCancel.type='button';this.bulkCancel.hidden=true;cancelPublishButton(this.bulkCancel,UI_LABELS.CancelPublish);this.bulkCancel.onclick=()=>this.ask('delete_selected');this.q('footer').append(this.bulkCancel);
     this.edit=document.createElement('dialog');this.edit.className='schedule-editor';this.edit.setAttribute('aria-label','Schedule board');
     this.edit.classList.add('schedule-editor-inline');
     this.edit.innerHTML=`<form>
@@ -521,10 +519,9 @@ export class SchedulePanel {
     this.confirm=document.createElement('dialog');this.confirm.className='schedule-confirm';this.confirm.setAttribute('aria-label','Review schedule action');this.confirm.innerHTML='<h2 data-title></h2><p data-description></p><label data-override-label><input data-override type="checkbox">Approve this one publication during quiet hours</label><footer><button data-cancel>Cancel</button><button data-confirm>Confirm</button></footer>';
     this.cancelReviewList=document.createElement('ul');this.cancelReviewList.className='record-review-list';this.cancelReviewList.hidden=true;this.confirm.querySelector('[data-description]').after(this.cancelReviewList);
     this.q('[data-rows]').after(this.edit);
-    workspace.shadowRoot.append(this.dialog,this.confirm);
+    workspace.shadowRoot.append(this.confirm);
     confirmDialogOnEnter(this.confirm);
     this.capturedPreview=document.createElement('div');this.capturedPreview.className='board';this.capturedPreview.setAttribute('role','img');this.capturedPreview.setAttribute('aria-label','Captured schedule board');this.edit.querySelector('footer').before(this.capturedPreview);
-    const button=workspace.shadowRoot.querySelector('[data-open-manage]');
     const schedule=workspace.shadowRoot.querySelector('[data-schedule]');
     const now=workspace.shadowRoot.querySelector('[data-now]');
     this.inlineTiming=schedule.closest('.publish-group');
@@ -536,24 +533,24 @@ export class SchedulePanel {
     this.editCalendar=scheduleCalendar(this.edit.querySelector('[data-local]'),locale,suggestedDate);
     schedule.onclick=()=>this.setInlineMode(true);
     now.onclick=()=>this.setInlineMode(false);
-    this.q('[data-close]').onclick=()=>this.dialog.close();this.q('[data-refresh]').onclick=()=>this.open(true);this.q('[data-initialize]').onclick=()=>this.ask('initialize');
+    this.q('[data-refresh]').onclick=()=>this.refresh();this.q('[data-initialize]').onclick=()=>this.ask('initialize');
     this.q('[data-check-schedule-original]').onclick=()=>this.run(()=>this.reconcileScheduleOriginal());
-    this.edit.querySelector('[data-refresh-editor]').onclick=()=>this.open(true);
+    this.edit.querySelector('[data-refresh-editor]').onclick=()=>this.refresh();
     this.q('[data-review-original]').onclick=async()=>{
       if(this.originalUsesNoteScope||!this.client.connected){
         if(this.page?.originalMissing&&this.schedulePending)this.ask('acknowledge_original');
         return;
       }
-      await this.open(true);
-      if(this.client.writer.pending)this.ask('acknowledge_original');
+      const current=this.scheduleReadCurrent(),pending=this.client.writer.pending;
+      await this.refresh();
+      if(current()&&pending&&pending===this.client.writer.pending)this.ask('acknowledge_original');
     };
     this.edit.querySelector('[data-cancel]').onclick=()=>this.edit.close();this.edit.querySelector('form').onsubmit=event=>{event.preventDefault();this.save();};this.confirm.querySelector('[data-cancel]').onclick=()=>this.confirm.close();this.confirm.querySelector('[data-confirm]').onclick=()=>this.confirmChoice();
-    this.dialog.onclose=()=>{if(this.dialog.open)return;this.retireScheduleProjection();if(workspace.isConnected)button.focus();};
+    this.dialog.onclose=()=>{if(!this.dialog.open)this.retireScheduleProjection();};
     this.edit.onclose=()=>{
       if(this.edit.open)return;
       const entryId=this.capture?.id;
       this.q('[data-rows]').inert=false;
-      this.dialog.setAttribute('closedby',this.confirm.open?'none':'closerequest');
       this.quietApproval?.close();this.capture=null;this.capturedPreview.replaceChildren();
       this.edit.querySelector('[data-local]').value='';this.connectedWatch?.poke();
       if(workspace.isConnected&&this.dialog.open){
@@ -561,14 +558,13 @@ export class SchedulePanel {
         (action&&!action.disabled?action:this.refreshFocus()).focus({preventScroll:true});
       }
     };
-    this.confirm.onclose=()=>{if(this.confirm.open)return;this.dialog.setAttribute('closedby','closerequest');this.action=null;this.connectedWatch?.poke();if(this.dialog.open)this.refreshFocus().focus();};
+    this.confirm.onclose=()=>{if(this.confirm.open)return;this.action=null;this.connectedWatch?.poke();if(this.dialog.open)this.refreshFocus().focus();};
     this.connect(workspace._hass);
-    this.dialog.oncancel=event=>ownScheduleCancel(event,this.dialog,this.edit,this.confirm);this.edit.oncancel=event=>ownScheduleCancel(event,this.edit);this.confirm.oncancel=event=>ownScheduleCancel(event,this.confirm);
-    dialogChrome(this.dialog);dialogChrome(this.edit,'[data-cancel]');dialogChrome(this.confirm,'[data-cancel]');
+    dialogChrome(this.edit,'[data-cancel]');dialogChrome(this.confirm,'[data-cancel]');
   }
   q(selector){return this.dialog.querySelector(selector);}
   editAction(id){return [...this.q('[data-rows]').children].find(row=>row.dataset.identity===id)?.querySelector('[data-schedule-action="edit"]');}
-  refreshFocus(){return [...this.dialog.querySelectorAll('.schedule-select')].find(button=>button.getAttribute('aria-selected')==='true')||this.manager?.refreshFocus()||this.q('[data-refresh]');}
+  refreshFocus(){return [...this.dialog.querySelectorAll('.schedule-select')].find(button=>button.getAttribute('aria-selected')==='true')||this.manager.refreshFocus();}
   paintFrame(host,message,label){
     const display=this.workspace.capabilities.display;
     renderStoredBoardPreview(host,message,display,label,this.renderer);
@@ -701,13 +697,17 @@ export class SchedulePanel {
     let finish;const drain=this.workDrain=new Promise(resolve=>finish=resolve);
     const retained=retainControls?[...this.dialog.querySelectorAll('button:not(:disabled)')]:[];
     for(const control of retained)control.dataset.retainedReadControl='';
-    if(!background)for(const control of this.dialog.querySelectorAll('button'))control.disabled=!control.matches('[data-close],[data-cancel]');
+    if(!background)for(const control of this.dialog.querySelectorAll('button'))control.disabled=!control.matches('[data-cancel]');
     this.q('[data-refresh]').disabled=true;this.manager?.syncRefresh?.();
     try{if(this.observation)await this.observation;if(!current())return;const page=await operation();if(!current())return;if(page){this.adopt(page);afterAdopt?.();}const error=page?.publication_outcome&&page.publication_outcome!=='published'?page.publication_outcome==='blocked'?'No publication: admission was blocked. The schedule is unchanged.':'Publication outcome: '+page.publication_outcome.replaceAll('_',' ')+'. Review before deciding on another publication.':'';boardFeedback(this.q('[data-status]'),error,error?'error':'idle');}
     catch(error){if(current())onFailure(error);}
     finally{for(const control of retained)delete control.dataset.retainedReadControl;finish();if(this.workDrain===drain)this.workDrain=null;this.working=false;if(current()){this.controls();if(!background&&!this.edit.open&&!this.confirm.open){const target=focused?.isConnected&&this.dialog.contains(focused)&&!focused.disabled?focused:this.refreshFocus();target.focus({preventScroll:true});}}this.connectedWatch?.poke();}
   }
-  async open(refresh=false,managed=false){if(this.manager&&!managed&&!(refresh&&this.dialog.open))return this.manager.open('scheduled');if(!this.dialog.open){this.epoch++;if(managed)this.dialog.show();else this.dialog.showModal();}const epoch=this.epoch;await this.workDrain;if(epoch!==this.epoch||!this.dialog.open||!this.workspace.isConnected||this.working)return;
+  async refresh(){
+    if(!this.dialog.open)return;
+    const current=this.scheduleReadCurrent();
+    await this.workDrain;
+    if(!current()||this.working)return;
     if(!this.page){const rows=this.q('[data-rows]');rows.dataset.listState='loading';rows.textContent=UI_LABELS.ScheduleLoading;this.q('[data-initialize]').hidden=true;}
     return this.run(()=>this.readSchedulePage(),{retainControls:Boolean(this.page),onFailure:error=>this.handleScheduleListReadFailure(error)});
   }
@@ -908,7 +908,7 @@ export class SchedulePanel {
       this.scheduleWatchScope=scope;
       this.connectedWatch??=watchRefresh(this.workspace,{scope,
         blocked:()=>this.scheduleObservationBlocked(),
-        read:()=>this.page?this.observe():this.open(true),
+        read:()=>this.page?this.observe():this.refresh(),
         closed:()=>{this.epoch++;this.client.disconnect();this.handleScheduleListReadFailure(fail('schedules_unavailable'));this.controls();}});
       return;
     }
@@ -1301,7 +1301,7 @@ export class SchedulePanel {
     root.querySelector('[data-cancel]').textContent=op==='delete'?UI_LABELS.KeepPublish:UI_LABELS.Cancel;
     const submit=root.querySelector('[data-confirm]');submit.classList.remove('delete-button');submit.removeAttribute('aria-label');submit.removeAttribute('title');submit.textContent=op==='delete'?UI_LABELS.CancelPublish:'Confirm';if(op==='delete')cancelPublishButton(submit,UI_LABELS.CancelPublish,{iconOnly:false});
     if(op==='delete_selected'){root.querySelector('[data-title]').textContent=UI_LABELS.CancelPublishConfirmationTitle;root.querySelector('[data-description]').textContent=`Cancel the ${entries.length} selected publishes?`;root.querySelector('[data-cancel]').textContent=UI_LABELS.KeepPublish;submit.textContent=UI_LABELS.CancelPublish;cancelPublishButton(submit,UI_LABELS.CancelPublish,{iconOnly:false});}
-    root.querySelector('[data-override-label]').hidden=op!=='publish_now';root.querySelector('[data-override]').checked=false;this.dialog.setAttribute('closedby','none');root.showModal();root.querySelector('[data-cancel]').focus();
+    root.querySelector('[data-override-label]').hidden=op!=='publish_now';root.querySelector('[data-override]').checked=false;root.showModal();root.querySelector('[data-cancel]').focus();
   }
   confirmChoice(){
     const action=this.action,override=this.confirm.querySelector('[data-override]').checked;
