@@ -1,30 +1,12 @@
 """Auth/registration and actual HA executor persistence; isolated Linux lane only."""
 
-import json
-
 from custom_components.vestahome import async_setup
 from custom_components.vestahome.board_settings_host import DATA_KEY
 from custom_components.vestahome.board_settings_store import BoardSettingsStore
-from custom_components.vestahome.library_host import DATA_KEY as LIBRARY_KEY
-from tests.ha.test_board_management import draft
+from tests.ha.test_board_management import draft, request
 from tests.ha.test_websocket import dispatch
 from tests.ha.test_websocket import loaded as loaded
 from tests.ha.ws_helpers import connection
-
-
-async def request(hass, action="read", settings=None, *, admin=True):
-    await hass.async_block_till_done()
-    observer = hass.data[LIBRARY_KEY].native_room_observer
-    if observer is not None and observer.task is not None:
-        await observer.task
-    client, responses = connection(hass, admin=admin)
-    command = {"id": 1, "type": "vestahome/board_management", "action": action}
-    if settings is not None:
-        command["settings"] = json.dumps(settings)
-    reply = await dispatch(hass, client, responses, command)
-    if action == "read" and admin:
-        assert reply["success"], reply
-    return reply
 
 
 async def test_board_settings_require_admin_before_any_metadata_or_write(hass, loaded):

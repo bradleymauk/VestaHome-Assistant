@@ -19,7 +19,7 @@ from custom_components.vestahome.library_host import DATA_KEY
 from custom_components.vestahome.websocket import SEND_COMMAND
 from tests.ha.test_websocket import dispatch
 from tests.ha.test_websocket import loaded as loaded
-from tests.ha.ws_helpers import connection
+from tests.ha.ws_helpers import connection, drain_registry_changes
 
 
 async def request(hass, payload, *, admin=True):
@@ -100,6 +100,9 @@ async def test_physical_ack_records_once_without_replacing_observed_current(hass
 
 @pytest.mark.parametrize("corrupt", [False, True])
 async def test_history_capture_keeps_actual_ack_and_never_retries_post(hass, loaded, corrupt):
+    # Keep startup metadata from claiming the writer intended for the corruption probe.
+    await drain_registry_changes(hass)
+    assert hass.data[DATA_KEY].service.state == "ready"
     coordinator = loaded.runtime_data
     path = Path(hass.config.path("vestahome", "publication.sqlite3"))
     invalid = b"synthetic invalid History store"
