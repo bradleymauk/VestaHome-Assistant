@@ -2,26 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import './library-session.mjs';
 
-test('Physical Note only adopts the newest read on the same observation',async()=>{
-  const replies=[];
-  const hass={connection:{},user:{id:'offline',is_admin:true},callWS:()=>new Promise(resolve=>replies.push(resolve))};
-  const note=new NotePlayground({glyphs:{},logical_values:['Blank','A','B']},()=>hass,()=>{});
-  note.selectTarget({entry_id:'fake',appearance:'Black'});
-  const old=note.open(), recent=note.readPhysical(true);
-  const snapshot=bit=>({read_success:true,stale:false,current:{version:1,rows:3,columns:15,
-    bits:Array.from({length:3},()=>Array(15).fill(bit))}});
-  replies[0](snapshot('A'));
-  assert.equal(await old,false);
-  assert.equal(note.canRefresh,false);
-  replies[1](snapshot('B'));
-  assert.equal(await recent,true);
-  const held=note.readPhysical(false), newest=note.readPhysical(true);
-  replies[3](snapshot('B'));
-  assert.equal(await newest,true);
-  replies[2](snapshot('A'));
-  assert.equal(await held,false);
-  assert.equal(note.visibleSnapshot.bits[0],'B');
-});
 import {createHash} from 'node:crypto';
 import {NotePlayground} from '../../custom_components/vestahome/frontend/note-playground.js';
 import {Draft} from '../../custom_components/vestahome/frontend/editor.js';
@@ -31,15 +11,45 @@ import {applyWorkspaceTargets} from '../../custom_components/vestahome/frontend/
 
 const fingerprint=frame=>createHash('sha256').update(JSON.stringify(frame)).digest('hex');
 
-function directNoteConnection(frame){
-  return {connected:true,addEventListener(){},removeEventListener(){},
-    async subscribeMessage(callback,request){
+function physicalConnection(frame){
+  let callback,sequence;
+  const connection={connected:true,addEventListener(){},removeEventListener(){},
+    async subscribeMessage(update,request){
       assert.equal(request.type,'vestahome/subscribe');
       assert.equal(request.product,'Note');
-      callback({sequence:1,state:{current:frame,read_success:true,stale:false,publish_status:'idle',readback_status:'idle'}});
+      callback=update;sequence=0;
+      if(frame)connection.emit(frame);
+      return ()=>{if(callback===update)callback=null;};
+    },
+    closeStream(){callback({closed:true,code:'unauthorized'});},
+    emit(current,changes={}){
+      callback({sequence:++sequence,state:{current,read_success:true,stale:false,publish_status:'idle',readback_status:'idle',...changes}});
+    }};
+  return connection;
+}
+
+test('A connected Note rejects peer sends and pending verification without polling on open',async()=>{
+  for(const [publish_status,readback_status] of [['sending','idle'],['acknowledged','pending']]){
+    const current=new Draft({},'Note').message(),requests=[],commands=[];
+    const state={current,read_success:true,stale:false,publish_status,readback_status};
+    const connection={...physicalConnection(current),async subscribeMessage(update,request){
+      requests.push(request);
+      update({sequence:1,state});
       return ()=>{};
     }};
-}
+    const hass={connection,user:{id:'connected',is_admin:true},callWS(request){requests.push(request);return state;}};
+    const note=new NotePlayground({glyphs:{},logical_values:['Blank']},()=>hass,()=>{},
+      ()=>({owned:true,ownedPolicy:async()=>({collection:'test'}),transport:(_type,data)=>commands.push(data)}));
+    note.selectTarget({entry_id:'desk',publication_mode:'connected',shared_board:'test'});
+    try{
+      await note.open();
+      assert.equal(note.canPublish,false,publish_status);
+      await note.publish();
+      assert.deepEqual(commands,[]);
+      assert.deepEqual(requests,[{type:'vestahome/subscribe',entry_id:'desk',product:'Note'}]);
+    }finally{note.close();}
+  }
+});
 
 test('Note snapshot validation admits the exact target, preferences and logical geometry', () => {
   const target_id = 'urn:vestahome:assistant-playground:note:v1';
@@ -362,44 +372,42 @@ test('Passive Note Current adopts a peer preference without touching the draft o
 
 
 test('The physical Note editor fences Current and never writes its draft to either target',async()=>{
-  const bits=Array.from({length:3},()=>Array(15).fill('Heart'));
-  const commands=[];
-  let reply;
-  const hass={connection:{connected:true},user:{id:'owner',is_admin:true},callWS(command){
-    commands.push(command);
-    return new Promise(resolve=>{reply=resolve;});
+  const current={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Heart'))};
+  const commands=[],callbacks=[];
+  const connection={...physicalConnection(),async subscribeMessage(callback,request){
+    commands.push(request);callbacks.push(callback);
+    return ()=>{};
   }};
+  const hass={connection,user:{id:'owner',is_admin:true},callWS:command=>commands.push(command)};
   const note=new NotePlayground({glyphs:{A:'A'},logical_values:['Blank','Heart','A']},()=>hass,()=>{});
   note.draft.type('A');
-  const target={entry_id:'physical',name:'Desk Note',appearance:'White'};
+  const target={entry_id:'physical',name:'Desk Note',appearance:'White',publication_mode:'connected'};
   note.selectTarget(target);
-  const first=note.open();
-  assert.deepEqual(commands,[{type:'vestahome/refresh',product:'Note',entry_id:'physical'}]);
+  await note.open();
+  assert.deepEqual(commands,[{type:'vestahome/subscribe',product:'Note',entry_id:'physical'}]);
   assert.equal(note.draft.cells[0],'Blank');
-  reply({current:{version:1,rows:3,columns:15,bits},read_success:true,stale:false});
-  assert.equal(await first,true);
+  const state={current,read_success:true,stale:false,publish_status:'idle',readback_status:'idle'};
+  callbacks[0]({sequence:2,state});
+  callbacks[0]({sequence:1,state:{...state,current:new Draft({},'Note').message()}});
   assert.equal(note.snapshot.bits[0],'Heart');
   assert.equal(note.canCopy,true);
   assert.equal(note.canSchedule,false);
   await note.publish();
   assert.equal(commands.length,1);
-  const held=note.refreshObserved(), oldReply=reply;
   note.close();
   assert.equal(note.draft.cells[0],'A');
   note.selectTarget(target);
-  const reopened=note.open();
-  const verified={current:{version:1,rows:3,columns:15,bits},read_success:true,stale:false};
-  oldReply(verified);
-  assert.equal(await held,false);
+  await note.open();
+  callbacks[0]({sequence:3,state});
   assert.equal(note.snapshot,undefined);
-  assert.equal(note.pending,true);
-  reply(verified);
-  assert.equal(await reopened,true);
+  callbacks[1]({sequence:1,state});
+  assert.equal(note.snapshot.bits[0],'Heart');
+  note.close();
 });
 
 test('Switching physical Notes preserves only the same target draft and edited source attribution',async()=>{
   const frame={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))};
-  const hass={connection:directNoteConnection(frame),user:{id:'owner',is_admin:true},async callWS(command){
+  const hass={connection:physicalConnection(frame),user:{id:'owner',is_admin:true},async callWS(command){
     assert.equal(command.type,'vestahome/refresh');
     return {current:frame,read_success:true,stale:false};
   }};
@@ -476,7 +484,7 @@ test('A direct Note reconnect retires held approval and resumes only its Current
     streams[1]({closed:true,code:'board_visibility_changed'});
     assert.equal(note.visibleSnapshot,null);
     assert.equal(note.canPublish,false);
-    await note.openDirect();
+    await note.openPhysical();
     streams[1](event(2));
     assert.equal(note.visibleSnapshot,null);
     streams[2](event(1));
@@ -488,7 +496,7 @@ test('A direct Note reconnect retires held approval and resumes only its Current
 
 test('A re-opened physical Note retains an uncertain direct original on cancelled review and checks again on approval',async()=>{
   const calls=[],frame={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))};
-  const hass={connection:directNoteConnection(frame),user:{id:'direct-review',is_admin:true},async callWS(command){
+  const hass={connection:physicalConnection(frame),user:{id:'direct-review',is_admin:true},async callWS(command){
     calls.push(command);
     if(command.type==='vestahome/send')throw new Error('lost');
     return command.operation?{state:'uncertain',operation:command.operation,entry_id:command.entry_id}
@@ -516,7 +524,7 @@ test('An unbound direct physical Note publishes once, reviews Quiet Hours, and n
   const frame={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))};
   const calls=[],reviews=[];
   let refusal='quiet_hours';
-  const hass={connection:directNoteConnection(frame),user:{id:'direct-owner',is_admin:true},async callWS(command){
+  const hass={connection:physicalConnection(frame),user:{id:'direct-owner',is_admin:true},async callWS(command){
     calls.push(command);
     if(command.type==='vestahome/current'&&command.operation)
       return {state:'published',operation:command.operation,entry_id:command.entry_id};
@@ -561,6 +569,54 @@ test('An unbound direct physical Note publishes once, reviews Quiet Hours, and n
 });
 
 
+test('Connected Note binds Quiet Hours and uncertainty review to the physical stream, authority and draft',async()=>{
+  const target={entry_id:'desk',publication_mode:'connected',shared_board:'a0000000-0000-0000-0000-000000000001'};
+  const collection='a0000000-0000-0000-0000-000000000002',permit='a0000000-0000-0000-0000-000000000003';
+  for(const change of ['pending','sending','uncertain','idle','invalidate','draft','source','transition','actor','target','authority','cancel','approve','override']){
+    const approved=change==='approve'||change==='override';
+    const calls=[],held=Promise.withResolvers(),shown=Promise.withResolvers();
+    const frame=new Draft({},'Note').message();
+    const connection=physicalConnection(frame);
+    const hass={connection,user:{id:'review-'+change,is_admin:true},callWS:request=>calls.push(request)};
+    let prepared,tuning=true;
+    const client={generation:1,owned:true,async ownedPolicy(){return {collection};},async transport(_action,request){
+      calls.push(request);
+      if(request.op==='publish_prepare')return prepared={collection,permit,target:request.target,operation:request.operation,
+        fingerprint:'a'.repeat(64),quiet_blocked:change!=='approve',state:'prepared',name:'Desk',zone:'UTC'};
+      return {...prepared,state:'published'};
+    }};
+    const note=new NotePlayground({glyphs:{A:'A'},logical_values:['Blank','A']},()=>hass,()=>{},()=>client,
+      review=>{shown.resolve(review);return held.promise;});
+    note.selectTarget(target);
+    try{
+      await note.open();
+      connection.emit(frame,{publish_status:'delivery_uncertain'});
+      const attempt=note.publish({strategy:'column'},()=>tuning);
+      const review=await shown.promise;
+      assert.equal(review.uncertain,true);
+      assert.equal(review.quiet,change!=='approve');
+      assert.equal(note.canPublish,false);
+      await note.publish();
+      if(change==='pending')connection.emit(frame,{readback_status:'pending'});
+      if(change==='sending')connection.emit(frame,{publish_status:'sending'});
+      if(change==='uncertain')connection.emit(frame,{publish_status:'delivery_uncertain'});
+      if(change==='idle')connection.emit(frame);
+      if(change==='invalidate')note.invalidateObserved();
+      if(change==='draft')note.draft.type('A');
+      if(change==='source')note.draft.load(frame,note.values,'other');
+      if(change==='transition')tuning=false;
+      if(change==='actor')hass.user.id='other';
+      if(change==='target')note.close();
+      if(change==='authority')client.generation++;
+      held.resolve(change!=='cancel');
+      assert.equal(await attempt,approved,change);
+      assert.deepEqual(calls.map(row=>row.op),approved?['publish_prepare','publish_execute']:['publish_prepare'],change);
+      if(approved)assert.equal(calls[1].confirmed,change==='override');
+      assert.equal(note.original(),null);
+    }finally{note.close();}
+  }
+});
+
 test('Physical Note Publish Now checks a lost reply by original operation and never executes again',async()=>{
   const target={entry_id:'physical',shared_board:'a0000000-0000-0000-0000-000000000001',appearance:'Black'};
   const collection='a0000000-0000-0000-0000-000000000002',permit='a0000000-0000-0000-0000-000000000003';
@@ -581,8 +637,8 @@ test('Physical Note Publish Now checks a lost reply by original operation and ne
     }
     return {...original,state:'published'};
   }};
-  const hass={connection:{connected:true},user:{id:'physical-test',is_admin:true},
-    async callWS(){return {current:frame,read_success:true,stale:false};}};
+  const hass={connection:physicalConnection(frame),user:{id:'physical-test',is_admin:true},
+    callWS:request=>calls.push(request)};
   const note=new NotePlayground({glyphs:{},logical_values:['Blank','Heart']},()=>hass,()=>{},()=>client);
   note.selectTarget(target);
   await note.open();
@@ -592,8 +648,19 @@ test('Physical Note Publish Now checks a lost reply by original operation and ne
   assert.equal(note.snapshot,undefined);
   hass.connection.connected=true;
   assert.equal(note.canPublish,false);
-  await note.refresh();
-  assert.equal(note.canPublish,true);
+  note.close();
+  // The reload acknowledges the subscription before delivering cached pixels.
+  hass.connection=physicalConnection();
+  const reopened=new NotePlayground({glyphs:{},logical_values:['Blank','Heart']},()=>hass,()=>{},()=>client);
+  reopened.selectTarget(target);
+  assert.equal(await reopened.open(),true);
+  assert.equal(reopened.original(),null);
+  assert.equal(reopened.canPublish,false);
+  hass.connection.emit(frame,{publish_status:'acknowledged',readback_status:'pending'});
+  assert.equal(reopened.canPublish,false);
+  hass.connection.emit(frame,{publish_status:'acknowledged',readback_status:'matched'});
+  assert.equal(reopened.canPublish,true);
+  reopened.close();
   assert.deepEqual(calls.map(request=>request.op),['publish_prepare','publish_execute','publish_original']);
   assert.equal(calls[2].operation,calls[1].operation);
   assert.equal(calls[2].permit,calls[1].permit);
@@ -604,32 +671,37 @@ for(const lateReceipt of [false,true])test(`Physical Note review ${lateReceipt?'
   const collection='a0000000-0000-0000-0000-000000000002';
   const permit='a0000000-0000-0000-0000-000000000003';
   const frame=value=>({version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill(value))});
-  let original,current=frame('Blank'),executes=0,committed=false;
+  let original,current=frame('Blank'),executes=0,state='publishing';
   const client={owned:true,async ownedPolicy(){return {collection};},async transport(_action,request){
     if(request.op==='publish_prepare')return original={collection,permit,target:target.shared_board,operation:request.operation,
       fingerprint:'a'.repeat(64),quiet_blocked:false,state:'prepared',name:'Desk Note',zone:'UTC'};
     if(request.op==='publish_execute'){executes++;throw new Error('Held original');}
     assert.equal(request.operation,original.operation);
-    return {...original,state:committed?'published':'uncertain'};
+    return {...original,state};
   }};
-  const hass={connection:{connected:true},user:{id:'review-test',is_admin:true},
-    async callWS(){return {current,read_success:true,stale:false};}};
+  const hass={connection:physicalConnection(current),user:{id:'review-test',is_admin:true},
+    async callWS(){return {current,read_success:true,stale:false,publish_status:'idle',readback_status:'idle'};}};
   const note=new NotePlayground({glyphs:{},logical_values:['Blank','Heart']},()=>hass,()=>{},()=>client);
   note.selectTarget(target);
   await note.open();
   await note.publish();
+  let confirmations=0;
+  await note.refresh(()=>{confirmations++;return true;});
+  assert.equal(confirmations,0);
+  assert.equal(note.canPublish,false);
+  state='uncertain';
   await note.refresh(async review=>{
     assert.deepEqual(review.frame,frame('Blank'));
     assert.equal(note.pending,true);
     assert.equal(note.canPublish,false);
-    current=frame('Heart');
+    current=frame('Heart');hass.connection.emit(current);
     return true;
   });
   assert.equal(note.original().operation,original.operation);
   await note.refresh(async review=>{
     assert.deepEqual(review.frame,frame('Heart'));
     assert.equal(note.pending,true);
-    committed=lateReceipt;
+    if(lateReceipt)state='published';
     return true;
   });
   assert.equal(note.original(),null);
@@ -658,7 +730,7 @@ test('Physical Rotation admission and review read only the selected shared physi
   editor.owner={noteLibraryOpener:true,boardPresentation:{},workspace};
   editor.target={value:physical.shared_board};
   assert.equal(await editor.activateTarget(()=>{}),physical.shared_board);
-  assert.deepEqual(calls,[{type:'vestahome/refresh',product:'Note',entry_id:physical.entry_id}]);
+  assert.deepEqual(calls,[{type:'vestahome/current',product:'Note',entry_id:physical.entry_id}]);
   workspace.capabilities.note_boards=[{...physical,shared_board:'new-binding'}];
   await assert.rejects(editor.activateTarget(()=>{}),error=>error.code==='library_session_changed');
   assert.equal(calls.length,1);
@@ -686,31 +758,32 @@ test('Physical Note retains a verified frame during a retryable readback failure
   const collection='a0000000-0000-0000-0000-000000000002',permit='a0000000-0000-0000-0000-000000000003';
   const frame={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Heart'))};
   const calls=[];
-  let original, failure;
+  let original;
   const client={owned:true,async ownedPolicy(){return {collection};},async transport(_action,request){
     calls.push(request.op);
     if(request.op==='publish_prepare')return original={collection,permit,target:target.shared_board,operation:request.operation,
       fingerprint:'a'.repeat(64),quiet_blocked:false,state:'prepared',name:'Desk Note',zone:'UTC'};
     return {...original,state:'published'};
   }};
-  const hass={connection:{connected:true},user:{id:'note-readback',is_admin:true},async callWS(){
-    if(failure)throw Object.assign(new Error('Synthetic read failure'),{code:failure});
-    return {current:frame,read_success:true,stale:false};
-  }};
+  const hass={connection:physicalConnection(frame),user:{id:'note-readback',is_admin:true},callWS:request=>calls.push(request.type)};
   const note=new NotePlayground({glyphs:{},logical_values:['Blank','Heart']},()=>hass,()=>{},()=>client);
   note.selectTarget(target);
   await note.open();
-  const verified=note.visibleSnapshot;
-  failure='refresh_failed';
   await note.publish();
+  assert.match(note.notice,/Published/);
+  hass.connection.emit(frame,{publish_status:'acknowledged',readback_status:'pending'});
+  const verified=note.visibleSnapshot;
+  assert.equal(note.canPublish,false);
+  hass.connection.emit(frame,{read_success:false,stale:true,publish_status:'acknowledged',readback_status:'failed'});
   assert.equal(note.visibleSnapshot,verified);
   assert.equal(note.canPublish,false);
   assert.equal(note.canSchedule,false);
   assert.equal(note.original(),null);
-  assert.match(note.notice,/Published.*Current could not be verified/);
+  assert.match(note.notice,/Published/);
   assert.deepEqual(calls,['publish_prepare','publish_execute']);
-  failure='board_unavailable';
-  await note.refresh();
+  hass.connection.emit(frame);
+  assert.equal(note.canPublish,true);
+  hass.connection.closeStream();
   assert.equal(note.visibleSnapshot,null);
   assert.equal(note.canCopy,false);
 });
@@ -720,7 +793,11 @@ test('Settings repaint the selected physical Note while retaining its verified t
   const initial={entry_id:'desk',product:'Note',name:'Desk',appearance:'Black',shared_board:'shared-target'};
   const current={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))};
   const read=Promise.withResolvers();
-  const hass={connection:{connected:true},user:{id:'note-profile',is_admin:true},callWS:()=>read.promise};
+  const hass={connection:{...physicalConnection(),async subscribeMessage(update){
+    const state=await read.promise;
+    update({sequence:1,state:{...state,publish_status:'idle',readback_status:'idle'}});
+    return ()=>{};
+  }},user:{id:'note-profile',is_admin:true}};
   const note=new NotePlayground({glyphs:{},logical_values:['Blank']},()=>hass,()=>{},()=>({}));
   note.selectTarget(initial);
   const opened=note.open();

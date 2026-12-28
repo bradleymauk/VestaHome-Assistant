@@ -94,6 +94,7 @@ class NativeNoteRotationTests(unittest.IsolatedAsyncioTestCase):
 
         self.target = SimpleNamespace(
             product="Note",
+            closed=False,
             _async_publish_captured=publish,
             data=NoteMessage.blank(),
             last_update_success=True,

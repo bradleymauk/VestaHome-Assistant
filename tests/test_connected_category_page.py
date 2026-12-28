@@ -366,3 +366,46 @@ class ConnectedCategoryPageTests(ConnectedLibraryFixture, unittest.TestCase):
         with patch.object(library_catalog_pages, "categories", side_effect=changed):
             with self.assertRaises(LibraryError):
                 self.page()
+
+
+class ReleaseRotationSourceCounts(ConnectedLibraryFixture, unittest.TestCase):
+    @staticmethod
+    def catalog_text():
+        from custom_components.vestahome.library_installation import packaged_catalog
+
+        return packaged_catalog()
+
+    def test_saved_rails_are_the_authorized_source_totals_before_color_field_loads(self):
+        from custom_components.vestahome.domain.connected_access import COLOR_FIELD
+
+        self.create("bob", "Peer private", private=True)
+        for product in ("Flagship", "Note"):
+            for index in range(2):
+                self.create_product_board("alice", f"{product} {index}", product)
+
+        for actor, extra in (("alice", 0), ("bob", 1)):
+            for product in ("Note", "Flagship"):
+                with self.subTest(actor=actor, product=product):
+                    options = {"product": "Note"} if product == "Note" else {"presentation": True}
+                    catalog = (
+                        {"include_originals": True} if product == "Note" else {"users_only": False}
+                    )
+                    saved = {} if product == "Note" else {"users_only": True}
+
+                    all_boards, sources = (
+                        self.request(
+                            actor, "items", limit=2, include_categories=True, **options, **scope
+                        )
+                        for scope in (catalog, saved)
+                    )
+                    self.assertEqual(all_boards["generation"], sources["generation"])
+                    self.assertNotIn(COLOR_FIELD, [row["id"] for row in all_boards["entries"]])
+                    self.assertIsNotNone(all_boards["next_cursor"])
+                    total = 2 + (extra if product == "Flagship" else 0)
+                    for result, originals in ((all_boards, 1), (sources, 0)):
+                        rail = result["category_page"]
+                        self.assertEqual(rail["generation"], result["generation"])
+                        self.assertEqual(int(rail["counts"]["active"]), total + originals)
+                        counts = {row["id"]: int(row["active_count"]) for row in rail["entries"]}
+                        self.assertEqual(counts.pop(SAVED_CATEGORY_ID), total)
+                        self.assertEqual(list(counts.values()), [originals])

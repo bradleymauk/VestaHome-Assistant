@@ -187,7 +187,8 @@ export class RotationEditor{
       const binding=this.physicalNoteBinding;
       const selected=physical.publication_mode==='direct'?physical.entry_id:binding?.shared_board;
       if(!selected||this.target.value!==selected)throw libraryError('library_session_changed');
-      const reply=await this.owner.workspace._hass.callWS({type:'vestahome/refresh',product:'Note',entry_id:physical.entry_id});check();
+      // Inspect the selected board without interrupting its provider readback.
+      const reply=await this.owner.workspace._hass.callWS({type:'vestahome/current',product:'Note',entry_id:physical.entry_id});check();
       if(this.physicalNote?.entry_id!==physical.entry_id||this.physicalNoteBinding?.shared_board!==binding?.shared_board||
         this.target.value!==selected||reply?.read_success!==true||reply.stale!==false)
         throw libraryError('library_session_changed');

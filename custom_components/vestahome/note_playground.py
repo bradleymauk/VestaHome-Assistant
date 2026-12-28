@@ -15,6 +15,7 @@ from .domain.assistant_playground import (
     VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
 )
 from .domain.board_settings import identity as area_identity
+from .domain.connected_scheduling import reauthorize, with_authorizer
 from .domain.history import NOTE_HISTORY_TARGET, HistoryRecord, HistorySummary
 from .domain.library import LibraryError
 from .domain.message import NoteMessage, validate_board_frame
@@ -256,13 +257,30 @@ class NotePlayground:
                 await self._store.async_load_schedule_edit(row_id, operation),
                 schedule_metadata=True,
             )
-            if operation is not None and any(
-                (row["actor"], row["id"]) == operation for row in schedule_receipts
-            ):
-                raise ScheduleError("schedule_action_pending")
+            if operation is not None:
+                for receipt in schedule_receipts:
+                    if (receipt["actor"], receipt["id"]) != operation:
+                        continue
+                    if action != "reauthorize":
+                        raise ScheduleError("schedule_action_pending")
+                    # This closed command has exactly one variable argument beyond
+                    # the actor, operation and parent generation: the occurrence.
+                    if (
+                        confirmed is not True
+                        or receipt.get("reauthorized") != row_id
+                        or receipt["committed_revision"] != revision + 1
+                    ):
+                        raise ScheduleError("schedule_operation_reused")
+                    result = self._schedule_snapshot(
+                        schedule_revision, rows, preferences, access, quiet
+                    )
+                    return result | {"receipt": self._schedule_receipt(receipt)}
             if revision != schedule_revision:
                 raise ScheduleError("stale_schedules")
-            if action not in ("delete", "delete_selected") and not preferences["visible"]:
+            if (
+                action not in ("delete", "delete_selected", "reauthorize")
+                and not preferences["visible"]
+            ):
                 raise ScheduleError("note_schedule_hidden")
             candidate = None
             if action == "create":
@@ -311,6 +329,12 @@ class NotePlayground:
                 ):
                     raise ScheduleError("connected_unauthorized")
                 updated = [row for row in rows if row["id"] not in row_ids]
+            elif action == "reauthorize":
+                row = next((item for item in rows if item["id"] == row_id), None)
+                if row is None:
+                    raise ScheduleError("schedule_missing")
+                approved = reauthorize(access, row, confirmed)
+                updated = [item | {"ownership": approved} if item is row else item for item in rows]
             else:
                 row = next((item for item in rows if item["id"] == row_id), None)
                 if row is None or action not in ("resume", "delete", "edit", "retime"):
@@ -340,12 +364,9 @@ class NotePlayground:
                     candidate = edited
             if candidate is not None:
                 if "ownership" in candidate and access is not None and action in ("edit", "resume"):
-                    candidate["ownership"] = candidate["ownership"] | {
-                        "authorized_by": access.actor.client,
-                        **(
-                            {"private": private} if action == "edit" and private is not None else {}
-                        ),
-                    }
+                    candidate["ownership"] = with_authorizer(candidate["ownership"], access)
+                    if action == "edit" and private is not None:
+                        candidate["ownership"]["private"] = private
                 if quiet is not None:
                     candidate = note_scheduling.authorize_timing(
                         candidate, access, quiet, confirmed, resume=action == "resume"
@@ -366,6 +387,8 @@ class NotePlayground:
                     "outcome": "committed",
                     "committed_revision": schedule_revision,
                 }
+                if action == "reauthorize":
+                    settled["reauthorized"] = row_id
                 schedule_receipts = [*schedule_receipts, settled][-MAX_SCHEDULE_RECEIPTS:]
                 note_scheduling.validate_receipts(schedule_receipts, schedule_revision)
             await self._save(

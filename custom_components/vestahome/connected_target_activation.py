@@ -58,6 +58,7 @@ def reconcile(store, collection, timezone, mapping, quiet, commit):
                 group=str(assistant_group(collection)),
                 creator=ASSISTANT_ACTOR,
                 authorized_by=None,
+                controller_authorized=True,
                 private=False,
                 approval=None,
             )

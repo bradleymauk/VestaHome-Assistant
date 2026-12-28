@@ -18,7 +18,9 @@ from uuid import uuid4
 from custom_components.vestahome.domain.assistant_playground import VIRTUAL_NOTE_SCHEDULE_STORE_ID
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import NoteMessage
-from custom_components.vestahome.domain.scheduling import ScheduleError
+from custom_components.vestahome.domain.publication_content import decode
+from custom_components.vestahome.domain.rotations import BoardRotation
+from custom_components.vestahome.domain.scheduling import ScheduleError, definition_content
 from custom_components.vestahome.errors import LocalApiError
 from custom_components.vestahome.frontend_targets import shared_execution_required
 from custom_components.vestahome.library_database import LibraryStorageError
@@ -26,6 +28,7 @@ from custom_components.vestahome.note_playground import NotePlayground
 from custom_components.vestahome.note_schedule_request import execute_note_schedule
 from custom_components.vestahome.publication_author import ASSISTANT_ACTOR
 from custom_components.vestahome.schedule_wire import NativeSchedulePayload, encode
+from tests import test_scheduling as schedules
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 
 
@@ -49,6 +52,9 @@ class ScheduleAuthorityTests(unittest.IsolatedAsyncioTestCase):
             __package__="custom_components.vestahome",
             asyncio=asyncio,
             ScheduleError=ScheduleError,
+            decode=decode,
+            definition_content=definition_content,
+            BoardRotation=BoardRotation,
             LibraryError=LibraryError,
             LibraryStorageError=LibraryStorageError,
             LocalApiError=LocalApiError,
@@ -64,6 +70,69 @@ class ScheduleAuthorityTests(unittest.IsolatedAsyncioTestCase):
         self.adapter = production_body(
             root / "schedule_websocket.py", "websocket_schedules", namespace
         )
+
+    async def test_native_schedule_resume_rechecks_owner_and_visibility_on_loop(self):
+        from custom_components.vestahome.gateway_commit_fence import CommitFence
+
+        await schedules.ScheduleRuntimeTests.asyncSetUp(self)
+        epoch = 0
+        target = (object(), self.target)
+        owner = SimpleNamespace(scheduler=self.runtime, service=self.service)
+        hass = SimpleNamespace(
+            data={"owner": owner},
+            config=SimpleNamespace(time_zone="UTC"),
+            auth=SimpleNamespace(
+                async_get_refresh_token=lambda _: SimpleNamespace(token_type="normal")
+            ),
+        )
+        replies = []
+        client = SimpleNamespace(
+            user=SimpleNamespace(is_admin=True),
+            refresh_token_id="test",
+            subscriptions={},
+            send_result=lambda _, result: replies.append(json.loads(result["payload"])),
+            send_error=lambda _, code, message: replies.append(code),
+        )
+
+        def visible(_):
+            asyncio.get_running_loop()
+            return True
+
+        self.adapter.__globals__["_loaded_board"] = lambda _hass, _target: target
+        self.runtime.target_visible = visible
+        self.runtime.target_visibility_stamp = lambda _: epoch
+        recheck = CommitFence._check_on_loop
+
+        def retire(fence):
+            nonlocal epoch
+            epoch += 1
+            recheck(fence)
+
+        async def submit(command):
+            await self.adapter(
+                hass, client, dict(id=1, type="vestahome/schedules", payload=json.dumps(command))
+            )
+            self.assertEqual(client.subscriptions, {})
+            return replies.pop()
+
+        with patch("custom_components.vestahome.schedule_wire.datetime", wraps=datetime) as clock:
+            clock.now.return_value = schedules.NOW
+            state = await self.worker(self.store.snapshot)
+            identity = str(uuid4())
+            create = schedules.request(state, id=identity, definition=schedules.definition())
+            self.assertEqual((await submit(create))["entries"][0]["state"], "active")
+            await self.runtime.pause_for_visibility({"synthetic"})
+            paused = await self.worker(self.store.snapshot)
+            resume = schedules.request(
+                paused, "resume", id=identity, revision=paused["entries"][0]["revision"]
+            )
+            with patch.object(CommitFence, "_check_on_loop", retire):
+                self.assertEqual(await submit(resume), "target_unavailable")
+            self.assertEqual(await self.worker(self.store.snapshot), paused)
+            self.assertEqual((await submit(resume))["entries"][0]["state"], "active")
+            self.assertEqual(self.sends, [])
+
+    worker = schedules.ScheduleRuntimeTests.worker
 
     async def test_note_commit_and_result_require_current_native_authority(self):
         from tests.test_note_playground import FileStore

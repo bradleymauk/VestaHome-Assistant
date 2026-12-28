@@ -105,7 +105,7 @@ async function physicalEditor(product){
   const note=product==='Note'&&new NotePlayground({glyphs:{A:'A'},logical_values:['Blank','A']},
     ()=>hass,()=>{},undefined,value=>workspace.showPhysicalNoteReview(value));
   if(note){note.selectTarget(board);await note.open();}
-  const session=note?note.directSession:new BoardSession(()=>{});
+  const session=note?note.physicalSession:new BoardSession(()=>{});
   if(!note)await session.connect(hass,board.entry_id,new Set(['Blank','A']));
   const draft=workspace.draft=note?note.draft:new Draft({A:'A'});
   workspace.session=session;

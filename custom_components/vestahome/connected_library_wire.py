@@ -333,7 +333,14 @@ def parse(payload):
         result["collection"] = _identity(value.pop("collection", None))
     if (
         op
-        in {"schedules", "schedule_get", "schedule_change", "schedule_original", "schedule_retime"}
+        in {
+            "schedules",
+            "schedule_get",
+            "schedule_change",
+            "schedule_original",
+            "schedule_retime",
+            "schedule_reauthorize",
+        }
         and "product" in value
     ):
         if value.pop("product") != "Note":

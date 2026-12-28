@@ -61,10 +61,14 @@ def require_schedule_collection(connected, access, collection):
         raise ScheduleError("connected_library_changed")
 
 
-def capture_scheduled_computer(authority, roles, entry):
-    """Re-establish the scheduled computer's exact authority before automatic delivery."""
+def capture_scheduled_actor(authority, roles, entry):
+    """Require positive controller approval or the current linked computer at execution."""
     ownership = entry["ownership"]
     client = ownership["authorized_by"]
+    if client is None:
+        if ownership.get("controller_authorized") is not True:
+            raise ScheduleError("connected_unauthorized")
+        return authority.capture(ServerActor(None, "ha_scheduler", "ha_scheduler", True))
     computer = roles["computers"].get(client)
     if computer is None or canonical(roles, computer["group"]) != canonical(
         roles, ownership["group"]
@@ -190,7 +194,7 @@ class ConnectedScheduleRequests:
         await self.connected._call(
             partial(require_schedule_collection, self.connected, access, collection)
         )
-        change = request["op"] in ("schedule_change", "schedule_retime")
+        change = request["op"] in ("schedule_change", "schedule_retime", "schedule_reauthorize")
         original_read = request["op"] == "schedule_original"
         if original_read:
             review, quiet, timezone = None, None, scheduler.timezone()
@@ -300,13 +304,13 @@ class ConnectedScheduleRequests:
             for row in rows:
                 try:
                     require_reviewed_zone(row, policy.timezone)
-                    if row.get("ownership", {}).get("group") is None:
+                    if "ownership" not in row:
                         groups[row["id"]] = None
                         continue
-                    access = capture_scheduled_computer(authority, snapshot, row)
+                    access = capture_scheduled_actor(authority, snapshot, row)
                 except LibraryError, ScheduleError:
                     continue
-                groups[row["id"]] = access.principal.group
+                groups[row["id"]] = access.owner(row["ownership"]["group"])
             return epoch, groups
 
         epoch, groups = await self.connected._call(review)

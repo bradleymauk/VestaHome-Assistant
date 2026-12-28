@@ -160,8 +160,11 @@ the existing reservation with History. Activity and follow-up actions run
 after the confirmed commit. If completion cannot be confirmed, original lookup
 reads the exact outcome without sending again.
 
-Both physical editors subscribe to the selected board's Current stream
-through `BoardSession`. Opening the editor observes cached status without
+Both physical editors in direct and connected mode use `BoardSession` for
+one selected Current stream, manual refresh and pre-dispatch admission.
+The connected adapter prepares a permit and retains the original. The
+direct adapter uses the native publication command. Neither editor forces
+a fresh provider read on acknowledgement. Opening observes cached status without
 interrupting provider readback. A send or pending readback blocks a new
 attempt even in a tab without an original. Uncertain delivery requires
 explicit review. Changing the target, authority, stream, observed state
@@ -212,11 +215,18 @@ That writer adopts the committed startup preference and emits the Note
 visibility signal once. Show leaves paused occurrences for explicit Resume.
 Schedule, Current and History still commit together for virtual Note.
 Native Schedule creation, edits, retiming, cancellation, Resume and target
-cleanup also use the reviewed row writer. The direct browser write reads the
-ledger inside its write transaction and returns the committed projection
-without a preliminary Schedule read. Admission still checks the committed
-store identity, authority, revision and original operation under the write
-lock.
+cleanup also use the reviewed row writer. Both native and connected writes
+review the destination on the event loop. Create, edit, retime and Resume
+require a visible target of the right product. Recheck the binding and
+visibility revision at the commit boundary. Hide followed by Show retires
+the old review. Cancellation and exact original lookup remain possible
+without admitting the destination for a new publication.
+
+The direct browser write reads the ledger inside its write transaction and
+returns the committed projection. Only native Resume needs a preliminary
+read of the exact occurrence because the request omits its destination.
+Admission checks the committed store identity, authority, revision and
+original operation under the write lock.
 
 Connected Library lifecycle writes for ordinary saved Boards use the exact
 metadata row for either product. Delete and restore update lifecycle fields
@@ -2105,6 +2115,16 @@ Connected Note schedules use the shared collection, store, generation, and
 entry fields. Point replies include the exact reviewed metadata and the typed
 Note frame. The original outcome carries the committed generation so clients
 can verify a lost reply after unrelated Schedule changes.
+
+Both Schedule stores accept a confirmed `schedule_reauthorize` for one
+occurrence at a reviewed generation. The virtual Note scope adds
+`product: "Note"`. The authenticated linked computer or HA controller can
+renew authority without reading the definition, transferring ownership or
+resuming a paused entry. A peer administrator cannot substitute for the
+creating group. Execution requires a currently authorized linked computer
+or the explicit `controller_authorized` marker. A missing computer alone
+grants no rights. Each store commits its scoped row and actor-bound receipt
+together. Original lookup never retries the change.
 
 The Schedule client uses one admission rule for native Flagship and virtual
 Note projections. A projection retains its browser authority, store identity,

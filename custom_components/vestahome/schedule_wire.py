@@ -56,7 +56,13 @@ def parse(payload, *, maximum_bytes=16384, allow_batch=False, native_original=Fa
 
 
 def validate_request(
-    request, *, allow_batch=False, allow_original=False, native_original=False, allow_retime=False
+    request,
+    *,
+    allow_batch=False,
+    allow_original=False,
+    native_original=False,
+    allow_retime=False,
+    allow_reauthorize=False,
 ):
     try:
         if type(request) is not dict:
@@ -83,6 +89,9 @@ def validate_request(
         elif op == "original" and allow_original:
             expected = {"op", "store_id", "operation"}
             identity(request["operation"])
+        elif op == "reauthorize" and allow_reauthorize:
+            expected = {"op", "store_id", "generation", "request_id", "id"}
+            identity(request["request_id"])
         elif op == "retime" and allow_retime:
             expected = {
                 "op",

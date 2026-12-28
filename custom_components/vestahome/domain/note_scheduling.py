@@ -13,6 +13,7 @@ from .connected_scheduling import (
     validate_approval_fingerprint,
     validate_definition_id,
     validate_ownership,
+    with_authorizer,
 )
 from .history import identity
 from .message import NoteMessage
@@ -61,6 +62,8 @@ def board_frame(row):
 def authorize_timing(row, access, quiet, confirmed, *, resume=False):
     owner = dict(group=None, creator=None, authorized_by=None, private=False, approval=None)
     owner.update(row.get("ownership", {}))
+    if access is not None and access.actor.controller and "ownership" not in row:
+        owner = with_authorizer(owner, access)
     entry = row | {"ownership": owner}
     owner["approval"] = quiet_approval(access, entry, quiet, confirmed, resume=resume)
     return entry
@@ -192,11 +195,13 @@ def validate_receipts(receipts, revision):
     for row in receipts:
         if (
             type(row) is not dict
-            or set(row) != {"id", "actor", "outcome", "committed_revision"}
+            or set(row) - {"reauthorized"} != {"id", "actor", "outcome", "committed_revision"}
             or row["outcome"] != "committed"
         ):
             raise ValueError("Invalid Note schedule receipt.")
         actor, request_id, settled = row["actor"], identity(row["id"]), row["committed_revision"]
+        if "reauthorized" in row:
+            identity(row["reauthorized"])
         if (
             type(actor) is not str
             or len(actor) != 64

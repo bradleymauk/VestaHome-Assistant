@@ -7,7 +7,7 @@ from homeassistant.components import websocket_api
 
 from .domain.history import HistoryError, identity
 from .domain.library import LibraryError
-from .domain.publication_content import decode, product
+from .domain.publication_content import decode
 from .domain.rotations import BoardRotation
 from .domain.scheduling import ScheduleError, definition_content
 from .errors import LocalApiError
@@ -124,8 +124,10 @@ async def websocket_schedules(hass, connection, msg):
     note = getattr(owner, "note_playground", None)
 
     try:
-        from .board_settings_host import board_visible
         from .computer_host import execution_guard
+        from .execution_targets import review_schedule_destination
+        from .gateway_approvals import ApprovalError
+        from .gateway_commit_fence import CommitFence
 
         result, failure = None, None
         try:
@@ -223,16 +225,32 @@ async def websocket_schedules(hass, connection, msg):
                     result = await scheduler.native_rotations.review(target_id, admission)
                 result = encode({"target_id": target_id, "original": result})
             else:
-                target = None
-                if request["op"] in ("create", "edit"):
-                    fields = request["definition"]
-                    frame = definition_content(fields)
-                    target_id = fields["target_id"]
+                destination = None
+                if op in ("create", "edit", "resume"):
+                    if op == "resume":
+                        state = await scheduler.call(
+                            scheduler.store.read_snapshot, entry=request["id"]
+                        )
+                        admission()
+                        if "connected" in state:
+                            raise ScheduleError("connected_policy_required")
+                        row = next(
+                            (r for r in state.get("entries", ()) if r["id"] == request["id"]), None
+                        )
+                        if row is None:
+                            raise ScheduleError("schedule_missing")
+                        frame = decode(row["message"])
+                        target_id = row["target_id"]
+                    else:
+                        fields = request["definition"]
+                        frame = definition_content(fields)
+                        target_id = fields["target_id"]
+                    destination = await review_schedule_destination(owner, target_id)
+                    destination.require_content(frame)
                     target = _loaded_board(hass, target_id)
-                    if target is None or not board_visible(hass, target_id):
-                        raise LibraryError("target_unavailable")
-                    if product(frame) != getattr(target[1], "product", "Flagship"):
-                        raise LibraryError("target_unavailable")
+                    if target is None or target[1] is not destination.coordinator:
+                        raise ScheduleError("target_unavailable")
+                if op in ("create", "edit"):
                     if type(frame) is BoardRotation:
                         from .native_rotation_host import validate_native_rotation
 
@@ -254,14 +272,10 @@ async def websocket_schedules(hass, connection, msg):
 
                 def direct_admission():
                     admission()
-                    if target is not None:
+                    if destination is not None:
+                        destination.check()
                         loaded = _loaded_board(hass, target_id)
-                        if (
-                            loaded is None
-                            or loaded[0] is not target[0]
-                            or loaded[1] is not target[1]
-                            or not board_visible(hass, target_id)
-                        ):
+                        if loaded is None or loaded[0] is not target[0]:
                             raise ScheduleError("target_unavailable")
 
                 if request["op"] == "publish_now":
@@ -269,17 +283,44 @@ async def websocket_schedules(hass, connection, msg):
                         payload, admission=direct_admission, publisher=ASSISTANT_ACTOR
                     )
                 else:
-                    result = await owner.service.async_schedule_request(
-                        payload,
-                        hass.config.time_zone,
-                        actor=ASSISTANT_ACTOR,
-                        computer=connection.refresh_token_id
-                        if hass.auth.async_get_refresh_token(connection.refresh_token_id).token_type
-                        != "normal"
-                        else None,
-                        is_visible=lambda identity: board_visible(hass, identity),
-                        before_commit=direct_admission,
-                    )
+                    # Native HA state must be rechecked on the loop, even though
+                    # SQLite invokes the final guard on its retained worker.
+                    denial = "blocked"
+
+                    def recheck():
+                        nonlocal denial
+                        try:
+                            direct_admission()
+                        except LibraryError as error:
+                            # Preserve the reviewed reason across the memory-only
+                            # permit. Never pass a live HA exception to the worker.
+                            denial = error.code
+                            raise
+
+                    fence = CommitFence(recheck)
+
+                    def commit():
+                        try:
+                            fence.claim()
+                        except ApprovalError:
+                            raise ScheduleError(denial) from None
+
+                    try:
+                        result = await owner.service.async_schedule_request(
+                            payload,
+                            hass.config.time_zone,
+                            actor=ASSISTANT_ACTOR,
+                            computer=connection.refresh_token_id
+                            if hass.auth.async_get_refresh_token(
+                                connection.refresh_token_id
+                            ).token_type
+                            != "normal"
+                            else None,
+                            is_visible=destination.matches if op == "resume" else None,
+                            before_commit=commit,
+                        )
+                    finally:
+                        fence.retire()
                     if request["op"] == "quiet":
                         scheduler.invalidate()
             admission()

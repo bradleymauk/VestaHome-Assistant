@@ -25,6 +25,7 @@ class ConnectedPlaygroundExecutionTests(ConnectedLibraryFixture, unittest.Isolat
     asyncSetUp = schedule_tests.ConnectedScheduleTests.asyncSetUp
     worker = schedule_tests.ConnectedScheduleTests.worker
     send = schedule_tests.ConnectedScheduleTests.send
+    check_destination_retired = schedule_tests.ConnectedScheduleTests.check_destination_retired
     rotation = rotation_tests.ConnectedRotationTests.rotation
     enable_quiet = schedule_tests.ConnectedScheduleTests.enable_quiet
 
@@ -57,6 +58,18 @@ class ConnectedPlaygroundExecutionTests(ConnectedLibraryFixture, unittest.Isolat
             private=True,
             confirmed=False,
         )
+
+    async def test_virtual_flagship_schedule_requires_current_visibility_at_commit(self):
+        await self.virtual()
+        fields = definition(target=self.descriptor.identity)
+        await self.check_destination_retired(
+            "alice",
+            "schedule_change",
+            change=request(self.snapshot, id=str(uuid4()), definition=fields),
+            private=False,
+            confirmed=False,
+        )
+        self.assertEqual((await self.library.service.async_get_playground()).revision, 0)
 
     async def test_scheduled_virtual_publication_uses_the_single_existing_executor(self):
         self.library.target_presentation = lambda: {

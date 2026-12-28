@@ -246,7 +246,7 @@ export class VestaHomeView extends HTMLElement {
     if(this.refresh.disabled||owner.busy||this.loading||this._hass?.connection?.connected===false)return;
     const wasFocused=this.shadowRoot.activeElement===this.refresh;
     if(!owner.ready){
-      if(owner.isDirectPhysical)return owner.openDirect();
+      if(owner.physicalTarget)return owner.openPhysical();
       const generation=this.loadGeneration+1;
       await this.load();
       if(this.isConnected&&generation===this.loadGeneration&&owner===this.currentSession)

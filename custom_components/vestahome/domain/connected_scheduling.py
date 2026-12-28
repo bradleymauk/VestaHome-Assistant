@@ -78,7 +78,10 @@ def validate_participants(schedules, collection, settings, authority):
 def validate_ownership(value):
     if (
         type(value) is not dict
-        or set(value) != {"group", "creator", "authorized_by", "private", "approval"}
+        or set(value) - {"controller_authorized"}
+        != {"group", "creator", "authorized_by", "private", "approval"}
+        or "controller_authorized" in value
+        and (value["controller_authorized"] is not True or value["authorized_by"] is not None)
         or value["group"] is not None
         and not group_identity(value["group"])
         or type(value["private"]) is not bool
@@ -117,6 +120,30 @@ def resource(access, entry):
 def require(access, action, entry):
     if evaluate(access.principal, action, resource(access, entry)) != "Allowed":
         raise ScheduleError("connected_unauthorized")
+
+
+def with_authorizer(owner, access):
+    """Record positive controller approval separately from a missing computer."""
+    reviewed = {**owner, "authorized_by": access.actor.client}
+    if access.actor.controller:
+        reviewed["controller_authorized"] = True
+    else:
+        reviewed.pop("controller_authorized", None)
+    return reviewed
+
+
+def reauthorize(access, entry, confirmed):
+    """Blind approval changes only the executor. Never grant it to a peer Admin."""
+    if confirmed is not True:
+        raise ScheduleError("connected_confirmation_required")
+    if access is None or "ownership" not in entry:
+        raise ScheduleError("connected_unauthorized")
+    owner = entry["ownership"]
+    if not access.actor.controller:
+        if not owner["group"] or access.owner(owner["group"]) != access.principal.group:
+            raise ScheduleError("connected_unauthorized")
+        require(access, "EditSchedule", entry)
+    return with_authorizer(owner, access)
 
 
 def approved(entry):

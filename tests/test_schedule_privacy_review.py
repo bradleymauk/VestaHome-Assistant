@@ -257,7 +257,7 @@ class SchedulePrivacyReviewTests(ConnectedLibraryFixture, unittest.IsolatedAsync
         self.assertNotIn("saved_board_id", page["entries"][0])
         await self.tighten(board, "Note")
         await self.review(board["id"], [identity], product="Note")
-        await self.worker(partial(self.store.pause_target, BOARD, authorize=lambda *_: None))
+        await self.worker(partial(self.store.pause_targets, {BOARD}, authorize=lambda *_: None))
         await self.review(board["id"], [identity], product="Note")
         current = await self.send("alice", "schedules")
         await self.send(

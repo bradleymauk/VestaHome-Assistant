@@ -33,8 +33,8 @@ from custom_components.vestahome.domain.assistant_playground import assistant_pl
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.native_action_result import CAPTURE
 from custom_components.vestahome.native_projection import (
-    next_scheduled_publication,
     schedule_occurrences,
+    schedule_statuses,
 )
 from custom_components.vestahome.native_read import NativeRead, calendar_events
 from custom_components.vestahome.playground_presentation import board_display_name
@@ -1247,7 +1247,7 @@ class NativeRotationOwnerTests(
         self.assertEqual(len(events), 1)
         rows, targets = await NativeRead(hass).schedules(active_for={"synthetic"})
         self.assertEqual(
-            next_scheduled_publication(rows, targets, "synthetic", start),
+            schedule_statuses(rows, targets, start)["synthetic"][0],
             start + timedelta(hours=12),
         )
 

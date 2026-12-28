@@ -59,20 +59,6 @@ def schedule_occurrences(entries, targets, start, end):
     return sorted(rows, key=lambda row: (row["start"], row["uid"]))
 
 
-def next_scheduled_publication(rows, targets, entry_id, now):
-    return min(
-        (
-            due
-            for row in rows
-            if targets.get(row["target_id"]) == entry_id
-            and row["state"] == "active"
-            and (due := instant(row["local"], row["zone"])) is not None
-            and due >= now
-        ),
-        default=None,
-    )
-
-
 def schedule_statuses(rows, targets, now):
     """Project next time, all-paused evidence and a retained active calendar minute."""
     result = {}

@@ -267,8 +267,8 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.clearEditorInput();
     this.startCurrentMotion();
     const read=note.open();
-    if(note.active&&!note.isDirectPhysical)this.noteCurrentWatch=watchRefresh(this,{
-      scope:target?'boards':'note_current',read:()=>this.observeNoteCurrent(note),
+    if(note.active&&!note.physicalTarget)this.noteCurrentWatch=watchRefresh(this,{
+      scope:'note_current',read:()=>this.observeNoteCurrent(note),
       retryDelay:250,invalidated:()=>note.invalidateObserved(),
       blocked:()=>!note.canRefresh||Boolean(note.original()),
       closed:()=>note.retireCurrent(),
@@ -333,8 +333,8 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.updateTransitionControls();
     setText(this.health,note.snapshot?.visible===false?'This Note is hidden.':note.pending?'Checking Note…':
       note.needsPhysicalBinding?'Add this Note to the shared board registry to publish or schedule it.':'');
-    const direct=note.directSession;
-    setText(this.notice,(direct?.noticeIsError&&direct.notice)||physicalOutcome(direct?.state)||note.notice||'');
+    const physical=note.physicalSession;
+    setText(this.notice,(physical?.noticeIsError&&physical.notice)||physicalOutcome(physical?.state)||note.notice||'');
     this.dashboardHandoff?.sync();
     q('[data-open-manage]').disabled=!note.canBrowse;
     q('[data-schedule]').disabled=!note.canSchedule;

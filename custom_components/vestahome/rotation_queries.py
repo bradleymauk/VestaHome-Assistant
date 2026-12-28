@@ -24,21 +24,6 @@ from .library_metadata_pages import (
 from .library_tag_filter import tag_filter
 
 ROTATION_BATCH_SIZE = 20
-ROTATION_READ_OPERATIONS = frozenset(
-    {
-        "rotation_blank_source",
-        "rotation_find_name",
-        "rotation_category_review",
-        "rotation_category_counts",
-        "rotation_get_batch",
-        "rotation_metadata_batch",
-        "rotation_get",
-        "rotation_metadata",
-        "rotation_items",
-        "rotation_tags",
-        "rotation_categories",
-    }
-)
 
 
 def parse(value):

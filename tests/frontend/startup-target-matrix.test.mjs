@@ -94,9 +94,16 @@ for(const product of ['Flagship','Note'])test(`${product} startup preference and
 
 test('Physical Note workspace reopens its favorite while the previous Current reply is held',async()=>{
   const requests=[];
-  const hass={connection:{connected:true},user:{id:'synthetic',is_admin:true},callWS:request=>new Promise(resolve=>requests.push({request,resolve}))};
+  const connection={connected:true,addEventListener(){},removeEventListener(){},
+    async subscribeMessage(callback,request){
+      const {promise,resolve}=Promise.withResolvers();
+      requests.push({request,resolve});
+      callback({sequence:1,state:await promise});
+      return ()=>{};
+    }};
+  const hass={connection,user:{id:'synthetic',is_admin:true}};
   const editor=new NotePlayground({glyphs:{},logical_values:['Blank','A','B','C']},()=>hass,()=>{});
-  const frame=letter=>({read_success:true,stale:false,current:{version:1,rows:3,columns:15,
+  const frame=letter=>({publish_status:'idle',readback_status:'idle',read_success:true,stale:false,current:{version:1,rows:3,columns:15,
     bits:Array.from({length:3},()=>Array(15).fill(letter))}});
   const open=id=>{editor.selectTarget({entry_id:id,appearance:'Black'});return editor.open();};
   const initial=open('startup');

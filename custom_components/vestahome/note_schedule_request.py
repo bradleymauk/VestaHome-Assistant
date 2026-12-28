@@ -132,6 +132,14 @@ def virtual_note_schedule_command(request, *, policy_revision):
         if request["change"]["op"] in ("delete", "delete_selected") and not request["confirmed"]:
             raise ScheduleError("connected_confirmation_required")
         return fields | request["change"]
+    if op == "schedule_reauthorize":
+        return fields | dict(
+            op="reauthorize",
+            store_id=VIRTUAL_NOTE_SCHEDULE_STORE_ID,
+            generation=request["generation"],
+            id=request["id"],
+            request_id=request["operation"],
+        )
     if op == "schedule_retime":
         if request["policy_revision"] != policy_revision:
             raise ScheduleError("connected_unauthorized")
@@ -170,17 +178,19 @@ async def execute_note_schedule(
     if type(request) is not dict or request.get("product") != "Note":
         raise ScheduleError("invalid_schedule_request")
     retime = request.get("op") == "retime" and access is not None
+    reauthorize = request.get("op") == "reauthorize" and access is not None
     command = validate_request(
         {key: value for key, value in request.items() if key != "product"},
         allow_batch=True,
         allow_original=True,
         allow_retime=retime,
+        allow_reauthorize=reauthorize,
     )
     op = command["op"]
     generation = int(command.get("generation", "0"))
     if (
         op not in ("list", "get", "original", *_MUTATIONS)
-        and not retime
+        and not (retime or reauthorize)
         or command.get("store_id", VIRTUAL_NOTE_SCHEDULE_STORE_ID) != VIRTUAL_NOTE_SCHEDULE_STORE_ID
         or generation >= 2**53
     ):

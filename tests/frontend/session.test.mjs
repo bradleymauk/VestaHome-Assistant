@@ -84,6 +84,37 @@ test('Native reload silently reattaches only the cached stream; no notifications
   }finally{session.disconnect();globalThis.setTimeout=original;globalThis.clearTimeout=clear;}
 });
 
+for(const product of ['Note','Flagship'])for(const permits of [false,true]){
+  test(product+' physical streams retire held consent on peer changes, permits='+permits,async()=>{
+    const f=fake(),session=new BoardSession(()=>{}),editor=new Draft({A:'A'},product);
+    const current={...state(),current:editor.message()};
+    let sequence=0,preparations=0,executions=0,confirmations=0;
+    const emit=changes=>f.callbacks[0]({sequence:++sequence,state:{...current,...changes}});
+    const prepare=permits?async()=>{preparations++;return {execute(){executions++;}};}:null;
+    try{
+      await session.connect(f.hass,'board',values,{product});
+      for(const change of [{publish_status:'sending'},{readback_status:'pending'}]){
+        emit({publish_status:'delivery_uncertain'});
+        assert.equal(session.canSend,true);
+        const confirm=review=>{
+          assert.equal(review.uncertain,true);
+          confirmations++;
+          emit(change);
+          return true;
+        };
+        assert.equal(await session.send(editor,'',{}, {confirm,prepare}),false);
+        assert.equal(session.canSend,false);
+        assert.equal(await session.send(editor,'',{}, {confirm,prepare}),false);
+      }
+      assert.equal(confirmations,2);
+      assert.equal(preparations,permits?2:0);
+      assert.equal(executions,0);
+      assert.equal(f.callbacks.length,1);
+      assert.deepEqual(f.commands,[]);
+    }finally{session.disconnect();}
+  });
+}
+
 test('Note and Flagship clear Current on visibility or authority loss and retain it during a native reload',async()=>{
   for(const product of ['Note','Flagship']){
     for(const code of ['board_visibility_changed','unauthorized','board_unavailable']){

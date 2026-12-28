@@ -311,14 +311,13 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
         self.assertTrue(board_visible(self.hardware.hass, native))
         self.assertTrue(before[0].is_visible(native))
         self.assertIsNone(before[0].preferred)
+        resume = request(ledger, "resume", id=paused["id"], revision=paused["revision"])
         await self.worker(
-            lambda: self.schedules.resume_paused(
-                paused["id"], paused["revision"], NOW, is_visible=before[0].is_visible
-            )
+            lambda: self.schedules.mutate(resume, NOW, "UTC", is_visible=before[0].is_visible)
         )
-        self.assertEqual(
-            (await self.worker(self.schedules.snapshot))["entries"][0]["state"], "active"
-        )
+        resumed = await self.worker(self.schedules.snapshot)
+        self.assertEqual(resumed["entries"][0]["state"], "active")
+        self.assertEqual(resumed["receipts"][-1]["id"], resume["request_id"])
 
     async def test_physical_flagship_lost_hide_after_peer_show_and_restart(self):
         await self.setup_edit()

@@ -18,10 +18,7 @@ from custom_components.vestahome.domain.rotation_sources import BLANK_SOURCE_ID
 from custom_components.vestahome.domain.rotations import BoardRotation, RotationEntry
 from custom_components.vestahome.domain.saved_rotation import SavedRotation
 from custom_components.vestahome.library_metadata_pages import bounded_page
-from custom_components.vestahome.native_projection import (
-    next_scheduled_publication,
-    schedule_statuses,
-)
+from custom_components.vestahome.native_projection import schedule_statuses
 from tests.test_animation_player import SocketFreeTestLoop
 from tests.test_connected_library import ConnectedLibraryFixture, Fence
 from tests.test_schedule_authority import production_body
@@ -119,7 +116,7 @@ class NativeCatalogueTests(ConnectedLibraryFixture, unittest.TestCase):
 class NativeEfficiencyTests(unittest.IsolatedAsyncioTestCase):
     loop_factory = SocketFreeTestLoop
 
-    def test_one_pass_matches_each_individual_status_for_current_targets(self):
+    def test_one_pass_finds_earliest_active_time_across_target_aliases(self):
         now = datetime(2026, 11, 25, tzinfo=UTC)
         rows = [
             dict(
@@ -134,11 +131,10 @@ class NativeEfficiencyTests(unittest.IsolatedAsyncioTestCase):
         ]
         targets = {"0": "first", "1": "second", "2": "first"}
         projected = schedule_statuses(rows, targets, now)
-        for native in ("first", "second", "unbound"):
-            self.assertEqual(
-                projected.get(native, (None, False, None))[0],
-                next_scheduled_publication(rows, targets, native, now),
-            )
+        self.assertEqual(
+            {native: status[0] for native, status in projected.items()},
+            {"first": now + timedelta(minutes=2), "second": now + timedelta(minutes=1)},
+        )
 
     async def test_selector_timer_cannot_overlap_or_publish_after_stop(self):
         entered, release = asyncio.Event(), asyncio.Event()

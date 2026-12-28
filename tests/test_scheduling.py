@@ -178,7 +178,7 @@ class ScheduleStoreTests(unittest.TestCase):
         target = self.create(repeat="daily")
         inactive = self.create(target="paused")
         self.create(target="other")
-        self.store.pause_target("paused")
+        self.store.pause_targets({"paused"})
         candidate = self.store.read_active_targets({"synthetic", "paused"})
         self.assertEqual([entry["id"] for entry in candidate["entries"]], [target["id"]])
         self.assertEqual(candidate["receipts"], [])
@@ -407,33 +407,19 @@ class ScheduleStoreTests(unittest.TestCase):
                 (encode(receipt),),
             )
 
-    def test_pause_target_survives_reopen_until_explicit_future_resume(self):
-        hidden = self.create(repeat="daily")
-        other = self.create(target="other")
-        self.assertEqual(self.store.pause_target("synthetic"), 1)
-        reopened = ScheduleStore(self.path)
-        rows = {row["id"]: row for row in reopened.snapshot()["entries"]}
-        self.assertEqual(rows[hidden["id"]]["state"], "paused")
-        self.assertEqual(rows[other["id"]]["state"], "active")
-        revision = rows[hidden["id"]]["revision"]
-        with self.assertRaisesRegex(ScheduleError, "stale_schedules"):
-            reopened.claim(hidden["id"], revision, manual=True)
-        after_due = NOW + timedelta(days=1, minutes=1)
-        with self.assertRaisesRegex(ScheduleError, "target_unavailable"):
-            reopened.resume_paused(hidden["id"], revision, after_due, is_visible=lambda _: False)
-        reopened.resume_paused(hidden["id"], revision, after_due, is_visible=lambda _: True)
-        row = next(row for row in reopened.snapshot()["entries"] if row["id"] == hidden["id"])
-        self.assertEqual((row["state"], row["local"]), ("active", "2026-10-21T12:01"))
-
-    def test_resume_wire_checks_visibility_and_preserves_original_receipt(self):
+    def test_resume_wire_checks_visibility_after_reopen_and_preserves_original_receipt(self):
         created = self.create(repeat="daily")
         other = self.create(target="other")
-        self.store.pause_target("synthetic")
+        self.assertEqual(self.store.pause_targets({"synthetic"}), 1)
+        self.store = ScheduleStore(self.path)
         snapshot = self.store.snapshot()
-        row = snapshot["entries"][0]
-        payload = json.dumps(
-            request(snapshot, "resume", id=created["id"], revision=row["revision"])
-        )
+        rows = {row["id"]: row for row in snapshot["entries"]}
+        self.assertEqual(rows[created["id"]]["state"], "paused")
+        self.assertEqual(rows[other["id"]]["state"], "active")
+        revision = rows[created["id"]]["revision"]
+        with self.assertRaisesRegex(ScheduleError, "stale_schedules"):
+            self.store.claim(created["id"], revision, manual=True)
+        payload = json.dumps(request(snapshot, "resume", id=created["id"], revision=revision))
         after_due = NOW + timedelta(days=1, minutes=1)
         with self.assertRaisesRegex(ScheduleError, "target_unavailable"):
             dispatch(self.store, payload, "UTC", now=after_due, is_visible=lambda _: False)
@@ -454,6 +440,8 @@ class ScheduleStoreTests(unittest.TestCase):
         )
         self.assertEqual(result["entries"][0]["local"], "2026-10-21T12:01")
         self.assertEqual(result["entries"][0]["state"], "active")
+        row = next(row for row in self.store.snapshot()["entries"] if row["id"] == created["id"])
+        self.assertEqual((row["state"], row["local"]), ("active", "2026-10-21T12:01"))
         self.assertEqual(result["entries"][1]["id"], other["id"])
         self.assertEqual(result["operation_id"], json.loads(payload)["request_id"])
         original = json.loads(

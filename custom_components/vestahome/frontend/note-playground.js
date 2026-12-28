@@ -1,6 +1,6 @@
 import {operationUuid} from './operation-uuid.js';
 import {noteBoardIdentity,VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,readCurrentNote,readNoteSnapshot} from './note-board-settings.js';
-import {Draft,validateMessage} from './editor.js';
+import {Draft} from './editor.js';
 import {sha256} from './sha256.js';
 import {captureBrowserAuthority} from './record-read-scope.js';
 import {settleReviewedOriginal,readOriginalCheckpoint,requireOriginalCheckpoint,forgetOriginalCheckpoint} from './original-checkpoint.js';
@@ -31,7 +31,7 @@ export class NotePlayground {
   }
 
   get canBrowse() {return this.active&&this.available;}
-  get ready() {return this.canBrowse&&(!this.isDirectPhysical||Boolean(this.directSession?.ready));}
+  get ready() {return this.canBrowse&&(!this.physicalTarget||Boolean(this.physicalSession?.ready));}
   get busy() {return Boolean(this.pending);}
   get canRefresh() {return this.canBrowse&&!this.pending;}
   get isDirectPhysical() {return this.physicalTarget?.publication_mode==='direct';}
@@ -39,8 +39,7 @@ export class NotePlayground {
   get canSchedule() {return this.canBrowse&&!this.currentReadFailed&&this.snapshot?.visible===true
     &&(!this.physicalTarget||this.isDirectPhysical||Boolean(this.physicalTarget.shared_board));}
   get canPublish() {return this.canRefresh&&this.canSchedule&&!this.original()
-    &&(!this.physicalTarget||(this.isDirectPhysical
-      ?this.directSession?.canSend:Boolean(this.publicationClient())));}
+    &&(!this.physicalTarget||Boolean(this.physicalSession?.canSend&&(this.isDirectPhysical||this.publicationClient())));}
   get visibleSnapshot() {return this.canBrowse&&this.snapshot?.visible===true?this.snapshot:null;}
   get canCopy() {return Boolean(this.visibleSnapshot);}
   get currentFrame(){
@@ -91,42 +90,46 @@ export class NotePlayground {
   open() {
     if(!this.available||this.active)return;
     this.active=true;
-    if(this.isDirectPhysical)return this.openDirect();
+    if(this.physicalTarget)return this.openPhysical();
     return this.refresh();
   }
 
   // The same target stream as Flagship observes status-only changes. Opening
   // a Note or receiving an ACK must not supersede a pending device readback.
-  async openDirect(){
-    if(!this.canBrowse||!this.isDirectPhysical)return false;
-    const target=this.physicalTarget;
-    this.directSession?.disconnect();
+  async openPhysical(){
+    if(!this.canBrowse||!this.physicalTarget)return false;
+    const target=this.physicalTarget,admitted=this.captureAdmission(this.getHass());
+    this.physicalSession?.disconnect();
     this.currentReadFailed=true;
     this.pending=true;
-    const session=this.directSession=new BoardSession(()=>{
-      if(this.directSession!==session)return;
-      const state=session.state;
+    const session=this.physicalSession=new BoardSession(()=>{
+      if(this.physicalSession!==session)return;
+      const state=admitted()?session.state:null;
       this.pending=this.publishing=session.busy;
       this.currentReadFailed=!session.ready||!state?.read_success||state.stale;
       if(!state)this.snapshot=undefined;
-      else if(!this.currentReadFailed&&state!==this.observedDirect){
-        this.observedDirect=state;
+      else if(!this.currentReadFailed&&state!==this.observedPhysical){
+        this.observedPhysical=state;
         this.snapshot={bits:state.current.bits.flat(),visible:true,appearance:target.appearance};
       }
-      this.notice=session.notice;
+      this.notice=admitted()?session.notice:'';
       this.changed();
     });
     this.changed();
     await session.connect(this.getHass(),target.entry_id,this.values,{product:'Note',retry:true});
-    if(this.directSession===session&&this.pending&&!session.busy){this.pending=false;this.changed();}
-    if(this.directSession!==session||!session.ready)return false;
-    if(session.pendingPublication)return session.refresh(null,{cached:true});
+    if(this.physicalSession===session&&this.pending&&!session.busy){this.pending=false;this.changed();}
+    if(this.physicalSession!==session||!admitted())return false;
+    // HA acknowledges the subscription before its first state. The permit
+    // original is independent of the frame and must not wait for a manual poll.
+    if(this.original()&&(session.unsubscribe||session.ready))return this.refreshPhysical(null,true);
+    if(!session.ready)return false;
+    if(session.pendingPublication)return this.refreshPhysical(null,true);
     return !this.currentReadFailed;
   }
 
   close() {
-    this.directSession?.disconnect();
-    this.directSession=this.observedDirect=null;
+    this.physicalSession?.disconnect();
+    this.physicalSession=this.observedPhysical=null;
     this.generation++;
     this.active=this.pending=this.publishing=false;
     this.snapshot=this.notice=undefined;
@@ -173,63 +176,22 @@ export class NotePlayground {
 
   refresh(confirmMissing=null) {
     if(!this.canRefresh)return;
-    if(this.physicalTarget){
-      if(this.original())return this.recoverPhysical(confirmMissing);
-      if(this.isDirectPhysical)return this.directSession.refresh(confirmMissing
-        ?state=>confirmMissing({kind:'uncertain',target:this.physicalTarget,frame:state.current}):null);
-      return this.readPhysical(true);
-    }
+    if(this.physicalTarget)return this.refreshPhysical(confirmMissing);
     const original=this.original();
     return this.request('current',original?{operation:original.operation}:undefined,original,confirmMissing);
   }
 
   async refreshObserved(options={}) {
     if(!this.canRefresh||this.original())return false;
-    if(this.isDirectPhysical)return this.ready;
-    if(this.physicalTarget)return this.readPhysical(false);
+    if(this.physicalTarget)return this.ready;
     return this.request('current',undefined,null,null,true,{options,previous:this.snapshot});
   }
 
-  async readPhysical(refresh,{holdPending=false}={}) {
-    const hass=this.getHass(), target=this.physicalTarget;
-    const current=this.captureAdmission(hass), observation=this.observationRevision, generation=this.generation;
-    const previous=this.visibleSnapshot,read={};
-    this.physicalRead=read;
-    const ownsRead=()=>this.physicalRead===read&&this.physicalTarget===target&&generation===this.generation;
-    const admitted=()=>ownsRead()&&current()&&observation===this.observationRevision;
-    this.pending=true;
-    this.changed();
-    try {
-      if(!current())return false;
-      const reply=await hass.callWS({type:refresh?'vestahome/refresh':'vestahome/current',product:'Note',entry_id:target.entry_id});
-      if(!admitted())return false;
-      const bits=validateMessage(reply.current,this.values,'Note');
-      if(reply.read_success===false&&reply.stale===true){
-        this.markPhysicalReadUnverified(previous);
-        return false;
-      }
-      if(reply.read_success!==true||reply.stale!==false)throw new Error('Unverified physical Note frame');
-      this.snapshot={bits,visible:true,appearance:target.appearance};
-      this.currentReadFailed=false;
-      this.notice='';
-      return true;
-    }catch(error){
-      if(admitted())this.markPhysicalReadUnverified(error?.code==='refresh_failed'?previous:null);
-      return false;
-    }finally{
-      if(ownsRead()&&this.active){
-        this.physicalRead=null;
-        if(!current())this.snapshot=undefined;
-        if(!holdPending)this.pending=false;
-        this.changed();
-      }
-    }
-  }
-
-  markPhysicalReadUnverified(previous){
-    this.snapshot=previous??undefined;
-    this.currentReadFailed=true;
-    this.notice='Physical Note Current could not be verified.';
+  refreshPhysical(confirmMissing,cached=false){
+    const target=this.physicalTarget,original=this.original();
+    const confirm=confirmMissing?state=>confirmMissing({kind:'uncertain',target,frame:state.current}):null;
+    return this.physicalSession.refresh(confirm,{cached,
+      recover:original?review=>this.recoverPhysical(original,review):null});
   }
 
   invalidateObserved(){this.observationRevision++;}
@@ -250,16 +212,19 @@ export class NotePlayground {
 
   publish(options={},transitionCurrent=()=>true) {
     if(!this.canPublish)return;
-    if(this.isDirectPhysical){
+    if(this.physicalTarget){
       const target=this.physicalTarget,draft=this.draft,observation=this.observationRevision;
-      const admitted=this.captureAdmission(this.getHass());
-      return this.directSession.send(draft,options.strategy,options,{
+      const admitted=this.captureAdmission(this.getHass()),binding=target.shared_board;
+      const client=this.isDirectPhysical?null:this.publicationClient(),generation=client?.generation;
+      if(!this.isDirectPhysical&&!client)return false;
+      return this.physicalSession.send(draft,options.strategy,options,{
         confirm:review=>this.reviewPhysical({...review,target}),
-        reviewCurrent:()=>admitted()&&this.physicalTarget===target&&this.isDirectPhysical
-          &&this.draft===draft&&observation===this.observationRevision&&transitionCurrent(),
+        prepare:client?review=>this.preparePhysical(client,review):null,
+        reviewCurrent:()=>admitted()&&this.physicalTarget===target&&target.shared_board===binding
+          &&(!client||client===this.publicationClient()&&client.generation===generation)
+          &&!this.original()&&this.draft===draft&&observation===this.observationRevision&&transitionCurrent(),
       });
     }
-    if(this.physicalTarget)return this.publishPhysical(options,transitionCurrent);
     if(this.usesSharedExecution())return this.publishConnectedVirtual(options,transitionCurrent);
     const user=this.getHass().user.id;
     const frame=this.draft.message(),message=JSON.stringify(frame);
@@ -311,108 +276,62 @@ export class NotePlayground {
   }
 
 
-  async publishPhysical(options={},transitionCurrent=()=>true){
-    const hass=this.getHass(),client=this.publicationClient(),target=this.physicalTarget;
-    const current=this.captureAdmission(hass),draft=this.draft,revision=draft.revision;
-    const source=this.draft.savedBoardSource;
-    const reviewCurrent=()=>current()&&transitionCurrent()&&this.draft===draft&&draft.revision===revision&&draft.savedBoardSource===source;
-    const key=this.physicalOriginalKey(hass.user.id);
-    const generation=this.generation,operation=operationUuid(),frame=draft.message();
-    let prepared=null,notice='';
-    this.publishing=this.pending=true;
-    this.changed();
-    try{
-      if(!client.owned)await client.status();
-      const {collection}=await client.ownedPolicy();
-      if(!reviewCurrent())return false;
-      const request=(op,args)=>client.transport('request',{version:2,op,collection,operation,...args});
-      prepared=await request('publish_prepare',{target:target.shared_board,
-        message:{version:1,kind:'board',product:'Note',frame},options,...(source?{source_id:source}:{})});
-      if(!reviewCurrent()||this.physicalTarget!==target)return false;
-      if(!validPublicationReceipt(prepared)||prepared.operation!==operation||prepared.collection!==collection
-        ||prepared.target!==target.shared_board||prepared.state!=='prepared')throw new Error('Unverified publication permit');
-      if(prepared.quiet_blocked&&!await this.reviewPhysical({kind:'quiet',target,frame}))return false;
-      if(!reviewCurrent())return false;
+  async preparePhysical(client,{frame,options,source,reviewed}){
+    const hass=this.getHass(),target=this.physicalTarget.shared_board;
+    const admitted=this.captureAdmission(hass),key=this.physicalOriginalKey(hass.user.id);
+    const generation=client.generation;
+    if(!client.owned)await client.status();
+    if(!reviewed())return null;
+    const {collection}=await client.ownedPolicy();
+    if(!reviewed())return null;
+    const operation=operationUuid();
+    const request=(op,args)=>client.transport('request',{version:2,op,collection,operation,...args});
+    const prepared=await request('publish_prepare',{target,
+      message:{version:1,kind:'board',product:'Note',frame},options,...(source?{source_id:source}:{})});
+    if(!validPublicationReceipt(prepared)||prepared.operation!==operation||prepared.collection!==collection
+      ||prepared.target!==target||prepared.state!=='prepared')throw new Error('Unverified publication permit');
+    return {quiet:prepared.quiet_blocked,execute:async current=>{
       retainNotePermit(key,prepared);
       this.originals.set(key,prepared);
       const result=await request('publish_execute',{permit:prepared.permit,confirmed:prepared.quiet_blocked});
-      if(!current())return false;
-      notice=this.settlePhysical(key,prepared,result);
-    }catch{
-      notice=this.originals.has(key)?'Delivery could not be confirmed. Refresh to check its original outcome.'
-        :'The Note publication could not be prepared.';
-    }finally{
-      if(generation===this.generation&&this.physicalTarget===target&&this.active){
-        this.publishing=this.pending=false;
-        if(current())this.notice=notice;
-        else{
-          this.snapshot=undefined;
-          this.currentReadFailed=true;
-        }
-        this.changed();
-        if(current()&&notice==='Published to the physical Note.'){
-          const refreshed=await this.readPhysical(true);
-          if(current()&&(refreshed||this.currentReadFailed)){
-            this.notice=refreshed?notice:notice+' '+this.notice;
-            this.changed();
-          }
-        }
-      }
-    }
+      if(!current()||!admitted()||client!==this.publicationClient()||client.generation!==generation)return null;
+      return {notice:this.settlePhysical(key,prepared,result),published:result.state==='published'};
+    }};
   }
 
-  async recoverPhysical(confirmMissing){
-    const hass=this.getHass(),client=this.publicationClient(),current=this.captureAdmission(hass);
-    const original=this.original(),key=this.physicalOriginalKey(hass.user.id);
-    const generation=this.generation,target=this.physicalTarget;
-    if(!client||!original)return false;
-    this.pending=true;
-    this.changed();
-    try{
-      if(!client.owned)await client.status();
-      const {collection}=await client.ownedPolicy();
-      if(!current()||collection!==original.collection)return false;
-      const result=await this.readPublicationOriginal(hass,original);
-      if(!current())return false;
-      const notice=result===null?'The publication outcome is unavailable.':this.settlePhysical(key,original,result);
-      const fresh=await this.readPhysical(true,{holdPending:true});
-      if(!current())return false;
-      if(fresh&&this.original()&&confirmMissing){
-        const reviewed=this.snapshot,observation=this.observationRevision;
-        const frame=this.currentFrame;
-        const valid=()=>current()&&this.original()===original&&observation===this.observationRevision;
-        if(await settleReviewedOriginal({current:valid,confirm:()=>confirmMissing({kind:'uncertain',target,frame}),
-          read:async()=>{
-            const receipt=await this.readPublicationOriginal(hass,original);
-            const terminal=['published','blocked','expired'].includes(receipt?.state);
-            const unchanged=valid()&&!terminal&&await this.readPhysical(true,{holdPending:true})
-              &&reviewed.bits.every((value,index)=>value===this.snapshot?.bits[index]);
-            return {receipt,terminal,unchanged};
-          },settle:({receipt,terminal,unchanged})=>{
-            if(receipt!==null){
-              const outcome=this.settlePhysical(key,original,receipt);
-              if(terminal){this.notice=outcome;return true;}
-            }
-            if(!unchanged)return false;
-            this.clearPhysical(key,original);
-            this.notice='The original outcome was acknowledged.';
-            return true;
-          }}))return true;
-        if(!current())return false;
-      }
-      if(fresh)this.notice=notice;
-      else if(this.currentReadFailed)this.notice=notice+' '+this.notice;
-      return fresh;
-    }catch{
-      if(current())this.notice='The publication outcome is unavailable. Refresh to check it again.';
-      return false;
-    }finally{
-      if(generation===this.generation&&this.physicalTarget===target&&this.active){
-        if(!current())this.snapshot=undefined;
-        this.pending=false;
-        this.changed();
-      }
-    }
+  async recoverPhysical(original,{current,observe,confirmMissing,notify}){
+    const hass=this.getHass(),client=this.publicationClient(),admitted=this.captureAdmission(hass);
+    const key=this.physicalOriginalKey(hass.user.id),generation=client?.generation;
+    const valid=()=>current()&&admitted()&&client===this.publicationClient()
+      &&client.generation===generation&&this.original()===original;
+    if(!client||!valid())return false;
+    if(!client.owned)await client.status();
+    if(!valid())return false;
+    const {collection}=await client.ownedPolicy();
+    if(!valid()||collection!==original.collection)return false;
+    const result=await this.readPublicationOriginal(hass,original);
+    if(!valid())return false;
+    const notice=result===null?'The publication outcome is unavailable.':this.settlePhysical(key,original,result);
+    notify(notice,result?.state!=='published');
+    if(!this.original())return true;
+    // An in-flight permit can still settle. Only review an unknown or
+    // uncertain outcome and require the same evidence after confirmation.
+    if(!confirmMissing||result!==null&&result.state!=='uncertain')return false;
+    const observed=await observe();
+    if(!observed)return false;
+    return await settleReviewedOriginal({current:()=>valid()&&observed.current(),
+      confirm:()=>confirmMissing(observed.review),
+      read:()=>this.readPublicationOriginal(hass,original),
+      settle:receipt=>{
+        if(receipt!==null){
+          const outcome=this.settlePhysical(key,original,receipt);
+          if(isTerminalPublication(receipt)){notify(outcome,receipt.state!=='published');return true;}
+        }
+        if(receipt?.state!==result?.state)return false;
+        this.clearPhysical(key,original);
+        notify('The original outcome was acknowledged.');
+        return true;
+      }});
   }
 
   settlePhysical(key,original,result){

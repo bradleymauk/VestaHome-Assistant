@@ -139,7 +139,7 @@ export class BoardSession {
     return this.ready && this.authority?.(this.hass) && this.connection?.connected !== false && !this.busy && !this.pendingPublication && this.state?.read_success && !this.state.stale &&
       this.state.publish_status !== 'sending' && this.state.readback_status !== 'pending';
   }
-  async refresh(confirmMissing=null,{cached=false}={}) {
+  async refresh(confirmMissing=null,{cached=false,recover=null}={}) {
     if (this.busy || !this.authority?.(this.hass) || this.connection?.connected === false) return false;
     const {generation,stream}=this;
     const current=()=>generation===this.generation&&stream===this.stream&&this.authority(this.hass)&&this.connection.connected!==false;
@@ -157,42 +157,63 @@ export class BoardSession {
         if(!this.ready||!review?.read_success||review.stale)return null;
         return {review,current:()=>this.ready&&this.state===review};
       };
-      if(this.pendingPublication)return await directPublication(this.hass,this.entryId,this.product)
-        .refresh({current,observe,confirmMissing,notify:(message,error)=>this.setNotice(message,error)});
+      const recovery={current,observe,confirmMissing,notify:(message,error)=>this.setNotice(message,error)};
+      if(recover)return await recover(recovery);
+      if(this.pendingPublication)return await directPublication(this.hass,this.entryId,this.product).refresh(recovery);
       if(!await observe()||!current())return false;
       this.setNotice('');
       return true;
-    } catch {
-      if (current()) this.setNotice('Refresh failed. Last observed board retained.',true);
+    } catch(error) {
+      if(current()&&(accessLost(error?.code)||error?.code==='board_unavailable')){
+        this.ready=false;this.state=null;this.stream++;dispose(this.unsubscribe);this.unsubscribe=null;
+        this.setNotice('Board unavailable. Draft retained. Reconnect to resume.',true);
+      }else if(current())this.setNotice(recover?'The publication outcome is unavailable. Refresh to check it again.'
+        :'Refresh failed. Last observed board retained.',true);
       return false;
     } finally {
       if (generation === this.generation) { this.busy = false; this.changed(); }
     }
   }
-  async send(draft, strategy, tuning={}, {confirm,reviewCurrent=()=>true}={}) {
+  async send(draft, strategy, tuning={}, {confirm,reviewCurrent=()=>true,prepare=null}={}) {
     if (!this.canSend) return false;
     const {generation,stream,hass,entryId,product,state,quietBlocked}=this;
     const current=()=>generation===this.generation&&stream===this.stream&&this.authority(hass)&&this.connection.connected!==false;
-    const revision = draft.revision;
+    const {revision,savedBoardSource} = draft;
     const message = draft.message();
     const options=strategy?{strategy,...(tuning.step_size!==undefined?{step_size:tuning.step_size}:{}),...(tuning.step_interval_ms!==undefined?{step_interval_ms:tuning.step_interval_ms}:{})}:{};
     validateMessage(message, this.values,product);
     const uncertain=state.publish_status==='delivery_uncertain';
-    const request={...this.observationRequest('vestahome/send'),message:JSON.stringify(message),
-      ...options,...(quietBlocked?{quiet_override:true}:{})};
+    // Permit preparation may outlive a target, its stream, or an edit. Apply
+    // the same final review to both transports, only until dispatch.
     const reviewed=()=>current()&&this.ready&&state===this.state&&this.quietBlocked===quietBlocked
-      &&draft.revision===revision&&reviewCurrent();
+      &&draft.revision===revision&&draft.savedBoardSource===savedBoardSource&&!this.pendingPublication&&reviewCurrent();
     this.busy = true;
     let dispatched=false;
     try {
-      if(quietBlocked||uncertain){
+      let permit;
+      if(prepare){
         this.changed();
-        if(!reviewed()||!await confirm?.({kind:'attempt',frame:message,quiet:Boolean(quietBlocked),uncertain}))return false;
+        if(!reviewed())return false;
+        permit=await prepare({frame:message,options,source:savedBoardSource,reviewed});
+        if(!permit||!reviewed())return false;
       }
-      if(!reviewed()||this.pendingPublication)return false;
+      const quiet=permit?.quiet??Boolean(quietBlocked);
+      if(quiet||uncertain){
+        this.changed();
+        if(!reviewed()||!await confirm?.({kind:'attempt',frame:message,quiet,uncertain}))return false;
+      }
+      if(!reviewed())return false;
       this.setNotice(state.virtual ? 'Publishing to Playground…' : 'Sending…'); this.changed();
       if(!reviewed())return false;
       dispatched=true;
+      if(permit){
+        const result=await permit.execute(current);
+        if(!current()||!result)return false;
+        this.setNotice(result.notice,!result.published);
+        return result.published;
+      }
+      const request={...this.observationRequest('vestahome/send'),message:JSON.stringify(message),
+        ...options,...(quietBlocked?{quiet_override:true}:{})};
       await directPublication(hass,entryId,product).send(request,current);
       if(!current())return false;
       this.quietBlocked=false;
@@ -202,6 +223,10 @@ export class BoardSession {
       if(!current())return false;
       if(!dispatched){this.setNotice('The publication review could not be confirmed.',true);return false;}
       if(error?.code==='checkpoint_unavailable'){this.setNotice(error.message,true);return false;}
+      if(prepare){
+        this.setNotice('Delivery could not be confirmed. Refresh to check its original outcome.',true);
+        return false;
+      }
       if(error?.code==='connected_policy_required'){
         this.setNotice('Shared execution is active. Reopen the workspace to verify this board’s binding.',true);
         return false;

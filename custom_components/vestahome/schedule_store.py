@@ -884,7 +884,7 @@ class ScheduleStore:
                 )
                 if entry is not None and entry["state"] == "claimed":
                     raise ScheduleError("schedule_running")
-                if request["op"] in ("edit", "delete", "resume") and entry is None:
+                if request["op"] in ("edit", "delete", "resume", "reauthorize") and entry is None:
                     raise ScheduleError("schedule_missing")
                 if request["op"] == "retime" and (
                     "connected" not in value
@@ -899,6 +899,11 @@ class ScheduleStore:
                     entry = _replace_editable_entry(value, entry)
                 if request["op"] == "delete":
                     value["entries"].remove(entry)
+                elif request["op"] == "reauthorize":
+                    if "connected" not in value or authorize is None or decorate is None:
+                        raise ScheduleError("connected_policy_required")
+                    decorate(entry)
+                    entry["revision"] += 1
                 elif request["op"] == "resume":
                     self._resume_row(
                         value, entry, request["revision"], now, is_visible, request.get("local")
@@ -966,10 +971,6 @@ class ScheduleStore:
             metadata_group=schedule_rows.STATUS_METADATA,
         )
 
-    def pause_target(self, target, *, authorize=None, before_commit=None):
-        """Pause active occurrences under the existing ledger write fence."""
-        return self.pause_targets({target}, authorize=authorize, before_commit=before_commit)
-
     def pause_targets(self, targets, *, authorize=None, before_commit=None, board_settings=None):
         """Pause all selected targets in a single committed ledger generation."""
 
@@ -988,34 +989,6 @@ class ScheduleStore:
             definition_change=True,
             board_settings=board_settings,
         )
-
-    def resume_paused(
-        self,
-        entry_id,
-        expected_revision,
-        now,
-        *,
-        is_visible,
-        replacement=None,
-        authorize=None,
-        before_commit=None,
-    ):
-        """Resume the exact reviewed row using the same local clock rule as Note."""
-
-        def change(value):
-            if "connected" in value and authorize is None:
-                raise ScheduleError("connected_policy_required")
-            row = next((row for row in value["entries"] if row["id"] == entry_id), None)
-            if row is None:
-                raise ScheduleError("stale_schedules")
-            row = _replace_editable_entry(value, row)
-            if authorize is not None:
-                authorize(value, row)
-            self._resume_row(value, row, expected_revision, now, is_visible, replacement)
-            value["generation"] += 1
-            return row["revision"]
-
-        return self._run_editor(change, entry_id, None, before_commit)
 
     @staticmethod
     def _resume_row(value, row, expected_revision, now, is_visible, replacement):

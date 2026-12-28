@@ -8,6 +8,7 @@ from .domain.assistant_playground import (
 )
 from .domain.history import NOTE_HISTORY_TARGET
 from .domain.library import LibraryError
+from .domain.scheduling import ScheduleError
 from .target_roster import capture_roster
 
 
@@ -121,6 +122,77 @@ def review_virtual_note_target(library, identity, *, presentation=False):
 async def capture_virtual_note_target(library, identity):
     target = review_virtual_note_target(library, identity)
     await target.check_visible(library)
+    return target
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ScheduleDestination:
+    """One reviewed destination. Only immutable identity and product cross to SQLite."""
+
+    library: object
+    scheduler: object
+    identity: str
+    native: str
+    coordinator: object
+    product: str
+    visibility: object
+    note: VirtualNoteExecutionTarget | None = None
+
+    def check(self):
+        """Loop-only. A Hide followed by Show also retires the original review."""
+        if self.library.scheduler is not self.scheduler or self.scheduler.closed:
+            raise ScheduleError("target_unavailable")
+        if self.note is not None:
+            try:
+                self.note.check(self.library, None)
+            except LibraryError:
+                raise ScheduleError("target_unavailable") from None
+        elif (
+            self.scheduler.resolve(self.native) is not self.coordinator
+            or self.coordinator.closed
+            or getattr(self.coordinator, "product", "Flagship") != self.product
+            or not target_visibility_is_current(self.library, self.native, self.visibility)
+        ):
+            raise ScheduleError("target_unavailable")
+
+    def require_content(self, content):
+        from .domain.publication_content import product
+
+        if product(content) != self.product:
+            raise ScheduleError("target_unavailable")
+
+    def matches(self, identity):
+        return self.identity == identity
+
+
+async def review_schedule_destination(library, identity, *, roster=None):
+    """Resolve the connected identity or a native entry before dispatch to the worker."""
+    scheduler = library.scheduler
+    if scheduler is None or scheduler.closed:
+        raise ScheduleError("target_unavailable")
+    try:
+        if roster is not None and identity == VIRTUAL_NOTE_PLAYBACK_TARGET_ID:
+            note = await capture_virtual_note_target(library, identity)
+            target = ScheduleDestination(
+                library, scheduler, identity, note.native, note.owner, "Note", None, note
+            )
+        else:
+            native = roster.native(identity) if roster is not None else identity
+            coordinator = scheduler.resolve(native)
+            if coordinator is None:
+                raise ScheduleError("target_unavailable")
+            target = ScheduleDestination(
+                library,
+                scheduler,
+                identity,
+                native,
+                coordinator,
+                getattr(coordinator, "product", "Flagship"),
+                publication_visibility_stamp(library, native),
+            )
+    except LibraryError:
+        raise ScheduleError("target_unavailable") from None
+    target.check()
     return target
 
 

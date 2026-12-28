@@ -913,11 +913,14 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         self.assertFalse(self.sends)
 
     async def test_note_scheduled_rotation_resume_requires_visible_target(self):
+        from unittest.mock import patch
+
         from custom_components.vestahome.domain.assistant_playground import (
             VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
         )
         from custom_components.vestahome.domain.publication_content import encode
         from custom_components.vestahome.domain.scheduling import ScheduleError
+        from custom_components.vestahome.gateway_commit_fence import CommitFence
         from tests.test_scheduling import definition, request
 
         owner, rotation = self.note_rotation()
@@ -944,6 +947,20 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         shown = await self.send("alice", "schedules")
         self.assertTrue(shown["note_rotation_available"])
         self.assertEqual(hidden["generation"], shown["generation"])
+        recheck = CommitFence._check_on_loop
+
+        def retire(fence):
+            owner.visibility_epoch += 1
+            recheck(fence)
+
+        with (
+            patch.object(CommitFence, "_check_on_loop", retire),
+            self.assertRaisesRegex(LibraryError, "connected_unauthorized"),
+        ):
+            await self.send(
+                "alice", "schedule_change", change=resume, private=False, confirmed=False
+            )
+        self.assertEqual(await self.worker(self.store.snapshot), state)
         resumed = await self.send(
             "alice", "schedule_change", change=resume, private=False, confirmed=False
         )
