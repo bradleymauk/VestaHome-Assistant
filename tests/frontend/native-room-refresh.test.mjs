@@ -14,6 +14,28 @@ test('Room/floor metadata refresh coalesces events and does not replace dirty Se
  const previous=workspace.hass;workspace.hass={...previous,floors:{renamed:{name:'Renamed floor'}}};await refresh.changed(previous,workspace.hass);assert.equal(reads,3);
 });
 
+test('Both products adopt room changes immediately and an older reply cannot revert them',async()=>{
+ const first=deferred(),second=deferred(),seen=[],applied=[];
+ const flagship={entry_id:'virtual',area_id:'old'},note={entry_id:'physical',product:'Note',area_id:'old'};
+ const before=settings('old');before.boards.push({...before.boards[0],...note,virtual:false,device_id:'note'});
+ let calls=0;
+ const workspace={isConnected:true,capabilities:{boards:[flagship],note_boards:[note]},boardSettings:before,
+  hass:{connection:{},user:{id:'admin',is_admin:true},callWS:()=>++calls===1?first.promise:second.promise},
+  updatePicker:()=>seen.push([flagship.area_id,note.area_id]),settingsPanel:{boards:{updateMetadata:value=>applied.push(value)}}};
+ const refresh=new NativeRoomRefresh(workspace);
+ const changed=area_id=>{
+  const prior=workspace.hass;
+  workspace.hass={...prior,devices:{device:{config_entries:['virtual'],area_id},note:{config_entries:['physical'],area_id}}};
+  return refresh.changed(prior,workspace.hass);
+ };
+ const read=changed('office');changed(null);
+ assert.deepEqual(seen,[['office','office'],[null,null]]);
+ first.resolve({boards:before,note:null});await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(calls,2);assert.equal(applied.length,0);
+ second.resolve({boards:{...before,boards:before.boards.map(row=>({...row,area_id:null}))},note:null});
+ await read;assert.equal(applied.length,1);assert.deepEqual(applied[0].boards.map(row=>row.area_id),[null,null]);
+});
+
 test('Retired metadata reads cannot apply to a new workspace connection',async()=>{
  const held=deferred();let applied=0;const workspace={isConnected:true,capabilities:{boards:[]},hass:{connection:{},user:{id:'admin',is_admin:true},callWS:()=>held.promise},settingsPanel:{boards:{updateMetadata:()=>applied++}}};
  const refresh=new NativeRoomRefresh(workspace),read=refresh.refresh();refresh.disconnect();workspace.hass={connection:{}};held.resolve({boards:settings(),note:null});await read;assert.equal(applied,0);

@@ -4,6 +4,12 @@
 import {beginLibraryTiming} from './library-timing.js';
 import {createUuid,readOriginalCheckpoint,retainOriginalCheckpoint,forgetOriginalCheckpoint} from './original-checkpoint.js';
 const directEdits=new Set(['rename','move','edit','rotation_rename','rotation_move']);
+
+export function ownsPreparedReview(client,descriptor){
+  const pending=client.pending;
+  return pending?.owned===true&&pending.phase==='prepared'&&pending.descriptor===descriptor
+    &&Object.isFrozen(descriptor)&&!client.externalPending?.();
+}
 const directRefusals=new Set(['stale_generation','stale_revision','duplicate_name','protected_name',
   'connected_unauthorized','connected_policy_changed','unavailable_rotation_source','connected_confirmation_required']);
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -56,7 +62,7 @@ export class OwnedLibraryWriter {
   #completedReviews=new WeakSet();
   constructor(client,error,rolledBack){this.client=client;this.error=error;this.rolledBack=rolledBack;}
   require(value){if(!value)throw this.error('invalid_library_response');}
-  current(generation){if(!this.client.owned||this.client.generation!==generation||this.client.hass?.connection?.connected===false)throw this.error('library_session_changed');}
+  current(generation){if(!this.client.owned||!this.client.currentConnection(generation))throw this.error('library_session_changed');}
   currentOriginal(pending,phase){if(this.client.pending!==pending||pending.phase!==phase)throw this.error('library_action_pending');}
   captureOriginal(pending,admitted){
     const generation=this.client.generation,phase=pending.phase;
@@ -193,7 +199,7 @@ export class OwnedLibraryWriter {
       try{while(!moveLane&&this.client.busy)await this.client.waitForIdle();}finally{finishAdmission();}
       this.current(generation);
       checkCurrent?.();
-      if(this.client.pending!==pending)throw this.error('library_action_pending');
+      if(this.client.pending!==pending||!ownsPreparedReview(this.client,descriptor))throw this.error('library_action_pending');
       // Preparation cannot change content. Without a readable same-tab checkpoint
       // stop here, before Execute, and release the definitely unsent intent.
       this.persistOriginal(pending);
@@ -226,6 +232,8 @@ export class OwnedLibraryWriter {
         this.require(requestDelta||delta===undefined);
         const result=this.verifyOutcome(this.outcome(receipt),pending);
         if(this.client.discardBulkReply?.(descriptor)===true)throw this.error('library_unavailable');
+        // Match Windows at exact receipt verification, before local journal cleanup and projection.
+        if(savedMove)try{options.onReceiptVerified?.(delta!=null);}catch{/* Diagnostics cannot retain a settled original. */}
         pending.phase='committed';pending.outcome=result;
         this.forgetOriginal(pending);
         return requestDelta?freeze({...result,delta}):result;

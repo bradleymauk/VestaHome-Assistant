@@ -13,6 +13,13 @@ export function visibleConfiguredTargets(capabilities,{includeNotes=true}={}){
   })];
 }
 
+// Caller already filtered eligibility. Explicit deep links stay strict and
+// virtual Note still needs its separate visibility read before selection.
+export function fallbackTarget(targets,preferred,retained){
+  return targets.find(board=>board.entry_id===preferred)
+    ||targets.find(board=>board.entry_id===retained)||targets.find(board=>!board.virtual)||targets[0];
+}
+
 // The reviewed Settings rows carry current routing even after an initially hidden
 // target is shown. Never reuse a binding from a previous picker or a selected frame.
 export function applyWorkspaceTargets(workspace,value){

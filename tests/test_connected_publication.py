@@ -27,10 +27,11 @@ from custom_components.vestahome.history_installation import HistoryInstallation
 from custom_components.vestahome.library_host import LibraryHost
 from custom_components.vestahome.note_history_store import NoteHistoryStore
 from custom_components.vestahome.note_playground import TARGET_ID, NotePlayground
-from custom_components.vestahome.publication_author import computer_actor
+from custom_components.vestahome.publication_author import ASSISTANT_ACTOR, computer_actor
 from custom_components.vestahome.schedule_store import ScheduleStore
 from custom_components.vestahome.shared_settings_host import SharedSettingsHost
 from custom_components.vestahome.shared_settings_store import SharedSettingsStore
+from tests.attribution_fixture import leave_one_attribution_slot
 from tests.catalog_fixture import catalog_installation
 from tests.test_connected_library import ConnectedLibraryFixture, live
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
@@ -426,6 +427,36 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         self.assertEqual(await service.async_history_metadata(), (state, rows))
         self.assertCountEqual(self.sends, targets)
 
+    async def test_last_attribution_slot_cannot_partially_settle_either_physical_product(self):
+        send = AsyncMock()
+        targets = await self.configure_physical_pair(send)
+        service = self.library.service
+        permits = {}
+        for board, native in self.binding.native.items():
+            source = await self.worker(partial(self.save_physical_source, targets[native].product))
+            permits[native] = await self.physical_permit(board, "bob", source)
+        await self.worker(partial(leave_one_attribution_slot, service.attribution_store))
+        before = await self.worker(service.attribution_store.snapshot)
+        for native, permit in permits.items():
+            with self.subTest(native=native):
+                # The publisher fits, but the independent saver cannot. Only
+                # the pre-send claim may survive the failed settlement.
+                receipt = await self.execute(permit, "bob")
+                self.assertEqual(receipt["state"], "uncertain")
+                self.assertEqual(targets[native].history_status, "failed")
+        self.assertEqual(service.state, "ready")
+        diagnostics = await service.async_storage_diagnostics()
+        self.assertEqual(diagnostics["attribution"], {"used": 19_999, "limit": 20_000})
+        state, rows = await self.reopen_physical_publications()
+        self.assertEqual((state.revision, len(rows)), (0, 0))
+        self.assertEqual(await self.worker(service.attribution_store.snapshot), before)
+        self.assertFalse(await self.worker(partial(service.publication_activity._read, 0)))
+        for permit in permits.values():
+            self.assertEqual(await self.original(permit, "bob"), dict(permit, state="uncertain"))
+            with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                await self.original(permit, "alice")
+        self.assertEqual(send.await_count, len(permits))
+
     async def test_failed_physical_settlement_preserves_claim_without_resending(self):
         from custom_components.vestahome import (
             history_publication,
@@ -739,6 +770,29 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         self.assertIsNone(await self.original(dict(receipt, permit=str(uuid4()))))
         self.assertEqual(self.sends, [])
 
+    async def test_controller_history_uses_assistant_without_sharing_original_authority(self):
+        self.library.note_playground = NotePlayground(MemoryStore())
+        for actor, expected in (
+            ("controller", ASSISTANT_ACTOR),
+            ("alice", computer_actor("alice")),
+        ):
+            flagship = await self.prepare(actor)
+            note = await self.send(
+                actor,
+                "publish_prepare",
+                operation=str(uuid4()),
+                target=VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
+                note_revision="0",
+                message=dict(
+                    version=1, kind="board", product="Note", frame=frame_with("A").to_data()
+                ),
+                options={},
+            )
+            for receipt in (flagship, note):
+                permit = self.host.permits[receipt["permit"]]
+                self.assertEqual(permit["publisher"], expected)
+                self.assertEqual(permit["actor"], self.actors[actor].digest)
+
     async def test_virtual_note_requires_the_same_quiet_review_and_recovers_its_atomic_original(
         self,
     ):
@@ -838,6 +892,7 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
             await self.original(receipt, "alice")
         self.assertEqual(len(writes), 1)
         self.assertEqual(len(writes[0]), 1)
+        self.assertEqual(writes[0][0].actor_id, computer_actor("admin"))
         self.assertEqual(activity, [("published", {"source": "script", "context": context})])
 
         await self.library.note_playground.set_preferences(1, visible=False)

@@ -26,6 +26,20 @@ from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 class ConnectedHistoryTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTestCase):
     loop_factory = PollingWorkerLoop
 
+    def assert_capture(self, product, page, point):
+        envelope = {key: value for key, value in page.items() if key != "entries"}
+        self.assertEqual(envelope["schema_version"], 5)
+        self.assertEqual(envelope["capture_schema_version"], 4)
+        self.assertEqual(envelope["product"], product)
+        entry = page["entries"][0]
+        self.assertEqual(entry["kind"], "board")
+        self.assertIsNone(entry["rotation_revision"])
+        self.assertNotIn("product", entry)
+        self.assertNotIn("target_id", entry)
+        self.assertEqual(
+            point, envelope | {"record": entry | {"message": point["record"]["message"]}}
+        )
+
     async def worker(self, call):
         future = self.pool.submit(call)
         while not future.done():
@@ -104,6 +118,7 @@ class ConnectedHistoryTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
                 identity=self.identity,
             )
         self.assertEqual(point["record"]["message"], json.loads(self.record.message.to_json()))
+        self.assert_capture("Flagship", page, point)
         after = await self.send()
         self.assertEqual(after, page)
         stale = await self.send(
@@ -147,7 +162,7 @@ class ConnectedHistoryTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         self.assertEqual(len(page["entries"]), 1)
         row = page["entries"][0]
         self.assertEqual(
-            (row["id"], row["target_id"], row["product"], row["source"]),
+            (row["id"], row["target"], page["product"], row["source"]),
             (record.summary.identity, self.portable, "Note", "physical"),
         )
         self.assertEqual((row["author"], row["author_accent"]), ("Alice", "#3B82F6"))
@@ -160,6 +175,7 @@ class ConnectedHistoryTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
             identity=row["id"],
         )
         self.assertEqual(point["record"]["message"], NoteMessage.blank().to_data())
+        self.assert_capture("Note", page, point)
         self.assertEqual([row["id"] for row in (await self.send())["entries"]], [self.identity])
 
     async def test_history_role_reads_do_not_grow_with_publishers_or_rows(self):

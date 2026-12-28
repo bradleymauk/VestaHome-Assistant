@@ -8,12 +8,12 @@ from .connected_target_presentation import row as presentation_row
 from .domain.assistant_playground import (
     ASSISTANT_PLAYGROUND_NOTE_NAME,
     VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
-    assistant_playground_identity,
 )
 from .domain.history import NOTE_HISTORY_TARGET
 from .domain.library import LibraryError
 from .execution_targets import publication_visible
 from .room_catalog import room_catalog
+from .target_roster import capture_roster
 
 
 async def read(host, access, request, admission):
@@ -51,6 +51,7 @@ async def read(host, access, request, admission):
     snapshot = presentation() if presentation is not None else None
     targets, captured = [], []
     physical = {row["board"]: row for row in value.document().get("boards", ())}
+    roster = capture_roster(library, binding, coordinator=value.context[0], profiles=physical)
     for identity in sorted(binding.available):
         profile = physical.get(identity)
         if profile is None:
@@ -58,7 +59,7 @@ async def read(host, access, request, admission):
         product = profile["device_type"]
         if product != "Flagship" and format_number != 2:
             continue
-        native = binding.native[identity]
+        native = roster.native(identity)
         coordinator = resolve(native)
         if (
             coordinator is None
@@ -82,15 +83,8 @@ async def read(host, access, request, admission):
             )
         )
         captured.append((native, coordinator))
-    provider = getattr(library, "assistant_playground", None)
-    virtual = provider() if provider is not None else None
+    virtual = roster.virtual
     if virtual is not None:
-        if (
-            virtual.identity != assistant_playground_identity(value.context[0])
-            or virtual.identity in physical
-            or virtual.native in binding.native.values()
-        ):
-            raise LibraryError("publication_target_unavailable")
         targets.append(
             dict(
                 id=virtual.identity,
@@ -113,8 +107,6 @@ async def read(host, access, request, admission):
     note_epoch, area, room = None, None, None
     if note_presentation is not None:
         identity = VIRTUAL_NOTE_PLAYBACK_TARGET_ID
-        if identity in physical or any(row["id"] == identity for row in targets):
-            raise LibraryError("publication_target_unavailable")
         note_epoch, visible, profile = note_presentation
         area = profile.get("area_id")
         room = _note_room(library, request["collection"], area)
@@ -160,9 +152,7 @@ async def read(host, access, request, admission):
             resolve(native) is not coordinator or coordinator.closed
             for native, coordinator in captured
         )
-        or getattr(library, "assistant_playground", None) is not provider
-        or provider is not None
-        and provider() != virtual
+        or not roster.current(library)
         or presentation is not None
         and (
             getattr(library, "target_presentation", None) is not presentation

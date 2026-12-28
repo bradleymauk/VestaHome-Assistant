@@ -23,6 +23,28 @@ const action=(row,kind)=>row.querySelector(`[data-schedule-action="${kind}"]`);
 const deferred=()=>{let resolve;return {promise:new Promise(yes=>{resolve=yes;}),resolve};};
 const blankFrame=(rows,columns)=>({version:1,rows,columns,bits:Array.from({length:rows},()=>Array(columns).fill('Blank'))});
 
+test('Only missed one-offs are reschedulable across native Note, native general and shared Schedule rows',()=>fixture(async f=>{
+  const [first,second]=f.page.entries;
+  const client=new ScheduleClient(()=>f.panel.workspace._hass,f.panel.workspace.values);
+  const notePage=client.readNotePage({target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:4,visible:true,
+    entries:[null,first.id].map((series,i)=>({id:i?second.id:first.id,series,target:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,
+      product:'Note',local:first.local,repeat:'once',state:'missed',zone:'UTC',reason:'startup_overdue'}))});
+  assert.deepEqual(notePage.entries.map(row=>row.series_id),[first.id,first.id]);
+  for(const page of [notePage,{...f.page,connected:false},f.page,{...notePage,collection:f.page.collection}]){
+    for(const [index,entry] of notePage.entries.entries()){
+      const record=page.note?entry:{...first,...entry,target_id:first.target_id};
+      const row=f.panel.createScheduleRow(page,{...record,can_edit:true},index,null);
+      assert.equal(action(row,'edit').disabled,index===1);
+      assert.equal(action(row,'delete').disabled,false);
+      if(!page.note&&!page.connected)assert.equal(action(row,'publish_now').disabled,false);
+      const timingOnly=f.panel.createScheduleRow(page,{...record,redacted:true,can_edit:false,can_retime:true},index,null);
+      assert.equal(action(timingOnly,'edit').disabled,index===1);
+      const denied=f.panel.createScheduleRow(page,{...record,redacted:true,can_edit:false},index,null);
+      assert.equal(action(denied,'edit').disabled,true);
+    }
+  }
+}));
+
 for(const scenario of ['authority loss','one generation advance','repeated generation advances'])test(
   'Schedule preview recovery after '+scenario,()=>fixture(async f=>{
   const {panel,host,page}=f,hass=panel.workspace._hass;

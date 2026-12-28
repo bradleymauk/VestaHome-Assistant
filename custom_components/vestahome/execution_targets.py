@@ -5,10 +5,10 @@ from dataclasses import dataclass, field
 from .domain.assistant_playground import (
     ASSISTANT_PLAYGROUND_NOTE_NAME,
     VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
-    assistant_playground_identity,
 )
 from .domain.history import NOTE_HISTORY_TARGET
 from .domain.library import LibraryError
+from .target_roster import capture_roster
 
 
 def publication_visible(library, native):
@@ -67,17 +67,10 @@ class ExecutionTarget:
     def check_current_binding(self, library, resolve, binding, product):
         """An unrelated binding may change during a read. Writes keep their full fence."""
         self.check(library, resolve)
-        if self.provider is not None:
-            if (
-                self.identity in binding.native
-                or self.native in binding.native.values()
-                or not getattr(self.coordinator, "virtual", False)
-            ):
-                raise LibraryError("publication_target_unavailable")
-        elif (
-            self.identity not in binding.available
-            or binding.native.get(self.identity) != self.native
-            or getattr(self.coordinator, "virtual", False)
+        roster = capture_roster(library, binding)
+        if (
+            roster.native(self.identity) != self.native
+            or bool(getattr(self.coordinator, "virtual", False)) != (self.provider is not None)
             or getattr(self.coordinator, "product", "Flagship") != product
         ):
             raise LibraryError("publication_target_unavailable")
@@ -143,32 +136,29 @@ def capture(
     physical = {
         row["board"]: row for row in document.get("boards", document.get("appearances", ()))
     }
-    provider = getattr(library, "assistant_playground", None)
-    virtual = provider() if provider is not None else None
-    if virtual is not None and (
-        virtual.identity != assistant_playground_identity(document["coordinator"])
-        or virtual.identity in physical
-        or virtual.native in binding.native.values()
-    ):
-        raise LibraryError("publication_target_unavailable")
+    roster = capture_roster(
+        library, binding, coordinator=document.get("coordinator"), profiles=physical
+    )
+    virtual = roster.virtual
     if product == "Flagship" and virtual is not None and identity == virtual.identity:
         coordinator = resolve(virtual.native)
         if coordinator is None or not getattr(coordinator, "virtual", False):
             raise LibraryError("publication_target_unavailable")
         target = ExecutionTarget(
-            identity, virtual.native, virtual.name, coordinator, provider, virtual
+            identity, virtual.native, virtual.name, coordinator, roster.provider, virtual
         )
     else:
         profile = physical.get(identity)
         if (
-            identity not in binding.available
+            virtual is not None
+            and identity == virtual.identity
             or profile is not None
             and profile.get("device_type", "Flagship") != product
             or require_profile
             and (profile is None or "boards" not in document)
         ):
             raise LibraryError("publication_target_unavailable")
-        native = binding.native[identity]
+        native = roster.native(identity)
         coordinator = resolve(native)
         if (
             coordinator is None

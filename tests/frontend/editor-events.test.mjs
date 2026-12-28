@@ -78,29 +78,115 @@ test('A selected physical Note never supplies virtual peer name, finish or visib
   }
 });
 
-test('Flagship quiet-hours approval only sends the reviewed target and draft once',async()=>{
-  const workspace=Object.create(Workspace.prototype),sent=[];
-  const draft=new Draft({A:'A'});
-  let approve;
-  Object.assign(workspace,{draft,capabilities:{boards:[{entry_id:'synthetic',name:'Synthetic board'}]},error:{},
-    session:{entryId:'synthetic',generation:1,canSend:true,quietBlocked:true,state:{},
-      async send(value,strategy,options){sent.push({value,strategy,options});}},
-    readTransition:()=>({strategy:''}),stopPreview(){},
-    showWorkspacePublicationReview(review){
-      assert.equal(review.details,'Synthetic board');
-      return new Promise(resolve=>{approve=resolve;});
+async function physicalEditor(product){
+  const workspace=Object.create(Workspace.prototype),sent=[],reviews=[];
+  const board={entry_id:'synthetic',name:'Synthetic board',publication_mode:'direct',product};
+  let update,sequence=0,review,options={strategy:'column'},quiet=false;
+  const connection={connected:true,addEventListener(){},removeEventListener(){},async subscribeMessage(callback,request){
+    assert.equal(request.entry_id,board.entry_id);
+    assert.equal(request.product??'Flagship',product);
+    update=callback;
+    return ()=>{};
+  }};
+  const hass={connection,user:{is_admin:true,id:'synthetic'},async callWS(command){
+    assert.equal(command.type,'vestahome/send');
+    sent.push(command);
+    if(quiet)throw Object.assign(new Error('Quiet Hours'),{code:'quiet_hours'});
+    return {publish_status:'acknowledged',operation:command.operation};
+  }};
+  Object.assign(workspace,{_hass:hass,capabilities:{boards:[board]},error:{},
+    readTransition:()=>options,stopPreview(){},
+    showWorkspacePublicationReview(value){
+      reviews.push(value);
+      review=Promise.withResolvers();
+      return review.promise;
     },
   });
-  const stale=workspace.publishFlagshipDraft();
-  draft.type('A');
-  approve(true);
-  await stale;
-  assert.equal(sent.length,0);
-  const fresh=workspace.publishFlagshipDraft();
-  approve(true);
-  await fresh;
-  assert.deepEqual(sent,[{value:draft,strategy:'',options:{strategy:'',quiet_override:true}}]);
-});
+  const note=product==='Note'&&new NotePlayground({glyphs:{A:'A'},logical_values:['Blank','A']},
+    ()=>hass,()=>{},undefined,value=>workspace.showPhysicalNoteReview(value));
+  if(note){note.selectTarget(board);await note.open();}
+  const session=note?note.directSession:new BoardSession(()=>{});
+  if(!note)await session.connect(hass,board.entry_id,new Set(['Blank','A']));
+  const draft=workspace.draft=note?note.draft:new Draft({A:'A'});
+  workspace.session=session;
+  return {draft,session,sent,reviews,hass,
+    status(publish_status,readback_status='idle'){update({sequence:++sequence,state:{
+      current:draft.message(),read_success:true,stale:false,publish_status,readback_status}});},
+    get enabled(){return note?note.canPublish:session.canSend;},
+    publish(){
+      const captured=options;
+      return note?note.publish(captured,()=>options===captured):workspace.publishFlagshipDraft();
+    },
+    approve:value=>review.resolve(value),quiet:value=>{quiet=value;},tune:()=>{options={strategy:'row'};},
+    close:()=>note?note.close():session.disconnect(),
+  };
+}
+
+for(const product of ['Flagship','Note']){
+  test(product+' fresh tab follows peer publication and readback before any local checkpoint',async()=>{
+    const editor=await physicalEditor(product);
+    try{
+      for(const [publish,readback] of [['sending','idle'],['acknowledged','pending'],['unrecognized','idle'],['idle',undefined]]){
+        editor.status(publish,readback??'unknown');
+        assert.equal(editor.enabled,false);
+        await editor.publish();
+      }
+      assert.deepEqual(editor.sent,[]);
+      editor.status('delivery_uncertain');
+      const cancelled=editor.publish();
+      assert.match(editor.reviews[0].title,/new publication attempt/);
+      assert.equal(editor.reviews[0].details,'Synthetic board');
+      editor.approve(false);await cancelled;
+      assert.deepEqual(editor.sent,[]);
+      const accepted=editor.publish();
+      editor.approve(true);await accepted;
+      assert.equal(editor.sent.length,1);
+      assert.equal(editor.sent[0].quiet_override,undefined);
+      assert.deepEqual(JSON.parse(editor.sent[0].message),editor.draft.message());
+      editor.status('acknowledged','matched');
+      await editor.publish();
+      assert.equal(editor.sent.length,2);
+      assert.notEqual(editor.sent[0].operation,editor.sent[1].operation);
+      assert.equal(editor.reviews.length,2);
+    }finally{editor.close();}
+  });
+
+  test(product+' held approval cannot outlive the target, actor, transition, draft or peer observation',async()=>{
+    for(const change of ['draft','target','actor','transition','peer']){
+      const editor=await physicalEditor(product);
+      try{
+        editor.status('delivery_uncertain');
+        const held=editor.publish();
+        await editor.publish();
+        assert.equal(editor.reviews.length,1);
+        if(change==='draft')editor.draft.type('A');
+        if(change==='target')editor.close();
+        if(change==='actor')editor.hass.user.id='replacement';
+        if(change==='transition')editor.tune();
+        if(change==='peer')editor.status('delivery_uncertain');
+        editor.approve(true);await held;
+        assert.deepEqual(editor.sent,[],change);
+      }finally{editor.close();}
+    }
+  });
+
+  test(product+' Quiet Hours override covers one reviewed draft and discloses peer uncertainty',async()=>{
+    const editor=await physicalEditor(product);
+    try{
+      editor.status('idle');editor.quiet(true);await editor.publish();
+      editor.quiet(false);editor.status('delivery_uncertain');
+      const held=editor.publish();
+      editor.draft.type('A');
+      editor.approve(true);await held;
+      assert.equal(editor.sent.length,1);
+      const fresh=editor.publish();
+      assert.match(editor.reviews[1].help,/uncertain.*Quiet Hours/);
+      editor.approve(true);await fresh;
+      editor.status('acknowledged','matched');await editor.publish();
+      assert.deepEqual(editor.sent.map(row=>row.quiet_override),[undefined,true,undefined]);
+    }finally{editor.close();}
+  });
+}
 
 for(const outcome of ['acknowledged','quiet_hours'])test(
   'A previous Flagship '+outcome+' cannot change the next board’s Quiet Hours review',async()=>{
@@ -308,7 +394,8 @@ test('Pending inline scheduling keeps focus in the date and time controls',()=>{
     return null;
   }};
   const calendar={focus(){root.activeElement=this;}},refresh={focus(){root.activeElement=this;}};
-  Object.assign(workspace,{send,picker,session:{canSend:true},schedulePanel:{scheduledMode:true,working:true,client:{}},
+  const schedulePanel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,scheduledMode:true,working:true,client:{}});
+  Object.assign(workspace,{send,picker,session:{canSend:true},schedulePanel,
     syncWorkspaceError(){},renderPreview(){}});
 
   workspace.update();
@@ -694,6 +781,23 @@ test('Delayed startup board adoption retains editor, Library, metadata identity 
   assert.equal(typeof w.adoptStartupBoard,'function');await w.adoptStartupBoard(fresh,fresh.boards[0],()=>true);
   assert.equal(w.draft,draft);assert.equal(w.libraryPanel,library);assert.equal(w.capabilities,cap);assert.equal(w.entryId,'native');assert.deepEqual(connected,['native']);
   await w.adoptStartupBoard(fresh,fresh.boards[0],()=>false);assert.equal(connected.length,1);
+});
+
+for(const product of ['Flagship','Note'])test(product+' Copy Live drops the prior Saved source even for identical bits and blocks during preview',()=>{
+  const w=workspace(),hass={connection:{connected:true},user:{id:'test',is_admin:true}};
+  w.input={focus(){}};w.values=new Set(['Blank']);
+  const note=w.notePlayground=new NotePlayground({glyphs:{},logical_values:['Blank']},()=>hass,()=>{});
+  note.active=product==='Note';
+  if(note.active)w.draft=note.draft;
+  const frame=w.draft.message(),source={id:'previous'};
+  note.snapshot={visible:true,bits:frame.bits.flat()};
+  w.session={state:{read_success:true,current:frame}};
+  w.draft.load(frame,w.values,source);w.draft.anchor=2;w.draft.caret=4;
+  w.player={active:true};w.copyLive();
+  assert.equal(w.canCopyLive,false);assert.equal(w.draft.savedBoardSource,source);assert.equal(w.draft.caret,4);
+  w.player.active=false;w.copyLive();
+  assert.equal(w.error.textContent,'');assert.equal(w.draft.savedBoardSource,null);
+  assert.equal(w.draft.anchor,0);assert.equal(w.draft.caret,0);
 });
 
 test('Copy Live uses the accepted snapshot, not a visual animation frame or clipboard, with one undo',()=>{

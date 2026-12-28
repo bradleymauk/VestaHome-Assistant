@@ -25,7 +25,7 @@ import {RotationTargetPreview} from './rotation-target-preview.js';
 import {RotationComposerLayout} from './rotation-composer-layout.js';
 import {libraryError} from './library-client.js';
 import {MAX_LIBRARY_READ_RETRIES,waitForLibraryRetryDelay} from './library-navigation.js';
-import {canEditLocalLibraryDraft,canReadLibraryPresentation,captureBrowserAuthority,libraryReadFailure,libraryWriteBlocked,noteLibraryPageScope,recordReadCurrent} from './record-read-scope.js';
+import {canEditLocalLibraryDraft,canReadLibraryPresentation,captureBrowserAuthority,libraryReadFailure,libraryWriteBlocked,recordReadCurrent} from './record-read-scope.js';
 import {deleteSavedRotation} from './rotation-lifecycle.js';
 import {libraryMoveFloor,onlyLibraryMovesSince} from './library-move-projection.js';
 import {LIBRARY_EXPANDER_ICON} from './library-icons.js';
@@ -174,10 +174,7 @@ export class RotationEditor{
   get product(){return this.note?'Note':'Flagship';}
   get sourceEntries(){return this.note?.visibleEntries()??this.owner.pageEntries;}
   get sourceIdentity(){return this.note?this.note.selected.size===1?[...this.note.selected][0]:null:this.owner.selected?.id;}
-  get scopePage(){
-    if(!this.note)return this.owner.pageScope;
-    return noteLibraryPageScope(this.note);
-  }
+  get scopePage(){return (this.note??this.owner).pageScope;}
   get actionScope(){
     if(!this.note)return this.owner;
     return {client:editorClient(this),working:this.owner.working||this.note.changing,canBrowseSavedMove:this.note.canBrowseSavedMove};
@@ -300,7 +297,7 @@ export class RotationEditor{
     return this.showNavigation(section);
   }
   showNavigation(section,check){
-    const page=this.scopePage??this.owner.pageScope;
+    const page=this.scopePage;
     const refreshCatalog=section==='rotations'&&page?.generation!==undefined
       &&(!this.navigation.loaded||this.navigation.generation!==page.generation);
     if(this.boardsNav.open!==(section==='boards')){

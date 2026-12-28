@@ -91,7 +91,6 @@ test('The Note Rotation diagnostic drops only the second confirmed batch and rec
   owner.purge=recordNode('dialog');
   owner.noteLibraryOpener=true;
   owner.boardPresentation={client};
-  client.hass.user.is_admin=true;
   const diagnostic=new LibraryBulkDiagnostic(owner);
   const warn=console.warn,expectedWarnings=[];
   console.warn=(message,stage,kind,...rest)=>{
@@ -124,7 +123,7 @@ test('The Note Rotation diagnostic drops only the second confirmed batch and rec
     const original=await client.reconcile();
     assert.equal(original.status,'committed');
     assert.match(owner.library.querySelector('[data-error]').textContent,/64 of 73/);
-    assert.equal(await owner.refreshRecoveredNoteRotations(original,()=>{}),true);
+    await owner.getLibraryRecovery().confirmRecovered(owner.library,original,()=>{},owner.boardPresentation);
     assert.equal(owner.library.querySelector('[data-error]').textContent,'');
     assert.equal(owner.bulkSequence,null);
     assert.equal(state.requests.filter(request=>request.op==='reconcile').length,1);
@@ -137,7 +136,7 @@ test('The Note Rotation diagnostic drops only the second confirmed batch and rec
   }
 },{saved:true,count:73,product:'Note',diagnosticNames:true}));
 async function fixture(action,{saved=false,count=100,product=null,diagnosticNames=false}={}){return withRecordDom(async document=>{
-  const f=await deletedFixture(document,count,product);
+  const f=await deletedFixture(document,count,product,{admin:diagnosticNames});
   if(saved){f.owner.view='saved';for(const row of f.state.entries)Object.assign(row,{trashed:false,deleted_utc:null});}
   if(diagnosticNames)f.state.entries.forEach((row,index)=>{row.name='Codex Note Rotation Move 20261209 '+String(index+1).padStart(3,'0');});
   await f.initialize();await f.view.selectSection('rotations');f.state.requests.length=0;await action(f);

@@ -19,7 +19,7 @@ from .errors import InvalidTransition
 from .gateway_approvals import ApprovalError
 from .library_database import LibraryStorageError
 from .library_wire import counter
-from .publication_author import ASSISTANT_ACTOR, computer_actor
+from .publication_author import content_actor
 from .transition_options import validate_note_transition, validate_transition
 
 
@@ -568,10 +568,6 @@ class ConnectedPublication:
             if source is not None
             else None
         )
-        if access.actor.controller:
-            publisher = access.actor.user if "note_revision" in request else ASSISTANT_ACTOR
-        else:
-            publisher = computer_actor(access.actor.client)
         row = dict(
             target_binding=target_binding,
             receipt=receipt,
@@ -579,7 +575,7 @@ class ConnectedPublication:
             required_source=source if access.actor.controller else None,
             actor=access.actor.digest,
             access=access,
-            publisher=publisher,
+            publisher=content_actor(access.actor),
             settings=settings,
             settings_epoch=settings_epoch,
             role_epoch=self.connected.authority.store.execution_epoch,

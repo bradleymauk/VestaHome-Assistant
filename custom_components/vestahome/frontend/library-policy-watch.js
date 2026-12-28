@@ -1,9 +1,14 @@
-// Owns subscription reads and one bounded contention retry.
+import {watchRefresh} from './refresh-subscription.js';
+
+// Owns subscription reads and one bounded contention retry. The catalog
+// replaces its scope on navigation. Continuous lists keep a subscription
+// and capture the currently visible window at the start of each read.
 export class LibraryPolicyWatch {
-  constructor({read,current,blocked,revoked,changed,subscribe,contentBlocked=blocked,validateDeferred=async()=>{}}) {
+  constructor({read,current,blocked,revoked,changed,workspace,scope,invalidated,subscribe,contentBlocked=blocked,validateDeferred=async()=>{}}) {
     this.read=read;this.current=current;this.blocked=blocked;this.revoked=revoked;this.changed=changed;
     this.ticket=0;this.timer=null;this.pending=false;this.context=null;this.busyFailures=0;
-    this.subscribe=subscribe;
+    this.subscribe=subscribe??(options=>workspace?.capabilities?.observation_version===1
+      ?watchRefresh(workspace,{scope,invalidated,retryDelay:250,...options}):null);
     this.contentBlocked=contentBlocked;
     this.validateDeferred=validateDeferred;
   }
@@ -18,7 +23,7 @@ export class LibraryPolicyWatch {
     this.subscription?.stop();this.subscription=null;this.deferred=null;
     this.timer=null;this.context=null;this.pending=false;this.busyFailures=0;
   }
-  async drain(){try{await this.reading;await this.validation;}catch{/* The policy owner handles revocation; no write is retried. */}}
+  async drain(){try{if(this.context?.window)await this.subscription?.drain?.();await this.reading;await this.validation;}catch{/* The policy owner handles revocation; no write is retried. */}}
   valid(ticket,context) {return ticket===this.ticket&&this.context===context&&this.current(context);}
   poke(){
     const deferred=this.deferred;
@@ -44,16 +49,21 @@ export class LibraryPolicyWatch {
     this.pending=true;
     let reading;
     try {
+      const scope=context.window?context.window():context.scope;
+      if(!scope)return await this.changed(context);
       reading=this.read();this.reading=reading;
       const policy=await reading;
       if(!this.valid(ticket,context))return;
+      if(context.window&&scope!==context.window())return false;
       this.busyFailures=0;
-      const authority=context.scope.authority;
+      const authority=scope.authority??(scope.collection?{collection:scope.collection,policy_revision:scope.revision}:null);
       if(authority&&(policy.collection!==authority.collection||policy.policy_revision!==authority.policy_revision)){this.cancel();this.revoked({phase:'policy',reason:'authority_changed'});return;}
-      const observed=context.observedGeneration?.()??context.scope.generation;
+      const observed=context.observedGeneration?.()??scope.generation;
       if(policy.generation!==observed){
         if(authority&&this.changed){
-          if(this.contentBlocked()){
+          // A retained catalog may defer this specific page. A moving window
+          // needs a fresh read after the action, using the subscription's dirty bit.
+          if(!context.window&&this.contentBlocked()){
             const deferred=this.deferred={ticket,context,policy,validated:false};
             if(!this.blocked()){
               const validation=this.validation=this.validateDeferred(context,policy);
@@ -64,7 +74,8 @@ export class LibraryPolicyWatch {
             return;
           }
           if(this.blocked()){this.pending=false;return false;}
-          this.cancel();await this.changed(context,policy);
+          if(!context.window)this.cancel();
+          return await this.changed(context,policy);
         }else{this.cancel();this.revoked({phase:'policy',reason:'missing_authority'});}
         return;
       }
@@ -81,6 +92,9 @@ export class LibraryPolicyWatch {
       // fail closed and fresh server authority remains mandatory for writes.
       if(error?.code==='library_busy'&&++this.busyFailures<2){this.pending=false;this.retry(ticket,context);return;}
       this.cancel();this.revoked({phase:'policy',reason:error?.code});
-    }finally{if(this.reading===reading)this.reading=null;}
+    }finally{
+      if(this.reading===reading)this.reading=null;
+      if(context.window&&this.valid(ticket,context))this.pending=false;
+    }
   }
 }

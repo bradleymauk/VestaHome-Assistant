@@ -1,6 +1,7 @@
 import {dialogChrome,confirmDialogOnEnter} from './dialog-chrome.js';
 import {BOARD_LABELS,UI_LABELS,OVERWRITE_PREVIOUS_CONTENTS,permanentBoardDeletePrompt,permanentRotationDeletePrompt} from './board-labels.js';
 import {libraryError} from './library-client.js';
+import {ownsPreparedReview} from './owned-library-writer.js';
 
 export function unknownLibraryOriginal(client){
   const original=client.pending;
@@ -10,8 +11,7 @@ export function unknownLibraryOriginal(client){
 // Explicit user intent can cover an ordinary prepared warning, never a
 // destructive purge, a different descriptor or an unknown original outcome.
 export function acceptsPreparedOwnedIntent(client,descriptor,acceptImmediateIntent){
-  const accepted=client.pending?.owned===true&&client.pending.phase==='prepared'
-    &&client.pending.descriptor===descriptor&&Object.isFrozen(descriptor)
+  const accepted=ownsPreparedReview(client,descriptor)
     &&!['purge','purge_original','purge_selected','rotation_purge','rotation_purge_selected'].includes(descriptor.command);
   if(accepted)acceptImmediateIntent?.();return accepted;
 }

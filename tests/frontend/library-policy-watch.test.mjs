@@ -104,6 +104,33 @@ test('One hundred reconnect/read-retirement cycles drain without stale revocatio
 }));
 function read(watcher){return watcher.poll(watcher.ticket,watcher.context);}
 
+test('A continuous view keeps its subscription if a drag starts during a policy read',async()=>{
+  const authority={collection:'catalog',policy_revision:'1'};
+  let page={authority,generation:'1'},busy=false,release,stops=0,changes=0;
+  const watcher=new LibraryPolicyWatch({
+    current:()=>true,blocked:()=>busy,read:()=>new Promise(resolve=>release=resolve),
+    subscribe:()=>({stop:()=>stops++,poke(){}}),revoked:()=>assert.fail('unchanged authority'),
+    changed:(_context,policy)=>{changes++;page={authority,generation:policy.generation};},
+  });
+  watcher.start({window:()=>page});
+  const held=read(watcher);
+  busy=true;
+  release({...authority,generation:'2'});
+  assert.equal(await held,false);
+  assert.equal(changes,0);
+  busy=false;
+  watcher.poke();
+  for(const generation of ['2','3']){
+    assert.equal(stops,0);
+    const next=read(watcher);
+    release({...authority,generation});
+    await next;
+  }
+  assert.equal(changes,2);
+  watcher.cancel();
+  assert.equal(stops,1);
+});
+
 test('Idle or blocked policy watch schedules no periodic reads',()=>clock(async c=>{
   let busy=true,reads=0;const scope={generation:'1'};
   const watcher=new LibraryPolicyWatch({read:async()=>{reads++;return scope;},current:()=>true,blocked:()=>busy,revoked:()=>assert.fail('unchanged')});

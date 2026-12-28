@@ -70,10 +70,30 @@ test('A virtual Note schedule has no authority to write Quiet Hours or claim its
   assert.equal(view.originalUsesNoteScope,false);
   assert.deepEqual(view.schedulePending,pending);
   assert.equal(view.scheduleWriteBlocked,true);
+  const virtual={active:true,canSchedule:true},physical={...virtual,physicalTarget:{entry_id:'desk'}};
+  view.scheduledMode=true;
+  view.workspace={session:{canSend:true}};
+  for(const note of [virtual,physical,null]){
+    view.workspace.notePlayground=note;
+    assert.equal(view.canSubmitInline(note),false);
+    await view.createInline();
+  }
+  assert.equal(next.pendingNoteSchedule,null);
+  await assert.rejects(next.change({op:'delete',confirm:true,request_id:crypto.randomUUID(),
+    store_id:page.store_id,generation:4},{page:{note:true,store_id:page.store_id,generation:4}}),
+    {code:'schedule_action_pending'});
   await view.reconcileScheduleOriginal();
   assert.deepEqual(commands.map(c=>c.op),['list','quiet','original','list']);
   assert.deepEqual(commands[2].request,pending);
   assert.equal(view.scheduleWriteBlocked,false);
+  for(const note of [virtual,physical,null])assert.equal(view.canSubmitInline(note),true);
+  const original={request_id:crypto.randomUUID(),revision:4};
+  next.noteOriginals.retain(next.noteCheckpointKey,original);
+  assert.equal(view.schedulePending,original);
+  assert.equal(view.canSubmitInline(virtual),false);
+  assert.equal(view.canSubmitInline(physical),true);
+  assert.equal(view.canSubmitInline(null),true);
+  assert.equal(next.pending,null);
 }));
 
 test('A failed status refresh retires the previous native policy instead of reopening its editor',()=>withRecordDom(async document=>{

@@ -29,6 +29,7 @@ from custom_components.vestahome.board_settings_host import (
     board_visible,
     listen_board_visibility,
 )
+from custom_components.vestahome.domain.assistant_playground import assistant_playground_identity
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.native_action_result import CAPTURE
 from custom_components.vestahome.native_projection import (
@@ -269,12 +270,12 @@ class NativeActionTests(unittest.IsolatedAsyncioTestCase):
         self.entry = NS(entry_id="native")
         self.board = NS(closed=False, last_update_success=True, async_request_refresh=AsyncMock())
         self.user = NS(is_admin=True, is_active=True)
-        self.source_id, self.target_id, self.collection, self.permit = (
-            str(uuid4()) for _ in range(4)
-        )
+        self.source_id, self.collection, self.permit = (str(uuid4()) for _ in range(3))
+        self.target_id = assistant_playground_identity("installation_a")
         self.library = NS(
             _stop_task=None, service=NS(backup_paused=False), connected_schedules=None
         )
+        self.library.shared_settings = NS(host=NS(store=NS(context=("installation_a",))))
         self.library.assistant_playground = lambda: NS(identity=self.target_id, native="native")
         self.connected = self.library.connected_library = NS(
             library=self.library, request=self.dispatch
@@ -430,6 +431,24 @@ class NativeActionTests(unittest.IsolatedAsyncioTestCase):
                 await self.run_call(self.call())
         self.user.is_admin = self.user.is_active = True
         self.fail_at = "get"
+        with self.assertRaises(LibraryError):
+            await self.run_call(self.call())
+        self.assertNotIn("publish_prepare", [row["op"] for row in self.operations])
+
+    async def test_hidden_or_reloaded_target_never_admits_a_saved_action(self):
+        self.library.scheduler = NS(target_visible=lambda _: False)
+        with self.assertRaises(LibraryError):
+            await self.run_call(self.call())
+        self.assertNotIn("get", [row["op"] for row in self.operations])
+        self.library.scheduler.target_visible = lambda _: True
+
+        async def reload(actor, payload, check):
+            result = await self.dispatch(actor, payload, check)
+            if json.loads(payload)["op"] == "get":
+                self.library.assistant_playground = lambda: None
+            return result
+
+        self.connected.request = reload
         with self.assertRaises(LibraryError):
             await self.run_call(self.call())
         self.assertNotIn("publish_prepare", [row["op"] for row in self.operations])
@@ -1292,7 +1311,8 @@ class NativeRotationOwnerTests(
 
         host.connected._call = read_only
         owner.assistant_playground = lambda: NS(identity=virtual_id, native="virtual")
-        virtual_id = str(uuid4())
+        owner.shared_settings = NS(host=NS(store=NS(context=("installation_a",))))
+        virtual_id = assistant_playground_identity("installation_a")
         reader = NativeRead(NS(data={"vestahome_library": owner}))
         publication = self.path.with_name("publication.sqlite3")
         self.assertFalse(publication.exists())

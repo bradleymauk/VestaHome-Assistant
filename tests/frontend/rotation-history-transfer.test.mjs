@@ -6,12 +6,19 @@ import {RotationHistoryTransfer} from '../../custom_components/vestahome/fronten
 import {RotationEditor} from '../../custom_components/vestahome/frontend/rotation-editor.js';
 import {ROTATION_LABELS} from '../../custom_components/vestahome/frontend/board-labels.js';
 import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID} from '../../custom_components/vestahome/frontend/note-board-settings.js';
-import {historyRenderFixture} from './history-render-fixture.mjs';
+import {bindHistoryEditor,historyRenderFixture} from './history-render-fixture.mjs';
 import {withRecordDom} from './record-test-dom.mjs';
 
 const id=n=>n.toString(16).padStart(8,'0')+'-1111-4111-8111-111111111111';
 const message=()=>({version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))});
 const definition=count=>({version:1,frequency_minutes:5,duration_minutes:240,entries:Array.from({length:count},(_,index)=>({id:id(index+10),board:id(2),message:message(),transition:null}))});
+function noteDefinition(count){
+  const captured=definition(count);
+  captured.version=2;
+  captured.product='Note';
+  for(const entry of captured.entries)entry.message={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))};
+  return captured;
+}
 function history(count=17){
   const scope={collection:id(1)},row={identity:id(3),revision:'4'},panel={scope,workspace:{values:new Set(['Blank'])}},reader=new MixedHistory(panel),requests=[],state={policy:'8',hook:null,retired:false};
   reader.request=async request=>{requests.push(request);if(request.op==='policy')return {collection:scope.collection,policy_revision:state.policy};const cursor=request.cursor,total=count,all=definition(count),entries=all.entries.slice(cursor,cursor+16),result={record:{id:row.identity,revision:row.revision,name:'Captured rotation'},cursor,total,next_cursor:cursor+entries.length<count?cursor+entries.length:null,definition:{...all,entries},slots:entries.map((_,index)=>({slot:cursor+index,at_utc:'2026-11-05T12:00:00Z'}))};await state.hook?.(result,request);return result;};
@@ -91,7 +98,7 @@ test('A Note History row previews and opens all captured occurrences in the exis
     editor.tab=document.createElement('button');
     editor.open=async()=>{assert.equal(editor.product,'Note');editor.active=true;};
     const trigger=document.createElement('button');
-    panel.editor={product:'Note',trigger};
+    bindHistoryEditor(panel,'Note',trigger);
     panel.workspace.libraryPanel={rotation:editor};
     panel.workspace.capabilities={display:panel.metadata.display};
     panel.workspace.libraryPanel.openEditorLibrary=button=>{
@@ -102,10 +109,7 @@ test('A Note History row previews and opens all captured occurrences in the exis
     };
     panel.mixedHistory=new MixedHistory(panel);
     const scope=history.adopt(page=>Object.assign(page.entries[0],{kind:'rotation',target_id:VIRTUAL_NOTE_PLAYBACK_TARGET_ID,revision:'3'}));
-    const row=scope.entries[0],captured=definition(17);
-    captured.version=2;
-    captured.product='Note';
-    for(const entry of captured.entries)entry.message={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))};
+    const row=scope.entries[0],captured=noteDefinition(17);
     panel.workspace._hass.callWS=async wire=>{
       const request=JSON.parse(wire.payload);sent.push(request);
       let result={collection:scope.collection,policy_revision:'8'};
@@ -132,6 +136,28 @@ test('A Note History row previews and opens all captured occurrences in the exis
     assert.equal(panel.dialog.open,false);
     assert.equal(panel.closeFocus(),editor.tab);
     assert.deepEqual(sent.filter(request=>request.op==='rotation_history_get').map(request=>request.cursor),[0,16,0,16]);
+    assert.deepEqual(history.writes,[]);
+  }finally{history.cleanup();}
+}));
+
+for(const product of ['Flagship','Note'])test(product+' History rejects a Rotation transfer after its target changes',()=>withRecordDom(async document=>{
+  const history=historyRenderFixture(document,2),{panel}=history,{editor,calls}=transfer();
+  try{
+    const note=bindHistoryEditor(panel,product);
+    if(note){editor.owner.boardPresentation={client:editor.owner.client};editor.owner.noteLibraryOpener={};}
+    panel.workspace.libraryPanel={rotation:editor,openEditorLibrary:()=>assert.fail('existing editor')};
+    const scope=history.adopt(page=>Object.assign(page.entries[0],{kind:'rotation',product,revision:'3'}));
+    const started=Promise.withResolvers(),held=Promise.withResolvers(),before=editor.draftSnapshot();
+    panel.mixedHistory={readAll(){started.resolve();return held.promise;}};
+    const loading=panel.loadRotation(scope.entries[0]);
+    await started.promise;
+    (note??panel.workspace.session).generation++;
+    held.resolve({name:'Captured rotation',definition:note?noteDefinition(2):definition(2)});
+    await loading;
+    assert.equal(panel.canLoad(scope.entries[0]),false);
+    assert.equal(editor.draftSnapshot(),before);
+    assert.deepEqual(calls,[]);
+    assert.equal(panel.dialog.open,true);
     assert.deepEqual(history.writes,[]);
   }finally{history.cleanup();}
 }));

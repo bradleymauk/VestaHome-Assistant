@@ -83,12 +83,19 @@ export function directPublication(hass,entry,product){
         ||!['published','blocked','uncertain',null].includes(reply.state))throw new Error('Unverified publication outcome.');
       return {operation,state:reply.state,finish:()=>{if(current())forget(operation);}};
     },
-    async resolve(original,current,confirmMissing){
-      const valid=()=>current()&&pending()===original.operation;
+    async refresh({current,observe,confirmMissing,notify}){
+      const original=await this.check(current);
+      if(!current())return false;
+      const observed=await observe();
+      if(!observed)return false;
+      const valid=()=>current()&&observed.current()&&pending()===original.operation;
       if(!valid())return false;
-      if(['published','blocked'].includes(original.state)){original.finish();return true;}
+      const known=['published','blocked'].includes(original.state);
+      notify(known?(original.state==='published'?'Original publication confirmed.':'Original publication blocked.')
+        :'The original outcome is unknown. No publication was retried.',original.state!=='published');
+      if(known){original.finish();return true;}
       if(!confirmMissing)return false;
-      return settleReviewedOriginal({current:valid,confirm:confirmMissing,read:()=>this.check(valid),
+      return settleReviewedOriginal({current:valid,confirm:()=>confirmMissing(observed.review),read:()=>this.check(valid),
         settle:fresh=>{if(fresh.state!==original.state)return false;fresh.finish();return true;}});
     },
   };

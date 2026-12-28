@@ -9,6 +9,7 @@ from itertools import chain
 from .connected_access import Resource, evaluate, group_identity
 from .scheduling import (
     ScheduleError,
+    can_edit_occurrence,
     dispatch_is_quiet,
     dispatch_miss,
     instant,
@@ -271,6 +272,7 @@ def project(access, entry, quiet, *, payload=False, profiles=None, metadata=Fals
         access.principal, schedule, stored_private=entry["ownership"]["private"]
     )
     redacted = permissions["redacted"]
+    permissions["can_edit"] &= can_edit_occurrence(entry)
     due = instant(entry["local"], entry["zone"])
     row.update(
         **permissions,

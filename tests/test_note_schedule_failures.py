@@ -104,6 +104,32 @@ class NoteScheduleFailureTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((await reopened.read())[0], frame_with("Heart"))
                 await self.assert_no_replay(reopened, path)
 
+    async def test_reschedule_one_off_keeps_identity_and_frame_after_restart(self):
+        path = self.root / "missed.json"
+        note = await self.create(FileStore(path), repeat="once")
+        now = DUE + timedelta(minutes=2)
+        await review_due(note, now, started=now)
+        page = await note.schedules()
+        missed = page["entries"][0]
+        self.assertTrue(missed["can_edit"])
+        await note.change_schedule(
+            page["revision"],
+            "edit",
+            now,
+            row_id=missed["id"],
+            local="2026-12-02T12:01",
+            repeat="once",
+            timezone="UTC",
+        )
+        reopened = NotePlayground(FileStore(path))
+        current = await reopened.schedules()
+        row = current["entries"][0]
+        self.assertEqual((row["id"], row["state"]), (missed["id"], "active"))
+        self.assertNotIn("reason", row)
+        detail = await reopened.schedule_preview(current["revision"], row["id"])
+        self.assertEqual(detail["frame"], frame_with("Heart").to_data())
+        self.assertEqual((await reopened.read())[0], frame_with("A"))
+
     async def test_hide_and_dispatch_have_one_commit_order(self):
         for hide_first in (True, False):
             with self.subTest(hide_first=hide_first):
@@ -179,7 +205,7 @@ class NoteScheduleFailureTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(missed["series"], created["entries"][0]["id"])
             self.assertNotEqual(missed["id"], missed["series"])
             self.assertEqual((missed["repeat"], missed["local"]), ("once", "2026-03-29T01:30"))
-            self.assertTrue(missed["clock_gap"])
+            self.assertEqual(missed["reason"], "invalid_local_time")
             self.assertEqual(
                 (await NotePlayground(FileStore(path)).schedules())["entries"], entries
             )
@@ -243,6 +269,18 @@ class NoteScheduleFailureTests(unittest.IsolatedAsyncioTestCase):
         reopened = NotePlayground(FileStore(path))
         await review_due(reopened, now, started=now)
         self.assertEqual(await reopened.schedules(), settled)
+        self.assertFalse(missed[0]["can_edit"])
+        with self.assertRaisesRegex(ScheduleError, "invalid_schedule_edit"):
+            await reopened.change_schedule(
+                settled["revision"],
+                "edit",
+                now,
+                row_id=missed[0]["id"],
+                local="2040-12-01T12:01",
+                repeat="once",
+                timezone="UTC",
+            )
+        self.assertEqual(await reopened.schedules(), settled)
         with self.assertRaisesRegex(ScheduleError, "note_schedule_not_paused"):
             await reopened.change_schedule(
                 settled["revision"], "resume", now, row_id=missed[0]["id"]
@@ -296,7 +334,7 @@ class NoteScheduleFailureTests(unittest.IsolatedAsyncioTestCase):
                 frame, revision = await reopened.read()
                 self.assertEqual(frame, frame_with("B" if other_wins else "Heart"))
                 missed = next(row for row in settled["entries"] if row["state"] == "missed")
-                self.assertTrue(missed["schedule_conflict"])
+                self.assertEqual(missed["reason"], "schedule_conflict")
                 self.assertEqual(missed["series"], daily if other_wins else other)
                 self.assertEqual(
                     sum(row["state"] == "active" for row in settled["entries"]),

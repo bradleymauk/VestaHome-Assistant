@@ -161,7 +161,7 @@ for(const product of ['Flagship','Note']){
     if(product==='Note'){
       panel.noteLibraryOpener={};
       const add=document.createElement('button');add.dataset.addRotationBoard='';editor.host.append(add);
-      panel.boardPresentation={client,reviewPage:{connection:client.generation,collection,revision:'4',generation:'100'},
+      panel.boardPresentation={client,pageScope:panel.pageScope,
         selected:new Set(),visibleEntries:()=>[]};
     }
     const before=editor.draftSnapshot();

@@ -21,12 +21,11 @@ from .scheduling import (
     LIMIT,
     REPEAT,
     ScheduleError,
-    future_instant,
+    elapsed_reason,
     instant,
     is_quiet,
     local_time,
     recurrence_settlement,
-    resume_local,
     retain_missed,
     validate_schedule_saver,
     zone,
@@ -82,25 +81,19 @@ def validate(row, *, metadata=False):
         if metadata
         else FIELDS
     )
-    optional = {"ownership", "quiet_blocked", "board_saver", "saved_board_id"}
+    optional = {"ownership", "board_saver", "saved_board_id"}
     if metadata:
         optional.add("approval_fingerprint")
     if (
         type(row) is not dict
         or set(row) - optional
-        not in (
-            fields,
-            fields | {"series", "clock_gap"},
-            fields | {"series", "clock_gap", "schedule_conflict"},
-        )
+        != (fields | {"series", "reason"} if row.get("state") == "missed" else fields)
         or row["target_id"] != VIRTUAL_NOTE_PLAYBACK_TARGET_ID
         or row["state"] not in ("active", "paused", "missed")
         or row["repeat"] not in REPEAT
     ):
         raise ScheduleError("invalid_note_schedule")
     identity(row["id"])
-    if "quiet_blocked" in row and (row["quiet_blocked"] is not True or row["state"] != "missed"):
-        raise ScheduleError("invalid_note_schedule")
     if "ownership" in row:
         validate_ownership(row["ownership"])
     if "board_saver" in row:
@@ -111,16 +104,17 @@ def validate(row, *, metadata=False):
             raise ScheduleError("invalid_note_schedule")
     if "series" in row:
         series = row["series"]
-        conflict = row.get("schedule_conflict", False)
         if (
-            type(row["clock_gap"]) is not bool
-            or type(conflict) is not bool
-            or ((row["clock_gap"] or conflict) and row["state"] != "missed")
-            or (row["clock_gap"] and conflict)
-            or (
-                series is not None
-                and (series == row["id"] or row["state"] != "missed" or row["repeat"] != "once")
+            row["reason"]
+            not in (
+                "startup_overdue",
+                "late",
+                "invalid_local_time",
+                "schedule_conflict",
+                "quiet_hours",
             )
+            or row["repeat"] != "once"
+            or series == row["id"]
         ):
             raise ScheduleError("invalid_note_schedule")
         if series is not None:
@@ -141,7 +135,7 @@ def validate_rows(rows, visible, *, metadata=False):
     if type(rows) is not list or len(rows) > 2 * LIMIT:
         raise ScheduleError("invalid_note_schedule")
     for row in rows:
-        validate(row, metadata=metadata)
+        validate(row, metadata=metadata and type(row) is dict and "definition_id" in row)
     missed = sum(row["state"] == "missed" for row in rows)
     if (
         len({row["id"] for row in rows}) != len(rows)
@@ -153,66 +147,29 @@ def validate_rows(rows, visible, *, metadata=False):
     return rows
 
 
-def future(local, timezone, now):
-    if future_instant(local, timezone, now) is None:
-        raise ScheduleError("note_schedule_future_required")
-    return local
-
-
-def conflicts(candidate, rows):
-    if candidate["state"] != "active":
-        return False
-    when = instant(candidate["local"], candidate["zone"])
-    return when is not None and any(
-        row["state"] == "active" and instant(row["local"], row["zone"]) == when for row in rows
-    )
-
-
-def resume(row, replacement, now):
-    if row["state"] != "paused":
-        raise ScheduleError("note_schedule_not_paused")
-    if row["repeat"] != "once" and replacement is not None:
-        raise ScheduleError("invalid_note_schedule")
-    local = resume_local(row, replacement, now)
-    if local is None:
-        raise ScheduleError("note_schedule_future_required")
-    return row | {"local": local, "state": "active"}
-
-
 def settle(rows, frame, now, due):
     """Project admitted outcomes into the Note frame and occurrence representation."""
     published = []
     settled = {row["id"] for row, _, _ in due}
     changed = [row for row in rows if row["id"] not in settled]
     for row, _, miss in due:
-        quiet_blocked = miss == "quiet_hours"
-        collision = miss == "schedule_conflict"
         delivered = miss is None
         if delivered:
             frame = board_frame(row)
             published.append((row, frame))
         if row["repeat"] == "once":
             if not delivered:
-                changed.append(
-                    row
-                    | {
-                        "state": "missed",
-                        "series": None,
-                        "clock_gap": miss == "invalid_local_time",
-                        "schedule_conflict": collision,
-                        **({"quiet_blocked": True} if quiet_blocked else {}),
-                    }
-                )
+                changed.append(row | {"state": "missed", "series": None, "reason": miss})
             continue
         upcoming, elapsed = recurrence_settlement(row, now, delivered=delivered)
         if upcoming is not None:
             changed.append(row | {"local": upcoming})
-        changed.extend(_missed_occurrences(row, collision, elapsed, quiet_blocked))
+        changed.extend(_missed_occurrences(row, miss or "published", elapsed))
     retain_missed(changed)
     return frame, sorted(changed, key=lambda item: (item["local"], item["id"])), published
 
 
-def _missed_occurrences(row, collision, elapsed, quiet_blocked=False):
+def _missed_occurrences(row, outcome, elapsed):
     return [
         row
         | {
@@ -221,9 +178,7 @@ def _missed_occurrences(row, collision, elapsed, quiet_blocked=False):
             "repeat": "once",
             "state": "missed",
             "series": row["id"],
-            "clock_gap": instant(local, row["zone"]) is None,
-            "schedule_conflict": collision and local == row["local"],
-            **({"quiet_blocked": True} if quiet_blocked and local == row["local"] else {}),
+            "reason": elapsed_reason(row, local, outcome),
         }
         for local in elapsed
     ]

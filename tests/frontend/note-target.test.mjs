@@ -31,6 +31,16 @@ import {applyWorkspaceTargets} from '../../custom_components/vestahome/frontend/
 
 const fingerprint=frame=>createHash('sha256').update(JSON.stringify(frame)).digest('hex');
 
+function directNoteConnection(frame){
+  return {connected:true,addEventListener(){},removeEventListener(){},
+    async subscribeMessage(callback,request){
+      assert.equal(request.type,'vestahome/subscribe');
+      assert.equal(request.product,'Note');
+      callback({sequence:1,state:{current:frame,read_success:true,stale:false,publish_status:'idle',readback_status:'idle'}});
+      return ()=>{};
+    }};
+}
+
 test('Note snapshot validation admits the exact target, preferences and logical geometry', () => {
   const target_id = 'urn:vestahome:assistant-playground:note:v1';
   const frame={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))};
@@ -389,7 +399,7 @@ test('The physical Note editor fences Current and never writes its draft to eith
 
 test('Switching physical Notes preserves only the same target draft and edited source attribution',async()=>{
   const frame={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))};
-  const hass={connection:{connected:true},user:{id:'owner',is_admin:true},async callWS(command){
+  const hass={connection:directNoteConnection(frame),user:{id:'owner',is_admin:true},async callWS(command){
     assert.equal(command.type,'vestahome/refresh');
     return {current:frame,read_success:true,stale:false};
   }};
@@ -441,15 +451,76 @@ test('A retired authority, reset or rebound physical Note cannot inherit an earl
   }
 });
 
+test('A direct Note reconnect retires held approval and resumes only its Current subscription',async()=>{
+  const frame=new Draft({},'Note').message(),streams=[],handlers=new Map(),held=Promise.withResolvers();
+  const connection={connected:true,addEventListener:(name,fn)=>handlers.set(name,fn),removeEventListener:name=>handlers.delete(name),
+    async subscribeMessage(callback,request){
+      assert.deepEqual(request,{type:'vestahome/subscribe',entry_id:'desk',product:'Note'});
+      streams.push(callback);
+      return ()=>{};
+    }};
+  const calls=[],hass={connection,user:{id:'owner',is_admin:true},callWS:command=>calls.push(command)};
+  const note=new NotePlayground({glyphs:{},logical_values:['Blank']},()=>hass,()=>{},undefined,()=>held.promise);
+  note.selectTarget({entry_id:'desk',publication_mode:'direct'});
+  const event=(sequence,publish_status='idle')=>({sequence,state:{current:frame,read_success:true,stale:false,publish_status,readback_status:'idle'}});
+  try{
+    await note.open();
+    assert.equal(note.canPublish,false);
+    streams[0](event(1,'delivery_uncertain'));
+    const attempt=note.publish();
+    connection.connected=false;handlers.get('disconnected')();
+    connection.connected=true;handlers.get('ready')();
+    streams[1](event(1));
+    held.resolve(true);await attempt;
+    assert.equal(note.canPublish,true);
+    streams[1]({closed:true,code:'board_visibility_changed'});
+    assert.equal(note.visibleSnapshot,null);
+    assert.equal(note.canPublish,false);
+    await note.openDirect();
+    streams[1](event(2));
+    assert.equal(note.visibleSnapshot,null);
+    streams[2](event(1));
+    assert.equal(note.canPublish,true);
+    assert.deepEqual(calls,[]);
+  }finally{note.close();}
+  assert.equal(handlers.size,0);
+});
+
+test('A re-opened physical Note retains an uncertain direct original on cancelled review and checks again on approval',async()=>{
+  const calls=[],frame={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))};
+  const hass={connection:directNoteConnection(frame),user:{id:'direct-review',is_admin:true},async callWS(command){
+    calls.push(command);
+    if(command.type==='vestahome/send')throw new Error('lost');
+    return command.operation?{state:'uncertain',operation:command.operation,entry_id:command.entry_id}
+      :{current:frame,read_success:true,stale:false,publish_status:'idle',readback_status:'idle'};
+  }};
+  const open=()=>{
+    const note=new NotePlayground({glyphs:{},logical_values:['Blank']},()=>hass,()=>{});
+    note.selectTarget({entry_id:'desk-note',publication_mode:'direct'});
+    return note;
+  };
+  const first=open();await first.open();await first.publish();first.close();
+  const reopened=open();
+  assert.equal(await reopened.open(),false);
+  assert.equal(await reopened.refresh(async()=>false),false);
+  assert.equal(reopened.canPublish,false);
+  const reviews=[];
+  assert.equal(await reopened.refresh(async review=>{reviews.push(review);return true;}),true);
+  assert.deepEqual(reviews[0].frame,frame);assert.equal(reopened.canPublish,true);
+  const sends=calls.filter(c=>c.type==='vestahome/send');
+  assert.equal(sends.length,1);
+  assert.deepEqual(calls.filter(c=>c.type==='vestahome/current'&&c.operation).map(c=>c.operation),Array(4).fill(sends[0].operation));
+});
+
 test('An unbound direct physical Note publishes once, reviews Quiet Hours, and never repeats a lost reply',async()=>{
   const frame={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))};
   const calls=[],reviews=[];
   let refusal='quiet_hours';
-  const hass={connection:{connected:true},user:{id:'direct-owner',is_admin:true},async callWS(command){
+  const hass={connection:directNoteConnection(frame),user:{id:'direct-owner',is_admin:true},async callWS(command){
     calls.push(command);
     if(command.type==='vestahome/current'&&command.operation)
       return {state:'published',operation:command.operation,entry_id:command.entry_id};
-    if(command.type!=='vestahome/send')return {current:frame,read_success:true,stale:false};
+    if(command.type!=='vestahome/send')return {current:frame,read_success:true,stale:false,publish_status:'idle',readback_status:'idle'};
     if(refusal)throw Object.assign(new Error(refusal),{code:refusal});
     return {publish_status:'acknowledged',operation:command.operation};
   }};
@@ -480,7 +551,10 @@ test('An unbound direct physical Note publishes once, reviews Quiet Hours, and n
   assert.equal(note.canPublish,true);
   assert.equal(sends().length,3);
   assert.deepEqual(calls.filter(c=>c.type==='vestahome/current'&&c.operation).map(c=>c.operation),[sends()[2].operation]);
-  note.updatePhysicalTarget({entry_id:'desk-note',publication_mode:'connected'});
+  assert.equal(note.updatePhysicalTarget({entry_id:'desk-note',publication_mode:'connected'}),false);
+  note.close();
+  note.selectTarget({entry_id:'desk-note',publication_mode:'connected'});
+  await note.open();
   assert.equal(note.needsPhysicalBinding,true);
   assert.equal(note.canPublish,false);
   assert.equal(note.canSchedule,false);

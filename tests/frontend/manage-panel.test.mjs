@@ -53,19 +53,23 @@ function fixture(){
 
 for(const product of ['Flagship','Note'])test(product+' owns one editor across History and Schedule, including teardown',async()=>{
   const {manager,events,tabs}=fixture(),trigger=manager.button={};
-  const note=product==='Note',load=()=>true;
-  manager.workspace={isConnected:true,_hass:{connection:{}},notePlayground:{active:note,canBrowse:true,loadCaptured:()=>load}};
+  const note=product==='Note';
+  manager.workspace={isConnected:true,_hass:{connection:{}},draft:{},values:new Set(),notePlayground:{active:note,canBrowse:true,values:new Set()}};
   manager.scheduled.client={};
   await manager.open();
   const editor=manager.history.editor;
   assert.equal(editor.trigger,trigger);
   assert.equal(editor.product,product);
-  assert.equal(editor.load,note?load:undefined);
+  assert.equal(editor.draft,manager.workspace.draft);
+  assert.equal(editor.values,note?manager.workspace.notePlayground.values:manager.workspace.values);
+  assert.equal(editor.current(),true);
   assert.equal(manager.scheduled.noteMode,note?trigger:null);
   assert.equal(manager.scheduled.noteScheduleScope,note?'virtual-boards':null);
   assert.equal(tabs[0].hidden,undefined);
   await manager.open('scheduled');
   assert.equal(manager.history.editor,editor);
+  manager.workspace.draft={};
+  assert.equal(editor.current(),false);
   assert.equal(manager.historyWatch,null);
   assert.deepEqual(events,['window','refresh history','close history','refresh scheduled']);
   manager.retire();
@@ -89,14 +93,19 @@ test('Note original review opens Schedule while physical Note keeps its own targ
 });
 
 for(const note of [true,false])test('History delayed open rechecks authority and draft before capturing '+(note?'Note':'Flagship'),async()=>{
-  for (const change of ['user','draft','retire']){
+  for (const change of ['user','draft','target','owner','retire']){
     const {manager}=fixture(),held=Promise.withResolvers();
     manager.history.workDrain=held.promise;
-    manager.workspace={draft:{},isConnected:true,_hass:{connection:{},user:{id:'first'}},notePlayground:{active:note,canBrowse:true,loadCaptured:()=>assert.fail('stale capture')}};
+    manager.workspace={draft:{},isConnected:true,_hass:{connection:{},user:{id:'first'}},session:{generation:1},notePlayground:{active:note,canBrowse:true,generation:1}};
     manager.scheduled.client={};
     const opening=manager.open();
     if(change==='user')manager.workspace._hass.user={id:'second'};
     else if(change==='draft')manager.workspace.draft={};
+    else if(change==='target')manager.workspace[note?'notePlayground':'session'].generation++;
+    else if(change==='owner'){
+      const key=note?'notePlayground':'session';
+      manager.workspace[key]={...manager.workspace[key]};
+    }
     else manager.retire();
     held.resolve();await opening;
     assert.equal(manager.dialog.open,false);

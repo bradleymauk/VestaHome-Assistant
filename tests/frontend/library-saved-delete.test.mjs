@@ -90,7 +90,7 @@ test(`Verified Saved board delete retains the surviving row, category and scroll
   const list=value.library.querySelector('[data-items]');
   const nodes=entries.map(entry=>({dataset:{savedRow:entry.id},remove(){this.removed=true;}}));
   list.scrollTop=96;list.querySelectorAll=()=>nodes;
-  const result={generation:'9',affected:'2',references:[],delta:{
+  const result={status:'committed',generation:'9',affected:'2',references:[],delta:{
     format:1,collection:'x',base_generation:'8',generation:'9',policy_revision:'7',category_order:null,
     entries:entries.slice(0,2).map((entry,position)=>({id:entry.id,revision:'2',position,deleted_utc:'2026-11-16T12:00:00Z'})),
     ...(rotations?{rotations}:{}),
@@ -117,7 +117,7 @@ test('A paginated Saved delete rereads one affected page and retains its categor
   value.client.page=async(op,args)=>{reads.push({op,args});return {generation:'9',entries:[survivor],previous_cursor:{...anchor,generation:'9'},next_cursor:null};};
   value.drawCategoryRail=()=>{};value.drawItems=async()=>{};value.items=async()=>assert.fail('Verified delta did a full refresh');
   const list=value.library.querySelector('[data-items]');list.scrollTop=96;
-  const result={generation:'9',affected:'2',references:[],delta:{
+  const result={status:'committed',generation:'9',affected:'2',references:[],delta:{
     format:1,collection:'x',base_generation:'8',generation:'9',policy_revision:'7',category_order:null,
     entries:entries.slice(0,2).map((entry,position)=>({id:entry.id,revision:'2',position,deleted_utc:'2026-11-16T12:00:00Z'})),
   }};

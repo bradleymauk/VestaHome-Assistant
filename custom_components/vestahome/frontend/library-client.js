@@ -1,11 +1,11 @@
 // Only a same-tab original lookup reference survives reload. No saved content,
 // prepared request, board command or automatic mutation replay is retained.
 import {unpackBoardDetailFrame,validateMessage} from './editor.js';
-import {OwnedLibraryWriter} from './owned-library-writer.js';
+import {OwnedLibraryWriter,ownsPreparedReview} from './owned-library-writer.js';
 import {beginLibraryTiming,beginLibraryReadTiming,libraryTurnTiming} from './library-timing.js';
 import {ROTATION_BLANK_ID,ROTATION_COLOR_FIELD_ID,validateRotationBlank} from './rotation-blank-source.js';
 import {libraryBoardEditFloor,libraryMoveFloor,libraryRotationChangeFloor,onlyLibraryMovesSince,peerGenerationGap,verifiedBoardEditRows,verifiedBoardRenameRows,verifiedMoveRows,verifiedRotationPeerRows} from './library-move-projection.js';
-import {captureBrowserAuthority,compareLibraryProjection,libraryReadFailure,sameBrowserAuthority} from './record-read-scope.js';
+import {captureBrowserAuthority,compareLibraryProjection,libraryReadFailure} from './record-read-scope.js';
 import {BrowserOriginals,browserOriginalActor} from './original-checkpoint.js';
 import {readRotationReview} from './rotation-metadata.js';
 
@@ -86,22 +86,42 @@ export async function readLibraryBoardProjection(client,policy,check,{readPage,r
 }
 // An editor supplies its exact read scope and receipt adopter. Only this
 // boundary turns a reviewed name collision into an overwrite command.
-export async function submitLibraryBoard({client,name,category,message,generation,check,write,confirm,reviewExisting}){
-  check();
-  const existing=await client.find(name,check,generation);
-  check();
-  if(!existing)return write('create',{name,category_id:category,message});
-  if(reviewExisting)return reviewExisting(existing,check);
-  return write('overwrite',{identity:existing.id,revision:existing.revision,message},
-    createBoardOverwriteReview(existing,check,confirm),existing);
+export async function submitLibraryBoard({client,name,category,message,page,check,write,confirm,reviewExisting}){
+  const {generation:connection,product}=client;
+  const authority=captureBrowserAuthority(client.hass);
+  const options={expectedGeneration:page?.generation,expectedCollection:page?.collection,
+    expectedPolicyRevision:page?.revision,checkCurrent:current};
+  // The form supplies its display lifetime. The same authority must own the
+  // lookup, confirmation and dispatch, even if the dialog survives reconnect.
+  function current(){
+    check();
+    if(connection!==client.generation||product!==client.product||!authority(client.hass)||client.hass?.connection?.connected===false
+      ||page?.connection!==undefined&&connection!==page.connection)throw libraryError('library_session_changed');
+  }
+  current();
+  if(client.unresolved)throw libraryError('owned_cancelled');
+  const existing=await client.find(name,current,options.expectedGeneration);
+  current();
+  if(client.unresolved)throw libraryError('owned_cancelled');
+  if(!existing)return write('create',{name,category_id:category,message},options);
+  if(reviewExisting)return reviewExisting(existing,current);
+  // Overwrite keeps the exact row's destination and privacy. Only Create
+  // uses the category chosen in the form.
+  options.review=createBoardOverwriteReview(existing,descriptor=>{
+    current();
+    // Prepare records its own pending intent before entering confirmation.
+    if(client.unresolved&&!ownsPreparedReview(client,descriptor))throw libraryError('owned_cancelled');
+  },confirm);
+  return write('overwrite',{identity:existing.id,revision:existing.revision,message},options,existing);
 }
 
 export function createBoardOverwriteReview(existing,check,confirm){
-  return async ({arguments:args})=>{
+  return async descriptor=>{
+    const {arguments:args}=descriptor;
     if(existing.id!==args.identity||existing.revision!==args.revision)return false;
-    check();
+    check(descriptor);
     if(!await confirm(existing.name,existing.message,args.message))return false;
-    check();
+    check(descriptor);
     return true;
   };
 }
@@ -279,6 +299,7 @@ export function ownedLibraryRead(request){
 
 export class LibraryClient {
   #policyRequest=0;
+  #authority=captureBrowserAuthority(null);
   #acceptedPolicy=null;
   constructor(values,product=null) {this.values=values;this.product=product;this.hass=null;this.generation=0;this.busy=false;this.originals=new BrowserOriginals();this.catalog=false;this.owned=false;this.reads=new Map();this.readEpoch=0;this.cancelReads();this.ownedWriter=new OwnedLibraryWriter(this,libraryError,code=>ROLLED_BACK.has(code));}
   get originalOwner(){return this.originalCollection?JSON.stringify([this.actor,this.originalCollection]):this.actor;}
@@ -289,16 +310,24 @@ export class LibraryClient {
   }
   cancelReads(){this.readEpoch++;this.retireRead?.();this.reads.clear();this.readRetirement=new Promise(resolve=>{this.retireRead=resolve;});}
   retire(){this.generation++;}
-  connect(hass) {if(!sameBrowserAuthority(this.hass,hass))this.resetConnectionScope();this.actor=browserOriginalActor(hass);this.hass=hass;}
-  disconnect() {this.resetConnectionScope();this.hass=null;}
+  connect(hass) {
+    // The host can update its user object in place while consent is open.
+    if(!this.#authority(hass))this.resetConnectionScope();
+    this.#authority=captureBrowserAuthority(hass);
+    this.actor=browserOriginalActor(hass);this.hass=hass;
+  }
+  disconnect() {this.resetConnectionScope();this.hass=null;this.#authority=captureBrowserAuthority(null);}
+  currentConnection(generation){
+    return generation===this.generation&&this.#authority(this.hass)&&this.hass?.connection?.connected!==false;
+  }
   resetConnectionScope(){
     this.generation++;this.cancelReads();this.catalog=false;this.owned=false;
     this.#acceptedPolicy=null;this.originalCollection=null;
   }
   async waitForIdle() {
-    const generation=this.generation,hass=this.hass,currentAuthority=captureBrowserAuthority(hass);
+    const generation=this.generation;
     do{const idle=this.idleTask;if(this.busy&&!idle)throw libraryError('library_busy');await idle;
-      if(generation!==this.generation||!currentAuthority(this.hass)||hass?.connection?.connected===false)throw libraryError('library_session_changed');
+      if(!this.currentConnection(generation))throw libraryError('library_session_changed');
     }while(this.busy);
   }
   async statusWhenIdle(valid){
@@ -316,7 +345,8 @@ export class LibraryClient {
     if(!readAdmitted&&action==='request'&&READ_OPERATIONS.has(payload?.op))return this.readRequest(payload);
     if(!concurrent&&this.busy){const error=libraryError('library_busy');error.localAdmissionBusy=true;throw error;}
     if(!this.hass?.callWS||this.hass.connection?.connected===false){const error=libraryError('library_unavailable');error.localUndispatched=true;throw error;}
-    const generation=this.generation,hass=this.hass,currentAuthority=captureBrowserAuthority(hass);
+    const generation=this.generation,hass=this.hass;
+    if(!this.currentConnection(generation))throw libraryError('library_session_changed');
     let release,finishResponse=()=>{};const idleTask=new Promise(resolve=>{release=resolve;});
     if(!concurrent){this.busy=true;this.idleTask=idleTask;}
     try {
@@ -327,13 +357,13 @@ export class LibraryClient {
       if(stage||payload?.op==='policy')libraryTurnTiming();
       let reply;try{reply=await hass.callWS(request);}finally{finishWire();}
       if(payload?.command==='delete')finishResponse=beginLibraryTiming('delete-response');
-      if(generation!==this.generation||!currentAuthority(this.hass)||hass.connection?.connected===false)throw libraryError('library_session_changed');
+      if(!this.currentConnection(generation))throw libraryError('library_session_changed');
       if(action!=='request'){require(object(reply)&&['new','starting','ready','failed','closing','closed'].includes(reply.state)&&(reply.error===null||typeof reply.error==='string')&&(reply.catalog===undefined||typeof reply.catalog==='boolean')&&(reply.connected===undefined||typeof reply.connected==='boolean')&&(!this.owned||reply.connected===true));this.catalog=reply.catalog===true;this.owned=reply.connected===true;return reply;}
       require(object(reply)&&typeof reply.payload==='string'&&bytes(reply.payload)<=MAX_BYTES);
       const finishDecode=beginLibraryTiming('response-decode');
       try{const decoded=JSON.parse(reply.payload);if(this.owned){require(object(decoded)&&Object.keys(decoded).length===2&&decoded.version===2&&Object.hasOwn(decoded,'result'));return decoded.result;}return decoded;}catch{throw libraryError('invalid_library_response');}finally{finishDecode();}
     } catch(error) {
-      if(generation!==this.generation||!currentAuthority(this.hass)||hass.connection?.connected===false)throw libraryError('library_session_changed');
+      if(!this.currentConnection(generation))throw libraryError('library_session_changed');
       throw libraryError(error?.code);
     } finally {finishResponse();if(!concurrent){this.busy=false;if(this.idleTask===idleTask)this.idleTask=null;}release();}
   }

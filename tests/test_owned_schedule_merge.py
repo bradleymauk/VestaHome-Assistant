@@ -16,10 +16,12 @@ from zoneinfo import ZoneInfo
 from custom_components.vestahome.connected_library_wire import dispatch
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.scheduling import ScheduleError, default_quiet
+from custom_components.vestahome.gateway_shared_settings import BoardBindings
 from custom_components.vestahome.owned_merge_host import request as merge_request
 from custom_components.vestahome.owned_merge_schedule import request
 from custom_components.vestahome.owned_merge_wire import parse
 from custom_components.vestahome.schedule_store import ScheduleStore
+from custom_components.vestahome.target_roster import capture_roster
 from tests.test_connected_library import ConnectedLibraryFixture, Fence
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 from tests.test_owned_merge import bound_operation
@@ -46,13 +48,21 @@ class AutomaticScheduleMergeTests(ConnectedLibraryFixture, unittest.TestCase):
         self.ledger = ScheduleStore(self.directory / "publication.sqlite3")
         self.settings = SimpleNamespace(context=("coordinator-a", "history-a", self.collection))
 
+        binding = BoardBindings({self.target: "native"}, frozenset({self.target}))
+
         async def policy(admission):
             admission()
-            return self.settings, default_quiet(), "Synthetic/Clock"
+            return SimpleNamespace(
+                value=self.settings,
+                quiet=default_quiet(),
+                timezone="Synthetic/Clock",
+                roster=capture_roster(self.host.library, binding),
+            )
 
         self.scheduler = SimpleNamespace(
             store=self.ledger,
             policy=policy,
+            bindings=lambda: binding,
             targets=lambda _: [dict(id=self.target, name="Board", special_bit="Heart")],
             settings=SimpleNamespace(
                 host=SimpleNamespace(execution_epoch=1, paused=False, closed=False)
@@ -407,6 +417,20 @@ class AutomaticScheduleMergeTests(ConnectedLibraryFixture, unittest.TestCase):
         result = self.call(self.payload(local="2000-01-01T09:00"))
         self.assertEqual("committed", result["state"])
         self.assertEqual("missed", self.snapshot()["entries"][0]["state"])
+
+    def test_recurring_missed_snapshot_remains_distinct_after_merge(self):
+        value = self.payload(local="2000-01-01T09:00")
+        value["entry"].update(missed=True, missed_snapshot=True)
+        with self.assertRaises(LibraryError):
+            self.call(value)
+        value["entry"].update(repeat="once")
+        result = self.call(value)
+        self.assertEqual("committed", result["state"])
+        row = self.snapshot()["entries"][0]
+        self.assertEqual("missed", row["state"])
+        self.assertNotEqual(row["series_id"], row["id"])
+        self.assertEqual(self.call(value)["canonical"], row["id"])
+        self.assertEqual(self.snapshot()["entries"], [row])
 
     def test_other_group_cannot_claim_original_or_source(self):
         value = self.payload()

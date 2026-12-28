@@ -40,16 +40,17 @@ export class LibraryRecovery {
     if(!permitted.length)throw libraryError('connected_unauthorized');
     return {scope,filters,entries:permitted};
   }
-  async executeOwnedBulk(capture,valid,reviewed=capture.command!=='restore_selected'){
+  async executeOwnedBulk(capture,valid,reviewed=capture.command!=='restore_selected',surface=this.api){
     const api=this.api,command=capture.command;
     if(!capture.scope)throw libraryError('invalid_library_request');
     const rebase=command!=='delete_selected'&&capture.entries.every(row=>!row.is_original);
-    const sequence=boardLifecycleBatches(api.client,{
-      check:valid,command,reviewed,filters:capture.filters,projection:()=>api,
-      refreshScope:rebase?(scope,check)=>this.currentBoardRecoveryScope(scope,check):null,
-      write:(action,args,options)=>api.mutation(action,args,valid,options),
+    const sequence=boardLifecycleBatches(surface.client,{
+      check:valid,command,reviewed,filters:capture.filters,projection:()=>surface,
+      refreshScope:rebase?(scope,check)=>this.currentBoardRecoveryScope(scope,check,surface.client):null,
+      write:(action,args,options)=>surface.mutation(action,args,valid,options),
       settle:async(batch,result,current,check,recovered=false)=>{
         const part={...capture,generation:current.generation,entries:batch};
+        if(surface.settleBoardBatch)return surface.settleBoardBatch(part,result,check,recovered);
         if(capture.queued&&api.view!=='deleted'){
           if(command==='purge_selected'){const removed=new Set(batch.map(row=>row.id));api.undo=api.undo.filter(row=>!removed.has(row.id));}
           if(api.view!=='advanced'){await api.categories(api.library,null,check);await api.items(null,check,0,{reason:recovered?'receipt-recovery':'mutation-fallback'});}
@@ -61,11 +62,18 @@ export class LibraryRecovery {
       },
     });
     api.bulkSequence=sequence;
-    try{await sequence.run(capture.entries,capture.scope);api.bulkSequence=null;}
-    finally{this.bulkCapture=null;}
+    try{await sequence.run(capture.entries,capture.scope);}
+    finally{
+      if(api.bulkSequence===sequence){
+        // Only a lost reply still owns a recoverable batch. The remaining
+        // selection must never become a second execution plan.
+        if(!sequence.inFlight?.pending||!surface.client.unresolved)api.bulkSequence=null;
+        this.bulkCapture=null;
+      }
+    }
   }
-  async currentBoardRecoveryScope(origin,valid){
-    const policy=bulkScope(await this.api.client.ownedPolicy(false,valid,'validation-policy'));valid();
+  async currentBoardRecoveryScope(origin,valid,client=this.api.client){
+    const policy=bulkScope(await client.ownedPolicy(false,valid,'validation-policy'));valid();
     if(policy.collection!==origin.collection||policy.policyRevision!==origin.policyRevision)throw libraryError('connected_unauthorized');
     return policy;
   }
@@ -251,21 +259,33 @@ export class LibraryRecovery {
     settleRecoveredRotationDeletion(this.api.rotation,client,result,valid);
     return null;
   }
-  async confirmRecovered(dialog,result,valid) {
-    const command=this.api.client.pending?.descriptor?.command;
-    if(this.api.showingRecords||['add_category','rename_category','delete_category','reorder_categories'].includes(command)){
+  async confirmRecovered(dialog,result,valid,surface=null) {
+    const client=surface?.client??this.api.client;
+    const command=client.pending?.descriptor?.command;
+    if(!surface&&(this.api.showingRecords||['add_category','rename_category','delete_category','reorder_categories'].includes(command))){
       this.api.recordResult(command,result);
       if(command==='add_category'&&this.api.categoryCreate?.open)return this.api.finishCategoryCreation(result,valid);
       if(this.api.library.open)await this.api.refreshCategory(valid,command==='delete_category'?'':this.api.categoryFilter);
       if([this.api.categoryEdit,this.api.categoryDelete].includes(dialog))dialog.close();
       return;
     }
-    const progress=await this.recoverOriginal(this.api.client,result,valid);
+    const progress=result?.status==='committed'||!surface?await this.recoverOriginal(client,result,valid):null;
+    valid();
+    const records=this.api.records;
+    const visible=records?.active()&&records.section==='rotations'&&records.client===client;
     if(progress){
-      if(this.api.purge.open)this.api.purge.close();
-      if(progress.completed<progress.total)q(this.api.library,'[data-error]').textContent=bulkFailureText(progress);
+      if(this.api.purge?.open)this.api.purge.close();
+      q(this.api.library,'[data-error]').textContent=progress.completed===progress.total?'':bulkFailureText(progress);
+    }
+    // A recovered batch can settle only its retained projection. A retired
+    // sequence needs one bounded read of the visible records, never a replay.
+    if(visible&&(surface||progress||command?.startsWith('rotation_'))){
+      if(!progress||!records.scope)await records.openCatalog({waitForPreview:false});
+      valid();
       return;
     }
+    if(surface)return surface.refillBoardWindow(valid);
+    if(progress)return;
     const deleted=this.deletedActionCapture,descriptor=this.api.client.pending.descriptor;
     if(deleted&&deleted.command===descriptor.command&&deleted.id===descriptor.arguments?.identity&&this.api.library.open){this.api.recordResult(descriptor.command,result);await this.api.finishDeletedAction(deleted,result,valid,true);this.deletedActionCapture=null;if(this.api.purge.open)this.api.purge.close();return;}
     if(this.api.client.pending.descriptor.command==='delete_selected'&&this.api.library.open){this.api.recordResult('delete_selected',result);this.bulkCapture=null;await this.api.finishBulkDeletion(result,valid,null,true);if(this.api.purge.open)this.api.purge.close();return;}

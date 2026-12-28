@@ -20,11 +20,13 @@ from .domain.library import LibraryError
 from .domain.message import NoteMessage, validate_board_frame
 from .domain.publication_content import encode as encode_publication
 from .domain.scheduling import (
-    LIMIT,
     ScheduleError,
+    can_edit_occurrence,
     definition_payload,
+    demand_reservation,
     pause_active,
     require_reviewed_zone,
+    reservation_time,
 )
 from .gateway_approvals import ApprovalError
 from .gateway_commit_fence import CommitFence
@@ -250,7 +252,10 @@ class NotePlayground:
                 rows,
                 schedule_receipts,
                 schedule_revision,
-            ) = await self._load()
+            ) = self._review_loaded(
+                await self._store.async_load_schedule_edit(row_id, operation),
+                schedule_metadata=True,
+            )
             if operation is not None and any(
                 (row["actor"], row["id"]) == operation for row in schedule_receipts
             ):
@@ -262,8 +267,7 @@ class NotePlayground:
             candidate = None
             if action == "create":
                 if (
-                    sum(row["state"] != "missed" for row in rows) >= LIMIT
-                    or type(proposed) is not NoteMessage
+                    type(proposed) is not NoteMessage
                     or row_id is not None
                     and any(row["id"] == row_id for row in rows)
                 ):
@@ -295,7 +299,7 @@ class NotePlayground:
                     if saved_board_id is not None:
                         row["saved_board_id"] = saved_board_id
                     note_scheduling.validate(row)
-                note_scheduling.future(local, timezone, now)
+                reservation_time(None, local, timezone, now, prefix="note_")
                 candidate, updated = row, rows
             elif action == "delete_selected":
                 if not row_ids or not row_ids.issubset({row["id"] for row in rows}):
@@ -320,15 +324,19 @@ class NotePlayground:
                 if action == "resume":
                     if access is not None:
                         require_reviewed_zone(row, timezone)
-                    candidate = note_scheduling.resume(row, local, now)
+                    resumed = reservation_time(
+                        row, local, timezone, now, resume=True, prefix="note_"
+                    )
+                    candidate = row | {"local": resumed, "state": "active"}
                 elif action in ("edit", "retime"):
-                    if row["state"] == "missed":
-                        raise ScheduleError("invalid_note_schedule")
+                    reservation_time(row, local, timezone, now, prefix="note_")
                     if proposed is not None and encode_publication(proposed) != row["message"]:
                         raise ScheduleError("invalid_schedule_edit")
                     edited = row | {"local": local, "repeat": repeat, "zone": timezone}
+                    if row["state"] == "missed":
+                        edited.update(state="active")
+                        del edited["series"], edited["reason"]
                     note_scheduling.validate(edited)
-                    note_scheduling.future(local, timezone, now)
                     candidate = edited
             if candidate is not None:
                 if "ownership" in candidate and access is not None and action in ("edit", "resume"):
@@ -342,8 +350,7 @@ class NotePlayground:
                     candidate = note_scheduling.authorize_timing(
                         candidate, access, quiet, confirmed, resume=action == "resume"
                     )
-                if note_scheduling.conflicts(candidate, updated):
-                    raise ScheduleError("note_schedule_conflict")
+                demand_reservation(candidate, updated, prefix="note_")
                 updated = (
                     [*updated, candidate]
                     if action == "create"
@@ -430,16 +437,7 @@ class NotePlayground:
                 previous_misses = {row["id"] for row in rows if row["state"] == "missed"}
                 for row in updated:
                     if row["state"] == "missed" and row["id"] not in previous_misses:
-                        reason = (
-                            "invalid_local_time"
-                            if row.get("clock_gap")
-                            else "rotation_conflict"
-                            if row.get("schedule_conflict")
-                            else "quiet_hours"
-                            if row.get("quiet_blocked")
-                            else "late"
-                        )
-                        self.activity("schedule_skipped", source="schedule", reason=reason)
+                        self.activity("schedule_skipped", source="schedule", reason=row["reason"])
 
             yield rows, evidence, commit
 
@@ -449,6 +447,8 @@ class NotePlayground:
         entries = []
         for row in rows:
             permissions = note_scheduling.permissions(row, access)
+            if not preferences["visible"] or not can_edit_occurrence(row):
+                permissions.update(can_edit=False, can_retime=False)
             fields = (
                 "id",
                 "local",
@@ -458,7 +458,7 @@ class NotePlayground:
                 "series",
             )
             if not permissions["redacted"]:
-                fields += ("clock_gap", "schedule_conflict", "quiet_blocked")
+                fields += ("reason",)
                 if access is not None:
                     # Only the connected projection consumes these internal references.
                     fields += ("ownership", "board_saver")
@@ -468,7 +468,7 @@ class NotePlayground:
             if not permissions["redacted"]:
                 definition_id = (
                     row["definition_id"]
-                    if metadata
+                    if metadata or "definition_id" in row
                     else hashlib.sha256(
                         definition_payload(
                             {key: row[key] for key in ("message", "options")}
@@ -479,7 +479,11 @@ class NotePlayground:
                     row["id"], definition_id
                 )
             if quiet is not None:
-                summary.update(note_scheduling.quiet_status(row, quiet, metadata=metadata))
+                summary.update(
+                    note_scheduling.quiet_status(
+                        row, quiet, metadata=metadata or "definition_id" in row
+                    )
+                )
             entries.append(summary | permissions)
         return {
             "target_id": TARGET_ID,

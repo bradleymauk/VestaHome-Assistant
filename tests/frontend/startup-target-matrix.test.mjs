@@ -9,6 +9,20 @@ globalThis.HTMLElement??=class {};
 const {VestaHomeView}=await import('../../custom_components/vestahome/frontend/board-view.js');
 if(HTMLElementBefore===undefined)delete globalThis.HTMLElement;
 
+test('Implicit workspace selection prefers a physical Note over a virtual Flagship without overriding explicit targets',()=>{
+  const view=Object.create(VestaHomeView.prototype);
+  const playground={entry_id:'playground',virtual:true},note={entry_id:'desk',product:'Note',virtual:false};
+  const roster={boards:[playground],note_boards:[note]};
+  view.hasAttribute=name=>name==='workspace';
+  assert.equal(view.resolveStartupTarget(roster),note);
+  assert.equal(view.resolveStartupTarget(roster,'playground'),playground);
+  assert.equal(view.resolveStartupTarget(roster,'unknown'),undefined);
+  note.visible=false;
+  assert.equal(view.resolveStartupTarget(roster),playground);
+  note.visible=true;view.hasAttribute=()=>false;
+  assert.equal(view.resolveStartupTarget(roster),playground);
+});
+
 test('HA workspace opens virtual Note only for a visible shared startup preference',async()=>{
   const prior=Object.getOwnPropertyDescriptor(globalThis,'location');
   globalThis.location={search:''};

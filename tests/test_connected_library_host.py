@@ -231,7 +231,9 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
             return await self.send(actor, command, collection=collection, product="Note", **fields)
 
         with patch.object(
-            self.library, "scheduler", SimpleNamespace(closed=False, timezone=lambda: "UTC")
+            self.library,
+            "scheduler",
+            SimpleNamespace(closed=False, timezone=lambda: "UTC", clock=lambda: datetime.now(UTC)),
         ):
             with self.assertRaisesRegex(LibraryError, "quiet_hours_unavailable"):
                 await request("schedules", "list")
@@ -375,6 +377,7 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
                 "UTC",
                 live,
                 actor_id="user_admin",
+                clock=self.library.scheduler.clock,
             )
             self.assertIsNone(browser_original["receipt"])
             with self.assertRaisesRegex(LibraryError, "schedule_action_pending"):

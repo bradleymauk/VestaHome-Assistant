@@ -75,22 +75,6 @@ class Computers:
 
         await self.change(value["revision"], update)
 
-    async def retry_setup(self):
-        from .gateway_runtime import RUNTIME_KEY, async_setup_gateway
-
-        runtime = self.hass.data.get(RUNTIME_KEY)
-        configuration = runtime.configuration if runtime is not None else None
-        domain = {}
-        if configuration is not None and not configuration.managed:
-            domain = dict(
-                gateway=dict(
-                    enabled=True,
-                    origin=configuration.origin,
-                    checkpoint_directory=str(configuration.checkpoint_directory),
-                )
-            )
-        return await async_setup_gateway(self.hass, domain)
-
     def retire(self):
         manager = self.manager()
         if manager is not None:

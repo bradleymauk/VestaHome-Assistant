@@ -109,13 +109,10 @@ async def activate(host, access, request, admission, fence, register):
                     finally:
                         initial_fence.retire()
                         library.service._gateway_fences.discard(initial_fence)
-                value, quiet, timezone = await library.connected_schedules.policy(admission)
-                binding = library.board_provisioning.host.current_bindings()
-                mapping = {native: portable for portable, native in binding.native.items()}
-                virtual = library.connected_schedules._virtual
-                if virtual is not None:
-                    mapping[virtual.native] = virtual.identity
-                    register(lambda: library.connected_schedules.check_virtual(virtual))
+                schedules = library.connected_schedules
+                review = await schedules.policy(admission)
+                value, quiet, timezone = review.value, review.quiet, review.timezone
+                register(lambda: schedules.check_roster(review.roster))
                 epoch = settings.host.execution_epoch
 
                 def check():
@@ -126,7 +123,7 @@ async def activate(host, access, request, admission, fence, register):
                     if (
                         library.shared_settings is not settings
                         or settings.host.execution_epoch != epoch
-                        or library.board_provisioning.host.current_bindings() is not binding
+                        or library.connected_schedules is not schedules
                         or scheduler.closed
                     ):
                         raise LibraryError("publication_target_unavailable")
@@ -144,7 +141,7 @@ async def activate(host, access, request, admission, fence, register):
                         scheduler.store,
                         value.context[2],
                         timezone,
-                        mapping,
+                        review.roster.retained,
                         quiet,
                         commit,
                     )

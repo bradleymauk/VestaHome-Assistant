@@ -1,9 +1,11 @@
 {
   "version": 1,
+  "source_repository": "https://github.com/bradleymauk/VestaHome.git",
+  "revision": "d2a27abbf867fbc53c91d5651ac595b251c56e4f",
   "files": {
     "spec/board-rotations.md": "f42162ff21b736c92532fedc0e005899d24d99f70fcaaf524791cd31c59379fd",
     "spec/test-vectors/board-rotations-v1.json": "ffc5adb40bef66e967b4ec7651d0205701b0ca88842eec8722819f765e2ceb13",
-    "spec/connected-rotation-execution-v1.md": "a7eacca458e7be17544baf5d4b7faf75504c72545b2dcd17e6913fb1649c2045",
+    "spec/connected-rotation-execution-v1.md": "dc06294b369bbfd64e2a2713b0c1f553c7bfb6ff90021613e9657012136aa3b5",
     "spec/test-vectors/connected-rotation-execution-v1.json": "ef15c1e24f58a705f1b78b3343559de4ebc84b9423c481c47c6a19595a3f789d",
     "spec/test-vectors/saved-rotation-metadata-v1.json": "c4bd761681c6779147883981f38161819b1c3968979b29cde0b5675bada75722"
   }

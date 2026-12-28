@@ -7,6 +7,7 @@ from unittest.mock import patch
 from custom_components.vestahome.library_read_timing import (
     encode,
     execute,
+    execution_stage,
     log_browser_bulk_timing,
     query,
     scheduled_read,
@@ -21,6 +22,11 @@ class LibraryReadTimingTests(unittest.IsolatedAsyncioTestCase):
 
     def test_browser_bulk_summary_logs_only_bounded_aggregate_fields(self):
         sample = dict(
+            v=1,
+            client="HA",
+            product="Note",
+            side="writer",
+            withDelta=43,
             kind="boards",
             requested=70,
             verified=70,
@@ -37,6 +43,12 @@ class LibraryReadTimingTests(unittest.IsolatedAsyncioTestCase):
         with self.assertNoLogs(LOGGER, "DEBUG"):
             for changes in (
                 {"board": "PRIVATE"},
+                {"product": "PRIVATE"},
+                {"side": "peer"},
+                {"client": "WPF"},
+                {"v": True},
+                {"withDelta": True},
+                {"withDelta": 71},
                 {"verified": 69},
                 {"settledMs": float("nan")},
                 {"countPaintMs": 5000},
@@ -44,33 +56,78 @@ class LibraryReadTimingTests(unittest.IsolatedAsyncioTestCase):
             ):
                 self.assertFalse(log_browser_bulk_timing({**sample, **changes}))
 
-    async def test_rotation_move_worker_timings_preserve_admission_and_redact_payload(self):
-        for op in ("prepare", "execute"):
-            ready = object()
-            result = object()
+    async def test_worker_timings_preserve_admission_and_redact_payload(self):
+        for command in ("rename", "move", "move_original", "rotation_move", "rotation_rename"):
+            for op in ("prepare", "execute", "direct"):
+                with self.subTest(command=command, op=op):
+                    await self._check_worker_timing(command, op)
 
-            async def schedule(work, *, read, ready, expected=ready):
-                self.assertFalse(read)
-                self.assertIs(ready, expected)
-                return work()
+    async def _check_worker_timing(self, command, op):
+        ready = object()
+        result = object()
 
-            with self.assertLogs(LOGGER, "DEBUG") as logs:
-                actual = await scheduled_read(
-                    schedule,
-                    lambda result=result: result,
-                    dict(op=op, command="rotation_move", arguments="PRIVATE"),
-                    read=False,
-                    ready=ready,
-                )
-            self.assertIs(actual, result)
-            self.assertIn(
-                f"Library rotation move {'preparation' if op == 'prepare' else 'execution'}",
-                logs.output[0],
+        async def schedule(work, *, read, ready, expected=ready):
+            self.assertFalse(read)
+            self.assertIs(ready, expected)
+            return work()
+
+        with self.assertLogs(LOGGER, "DEBUG") as logs:
+            actual = await scheduled_read(
+                schedule,
+                lambda result=result: result,
+                dict(op=op, command=command, arguments="PRIVATE"),
+                read=False,
+                ready=ready,
             )
-            self.assertIn("queue", logs.output[0])
-            self.assertIn("worker", logs.output[0])
-            self.assertIn("return_to_loop", logs.output[1])
+        self.assertIs(actual, result)
+        operation = command.replace("_", " ")
+        if not command.startswith("rotation_"):
+            operation = "board " + command.removesuffix("_original")
+        self.assertIn(
+            f"Library {operation} {'preparation' if op == 'prepare' else 'execution'}",
+            logs.output[0],
+        )
+        self.assertIn("queue", logs.output[0])
+        self.assertIn("worker", logs.output[0])
+        self.assertIn("return_to_loop", logs.output[1])
+        self.assertNotIn("PRIVATE", str(logs.output))
+
+    def test_metadata_stage_labels_and_clock_failure_preserve_one_write(self):
+        result = object()
+
+        class Repository:
+            calls = 0
+
+            def execute(self, authority, actor, **request):
+                with execution_stage("mutation"):
+                    self.calls += 1
+                    return result
+
+        def submit(command):
+            return execute(
+                repository,
+                None,
+                None,
+                {"command": command, "arguments": "PRIVATE"},
+                before_commit=None,
+                include_category_delta=True,
+            )
+
+        for command in ("move", "rename", "rotation_move", "rotation_rename"):
+            repository = Repository()
+            with self.assertLogs(LOGGER, "DEBUG") as logs:
+                self.assertIs(submit(command), result)
+            self.assertIn("Library Execute stage mutation: calls 1", logs.output[0])
             self.assertNotIn("PRIVATE", str(logs.output))
+            self.assertEqual(repository.calls, 1)
+        repository = Repository()
+        with (
+            patch(f"{LOGGER}._LOGGER.isEnabledFor", return_value=True),
+            patch(f"{LOGGER}.perf_counter", side_effect=RuntimeError("clock unavailable")),
+        ):
+            self.assertIs(submit("move"), result)
+            self.assertEqual(repository.calls, 1)
+            self.assertEqual(encode("direct", {}), '{"version":2,"result":{}}')
 
     def test_bulk_timing_sink_failure_cannot_replace_result_or_original_failure(self):
         result = object()

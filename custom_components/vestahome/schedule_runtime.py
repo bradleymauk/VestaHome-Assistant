@@ -153,15 +153,12 @@ class ScheduleRuntime:
         targets = set(identities)
         proofs = {}
         if connected is not None:
-            await connected.policy(lambda: None)
-            binding = connected.bindings()
-            virtual = connected._virtual
-            targets.update(key for key, native in binding.native.items() if native in identities)
-            if virtual is not None and virtual.native in identities:
-                targets.add(virtual.identity)
+            policy = await connected.policy(lambda: None)
+            mapping = policy.roster.retained
+            targets.update(mapping[native] for native in identities if native in mapping)
             state = await self.call(self.store.read_active_targets, frozenset(targets))
             for row in state.get("entries", ()):
-                context = await connected.execution(row)
+                context = await connected.execution(row, policy=policy)
                 if context is None:
                     raise ScheduleError("target_unavailable")
                 proofs[row["id"]] = (row["revision"], context)
@@ -172,10 +169,7 @@ class ScheduleRuntime:
             if (
                 self.closed
                 or self.connected is not connected
-                or (
-                    connected is not None
-                    and (connected.bindings() is not binding or connected._virtual is not virtual)
-                )
+                or (connected is not None and connected.bindings() is not policy.roster.binding)
             ):
                 raise ScheduleError("target_unavailable")
             if fence is not None:
@@ -242,8 +236,8 @@ class ScheduleRuntime:
             policy = value.get("quiet")
         connected, virtual_binding = self.connected, None
         if connected is not None and shared is not None:
-            connected.refresh_virtual(shared.host.store.context[0])
-            candidate = connected._virtual
+            roster = connected.capture_roster(shared.host.store.context[0])
+            candidate = roster.virtual
             if candidate is not None and candidate.native == identity:
                 virtual_binding = candidate
 
@@ -256,7 +250,7 @@ class ScheduleRuntime:
             if virtual_binding is not None:
                 if self.connected is not connected:
                     raise ScheduleError("target_unavailable")
-                connected.check_virtual(virtual_binding)
+                connected.check_roster(roster)
             if self.closed or self.resolve(identity) is not target or epoch != self.epoch:
                 raise ScheduleError("target_unavailable")
             if (
@@ -697,6 +691,25 @@ class ScheduleRuntime:
             ):
                 raise ScheduleError("quiet_hours")
 
+        from .activity import SOURCE, emit_target
+
+        def report_skip(outcome):
+            if not manual and outcome in {
+                "schedule_conflict",
+                "quiet_hours",
+                "late",
+                "startup_overdue",
+                "invalid_local_time",
+                "target_unavailable",
+                "busy",
+                "blocked",
+                "rotation_conflict",
+                "rotation_empty",
+                "rotation_minimum",
+                "rotation_source",
+            }:
+                emit_target(target, "schedule_skipped", source="schedule", reason=outcome)
+
         if decision is not None and decision.refusal == "schedule_conflict":
             outcome = "schedule_conflict"
             try:
@@ -706,12 +719,12 @@ class ScheduleRuntime:
             except ScheduleError as error:
                 outcome = error.code
             await finish(outcome)
+            report_skip(outcome)
             return outcome not in ("blocked", "busy")
 
         from .publication_events import begin, end
 
         event_attempt, event_token = begin(target)
-        from .activity import SOURCE, emit_target
 
         activity_token = SOURCE.set("manual" if manual else "schedule")
         outcome = "delivery_uncertain"
@@ -865,20 +878,7 @@ class ScheduleRuntime:
             # Never split a joint write after a rollback or lost reply. Only
             # failures before that handoff can finish the occurrence alone.
             await finish(outcome, if_claimed=True)
-        if not manual and outcome in {
-            "quiet_hours",
-            "late",
-            "startup_overdue",
-            "invalid_local_time",
-            "target_unavailable",
-            "busy",
-            "blocked",
-            "rotation_conflict",
-            "rotation_empty",
-            "rotation_minimum",
-            "rotation_source",
-        }:
-            emit_target(target, "schedule_skipped", source="schedule", reason=outcome)
+        report_skip(outcome)
 
     async def manual(self, payload, *, admission=None, publisher=None):
         state, receipt = await self.publish_now(

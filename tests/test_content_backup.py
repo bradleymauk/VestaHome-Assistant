@@ -129,14 +129,26 @@ class ContentBackupTests(unittest.TestCase):
         self.assertFalse((self.destination / "board-settings").exists())
         self.assertEqual(backup.validate_backup(self.destination), exported)
 
-    def test_backup_refuses_retired_adoption_files_without_omitting_originals(self):
-        for name in ("adoption-receipts.sqlite3", "adoption-receipts.registered"):
+    def test_backup_refuses_retired_files_without_omitting_or_rewriting_them(self):
+        for name in (
+            "adoption.sqlite3",
+            "adoption.registered",
+            "adoption-receipts.sqlite3",
+            "adoption-receipts.registered",
+            "user-profiles.json",
+            "native-removals.json",
+            "publication-originals.sqlite3",
+            "publication-originals.registered",
+            "schedules.sqlite3",
+            "schedules.registered",
+        ):
             with self.subTest(name=name):
                 path = self.data / name
                 path.write_bytes(b"retired fixture")
                 with self.assertRaisesRegex(backup.BackupError, "content_store_missing"):
                     self.seal()
                 self.assertFalse(self.destination.exists())
+                self.assertFalse((self.data / backup.ATTRIBUTION_DATABASE).exists())
                 self.assertEqual(path.read_bytes(), b"retired fixture")
                 path.unlink()
 
@@ -551,17 +563,6 @@ class ContentBackupTests(unittest.TestCase):
                 "ready" if mask & 4 else "uninitialized",
             )
             self.assertNotIn("schedules.sqlite3", manifest["stores"])
-
-    def test_retired_schedule_files_cause_backup_to_fail_closed(self):
-        for name in ("schedules.sqlite3", "schedules.registered"):
-            with self.subTest(name=name):
-                old = self.data / name
-                old.write_bytes(b"synthetic")
-                with self.assertRaisesRegex(backup.BackupError, "content_store_missing"):
-                    self.seal()
-                self.assertFalse(self.destination.exists())
-                self.assertEqual(old.read_bytes(), b"synthetic")
-                old.unlink()
 
     def test_manual_claim_and_original_survive_backup_and_same_install_reopen(self):
         self.populate()

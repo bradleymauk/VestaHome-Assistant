@@ -27,6 +27,7 @@ MODULES = (
     "library-saved-drag.js",
     "dashboard-handoff.js",
     "workspace-error.js",
+    "workflow-timing.js",
     "reconnect-draft.js",
     "workspace-startup-recovery.js",
     "note-playground.js",

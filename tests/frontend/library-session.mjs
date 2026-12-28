@@ -3,10 +3,11 @@
 import {beforeEach} from 'node:test';
 
 let nextActor=0;
-export const browserUser=()=>({id:'synthetic-'+(++nextActor)});
+export const browserUser=is_admin=>({id:'synthetic-'+(++nextActor),is_admin});
 beforeEach(t=>{
   const previous=Object.getOwnPropertyDescriptor(globalThis,'sessionStorage'),entries=new Map();
   Object.defineProperty(globalThis,'sessionStorage',{configurable:true,writable:true,value:{
+    get length(){return entries.size;},
     getItem:key=>entries.get(key)??null,
     setItem:(key,value)=>entries.set(key,value),
     removeItem:key=>entries.delete(key),

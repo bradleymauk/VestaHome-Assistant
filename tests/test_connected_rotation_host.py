@@ -755,7 +755,7 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
             self.assertEqual(await owner.read(), (before_frame[0], before_frame[1] + 1))
             (missed,) = (await owner.schedules())["entries"]
             self.assertEqual(missed["state"], "missed")
-            self.assertTrue(missed["schedule_conflict"])
+            self.assertEqual(missed["reason"], "schedule_conflict")
             self.assertEqual(
                 (await rotations.call(rotations.store.original, run.id)).status, RunStatus.ACTIVE
             )

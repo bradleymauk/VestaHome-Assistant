@@ -123,23 +123,6 @@ async def websocket_schedules(hass, connection, msg):
     scheduler = owner.scheduler
     note = getattr(owner, "note_playground", None)
 
-    def computer_check():
-        return None
-
-    def admission():
-        computer_check()
-        # Reply fencing alone cannot prevent dispatch after a storage await.
-        if (
-            not lease.active
-            or connection.user is not user
-            or user is None
-            or not user.is_admin
-            or hass.data.get(DATA_KEY) is not owner
-            or owner.scheduler is not scheduler
-            or scheduler.closed
-        ):
-            raise ScheduleError("blocked")
-
     try:
         from .board_settings_host import board_visible
         from .computer_host import execution_guard
@@ -148,64 +131,65 @@ async def websocket_schedules(hass, connection, msg):
         try:
             payload = NativeSchedulePayload(msg["payload"])
             request = payload.value
-            if request.get("product") == "Note":
-                if note is None:
-                    raise ScheduleError("schedules_unavailable")
-                computer_check = execution_guard(hass, connection, "scheduling")
-
-                def note_admission():
-                    admission()
-                    if getattr(owner, "note_playground", None) is not note:
-                        raise ScheduleError("schedules_unavailable")
-
-                if shared_execution_required(owner) and not (
-                    request.get("op") == "original" and "collection" not in request
-                ):
-                    raise ScheduleError("connected_policy_required")
-                else:
-                    if "collection" in request:
-                        raise ScheduleError("connected_policy_required")
-                    result = encode(
-                        await execute_note_schedule(
-                            note,
-                            request,
-                            hass.config.time_zone,
-                            note_admission,
-                            actor_id=getattr(user, "id", None),
-                        )
-                    )
-                note_admission()
-            elif request.get("op") in (
+            is_note = request.get("product") == "Note"
+            op = request.get("op")
+            rotation = not is_note and op in (
                 "rotation_start",
                 "rotation_start_original",
                 "rotation_active",
                 "rotation_stop",
                 "rotation_stop_original",
-            ):
-                if shared_execution_required(owner) or scheduler.native_rotations is None:
+                "rotation_original",
+                "rotation_acknowledge",
+            )
+            if not is_note and not rotation:
+                request = payload.schedule
+            computer_check = execution_guard(
+                hass, connection, "publishing" if rotation or op == "publish_now" else "scheduling"
+            )
+
+            def authority():
+                if connection.user is not user or user is None or not user.is_admin:
+                    raise ScheduleError("unauthorized")
+                if (
+                    hass.data.get(DATA_KEY) is not owner
+                    or owner.scheduler is not scheduler
+                    or scheduler.closed
+                    or (is_note and (note is None or owner.note_playground is not note))
+                ):
+                    raise ScheduleError("schedules_unavailable")
+                computer_check()
+                # Only an actor-bound native Note receipt survives provisioning.
+                if (
+                    (is_note and "collection" in request)
+                    or (shared_execution_required(owner) and not (is_note and op == "original"))
+                    or (rotation and scheduler.native_rotations is None)
+                ):
                     raise ScheduleError("connected_policy_required")
-                computer_check = execution_guard(hass, connection, "publishing")
 
-                def authority():
-                    computer_check()
-                    if (
-                        connection.user is not user
-                        or user is None
-                        or not user.is_admin
-                        or hass.data.get(DATA_KEY) is not owner
-                        or owner.scheduler is not scheduler
-                        or shared_execution_required(owner)
-                    ):
-                        raise ScheduleError("blocked")
+            def admission():
+                # A started rotation retains authority beyond this request's lease.
+                if not lease.active:
+                    raise ScheduleError("blocked")
+                authority()
 
+            admission()
+            if is_note:
+                result = encode(
+                    await execute_note_schedule(
+                        note,
+                        request,
+                        hass.config.time_zone,
+                        admission,
+                        actor_id=getattr(user, "id", None),
+                        clock=lambda: scheduler.clock(),
+                    )
+                )
+            elif rotation and op not in ("rotation_original", "rotation_acknowledge"):
                 result = await native_rotation_publication(
                     scheduler.native_rotations, request, user, admission, authority
                 )
-                admission()
-            elif request.get("op") in ("rotation_original", "rotation_acknowledge"):
-                if shared_execution_required(owner) or scheduler.native_rotations is None:
-                    raise ScheduleError("connected_policy_required")
-                computer_check = execution_guard(hass, connection, "publishing")
+            elif rotation:
                 confirm = request["op"] == "rotation_acknowledge"
                 expected = {"op", "target_id"}
                 if confirm:
@@ -237,17 +221,8 @@ async def websocket_schedules(hass, connection, msg):
                     )
                 else:
                     result = await scheduler.native_rotations.review(target_id, admission)
-                admission()
                 result = encode({"target_id": target_id, "original": result})
             else:
-                request = payload.schedule
-                if shared_execution_required(owner):
-                    raise LibraryError("connected_policy_required")
-                computer_check = execution_guard(
-                    hass,
-                    connection,
-                    "publishing" if request["op"] == "publish_now" else "scheduling",
-                )
                 target = None
                 if request["op"] in ("create", "edit"):
                     fields = request["definition"]
@@ -279,8 +254,6 @@ async def websocket_schedules(hass, connection, msg):
 
                 def direct_admission():
                     admission()
-                    if shared_execution_required(owner):
-                        raise ScheduleError("connected_policy_required")
                     if target is not None:
                         loaded = _loaded_board(hass, target_id)
                         if (
@@ -308,7 +281,8 @@ async def websocket_schedules(hass, connection, msg):
                         before_commit=direct_admission,
                     )
                     if request["op"] == "quiet":
-                        owner.scheduler.invalidate()
+                        scheduler.invalidate()
+            admission()
         except (LibraryError, LibraryStorageError) as error:
             failure = error.code
         except LocalApiError as error:
@@ -321,11 +295,7 @@ async def websocket_schedules(hass, connection, msg):
             failure = "schedules_unavailable"
         if not lease.active:
             return
-        if connection.user is not user or user is None or not user.is_admin:
-            connection.send_error(msg["id"], "unauthorized", "Administrator access is required.")
-        elif hass.data.get(DATA_KEY) is not owner or owner.scheduler.closed:
-            connection.send_error(msg["id"], "schedules_unavailable", "Schedules are unavailable.")
-        elif failure:
+        if failure:
             connection.send_error(
                 msg["id"], failure, "Schedule action was not confirmed. Refresh before continuing."
             )

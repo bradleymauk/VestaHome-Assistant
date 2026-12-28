@@ -62,7 +62,6 @@ export class TemplatePanel {
   active(){return this.state?.catalog.filter(item=>!this.state.entries?.find(row=>row.id===item.id)?.hidden)||[];}
   deletedEntries(){return this.state?.entries?.filter(row=>row.hidden&&!row.purged)||[];}
   deletedSummaries(){return this.deletedEntries().map(row=>({id:row.id,revision:row.revision,name:this.state.catalog.find(item=>item.id===row.id).name,is_template:true}));}
-  hasDeletedSelection(){return this.deletedSummaries().some(row=>this.owner.deletedSelection?.has(row.id));}
   syncDeletedSelection(){for(const row of this.deleted.querySelectorAll('[data-deleted-template]'))row.setAttribute('aria-pressed',String(this.owner.deletedSelection?.has(row.dataset.deletedTemplate)===true));}
   async readDeleted(entry,valid){
     const original=this.state,state=await this.client.status();valid();

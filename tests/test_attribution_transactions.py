@@ -14,6 +14,7 @@ from uuid import uuid4
 from test_history_repository import capture
 from test_scheduling import NOW, definition, request
 
+from custom_components.vestahome import attribution_retention, content_backup
 from custom_components.vestahome.attribution_requests import schedule as attribute_schedule
 from custom_components.vestahome.attribution_store import AttributionStore, attributed
 from custom_components.vestahome.connected_library_authority import ConnectedAuthority, ServerActor
@@ -29,6 +30,7 @@ from custom_components.vestahome.history_repository import HistoryRepository
 from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.schedule_store import ScheduleStore
+from tests.attribution_fixture import leave_one_attribution_slot
 from tests.test_connected_library import Fence
 
 
@@ -121,15 +123,55 @@ class LibraryAttributionCases:
         self.assertEqual(self.audit.path.read_bytes(), before)
         self.assertEqual(self.send("get", identity=identity)["revision"], revision)
 
-    def test_budget_corrupt_version_and_missing_sidecar_refuse_content_commit(self):
-        prepared = self.create()
-        with (
-            patch("custom_components.vestahome.attribution_store.LIMIT", 1),
-            self.assertRaises(LibraryStorageError),
-        ):
+    def test_capacity_refusal_preserves_original_and_reopens_after_verified_retention(self):
+        prior = self.create()
+        receipt = self.send("execute", **prior)
+        identity, revision = receipt["references"][0]
+        prepared = self.create("Requires two stamps")
+        self.audit.record("retired", (("create", "older", "creator"),))
+        leave_one_attribution_slot(self.audit, scope=self.scope)
+        generation = self.generation()
+        # Inserting the operation stamp fits. The display stamp must roll both back.
+        with self.assertRaisesRegex(LibraryStorageError, "attribution_capacity"):
             self.send("execute", **prepared)
         self.assertIsNone(self.original(prepared))
         self.assertIsNone(self.audit.resolve(self.scope, "create", prepared["token"]["nonce"]))
+        self.audit.record("retired", (("create", "newer", "creator"),))
+        data, archive = self.audit.path.parent, self.root / "archive"
+        reopened = InstallationRepository(data / "library.sqlite3")
+        self.assertEqual(reopened.validate_startup().collection_id, self.scope)
+        self.library = reopened.repository
+        self.audit = AttributionStore(self.audit.path)
+        self.assertEqual(self.generation(), generation)
+        self.assertEqual(self.original(prior), receipt)
+        self.assertEqual(self.send("get", identity=identity)["revision"], revision)
+        self.assertIsNone(self.original(prepared))
+        before = self.audit.snapshot()
+        self.assertEqual(len(before), 20_000)
+        content_backup.backup(data, archive)
+        plan = attribution_retention.plan_retention(data)
+        self.assertEqual((plan.scopes, plan.removable), (("retired",), 2))
+        with (
+            patch.object(attribution_retention, "_before_commit", side_effect=OSError()),
+            self.assertRaises(content_backup.BackupError),
+        ):
+            attribution_retention.apply_retention(data, archive, plan, confirm=True)
+        self.assertEqual(self.audit.snapshot(), before)
+        self.assertEqual(
+            attribution_retention.apply_retention(data, archive, plan, confirm=True), 2
+        )
+        self.assertEqual(content_backup.validate_backup(archive).attribution, before)
+        self.assertEqual(self.original(prior), receipt)
+        self.assertEqual(
+            self.audit.resolve(self.scope, "create", f"record:{identity}:{revision}"), "creator"
+        )
+        fresh = self.create("Reviewed after maintenance")
+        self.assertEqual(self.send("execute", **fresh), self.original(fresh))
+        self.assertIsNone(self.original(prepared))
+
+    def test_corrupt_version_and_missing_sidecar_refuse_content_commit(self):
+        prepared = self.create()
+        self.audit.initialize()
         with closing(sqlite3.connect(self.audit.path)) as connection:
             connection.execute("PRAGMA user_version=99")
         with self.assertRaises(LibraryStorageError):

@@ -4,7 +4,7 @@ from .attribution_store import valid_actor
 from .domain.library import _identity
 from .library_database import LibraryStorageError
 from .library_validation_pages import metadata_rows
-from .publication_author import ASSISTANT_ACTOR, computer_actor
+from .publication_author import content_actor
 
 TABLE = "connected_board_deletions"
 STATEMENT = (
@@ -44,7 +44,7 @@ def read_many(connection, identities):
 def record(connection, identities, actor):
     if not identities:
         return
-    deleter = ASSISTANT_ACTOR if actor.controller else computer_actor(actor.client)
+    deleter = content_actor(actor)
     connection.executemany(
         "INSERT INTO connected_board_deletions VALUES(?,?) ON CONFLICT(id) DO UPDATE "
         "SET actor=excluded.actor WHERE actor IS NOT excluded.actor",

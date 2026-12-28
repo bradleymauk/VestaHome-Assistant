@@ -8,6 +8,7 @@ from uuid import UUID
 from .domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
 from .domain.history import NOTE_HISTORY_TARGET
 from .domain.library import LibraryError
+from .target_roster import capture_roster
 
 _EMPTY_STATUS = (None, False, None)
 
@@ -55,19 +56,7 @@ class NativeRead:
         self.library = getattr(self.owner, "connected_library", None)
         self.rotations = getattr(self.owner, "connected_rotations", None)
         self.binding = self.connected.bindings() if self.connected is not None else None
-        self.provider = (
-            getattr(self.owner, "assistant_playground", None)
-            if self.connected is not None
-            else None
-        )
-        self.virtual = self.provider() if self.provider else None
-        self.targets = (
-            {identity: self.binding.native[identity] for identity in self.binding.available}
-            if self.binding is not None
-            else {}
-        )
-        if self.virtual is not None and self.connected is not None:
-            self.targets[self.virtual.identity] = self.virtual.native
+        self.roster = capture_roster(self.owner, self.binding) if self.connected else None
         self.check()
 
     def check(self):
@@ -82,10 +71,8 @@ class NativeRead:
             or getattr(self.owner, "connected_rotations", None) is not self.rotations
             or self.connected is not None
             and self.connected.bindings() is not self.binding
-            or self.connected is not None
-            and getattr(self.owner, "assistant_playground", None) is not self.provider
-            or self.provider is not None
-            and self.provider() != self.virtual
+            or self.roster is not None
+            and not self.roster.current(self.owner)
         ):
             raise NativeScopeChanged("Native metadata ownership changed.")
 
@@ -104,7 +91,7 @@ class NativeRead:
                     ServerActor(None, ASSISTANT_ACTOR, ASSISTANT_ACTOR, True)
                 )
             store = self.schedule_store
-            targets = self.targets
+            targets = self.roster.available if self.roster is not None else {}
             if virtual_note:
                 targets = {VIRTUAL_NOTE_PLAYBACK_TARGET_ID: NOTE_HISTORY_TARGET}
             else:
@@ -272,11 +259,7 @@ class NativeRead:
             target = host.target_key(entry_id)
             read = self.service._read
         else:
-            identity = (
-                VIRTUAL_NOTE_PLAYBACK_TARGET_ID
-                if entry_id == NOTE_HISTORY_TARGET
-                else next((key for key, native in self.targets.items() if native == entry_id), None)
-            )
+            identity = self.roster.portable(entry_id)
             if identity is None:
                 return None
             target = UUID(identity)
@@ -329,20 +312,21 @@ class NativeRead:
             self.library,
             self.rotations,
             self.binding,
-            self.provider,
+            self.roster.provider if self.roster is not None else None,
         )
+        virtual = self.roster.virtual if self.roster is not None else None
         if (
             prior is not None
             and not prior.task.done()
             and all(left is right for left, right in zip(scope, prior.scope, strict=True))
-            and self.virtual == prior.virtual
+            and virtual == prior.virtual
             and (not prior.sealed or entry_id in prior.entries)
         ):
             if not prior.sealed:
                 prior.entries.add(entry_id)
             task = prior.task
         else:
-            wave = _ScheduleWave(scope, self.virtual, entry_id)
+            wave = _ScheduleWave(scope, virtual, entry_id)
 
             async def project_wave():
                 # One loop turn collects ready callers without a timer or TTL.

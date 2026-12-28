@@ -21,6 +21,7 @@ NATIVE_REMOVALS_SCHEMA = (
 )
 NATIVE_REMOVAL_LIMIT = 1024
 LIMIT = 20_000
+CAPACITY_REFUSED = "attribution_capacity"
 _CATEGORY_ONLY_MOVES = frozenset({"move", "move_original", "rotation_move"})
 _PURGE_ACTIONS = frozenset({"purge", "purge_selected", "rotation_purge", "rotation_purge_selected"})
 _BOARD_RECORD_ACTIONS = ("create", "delete", "move", "overwrite", "rename", "restore", "set_tags")
@@ -148,13 +149,17 @@ def commit(connection, scope, result=None):
         if action in _LIBRARY_ONLY or action in _PURGE_ACTIONS:
             # These operations keep their authorized receipts independently.
             return
-        if (
-            action == "publish"
-            and connection.execute("SELECT 1 FROM main.entries WHERE id=?", (subject,)).fetchone()
-            is None
-        ):
-            # An out-of-order capture may be inserted and evicted in one commit.
-            return
+        embedded = None
+        if action == "publish":
+            capture = connection.execute(
+                "SELECT actor FROM main.entries WHERE id=?", (subject,)
+            ).fetchone()
+            if capture is None:
+                # An out-of-order capture can be inserted and evicted in one commit.
+                return
+            embedded = capture[0]
+            if embedded is not None and embedded != actor:
+                _fail()
         if (
             creator is not None
             and connection.execute(
@@ -166,7 +171,10 @@ def commit(connection, scope, result=None):
             # Replaying a receipt never reaches this mutation hook. A new create
             # must not recycle a removed schedule identity and inherit its actor.
             _fail()
-        store.write(connection, scope, action, subject, actor)
+        # An embedded publisher already travels with the capture and its hash.
+        # The independently reviewed last saver still needs its own stamp.
+        if embedded is None:
+            store.write(connection, scope, action, subject, actor)
         if saver is not None:
             saver_actor, saved = saver
             if not valid_actor(saver_actor):
@@ -307,8 +315,13 @@ class AttributionStore:
             if not valid_actor(existing[0]):
                 _fail()
             return
-        if connection.execute("SELECT count(*) FROM actor_metadata.actions").fetchone()[0] >= LIMIT:
+        count = connection.execute("SELECT count(*) FROM actor_metadata.actions").fetchone()[0]
+        if count > LIMIT:
             _fail()
+        if count == LIMIT:
+            # The enclosing transaction rolls back. This is a valid full store,
+            # so exact originals and reads must still be admitted.
+            raise LibraryStorageError(CAPACITY_REFUSED)
         connection.execute(
             "INSERT INTO actor_metadata.actions VALUES(?,?,?,?)", (scope, action, subject, actor)
         )

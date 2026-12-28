@@ -188,6 +188,24 @@ test('Note inline Schedule uses the real checkpoint owner and recovers a lost re
   assert.deepEqual(requests.slice(-2).map(request=>request.op),['list','create']);
 });
 
+for(const product of ['Flagship','Note'])test(product+' inline scheduling rechecks transition options after a held list read',async()=>{
+  const wait=deferred(),draft=new Draft({},product),target={entry_id:'native',product,publication_mode:'direct'};
+  const options={strategy:'column',step_size:1},sent=[];
+  const note=product==='Note'?{active:true,physicalTarget:target,generation:1,canBrowse:true,canSchedule:true}:null;
+  const workspace={entryId:target.entry_id,_hass:{connection:{},user:{id:'inline-admin'}},draft,notePlayground:note,
+    capabilities:{boards:note?[]:[target],note_boards:note?[target]:[]},session:{canSend:true},
+    readTransition:()=>options,isConnected:true,error:{},update(){}};
+  const panel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,scheduledMode:true,epoch:0,dialog:{open:false},
+    inlineFields:{local:{value:'2027-01-01T12:00',reportValidity:()=>true},repeat:{value:'once'}},
+    client:{generation:0,list:()=>wait.promise,change(payload){sent.push(payload);}}});
+  const creating=panel.createInline();options.step_size=2;
+  wait.resolve({state:'ready',store_id:identity,generation:1});
+  await creating;
+  assert.deepEqual(sent,[]);assert.ok(workspace.error.textContent);assert.equal(panel.working,false);
+  await panel.createInline();assert.equal(sent.length,1);
+  assert.equal(sent[0].definition.options.step_size,2);
+});
+
 test('Retired Note inline Schedule reads cannot dispatch after a draft edit or product switch',async()=>{
   for(const mode of ['draft','switch','authority']){
     const draft=new Draft({A:'A'},'Note'),local={value:'2027-01-01T12:00',reportValidity:()=>true},wait=deferred();
@@ -268,5 +286,6 @@ test('Quiet-hours refusal never silently retries and a subsequent explicit reque
   const hass={connection,user:{is_admin:true,id:'test'},callWS:async command=>{calls.push(command);if(calls.length===1)throw Object.assign(new Error('synthetic refusal'),{code:'quiet_hours'});return {publish_status:'acknowledged',operation:command.operation};}};
   const session=new BoardSession(()=>{});await session.connect(hass,'synthetic',new Set(['Blank','A']));callbacks[0]({sequence:1,state:{current:message(),read_success:true,stale:false,publish_status:'idle',readback_status:'idle'}});
   const draft=new Draft({A:'A'});await session.send(draft);assert.equal(calls.length,1);assert.equal(session.quietBlocked,true);assert.match(session.notice,/blocked/);
-  await session.send(draft,undefined,{quiet_override:true});assert.equal(calls.length,2);assert.equal(calls[1].quiet_override,true);assert.equal(session.quietBlocked,false);session.disconnect();
+  await session.send(draft,undefined,{quiet_override:true});assert.equal(calls.length,1);
+  await session.send(draft,undefined,{},{confirm:async()=>true});assert.equal(calls.length,2);assert.equal(calls[1].quiet_override,true);assert.equal(session.quietBlocked,false);session.disconnect();
 });

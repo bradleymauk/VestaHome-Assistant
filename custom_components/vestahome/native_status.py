@@ -151,7 +151,7 @@ class NativeStatus(DataUpdateCoordinator[StatusProjection]):
                         if self.current() and note.visibility_epoch == epoch
                         else {}
                     )
-                if read.connected is not None and self.entry.entry_id not in read.targets.values():
+                if read.roster is not None and read.roster.portable(self.entry.entry_id) is None:
                     return {}
                 stamp = board_visibility_stamp(self.hass, self.entry.entry_id)
                 next_due, all_paused, current_start = await read.schedule_status(

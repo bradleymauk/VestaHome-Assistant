@@ -14,13 +14,6 @@ export function libraryReadCurrent(owner,admitted){
     &&sameAuthority(client.hass)&&client.hass?.connection?.connected!==false&&admitted();
 }
 
-// Both Rotation surfaces borrow the same Note board review authority.
-export function noteLibraryPageScope(records){
-  const page=records.reviewPage;
-  if(!page||page.connection!==records.client.generation)return null;
-  return {generation:page.generation,authority:{collection:page.collection,policy_revision:page.revision}};
-}
-
 export function isPresentationAttached(owner,dialog){
   return owner.workspace.isConnected!==false&&owner.workspace._hass?.connection?.connected!==false&&dialog?.open!==false;
 }

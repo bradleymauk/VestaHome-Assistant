@@ -131,6 +131,7 @@ class UnavailableNoteStore:
     async_load_preferences = async_load
     async_load_for_dispatch = async_load
     async_load_schedule_read = async_load
+    async_load_schedule_edit = async_load
     async_read_current_original = async_load
 
 
@@ -256,8 +257,21 @@ class NoteHistoryStore:
 
         return await self._execute(partial(self._repository._run, load, prepare=self._prepare))
 
-    def _remember(self, payload, data):
-        self._observed = (deepcopy(payload), data["schedules"] if data is not None else [])
+    async def async_load_schedule_edit(self, entry, operation):
+        """Keep the exact read scope so the commit can recheck its witnesses."""
+        edit = (entry, operation)
+
+        def load(connection, state):
+            return self._read(connection, state, edit=edit)
+
+        payload, _, data = await self._execute(
+            partial(self._repository._run, load, prepare=self._prepare)
+        )
+        self._remember(payload, data, edit)
+        return data
+
+    def _remember(self, payload, data, edit=None):
+        self._observed = (deepcopy(payload), data["schedules"] if data is not None else [], edit)
 
     async def async_save_with_history(
         self,
@@ -277,9 +291,9 @@ class NoteHistoryStore:
     ):
         if "receipts" in data:
             raise HistoryError("invalid_history_store")
-        NotePlayground.validate_storage(data, original=original)
-        expected = (publication_base, []) if publication_base is not None else self._observed
-        previous, previous_rows = expected or (None, [])
+        expected = (publication_base, [], None) if publication_base is not None else self._observed
+        previous, previous_rows, edit = expected or (None, [], None)
+        NotePlayground.validate_storage(data, original=original, schedule_metadata=edit is not None)
         previous_data = previous or {}
         previous_schedule_revision = (
             NotePlayground.schedule_revision(previous_data) if previous is not None else 0
@@ -328,8 +342,11 @@ class NoteHistoryStore:
                 state,
                 rotations=hiding or reservation is not None or check_reservations,
                 include_originals=dispatch_due is None,
+                edit=edit,
             )
             if expected is None or previous != expected[0]:
+                raise HistoryError("stale_note_history_state")
+            if edit is not None and ledger["note_entries"] != previous_rows:
                 raise HistoryError("stale_note_history_state")
             try:
                 paused = self._schedule_ledger.apply_virtual_note_change(
@@ -340,6 +357,7 @@ class NoteHistoryStore:
                     hiding=hiding,
                     reservation=reservation,
                     due=dispatch_due,
+                    editing=edit is not None,
                 )
             except ScheduleError as error:
                 if error.code == "stale_note_history_state":
@@ -406,9 +424,15 @@ class NoteHistoryStore:
 
         self._repository._run(initialize, write=True, prepare=self._prepare)
 
-    def _read(self, connection, state, *, rotations=False, include_originals=True):
+    def _read(self, connection, state, *, rotations=False, include_originals=True, edit=None):
         payload = read_note_state(connection, state)
         data = payload or {}
+        if edit is not None:
+            try:
+                ledger = self._schedule_ledger.read_note_editor(connection, *edit)
+            except ScheduleError:
+                raise HistoryError("invalid_note_schedule_ledger") from None
+            return payload, ledger, _bound_note_data(data, ledger, schedule_metadata=True)
         ledger = self._read_ledger(
             connection, rotations=rotations, include_originals=include_originals
         )

@@ -3,7 +3,8 @@ import {noteBoardIdentity,VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_WORKSPACE
 import {Draft,validateMessage} from './editor.js';
 import {sha256} from './sha256.js';
 import {captureBrowserAuthority} from './record-read-scope.js';
-import {settleReviewedOriginal,readOriginalCheckpoint,requireOriginalCheckpoint,forgetOriginalCheckpoint,directPublication} from './original-checkpoint.js';
+import {settleReviewedOriginal,readOriginalCheckpoint,requireOriginalCheckpoint,forgetOriginalCheckpoint} from './original-checkpoint.js';
+import {BoardSession} from './session.js';
 
 // The workspace owns controls and layout. This owner fences the exact Note
 // session and uses the same revision-checked current and send operations.
@@ -22,7 +23,6 @@ export class NotePlayground {
     this.generation=0;
     this.observationRevision=0;
     this.originals=new Map();
-    this.directQuiet=new Set();
   }
 
   get available() {
@@ -31,7 +31,7 @@ export class NotePlayground {
   }
 
   get canBrowse() {return this.active&&this.available;}
-  get ready() {return this.canBrowse;}
+  get ready() {return this.canBrowse&&(!this.isDirectPhysical||Boolean(this.directSession?.ready));}
   get busy() {return Boolean(this.pending);}
   get canRefresh() {return this.canBrowse&&!this.pending;}
   get isDirectPhysical() {return this.physicalTarget?.publication_mode==='direct';}
@@ -40,12 +40,13 @@ export class NotePlayground {
     &&(!this.physicalTarget||this.isDirectPhysical||Boolean(this.physicalTarget.shared_board));}
   get canPublish() {return this.canRefresh&&this.canSchedule&&!this.original()
     &&(!this.physicalTarget||(this.isDirectPhysical
-      ?!this.requiresDirectPublicationReview:Boolean(this.publicationClient())));}
-  get directTargetKey() {return JSON.stringify([this.getHass()?.user?.id,this.physicalTarget?.entry_id]);}
-  get directPublication(){return directPublication(this.getHass(),this.physicalTarget?.entry_id,'Note');}
-  get requiresDirectPublicationReview(){return this.isDirectPhysical&&Boolean(this.directPublication.pending());}
+      ?this.directSession?.canSend:Boolean(this.publicationClient())));}
   get visibleSnapshot() {return this.canBrowse&&this.snapshot?.visible===true?this.snapshot:null;}
   get canCopy() {return Boolean(this.visibleSnapshot);}
+  get currentFrame(){
+    const snapshot=this.visibleSnapshot;
+    return snapshot&&{version:1,rows:3,columns:15,bits:Array.from({length:3},(_,row)=>snapshot.bits.slice(row*15,(row+1)*15))};
+  }
 
   captureAdmission(hass) {
     const generation=this.generation,connection=hass.connection,user=hass.user.id;
@@ -82,6 +83,7 @@ export class NotePlayground {
   updatePhysicalTarget(target){
     const selected=this.physicalTarget;
     if(!selected||!target||selected.entry_id!==target.entry_id||selected.shared_board!==target.shared_board)return false;
+    if((target.publication_mode==='direct')!==this.isDirectPhysical)return false;
     Object.assign(selected,target);
     return true;
   }
@@ -89,10 +91,42 @@ export class NotePlayground {
   open() {
     if(!this.available||this.active)return;
     this.active=true;
+    if(this.isDirectPhysical)return this.openDirect();
     return this.refresh();
   }
 
+  // The same target stream as Flagship observes status-only changes. Opening
+  // a Note or receiving an ACK must not supersede a pending device readback.
+  async openDirect(){
+    if(!this.canBrowse||!this.isDirectPhysical)return false;
+    const target=this.physicalTarget;
+    this.directSession?.disconnect();
+    this.currentReadFailed=true;
+    this.pending=true;
+    const session=this.directSession=new BoardSession(()=>{
+      if(this.directSession!==session)return;
+      const state=session.state;
+      this.pending=this.publishing=session.busy;
+      this.currentReadFailed=!session.ready||!state?.read_success||state.stale;
+      if(!state)this.snapshot=undefined;
+      else if(!this.currentReadFailed&&state!==this.observedDirect){
+        this.observedDirect=state;
+        this.snapshot={bits:state.current.bits.flat(),visible:true,appearance:target.appearance};
+      }
+      this.notice=session.notice;
+      this.changed();
+    });
+    this.changed();
+    await session.connect(this.getHass(),target.entry_id,this.values,{product:'Note',retry:true});
+    if(this.directSession===session&&this.pending&&!session.busy){this.pending=false;this.changed();}
+    if(this.directSession!==session||!session.ready)return false;
+    if(session.pendingPublication)return session.refresh(null,{cached:true});
+    return !this.currentReadFailed;
+  }
+
   close() {
+    this.directSession?.disconnect();
+    this.directSession=this.observedDirect=null;
     this.generation++;
     this.active=this.pending=this.publishing=false;
     this.snapshot=this.notice=undefined;
@@ -141,7 +175,8 @@ export class NotePlayground {
     if(!this.canRefresh)return;
     if(this.physicalTarget){
       if(this.original())return this.recoverPhysical(confirmMissing);
-      if(this.isDirectPhysical)return this.refreshDirectPhysical(confirmMissing);
+      if(this.isDirectPhysical)return this.directSession.refresh(confirmMissing
+        ?state=>confirmMissing({kind:'uncertain',target:this.physicalTarget,frame:state.current}):null);
       return this.readPhysical(true);
     }
     const original=this.original();
@@ -150,6 +185,7 @@ export class NotePlayground {
 
   async refreshObserved(options={}) {
     if(!this.canRefresh||this.original())return false;
+    if(this.isDirectPhysical)return this.ready;
     if(this.physicalTarget)return this.readPhysical(false);
     return this.request('current',undefined,null,null,true,{options,previous:this.snapshot});
   }
@@ -214,8 +250,16 @@ export class NotePlayground {
 
   publish(options={},transitionCurrent=()=>true) {
     if(!this.canPublish)return;
-    if(this.physicalTarget)return this.isDirectPhysical
-      ?this.publishDirectPhysical(options,transitionCurrent):this.publishPhysical(options,transitionCurrent);
+    if(this.isDirectPhysical){
+      const target=this.physicalTarget,draft=this.draft,observation=this.observationRevision;
+      const admitted=this.captureAdmission(this.getHass());
+      return this.directSession.send(draft,options.strategy,options,{
+        confirm:review=>this.reviewPhysical({...review,target}),
+        reviewCurrent:()=>admitted()&&this.physicalTarget===target&&this.isDirectPhysical
+          &&this.draft===draft&&observation===this.observationRevision&&transitionCurrent(),
+      });
+    }
+    if(this.physicalTarget)return this.publishPhysical(options,transitionCurrent);
     if(this.usesSharedExecution())return this.publishConnectedVirtual(options,transitionCurrent);
     const user=this.getHass().user.id;
     const frame=this.draft.message(),message=JSON.stringify(frame);
@@ -266,76 +310,6 @@ export class NotePlayground {
     return target?`vestahome.physical-publication.${user}.${target}`:null;
   }
 
-  async refreshDirectPhysical(confirmMissing){
-    if(!this.requiresDirectPublicationReview)return this.readPhysical(true);
-    const target=this.physicalTarget,admitted=this.captureAdmission(this.getHass()),generation=this.generation;
-    const current=()=>admitted()&&target===this.physicalTarget&&this.isDirectPhysical;
-    this.pending=true;this.changed();
-    try{
-      const original=await this.directPublication.check(current);
-      if(!current()||!await this.readPhysical(true,{holdPending:true})||!current())return false;
-      const known=['published','blocked'].includes(original.state);
-      this.notice=known?(original.state==='published'?'Original publication confirmed.':'Original publication blocked.')
-        :'Current was refreshed. The previous delivery outcome is unknown.';
-      const observation=this.observationRevision,reviewed=this.snapshot;
-      await this.directPublication.resolve(original,()=>current()&&observation===this.observationRevision,confirmMissing&&(()=>{
-        const frame={version:1,rows:3,columns:15,bits:Array.from({length:3},(_,i)=>reviewed.bits.slice(i*15,(i+1)*15))};
-        return confirmMissing({kind:'uncertain',target,frame});
-      }));
-      return current();
-    }catch{
-      if(current())this.notice='The publication outcome is unavailable. Refresh to check it again.';
-      return false;
-    }finally{
-      if(generation===this.generation&&target===this.physicalTarget){this.pending=false;this.changed();}
-    }
-  }
-
-  async publishDirectPhysical(options,transitionCurrent){
-    const hass=this.getHass(),target=this.physicalTarget,key=this.directTargetKey;
-    const admitted=this.captureAdmission(hass),draft=this.draft,revision=draft.revision;
-    const current=()=>admitted()&&this.physicalTarget===target&&this.isDirectPhysical;
-    const reviewed=()=>current()&&this.draft===draft&&draft.revision===revision&&transitionCurrent();
-    const frame=draft.message(),quiet=this.directQuiet.has(key);
-    const generation=this.generation;
-    let acknowledged=false,dispatched=false;
-    this.publishing=this.pending=true;
-    this.changed();
-    try{
-      if(quiet&&!await this.reviewPhysical({kind:'quiet',target,frame}))return false;
-      if(!reviewed())return false;
-      dispatched=true;
-      await this.directPublication.send({type:'vestahome/send',product:'Note',entry_id:target.entry_id,
-        message:JSON.stringify(frame),...options,...(quiet?{quiet_override:true}:{})},current);
-      this.directQuiet.delete(key);
-      acknowledged=true;
-    }catch(error){
-      if(error?.code==='checkpoint_unavailable'){
-        if(current())this.notice=error.message;
-      }else if(!dispatched){
-        if(current())this.notice='The publication review could not be confirmed.';
-      }else if(error?.code==='quiet_hours'){
-        this.directQuiet.add(key);
-        if(current())this.notice='Quiet Hours blocked publication. Choose Publish to review a one-publication override.';
-      }else if(['connected_policy_required','target_unavailable','board_unavailable','invalid_request','invalid_message','invalid_transition'].includes(error?.code)){
-        if(current())this.notice=error.code==='connected_policy_required'
-          ?'Shared execution is active. Reopen the workspace to verify this Note’s binding.'
-          :'The Note publication was blocked. Refresh Current before continuing.';
-      }else if(current())this.notice='Delivery was not confirmed. Refresh Current before deciding whether to publish again.';
-    }finally{
-      if(this.active&&this.generation===generation&&this.physicalTarget===target){
-        this.publishing=this.pending=false;
-        this.changed();
-      }
-    }
-    if(!acknowledged||!current())return false;
-    const refreshed=await this.readPhysical(true);
-    if(current()){
-      this.notice=refreshed?'Published to the physical Note.':'The Note acknowledged publication. Current could not be refreshed.';
-      this.changed();
-    }
-    return true;
-  }
 
   async publishPhysical(options={},transitionCurrent=()=>true){
     const hass=this.getHass(),client=this.publicationClient(),target=this.physicalTarget;
@@ -405,7 +379,7 @@ export class NotePlayground {
       if(!current())return false;
       if(fresh&&this.original()&&confirmMissing){
         const reviewed=this.snapshot,observation=this.observationRevision;
-        const frame={version:1,rows:3,columns:15,bits:Array.from({length:3},(_,row)=>reviewed.bits.slice(row*15,(row+1)*15))};
+        const frame=this.currentFrame;
         const valid=()=>current()&&this.original()===original&&observation===this.observationRevision;
         if(await settleReviewedOriginal({current:valid,confirm:()=>confirmMissing({kind:'uncertain',target,frame}),
           read:async()=>{

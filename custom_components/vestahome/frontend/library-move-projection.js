@@ -1,3 +1,5 @@
+import {sortLibraryRecordDates} from './library-record-rotation-reader.js';
+
 // A classified generation is useful for presentation only. It must never
 // stand in for the live policy or record proof required by a write.
 const stamp=value=>typeof value==='string'&&/^(0|[1-9][0-9]{0,18})$/.test(value)&&BigInt(value)<2n**63n;
@@ -170,6 +172,14 @@ function projectBoardMovePresentation(previous,categories,category,savedId,gener
 
 // Both products can retain an authenticated page only if the delta supplies
 // its metadata and any existing continuation still describes the same window.
+// Only verified intervals preserving membership and order may advance these
+// anchors. A stale cursor invalidates the entire retained set, including Back.
+export function rebaseBoardCursors(cursors,base,generation,scope){
+  if(cursors.some(cursor=>cursor&&(cursor.generation!==base.generation||cursor.collection_id!==base.collection
+    ||scope&&(cursor.scope?.length!==scope.length||scope.some((part,index)=>part!==cursor.scope[index])))))return null;
+  return cursors.map(cursor=>cursor?{...cursor,generation}:null);
+}
+
 export function projectBoardPeerWindow(previous,categories,generation,delta,{category,savedId,trashed,hasContinuation}){
   if(delta?.renames){
     const entries=trashed?previous:projectBoardRenameWindow(previous,delta.renames);
@@ -208,6 +218,43 @@ export function retainedRotationMovePreview(previous,row){
   return {...row,definition,occurrences};
 }
 
+// A verified move changes only membership and revision. Reuse the admitted
+// metadata, including ownership, rather than trusting an optional wire delta.
+// A partial destination has no proof of the arriving row's sort position.
+export function projectSavedBoardMove(boards,scope,receipt,journal,moved,destination){
+  const page=boards.pageScope,categories=boards.categoryPage;
+  if(page?.generation!==scope.generation||page.authority?.collection!==scope.collection||
+    page.authority.policy_revision!==scope.policyRevision||categories?.generation!==scope.generation)return null;
+  const baseline=new Map(categories.entries.map(row=>[row.id,row.active_count]));
+  if(boards.savedId&&!baseline.has(boards.savedId))baseline.set(boards.savedId,categories.counts?.saved_active);
+  if(categories.next_cursor||!stamp(baseline.get(moved.category_id))||baseline.get(moved.category_id)==='0'
+    ||!stamp(baseline.get(destination)))return null;
+  // A held row render can lag several receipts. Advance this page by exactly
+  // one receipt without including later journal entries in its counts.
+  const counts=journal.counts('boards',scope.generation,baseline,receipt.generation);
+  const next={...categories,generation:receipt.generation,
+    entries:categories.entries.map(row=>({...row,active_count:counts.get(row.id)}))};
+  if(categories.counts&&counts.has(boards.savedId))
+    next.counts={...categories.counts,saved_active:counts.get(boards.savedId)};
+  const previous=boards.pageEntries,category=page.category_id;
+  const prior=previous.find(row=>row.id===moved.id);
+  const complete=boards.completeBoardWindow;
+  const label=categories.entries.find(row=>row.id===destination)?.name??(destination===boards.savedId?'Saved':null);
+  const current=prior??moved;
+  if(prior&&(prior.revision!==moved.revision||prior.category_id!==moved.category_id))return null;
+  const updated=projectPeerBoardMove(current,{...receipt.references[0],category_id:destination});
+  if(!updated)return null;
+  const row={...updated,category_name:label};
+  let entries=previous;
+  if(prior)entries=category&&category!==destination?previous.filter(entry=>entry!==prior)
+    :previous.map(entry=>entry===prior?row:entry);
+  else if(category===destination){
+    if(!complete||baseline.get(destination)!==String(previous.length))return null;
+    entries=sortLibraryRecordDates([...previous,row],'captured_utc');
+  }else if(!category||category===moved.category_id)return null;
+  return {previous,entries,categories:next,complete};
+}
+
 // One journal per admitted move. Entries arrive only after the writer has
 // verified the receipt. Views project newer memberships onto their own page.
 export class LibraryMoveProjection {
@@ -218,11 +265,11 @@ export class LibraryMoveProjection {
   record(prior,destination,generation){
     this.receipts.set(generation+':'+prior.id,{prior,destination,generation});
   }
-  counts(kind,generation,baseline){
+  counts(kind,generation,baseline,through=null){
     if(kind!==this.kind||generation==null)return null;
     const counts=new Map(baseline);
     for(const {prior,destination,generation:revision}of this.receipts.values()){
-      if(BigInt(revision)<=BigInt(generation))continue;
+      if(BigInt(revision)<=BigInt(generation)||through!==null&&BigInt(revision)>BigInt(through))continue;
       for(const [id,change]of [[prior.category_id,-1n],[destination,1n]]){
         const value=counts.get(id);
         if(value!=null&&BigInt(value)+change>=0n)counts.set(id,String(BigInt(value)+change));
@@ -231,10 +278,7 @@ export class LibraryMoveProjection {
     return counts;
   }
   projectRotations(rows,generation){
-    return this.projectRows('rotations',rows,generation);
-  }
-  projectRows(kind,rows,generation){
-    if(this.kind!==kind)return rows;
+    if(this.kind!=='rotations')return rows;
     const changes=new Map();
     for(const change of this.receipts.values()){
       if(BigInt(change.generation)>BigInt(generation))changes.set(change.prior.id,change);

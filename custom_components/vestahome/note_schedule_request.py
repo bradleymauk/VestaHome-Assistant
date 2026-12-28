@@ -1,7 +1,6 @@
 """Product-specific schedule admission behind the shared schedule endpoint."""
 
 import hashlib
-from datetime import UTC, datetime
 
 from .domain.assistant_playground import (
     ASSISTANT_PLAYGROUND_NOTE_NAME,
@@ -34,14 +33,7 @@ def connected_note_snapshot(
             generation=str(generation),
         )
     entries = []
-    reasons = (
-        ("clock_gap", "invalid_local_time"),
-        ("schedule_conflict", "schedule_conflict"),
-        ("quiet_blocked", "quiet_hours"),
-    )
     for row in result["entries"]:
-        reason = next((label for field, label in reasons if row.get(field)), "")
-        editable = result["visible"] and row["state"] != "missed"
         ownership = row.get("ownership", {})
         group = ownership.get("group")
         attribution = schedule_author(
@@ -72,9 +64,9 @@ def connected_note_snapshot(
                 target_id=VIRTUAL_NOTE_SCHEDULE_STORE_ID,
                 series_id=row.get("series") or row["id"],
                 revision=max(1, generation),
-                reason=reason,
-                can_edit=editable and row["can_edit"],
-                can_retime=editable and row["can_retime"],
+                reason=row.get("reason", ""),
+                can_edit=row["can_edit"],
+                can_retime=row["can_retime"],
                 quiet_conflict=row.get("quiet_conflict", False),
                 quiet_approved=row.get("quiet_approved", False),
                 **attribution,
@@ -165,6 +157,7 @@ async def execute_note_schedule(
     admission,
     *,
     actor_id,
+    clock,
     before_commit=None,
     access=None,
     private=None,
@@ -219,7 +212,7 @@ async def execute_note_schedule(
         result = await owner.change_schedule(
             generation,
             op,
-            datetime.now(UTC),
+            clock(),
             row_id=command.get("id"),
             row_ids={row["id"] for row in entries} if entries is not None else None,
             local=fields.get("local", command.get("local")),

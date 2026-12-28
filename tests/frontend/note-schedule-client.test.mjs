@@ -50,6 +50,37 @@ test('reviewed virtual Note actions use the connected Schedule carrier and recov
   assert.equal(calls[5][1].operation,operation);
 });
 
+test('Provisioning leaves a native Note receipt readable but refreshes only through shared policy',async()=>{
+  const store=VIRTUAL_NOTE_SCHEDULE_STORE_ID,collection=crypto.randomUUID(),calls=[];
+  const shared=result=>({payload:JSON.stringify({version:2,result})});
+  let provisioned=false;
+  const hass={connection:{},user:{id:'provisioned-admin',is_admin:true},callWS:async wire=>{
+    if(wire.action==='status')return {connected:provisioned,shared_execution:provisioned};
+    const request=JSON.parse(wire.payload);
+    calls.push([wire.type,request]);
+    if(request.op==='list'&&!provisioned)return {payload:JSON.stringify({
+      revision:4,entries:[row],target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,visible:true})};
+    if(request.op==='delete'){provisioned=true;throw Error('Lost reply');}
+    if(request.op==='original')return {payload:JSON.stringify({revision:5,receipt:{request_id:operation,revision:5}})};
+    if(request.op==='policy')return shared({collection,generation:'0',policy_revision:'2',role:null,group:null});
+    assert.equal(request.op,'schedules');
+    return shared({collection,generation:'5',entries:[],state:'ready',store_id:store,executor:store,
+      targets:[],time_zone:'UTC',policy_revision:'2'});
+  }};
+  const first=new ScheduleClient(()=>hass,new Set(['Blank']));
+  const page=await first.list({note:true});
+  await assert.rejects(first.change({op:'delete',id,confirm:true,store_id:page.store_id,
+    generation:page.generation,request_id:operation},{page}));
+  const reloaded=new ScheduleClient(()=>hass,new Set(['Blank']));
+  await reloaded.list({note:true});
+  assert.equal((await reloaded.reconcile({note:true})).collection,collection);
+  assert.equal(reloaded.pendingNoteSchedule,null);
+  assert.deepEqual(calls.filter(([type])=>type==='vestahome/schedules').map(([,request])=>request.op),
+    ['list','delete','original']);
+  assert.deepEqual(calls.at(-4),['vestahome/schedules',{product:'Note',op:'original',store_id:store,operation}]);
+  assert.deepEqual(calls.slice(-3).map(([,request])=>request.op),['policy','schedules','policy']);
+});
+
 test('Virtual Note Schedule retires a held list and rejects a lower generation for the same authority',async()=>{
   const envelope=revision=>({payload:JSON.stringify({revision,entries:[row],target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,visible:true})});
   let release,first=true,revision=2;

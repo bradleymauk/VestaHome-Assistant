@@ -69,7 +69,7 @@ async def native_virtual_note_publication(
         },
         actor,
         check,
-        publisher=user_id,
+        publisher=ASSISTANT_ACTOR,
         admission=admission,
         activity_context=CONTEXT.get(),
         rotation_options=transition,

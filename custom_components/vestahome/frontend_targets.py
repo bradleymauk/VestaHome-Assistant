@@ -1,8 +1,8 @@
 """Local presentation identities from trusted native bindings, never name guesses."""
 
-from .domain.assistant_playground import assistant_playground_identity
 from .domain.library import LibraryError
 from .domain.shared_settings import SharedSettingsError
+from .target_roster import capture_roster
 
 
 def shared_execution_required(owner):
@@ -66,31 +66,9 @@ def native_target_identities(hass):
     if participant is None:
         return {}
     try:
-        bindings = participant.host.current_bindings()
-    except SharedSettingsError:
+        settings = getattr(owner, "shared_settings", None)
+        if settings is not None and (settings.host.closed or settings.host.paused):
+            return {}
+        return capture_roster(owner, participant.host.current_bindings()).reverse
+    except SharedSettingsError, LibraryError:
         return {}
-    result = {}
-    duplicate = set()
-    for portable in bindings.available:
-        native = bindings.native[portable]
-        if native in result:
-            duplicate.add(native)
-        result[native] = portable
-    settings = getattr(owner, "shared_settings", None)
-    provider = getattr(owner, "assistant_playground", None)
-    if (
-        settings is not None
-        and provider is not None
-        and not settings.host.closed
-        and not settings.host.paused
-    ):
-        virtual = provider()
-        if virtual is not None:
-            if (
-                virtual.identity != assistant_playground_identity(settings.host.store.context[0])
-                or virtual.identity in bindings.native
-                or virtual.native in bindings.native.values()
-            ):
-                return {}
-            result[virtual.native] = virtual.identity
-    return {native: portable for native, portable in result.items() if native not in duplicate}

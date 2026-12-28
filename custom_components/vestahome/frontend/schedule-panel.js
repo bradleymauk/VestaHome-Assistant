@@ -1,4 +1,4 @@
-import {isNoteRotationSchedule} from './connected-schedule-writer.js';
+import {beginWorkflowTiming} from './workflow-timing.js';
 // Actual product scheduling UI. Synthetic review may replace transport, never rows.
 import {validateMessage,validNoteTransitionOptions} from './editor.js';
 import {RotationCarousel,rotationTimingCaption} from './rotation-components.js';
@@ -15,7 +15,7 @@ import {dialogChrome,savedFeedback,clearSavedFeedback,restoreActionFocus,confirm
 import {friendlyScheduleTime} from './date-display.js';
 import {authorBadge,appendAuthorPreview,ASSISTANT_AUTHOR} from './author-badge.js';
 import {ConnectedScheduleReader,connectedScheduleRow,connectedVirtualNoteCommand,exchangeSchedulePayload,requireScheduleGeneration,validScheduleId,validScheduleLocal,validScheduleRecurrence} from './connected-schedule-reader.js';
-import {ConnectedScheduleWriter,ScheduleOriginalCheckpoint,recoverScheduleChange,settleScheduleChange} from './connected-schedule-writer.js';
+import {ConnectedScheduleWriter,ScheduleOriginalCheckpoint,isNoteRotationSchedule,missedSeriesSnapshot,recoverScheduleChange,scheduleEditMode,settleScheduleChange} from './connected-schedule-writer.js';
 import {SharedQuietHoursClient,QUIET_TEXT as Q} from './shared-quiet-hours-client.js';
 import {reviewScheduleQuietHours} from './quiet-schedule-review.js';
 import {observeQuietly} from './quiet-observation.js';
@@ -99,8 +99,6 @@ const object=value=>value&&typeof value==='object'&&!Array.isArray(value);
 function immutable(value){if(value&&typeof value==='object'){for(const child of Object.values(value))immutable(child);Object.freeze(value);}return value;}
 export function connectedScheduleOwnership(entry){return entry.redacted?UI_LABELS.ConnectedScheduleRedacted:entry.own_group?ASSISTANT_AUTHOR:'Shared schedule';}
 const EDIT_SCHEDULE=UI_LABELS.ScheduleEdit;
-const canEditSchedule=(page,entry)=>entry.state!=='claimed'&&(!page.note||(entry.can_retime===true||entry.can_edit!==false&&!entry.redacted)&&entry.state!=='missed'&&Boolean(page.targets.length))
-  &&(!page.connected||entry.can_edit||entry.can_retime===true);
 const canGroupScheduleCancellation=page=>Boolean(page?.connected||page?.note);
 const usesSharedScheduleExecution=status=>status?.shared_execution??status?.connected;
 const nativePolicyAvailable=page=>page?.state==='ready'&&!page.connected&&!page.collection&&!page.note&&page.quiet;
@@ -146,6 +144,12 @@ export class ScheduleClient {
         &&(value.collection===undefined||validScheduleId(value.collection))&&Number.isSafeInteger(value.revision)&&value.revision>=0,
       value=>[value.request_id,value.revision,value.collection].join("/"),220);}
   get pending(){return this.writer.pending||this.localOriginals.pending;}
+  static pendingFor(client,scope){
+    // The virtual view includes its Board ledger and installation schedules.
+    // Only the matching writer can reconcile each retained operation.
+    if(scope==='virtual-boards'&&client.pendingNoteSchedule)return client.pendingNoteSchedule;
+    return scope==='physical-target'&&client.connected?client.writer.pending:client.pending;
+  }
   pendingOriginal(note){return note?this.pendingNoteSchedule:this.pending;}
   reconcile({note=false,current=()=>true,reviewed=null}={}){
     if(note)return this.recoverNoteSchedule(current,reviewed);
@@ -266,10 +270,13 @@ export class ScheduleClient {
     const useShared=usesSharedScheduleExecution(status);
     return active()&&!this.connected&&(page.note?useShared!==true:useShared===false);
   }
-  async change(payload,{page,current=()=>true}={}){
-    require(current());
+  async change(payload,{page,current=()=>true,review}={}){
+    const admit=()=>{require(current());review?.();return true;};
+    admit();
+    if(page&&!page.connected&&['edit','retime'].includes(payload.op))
+      require(scheduleEditMode(page,page.entries.find(row=>row.id===payload.id))===payload.op);
     if(page?.note)return this.writeNoteSchedule(page,payload,current);
-    if(this.connected)return this.writer.change(payload);
+    if(this.connected)return this.writer.change(payload,admit);
     if(this.pending)throw fail('schedule_action_pending');
     const command=immutable(structuredClone(payload)),key=this.localOriginals.key;
     // Match ScheduleStore.encode (ASCII JSON, including UTF-16 surrogate pairs).
@@ -311,7 +318,7 @@ export class ScheduleClient {
   }
 
   async writeNoteSchedule(page,payload,current) {
-    if(this.pendingNoteSchedule)throw pendingScheduleOriginal();
+    if(ScheduleClient.pendingFor(this,'virtual-boards'))throw pendingScheduleOriginal();
     const key=this.noteCheckpointKey;
     const authority=captureBrowserAuthority(this.getHass()),generationAtDispatch=this.generation;
     const admitted=()=>current()&&generationAtDispatch===this.generation&&authority(this.getHass());
@@ -394,17 +401,21 @@ export class ScheduleClient {
           ...(original.collection?{collection:original.collection}:{})},admitted);
         if(reply!==null&&reply.collection!==original.collection)throw pendingScheduleOriginal();
         const read=this.reader.startList(admitted);
-        const page=this.readNotePage(original.collection
+        // A native receipt remains actor-bound after provisioning. Its replacement
+        // list must still be read through the now-authoritative shared policy.
+        const provisioned=this.connected&&original.collection===undefined;
+        const page=this.readNotePage(original.collection||provisioned
           ?await this.reader.readVirtualNoteList(read)
           :await this.exchangeNoteSchedule({op:'list'},read.check));
         read.check();
-        if(page.collection!==original.collection
+        if(!provisioned&&page.collection!==original.collection
           ||reply?.policy_revision!==undefined&&reply.policy_revision!==page.policy_revision)
           throw pendingScheduleOriginal();
         return {reply,page};
       },
       verified:({reply,page})=>this.matchesReceipt(reply,original)&&page.generation>=Number(reply.generation??reply.revision),
       acknowledged:({reply,page})=>this.noteOriginalMissing(reply)&&reviewed?.generation===page.generation
+        &&reviewed.collection===page.collection&&reviewed.policy_revision===page.policy_revision
         &&page.generation>=(this.currentNoteSchedulePage()?.generation??0)
         &&reviewed?.originalMissing===original.request_id,
       forget:()=>this.noteOriginals.forget(key,original),
@@ -449,6 +460,7 @@ export class ScheduleClient {
       if(!validScheduleId(row?.id)||ids.has(row.id)||row.target!==VIRTUAL_NOTE_WORKSPACE_TARGET_ID||row.product!=='Note'||
         !validScheduleLocal(row.local)||!validScheduleRecurrence(row.repeat)||!scheduleStates.has(row.state)||
         typeof row.zone!=='string'||row.zone.length>80||Object.hasOwn(row,'frame'))throw invalidNoteSchedule();
+      if(row.series!=null&&!validScheduleId(row.series)||row.reason!=null&&typeof row.reason!=='string')throw invalidNoteSchedule();
       const fingerprint=row.frame_fingerprint;
       if(fingerprint!==undefined&&(typeof fingerprint!=='string'||!/^[0-9a-f]{64}$/.test(fingerprint)))
         throw invalidNoteSchedule();
@@ -459,8 +471,8 @@ export class ScheduleClient {
         }));
       if(permissions.redacted&&(permissions.can_edit||fingerprint!==undefined))throw invalidNoteSchedule();
       ids.add(row.id);
-      return {id:row.id,target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:reply.revision,local:row.local,repeat:row.repeat,
-        state:row.state,zone:row.zone,reason:row.clock_gap?'invalid_local_time':row.schedule_conflict?'schedule_conflict':row.quiet_blocked?'quiet_hours':'',
+      return {id:row.id,series_id:row.series??row.id,target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:reply.revision,local:row.local,repeat:row.repeat,
+        state:row.state,zone:row.zone,reason:permissions.redacted?'':row.reason??'',
         ...permissions,...(fingerprint===undefined?{}:{frame_fingerprint:fingerprint})};
     });
     return {note:true,state:'ready',store_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,generation:reply.revision,entries,
@@ -655,8 +667,7 @@ export class SchedulePanel {
     const text=this.client.connected?'Shared schedules are unavailable on this connection. Retry after reconnecting.':this.schedulePending?'The original action is unresolved. Check it before another change. Never repeat a physical publication blindly.':ERRORS[error.code]||'Schedules unavailable. Retry to reload.';
     boardFeedback(this.q('[data-status]'),text,'error');this.edit.querySelector('[data-error]').textContent=text;
   }
-  get schedulePending(){return this.readsNoteBoards?this.client.pendingNoteSchedule||this.client.pending
-    :this.noteMode&&this.client.connected?this.client.writer.pending:this.client.pending;}
+  get schedulePending(){return ScheduleClient.pendingFor(this.client,this.noteScheduleScope);}
   get scheduleWriteBlocked(){return Boolean(this.readFailed||this.schedulePending
     ||this.scheduleDisplayAuthority&&!this.scheduleDisplayAuthority(this.workspace._hass));}
   controls(){
@@ -703,13 +714,23 @@ export class SchedulePanel {
     catch(error){if(current())onFailure(error);}
     finally{for(const control of retained)delete control.dataset.retainedReadControl;finish();if(this.workDrain===drain)this.workDrain=null;this.working=false;if(current()){this.controls();if(!background&&!this.edit.open&&!this.confirm.open){const target=focused?.isConnected&&this.dialog.contains(focused)&&!focused.disabled?focused:this.refreshFocus();target.focus({preventScroll:true});}}this.connectedWatch?.poke();}
   }
-  async refresh(){
+  async refresh({background=false}={}){
     if(!this.dialog.open)return;
     const current=this.scheduleReadCurrent();
     await this.workDrain;
     if(!current()||this.working)return;
     if(!this.page){const rows=this.q('[data-rows]');rows.dataset.listState='loading';rows.textContent=UI_LABELS.ScheduleLoading;this.q('[data-initialize]').hidden=true;}
-    return this.run(()=>this.readSchedulePage(),{retainControls:Boolean(this.page),onFailure:error=>this.handleScheduleListReadFailure(error)});
+    // The virtual Note read joins two ledgers. Record one sample only after
+    // both have been admitted and the combined page has been adopted.
+    const finish=background?null:beginWorkflowTiming('schedule',this.noteMode?'Note':'all');
+    try{
+      return await this.run(()=>this.readSchedulePage(),{retainControls:Boolean(this.page),
+        afterAdopt:()=>finish?.('ready'),
+        onFailure:error=>{
+          finish?.(error?.code==='connected_schedule_read_superseded'?'superseded':'failed');
+          this.handleScheduleListReadFailure(error);
+        }});
+    }finally{finish?.(this.dialog.open?'superseded':'cancelled');}
   }
   scheduleReadCurrent(page){
     const mode=this.noteMode;
@@ -779,8 +800,9 @@ export class SchedulePanel {
         }else{buttonFamily(button,'Primary');button.classList.add('primary');}
         const claimed=entry.state==='claimed';
         const denied=action==='resume'?!canResumeSchedule(page,entry,target)
-          :action==='edit'?!canEditSchedule(page,entry):action==='delete'&&!canCancelSchedule(page,entry);
+          :action==='edit'?!scheduleEditMode(page,entry):action==='delete'&&!canCancelSchedule(page,entry);
         const help=claimed?'This occurrence is processing; wait and refresh before changing it.'
+          :action==='edit'&&missedSeriesSnapshot(entry)?'This missed occurrence belongs to a recurring schedule. Edit the series instead.'
           :denied?(action==='delete'?'You do not have permission to cancel this schedule.':'Only the creating group can change this schedule.')
           :action==='resume'?'Resume at the next future occurrence. For an overdue one-time schedule, edit the date and time first.'
           :action==='edit'&&entry.can_retime===true?'Edit timing and target':text;
@@ -815,7 +837,7 @@ export class SchedulePanel {
     row.onkeydown=event=>this.key(event,entry,index);
     choice.onclick=event=>{if(canGroupScheduleCancellation(page)&&(event?.ctrlKey||event?.metaKey||event?.shiftKey))return this.toggleCancellation(entry,event);if(this.working)return;choice.previewRead=this.selectEntry(entry,row,choice);return choice.previewRead;};
     row.onclick=event=>{if(this.working||event.target.closest('button,input,select,textarea,a'))return;choice.focus({preventScroll:true});if(!event.target.closest('.schedule-inline-preview'))return choice.onclick(event);};
-    choice.ondblclick=async()=>{const epoch=this.epoch;await choice.previewRead;if(epoch===this.epoch&&this.page===page&&this.dialog.open&&row.isConnected&&!this.working&&!this.schedulePending&&canEditSchedule(scope,entry))this.editEntry(entry);};
+    choice.ondblclick=async()=>{const epoch=this.epoch;await choice.previewRead;if(epoch===this.epoch&&this.page===page&&this.dialog.open&&row.isConnected&&!this.working&&!this.schedulePending)this.editEntry(entry);};
     for(const button of row.querySelector('.schedule-actions').querySelectorAll('button'))button.onclick=()=>{
       if(this.scheduleWriteBlocked||this.working||this.page!==page)return;
       this.selectedId=entry.id;
@@ -908,7 +930,7 @@ export class SchedulePanel {
       this.scheduleWatchScope=scope;
       this.connectedWatch??=watchRefresh(this.workspace,{scope,
         blocked:()=>this.scheduleObservationBlocked(),
-        read:()=>this.page?this.observe():this.refresh(),
+        read:()=>this.page?this.observe():this.refresh({background:true}),
         closed:()=>{this.epoch++;this.client.disconnect();this.handleScheduleListReadFailure(fail('schedules_unavailable'));this.controls();}});
       return;
     }
@@ -922,7 +944,7 @@ export class SchedulePanel {
       return;
     }
     const nextScope=scheduleRowScope(page,draft.id),priorScope=scheduleRowScope(draft.scope,draft.id);
-    if(draft.scope===this.page&&sameScheduleDraftRow(before,next,nextScope.note)&&canEditSchedule(nextScope,next)
+    if(draft.scope===this.page&&sameScheduleDraftRow(before,next,nextScope.note)&&scheduleEditMode(nextScope,next)
       &&matchesProjectionValue({targets:priorScope.targets},{targets:nextScope.targets})){
       draft.scope=page;
       return;
@@ -979,9 +1001,9 @@ export class SchedulePanel {
     return this.run(()=>this.changeRow(page,id,operation,fields));
   }
   scope(op,extra={},page=this.page){if(this.schedulePending)throw fail('schedule_action_pending');require(!this.readFailed&&page?.state==='ready');return Object.freeze({op,store_id:page.store_id,generation:page.generation,request_id:scheduleId(),...extra});}
-  async changeRow(page,id,operation,fields,current=this.scheduleReadCurrent(page)){
+  async changeRow(page,id,operation,fields,current=this.scheduleReadCurrent(page),review){
     const rowScope=scheduleRowScope(page,id);
-    const result=await this.client.change(this.scope(operation,fields,rowScope),{page:rowScope,current});
+    const result=await this.client.change(this.scope(operation,fields,rowScope),{page:rowScope,current,review});
     if(!page.boardScope||!current())return result;
     const combined=await this.readSchedulePage(page,current);
     return result?.publication_outcome?{...combined,publication_outcome:result.publication_outcome}:combined;
@@ -1116,12 +1138,13 @@ export class SchedulePanel {
     this.workspace.update();
   }
   inlinePending(note){
-    return note&&!note.physicalTarget?this.client.pendingNoteSchedule:this.client.pending;
+    return ScheduleClient.pendingFor(this.client,note?(note.physicalTarget?'physical-target':'virtual-boards'):null);
   }
-  canSubmitInline(note){
-    return this.scheduledMode&&!this.working&&!this.inlinePending(note)
+  inlineAvailable(note){
+    return this.scheduledMode&&!this.inlinePending(note)
       &&(note?note.canSchedule&&!note.publishing:this.workspace.session.canSend);
   }
+  canSubmitInline(note){return !this.working&&this.inlineAvailable(note);}
   async createInline(){
     const workspace=this.workspace,note=workspace.notePlayground?.active?workspace.notePlayground:null;
     if(!this.canSubmitInline(note))return;
@@ -1148,13 +1171,14 @@ export class SchedulePanel {
     workspace.update();
     try{
       const frame=draft.message();
-      const definition={target_id:target,message:physical?{version:1,kind:'board',product:'Note',frame}:frame,options:note&&!physical?{}:workspace.readTransition(),
+      const options=()=>note&&!physical?{}:workspace.readTransition();
+      const definition={target_id:target,message:physical?{version:1,kind:'board',product:'Note',frame}:frame,options:structuredClone(options()),
         local:local.value,repeat:repeat.value};
-      const valid=()=>require(current()&&this.scheduledMode&&draft.revision===revision
-        &&(!note||note.canSchedule&&!note.publishing)&&portable()===connectedTarget
+      const valid=()=>require(current()&&this.inlineAvailable(note)&&draft.revision===revision
+        &&portable()===connectedTarget
         &&currentBoardSource()===boardSource
-        &&local.value===definition.local&&repeat.value===definition.repeat&&!this.inlinePending(note)
-        &&(!physical||JSON.stringify(workspace.readTransition())===JSON.stringify(definition.options)));
+        &&local.value===definition.local&&repeat.value===definition.repeat
+        &&JSON.stringify(options())===JSON.stringify(definition.options));
       const updated=await this.createCapturedInline(definition,valid,connectedTarget,{note:Boolean(note&&!physical),current,boardSource});
       if(updated&&current()){
         if(this.dialog.open&&Boolean(this.noteMode)===Boolean(note))this.adopt(updated);
@@ -1190,7 +1214,7 @@ export class SchedulePanel {
     }
     return this.client.change({op:'create',store_id:page.store_id,generation:page.generation,request_id:scheduleId(),
       id:scheduleId(),definition,...(savedRotation?{savedRotation}:{}),...(page.connected||page.note&&page.collection
-        ?{confirmed,...(rotationPrivate?{rotationPrivate:true}:{}),...(boardSource?{source_id:boardSource}:{})}:{})},{page,current});
+        ?{confirmed,...(rotationPrivate?{rotationPrivate:true}:{}),...(boardSource?{source_id:boardSource}:{})}:{})},{page,current,review:valid});
   }
   async createRotationInline(definition,check,feedback,connectedTarget=definition.target_id,savedRotation=null,rotationPrivate=false){
     const workspace=this.workspace;
@@ -1204,8 +1228,11 @@ export class SchedulePanel {
       if(updated){valid();if(this.dialog.open)this.adopt(updated);await savedFeedback(feedback);}
     }finally{this.working=false;workspace.update();}
   }
-  editEntry(entry){const scope=this.page,epoch=this.epoch;if(this.edit.open||!scope||!canEditSchedule(scheduleRowScope(scope,entry.id),entry)||this.scheduleWriteBlocked)return;return this.run(async()=>{
-    if(entry.can_retime===true){
+  editEntry(entry){const scope=this.page,epoch=this.epoch;if(this.edit.open||!scope||!scope.entries.includes(entry)||this.scheduleWriteBlocked)return;
+    const mode=scheduleEditMode(scheduleRowScope(scope,entry.id),entry);
+    if(!mode)return;
+    return this.run(async()=>{
+    if(mode==='retime'){
       if(this.dialog.open)this.beginEdit({id:entry.id,timingOnly:true,definition:{target_id:entry.target_id,local:entry.local,repeat:entry.repeat}});
       return;
     }
@@ -1252,7 +1279,11 @@ export class SchedulePanel {
     const captured=this.capture;if(this.working||this.scheduleWriteBlocked||!captured||captured.connection!==this.workspace._hass.connection||captured.epoch!==this.epoch||captured.scope!==this.page)return;
     const definition={...captured.definition,target_id:this.edit.querySelector('[data-target]').value,local:this.edit.querySelector('[data-local]').value,repeat:this.edit.querySelector('[data-repeat]').value};
     return this.run(async()=>{
-      const valid=()=>{require(captured.connection===this.workspace._hass.connection&&captured.epoch===this.epoch&&captured.scope===this.page&&this.capture===captured&&this.edit.open);};
+      const valid=()=>require(captured.connection===this.workspace._hass.connection&&captured.epoch===this.epoch
+        &&captured.scope===this.page&&this.capture===captured&&this.edit.open
+        &&definition.target_id===this.edit.querySelector('[data-target]').value
+        &&definition.local===this.edit.querySelector('[data-local]').value
+        &&definition.repeat===this.edit.querySelector('[data-repeat]').value);
       valid();
       const scope=scheduleRowScope(captured.scope,captured.id);
       let confirmed=false;
@@ -1260,12 +1291,11 @@ export class SchedulePanel {
         const quiet=new SharedQuietHoursClient(()=>this.workspace._hass),row=this.page.entries.find(row=>row.id===captured.id);
         confirmed=await reviewScheduleQuietHours(quiet,definition,{approvedDefinition:row?.quiet_approved?captured.definition:null,valid,review:frozen=>this.reviewQuietSchedule(frozen,scope)});
         if(confirmed===null)return;valid();
-        require(definition.target_id===this.edit.querySelector('[data-target]').value&&definition.local===this.edit.querySelector('[data-local]').value&&definition.repeat===this.edit.querySelector('[data-repeat]').value);
       }
       const current=this.scheduleReadCurrent(captured.scope);
       return this.changeRow(captured.scope,captured.id,captured.timingOnly?'retime':'edit',
         {id:captured.id,definition,...(scope.connected||scope.note&&scope.collection?{confirmed}:{})},
-        ()=>current()&&this.capture===captured&&this.edit.open);
+        ()=>current()&&this.capture===captured&&this.edit.open,valid);
     },{afterAdopt:()=>{
       if(this.capture!==captured||!this.edit.open)return;
       this.edit.close();

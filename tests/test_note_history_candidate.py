@@ -47,6 +47,7 @@ from custom_components.vestahome.history_repository import (
     TYPED_HISTORY_VERSION,
     HistoryRepository,
 )
+from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.library_host import DATA_KEY as LIBRARY_KEY
 from custom_components.vestahome.native_publication import (
     capture_native_publication_context,
@@ -62,10 +63,11 @@ from custom_components.vestahome.note_playground import (
     VISIBILITY_SIGNAL,
     NotePlayground,
 )
-from custom_components.vestahome.publication_author import computer_actor
+from custom_components.vestahome.publication_author import ASSISTANT_ACTOR, computer_actor
 from custom_components.vestahome.schedule_runtime import ScheduleRuntime
 from custom_components.vestahome.schedule_store import ScheduleStore, encode
 from custom_components.vestahome.schedule_wire import dispatch as schedule_wire
+from tests.attribution_fixture import leave_one_attribution_slot
 from tests.note_history_fixture import bind_seeded_note_partition
 from tests.schedule_due_fixture import review_due
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
@@ -115,7 +117,11 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         return [await self.execute(self.history.get, row.identity, state.revision) for row in rows]
 
     async def test_batched_note_history_keeps_distinct_savers_and_rolls_back_together(self):
-        attribution = AttributionStore(self.path.with_name("attribution.sqlite"))
+        from custom_components.vestahome import content_backup
+        from custom_components.vestahome.history_wire import project
+        from custom_components.vestahome.library_installation import InstallationRepository
+
+        attribution = AttributionStore(self.path.with_name(content_backup.ATTRIBUTION_DATABASE))
         store = (await self.reopen(attribution=attribution))._store
         baseline = await store.async_load()
         now = datetime(2026, 12, 2, 12, tzinfo=UTC)
@@ -145,8 +151,10 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.execute(attribution.snapshot), ())
 
         await store.async_save_with_history(current, (first, second))
+        await self.reopen(attribution=attribution)
         state, rows = await self.execute(self.history.list_metadata)
         self.assertEqual(len(rows), 2)
+        self.assertEqual(len(await self.execute(attribution.snapshot)), 2)
         for capture, saver in ((first, ACTOR), (second, OTHER_ACTOR)):
             self.assertEqual(
                 await self.execute(
@@ -157,6 +165,36 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
                 ),
                 saver,
             )
+
+        def verify_backup():
+            InstallationRepository(self.path.with_name("library.sqlite3"))._create_catalog()
+            directory = self.path.with_name("backup")
+            expected = content_backup.backup(self.path.parent, directory)
+            self.assertEqual(content_backup.validate_backup(directory), expected)
+            owner = HistoryInstallation(directory / self.path.name)
+            owner.validate_startup()
+            page = project(
+                owner,
+                {"op": "list"},
+                AttributionStore(directory / attribution.path.name),
+                lambda actor: dict(name="Publisher" if actor == ACTOR else "Saver", accent=None),
+                include_saver=True,
+            )
+            self.assertEqual([row["author"] for row in page["entries"]], ["Publisher"] * 2)
+            self.assertEqual(
+                [row["last_saver"]["name"] for row in page["entries"]], ["Saver", "Publisher"]
+            )
+
+        await self.execute(verify_backup)
+        await self.execute(
+            self.history.delete,
+            state.store_id,
+            state.revision,
+            str(uuid4()),
+            tuple(row.identity for row in rows),
+        )
+        self.assertEqual(await self.execute(attribution.snapshot), ())
+        self.assertEqual(await self.history_rows(), [])
 
     async def test_note_schedule_preview_survives_publication_and_history_keeps_creator(self):
         now = datetime(2026, 12, 2, 12, tzinfo=UTC)
@@ -868,7 +906,7 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         schedules = await self.execute(ledger.snapshot)
         missed, upcoming = schedules["note_entries"]
         self.assertEqual(missed["local"], local)
-        self.assertTrue(missed["schedule_conflict"])
+        self.assertEqual(missed["reason"], "schedule_conflict")
         self.assertEqual(upcoming["local"], "2026-12-03T12:01")
         self.assertEqual(await self.history_rows(), [])
         self.assertIsNotNone((await self.execute(ledger.claim, change["id"], 1))[0])
@@ -927,6 +965,50 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await self.execute(attribution.snapshot), ())
                 self.assertEqual(await self.execute(queue), [])
                 self.assertEqual(await self.execute(ledger.snapshot), before)
+
+    async def test_full_attribution_keeps_note_original_and_frees_only_the_deleted_saver(self):
+        audit = AttributionStore(self.path.with_name("attribution.sqlite3"))
+        await self.execute(audit.initialize)
+        await self.execute(leave_one_attribution_slot, audit)
+        note = await self.reopen(attribution=audit)
+        before = await self.execute(audit.snapshot)
+        request = dict(
+            op="publish_execute",
+            operation=str(uuid4()),
+            collection=str(uuid4()),
+            revision=0,
+            frame=frame_with("A"),
+        )
+        saver = (OTHER_ACTOR, "2026-12-01T12:00:00Z")
+        # The publisher is embedded. The final free slot is enough for its saver.
+        first = await note.publication(request, ACTOR, admitted, publisher=ACTOR, saver=saver)
+        self.assertTrue(first["receipt"]["committed"])
+        second = dict(request, operation=str(uuid4()), revision=1, frame=frame_with("B"))
+        with self.assertRaisesRegex(LibraryStorageError, "attribution_capacity"):
+            await note.publication(second, ACTOR, admitted, publisher=ACTOR, saver=saver)
+
+        note = await self.reopen(attribution=audit)
+        lookup = dict(request, op="publish_original")
+        self.assertEqual(await note.publication(lookup, ACTOR, admitted), first)
+        self.assertIsNone((await note.publication(lookup, OTHER_ACTOR, admitted))["receipt"])
+        refused = await note.publication(dict(second, op="publish_original"), ACTOR, admitted)
+        self.assertIsNone(refused["receipt"])
+        self.assertEqual(refused["revision"], 1)
+        self.assertEqual((await note.snapshot())["frame"], request["frame"].to_data())
+        state, rows = await self.execute(self.history.list_metadata)
+        self.assertEqual(len(rows), 1)
+        capture = rows[0].identity
+        self.assertEqual((await self.history_rows())[0].actor_id, ACTOR)
+        keys = set(await self.execute(audit.snapshot)) - set(before)
+        self.assertEqual(
+            keys, {(state.store_id, "history_saver", capture + ":" + saver[1], saver[0])}
+        )
+        await self.execute(
+            self.history.delete, state.store_id, state.revision, str(uuid4()), (capture,)
+        )
+        self.assertEqual(await self.execute(audit.snapshot), before)
+        note = await self.reopen(attribution=audit)
+        self.assertEqual(await note.publication(lookup, ACTOR, admitted), first)
 
     async def test_paired_commit_recovers_once_after_lost_reply_and_restart(self):
         flagship = HistoryRecord(
@@ -1222,7 +1304,9 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         await note.set_preferences(2, visible=True)
         schedule = await note.schedules()
         self.assertEqual(schedule["entries"][0]["state"], "paused")
-        operation = (ACTOR, str(uuid4()))
+        # An ordinary operation and a virtual Board can share a request UUID.
+        # Their exact receipt keys must still recover independently after restart.
+        operation = (ACTOR, incumbent["request_id"])
 
         async def resume(admission=None):
             return await note.change_schedule(
@@ -1254,6 +1338,10 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await note.schedules())["entries"][0]["state"], "paused")
         resumed = await resume()
         note = await self.reopen()
+        self.assertIsNone((await note.schedule_original(OTHER_ACTOR, operation[1]))["receipt"])
+        ordinary = await self.execute(partial(ledger.read_snapshot, original=operation[1]))
+        self.assertEqual(ordinary["receipts"], before["receipts"])
+        self.assertEqual(ordinary["note_receipts"], [])
         self.assertEqual(
             (await note.schedule_original(*operation))["receipt"],
             resumed["receipt"],
@@ -1698,7 +1786,7 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(recovered["receipt"], result["receipt"])
         self.assertIsNone(other["receipt"])
         self.assertEqual((await reopened.read())[0], frame)
-        self.assertEqual(len(await self.history_rows()), 1)
+        self.assertEqual([row.actor_id for row in await self.history_rows()], [ASSISTANT_ACTOR])
 
     async def test_missed_occurrence_creates_no_history_after_reopen(self):
         ledger = ScheduleStore(self.path)

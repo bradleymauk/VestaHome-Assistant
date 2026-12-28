@@ -3,6 +3,7 @@ import {revealLibraryRecord} from './library-layout.js';
 import {recordSelection} from './record-navigation.js';
 import {captureBoardView,publishLibraryBoardFrame,recordReadCurrent,retainRecordSelection} from './record-read-scope.js';
 import {onlyLibraryMovesSince} from './library-move-projection.js';
+import {beginWorkflowTiming} from './workflow-timing.js';
 
 export function boardPreviewNeedsMetadata(code){
   return code==='stale_generation'||code==='stale_revision'||code==='item_gone'||code==='item_missing';
@@ -50,8 +51,13 @@ export function retainLibraryBoardSelection(entries,selected,anchor,sameScope){
 // the waiting intent. Scope and record proof come from the surface.
 export class SelectedBoardPreviewReads{
   constructor(eligible=()=>true){this.eligible=eligible;}
-  retire(){this.pending=null;this.latest=null;}
+  retire(){
+    this.previewTiming?.('superseded');this.previewTiming=null;
+    this.pending=null;this.latest=null;
+  }
   select(read){
+    this.previewTiming?.('superseded');
+    this.previewTiming=read.previewProduct?beginWorkflowTiming('preview',read.previewProduct,'boards'):null;
     this.pending=this.latest=read;
     return this.sync();
   }
@@ -66,15 +72,20 @@ export class SelectedBoardPreviewReads{
   }
   async drain(){
     while(this.pending&&this.eligible()){
-      const selection=this.pending;
+      const selection=this.pending,finish=this.previewTiming;
       this.pending=null;
       const current=()=>this.latest===selection&&selection.current();
       const check=()=>{if(!current())throw libraryError('owned_cancelled');};
       try{
-        await publishLibraryBoardFrame(current,()=>selection.read(check,current),selection.publish,
-          error=>error.code==='owned_cancelled'?undefined:selection.failed(error));
+        await publishLibraryBoardFrame(current,()=>selection.read(check,current),frame=>{
+          selection.publish(frame);finish?.('ready');
+        },error=>{
+          finish?.(error.code==='owned_cancelled'?'cancelled':'failed');
+          if(error.code!=='owned_cancelled')return selection.failed(error);
+        });
       }finally{
-        if(this.latest===selection)this.latest=null;
+        finish?.('superseded');
+        if(this.latest===selection){this.latest=null;this.previewTiming=null;}
       }
     }
   }
@@ -162,6 +173,8 @@ export class LibraryRecordSelectionReads{
   queuePreview(read,current,recover=true){
     const p=this.panel;
     return this.previews.select({
+      previewProduct:read.scope.authority&&read.selected.identities.length===1
+        &&!p.boardListRows?.get(read.selected.identities[0])?.item?.message?'Flagship':null,
       current,
       read:check=>this.readSelected(read,check),
       publish:({point,binding})=>{

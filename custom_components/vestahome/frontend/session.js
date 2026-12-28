@@ -17,7 +17,7 @@ function validateState(state, values, product) {
       !['idle','pending','matched','different','failed','superseded'].includes(state.readback_status)) {
     throw new Error('Invalid board status.');
   }
-  if (state.virtual !== undefined && typeof state.virtual !== 'boolean') throw new Error('Invalid board status.');
+  if (state.virtual !== undefined && (typeof state.virtual !== 'boolean'||product==='Note'&&state.virtual)) throw new Error('Invalid board status.');
   const hint=state.playground_transition;
   if(hint!==undefined&&hint!==null){
     if(state.virtual!==true||typeof hint!=='object'||Array.isArray(hint)||Object.keys(hint).some(key=>!['strategy','step_size','step_interval_ms'].includes(key)))throw new Error('Invalid board status.');
@@ -133,35 +133,34 @@ export class BoardSession {
     return {type,entry_id:this.entryId,...(this.product==='Note'?{product:'Note'}:{})};
   }
   get pendingPublication(){
-    return this.product!=='Note'&&directPublication(this.hass,this.entryId,this.product).pending();
+    return directPublication(this.hass,this.entryId,this.product).pending();
   }
   get canSend() {
-    return this.product!=='Note' && this.ready && this.authority?.(this.hass) && this.connection?.connected !== false && !this.busy && !this.pendingPublication && this.state?.read_success &&
+    return this.ready && this.authority?.(this.hass) && this.connection?.connected !== false && !this.busy && !this.pendingPublication && this.state?.read_success && !this.state.stale &&
       this.state.publish_status !== 'sending' && this.state.readback_status !== 'pending';
   }
-  async refresh(confirmMissing=null) {
+  async refresh(confirmMissing=null,{cached=false}={}) {
     if (this.busy || !this.authority?.(this.hass) || this.connection?.connected === false) return false;
     const {generation,stream}=this;
-    const current=()=>generation===this.generation&&stream===this.stream&&this.authority(this.hass);
+    const current=()=>generation===this.generation&&stream===this.stream&&this.authority(this.hass)&&this.connection.connected!==false;
     this.busy = true; this.changed();
     try {
-      const publication=directPublication(this.hass,this.entryId,this.product);
-      const original=this.pendingPublication?await publication.check(current):null;
-      if(!current())return false;
-      const state = await this.hass.callWS(this.observationRequest('vestahome/refresh'));
-      if(!current())return false;
-      validateState(state, this.values, this.product);
-      // The stream is the observation owner. A queued promise continuation must
-      // not replace a newer event from the same WebSocket message batch.
-      if(original){
-        const observed=this.state;
-        const resolved=await publication.resolve(original,()=>current()&&this.state===observed,
-          confirmMissing&&(()=>confirmMissing(observed)));
-        if(!current())return false;
-        this.setNotice(!['published','blocked'].includes(original.state)?'The original outcome is unknown. No publication was retried.':
-          original.state==='published'?'Original publication confirmed.':'Original publication blocked.',original.state!=='published');
-        return resolved;
-      }else this.setNotice('');
+      const observe=async()=>{
+        if(!current())return null;
+        if(!cached){
+          const state=await this.hass.callWS(this.observationRequest('vestahome/refresh'));
+          if(!current())return null;
+          validateState(state,this.values,this.product);
+        }
+        // The stream owns Current even when a newer event arrived in the same batch.
+        const review=this.state;
+        if(!this.ready||!review?.read_success||review.stale)return null;
+        return {review,current:()=>this.ready&&this.state===review};
+      };
+      if(this.pendingPublication)return await directPublication(this.hass,this.entryId,this.product)
+        .refresh({current,observe,confirmMissing,notify:(message,error)=>this.setNotice(message,error)});
+      if(!await observe()||!current())return false;
+      this.setNotice('');
       return true;
     } catch {
       if (current()) this.setNotice('Refresh failed. Last observed board retained.',true);
@@ -170,26 +169,49 @@ export class BoardSession {
       if (generation === this.generation) { this.busy = false; this.changed(); }
     }
   }
-  async send(draft, strategy, tuning={}) {
-    if (!this.canSend) return;
-    const {generation,stream,hass,entryId}=this;
-    const current=()=>generation===this.generation&&stream===this.stream&&this.authority(hass);
+  async send(draft, strategy, tuning={}, {confirm,reviewCurrent=()=>true}={}) {
+    if (!this.canSend) return false;
+    const {generation,stream,hass,entryId,product,state,quietBlocked}=this;
+    const current=()=>generation===this.generation&&stream===this.stream&&this.authority(hass)&&this.connection.connected!==false;
     const revision = draft.revision;
     const message = draft.message();
     const options=strategy?{strategy,...(tuning.step_size!==undefined?{step_size:tuning.step_size}:{}),...(tuning.step_interval_ms!==undefined?{step_interval_ms:tuning.step_interval_ms}:{})}:{};
-    validateMessage(message, this.values);
-    const request={type:'vestahome/send',entry_id:entryId,message:JSON.stringify(message),
-      ...options,...(tuning.quiet_override===true?{quiet_override:true}:{})};
-    this.busy = true; this.setNotice(this.state?.virtual ? 'Publishing to Playground…' : 'Sending…'); this.changed();
+    validateMessage(message, this.values,product);
+    const uncertain=state.publish_status==='delivery_uncertain';
+    const request={...this.observationRequest('vestahome/send'),message:JSON.stringify(message),
+      ...options,...(quietBlocked?{quiet_override:true}:{})};
+    const reviewed=()=>current()&&this.ready&&state===this.state&&this.quietBlocked===quietBlocked
+      &&draft.revision===revision&&reviewCurrent();
+    this.busy = true;
+    let dispatched=false;
     try {
-      if(!current())return;
-      await directPublication(hass,entryId,this.product).send(request,current);
-      if(!current())return;
+      if(quietBlocked||uncertain){
+        this.changed();
+        if(!reviewed()||!await confirm?.({kind:'attempt',frame:message,quiet:Boolean(quietBlocked),uncertain}))return false;
+      }
+      if(!reviewed()||this.pendingPublication)return false;
+      this.setNotice(state.virtual ? 'Publishing to Playground…' : 'Sending…'); this.changed();
+      if(!reviewed())return false;
+      dispatched=true;
+      await directPublication(hass,entryId,product).send(request,current);
+      if(!current())return false;
       this.quietBlocked=false;
       this.setNotice(this.state?.virtual ? (draft.revision === revision ? 'Published locally to Playground. No hardware contacted.' : 'Previous draft published locally to Playground. Newer edits remain unsent.') : draft.revision === revision ? 'Acknowledged. Waiting for observed readback.' : 'Previous draft acknowledged. Newer edits remain unsent.');
+      return true;
     } catch(error) {
-      if(current()&&error?.code==='checkpoint_unavailable'){this.setNotice(error.message,true);return;}
-      if(current()){this.quietBlocked=error?.code==='quiet_hours';this.setNotice(this.quietBlocked?'Quiet hours blocked publication. Choose Publish again to review a one-publication override.':this.state?.virtual ? 'Playground publication not confirmed. Refresh local Current before retrying.' : 'Delivery not confirmed. Do not retry automatically; refresh before deciding.',true);}
+      if(!current())return false;
+      if(!dispatched){this.setNotice('The publication review could not be confirmed.',true);return false;}
+      if(error?.code==='checkpoint_unavailable'){this.setNotice(error.message,true);return false;}
+      if(error?.code==='connected_policy_required'){
+        this.setNotice('Shared execution is active. Reopen the workspace to verify this board’s binding.',true);
+        return false;
+      }
+      this.quietBlocked=error?.code==='quiet_hours';
+      this.setNotice(this.quietBlocked?'Quiet hours blocked publication. Choose Publish again to review a one-publication override.'
+        :!this.pendingPublication?'The publication was blocked. Refresh Current before continuing.'
+        :state.virtual?'Playground publication not confirmed. Refresh local Current before retrying.'
+        :'Delivery not confirmed. Do not retry automatically; refresh before deciding.',true);
+      return false;
     } finally {
       // A retired stream still releases its action slot on the same target.
       if (generation === this.generation) { this.busy = false; this.changed(); }

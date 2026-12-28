@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from uuid import uuid4
 
@@ -25,9 +25,10 @@ from .domain.connected_scheduling import (
 from .domain.library import LibraryError
 from .domain.publication_content import decode
 from .domain.rotations import BoardRotation
-from .domain.scheduling import ScheduleError, definition, require_reviewed_zone
+from .domain.scheduling import ScheduleError, can_edit_occurrence, definition, require_reviewed_zone
 from .execution_targets import capture_virtual_note_target, review_virtual_note_target
 from .publication_author import ASSISTANT_ACTOR, assistant_group
+from .target_roster import capture_roster
 
 
 async def _capture_note_schedule_target(library):
@@ -40,7 +41,7 @@ async def _capture_note_schedule_target(library):
 def _can_retime(access, entry):
     from .domain.connected_scheduling import can_retime
 
-    return can_retime(access, resource(access, entry))
+    return can_edit_occurrence(entry) and can_retime(access, resource(access, entry))
 
 
 @dataclass(repr=False)
@@ -49,11 +50,9 @@ class ExecutionContext:
     access: object
     policy: SchedulePolicyReview
     role_epoch: int
-    binding: object
     native: str
     coordinator: object
     executor: str
-    virtual_target: object = None
     note_target: object = None
 
     def check_target(self):
@@ -61,8 +60,7 @@ class ExecutionContext:
         resolve = self.host.library.scheduler.resolve
         if self.note_target is None and resolve(self.native) is not self.coordinator:
             raise ScheduleError("target_unavailable")
-        if self.virtual_target is not None:
-            self.host.check_virtual(self.virtual_target)
+        self.host.check_roster(self.policy.roster)
 
     def check(self):
         host, library = self.host, self.host.library
@@ -73,9 +71,7 @@ class ExecutionContext:
             or not self.policy.is_current()
             or host.connected.authority is not self.access.authority
             or host.connected.authority.store.execution_epoch != self.role_epoch
-            or host.bindings() is not self.binding
-            or self.virtual_target is not None
-            and host._virtual is not self.virtual_target
+            or host.bindings() is not self.policy.roster.binding
             or library.board_configuration.pending is not None
             or library.board_configuration.backup_held
         ):
@@ -140,33 +136,17 @@ class ConnectedScheduleHost:
         self.library = library
         self.connected = library.connected_library
         self.settings = library.shared_settings
-        self._virtual = None
-        self._virtual_provider = None
 
-    def refresh_virtual(self, coordinator):
-        """Capture native proof on-loop; workers consume only immutable metadata."""
-        provider = getattr(self.library, "assistant_playground", None)
-        virtual = provider() if provider is not None else None
-        binding = self.bindings()
-        from .domain.assistant_playground import assistant_playground_identity
+    def capture_roster(self, coordinator, profiles=()):
+        try:
+            return capture_roster(
+                self.library, self.bindings(), coordinator=coordinator, profiles=profiles
+            )
+        except LibraryError:
+            raise ScheduleError("target_unavailable") from None
 
-        if virtual is not None and (
-            virtual.identity != assistant_playground_identity(coordinator)
-            or virtual.identity in binding.native
-            or virtual.native in binding.native.values()
-        ):
-            raise ScheduleError("target_unavailable")
-        if provider is not self._virtual_provider or virtual != self._virtual:
-            self._virtual_provider, self._virtual = provider, virtual
-
-    def check_virtual(self, captured):
-        provider = self._virtual_provider
-        if (
-            captured is not self._virtual
-            or getattr(self.library, "assistant_playground", None) is not provider
-            or provider is None
-            or provider() != captured
-        ):
+    def check_roster(self, roster):
+        if self.bindings() is not roster.binding or not roster.current(self.library):
             raise ScheduleError("target_unavailable")
 
     @property
@@ -185,13 +165,12 @@ class ConnectedScheduleHost:
 
             await self.connected._call(partial(reconcile, self))
 
-    def native(self, target):
-        binding = self.bindings()
-        if self._virtual is not None and target == self._virtual.identity:
-            return self._virtual.native
-        if target not in binding.available:
-            raise ScheduleError("target_unavailable")
-        return binding.native[target]
+    @staticmethod
+    def native(roster, target):
+        try:
+            return roster.native(target)
+        except LibraryError:
+            raise ScheduleError("target_unavailable") from None
 
     def _schedule_target_product(self, native):
         coordinator = self.library.scheduler.resolve(native)
@@ -204,10 +183,6 @@ class ConnectedScheduleHost:
         return product(decode(message))
 
     async def policy(self, admission):
-        review = await self._review_policy(admission)
-        return review.value, review.quiet, review.timezone
-
-    async def _review_policy(self, admission):
         admission()
         if (
             self.library.connected_schedules is not self
@@ -219,17 +194,17 @@ class ConnectedScheduleHost:
         review = await capture_schedule_policy(
             self.library, self.connected, self.settings, admission
         )
-        self.refresh_virtual(review.value.context[0])
-        return review
+        document = review.value.document()
+        profiles = document.get("boards", document.get("appearances", ()))
+        roster = self.capture_roster(review.value.context[0], (row["board"] for row in profiles))
+        return replace(review, roster=roster)
 
     async def request(self, access, request, admission, fence, register_check=lambda _check: None):
         if request["op"] == "schedule_original":
             return await self._read_original(access, request, admission)
-        policy = await self._review_policy(admission)
+        policy = await self.policy(admission)
         value, quiet, timezone = policy.value, policy.quiet, policy.timezone
-        virtual = self._virtual
-        if virtual is not None:
-            register_check(lambda: self.check_virtual(virtual))
+        register_check(lambda: self.check_roster(policy.roster))
         await self.reconcile_rotation_sources()
         if request["collection"] != value.context[2]:
             raise ScheduleError("connected_library_changed")
@@ -250,6 +225,8 @@ class ConnectedScheduleHost:
             if self.library.connected_schedules is not self or self.store is not store:
                 raise ScheduleError("connected_policy_changed")
             policy.demand_current()
+            if self.bindings() is not policy.roster.binding:
+                raise ScheduleError("target_unavailable")
 
         def current():
             # Native HA callbacks are checked on the loop by CommitFence.
@@ -344,16 +321,14 @@ class ConnectedScheduleHost:
                     generation=str(state["generation"]),
                 )
             if op == "schedule_retime":
-                state = await self.retime(access, request, quiet, timezone, current, commit)
+                state = await self.retime(access, request, policy, current, commit)
             elif op == "schedule_reauthorize":
                 state = await self.reauthorize(access, request, current, commit)
             elif op == "schedule_change":
                 if request["change"]["op"] == "publish_now":
                     state = await self.manual(access, request, policy, admission, state)
                 else:
-                    state = await self.change(
-                        access, request, value, quiet, timezone, current, commit
-                    )
+                    state = await self.change(access, request, policy, current, commit)
             elif op != "schedules":
                 raise ScheduleError("invalid_schedule_request")
         await self.connected._call(access.check)
@@ -389,7 +364,7 @@ class ConnectedScheduleHost:
             generation=str(state["generation"]),
             executor=state["connected"]["executor"],
             time_zone=timezone,
-            targets=self.targets(value),
+            targets=self.targets(policy),
             note_rotation_available=note_rotation_available,
             entries=entries,
         )
@@ -435,13 +410,15 @@ class ConnectedScheduleHost:
             return None
         return dict(collection=collection, operation_id=receipt["id"], outcome=receipt["outcome"])
 
-    def targets(self, settings):
+    def targets(self, policy):
         """Portable selectable identities; native bindings and endpoints stay local."""
         from .connected_target_presentation import display_name
 
-        document = settings.document()
+        document = policy.value.document()
         profiles = document.get("boards", document.get("appearances", []))
-        binding = self.bindings()
+        roster = policy.roster
+        self.check_roster(roster)
+        virtual = roster.virtual
         visible = self.library.scheduler.target_visible
         presentation = getattr(self.library, "target_presentation", None)
         snapshot = presentation() if presentation is not None else None
@@ -449,20 +426,21 @@ class ConnectedScheduleHost:
             dict(
                 id=profile["board"],
                 name=display_name(
-                    snapshot, binding.native[profile["board"]], profile.get("name", "Shared board")
+                    snapshot, roster.native(profile["board"]), profile.get("name", "Shared board")
                 ),
                 special_bit=profile.get("special_bit", "Heart"),
                 **({"product": "Note"} if profile.get("device_type") == "Note" else {}),
             )
             for profile in profiles
-            if profile["board"] in binding.available and visible(binding.native[profile["board"]])
+            if profile["board"] in roster.binding.available
+            and visible(roster.native(profile["board"]))
         ]
-        if self._virtual is not None and visible(self._virtual.native):
+        if virtual is not None and visible(virtual.native):
             result.append(
                 dict(
-                    id=self._virtual.identity,
-                    name=display_name(snapshot, self._virtual.native, self._virtual.name),
-                    special_bit=self._virtual.special_bit,
+                    id=virtual.identity,
+                    name=display_name(snapshot, virtual.native, virtual.name),
+                    special_bit=virtual.special_bit,
                 )
             )
         if len(result) > 256:
@@ -480,7 +458,12 @@ class ConnectedScheduleHost:
             rows = []
             for entry in entries:
                 row = project(
-                    access, entry, quiet, payload=payload, profiles=profiles, metadata=metadata
+                    access,
+                    entry,
+                    quiet,
+                    payload=payload,
+                    profiles=profiles,
+                    metadata=metadata or "definition_id" in entry,
                 )
                 if timing_edits:
                     can_retime = _can_retime(access, entry)
@@ -570,7 +553,8 @@ class ConnectedScheduleHost:
         )
         return state
 
-    async def retime(self, access, request, quiet, timezone, current, commit):
+    async def retime(self, access, request, policy, current, commit):
+        quiet, timezone = policy.quiet, policy.timezone
         if request["policy_revision"] != access.revision or not (
             access.actor.controller or access.principal.role == "Admin"
         ):
@@ -582,7 +566,7 @@ class ConnectedScheduleHost:
             native = note_target.native
         else:
             note_target = None
-            native = self.native(target)
+            native = self.native(policy.roster, target)
             product = self._schedule_target_product(native)
 
         def authorize(state):
@@ -594,7 +578,7 @@ class ConnectedScheduleHost:
                 raise ScheduleError("target_unavailable")
             if note_target is not None:
                 note_target.check(self.library, None)
-            elif self.native(target) != native or product != self._schedule_product(row["message"]):
+            elif product != self._schedule_product(row["message"]):
                 raise ScheduleError("target_unavailable")
             if row["reason"] in {"rotation_empty", "rotation_minimum", "rotation_source"}:
                 raise ScheduleError(row["reason"])
@@ -653,7 +637,8 @@ class ConnectedScheduleHost:
         except LibraryError as error:
             raise ScheduleError(error.code) from None
 
-    async def change(self, access, request, settings, quiet, timezone, current, commit):
+    async def change(self, access, request, policy, current, commit):
+        settings, quiet, timezone = policy.value, policy.quiet, policy.timezone
         store = self.store
         change = request["change"]
         op = change["op"]
@@ -681,7 +666,7 @@ class ConnectedScheduleHost:
             if fields["target_id"] == VIRTUAL_NOTE_PLAYBACK_TARGET_ID:
                 note_target = await _capture_note_schedule_target(self.library)
             else:
-                native = self.native(fields["target_id"])
+                native = self.native(policy.roster, fields["target_id"])
                 if self._schedule_target_product(native) != self._schedule_product(
                     fields["message"]
                 ) or not self.library.scheduler.target_visible(native):
@@ -728,8 +713,6 @@ class ConnectedScheduleHost:
             )
             if note_target is not None:
                 note_target.check(self.library, None)
-            elif self.native(fields["target_id"]) != native:
-                raise ScheduleError("target_unavailable")
             state["quiet"] = quiet
 
         def decorate(entry):
@@ -791,7 +774,7 @@ class ConnectedScheduleHost:
 
         def resume_target_visible(target):
             if target != VIRTUAL_NOTE_PLAYBACK_TARGET_ID:
-                return self.library.scheduler.target_visible(self.native(target))
+                return self.library.scheduler.target_visible(self.native(policy.roster, target))
             if note_target is None:
                 return False
             note_target.check(self.library, None)
@@ -814,10 +797,9 @@ class ConnectedScheduleHost:
         """Capture approved creator authority before a claim; revoked work stays held."""
         try:
             if policy is None:
-                policy = await self._review_policy(lambda: None)
+                policy = await self.policy(lambda: None)
             policy.demand_current()
             value = policy.value
-            binding = self.bindings()
             note_target = None
             if reviewed_note is not None:
                 # The frame owner already holds the visibility lock for the joint
@@ -828,7 +810,9 @@ class ConnectedScheduleHost:
             elif entry["target_id"] == VIRTUAL_NOTE_PLAYBACK_TARGET_ID:
                 note_target = await _capture_note_schedule_target(self.library)
             native = (
-                note_target.native if note_target is not None else self.native(entry["target_id"])
+                note_target.native
+                if note_target is not None
+                else self.native(policy.roster, entry["target_id"])
             )
 
             coordinator = (
@@ -871,13 +855,9 @@ class ConnectedScheduleHost:
                 captured_access,
                 policy,
                 self.connected.authority.store.execution_epoch,
-                binding,
                 native,
                 coordinator,
                 executor,
-                self._virtual
-                if self._virtual is not None and self._virtual.native == native
-                else None,
                 note_target,
             )
             context.check_target()

@@ -82,13 +82,12 @@ def _library_retention_keys(
     library,
     rows,
     *,
-    history=None,
+    history_operations=(),
     schedules="",
-    actions=_LIBRARY_ACTIONS,
 ):
     """Keep receipt references and require evidence for every record revision."""
     collection = library.collection_id
-    stamps = tuple(row for row in rows if row[0] == collection and row[1] in actions)
+    stamps = tuple(row for row in rows if row[0] == collection and row[1] in _LIBRARY_ACTIONS)
     if not stamps:
         return ()
     with closing(
@@ -126,8 +125,8 @@ def _library_retention_keys(
         # out of this offline pass. The existing placement rule is unchanged.
         protected = {identity for identity, _ in references}
         if "owned_merge_origins" in tables:
-            protected.update(_merge_references(connection))
-            merge_operations = _merge_operation_identities(connection)
+            canonical, merge_operations = _merge_references(connection)
+            protected.update(canonical)
         else:
             merge_operations = set()
     operation_references = (
@@ -135,9 +134,9 @@ def _library_retention_keys(
     )
     for records in revisions.values():
         operation_references.update(records)
-    if actions & _EXPIRED_OPERATION_ACTIONS:
+    if any(action in _EXPIRED_OPERATION_ACTIONS for _, action, _, _ in stamps):
         operation_references.update(_UUID_TEXT.findall(schedules))
-        operation_references.update(_history_operation_identities(directory, history))
+        operation_references.update(history_operations)
     return tuple(
         (scope, action, subject)
         for scope, action, subject, _ in stamps
@@ -151,10 +150,6 @@ def _library_retention_keys(
     )
 
 
-def _library_organization_keys(directory, library, rows):
-    return _library_retention_keys(directory, library, rows, actions=_ORGANIZATION_ACTIONS)
-
-
 def _expired_operation_stamp(action, subject, references):
     if action not in _EXPIRED_OPERATION_ACTIONS:
         return False
@@ -164,44 +159,21 @@ def _expired_operation_stamp(action, subject, references):
         return False
 
 
-def _merge_operation_identities(connection):
-    identities = {
-        part
-        for row in connection.execute("SELECT source,identity,canonical FROM owned_merge_origins")
-        for part in row
-    }
+def _merge_references(connection):
+    """Read each binding once. Imported record keys and operation evidence differ."""
+    canonical, identities = set(), set()
+    for source, identity, target in connection.execute(
+        "SELECT source,identity,canonical FROM owned_merge_origins"
+    ):
+        canonical.add(target)
+        identities.update((source, identity, target))
     for operation, source, identity, result in connection.execute(
         "SELECT operation,source,identity,result FROM owned_merge_operations"
     ):
+        canonical.add(json.loads(result)["canonical"])
         identities.update((operation, source, identity))
         identities.update(_UUID_TEXT.findall(result))
-    return identities
-
-
-def _history_operation_identities(directory, state):
-    if state is None:
-        return set()
-    with closing(
-        sqlite3.connect(
-            (directory / bundles.PUBLICATION_DATABASE).as_uri() + "?mode=ro",
-            uri=True,
-            timeout=0.25,
-            autocommit=True,
-        )
-    ) as connection:
-        connection.execute("BEGIN")
-        if connection.execute("SELECT store_id,revision FROM state").fetchone() != (
-            state.store_id,
-            state.revision,
-        ) or connection.execute("PRAGMA user_version").fetchone() != (state.schema_version,):
-            raise bundles.BackupError("attribution_retention_changed")
-        identities = {state.store_id}
-        identities.update(identity for (identity,) in connection.execute("SELECT id FROM entries"))
-        identities.update(
-            identity for (identity,) in connection.execute("SELECT operation_id FROM deletions")
-        )
-        identities.update(_merge_operation_identities(connection))
-        return identities
+    return canonical, identities
 
 
 def _expired_purge_stamp(action, subject, revisions, purged, nonces, protected):
@@ -227,15 +199,6 @@ def _valid_revision(raw):
     return 1 <= len(raw) <= 19 and raw.isascii() and raw.isdecimal() and not raw.startswith("0")
 
 
-def _merge_references(connection):
-    return {
-        value for (value,) in connection.execute("SELECT canonical FROM owned_merge_origins")
-    } | {
-        json.loads(result)["canonical"]
-        for (result,) in connection.execute("SELECT result FROM owned_merge_operations")
-    }
-
-
 def _unreferenced(action, subject, revisions, purged, nonces, references):
     try:
         if not subject.startswith("record:"):
@@ -257,14 +220,14 @@ def _unreferenced(action, subject, revisions, purged, nonces, references):
     return revision <= current and (identity, revision) not in references
 
 
-def _expired_history_keys(directory, state, rows):
-    """Use actual History membership, retaining any imported original associations."""
+def _history_retention(directory, state, rows, *, review_operations):
+    """One revision-fenced snapshot supplies publisher and Library operation evidence."""
     if state is None:
-        return ()
+        return (), set()
     scope = state.store_id
     stamps = [row[2] for row in rows if row[0] == scope and row[1] == "publish"]
-    if not stamps:
-        return ()
+    if not stamps and not review_operations:
+        return (), set()
     with closing(
         sqlite3.connect(
             (directory / bundles.PUBLICATION_DATABASE).as_uri() + "?mode=ro",
@@ -280,8 +243,14 @@ def _expired_history_keys(directory, state, rows):
             state.revision,
         ) or version != (state.schema_version,):
             raise bundles.BackupError("attribution_retention_changed")
-        protected = {identity for (identity,) in connection.execute("SELECT id FROM entries")}
-        protected.update(_merge_references(connection))
+        protected, operations = _merge_references(connection)
+        protected.update(identity for (identity,) in connection.execute("SELECT id FROM entries"))
+        if review_operations:
+            operations.add(scope)
+            operations.update(protected)
+            operations.update(
+                identity for (identity,) in connection.execute("SELECT operation_id FROM deletions")
+            )
     eligible = []
     for subject in stamps:
         try:
@@ -290,7 +259,7 @@ def _expired_history_keys(directory, state, rows):
             continue
         if subject not in protected:
             eligible.append((scope, "publish", subject))
-    return tuple(eligible)
+    return tuple(eligible), operations
 
 
 def _inspect(directory):
@@ -308,14 +277,22 @@ def _inspect(directory):
         for scope, action, subject, _ in rows
         if scope not in protected and action not in ("schedule_creator", "schedule_computer")
     )
+    history_keys, history_operations = _history_retention(
+        directory,
+        snapshot.history,
+        rows,
+        review_operations=any(
+            scope == snapshot.library.collection_id and action in _EXPIRED_OPERATION_ACTIONS
+            for scope, action, _, _ in rows
+        ),
+    )
     library_keys = _library_retention_keys(
         directory,
         snapshot.library,
         rows,
-        history=snapshot.history,
+        history_operations=history_operations,
         schedules=snapshot.schedules,
     )
-    history_keys = _expired_history_keys(directory, snapshot.history, rows)
     keys = tuple(sorted(keys + library_keys + history_keys))
     check = bundles._budget(30)
     fingerprint = bundles._seal(directory, files, "00000000-0000-0000-0000-000000000001", check)

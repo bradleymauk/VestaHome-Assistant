@@ -23,6 +23,7 @@ class SchedulePolicyReview:
     value: object
     quiet: dict
     timezone: str
+    roster: object = None
 
     def is_current(self):
         host = self.settings.host
@@ -235,6 +236,7 @@ class ConnectedScheduleRequests:
             timezone,
             admission,
             actor_id=f"paired-schedule:{collection}:{access.actor.digest.hex()}",
+            clock=lambda: scheduler.clock(),
             before_commit=commit if change else None,
             access=access,
             private=request.get("private"),

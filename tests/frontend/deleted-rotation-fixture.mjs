@@ -12,13 +12,13 @@ const node=(tag,key)=>{const value=recordNode(tag);if(key)value.dataset[key]='';
 
 // Synthetic carrier/DOM only. The actual Library run/cleanup, client, guarded
 // writer, Deleted view, metadata reader, row and carousel components run below.
-export async function deletedFixture(document,count=40,product=null){
+export async function deletedFixture(document,count=40,product=null,{admin}={}){
   const note=product==='Note',height=note?3:6,width=note?15:22;
   const collection=deletedId(1000),root=deletedId(1),folder=deletedId(2),empty=deletedId(3),message={version:1,rows:height,columns:width,bits:Array.from({length:height},()=>Array(width).fill('Blank'))};
   const definition={version:note?2:1,...(note?{product}:{}),frequency_minutes:5,duration_minutes:20,entries:[1,2].map(n=>({id:deletedId(n+100),board:deletedId(900),message,transition:null}))};
   const state={collection,generation:100,revision:'4',requests:[],executions:0,mode:null,failAt:0,hook:null,categories:[{id:root,name:'Rotations',parent:null,revision:'1'},{id:folder,name:'Family',parent:root,revision:'2'},{id:empty,name:'Empty',parent:root,revision:'1'}],entries:Array.from({length:count},(_,index)=>({id:deletedId(index+10),revision:'2',name:'Rotation '+index,category_id:index%2?folder:root,created_utc:'2026-11-03T10:00:00Z',deleted_utc:'2026-11-04T12:00:00Z',trashed:true,can_edit:true,private:false,author:'Creator is not deleter',last_saver:{name:'Saver is not deleter'},definition}))};
   const metadata=row=>{if(!row)return null;const {definition,...value}=row;return value;};let sequence=0;
-  const client=new LibraryClient(new Set(['Blank']),product);client.connect({user:browserUser(),connection:{connected:true},async callWS(frame){
+  const client=new LibraryClient(new Set(['Blank']),product);client.connect({user:browserUser(admin),connection:{connected:true},async callWS(frame){
     if(frame.action!=='request')return {state:'ready',error:null,catalog:true,connected:true};const request=JSON.parse(frame.payload);state.requests.push(request);await state.hook?.(request);let result;
     switch(request.op){
       case 'policy':result={collection:state.collection,generation:String(state.generation),policy_revision:state.revision,group:null,role:null,aliases:{},move_floors:state.moveFloors,...(request.category_permissions?{manage_categories:true}:{})};break;

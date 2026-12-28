@@ -15,6 +15,20 @@ export function installManageCollection(dialog,footer){
   return collection;
 }
 
+// Bind transfers to the editor that requested Manage, even while an older
+// read drains. A background Flagship reconnect cannot retire a Note draft.
+function captureEditor(manager,note){
+  const {workspace,button:trigger}=manager,draft=workspace?.draft;
+  const owner=note??workspace?.session,generation=owner?.generation;
+  const target=note?note.physicalTarget?.entry_id:owner?.entryId;
+  return Object.freeze({
+    product:note?'Note':'Flagship',trigger,draft,values:note?.values??workspace?.values,
+    current:()=>workspace===manager.workspace&&draft===workspace?.draft&&generation===owner?.generation&&(note
+      ?note===workspace.notePlayground&&note.canBrowse&&target===note.physicalTarget?.entry_id
+      :!workspace?.notePlayground?.active&&owner===workspace?.session&&target===owner?.entryId),
+  });
+}
+
 // Manage alone opens a modal and returns focus. Tabs own their reads,
 // mutations, confirmations and session fences.
 export class ManagePanel {
@@ -65,7 +79,7 @@ export class ManagePanel {
     if(this.historyWatch){this.historyWatch.resume();this.historyWatch.poke();return;}
     this.historyWatch=watchRefresh(this.workspace,{scope:['history','note_history'],
       blocked:()=>!this.dialog.open||this.active!=='history'||this.history.working||this.history.hover?.busy||this.history.client?.busy||this.history.confirm?.open||!!this.history.client?.pending,
-      read:()=>this.history.scope?this.history.observe():this.history.refresh(),closed:()=>{this.history.epoch++;this.history.client.retire();this.history.confirm.close();this.history.readFailed();this.history.controls();}});
+      read:()=>this.history.scope?this.history.observe():this.history.refresh(false,{background:true}),closed:()=>{this.history.epoch++;this.history.client.retire();this.history.confirm.close();this.history.readFailed();this.history.controls();}});
   }
   stopHistoryWatch(){this.historyWatch?.stop();this.historyWatch=null;}
   finishClose(){
@@ -84,10 +98,10 @@ export class ManagePanel {
   }
   // One editor owns both tabs until dismissal. Only the typed frame adapter
   // and the schedule authority depend on the selected product.
-  beginEditor(note) {
+  beginEditor(note,editor=captureEditor(this,note)) {
     const physicalEntry=note?.physicalTarget?.entry_id;
     this.history.loaded=false;this.history.rotationDestination=null;
-    this.history.editor=Object.freeze({product:note?'Note':'Flagship',trigger:this.button,load:note?.loadCaptured()});
+    this.history.editor=editor;
     this.scheduled.noteMode=note?this.button:null;
     this.scheduled.physicalNoteScheduleEntry=physicalEntry??null;
     this.scheduled.noteScheduleScope=note?(physicalEntry?'physical-target':'virtual-boards'):null;
@@ -117,18 +131,16 @@ export class ManagePanel {
     if(!['history','scheduled'].includes(view)||this.dialog.open
       &&(this.history.working||this.scheduled.working||this.active===view&&this[view].dialog.open))return;
     const request=this.openRequest=(this.openRequest||0)+1,current=captureBrowserAuthority(this.workspace?._hass);
+    const editor=this.dialog.open?this.history.editor:captureEditor(this,note);
     if(!this.dialog.open){
-      const draft=this.workspace?.draft,generation=note?.generation;
       await Promise.all([this.history.workDrain,this.scheduled.workDrain]);
-      if(request!==this.openRequest||this.workspace?.isConnected===false||!current(this.workspace?._hass)
-        ||draft!==this.workspace?.draft||Boolean(note)!==Boolean(this.workspace?.notePlayground?.active)
-        ||note&&(!note.canBrowse||generation!==note.generation))return;
+      if(request!==this.openRequest||this.workspace?.isConnected===false||!current(this.workspace?._hass)||!editor.current())return;
     }
     if(this.history.working||this.scheduled.working)return;
     if(this.dialog.open&&this.active===view&&this[view].dialog.open)return;
     const tabTitle=view==='history'?UI_LABELS.History:UI_LABELS.ScheduleHeading;
     this.heading.textContent=`${UI_LABELS.HomeAssistantApplicationName} ${tabTitle}`;
-    if(!this.dialog.open){this.beginEditor(note);this.dialog.showModal();}
+    if(!this.dialog.open){this.beginEditor(note,editor);this.dialog.showModal();}
     if(view!=='history')this.stopHistoryWatch();
     this.active=view;
     const tabs=[...this.dialog.querySelectorAll('[data-manage-tab]')];

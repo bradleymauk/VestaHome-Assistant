@@ -9,7 +9,7 @@ from .domain.rotation_sources import is_blank_source
 from .domain.saved_rotation import _timestamp
 from .library_database import LibraryStorageError
 from .library_validation_pages import metadata_rows
-from .publication_author import ASSISTANT_ACTOR, computer_actor
+from .publication_author import content_actor
 
 TABLE = "connected_board_savers"
 STATEMENT = (
@@ -114,12 +114,11 @@ def record(connection, item, actor, archive=None):
             connection.execute(
                 "INSERT INTO connected_board_savers VALUES(?,?,?)", (archive.id, *previous)
             )
-    saver = ASSISTANT_ACTOR if actor.controller else computer_actor(actor.client)
     connection.execute(
         "INSERT INTO connected_board_savers VALUES(?,?,?) ON CONFLICT(id) DO UPDATE "
         "SET actor=excluded.actor,saved_utc=excluded.saved_utc "
         "WHERE actor IS NOT excluded.actor OR saved_utc IS NOT excluded.saved_utc",
-        (item.id, saver, item.captured_utc),
+        (item.id, content_actor(actor), item.captured_utc),
     )
 
 

@@ -37,7 +37,7 @@ from custom_components.vestahome.connected_library_wire import dispatch  # noqa:
 from custom_components.vestahome.connected_role_store import ConnectedRoleStore  # noqa: E402
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID  # noqa: E402
 from custom_components.vestahome.domain.library import LibraryItem  # noqa: E402
-from custom_components.vestahome.domain.message import LogicalMessage  # noqa: E402
+from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage  # noqa: E402
 from custom_components.vestahome.domain.rotations import (  # noqa: E402
     BoardRotation,
     RotationEntry,
@@ -71,7 +71,10 @@ def check_probe_toolchain():
 class Fixture:
     """Only this owner allocates paths. Bulk fixture setup is not an ingestion benchmark."""
 
-    def __init__(self, count, *, catalog_text=None):
+    def __init__(self, count, *, catalog_text=None, product="Flagship"):
+        if product not in ("Flagship", "Note"):
+            raise ValueError("Unsupported probe product.")
+        self.product = product
         if type(count) is not int or not 32 <= count <= 2500:
             raise ValueError("Synthetic size must be 32–2500.")
         self.temporary = tempfile.TemporaryDirectory(prefix="vestahome-delete-probe-")
@@ -102,10 +105,11 @@ class Fixture:
         self.collection = self.request("policy")["collection"]
 
     def _seed(self, count):
-        message = LogicalMessage.blank()
+        message = NoteMessage.blank() if self.product == "Note" else LogicalMessage.blank()
         with closing(self.repository.database._connect(readonly=False)) as connection:
             connection.execute("BEGIN IMMEDIATE")
-            records = ConnectedRecords(connection, 0)
+            records = ConnectedRecords(connection, 0, products=self.product == "Note")
+            records.product_scope = self.product
             initial = connection.execute("SELECT next_order FROM collection").fetchone()[0]
             for index, identity in enumerate(self.ids):
                 records.write_item(
@@ -116,6 +120,7 @@ class Fixture:
                         message,
                         STAMP,
                         initial + index + 1,
+                        device_type=self.product,
                     )
                 )
                 connection.execute(
@@ -157,7 +162,7 @@ class Fixture:
                 connection.execute(
                     "INSERT INTO connected_operations"
                     "(sequence,actor,policy_revision,generation,warning,product) VALUES(?,?,?,0,0,?)",
-                    (token.sequence, self.actor.digest, revision, "Flagship"),
+                    (token.sequence, self.actor.digest, revision, self.product),
                 )
             connection.execute("COMMIT")
 

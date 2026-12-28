@@ -158,7 +158,13 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         repository = await self.worker(lambda: history.repository)
         adapter = NoteHistoryStore(repository, store, execute=self.worker)
         await self.worker(adapter.initialize_note_target)
-        note = NotePlayground(adapter)
+        skipped = []
+
+        def observe(kind, **details):
+            if kind == "schedule_skipped":
+                skipped.append(details["reason"])
+
+        note = NotePlayground(adapter, activity=observe)
         host = SimpleNamespace(note_playground=note, connected_library=None)
         flagship = playground_type()(self.library, target_id="virtual")
         await flagship.async_start()
@@ -231,6 +237,9 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         await runtime.tick()
         reopened = await self.worker(ScheduleStore(store.path).snapshot)
         self.assertEqual([row["state"] for row in reopened["note_entries"]], ["missed"] * 2)
+        for rows in (reopened["note_entries"], (await note.schedules())["entries"]):
+            self.assertCountEqual([row["reason"] for row in rows], ["startup_overdue", "late"])
+        self.assertCountEqual(skipped, ["startup_overdue", "late"])
         self.assertCountEqual(
             [row["reason"] for row in reopened["entries"]], ["startup_overdue", "late"] * 3
         )
@@ -630,7 +639,7 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         self.assertEqual((await note.snapshot())["frame"], before["frame"])
         missed = next(row for row in (await note.schedules())["entries"] if row["id"] == blocked_id)
         self.assertEqual(missed["state"], "missed")
-        self.assertTrue(missed["quiet_blocked"])
+        self.assertEqual(missed["reason"], "quiet_hours")
         await review_due(note, later, review_owned=review)
         self.assertEqual((await note.snapshot())["frame"], frame)
 
@@ -677,15 +686,16 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
             "state": "missed",
             "series": row,
             "repeat": "once",
-            "clock_gap": False,
-            "quiet_blocked": True,
+            "reason": "quiet_hours",
         }
         await note._store.async_save(state | {"schedules": [missed]})
         hidden = (await self.send("admin", "schedules", product="Note"))["entries"][0]
-        self.assertNotIn("quiet_blocked", hidden)
-        self.assertNotIn("clock_gap", hidden)
+        self.assertEqual(hidden["reason"], "")
+        self.assertFalse(hidden["can_retime"])
         shown = (await self.send("alice", "schedules", product="Note"))["entries"][0]
         self.assertEqual(shown["reason"], "quiet_hours")
+        self.assertFalse(shown["can_edit"])
+        self.assertFalse(shown["can_retime"])
         await note._store.async_save(state)
         review = await self.send(
             "controller", "computer_review", kind="link", source="alice", target="bob"
@@ -1158,7 +1168,7 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         for remove in (False, True):
             state = await self.worker(self.store.snapshot)
             if remove:
-                state = await self.worker(
+                await self.worker(
                     partial(
                         self.store.mutate,
                         request(state, "delete", id=identity, confirm=True),
@@ -1166,6 +1176,10 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
                         "UTC",
                     )
                 )
+                # Compare all durable originals before and after refused handoff.
+                # The edit response carries only its own original until FIFO eviction.
+                state = await self.worker(self.store.snapshot)
+                self.assertEqual(len(state["receipts"]), 2)
             held = await self.send("controller", "schedules")
             self.assertTrue(held["has_existing_data"])
             self.assertFalse(held["can_initialize"])

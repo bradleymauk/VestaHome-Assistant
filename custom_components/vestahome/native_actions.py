@@ -15,9 +15,11 @@ from .domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
 from .domain.history import NOTE_HISTORY_TARGET
 from .domain.library import LibraryError
 from .domain.publication import PublicationOutcome
+from .execution_targets import publication_visible
 from .native_action_result import CAPTURE
 from .publication_author import ASSISTANT_ACTOR, assistant_group
 from .publish_action_dispatch import ACTION_ORIGIN
+from .target_roster import capture_roster
 
 SERVICES = {"publish_saved_board", "start_rotation", "stop_rotation", "refresh_board"}
 
@@ -45,29 +47,34 @@ async def resolve_publication_target(
 ):
     fields = {"format": 2} if product == "Note" else {}
     targets = await request(connected, actor, check, "targets", collection=collection, **fields)
-    identity = VIRTUAL_NOTE_PLAYBACK_TARGET_ID if entry_id == NOTE_HISTORY_TARGET else None
-    # Public target carriers intentionally omit native entry IDs. Resolve the
-    # exact native binding instead of choosing a target by display name.
-    if identity is None:
-        library = connected.library
-        schedules = library.connected_schedules
-        binding = schedules.bindings() if schedules is not None else None
-        if binding is not None:
-            identity = next(
-                (key for key in binding.available if binding.native[key] == entry_id), None
-            )
-        provider = getattr(library, "assistant_playground", None)
-        virtual = provider() if provider else None
-        if virtual and virtual.native == entry_id:
-            identity = virtual.identity
-    if identity is None or not any(
-        row["id"] == identity
-        and row.get("product", "Flagship") == product
-        and row.get("visible", True)
-        for row in targets["targets"]
+    library = connected.library
+    schedules = library.connected_schedules
+    binding = schedules.bindings() if schedules is not None else None
+    roster = capture_roster(library, binding)
+    identity = roster.portable(entry_id)
+    matches = [row for row in targets["targets"] if row["id"] == identity]
+    if (
+        identity is None
+        or len(matches) != 1
+        or matches[0].get("product", "Flagship") != product
+        or not matches[0].get("visible", True)
     ):
         raise LibraryError("publication_target_unavailable")
-    return identity
+
+    def current():
+        check()
+        if (
+            library.connected_schedules is not schedules
+            or schedules is not None
+            and schedules.bindings() is not binding
+            or not roster.current(library)
+            or entry_id != NOTE_HISTORY_TARGET
+            and not publication_visible(library, entry_id)
+        ):
+            raise LibraryError("publication_target_unavailable")
+
+    current()
+    return identity, current
 
 
 async def execute(hass, call, *, operation_id=None):
@@ -191,7 +198,7 @@ async def execute(hass, call, *, operation_id=None):
     actor = ServerActor(None, ASSISTANT_ACTOR, ASSISTANT_ACTOR, True)
     policy = await request(connected, actor, check, "policy")
     collection = policy["collection"]
-    identity = await resolve_publication_target(
+    identity, check = await resolve_publication_target(
         connected, actor, check, collection, native, product=product
     )
     from .publish_actions_host import KEY as ACTIONS_KEY
@@ -325,19 +332,9 @@ async def stop_rotation(
     target_id = UUID(identity)
     schedules = library.connected_schedules
     is_note = native_entry == NOTE_HISTORY_TARGET and identity == VIRTUAL_NOTE_PLAYBACK_TARGET_ID
-    binding = None if is_note else schedules.bindings()
-    provider = getattr(library, "assistant_playground", None)
-    virtual = provider() if provider else None
-    physical = (
-        binding is not None
-        and identity in binding.available
-        and binding.native[identity] == native_entry
-    )
-    if (
-        not is_note
-        and not physical
-        and not (virtual and virtual.identity == identity and virtual.native == native_entry)
-    ):
+    binding = schedules.bindings() if schedules is not None else None
+    roster = capture_roster(library, binding)
+    if roster.native(identity) != native_entry:
         raise LibraryError("publication_target_unavailable")
 
     def current():
@@ -346,13 +343,12 @@ async def stop_rotation(
             host.closed
             or library.connected_rotations is not host
             or library.connected_schedules is not schedules
-            or (not is_note and schedules.bindings() is not binding)
+            or schedules is not None
+            and schedules.bindings() is not binding
             or (library.note_playground if is_note else host.resolve(native_entry))
             is not coordinator
             or library.service._startup_collection != collection
-            or getattr(library, "assistant_playground", None) is not provider
-            or provider is not None
-            and provider() != virtual
+            or not roster.current(library)
         ):
             raise LibraryError("publication_target_unavailable")
 

@@ -74,8 +74,39 @@ It reports local processing only, excluding HA scheduling and network delay.
 `--legacy-execute-policy` retains the former sixteen-exchange comparison path.
 `tools/rotation_navigation_probe.mjs` benchmarks production navigation node reuse
 across three cumulative metadata updates, using disposable synthetic DOM/data.
-The opt-in `library_read_timing` logger also attributes rotation-move queue,
-worker, reservation, Execute substages and return-to-loop time with closed labels.
+The opt-in `library_read_timing` logger attributes Board and Rotation move and
+rename queue, worker and return-to-loop time with fixed labels. Keep these
+durations separate from reservation and Execute substages inside the worker.
+The Saved drag tests use the same 73-item corpus in each direction. Separate
+quiet runs with delta replies from runs with a held preview and no deltas.
+The test DOM measures model progress only. See [the browser timing scope](FRONTEND.md)
+for installed measurements.
+
+Run the pinned Python with `-B -W error -m tools.saved_move_probe --count 73 --pairs 5`
+to isolate the shared server command. The tool uses a fresh disposable
+146-Board, 73-Rotation store for each product. It alternates Board and
+Rotation order after one warmup round trip. Each direction reports the
+median of per-burst mean milliseconds per direct write, including the
+delta and wire encoding. Policy setup, independent original lookup and
+revision readback run outside that interval. A separate instrumented burst
+reports exclusive spans and counts SQLite connection execute calls,
+including authority storage. These counts are not distinct queries or disk
+writes. The frontend Saved moves fixture additionally reports synchronous
+render, control sync and row adoption calls. Nested timings overlap.
+Neither measurement includes a production network or physical board.
+
+For connected Saved and Deleted views, `?vestahome_timing=1` also emits
+`VestaHome workflow timing` summaries locally. Match product, view, kind,
+visible window, cache state and load separately. A `peerRefresh` measures
+an admitted observation through adoption of the Board or Rotation metadata.
+It excludes the interval before the client noticed a change. Compare a
+verified delta with another delta and a scoped refill with another refill.
+A `preview` measures one unresolved selected Board through preview publication,
+or one visible Rotation window with pending definitions through completion
+of that window. Elapsed time includes any intervening client work. A retired
+request cannot count as ready. Retain non-ready results outside successful
+timing distributions. Neither signal measures physical display paint or
+the time between another computer's click and this client's observation.
 
 Delivery automation is documented in [docs/DELIVERY_AUTOMATION.md](DELIVERY_AUTOMATION.md):
 complete partitioned CI, weekly validation and exact-commit development code
@@ -284,6 +315,18 @@ Review the label diff, source snapshots and lock together. The importer
 records the source commit in `textResourceRevision` and the individual
 hashes in `textResourceOverrides`. The latter remain necessary because the
 protocol baseline has its own revision. A label refresh leaves it intact.
+
+Merge and Rotation evidence have independent allowlists and locks. Check
+both locally with `python -B -m tools.import_reviewed_contracts --check`.
+For a coordinated refresh, run the following from the Assistant root with
+an approved Windows commit. The command checks both existing snapshots and
+reads all nine Git blobs before writing. Review the resulting snapshots and
+locks together. The protocol and label pins stay separate.
+
+```sh
+python -B -m tools.import_reviewed_contracts --source <windows-checkout> --revision <full-commit-id>
+python -B -m tools.import_reviewed_contracts --check
+```
 
 Independent Python/Home Assistant implementation for Vestaboard Flagship and Note,
 governed by VestaHome's shared logical contracts. It does not load .NET code.

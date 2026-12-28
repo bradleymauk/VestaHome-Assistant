@@ -1,6 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {beginLibraryTiming,beginLibraryReadTiming,beginLibraryReadyTiming,beginLibraryPageRetry,beginSavedMoveTiming,libraryPaintTiming,libraryTurnTiming,measureLibraryWork} from '../../custom_components/vestahome/frontend/library-timing.js';
+import {timing} from './workflow-timing-fixture.mjs';
+import {recordTabLoadFixture} from './record-tab-load-fixture.mjs';
+import {withRecordDom} from './record-test-dom.mjs';
+import {beginLibraryTiming,beginLibraryReadTiming,beginLibraryReadyTiming,beginLibraryPageRetry,beginSavedMoveTiming,captureSavedMoveCounts,libraryPaintTiming,libraryTurnTiming,measureLibraryWork} from '../../custom_components/vestahome/frontend/library-timing.js';
+
+for(const product of [null,'Note'])test(`${product??'Flagship'} visible Rotation windows report readiness separately from peer refresh`,t=>withRecordDom(async document=>{
+  const trace=timing(t,true,false);
+  const f=await recordTabLoadFixture(document,{product,saved:true,count:2});
+  await f.admit();
+  await f.view.selectSection('rotations');
+  assert.equal(f.view.payloads.size,2);
+  assert.equal(await f.view.refreshVisibleCatalog(),true);
+  await f.view.windowTask;
+  const summaries=trace.rows().map(row=>[row.operation,row.product,row.kind,row.outcome]);
+  assert.deepEqual(summaries,[['preview',product??'Flagship','rotations','ready'],
+    ['peerRefresh',product??'Flagship','rotations','ready']]);
+}));
 
 function fixture(t,search){
   const saved=new Map(['location','performance','requestAnimationFrame'].map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)])),debug=console.debug,logs=[],frames=[];let ticks=0;
@@ -63,21 +79,42 @@ test('Bulk move timing distinguishes verified receipts, settlement and visible p
   const f=fixture(t,'?vestahome_timing=1'),original=console.info;
   console.info=(...args)=>f.logs.push(args);
   t.after(()=>{console.info=original;});
-  const move=beginSavedMoveTiming('boards',2);
-  move.receipt();move.receipt();move.finish(true,()=>true);
+  const move=beginSavedMoveTiming('boards',2,'Note');
+  move.receipt(true);move.receipt(false);move.finish(true,()=>true);move.finish(false,()=>false);
   assert.equal(f.logs.length,0);
   f.frames.shift()();f.frames.shift()();
-  assert.deepEqual(JSON.parse(f.logs[0][1]),{kind:'boards',requested:2,verified:2,outcome:'settled',
+  assert.deepEqual(JSON.parse(f.logs[0][1]),{v:1,client:'HA',side:'writer',product:'Note',withDelta:1,kind:'boards',requested:2,verified:2,outcome:'settled',
     firstReceiptMs:10,lastReceiptMs:20,settledMs:30,countPaintMs:40});
-  const incomplete=beginSavedMoveTiming('rotations',70);
+  const incomplete=beginSavedMoveTiming('rotations',70,'Flagship');
   incomplete.receipt();incomplete.finish(false,()=>false);
-  assert.deepEqual(JSON.parse(f.logs[1][1]),{kind:'rotations',requested:70,verified:1,outcome:'incomplete',
+  assert.deepEqual(JSON.parse(f.logs[1][1]),{v:1,client:'HA',side:'writer',product:'Flagship',withDelta:0,kind:'rotations',requested:70,verified:1,outcome:'incomplete',
     firstReceiptMs:10,lastReceiptMs:10,settledMs:20,countPaintMs:null});
+});
+
+for(const kind of ['boards','rotations'])test(`Bulk ${kind} timing requires every touched numeric label in view`,()=>{
+  const buttons=['a','b','dest'].map((id,index)=>{
+    const button={dataset:{[kind==='boards'?'categoryId':'deletedRotationCategory']:id}};
+    button.children=[{}, {isConnected:true,textContent:'3',parentElement:button,
+      getBoundingClientRect:()=>({x:index*10,y:0,width:10,height:10,right:index*10+10,bottom:10})}];
+    return button;
+  });
+  let clipped=false;
+  const root={querySelectorAll:()=>buttons,getRootNode:()=>({
+    elementFromPoint:x=>({closest:()=>clipped?null:buttons[Math.floor(x/10)]}),
+  })};
+  const ready=captureSavedMoveCounts(root,kind,[{category_id:'a'},{category_id:'b'}],'dest');
+  assert.equal(ready(),false);
+  buttons[2].children[1].textContent='5';
+  assert.equal(ready(),false);
+  for(const button of buttons.slice(0,2))button.children[1].textContent='2';
+  assert.equal(ready(),true);
+  clipped=true;
+  assert.equal(ready(),false);
 });
 
 test('Bulk summaries reach the integration without browser console timing opt-in',async t=>{
   const f=fixture(t,''),reports=[];
-  const move=beginSavedMoveTiming('boards',70,summary=>reports.push(summary));
+  const move=beginSavedMoveTiming('boards',70,'Flagship',summary=>reports.push(summary));
   for(let index=0;index<70;index++)move.receipt();
   move.finish(true,()=>true);
   f.frames.shift()();f.frames.shift()();

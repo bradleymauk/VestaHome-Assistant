@@ -8,6 +8,12 @@ after waiting for a preview or observation. A replaced client cannot inherit a
 deletion or convert its original check into a new request. Mixed History uses
 `rotation_history_hide` and native History uses `delete`. Each verifies its
 own receipt and recovery adds only `original_only`.
+Both editors use the installation’s mixed History readiness. Opening the list
+is read-only. Only a current HA administrator can confirm initialization.
+
+Registry events update visible Flagship and physical Note rooms immediately.
+A newer registry event retires an older workspace reply while the existing
+read loop collects the latest authoritative Settings snapshot.
 
 Guide and Board previews share the delay and dismissal behavior in
 `DelayedHover`. Board hover still validates late reads. Rotation menus use
@@ -272,17 +278,38 @@ section, category, epoch, session and authority; client/writer owners retain
 fresh admission, receipt verification and original-only recovery. Before the
 first move all targets are rechecked; bounded sequential writes stop on a
 conflict or uncertainty without retaining a continuation. No content is edited.
-For a successful direct move of n items, the coordinator reads policy once at
-preflight and once at completion. The writer reads fresh policy for prepare and
-execute for every item and checks caller retirement after policy and prepare
-awaits and immediately before dispatch. This totals 2n + 2 policy reads.
+For a direct move of n items, the coordinator reads policy once at preflight
+and once at completion. The writer reads fresh policy for each direct command
+and checks caller retirement before dispatch. With usable receipt deltas
+and no other reads, this totals n + 2 policy reads. An authorized refill
+checks its own policy independently.
 Board sorting delegates the existing category owner; rotation sorting reuses
 RotationCategoryOrder. Both expanders expose empty destinations and keep their
 add-category targets outside the scrolling rail. Drop-to-create borrows the
 existing naming/creation dialog; cancel writes nothing, and verified creation
 precedes any move. Pending Saved Board rows stay visible with actions disabled.
 Remove each source Board only after its matching move receipt verifies.
-Pending Rotation rows hide until settled or original recovery refresh.
+Both products apply the same Board move journal to the active list and rail.
+A move receipt can advance the reviewed row without a wire delta because it
+proves the revision and records the reviewed destination. Retain the frame and
+ownership from the admitted source. Refill the affected window when membership,
+counts or authority no longer match. A held preview cannot delay settlement.
+
+Both catalog and typed Board lists dispatch Delete, Restore and Purge through
+the same batch coordinator. Each compact receipt must match the reviewed
+identities, revisions, collection, policy and next generation before the
+list drops rows. Resolve a lost reply by the original operation only. Never
+continue an unsubmitted suffix after recovery. Keep catalog-specific Saved
+totals and protected original review with the catalog adapter.
+
+
+Pending Rotation rows also remain visible and inactive in their original list.
+For both products, a verified move within All Rotations updates the visible
+row and its counts together. The list keeps the selection and reuses the
+preview only with unchanged definition and matching ownership evidence.
+The new revision is no longer pending. A missing delta leaves the writer
+receipt intact and requires a scoped catalog read at settlement. A changed
+view still owns its own authorized read and destination projection.
 While a Saved move is awaiting its normal receipt, switching to Deleted keeps
 mutation recovery controls out of the list. An uncertain receipt still exposes
 original-outcome recovery and stops the remaining moves.
@@ -355,17 +382,54 @@ runs independently of the remaining writes and retires with its move.
 
 For comparable bulk-move profiling, enable VestaHome Assistant debug logging,
 keep both Saved category counts visible, and move items between existing
-categories. Core logs one `Saved bulk move browser timing` summary with requested
-and verified counts, receipt times, settlement, and final count paint. A null
-count paint means the browser could not observe the verified counts. The
-`?vestahome_timing=1` URL also prints the summary and per-phase detail to the
+categories. Core logs a version 1 `Saved bulk move browser timing` writer
+summary with the product, collection kind, requested and verified counts,
+receipts carrying a delta, first and last receipt times, settlement and
+final count readiness. The writer observes verified replies before local
+checkpoint cleanup. A delta in a reply does not prove the view applied it.
+Only report count readiness when all affected labels have the expected
+numeric values in the same visible, current view at the rendering opportunity.
+Missing evidence is null. A rendering opportunity cannot prove display latency.
+The `?vestahome_timing=1` URL also prints the summary and per-phase detail to the
 browser console. The summary contains no record or category IDs.
+
+For workspace timings, add `vestahome_timing=1` to the panel URL before
+loading it. Look for `VestaHome workflow timing: ` in the browser console.
+Each version 1 JSON sample identifies the client, operation, product scope,
+outcome and monotonic elapsed milliseconds. Library peer and preview samples
+also identify the content kind. There is no server upload for these samples.
+Only compare ready samples with the same start point, end point and scope.
+Failed, cancelled and superseded attempts belong in separate counts.
+
+* Startup starts on the first admitted workspace load and includes discovery
+  retries. Reconnect starts on observed loss after a usable workspace. Both
+  finish when loading and recovery stop and Current is verified. Note requires
+  a completed read with a snapshot and no read failure. Flagship requires a
+  successful, non-stale observation on the ready subscription.
+  Verified frames report `milestone=current` and the product. An all-hidden
+  workspace reports `milestone=workspace` and product `all`. A socket
+  outage has its own `milestone=transport` reconnect sample from observed
+  disconnect until socket readiness. It never completes the Current timer.
+  Group by milestone before calculating percentiles. These
+  durations do not measure Core boot, module download, a fresh physical
+  observation or the time for an unrelated tab to repaint.
+* Schedule measures a foreground list read after waiting for any previous
+  request to drain, through adoption. The general list is `all`. A Note list
+  represents one physical target or the joined virtual Board and Rotation
+  scopes. Keep those fixtures separate.
+* History measures a foreground read through accepted timeline adoption,
+  including any reader drain within that operation. The shared timeline is
+  `all` regardless of the active editor. A rejected older revision is
+  superseded. Background observation, initialization and mutations are
+  separate from these list reads.
+
 For connected Saved Board multi-moves, the browser verifies the full
 captured selection in generation-scoped reads of up to 16 Boards before
 preparing the first move. The server still admits every write separately and
 the browser checks every original receipt before updating rows and counts.
 During a Saved Board or Rotation move, pending source rows stay visible and
-inactive. Each verified receipt removes its matching source revision. Opening
+inactive. A verified receipt replaces the matching revision in place when
+the Rotation remains visible, or removes it from the source list. Opening
 the Rotations section from the Rotations tab during a Saved move uses the same
 navigation as switching Library tabs. A receipt can start the newest pending
 browse without pausing the next write. The owned move writer and the browse
@@ -462,8 +526,11 @@ the pending operation.
 Both browser editors read and delete against the same mixed History snapshot.
 Rows for both products remain previewable. Original checks preserve the exact
 scope of the submitted deletion, even after switching editors. Use in Playground
-requires a compatible frame and the editor that opened History. Closing
-either surface returns focus to the Note opener.
+requires a compatible frame and the editor that opened History. The active
+draft, target generation and reviewed revision must still match after the
+exact read. Both products transfer a Board through one undoable edit and
+return focus to the input after a successful load. Dismissal returns focus
+to the opener.
 
 Scheduled virtual Note publications commit the frame, History, publisher,
 occurrence and original together in `publication.sqlite3`. Paired Note and
@@ -520,6 +587,15 @@ the full write guard. The owned writer remains responsible for preparation,
 transaction receipts and original lookup. A combined rename and move is one
 metadata operation. An overwrite requires the same privacy flag before and
 after confirmation and preserves the private status of the draft or target.
+
+Both Board presenters publish the current page, category rail and selection
+through the same Saved move session. Each verified receipt advances the
+reviewed row and counts in order. Ownership comes from admitted metadata.
+A partial destination or missing count requires a scoped refill, and a
+late renderer cannot make a later receipt part of an earlier page.
+The typed record surface retains its own DOM bindings and preview lifetime.
+Both surfaces use `LibraryRecovery` for lifecycle batches and original
+lookup. After an uncertain reply, recovery never dispatches a remaining row.
 
 Saved moves and lifecycle operations verify exact ordered targets with the
 same bounded metadata reader on both products. Lifecycle batches may reuse
@@ -1709,6 +1785,14 @@ Clear/Copy Live successes update the board without routine result notices.
 Necessary workspace notices are centered below the bottom Playground card.
 Native checkbox/radio accents inherit HA's configured primary color.
 Clear and Copy Live are both blocked while transition preview is active.
+Copy Live clears selection and the previous Saved reference even when the
+cells match. Physical refresh reports success only after original recovery
+has succeeded. Cancelling review leaves the checkpoint available.
+
+Schedule validates the reviewed fields after the final policy wait. Once
+submitted, recovery uses the operation and authority even if the draft
+changes. The same edit policy governs the button and the command. A missed
+one-off can be rescheduled, while a recurring snapshot remains historical.
 
 The parent spec/transitions-v1.json is the common ordered name/description/API
 code source. WPF embeds it; import_transition_catalog.py verifies an explicitly

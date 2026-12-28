@@ -53,19 +53,44 @@ export function boardLifecycleBatches(client,{command,check,filters,projection,r
   });
 }
 
-// Compact lifecycle receipts remove reviewed rows from a complete window.
-// A cross-record change (such as a Rotation prune) uses the verified read path.
-export function projectBoardRemovalWindow({command,args,result,page,categories,rows,category,product}){
+const counter=value=>typeof value==='string'&&/^(0|[1-9][0-9]{0,18})$/.test(value);
+
+// A rail can carry both lifecycle counts or just the active Saved projection.
+// The bundled catalog also carries Saved totals outside the user categories.
+export function projectBoardRemovalCounts(categories,byCategory,generation,command,savedId){
+  if(!categories?.counts||categories.next_cursor||!Array.isArray(categories.entries))return null;
+  const deleting=command==='delete_selected'||command==='delete',purging=command==='purge_selected';
+  const changes={active:purging?0:deleting?-1:1,deleted:deleting?1:-1};
+  const counts={...categories.counts},entries=categories.entries.map(row=>({...row}));
+  const total=[...byCategory.values()].reduce((sum,n)=>sum+n,0);
+  if([...byCategory.keys()].some(id=>id!==savedId&&!entries.some(row=>row.id===id)))return null;
+  function adjust(row,key,amount){
+    if(!counter(row[key])||BigInt(row[key])+BigInt(amount)<0n)return false;
+    row[key]=String(BigInt(row[key])+BigInt(amount));
+    return true;
+  }
+  for(const [key,sign] of Object.entries(changes)){
+    if(!sign||key==='deleted'&&command==='delete_selected'&&savedId&&!Object.hasOwn(counts,key))continue;
+    if(!adjust(counts,key,total*sign)||savedId&&!adjust(counts,'saved_'+key,(byCategory.get(savedId)??0)*sign))return null;
+    for(const row of entries)if(!adjust(row,key+'_count',(byCategory.get(row.id)??0)*sign))return null;
+  }
+  return {...categories,entries,counts,generation};
+}
+
+// The catalog can prove a single bounded window of a larger selection. For
+// complete windows also require the surviving membership to match the rail.
+export function projectBoardRemovalWindow({command,args,result,page,categories,rows,category,product,savedId,partial=false}){
   const delta=result?.delta,deleting=command==='delete_selected',purging=command==='purge_selected';
   const proof=purging?delta?.removed:delta?.entries;
-  const counter=value=>typeof value==='string'&&/^(0|[1-9][0-9]{0,18})$/.test(value);
+  const pruned=deleting&&savedId&&delta&&Object.hasOwn(delta,'rotations');
+  if(pruned&&(!Array.isArray(delta.rotations)||!delta.rotations.length||delta.rotations.length>32))return null;
   if(!delta||!Array.isArray(args?.identities)||!Array.isArray(args.revisions)||args.revisions.length!==args.identities.length
     ||!counter(result.generation)||!counter(page.generation)||result.status!=='committed'
     ||BigInt(result.generation)!==BigInt(page.generation)+1n||result.references?.length!==0
     ||result.affected!==String(args.identities.length)||!args.identities.length
     ||delta.format!==1||delta.collection!==page.collection||delta.policy_revision!==page.revision
     ||delta.base_generation!==page.generation||delta.generation!==result.generation||delta.category_order!==null
-    ||Object.keys(delta).length!==(purging?8:7)||!Array.isArray(delta.entries)
+    ||Object.keys(delta).length!==(purging||pruned?8:7)||!Array.isArray(delta.entries)
     ||purging&&delta.entries.length!==0||!Array.isArray(proof)||proof.length!==args.identities.length
     ||categories?.generation!==page.generation||categories.next_cursor)return null;
   const visible=new Map(rows.map(row=>[row.id,row]));
@@ -76,8 +101,8 @@ export function projectBoardRemovalWindow({command,args,result,page,categories,r
   for(const entry of proof){
     if(purging&&(!Array.isArray(entry)||entry.length!==2))return null;
     const id=purging?entry[0]:entry?.id,revision=purging?entry[1]:entry?.revision,prior=visible.get(id);
-    if(!prior||!selected.has(id)||prior.revision!==selected.get(id)||prior[permission]!==true||prior.is_original!==false
-      ||!counter(revision)||BigInt(revision)!==BigInt(prior.revision)+(purging?0n:1n))return null;
+    if(!prior||!selected.has(id)||prior.revision!==selected.get(id)||(prior[permission]!==true&&(!savedId||prior[permission]!==undefined))||prior.is_original!==false
+      ||!counter(prior.revision)||!counter(revision)||BigInt(revision)!==BigInt(prior.revision)+(purging?0n:1n))return null;
     if(!purging){
       if(!validLifecycleEntry(entry,prior,deleting,product)||positions.has(entry.position))return null;
       positions.add(entry.position);
@@ -85,21 +110,14 @@ export function projectBoardRemovalWindow({command,args,result,page,categories,r
     selected.delete(id);
     removedByCategory.set(prior.category_id,(removedByCategory.get(prior.category_id)??0)+1);
   }
-  const adjust=(value,change)=>counter(value)&&BigInt(value)+BigInt(change)>=0n?String(BigInt(value)+BigInt(change)):null;
-  const activeChange=purging?0:deleting?-1:1,deletedChange=deleting?1:-1;
-  const entries=categories.entries.map(row=>({
-    ...row,active_count:adjust(row.active_count,activeChange*(removedByCategory.get(row.id)??0)),
-    deleted_count:adjust(row.deleted_count,deletedChange*(removedByCategory.get(row.id)??0)),
-  }));
-  const counts={...categories.counts,active:adjust(categories.counts.active,activeChange*proof.length),
-    deleted:adjust(categories.counts.deleted,deletedChange*proof.length)};
-  if(counts.active===null||counts.deleted===null||entries.some(row=>row.active_count===null||row.deleted_count===null)
-    ||[...removedByCategory.keys()].some(id=>!entries.some(row=>row.id===id)))return null;
+  const rail=projectBoardRemovalCounts(categories,removedByCategory,result.generation,command,savedId);
+  if(!rail)return null;
   const removed=new Set(args.identities),remaining=rows.filter(row=>!removed.has(row.id));
-  const countKey=deleting?'active':'deleted';
-  const visibleCount=category?entries.find(row=>row.id===category)?.[countKey+'_count']:counts[countKey];
-  if(String(remaining.length)!==visibleCount)return null;
-  return {rows:remaining,categories:{...categories,entries,counts,generation:result.generation}};
+  const key=deleting?'active':'deleted';
+  const visibleCount=category&&category===savedId?rail.counts['saved_'+key]
+    :category?rail.entries.find(row=>row.id===category)?.[key+'_count']:rail.counts[key];
+  if(!counter(visibleCount)||(partial?BigInt(remaining.length)>BigInt(visibleCount):String(remaining.length)!==visibleCount))return null;
+  return {rows:remaining,categories:rail,removed};
 }
 
 function validLifecycleEntry(entry,prior,deleting,product){

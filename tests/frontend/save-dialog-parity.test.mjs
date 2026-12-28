@@ -2,6 +2,65 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {LibraryPanel} from '../../custom_components/vestahome/frontend/library-panel.js';
+import {submitLibraryBoard} from '../../custom_components/vestahome/frontend/library-client.js';
+import {LibraryPolicyWatch} from '../../custom_components/vestahome/frontend/library-policy-watch.js';
+
+for(const product of ['Note','Flagship']){
+  test(product+' Board review binds source revision, authority and destination through held consent',async()=>{
+    for(const change of ['actor','connection','closed','original','approved']){
+      const page={connection:1,collection:'collection',revision:'5',generation:'9'};
+      const existing={id:'board',revision:'3',name:'Existing',message:{bits:['prior']},category_id:'kept'};
+      const entered=Promise.withResolvers(),allow=Promise.withResolvers(),sent=[];
+      let open=true;
+      const client={product,generation:1,hass:{user:{id:'controller',is_admin:true},connection:{connected:true}},
+        find:async(_,check,generation)=>{check();assert.equal(generation,page.generation);return existing;}};
+      const action=submitLibraryBoard({client,page,name:existing.name,message:{bits:['new']},category:'different',
+        check(){if(!open)throw Error('Closed');},
+        confirm:()=>{entered.resolve();return allow.promise;},
+        write:async(command,args,options)=>{
+          assert.equal(command,'overwrite');
+          assert.deepEqual([options.expectedGeneration,options.expectedCollection,options.expectedPolicyRevision],['9','collection','5']);
+          assert.equal(await options.review({arguments:{...args,revision:'4'}}),false);
+          if(await options.review({arguments:args}))sent.push(args);
+        }});
+      await entered.promise;
+      if(change==='actor')client.hass.user.id='replacement';
+      if(change==='connection')client.generation++;
+      if(change==='closed')open=false;
+      if(change==='original')client.unresolved=true;
+      allow.resolve(true);
+      if(change==='approved'){
+        await action;
+        assert.deepEqual(sent,[{identity:'board',revision:'3',message:{bits:['new']}}]);
+      }else{
+        await assert.rejects(action);
+        assert.deepEqual(sent,[]);
+      }
+    }
+  });
+
+  test(product+' policy reads cannot adopt a replaced window or authority',async()=>{
+    const held=Promise.withResolvers(),events=[];
+    const authority={collection:'a',policy_revision:'1'};
+    const window=()=>product==='Note'?{collection:'a',revision:'1',generation:'7'}:{authority,generation:'7'};
+    let scope=window(),hooks;
+    const watcher=new LibraryPolicyWatch({
+      subscribe:options=>{hooks=options;return {stop(){}};},blocked:()=>false,current:()=>true,
+      read:()=>held.promise,changed:()=>events.push('changed'),revoked:event=>events.push(event.reason)
+    });
+    const start=()=>watcher.start(product==='Note'?{window:()=>scope}:{scope});
+    start();
+    const reading=hooks.read();
+    scope=window();
+    if(product==='Flagship')start();
+    held.resolve({collection:'b',policy_revision:'2',generation:'8'});
+    await reading;
+    assert.deepEqual(events,[]);
+    await hooks.read();
+    assert.deepEqual(events,['authority_changed']);
+    watcher.cancel();
+  });
+}
 
 for(const product of ['Note','Flagship'])test(product+' verifies the same Save admission before and after draft or connection changes',()=>{
   const draft={revision:3},capture={draft,revision:3,load:4},hass={connection:{connected:true}};

@@ -18,6 +18,7 @@ from custom_components.vestahome.gateway_shared_settings import BoardBindings
 from custom_components.vestahome.history_installation import HistoryInstallation
 from custom_components.vestahome.note_playground import NotePlayground
 from custom_components.vestahome.playground_presentation import AssistantPlaygroundTarget
+from custom_components.vestahome.target_roster import capture_roster
 from tests import test_connected_publication as publication_tests
 from tests.test_connected_library import ConnectedLibraryFixture, live
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
@@ -60,6 +61,41 @@ class ConnectedTargetsTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         self.assertEqual(json.dumps(result).count("native_virtual"), 0)
         self.assertNotIn("endpoint", json.dumps(result))
         self.assertNotIn("provider", json.dumps(result))
+
+    async def test_sibling_resolution_and_retired_history_share_one_snapshot(self):
+        identity = assistant_playground_identity(self.value["coordinator"])
+        virtual = AssistantPlaygroundTarget(identity, "shared_entry", "Heart")
+        self.library.assistant_playground = lambda: virtual
+        self.binding = BoardBindings({BOARD: "retired"}, frozenset())
+        roster = capture_roster(self.library, self.binding)
+        self.assertEqual(roster.portable("shared_entry"), identity)
+        self.assertEqual(roster.portable(NOTE_HISTORY_TARGET), VIRTUAL_NOTE_PLAYBACK_TARGET_ID)
+        self.assertEqual(roster.native(VIRTUAL_NOTE_PLAYBACK_TARGET_ID), NOTE_HISTORY_TARGET)
+        self.assertEqual(roster.native(identity), "shared_entry")
+        self.assertIsNone(roster.portable("retired"))
+        with self.assertRaises(LibraryError):
+            roster.native(BOARD)
+        for product in ("Note", "Flagship"):
+            self.assertEqual(roster.historical(product, None)["retired"], BOARD)
+        self.assertNotIn("shared_entry", roster.historical("Note", None))
+        self.library.assistant_playground = lambda: None
+        self.assertFalse(roster.current(self.library))
+        fresh = capture_roster(self.library, self.binding)
+        self.assertNotIn(identity, fresh.available)
+        self.assertEqual(fresh.historical("Flagship", None)[identity], identity)
+
+    async def test_reserved_and_ambiguous_mappings_fail_before_any_disclosure(self):
+        for native in (
+            {BOARD: "synthetic", str(uuid4()): "synthetic"},
+            {VIRTUAL_NOTE_PLAYBACK_TARGET_ID: "synthetic"},
+            {assistant_playground_identity(self.value["coordinator"]): "synthetic"},
+            {BOARD: NOTE_HISTORY_TARGET},
+        ):
+            self.binding = SimpleNamespace(native=native, available=frozenset(native))
+            with self.assertRaisesRegex(LibraryError, "publication_target_unavailable"):
+                await self.catalog()
+        self.assertEqual(self.sends, [])
+        self.assertEqual(self.host.permits, {})
 
     async def test_retired_physical_targets_and_missing_virtual_are_omitted(self):
         self.target.closed = True

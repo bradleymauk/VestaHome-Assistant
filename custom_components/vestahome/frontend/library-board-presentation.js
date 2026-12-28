@@ -12,13 +12,13 @@ import {appendLibraryRecordPreviewBadges} from './record-row.js';
 import {friendlyDateTime} from './date-display.js';
 import {libraryEmptyText,adoptLibraryBoardRecords,libraryBoardRecordRow,reconcileBoardRecord,reconcileInlineBoardPreview} from './library-board-rows.js';
 import {boardPreviewNeedsMetadata,planLibraryBoardSelection,readLibraryBoardPresentationPreview,retainLibraryBoardSelection,LibraryBoardPreviewOwner} from './library-record-selection-reads.js';
-import {watchRefresh} from './refresh-subscription.js';
+import {LibraryPolicyWatch} from './library-policy-watch.js';
 import {canReadLibraryBoardSelection,canReadLibraryPresentation,libraryReadCurrent,libraryReadFailure,libraryWriteBlocked,publishLibraryBoardFrame,retainRecordPreview} from './record-read-scope.js';
-import {LibraryMoveProjection,libraryMoveFloor,onlyLibraryMovesSince,projectBoardPeerWindow,projectPeerBoardMove,verifiedSavedBoardEdit} from './library-move-projection.js';
-import {sortLibraryRecordDates} from './library-record-rotation-reader.js';
+import {libraryMoveFloor,onlyLibraryMovesSince,projectBoardPeerWindow,rebaseBoardCursors,verifiedSavedBoardEdit} from './library-move-projection.js';
 import {unknownLibraryOriginal} from './owned-library-ui.js';
+import {beginWorkflowTiming} from './workflow-timing.js';
 import {boardBatchArguments,bulkFailureText,isBoardRemovalBatch,LIBRARY_SELECTION_LIMIT,projectBoardRemovalWindow,
-  selectLibraryBoardCategory,selectedBoardRows,boardLifecycleBatches} from './library-bulk-actions.js';
+  selectLibraryBoardCategory,selectedBoardRows} from './library-bulk-actions.js';
 
 const LIBRARY_BOARD_RECORD_PAGE_SIZE=32;
 
@@ -228,8 +228,8 @@ export class LibraryBoardPresentation {
     this.saveLookup=true;
     try{
       return await submitLibraryBoard({
-        client:this.client,name,category,message,generation:page.generation,check:current,
-        write:(command,args,review)=>this.change(command,args,page.generation,current,review),
+        client:this.client,name,category,message,page,check:current,
+        write:(command,args,options)=>this.change(command,args,page.generation,options.checkCurrent,options.review),
         confirm:(...args)=>this.confirmOverwrite?.(...args),
       });
     }catch(error){
@@ -310,25 +310,30 @@ export class LibraryBoardPresentation {
     return this.selectRow(binding.record,binding.epoch,modifiers);
   }
   find(selector){return this.host.querySelector(selector);}
-  connect(hass,draft,workspace,load,{observationScope}={}){
+  connect(hass,draft,workspace,load,{observationScope,invalidated}={}){
     this.client.connect(hass);this.draft=draft;
     this.rail.activate(this.railSource);
     this.load=load;
     this.controls??=captureLibrarySurfaceControls(this.host);
-    this.watcher?.stop();this.watcher=null;
-    if(observationScope&&workspace?.capabilities?.observation_version===1)this.watcher=watchRefresh(workspace,{
-      scope:observationScope,blocked:()=>!this.draft||this.loading||this.changing||Boolean(this.rename||this.drag),
-      retryDelay:250,read:async()=>Boolean(await this.refreshObserved()),closed:reason=>{
-        if(reason!=='authority_changed')return;
+    this.watcher?.cancel();this.watcher=null;
+    if(!observationScope||workspace?.capabilities?.observation_version!==1)return;
+    const watcher=this.watcher=new LibraryPolicyWatch({
+      workspace,scope:observationScope,invalidated,
+      current:()=>this.watcher===watcher&&Boolean(this.draft),
+      blocked:()=>this.loading||this.changing||Boolean(this.rename||this.drag),
+      read:()=>this.client.ownedPolicy(),
+      changed:async(_,policy)=>Boolean(await this.refreshObserved(policy)),
+      revoked:()=>{
         this.retireReadProjection();
         this.status('Library access changed. Refresh to check access.',true);
       },
     });
+    watcher.start({window:()=>this.client.unresolved||this.showingRotations?.()?null:this.reviewPage});
   }
   close(){
     const restoreControls=this.controls;
     if(!restoreControls)return;
-    this.watcher?.stop();this.watcher=null;
+    this.watcher?.cancel();this.watcher=null;
     this.controls=null;
     this.draft=this.load=null;
     this.endDrag();this.editors.close('saved',false);
@@ -347,6 +352,7 @@ export class LibraryBoardPresentation {
     this.find('[data-items]').replaceChildren();
     this.rail.clear(this.railSource);
     this.rowBindings.clear();
+    this.retainedRows=null;
     this.selected=new Set();
     this.selectionAnchor=null;
     this.updateSelectionActions();
@@ -403,10 +409,19 @@ export class LibraryBoardPresentation {
     this.clearPreview();
     this.updateSelectionActions();
   }
-  async refreshObserved(){
+  async refreshObserved(policy){
     const visible=this.observeVisibleRecords?.();
     if(visible)return visible;
     const viewing=this.captureView();
+    const finish=['saved','deleted'].includes(this.view)&&beginWorkflowTiming('peerRefresh',this.client.product??'Flagship','boards');
+    if(!finish)return this.refreshObservedBoards(viewing,policy);
+    try{
+      const result=await this.refreshObservedBoards(viewing,policy);
+      finish(result?'ready':viewing()?'failed':'superseded');
+      return result;
+    }finally{finish('failed');}
+  }
+  async refreshObservedBoards(viewing,observedPolicy){
     const page=this.reviewPage,categories=this.categoryProjection,epoch=this.epoch;
     if(page&&categories?.generation===page.generation){
       const current=libraryReadCurrent(this,()=>viewing()&&this.reviewPage===page&&!this.changing&&!this.loading);
@@ -415,14 +430,14 @@ export class LibraryBoardPresentation {
         if(!current()||page.connection!==this.client.generation)throw libraryError('owned_cancelled');
       };
       try{
-        const policy=await openLibraryPresentation(this.client,check,
+        const policy=observedPolicy??await openLibraryPresentation(this.client,check,
           {collection:page.collection,policy_revision:page.revision});
         check();
         if(!this.client.unresolved){
           if(page.generation===policy.generation)return epoch;
           if(onlyLibraryMovesSince(policy,libraryMoveFloor(this.client.product,'rotations'),page.generation)){
-            this.advanceUnchangedBoardWindow(page,categories,policy.generation);
-            return epoch;
+            if(this.advanceUnchangedBoardWindow(page,categories,policy.generation))return epoch;
+            return this.refreshVisibleBoards();
           }
           const delta=await this.client.readPeerChanges(policy,'boards',page.generation,check,
             this.boardQuery().include_originals?{usersOnly:false}:{});
@@ -436,18 +451,20 @@ export class LibraryBoardPresentation {
     }
     if(viewing())return this.refreshVisibleBoards();
   }
-  rebaseBoardCursors(prior,generation){
-    // Only callers with proof that membership and ordering are unchanged may advance these anchors.
-    const rebase=cursor=>cursor?.generation===prior?{...cursor,generation}:cursor;
-    this.cursor=rebase(this.cursor);this.pageCursor=rebase(this.pageCursor);
-    this.cursorStack=this.cursorStack?.map(rebase);
-    this.previousCursor=rebase(this.previousCursor);
+  advanceBoardCursors(page,generation){
+    const query=this.boardQuery(),kind=(query.include_originals?'catalog-':'')+(query.recent?'items-recent':'items');
+    const anchors=rebaseBoardCursors([this.cursor,this.pageCursor,this.previousCursor,...(this.cursorStack??[])],
+      page,generation,[kind,query.category_id,query.trashed,this.client.product]);
+    if(!anchors)return false;
+    [this.cursor,this.pageCursor,this.previousCursor,...this.cursorStack]=anchors;
+    return true;
   }
   advanceUnchangedBoardWindow(page,categories,generation){
-    this.rebaseBoardCursors(page.generation,generation);
+    if(!this.advanceBoardCursors(page,generation))return false;
     this.reviewPage={...page,generation};
     this.pageGeneration=generation;
     this.categoryProjection={...categories,generation};
+    return true;
   }
   publishPeerBoardUpdate(page,categories,policy,delta){
     const previous=this.visibleEntries();
@@ -456,7 +473,7 @@ export class LibraryBoardPresentation {
       hasContinuation:Boolean(this.cursor||this.pageCursor||this.previousCursor||this.cursorStack?.length),
     });
     if(!next)return false;
-    if(next.retainsBoardWindow)this.rebaseBoardCursors(page.generation,policy.generation);
+    if(next.retainsBoardWindow&&!this.advanceBoardCursors(page,policy.generation))return false;
     this.publishPeerBoardWindow(page,next.categories,previous,next.entries);
     return true;
   }
@@ -495,6 +512,7 @@ export class LibraryBoardPresentation {
     const host=this.find('[data-items]'),epoch=this.epoch;
     const isBoardsView=this.view==='boards'&&Boolean(this.thumbnail);
     const render=(row,prior)=>prior&&unchanged?.get(row.id)===row?prior:this.renderRow(row,epoch,prior);
+    this.retainedRows=entries;
     this.rowBindings=adoptLibraryBoardRecords(host,entries,{
       previous:sameView?previous:null,selected:this.selected,horizontal:isBoardsView,render,
     });
@@ -535,6 +553,7 @@ export class LibraryBoardPresentation {
     else this.clearPreview();
     if(!sameView){
       this.rowBindings=new Map();
+      this.retainedRows=null;
       host.replaceChildren();
       this.find('[data-empty]').textContent='';
     }
@@ -844,6 +863,7 @@ export class LibraryBoardPresentation {
         &&shown&&shown.revision===row.revision&&shown.category_id===row.category_id;
     });
     return this.selectedPreviews.select({
+      previewProduct:this.view!=='boards'&&!this.rowBindings.get(row.id)?.item?.message?this.client.product:null,
       current,
       read:async(check,admitted)=>{
         const binding=this.rowBindings.get(row.id);
@@ -998,32 +1018,22 @@ export class LibraryBoardPresentation {
     const entries=selectedBoardRows(this.visibleEntries(),this.selected,command);
     if(!entries)return;
     const filters=this.boardQuery();
+    const presentation={needsRead:false};
     const check=()=>{
       this.current(epoch);
       if(page.connection!==this.client.generation)throw libraryError('library_session_changed');
     };
-    let needsRead=false;
-    const sequence=boardLifecycleBatches(this.client,{
-      command,check,filters,
-      projection:()=>({client:this.client,pageEntries:this.visibleEntries(),pageScope:this.boardListScope}),
-      write:(action,args,options)=>this.client.mutate(action,args,options),
-      settle:async(batch,result,base)=>{
-        const painted=await this.applyCommittedChange(command,boardBatchArguments(batch,base.generation),result,
-          {...page,generation:base.generation},epoch,true);
-        needsRead=needsRead||!painted||!this.completePage;
-      },
-    });
+    const scope={collection:page.collection,policyRevision:page.revision,generation:page.generation};
+    const capture={command,entries,scope,filters,page,epoch,presentation};
     this.changing=true;
-    this.bulkSequence=sequence;
     this.endDrag();
     this.updateSelectionActions();
     let failure;
     try{
-      await sequence.run(entries,{collection:page.collection,policyRevision:page.revision,generation:page.generation});
+      await this.recovery.executeOwnedBulk(capture,check,false,this);
     }catch(error){
       failure=error;
     }finally{
-      if(this.bulkSequence===sequence)this.bulkSequence=null;
       this.changing=false;
       if(epoch===this.epoch){
         this.updateSelectionActions();
@@ -1032,7 +1042,7 @@ export class LibraryBoardPresentation {
         if(failure&&!failure.targetDenied&&libraryReadFailure(failure.code)==='authority'){
           this.retireReadProjection();
           current=this.epoch;
-        }else if(!this.client.unresolved&&(needsRead||failure&&libraryReadFailure(failure.code)==='retry')){
+        }else if(!this.client.unresolved&&(presentation.needsRead||failure&&libraryReadFailure(failure.code)==='retry')){
           current=await this.refresh(this.view,this.category,null,true,true);
         }
         if(current===this.epoch&&failure?.bulkProgress&&(failure.code!=='owned_cancelled'||failure.bulkProgress.completed))
@@ -1041,57 +1051,50 @@ export class LibraryBoardPresentation {
       this.watcher?.poke();
     }
   }
-  beginMovePresentation(source){
-    const move=this.moveAuthority={source,draft:this.draft,projection:new LibraryMoveProjection('boards')};
+  // The typed records surface has its own DOM bindings and view lifetime.
+  // Admission, verified counts, membership and refill are owned by Saved.
+  get pageScope(){return this.boardListScope;}
+  get pageEntries(){return this.retainedRows??[];}
+  mutation(action,args,check,options){
+    check();
+    return this.client.mutate(action,args,options);
+  }
+  async settleBoardBatch(part,result,check,recovered){
+    if(recovered)return; // The original lookup refreshes the current view once.
+    const {command,entries,page,epoch,generation}=part;
+    const painted=await this.applyCommittedChange(command,boardBatchArguments(entries,generation),result,
+      {...page,generation},epoch,true);
+    check();
+    if(!painted||!this.completePage)part.presentation.needsRead=true;
+  }
+  get categoryPage(){return this.categoryProjection;}
+  get savedSelection(){return this.selected;}
+  get deletedSelection(){return this.selected;}
+  get completeBoardWindow(){return this.completePage;}
+  beginBoardMove(move){
+    this.moveAuthority=move;
     this.changing=true;
     this.updateSelectionActions();
-    return move;
   }
-  async finishMovePresentation(move,generation,error){
+  finishBoardMove(move){
     if(this.moveAuthority!==move)return;
     this.moveAuthority=null;
     this.changing=false;
-    if(this.draft!==move.draft||this.host.hidden)return;
-    if(libraryReadFailure(error?.code)==='authority'){
-      this.retireReadProjection();
-      this.status('Library access changed. Refresh to check access.',true);
-    }else if(!this.loading&&!this.client.unresolved&&
-      (['stale_generation','stale_revision','stale_page'].includes(error?.code)||this.reviewPage?.generation!==generation||!this.completePage))
-      await this.refresh(this.view,this.category,null,true,true);
     this.recoveryControls();
     this.updateSelectionActions();
     this.watcher?.poke();
   }
-  paintMoveReceipt(source,base,receipt,journal,moved,destination){
-    const {generation}=receipt;
-    const page=this.reviewPage,categories=this.categoryProjection;
-    if(this.view==='deleted'||page?.generation!==base||page.collection!==source.collection||
-      page.connection!==source.connection||page.revision!==source.revision||categories?.generation!==base)return;
-    const counts=journal.counts('boards',base,categories.entries.map(row=>[row.id,row.active_count]));
-    this.categoryProjection={...categories,generation,entries:categories.entries.map(row=>({...row,active_count:counts.get(row.id)}))};
-    this.renderCategories(this.categoryProjection);
-    this.pageGeneration=generation;
-    this.reviewPage={...page,generation};
-    if(this.view==='saved'){
-      const entries=this.visibleEntries();
-      let projected=journal.projectRows('boards',entries,base)
-        .filter(row=>!this.category||row.category_id===this.category)
-        .map(row=>row.id===moved.id?{...row,category_name:this.categoryNames.get(destination)}:row);
-      if(this.category===destination&&!this.rowBindings.has(moved.id)){
-        const count=categories.entries.find(row=>row.id===destination)?.active_count;
-        // A verified original and receipt supply this row. A partial window
-        // needs a scoped read to establish its membership and ordering.
-        const arriving=this.completePage&&count===String(entries.length)&&entries.length<LIBRARY_SELECTION_LIMIT
-          ?projectPeerBoardMove(moved,{...receipt.references[0],category_id:destination}):null;
-        if(arriving)projected=sortLibraryRecordDates([...projected,{...arriving,category_name:this.categoryNames.get(destination)}],'captured_utc');
-        else this.completePage=false;
-      }
-      this.publishBoardRows(entries,projected);
-    }else{
-      this.completePage=false;
-      this.updateSelectionActions();
-    }
-    if(this.completePage)this.syncEmptyBoardView();
+  publishSavedMoveWindow({previous,entries,categories,complete}){
+    this.categoryProjection=categories;
+    this.renderCategories(categories);
+    this.pageGeneration=categories.generation;
+    this.reviewPage={...this.reviewPage,generation:categories.generation};
+    this.completePage=complete;
+    this.publishBoardRows(previous,entries);
+    if(complete)this.syncEmptyBoardView();
+  }
+  refillBoardWindow(){
+    if(!this.loading)return this.refresh(this.view,this.category,null,true,true);
   }
   async acknowledgeOriginal(){
     const pending=unknownLibraryOriginal(this.client),page=this.reviewPage,epoch=this.epoch;
@@ -1121,9 +1124,10 @@ export class LibraryBoardPresentation {
     }finally{this.changing=false;this.watcher?.poke();}
   }
   async refreshOriginalOutcome(original,epoch){
-    if(await this.refreshRecoveredRecords?.(original.status==='committed'?original:null,()=>this.current(epoch)))
-      this.recoveryControls();
-    else await this.refresh(this.view,this.category,null,true,true);
+    const check=()=>this.current(epoch);
+    await this.recovery.confirmRecovered(this.host,original,check,this);
+    // A bounded refill owns the new epoch and has already updated controls.
+    if(this.epoch===epoch)this.recoveryControls();
   }
   async change(command,args,expectedGeneration,admit=null,review=null){
     if(this.changing||command!=='reconcile'&&this.client.unresolved)return;

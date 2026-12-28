@@ -108,10 +108,15 @@ def _digest(payload):
     return hashlib.sha256(payload.encode("ascii")).hexdigest()
 
 
-def _key(kind, row):
+def original_key(kind, identity, actor=None):
+    """Board-only virtual Note originals bind an operation to a Current actor."""
     if kind == "note_receipts":
-        return row["actor"] + ":" + row["id"]
-    return row["id"]
+        return actor + ":" + identity
+    return identity
+
+
+def _key(kind, row):
+    return original_key(kind, row["id"], row.get("actor"))
 
 
 def _manifest(headers, encode):
@@ -160,7 +165,11 @@ def read_rows(
         ordinary_found |= kind in ("entries", "receipts")
         note_found |= kind in ("note_entries", "note_receipts")
         if payload is not None:
-            status_row = metadata_group == STATUS_METADATA and kind in ("entries", "note_entries")
+            status_row = (
+                metadata_group == STATUS_METADATA
+                and kind in ("entries", "note_entries")
+                and (selected is None or key != selected[2])
+            )
             row = (
                 _decode_entry_metadata(payload, digest, fields, decode)
                 if kind == metadata_group or status_row
@@ -290,19 +299,26 @@ def _read_records(
     complete = selected is None
     if metadata_group is not None and metadata_group != STATUS_METADATA:
         entry_kind, entries = metadata_group, True
-    definition = (
-        "CASE WHEN o.selected THEN d.payload END"
-        if metadata_group is None
-        and (complete or entries or entry is not None or candidates != "[]")
-        else "NULL"
-    )
+    # Review needs ordered timing and ownership, plus the exact edited definition.
+    # List and status reads still never return any frame bytes.
+    definition = "NULL"
+    definition_args = ()
+    if metadata_group == STATUS_METADATA and entry is not None:
+        definition = "CASE WHEN o.selected AND o.id=? THEN d.payload END"
+        definition_args = (entry,)
+    elif metadata_group is None and (
+        complete or entries or entry is not None or candidates != "[]"
+    ):
+        definition = "CASE WHEN o.selected THEN d.payload END"
     occurrences = connection.execute(
-        f"""WITH selected_rows AS (
-            SELECT *, (? OR ((? OR id=?) AND ({NOTE_OCCURRENCE})=?
+        f"""WITH classified AS (
+            SELECT *, ({NOTE_OCCURRENCE}) AS virtual_board FROM {schema}.schedule_occurrences
+        ), selected_rows AS (
+            SELECT *, (? OR ((? OR id=?) AND virtual_board=?
                 AND (? IS NULL OR target_id=?))
                 OR id IN (SELECT value FROM json_each(?))) AS selected
-            FROM {schema}.schedule_occurrences ORDER BY position,id LIMIT ?)
-            SELECT o.id,o.position,CASE WHEN o.selected THEN o.payload END,o.digest,
+            FROM classified ORDER BY position,id LIMIT ?)
+            SELECT o.virtual_board,o.id,o.position,CASE WHEN o.selected THEN o.payload END,o.digest,
                 length(CAST(o.payload AS BLOB))+d.payload_size,{definition},
                 o.target_id,o.local_time,o.occurrence_state,o.content_kind,o.definition_id,
                 d.payload_size
@@ -318,25 +334,34 @@ def _read_records(
             exact_target,
             candidates,
             MAXIMUM_ROWS + 1,
+            *definition_args,
         ),
     )
-    for key, index, payload, digest, length, body, *typed in occurrences:
-        kind = (
-            "note_entries"
-            if typed[0] == VIRTUAL_NOTE_PLAYBACK_TARGET_ID and typed[3] == "board"
-            else "entries"
-        )
+    for virtual_board, key, index, payload, digest, length, body, *typed in occurrences:
+        kind = "note_entries" if virtual_board else "entries"
         yield kind, key, index, payload, digest, length, tuple(typed), body
 
+    if metadata_group == STATUS_METADATA and original is not None:
+        # Only a full FIFO needs the preceding group for ordered eviction.
+        table, condition = _STORAGE_KEYS[receipt_kind]
+        count = connection.execute(
+            f"SELECT count(*) FROM {schema}.{table} WHERE {condition}"  # noqa: S608
+        ).fetchone()[0]
+        all_receipts = count >= RECEIPT_LIMIT
     originals = connection.execute(
-        f"""SELECT id,position,
-                CASE WHEN ? OR ((? OR id=?) AND (target_id IS NOT NULL)=?)
+        f"""WITH classified AS (
+                SELECT *, CASE WHEN {NOTE_ORIGINAL} THEN 1 WHEN {ORDINARY_ORIGINAL} THEN 0 END
+                    AS virtual_board FROM {schema}.schedule_originals
+            ) SELECT virtual_board,id,position,
+                CASE WHEN ? OR ((? OR id=?) AND virtual_board=?)
                 THEN payload END,digest,length(CAST(payload AS BLOB)),target_id,operation_id,actor
-            FROM {schema}.schedule_originals ORDER BY position,id LIMIT ?""",  # noqa: S608 -- fixed schema
+            FROM classified ORDER BY position,id LIMIT ?""",  # noqa: S608 -- fixed schema
         (complete, all_receipts, original, receipt_kind == "note_receipts", MAXIMUM_ROWS + 1),
     )
-    for key, index, payload, digest, length, *typed in originals:
-        kind = "receipts" if typed[0] is None else "note_receipts"
+    for virtual_board, key, index, payload, digest, length, *typed in originals:
+        if virtual_board is None:
+            raise ScheduleError("invalid_schedule_store")
+        kind = "note_receipts" if virtual_board else "receipts"
         yield kind, key, index, payload, digest, length, tuple(typed), None
 
 

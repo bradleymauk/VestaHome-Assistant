@@ -20,6 +20,11 @@ def computer_actor(client):
     return PREFIX + hashlib.sha256(client.encode("utf-8")).hexdigest()
 
 
+def content_actor(actor):
+    """The controller has one product identity. Original checks still use the login digest."""
+    return ASSISTANT_ACTOR if actor.controller else computer_actor(actor.client)
+
+
 def schedule_creator_actor(record):
     """Attribute a scheduled publication to its creator, independent of execution approval."""
     creator = record.get("ownership", {}).get("creator")

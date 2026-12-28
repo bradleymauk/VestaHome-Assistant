@@ -1,5 +1,5 @@
 import {BoardSettingsClient} from './board-settings-client.js';
-import {boardDisplayName,workspaceTargets} from './board-identity.js';
+import {boardDisplayName,visibleConfiguredTargets,workspaceTargets} from './board-identity.js';
 import {BOARD_TEXT as T} from './board-management-text.js';
 
 export class NativeRoomRefresh{
@@ -8,9 +8,11 @@ export class NativeRoomRefresh{
     if(previous?.connection!==next?.connection||!['devices','areas','floors'].some(key=>previous?.[key]!==next?.[key]))return;
     const workspace=this.workspace;
     if(!workspace.isConnected||!workspace.capabilities)return;
-    for(const board of workspace.capabilities?.boards||[]){
+    this.registryRevision=(this.registryRevision??0)+1;
+    for(const board of visibleConfiguredTargets(workspace.capabilities)){
       const saved=workspace.boardSettings?.boards.find(row=>row.entry_id===board.entry_id),device=saved?.device_id?next.devices?.[saved.device_id]:null;
-      if(device?.config_entries?.includes(board.entry_id))board.area_id=device.area_id??null;
+      if(device?.config_entries?.includes(board.entry_id)&&(!device.identifiers?.length||
+        device.identifiers.some(([domain,id])=>domain==='vestahome'&&id===board.entry_id)))board.area_id=device.area_id??null;
     }
     workspace.updatePicker?.();
     const targets=workspaceTargets(workspace);
@@ -63,10 +65,10 @@ export class NativeRoomRefresh{
     const task=(async()=>{
       while(this.pending&&!this.save&&epoch===this.epoch&&this.workspace.isConnected){
         this.pending=false;
-        const before=this.workspace.boardSettings,panel=this.workspace.settingsPanel?.boards,generation=panel?.generation;
+        const registry=this.registryRevision,before=this.workspace.boardSettings,panel=this.workspace.settingsPanel?.boards,generation=panel?.generation;
         try{
           const value=await this.client.readWorkspace();
-          if(epoch===this.epoch&&connection===this.workspace.hass?.connection&&before===this.workspace.boardSettings&&
+          if(registry===this.registryRevision&&epoch===this.epoch&&connection===this.workspace.hass?.connection&&before===this.workspace.boardSettings&&
             panel===this.workspace.settingsPanel?.boards&&generation===panel?.generation&&!panel?.busy)this.apply(value);
         }catch{/* A later registry event or explicit Settings refresh retries this read only. */}
       }

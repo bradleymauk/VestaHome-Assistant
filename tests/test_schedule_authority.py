@@ -8,19 +8,25 @@ import ast
 import asyncio
 import json
 import unittest
+from datetime import UTC, datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import uuid4
 
+from custom_components.vestahome.domain.assistant_playground import VIRTUAL_NOTE_SCHEDULE_STORE_ID
 from custom_components.vestahome.domain.library import LibraryError
+from custom_components.vestahome.domain.message import NoteMessage
 from custom_components.vestahome.domain.scheduling import ScheduleError
 from custom_components.vestahome.errors import LocalApiError
 from custom_components.vestahome.frontend_targets import shared_execution_required
 from custom_components.vestahome.library_database import LibraryStorageError
+from custom_components.vestahome.note_playground import NotePlayground
 from custom_components.vestahome.note_schedule_request import execute_note_schedule
 from custom_components.vestahome.publication_author import ASSISTANT_ACTOR
 from custom_components.vestahome.schedule_wire import NativeSchedulePayload, encode
-from tests.test_animation_player import SocketFreeTestLoop
+from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 
 
 def production_body(path, name, namespace):
@@ -33,9 +39,9 @@ def production_body(path, name, namespace):
 
 
 class ScheduleAuthorityTests(unittest.IsolatedAsyncioTestCase):
-    loop_factory = SocketFreeTestLoop
+    loop_factory = PollingWorkerLoop
 
-    async def test_authority_changes_while_awaiting_claim_never_dispatch(self):
+    def setUp(self):
         root = Path(__file__).parents[1] / "custom_components/vestahome"
         lease = production_body(root / "library_websocket.py", "_RequestLease", {})
         namespace = dict(
@@ -55,7 +61,114 @@ class ScheduleAuthorityTests(unittest.IsolatedAsyncioTestCase):
             execute_note_schedule=execute_note_schedule,
             encode=encode,
         )
-        adapter = production_body(root / "schedule_websocket.py", "websocket_schedules", namespace)
+        self.adapter = production_body(
+            root / "schedule_websocket.py", "websocket_schedules", namespace
+        )
+
+    async def test_note_commit_and_result_require_current_native_authority(self):
+        from tests.test_note_playground import FileStore
+
+        for stage in ("load", "commit", "reply"):
+            for change in ("provision", "revoke", "unload"):
+                with self.subTest(stage=stage, change=change), TemporaryDirectory() as root:
+                    await self.check_note_authority(FileStore(Path(root) / "note"), stage, change)
+
+    async def check_note_authority(self, store, stage, change):
+        now = datetime(2026, 12, 1, tzinfo=UTC)
+        note = NotePlayground(store)
+        page = await note.change_schedule(
+            0,
+            "create",
+            now,
+            local="2026-12-02T08:00",
+            repeat="once",
+            timezone="UTC",
+            proposed=NoteMessage.blank(),
+        )
+        scheduler = SimpleNamespace(closed=False, clock=lambda: now)
+        owner = SimpleNamespace(scheduler=scheduler, note_playground=note)
+        user = SimpleNamespace(id="admin", is_admin=True)
+        hass = SimpleNamespace(
+            data={"owner": owner},
+            config=SimpleNamespace(time_zone="UTC"),
+            auth=SimpleNamespace(
+                async_get_refresh_token=lambda _: SimpleNamespace(token_type="normal")
+            ),
+        )
+        replies = []
+        client = SimpleNamespace(
+            user=user,
+            subscriptions={},
+            send_result=lambda _, result: replies.append(json.loads(result["payload"])),
+            send_error=lambda _, code, message: replies.append(code),
+        )
+        operation = str(uuid4())
+        original = dict(op="original", store_id=VIRTUAL_NOTE_SCHEDULE_STORE_ID, operation=operation)
+        request = (
+            dict(op="list")
+            if stage == "load"
+            else dict(
+                op="delete",
+                store_id=VIRTUAL_NOTE_SCHEDULE_STORE_ID,
+                generation="1",
+                id=page["entries"][0]["id"],
+                confirm=True,
+                request_id=operation,
+            )
+        )
+
+        async def submit(command):
+            payload = json.dumps(dict(product="Note", **command))
+            await self.adapter(
+                hass, client, dict(id=1, type="vestahome/schedules", payload=payload)
+            )
+            self.assertEqual(client.subscriptions, {})
+
+        entered, release = asyncio.Event(), asyncio.Event()
+        method = "async_load_schedule_read" if stage == "load" else "async_save_with_history"
+        action = getattr(store, method)
+
+        async def held(*args, **kwargs):
+            if stage != "commit":
+                result = await action(*args, **kwargs)
+            entered.set()
+            await release.wait()
+            return await action(*args, **kwargs) if stage == "commit" else result
+
+        with patch.object(store, method, held):
+            task = asyncio.create_task(submit(request))
+            try:
+                await asyncio.wait_for(entered.wait(), 2)
+                if change == "provision":
+                    owner.connected_required = True
+                elif change == "revoke":
+                    user.is_admin = False
+                else:
+                    owner.scheduler = None
+            finally:
+                release.set()
+            await task
+        self.assertEqual(len(replies), 1)
+        self.assertIsInstance(replies[0], str)
+        owner.scheduler, owner.connected_required, user.is_admin = scheduler, True, True
+        owner.note_playground = NotePlayground(type(store)(store.path))
+        reopened = await owner.note_playground.schedules()
+        self.assertEqual(reopened["entries"], [] if stage == "reply" else page["entries"])
+        await submit(original)
+        self.assertEqual(
+            replies[-1]["receipt"],
+            {"request_id": operation, "revision": 2} if stage == "reply" else None,
+        )
+        await submit(original | {"collection": str(uuid4())})
+        self.assertEqual(replies[-1], "connected_policy_required")
+        await submit(dict(op="list"))
+        self.assertEqual(replies[-1], "connected_policy_required")
+        user.id = "other"
+        await submit(original)
+        self.assertIsNone(replies[-1]["receipt"])
+        self.assertEqual(await owner.note_playground.schedules(), reopened)
+
+    async def test_authority_changes_while_awaiting_claim_never_dispatch(self):
         for mode in (
             "disconnect",
             "revoke",
@@ -106,7 +219,7 @@ class ScheduleAuthorityTests(unittest.IsolatedAsyncioTestCase):
                     ),
                 )
                 task = asyncio.create_task(
-                    adapter(
+                    self.adapter(
                         hass,
                         client,
                         {

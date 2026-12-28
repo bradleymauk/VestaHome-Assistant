@@ -17,12 +17,14 @@ from .domain.scheduling import (
     ScheduleError,
     default_quiet,
     definition,
-    future_instant,
+    demand_reservation,
+    elapsed_reason,
     instant,
     pause_active,
     quiet_policy,
     recurrence_settlement,
-    resume_local,
+    reservation_time,
+    reserves_instant,
     retain_missed,
     validate_timing,
     zone,
@@ -42,10 +44,6 @@ def due_civil_bound(now):
         return "9999-12-31T23:59"
 
 
-def _reserves_instant(row, when):
-    return row["state"] in ("active", "claimed") and instant(row["local"], row["zone"]) == when
-
-
 def note_rotation_reservations(ledger):
     if ledger is None:
         return frozenset()
@@ -56,28 +54,6 @@ def note_rotation_reservations(ledger):
         and row["state"] in ("active", "claimed")
         and (when := instant(row["local"], row["zone"])) is not None
     )
-
-
-def demand_available_note_reservation(ledger, row, *, single):
-    """Verify a new Note reservation against the other partition in this transaction."""
-    if (
-        row["state"] != "active"
-        or not single
-        and row["target_id"] != VIRTUAL_NOTE_PLAYBACK_TARGET_ID
-    ):
-        return
-    when = instant(row["local"], row["zone"])
-    others = (
-        (
-            rotation
-            for rotation in ledger["entries"]
-            if rotation["target_id"] == VIRTUAL_NOTE_PLAYBACK_TARGET_ID
-        )
-        if single
-        else ledger.get("note_entries", ())
-    )
-    if when is not None and any(_reserves_instant(other, when) for other in others):
-        raise ScheduleError("note_schedule_conflict" if single else "schedule_conflict")
 
 
 def pause_target_rows(value, targets, authorize=None):
@@ -184,7 +160,10 @@ class ScheduleStore:
             if reservations_for is not None
             else None
         )
-        receipt = ":".join(original) if virtual_note and original is not None else original
+        receipt = original
+        if virtual_note and original is not None:
+            actor, identity = original
+            receipt = schedule_rows.original_key(original_group, identity, actor)
         return self._read(
             connection,
             schema=HISTORY_SCHEMA,
@@ -201,20 +180,36 @@ class ScheduleStore:
             exact_target=target,
         )
 
-    def stage_schedule_changes(self, connection, ledger, before, updates):
+    def read_note_editor(self, connection, entry, operation):
+        """Review Note Board order and competing reservations with one exact frame."""
+        receipt = None
+        if operation is not None:
+            actor, request_id = operation
+            receipt = schedule_rows.original_key("note_receipts", request_id, actor)
+        return self._read(
+            connection,
+            schema=HISTORY_SCHEMA,
+            selected=("note_entries", True, entry, "note_receipts", receipt),
+            candidates=partial(
+                schedule_rows.note_reservation_ids, target=VIRTUAL_NOTE_PLAYBACK_TARGET_ID
+            ),
+            metadata_group=schedule_rows.STATUS_METADATA,
+        )
+
+    def stage_schedule_changes(self, connection, ledger, before, updates, *, metadata_group=None):
         """Apply a reviewed change through the same row writer used by Schedule."""
         if before == updates:
             return
         ledger.update(updates, generation=ledger["generation"] + 1)
         ledger.pop("has_existing_data", None)
-        self._validate(ledger)
+        self._validate(ledger, metadata_group=metadata_group)
         stored = schedule_rows.write_ordered_change(
             connection, HISTORY_SCHEMA, ledger, encode, before
         )
         self._write_state(connection, stored, schema=HISTORY_SCHEMA)
 
     def apply_virtual_note_change(
-        self, connection, ledger, rows, receipts, *, hiding, reservation, due
+        self, connection, ledger, rows, receipts, *, hiding, reservation, due, editing=False
     ):
         """Verify and stage schedules in the transaction that owns Current and History."""
         if due is not None and (
@@ -223,7 +218,9 @@ class ScheduleStore:
         ):
             raise ScheduleError("stale_note_history_state")
         if reservation is not None:
-            demand_available_note_reservation(ledger, reservation, single=True)
+            demand_reservation(
+                reservation, ledger.get("note_entries", ()), ledger["entries"], prefix="note_"
+            )
         rotation_rows = deepcopy(ledger["entries"]) if hiding else []
         paused = pause_target_rows(ledger, {VIRTUAL_NOTE_PLAYBACK_TARGET_ID}) if hiding else set()
         before = {"note_entries": ledger.get("note_entries", [])}
@@ -234,7 +231,13 @@ class ScheduleStore:
         if paused:
             before["entries"] = rotation_rows
             updates["entries"] = ledger["entries"]
-        self.stage_schedule_changes(connection, ledger, before, updates)
+        self.stage_schedule_changes(
+            connection,
+            ledger,
+            before,
+            updates,
+            metadata_group=schedule_rows.STATUS_METADATA if editing else None,
+        )
         if due is not None and due.displaced:
             for row, execution in due.displaced:
                 if (
@@ -439,13 +442,7 @@ class ScheduleStore:
             if {entry["id"] for entry in entries}.intersection(row["id"] for row in notes):
                 raise ScheduleError("invalid_schedule_store")
             ScheduleStore._validate_note_originals(value["note_receipts"])
-        metadata_entries = metadata_group in ("entries", schedule_rows.STATUS_METADATA)
-        content_fields = (
-            {"content_kind", "definition_id"} if metadata_entries else {"message", "options"}
-        )
         optional = {"source_generation"}
-        if metadata_entries:
-            optional.add("approval_fingerprint")
         if "connected" in value:
             optional.update(
                 (
@@ -457,7 +454,16 @@ class ScheduleStore:
                 )
             )
         for entry in entries:
-            if type(entry) is not dict or set(entry) - optional != content_fields | {
+            if type(entry) is not dict:
+                raise ScheduleError("invalid_schedule_store")
+            metadata_entries = metadata_group == "entries" or (
+                metadata_group == schedule_rows.STATUS_METADATA and "definition_id" in entry
+            )
+            content_fields = (
+                {"content_kind", "definition_id"} if metadata_entries else {"message", "options"}
+            )
+            allowed = optional | {"approval_fingerprint"} if metadata_entries else optional
+            if set(entry) - allowed != content_fields | {
                 "id",
                 "revision",
                 "series_id",
@@ -640,7 +646,7 @@ class ScheduleStore:
                 if allow_uninitialized:
                     return {"state": "uninitialized"}, False
                 raise ScheduleError("schedules_unavailable")
-            if occurrence is not None:
+            if occurrence is not None or (definition_change and selected is not None):
                 value.pop("has_existing_data")
             reviewed = (
                 {kind: {row["id"] for row in value[kind]} for kind in ("entries", "receipts")}
@@ -662,7 +668,7 @@ class ScheduleStore:
                     store.settle_visibility(connection, intent)
                 if before is not None:
                     if value["generation"] != original_generation:
-                        self._validate(value)
+                        self._validate(value, metadata_group=metadata_group)
                         stored = schedule_rows.write_ordered_change(
                             connection, "main", value, encode, before
                         )
@@ -910,29 +916,10 @@ class ScheduleStore:
                         or fields["options"] != entry["options"]
                     ):
                         raise ScheduleError("invalid_schedule_edit")
-                    when = future_instant(fields["local"], timezone, now)
-                    if when is None:
-                        raise ScheduleError("schedule_future_required")
+                    reservation_time(entry, fields["local"], timezone, now)
                     state = (
                         "paused" if entry is not None and entry["state"] == "paused" else "active"
                     )
-                    if state == "active" and any(
-                        other["id"] != request["id"]
-                        and other["state"] in ("active", "claimed")
-                        and other["target_id"] == fields["target_id"]
-                        and instant(other["local"], other["zone"]) == when
-                        for other in value["entries"]
-                    ):
-                        raise ScheduleError("schedule_conflict")
-                    if entry is None or entry["state"] not in ("active", "paused"):
-                        if (
-                            sum(
-                                other["state"] in ("active", "paused", "claimed")
-                                for other in value["entries"]
-                            )
-                            >= LIMIT
-                        ):
-                            raise ScheduleError("schedule_limit")
                     if entry is None:
                         identity(request["id"])
                         entry = {"id": request["id"], "series_id": request["id"], "revision": 0}
@@ -945,7 +932,7 @@ class ScheduleStore:
                         claim=None,
                         revision=entry["revision"] + 1,
                     )
-                    demand_available_note_reservation(value, entry, single=False)
+                    demand_reservation(entry, value["entries"], value.get("note_entries", ()))
                     if decorate is not None:
                         decorate(entry)
             value["generation"] += 1
@@ -960,7 +947,24 @@ class ScheduleStore:
             ][-256:]
             return {"state": "ready", **value}
 
-        return self._run(change, write=True, before_commit=before_commit, definition_change=True)
+        return self._run_editor(change, request.get("id"), request["request_id"], before_commit)
+
+    def _run_editor(self, change, entry, original, before_commit):
+        # Selection runs under the existing writer lock. Keep all ordered metadata
+        # for capacity and response projection, including sibling target witnesses.
+        return self._run(
+            change,
+            write=True,
+            before_commit=before_commit,
+            definition_change=True,
+            selected=("entries", True, entry, "receipts", original),
+            candidates=partial(
+                schedule_rows.target_occurrence_ids,
+                targets=(VIRTUAL_NOTE_PLAYBACK_TARGET_ID,),
+                status=True,
+            ),
+            metadata_group=schedule_rows.STATUS_METADATA,
+        )
 
     def pause_target(self, target, *, authorize=None, before_commit=None):
         """Pause active occurrences under the existing ledger write fence."""
@@ -1011,7 +1015,7 @@ class ScheduleStore:
             value["generation"] += 1
             return row["revision"]
 
-        return self._run(change, write=True, before_commit=before_commit, definition_change=True)
+        return self._run_editor(change, entry_id, None, before_commit)
 
     @staticmethod
     def _resume_row(value, row, expected_revision, now, is_visible, replacement):
@@ -1019,20 +1023,9 @@ class ScheduleStore:
             raise ScheduleError("stale_schedules")
         if is_visible is None or not is_visible(row["target_id"]):
             raise ScheduleError("target_unavailable")
-        local = resume_local(row, replacement, now)
-        if local is None:
-            raise ScheduleError("schedule_future_required")
-        due = instant(local, row["zone"])
-        if due is not None and any(
-            other["id"] != row["id"]
-            and other["state"] in ("active", "claimed")
-            and other["target_id"] == row["target_id"]
-            and instant(other["local"], other["zone"]) == due
-            for other in value["entries"]
-        ):
-            raise ScheduleError("schedule_conflict")
+        local = reservation_time(row, replacement, row["zone"], now, resume=True)
         row.update(local=local, state="active", revision=row["revision"] + 1)
-        demand_available_note_reservation(value, row, single=False)
+        demand_reservation(row, value["entries"], value.get("note_entries", ()))
 
     @staticmethod
     def _claim_occurrence(
@@ -1074,7 +1067,7 @@ class ScheduleStore:
             if entry["target_id"] == VIRTUAL_NOTE_PLAYBACK_TARGET_ID:
                 when = instant(entry["local"], entry["zone"])
                 if when is not None and any(
-                    _reserves_instant(row, when) for row in value.get("note_entries", ())
+                    reserves_instant(row, when) for row in value.get("note_entries", ())
                 ):
                     # The virtual pulse must settle its losing occurrence before
                     # the Rotation owner can take an observable claim.
@@ -1165,13 +1158,7 @@ class ScheduleStore:
                 for local in elapsed:
                     if future is None and local == entry["local"]:
                         continue
-                    reason = (
-                        outcome
-                        if local == entry["local"]
-                        else "late"
-                        if outcome == "published"
-                        else "startup_overdue"
-                    )
+                    reason = elapsed_reason(entry, local, outcome)
                     value["entries"].append(
                         {
                             **entry,

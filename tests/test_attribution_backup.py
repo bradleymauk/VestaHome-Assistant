@@ -152,26 +152,6 @@ class AttributionBackupCases:
         )
         self.assertEqual(view["entries"], [{"id": "future", "author": "VestaHome Assistant"}])
 
-    def test_retired_profile_sidecar_is_refused_and_preserved(self):
-        old = self.data / "user-profiles.json"
-        raw = b'{"version":1,"names":{"creator":"Retired"},"actions":{}}'
-        old.write_bytes(raw)
-        with self.assertRaisesRegex(backup.BackupError, "content_store_missing"):
-            self.archive()
-        self.assertFalse(self.destination.exists())
-        self.assertFalse((self.data / backup.ATTRIBUTION_DATABASE).exists())
-        self.assertEqual(old.read_bytes(), raw)
-
-    def test_retired_native_removal_file_is_refused_and_preserved(self):
-        old = self.data / "native-removals.json"
-        raw = b'{"version":1,"entries":{}}'
-        old.write_bytes(raw)
-        with self.assertRaisesRegex(backup.BackupError, "content_store_missing"):
-            self.archive()
-        self.assertFalse(self.destination.exists())
-        self.assertFalse((self.data / backup.ATTRIBUTION_DATABASE).exists())
-        self.assertEqual(old.read_bytes(), raw)
-
     def test_corrupt_future_and_unregistered_metadata_refuse_bundle_without_reset(self):
         self.actors()
         marker = self.audit.marker.read_bytes()

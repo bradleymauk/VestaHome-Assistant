@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {HistoryClient,HistoryPanel,historySelection,historyDeletion,historyCaptureWarning} from '../../custom_components/vestahome/frontend/history-panel.js';
 import {Draft} from '../../custom_components/vestahome/frontend/editor.js';
+import {ManagePanel} from '../../custom_components/vestahome/frontend/manage-panel.js';
 import {historyCapturedTime,capturedTime} from '../../custom_components/vestahome/frontend/library-client.js';
 import {recordNode} from './record-test-dom.mjs';
 import {loseCommittedHistoryReply} from './history-reply-loss.mjs';
@@ -113,6 +114,7 @@ function panel() {
   const value=Object.assign(Object.create(HistoryPanel.prototype),{epoch:1,working:false,scope:{store_id:store,revision:'1',entries:[entry]},selected:entry,metadata:{display:{}},workspace:{isConnected:true,draft,values,session:{generation:1},stopPreview:()=>events.push('stop'),edit:fn=>{events.push('edit');fn();},input:{focus:()=>events.push('focus')}},client:{get:async()=>({...entry,message})},renderer:()=>events.push('preview')});
   value.dialog={open:true,close(){this.open=false;events.push('close');}};
   value.manager={refreshFocus:()=>value.q('active-tab')};
+  ManagePanel.prototype.beginEditor.call({history:value,scheduled:{},workspace:value.workspace},null);
   value.q=key=>{if(!nodes.has(key))nodes.set(key,Object.assign(historyNode(),{hidden:false}));return nodes.get(key);};value.controls=()=>{};
   return {value,events,draft};
 }
@@ -163,10 +165,38 @@ test('An admitted empty History displays its message in the list, retaining pend
   assert.equal(value.q('[data-entries]').dataset.listState,'empty');
   assert.match(value.q('[data-notice]').textContent,/original deletion needs its outcome checked/);
 });
-test('History selection only previews; explicit use is one undoable draft load, never a publish',()=>historyDocument(async()=>{
-  const {value,events,draft}=panel();await value.select(entry);assert.deepEqual(events,['preview']);assert.equal(draft.revision,0);assert.equal(draft.cells[0],'Blank');
-  await value.load();assert.deepEqual(events,['preview','stop','edit','close']);assert.equal(value.closeFocus(),value.workspace.input);assert.equal(draft.cells[0],'A');draft.history();assert.equal(draft.cells[0],'Blank');
-}));
+for(const product of ['Flagship','Note']){
+  for(const outcome of ['load','draft replaced','target changed']){
+    test(product+' History transfers only to the reviewed draft · '+outcome,()=>historyDocument(async()=>{
+      const {value,events}=panel(),workspace=value.workspace;
+      const draft=workspace.draft=new Draft({A:'A'},product);
+      const note=workspace.notePlayground=product==='Note'?{active:true,canBrowse:true,values,generation:1}:null;
+      ManagePanel.prototype.beginEditor.call({history:value,scheduled:{},workspace},note);
+      const selected={...entry,product,source:'physical'};
+      value.scope.entries=[selected];
+      const frame=note?{version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('A'))}:message;
+      value.client.get=async()=>({...selected,message:frame});
+      await value.select(selected);
+      assert.equal(value.preview.record.message,frame);assert.equal(draft.revision,0);
+      events.length=0;
+      const held=Promise.withResolvers(),started=Promise.withResolvers();
+      value.client.get=()=>{started.resolve();return held.promise;};
+      const action=value.load();
+      await started.promise;
+      if(outcome==='draft replaced')workspace.draft=new Draft({A:'A'},product);
+      if(outcome==='target changed'){if(note)note.generation++;else workspace.session.generation++;}
+      if(outcome==='load'&&note)workspace.session.generation++;
+      held.resolve({...selected,message:frame});
+      await action;
+      if(outcome==='load'){
+        assert.deepEqual(events,['edit','close']);
+        assert.equal(value.closeFocus(),workspace.input);
+        assert.equal(draft.cells[0],'A');draft.history();
+      }else assert.equal(events.includes('edit'),false);
+      assert.equal(draft.cells[0],'Blank');assert.equal(workspace.draft.cells[0],'Blank');
+    }));
+  }
+}
 
 test('History extends only the single selected row; multi-selection clears preview without reading another payload',()=>historyDocument(async()=>{
   const {value}=panel(),first={...entry,id:identity},other={...entry,id:second},rows=[first,other].map(item=>({dataset:{identity:item.id},children:[],append(child){this.children.push(child);}})),reads=[];
@@ -175,14 +205,22 @@ test('History extends only the single selected row; multi-selection clears previ
   await value.select(other,{ctrlKey:true});assert.equal(value.selection.size,2);assert.equal(value.preview,null);assert.equal(value.q('[data-detail]').hidden,true);assert.deepEqual(reads,[identity]);
   await value.select(first,{ctrlKey:true});assert.equal(value.selection.size,1);assert.equal(value.selected.id,second);assert.equal(rows[1].children[0],value.q('[data-detail]'));assert.deepEqual(reads,[identity,second]);
 }));
-test('History transfer rejects a newer draft, target session, stale point or closed dialog',async()=>{
+test('History transfer rejects a newer draft, target session, stale point or closed dialog',()=>historyDocument(async()=>{
   for(const mode of ['draft','session','point','closed']){
     const {value,events,draft}=panel();await value.select(entry);events.length=0;
-    if(mode==='draft')draft.revision++;if(mode==='session')value.workspace.session.generation++;if(mode==='closed')value.dialog.open=false;
+    assert.equal(value.preview.record.id,entry.id);
+    if(mode==='draft')draft.revision++;if(mode==='closed')value.dialog.open=false;
+    if(mode==='session'){
+      value.workspace.session.generation++;
+      assert.equal(value.canLoad(entry),false);
+      let reads=0;value.client.get=()=>{reads++;};
+      await value.load();assert.equal(reads,0);assert.equal(value.preview.record.id,entry.id);
+      assert.equal(draft.cells[0],'Blank');continue;
+    }
     if(mode==='point')value.client.get=async()=>{throw Object.assign(new Error('synthetic'),{code:'stale_history'});};
     await value.load();assert.equal(events.includes('edit'),false,mode);assert.equal(draft.cells[0],'Blank');if(mode!=='closed'){assert.equal(value.scope,null);assert.equal(value.selection.size,0);}
   }
-});
+}));
 test('An expired History point retries once against the same capture on the new page',()=>historyDocument(async()=>{
   const {value,events}=panel(),original=value.scope,reads=[];
   const fresh={...original,revision:'2'};
@@ -447,16 +485,17 @@ test('A held Flagship History preview becomes read-only after switching to Note'
   value.dialog.querySelectorAll=()=>[];value.controls=HistoryPanel.prototype.controls;
   const read=value.select(entry);
   await started.promise;
-  value.editor={product:'Note'};
-  let used=false;
-  value.editor.load=()=>{used=true;return true;};
+  const note=value.workspace.notePlayground={active:true,canBrowse:true};
+  const manager={history:value,scheduled:{},workspace:value.workspace};
+  ManagePanel.prototype.beginEditor.call(manager,note);
   held.resolve();
   await read;
   assert.ok(value.preview);
   assert.equal(value.q('[data-load]').disabled,true);
   await value.load();
-  assert.equal(used,false);
-  value.editor={product:'Flagship'};
+  assert.equal(value.workspace.draft.revision,0);
+  note.active=false;
+  ManagePanel.prototype.beginEditor.call(manager,null);
   value.controls();
   assert.equal(value.q('[data-load]').disabled,false);
 }));

@@ -2,6 +2,7 @@ import {createBoardOverwriteReview,LibraryClient,readLibraryBoardEnvelope} from 
 import {installLibrarySurfaceActions} from '../../custom_components/vestahome/frontend/library-surface-actions.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {timing} from './workflow-timing-fixture.mjs';
 import './library-session.mjs';
 import {LibraryCategoryRail} from '../../custom_components/vestahome/frontend/library-category-rail.js';
 import {LibraryBoardPresentation} from '../../custom_components/vestahome/frontend/library-board-presentation.js';
@@ -10,7 +11,6 @@ import {LibraryNames} from '../../custom_components/vestahome/frontend/library-n
 import {LibraryRecordRotations} from '../../custom_components/vestahome/frontend/library-record-rotations.js';
 import {LibrarySavedDrag} from '../../custom_components/vestahome/frontend/library-saved-drag.js';
 import {rotationCategoryCreation} from '../../custom_components/vestahome/frontend/rotation-category-creation.js';
-import {OwnedLibraryWriter} from '../../custom_components/vestahome/frontend/owned-library-writer.js';
 import {captureBoardView} from '../../custom_components/vestahome/frontend/record-read-scope.js';
 import {recordNode,withRecordDom} from './record-test-dom.mjs';
 
@@ -259,6 +259,7 @@ function noteLibrary(root,values){
   Object.defineProperty(panel,'view',{get:()=>library.view});
   const records=panel.recordRotations=Object.assign(Object.create(LibraryRecordRotations.prototype),
     {owner:panel,workspace:panel.workspace,epoch:1,section:'boards'});
+  library.recovery=panel.getLibraryRecovery();
   library.savedDrag=records.savedDrag=new LibrarySavedDrag(records);
   library.savedDrag.install();
   installLibrarySurfaceActions(root,action=>panel.runSurfaceAction(action));
@@ -465,6 +466,7 @@ for(const scenario of ['complete','lost reply','partially loaded','diagnostic re
       Object.defineProperty(globalThis,'location',{configurable:true,value:{search:'?vestahome_timing=1&vestahome_bulk_diagnostic=1'}});
       try{
         const panel={client:{hass:{user:{is_admin:true}}},library:root,
+          get bulkSequence(){return library.savedDrag.owner.bulkSequence;},
           noteLibraryOpener:true,boardPresentation:library,librarySession:1,
           syncSaveAvailability(){},syncBoardCategoryControls(){},tabNavigation:{sync(){}}};
         root.open=true;
@@ -767,7 +769,8 @@ for(const hover of [false,true])test('A held Note '+(hover?'tooltip':'selection'
   assert.equal(library.rowBindings.size,hover?1:0);
 }));
 
-test('Note peer rename retains the selection and continuation while an old frame is held',()=>withRecordDom(async()=>{
+test('Note peer rename retains the selection and continuation while an old frame is held',t=>withRecordDom(async()=>{
+  const trace=timing(t,true,false);
   const root=recordNode(),nodes=new Map();
   root.querySelector=selector=>{if(!nodes.has(selector))nodes.set(selector,recordNode());return nodes.get(selector);};
   const library=noteLibrary(root,new Set(['Blank']));
@@ -813,6 +816,9 @@ test('Note peer rename retains the selection and continuation while an old frame
   await old;
   await library.selectedPreviews.sync();
   assert.deepEqual(paints,['2']);
+  assert.deepEqual(trace.rows().map(row=>[row.operation,row.product,row.kind,row.outcome].join('/')).sort(),[
+    'peerRefresh/Note/boards/ready','preview/Note/boards/ready','preview/Note/boards/superseded'
+  ]);
   library.client.mutate=async()=>{
     generation='3';
     rotationFloor='3';
@@ -885,7 +891,7 @@ test('Note peer moves apply compact membership and counts, with a scoped read fo
   assert.equal(library.rowBindings.get(nonce).row,unchanged);
 
   await library.refresh('saved','');
-  const cursor={collection_id:collection,generation:'3',identity:nonce,position:'2',scope:['items',null,false,'Note']};
+  const cursor=noteCursor('3','items-recent',null,false,2,nonce);
   library.cursor=cursor;
   const allStart=calls.length;
   generation='4';rows[0]={...rows[0],category_id:destination,revision:'4'};
@@ -895,7 +901,7 @@ test('Note peer moves apply compact membership and counts, with a scoped read fo
   assert.equal(library.rowBindings.get(board).record.category_id,destination);
 
   await library.refresh('saved',destination);
-  library.cursor={...cursor,generation:'4',scope:['items',destination,false,'Note']};
+  library.cursor=noteCursor('4','items-recent',destination,false,2,nonce);
   const partialStart=calls.length;
   generation='5';rows[0]={...rows[0],category_id:saved,revision:'5'};
   await library.refreshObserved();
@@ -1081,7 +1087,7 @@ test('A transient Note Library refresh retries without another peer signal', {ti
     await completed.promise;
     await library.watcher.drain();
     assert.equal(reads,2);
-  }finally{library.watcher.stop();}
+  }finally{library.watcher.cancel();}
 }));
 
 test('Note observation preserves selection, scroll and exact-revision previews until Library authority is lost',()=>withRecordDom(async()=>{
@@ -1327,64 +1333,54 @@ test('Note Library handles stale rows, lost replies and an explicit review of a 
 }));
 
 for(const product of ['Flagship','Note'])test(`${product} reload rejects mismatched single and batch receipts and preserves the original for lookup`,async()=>{
-  const storage=new Map();
-  const prior=globalThis.sessionStorage;
-  globalThis.sessionStorage={
-    getItem:key=>storage.get(key),
-    setItem:(key,value)=>storage.set(key,value),
-    removeItem:key=>storage.delete(key),
-  };
-  try{
-    const reserved={collection_id:collection,nonce,sequence:'1'};
-    const policy={collection,generation:'8'};
-    const client={product,owned:true,generation:1,hass:{user:{id:'test'}},ownedPolicy:async()=>policy};
-    const writer=new OwnedLibraryWriter(client,code=>Object.assign(new Error(code),{code}));
-    const pending={reserved,reviewScope:'boards',receiptExpectation:{generation:'7',identity:board,revision:'3'}};
-    writer.persistOriginal(pending);
-    writer.restoreOriginal(policy);
-    let receipt={generation:'8',affected:null,references:[[saved,'4']]};
-    const requests=[];
-    client.transport=async(action,request)=>{requests.push(request);return receipt;};
-    await assert.rejects(writer.reconcile(),{code:'invalid_library_response'});
-    assert.equal(client.pending.phase,'unknown');
-    assert.equal(storage.size,1);
-    receipt={...receipt,references:[[board,'4']]};
-    assert.equal((await writer.reconcile()).status,'committed');
-    assert.equal(storage.size,0);
-    assert.deepEqual(requests.map(request=>request.op),['reconcile','reconcile']);
-    client.pending=null;
-    writer.persistOriginal({reserved,reviewScope:'boards',receiptExpectation:{generation:'7',affected:2}});
-    writer.restoreOriginal(policy);
-    receipt={generation:'8',affected:1,references:[]};
-    await assert.rejects(writer.reconcile(),{code:'invalid_library_response'});
-    assert.equal(storage.size,1);
-    receipt={...receipt,affected:2};
-    assert.equal((await writer.reconcile()).status,'committed');
-    assert.equal(storage.size,0);
-    client.pending=null;
-    writer.persistOriginal({reserved,reviewScope:'boards',receiptExpectation:{generation:'7',identity:board,revision:'3',archived:true}});
-    writer.restoreOriginal(policy);
-    receipt={generation:'8',affected:null,references:[[board,'4'],[board,'1']]};
-    await assert.rejects(writer.reconcile(),{code:'invalid_library_response'});
-    assert.equal(storage.size,1);
-    receipt={...receipt,references:[[board,'4'],[saved,'2']]};
-    await assert.rejects(writer.reconcile(),{code:'invalid_library_response'});
-    receipt={...receipt,references:[[board,'4'],[saved,'1']]};
-    assert.equal((await writer.reconcile()).status,'committed');
-    assert.equal(storage.size,0);
-    assert.ok(requests.every(request=>request.op==='reconcile'));
-    const lookups=requests.length;
-    client.pending=null;
-    storage.set(writer.receiptKey(collection),JSON.stringify({reserved,scope:'bogus',expectation:pending.receiptExpectation}));
-    writer.restoreOriginal(policy);
-    await assert.rejects(writer.reconcile(),{code:'invalid_library_response'});
-    assert.equal(client.pending.phase,'unknown');
-    assert.equal(requests.length,lookups);
-    assert.equal(storage.size,1);
-  }finally{
-    if(prior===undefined)delete globalThis.sessionStorage;
-    else globalThis.sessionStorage=prior;
-  }
+  const reserved={collection_id:collection,nonce,sequence:'1'};
+  const policy={collection,generation:'8'};
+  const client=new LibraryClient(new Set(),product),writer=client.ownedWriter;
+  client.connect({user:{id:'test'},connection:{}});
+  client.owned=true;
+  client.ownedPolicy=async()=>policy;
+  const pending={reserved,reviewScope:'boards',receiptExpectation:{generation:'7',identity:board,revision:'3'}};
+  writer.persistOriginal(pending);
+  writer.restoreOriginal(policy);
+  let receipt={generation:'8',affected:null,references:[[saved,'4']]};
+  const requests=[];
+  client.transport=async(action,request)=>{requests.push(request);return receipt;};
+  await assert.rejects(writer.reconcile(),{code:'invalid_library_response'});
+  assert.equal(client.pending.phase,'unknown');
+  assert.equal(sessionStorage.length,1);
+  receipt={...receipt,references:[[board,'4']]};
+  assert.equal((await writer.reconcile()).status,'committed');
+  assert.equal(sessionStorage.length,0);
+  assert.deepEqual(requests.map(request=>request.op),['reconcile','reconcile']);
+  client.pending=null;
+  writer.persistOriginal({reserved,reviewScope:'boards',receiptExpectation:{generation:'7',affected:2}});
+  writer.restoreOriginal(policy);
+  receipt={generation:'8',affected:1,references:[]};
+  await assert.rejects(writer.reconcile(),{code:'invalid_library_response'});
+  assert.equal(sessionStorage.length,1);
+  receipt={...receipt,affected:2};
+  assert.equal((await writer.reconcile()).status,'committed');
+  assert.equal(sessionStorage.length,0);
+  client.pending=null;
+  writer.persistOriginal({reserved,reviewScope:'boards',receiptExpectation:{generation:'7',identity:board,revision:'3',archived:true}});
+  writer.restoreOriginal(policy);
+  receipt={generation:'8',affected:null,references:[[board,'4'],[board,'1']]};
+  await assert.rejects(writer.reconcile(),{code:'invalid_library_response'});
+  assert.equal(sessionStorage.length,1);
+  receipt={...receipt,references:[[board,'4'],[saved,'2']]};
+  await assert.rejects(writer.reconcile(),{code:'invalid_library_response'});
+  receipt={...receipt,references:[[board,'4'],[saved,'1']]};
+  assert.equal((await writer.reconcile()).status,'committed');
+  assert.equal(sessionStorage.length,0);
+  assert.ok(requests.every(request=>request.op==='reconcile'));
+  const lookups=requests.length;
+  client.pending=null;
+  sessionStorage.setItem(writer.receiptKey(collection),JSON.stringify({reserved,scope:'bogus',expectation:pending.receiptExpectation}));
+  writer.restoreOriginal(policy);
+  await assert.rejects(writer.reconcile(),{code:'invalid_library_response'});
+  assert.equal(client.pending.phase,'unknown');
+  assert.equal(requests.length,lookups);
+  assert.equal(sessionStorage.length,1);
 });
 
 test('Verified Note removals retain surviving rows and refuse a newer generation',()=>withRecordDom(async()=>{

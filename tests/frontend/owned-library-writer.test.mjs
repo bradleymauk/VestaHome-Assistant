@@ -1,7 +1,7 @@
 import test from 'node:test';
 import {browserUser} from './library-session.mjs';
 import assert from 'node:assert/strict';
-import {LibraryClient} from '../../custom_components/vestahome/frontend/library-client.js';
+import {LibraryClient,submitLibraryBoard} from '../../custom_components/vestahome/frontend/library-client.js';
 import {acceptsPreparedOwnedIntent,createOwnedLibraryConsent} from '../../custom_components/vestahome/frontend/owned-library-ui.js';
 
 const collection='11111111-1111-4111-8111-111111111111',identity='22222222-2222-4222-8222-222222222222',nonce='33333333-3333-4333-8333-333333333333';
@@ -24,6 +24,32 @@ test('Reviewed purge consent stays with its client and uses the shared Board or 
   assert.deepEqual(prompts,[
     ['rotation',['Reviewed rotation']],['rotation',['Reviewed rotation']],['board',['Reviewed board']],
   ]);
+});
+
+test('Board overwrites accept only their own preparation through held consent',async()=>{
+  for(const product of [null,'Note']){
+    for(const competing of [false,true]){
+      const {client,state}=fixture({warning:true});
+      client.product=product;
+      await client.status();
+      client.find=async()=>({id:identity,name:'Existing',revision:'1',message:{}});
+      let confirms=0;
+      const save=submitLibraryBoard({
+        client,page:{generation:'1',collection,revision:'1'},name:'Existing',message:{},check(){},
+        confirm:async()=>{
+          confirms++;
+          assert.equal(client.pending.phase,'prepared');
+          client.externalPending=()=>competing;
+          return true;
+        },
+        write:(command,args,options)=>client.mutate(command,args,options),
+      });
+      if(competing)await assert.rejects(save,{code:'owned_cancelled'});
+      else await save;
+      assert.equal(confirms,1);
+      assert.equal(state.executes,competing?0:1);
+    }
+  }
 });
 
 test('Exactly fenced no-dialog rotation moves use fresh transactional execution authority',async()=>{
@@ -214,41 +240,32 @@ for(const product of ['Flagship','Note'])for(const [command,args] of [
   ['rotation_move',{identity,revision:'2',category_id:nonce}],
   ['rotation_delete',{identity,revision:'2'}],
 ])test(`${product} ${command} lost reply survives reload as an actor-scoped receipt without redispatching the write`,async()=>{
-  const storage=new Map(),previous=Object.getOwnPropertyDescriptor(globalThis,'sessionStorage');
-  Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:{
-    getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key),
-  }});
-  try{
-    const {client,state}=fixture({drop:true});client.product=product;client.hass.user={id:'owner'};await client.status();
-    await assert.rejects(client.mutate(command,args),{code:'library_unavailable'});
-    assert.equal(storage.size,1);
-    const direct=['rotation_rename','rotation_move'].includes(command);
-    const change=state.frames.find(frame=>frame.op===(direct?'direct':'execute'));
-    const reserved=direct?{collection_id:collection,direct:true,nonce:change.nonce}:{collection_id:collection,sequence:'1',nonce};
-    const compound=command.endsWith('_to_new_category');
-    assert.deepEqual(JSON.parse([...storage.values()][0]),{reserved,
-      expectation:{generation:'1',identity,revision:args.revision,...(compound?{newCategory:true}:{})},
-      scope:compound?'boardCategories':'rotations'});
-    const other=new LibraryClient(client.values,product);
-    other.connect({...client.hass,user:{id:'other'}});await other.status();await other.ownedPolicy();
-    assert.equal(other.pending,null);
-    const reloaded=new LibraryClient(client.values,product);reloaded.connect(client.hass);await reloaded.status();
-    await assert.rejects(reloaded.mutate('create',{name:'Another draft'}),{code:'library_action_pending'});
-    assert.equal(reloaded.pending.phase,'unknown');
-    const recovered=await reloaded.reconcile();
-    assert.equal(recovered.status,'committed');
-    assert.deepEqual(recovered.references,[...(compound?[{id:collection,revision:'1'}]:[]),
-      {id:identity,revision:String(Number(args.revision)+1)}]);
-    const originals=state.frames.filter(frame=>frame.op===(direct?'reconcile_direct':'reconcile'));
-    assert.equal(originals.length,1);assert.equal(originals[0].product??'Flagship',product);
-    if(direct)assert.deepEqual([originals[0].nonce,originals[0].collection,originals[0].generation],[change.nonce,collection,'1']);
-    else assert.deepEqual(originals[0].token,change.token);
-    assert.equal(state.executes,1);assert.equal(state.frames.filter(frame=>frame.op==='prepare').length,direct?0:1);
-    assert.equal(storage.size,0);
-  }finally{
-    if(previous)Object.defineProperty(globalThis,'sessionStorage',previous);
-    else delete globalThis.sessionStorage;
-  }
+  const {client,state}=fixture({drop:true});client.product=product;await client.status();
+  await assert.rejects(client.mutate(command,args),{code:'library_unavailable'});
+  assert.equal(sessionStorage.length,1);
+  const direct=['rotation_rename','rotation_move'].includes(command);
+  const change=state.frames.find(frame=>frame.op===(direct?'direct':'execute'));
+  const reserved=direct?{collection_id:collection,direct:true,nonce:change.nonce}:{collection_id:collection,sequence:'1',nonce};
+  const compound=command.endsWith('_to_new_category');
+  assert.deepEqual(JSON.parse(sessionStorage.getItem(client.pending.receiptKey)),{reserved,
+    expectation:{generation:'1',identity,revision:args.revision,...(compound?{newCategory:true}:{})},
+    scope:compound?'boardCategories':'rotations'});
+  const other=new LibraryClient(client.values,product);
+  other.connect({...client.hass,user:{id:'other'}});await other.status();await other.ownedPolicy();
+  assert.equal(other.pending,null);
+  const reloaded=new LibraryClient(client.values,product);reloaded.connect(client.hass);await reloaded.status();
+  await assert.rejects(reloaded.mutate('create',{name:'Another draft'}),{code:'library_action_pending'});
+  assert.equal(reloaded.pending.phase,'unknown');
+  const recovered=await reloaded.reconcile();
+  assert.equal(recovered.status,'committed');
+  assert.deepEqual(recovered.references,[...(compound?[{id:collection,revision:'1'}]:[]),
+    {id:identity,revision:String(Number(args.revision)+1)}]);
+  const originals=state.frames.filter(frame=>frame.op===(direct?'reconcile_direct':'reconcile'));
+  assert.equal(originals.length,1);assert.equal(originals[0].product??'Flagship',product);
+  if(direct)assert.deepEqual([originals[0].nonce,originals[0].collection,originals[0].generation],[change.nonce,collection,'1']);
+  else assert.deepEqual(originals[0].token,change.token);
+  assert.equal(state.executes,1);assert.equal(state.frames.filter(frame=>frame.op==='prepare').length,direct?0:1);
+  assert.equal(sessionStorage.length,0);
 });
 
 test('A mismatched rotation receipt leaves the original available for lookup',async()=>{
@@ -537,11 +554,54 @@ test('Prepared warnings freeze the exact payload and require explicit confirmati
   assert.equal(state.frames.at(-1).arguments.message.bits[0][0],'Blank');assert.equal(state.frames.at(-1).confirmed,true);
 });
 
-test('Cancel and changed policy abandon preparation without dispatching a write',async()=>{
-  for(const mode of ['cancel','policy']){
-    const {client,state}=fixture({warning:true});await client.status();client.confirmOwnedChange=async()=>{if(mode==='policy')state.revision='2';return mode!=='cancel';};
-    await assert.rejects(client.mutate('overwrite',{identity,revision:'1',message:{}}),{code:mode==='cancel'?'owned_cancelled':'stale_generation'});
+for(const product of ['Flagship','Note'])test(product+' retires stale Board and Rotation consent before dispatch',async()=>{
+  const outcomes={cancel:'owned_cancelled',policy:'stale_generation',actor:'library_session_changed',
+    role:'library_session_changed',reconnect:'library_session_changed',competing:'library_action_pending'};
+  for(const command of ['overwrite','delete','rotation_delete'])for(const [mode,code] of Object.entries(outcomes)){
+    const {client,state}=fixture({warning:true});
+    client.product=product;
+    await client.status();
+    client.confirmOwnedChange=async()=>{
+      if(mode==='policy')state.revision='2';
+      if(mode==='actor')client.hass.user.id='replacement';
+      if(mode==='role')client.hass.user.is_admin=true;
+      if(mode==='reconnect'){
+        client.hass.connection={connected:true};
+        client.connect(client.hass);
+        await client.status();
+      }
+      if(mode==='competing')client.externalPending=()=>true;
+      return mode!=='cancel';
+    };
+    const args={identity,revision:'1',...(command==='overwrite'?{message:{}}:{})};
+    await assert.rejects(client.mutate(command,args),{code});
     assert.equal(state.executes,0);assert.equal(client.pending,null);
+    assert.equal(sessionStorage.length,0);
+  }
+});
+
+for(const product of ['Flagship','Note'])test(product+' restores an unknown write only for the original actor after in-place turnover',async()=>{
+  for(const command of ['delete','rotation_delete']){
+    const {client,state}=fixture({drop:true});
+    client.product=product;
+    await client.status();
+    await assert.rejects(client.mutate(command,{identity,revision:'1'}),{code:'library_unavailable'});
+    const pending=client.pending,owner=client.hass.user.id;
+    client.hass.user.id='replacement';
+    await assert.rejects(client.reconcile(),{code:'library_session_changed'});
+    assert.equal(client.pending,pending);
+    client.connect(client.hass);
+    await client.status();
+    await client.ownedPolicy();
+    assert.equal(client.pending,null);
+    assert.equal(sessionStorage.length,1);
+    const reloaded=new LibraryClient(client.values,product);
+    reloaded.connect({...client.hass,user:{id:owner}});
+    await reloaded.status();
+    assert.equal((await reloaded.reconcile()).status,'committed');
+    assert.deepEqual(state.frames.filter(row=>row.op==='reconcile').map(row=>row.token),[pending.reserved]);
+    assert.equal(state.executes,1);
+    assert.equal(sessionStorage.length,0);
   }
 });
 

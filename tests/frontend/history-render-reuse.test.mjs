@@ -1,13 +1,37 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withRecordDom} from './record-test-dom.mjs';
-import {historyRenderFixture,historyRenderId} from './history-render-fixture.mjs';
+import {bindHistoryEditor,historyRenderFixture,historyRenderId} from './history-render-fixture.mjs';
 const fixture=action=>withRecordDom(async document=>{const f=historyRenderFixture(document);try{await action(f);}finally{f.cleanup();}});
+
+for(const product of ['Note','Flagship'])test(product+' History first use requires a current administrator and explicit confirmation',()=>fixture(async f=>{
+  const {panel}=f;
+  bindHistoryEditor(panel,product);
+  const hass=panel.workspace._hass;
+  hass.user={id:'reviewer',is_admin:true};
+  let writes=0;
+  panel.client.initialize=async()=>{writes++;};
+  panel.readHistoryPage=async()=>({...f.page,initialized:writes>0,entries:[]});
+  panel.confirm=document.createElement('dialog');
+  panel.confirm.querySelector=panel.q.bind(panel);
+  await panel.refresh();
+  const initialize=panel.q('[data-initialize]');
+  assert.equal(writes,0);assert.equal(initialize.hidden,false);assert.equal(initialize.disabled,false);
+  panel.ask('initialize');assert.equal(panel.confirm.open,true);assert.equal(writes,0);
+  hass.user.is_admin=false;
+  await panel.confirmChoice();panel.controls();
+  assert.equal(writes,0);assert.equal(initialize.hidden,true);
+  await panel.refresh(true);assert.equal(writes,0);
+  hass.user.is_admin=true;await panel.refresh();
+  panel.ask('initialize');await panel.confirmChoice();
+  assert.equal(writes,1);assert.equal(initialize.hidden,true);
+  await panel.refresh(true);assert.equal(writes,1);
+}));
 
 for(const [mode,note] of [['refresh',false],['observation',true],['expired preview',false],['deletion',true]]){
   test('History rejects an older revision returned by '+mode,()=>fixture(async f=>{
     const {panel,host}=f;
-    panel.editor={product:note?'Note':'Flagship'};
+    bindHistoryEditor(panel,note?'Note':'Flagship');
     const verified=f.adopt(page=>{page.revision='9007199254740993';page.policy_revision='4';});
     const lower={...verified,revision:'9007199254740992',entries:[]};
     const row=host.children[0],record=verified.entries[0];
@@ -39,9 +63,9 @@ for(const [mode,note] of [['refresh',false],['observation',true],['expired previ
 
 for(const product of ['Note','Flagship'])test('Opening '+product+' cannot reset the shared History revision',()=>fixture(async f=>{
   const {panel}=f;
-  panel.editor={product:product==='Note'?'Flagship':'Note'};
+  bindHistoryEditor(panel,product==='Note'?'Flagship':'Note');
   const verified=f.adopt(page=>{page.revision='11';});
-  panel.editor={product};
+  bindHistoryEditor(panel,product);
   panel.readHistoryPage=async()=>({...verified,revision:'10',entries:[]});
   await panel.refresh();
   assert.equal(panel.scope,verified);
@@ -64,7 +88,7 @@ test('History accepts a lower starting revision under a new policy or in a repla
 for(const [product,rows,columns] of [['Flagship',6,22],['Note',3,15]]){
   test(product+' merged History keeps unknown provenance and native preview dimensions',()=>fixture(async f=>{
     const {panel,host}=f;
-    panel.editor={product};
+    bindHistoryEditor(panel,product);
     f.adopt(page=>{Object.assign(page.entries[0],{source:'unknown',target_id:null,target_name:'Unknown board'});
       if(panel.noteEditor)page.entries[0].product=product;});
     const frame={version:1,rows,columns,bits:Array.from({length:rows},()=>Array(columns).fill('A'))};
@@ -87,8 +111,9 @@ test('typed Note History previews in both editors and loads only into Note',()=>
   assert.equal(preview.children.filter(child=>child.className==='cell').length,45);
   assert.equal(host.children[0].querySelector('[data-row-action="load"]').disabled,true);
   let loaded;
-  panel.editor={product:'Note'};
-  panel.editor.load=value=>{loaded=value;return true;};
+  panel.workspace.draft.load=value=>{loaded=value;};
+  panel.workspace.edit=operation=>operation();
+  bindHistoryEditor(panel,'Note');
   panel.dialog.close=()=>{panel.dialog.open=false;};
   f.adopt();
   await panel.select(panel.scope.entries[0]);
@@ -103,7 +128,7 @@ test('Note History preserves Flagship previews, blocks use and clears the previe
   await panel.select(panel.scope.entries[0]);
   const flagshipRow=host.children[0];
   assert.equal(flagshipRow.querySelector('[data-row-action="load"]').disabled,false);
-  panel.editor={product:'Note'};
+  bindHistoryEditor(panel,'Note');
   f.adopt();
   assert.equal(host.children.length,f.page.entries.length);
   assert.notEqual(host.children[0],flagshipRow);
@@ -119,7 +144,7 @@ test('Note History preserves Flagship previews, blocks use and clears the previe
   await load.onclick({stopPropagation(){}});
   assert.equal(f.reads.length,before);
   assert.equal(f.writes.length,0);
-  panel.editor={product:'Flagship'};
+  bindHistoryEditor(panel,'Flagship');
   f.adopt();
   assert.equal(panel.preview,null);
   assert.equal(host.children[0].querySelector('[data-row-action="load"]').disabled,false);
@@ -127,7 +152,7 @@ test('Note History preserves Flagship previews, blocks use and clears the previe
 
 for(const product of ['Flagship','Note'])test(product+' History interleaves publications by UTC tick and keeps the ordered scope on preview recovery',()=>fixture(async f=>{
   const {panel,host}=f;
-  panel.editor={product};
+  bindHistoryEditor(panel,product);
   panel.workspace.libraryPanel={openEditorLibrary(){}};
   const [older,newer,latest,middle]=panel.scope.entries.slice(0,4).map((row,i)=>Object.freeze({
     ...row,product,kind:i<2?'board':'rotation',revision:'1',

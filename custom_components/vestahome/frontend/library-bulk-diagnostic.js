@@ -29,8 +29,6 @@ export class LibraryBulkDiagnostic{
   }
   client(){return this.panel.noteLibraryOpener?this.panel.boardPresentation.client:this.panel.client;}
   currentSequence(client){
-    const note=this.panel.boardPresentation;
-    if(client===note?.client&&note.bulkSequence)return note.bulkSequence;
     const sequence=this.panel.bulkSequence;
     return sequence&&(!sequence.client||sequence.client===client)?sequence:null;
   }

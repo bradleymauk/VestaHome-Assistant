@@ -28,11 +28,9 @@ PAGE_SIZE = 64
 
 class StorageFixture(Fixture):
     def __init__(self, count, product, *, concentrated=False):
-        if product not in PRODUCTS:
-            raise ValueError("Invalid synthetic product")
-        self.product, self.concentrated = product, concentrated
+        self.concentrated = concentrated
         try:
-            super().__init__(count, catalog_text=packaged_catalog())
+            super().__init__(count, catalog_text=packaged_catalog(), product=product)
         except BaseException:
             if hasattr(self, "temporary"):
                 self.close()

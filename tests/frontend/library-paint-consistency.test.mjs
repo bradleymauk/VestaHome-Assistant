@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {timing} from './workflow-timing-fixture.mjs';
 import assert from 'node:assert/strict';
 import {LibraryPanel} from '../../custom_components/vestahome/frontend/library-panel.js';
 import {styles} from '../../custom_components/vestahome/frontend/styles.js';
@@ -187,7 +188,8 @@ for(const view of ['saved','deleted'])test(`Flagship ${view} adopts a held refre
   }
 }));
 
-for(const view of ['saved','deleted','boards'])test(`Flagship ${view} applies a peer rename without rereading its page`,()=>withRecordDom(async()=>{
+for(const view of ['saved','deleted','boards'])test(`Flagship ${view} applies a peer rename without rereading its page`,t=>withRecordDom(async()=>{
+  const trace=timing(t,true,false);
   const {value,list,root}=fixture(),trashed=view==='deleted';
   const previous={...board('old','1','Blue'),trashed,captured_utc:'2026-11-25T12:00:00Z'};
   const nextCursor={collection_id:'collection',generation:'1',identity:'old',position:'5',
@@ -214,6 +216,8 @@ for(const view of ['saved','deleted','boards'])test(`Flagship ${view} applies a 
   const original=value.pageScope;
   await value.refreshOwnedLibrary({epoch:1,session:1,scope:original},null,projection);
   await value.boardFrameRead?.task;
+  assert.deepEqual(trace.rows().filter(row=>row.operation==='peerRefresh').map(row=>[row.product,row.kind,row.outcome]),
+    view==='boards'?[]:[['Flagship','boards','ready']]);
   assert.equal(value.pageScope.generation,'2');
   assert.equal(value.categoryPage.generation,'2');
   assert.equal(value.pageEntries[0].name,trashed?'old':'Renamed');

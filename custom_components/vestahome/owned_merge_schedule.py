@@ -20,15 +20,18 @@ async def request(host, captured, admission, fence):
     scheduler = host.library.connected_schedules
     if scheduler is None:
         raise LibraryError("merge_schedule_unavailable")
-    settings, quiet, timezone = await scheduler.policy(admission)
+    policy = await scheduler.policy(admission)
+    settings, quiet, timezone = policy.value, policy.quiet, policy.timezone
     if settings.context[2] != value["collection"]:
         raise LibraryError("connected_policy_changed")
     epoch = scheduler.settings.host.execution_epoch
+    targets = scheduler.targets(policy) if value["op"] == "merge_apply" else ()
 
     def current():
         access.check()
         if (
             host.library.connected_schedules is not scheduler
+            or scheduler.bindings() is not policy.roster.binding
             or scheduler.settings.host.closed
             or scheduler.settings.host.paused
             or scheduler.settings.host.execution_epoch != epoch
@@ -76,7 +79,7 @@ async def request(host, captured, admission, fence):
             generation=str(state["generation"]),
             executor=state["connected"]["executor"],
             time_zone=timezone,
-            targets=scheduler.targets(settings),
+            targets=scheduler.targets(policy),
             entries=[],
         )
 
@@ -98,14 +101,7 @@ async def request(host, captured, admission, fence):
                 or row["connected"]["zone"] != timezone
             ):
                 raise LibraryError("merge_schedule_context")
-            selected = next(
-                (
-                    target
-                    for target in scheduler.targets(settings)
-                    if target["id"] == entry["target"]
-                ),
-                None,
-            )
+            selected = next((row for row in targets if row["id"] == entry["target"]), None)
             if selected is None or selected.get("product", "Flagship") != product(
                 decode(entry["message"])
             ):
@@ -147,7 +143,8 @@ async def request(host, captured, admission, fence):
                 dict(
                     id=canonical,
                     revision=1,
-                    series_id=canonical,
+                    # Do not expose a local series identity through the shared calendar.
+                    series_id=str(uuid4()) if entry.get("missed_snapshot") else canonical,
                     **draft,
                     zone=timezone,
                     state=state,

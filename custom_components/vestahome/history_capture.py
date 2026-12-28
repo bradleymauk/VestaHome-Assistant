@@ -8,7 +8,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from .attribution_store import PUBLICATION_ACTOR
+from .attribution_store import CAPACITY_REFUSED, PUBLICATION_ACTOR
 from .domain.history import HistoryError, HistoryRecord, HistorySummary
 from .domain.library import LibraryError
 from .domain.publication import PublishStatus
@@ -19,6 +19,7 @@ _LOGGER = logging.getLogger(__name__)
 _RECENT = OrderedDict()
 _REASONS = frozenset(
     (
+        CAPACITY_REFUSED,
         "history_not_admitted",
         "history_unavailable",
         "invalid_history_registration",

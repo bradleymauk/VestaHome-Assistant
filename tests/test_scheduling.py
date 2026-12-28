@@ -659,6 +659,25 @@ class ScheduleStoreTests(unittest.TestCase):
             )
         )
 
+    def test_only_independent_misses_can_be_rescheduled(self):
+        for repeat in ("once", "daily"):
+            created = self.create(repeat=repeat)
+            captured, _ = self.store.claim(created["id"], 1)
+            self.store.finish(captured, "startup_overdue", NOW + timedelta(minutes=2))
+            state = self.store.snapshot()
+            row = next(entry for entry in state["entries"] if entry["state"] == "missed")
+            edit = request(state, "edit", id=row["id"], definition=definition("2026-10-19T13:00"))
+            if repeat == "daily":
+                with self.assertRaisesRegex(ScheduleError, "invalid_schedule_edit"):
+                    self.store.mutate(edit, NOW, "UTC")
+                self.assertEqual(ScheduleStore(self.path).snapshot(), state)
+            else:
+                self.store.mutate(edit, NOW, "UTC")
+                updated = ScheduleStore(self.path).snapshot()["entries"][0]
+                self.assertEqual(
+                    (updated["id"], updated["state"], updated["reason"]), (row["id"], "active", "")
+                )
+
     def test_completed_series_retains_only_the_later_elapsed_clocks(self):
         payload = self.create(repeat="daily")
         entry = self.store.snapshot()["entries"][0]
@@ -1305,7 +1324,16 @@ class ScheduleRuntimeTests(unittest.IsolatedAsyncioTestCase):
         await self.runtime.tick()
         self.sends.clear()
         self.now += timedelta(days=1)
-        await self.runtime.tick()
+        with patch("custom_components.vestahome.activity.emit_target") as activity:
+            await self.runtime.tick()
+        self.assertEqual(
+            [
+                call.kwargs["reason"]
+                for call in activity.call_args_list
+                if call.args[1] == "schedule_skipped"
+            ],
+            ["schedule_conflict"],
+        )
         self.assertEqual(len(self.sends), 2)
         rows = (await self.worker(self.store.snapshot))["entries"]
         self.assertEqual(

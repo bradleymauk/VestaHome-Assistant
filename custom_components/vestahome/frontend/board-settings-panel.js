@@ -9,7 +9,7 @@ import {boardDetailsEditor,validateBoardDetails,setBoardFieldError} from './boar
 import {dialogChrome,syncDialogChrome,savedFeedback,confirmDialogOnEnter} from './dialog-chrome.js';
 import {boardFeedback} from './board-feedback.js';
 import {NativeBoardMetadataSync,changedNativeBoards} from './native-board-metadata-sync.js';
-import {applyWorkspaceTargets,boardIdentity,boardDisplayName,visibleConfiguredTargets,workspaceTargets} from './board-identity.js';
+import {applyWorkspaceTargets,boardIdentity,boardDisplayName,fallbackTarget,visibleConfiguredTargets,workspaceTargets} from './board-identity.js';
 import {buttonFamily} from './button-families.js';
 import {VIRTUAL_NOTE_DISPLAY_NAME,VIRTUAL_NOTE_STARTUP_ENTRY_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from './note-board-settings.js';
 import {captureBrowserAuthority} from './record-read-scope.js';
@@ -471,7 +471,7 @@ export class BoardSettingsPanel {
     }
     const retired=hiddenVirtualNote||active&&active!==VIRTUAL_NOTE_WORKSPACE_TARGET_ID&&!targets.some(board=>board.entry_id===active);
     if(!workspace.picker||active&&!retired)return;
-    const first=targets.find(board=>board.entry_id===value.preferred_entry_id)||targets.find(board=>!board.virtual)||targets[0];
+    const first=fallbackTarget(targets,value.preferred_entry_id);
     const preferVirtualNote=value.preferred_entry_id===VIRTUAL_NOTE_STARTUP_ENTRY_ID
       &&note?.available&&workspace.selectVisibleVirtualNoteFallback;
     if(first&&!preferVirtualNote){

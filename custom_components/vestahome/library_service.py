@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from functools import partial
 
+from .attribution_store import CAPACITY_REFUSED
 from .domain.history import HistoryError, HistoryRecord
 from .domain.library import LibraryError
 from .domain.library_names import LibraryNameError
@@ -84,6 +85,11 @@ class _Outcome:
     failure: str | None = None
     storage: bool = True
     history: bool = False
+
+    @property
+    def invalidates_admission(self):
+        """A refused allocation leaves prior evidence valid and readable."""
+        return self.storage and self.failure not in (None, CAPACITY_REFUSED)
 
 
 def _publish_with_history(
@@ -399,7 +405,7 @@ class LibraryService:
             self._state = "closed"
         elif self._state == "starting":
             self._state = "ready" if outcome.failure is None else "failed"
-        elif outcome.failure is not None and outcome.storage:
+        elif outcome.invalidates_admission:
             self._state = "failed"
 
     async def _perform(self, call):
@@ -460,7 +466,7 @@ class LibraryService:
             if outcome.failure is None:
                 self._startup_collection = outcome.value.collection_id
             self._state = "ready" if outcome.failure is None else "failed"
-        elif outcome.failure is not None and outcome.storage and self._state == "ready":
+        elif outcome.invalidates_admission and self._state == "ready":
             self._state = "failed"
         if self._state == "failed" and previous != "failed" and outcome is not None:
             # A later carrier refusal must have a values-free causal breadcrumb.

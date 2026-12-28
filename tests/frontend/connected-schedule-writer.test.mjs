@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {browserUser} from './library-session.mjs';
 import {ConnectedScheduleWriter} from '../../custom_components/vestahome/frontend/connected-schedule-writer.js';
+import {ScheduleClient} from '../../custom_components/vestahome/frontend/schedule-panel.js';
 import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID} from '../../custom_components/vestahome/frontend/note-board-settings.js';
 
 const id='11111111-1111-4111-8111-111111111111',operation='22222222-2222-4222-8222-222222222222';
@@ -11,6 +12,35 @@ function fixture(){
   const writer=new ConnectedScheduleWriter(reader),change={op:'edit',store_id:id,generation:'1',request_id:operation,id,definition:{target_id:id,message:{canary:'frozen'},options:{},local:'2027-01-01T12:00',repeat:'once'}};
   return {writer,reader,state,change};
 }
+
+test('Connected Schedule retires stale reviews during policy admission and retains recovery after dispatch',async()=>{
+  for(const mode of ['scope','review','sent']){
+    const {writer,reader,state,change}=fixture(),policy=Promise.withResolvers();
+    const client=new ScheduleClient(reader.getHass,new Set(['Blank']));
+    client.connected=true;client.writer=writer;
+    let active=true,valid=true;
+    reader.check=()=>policy.promise;
+    const exchange=reader.exchange;
+    reader.exchange=request=>{active=valid=false;return exchange(request);};
+    const writing=client.change(change,{current:()=>active,review:()=>{if(!valid)throw new Error('retired');}});
+    if(mode==='scope')active=false;
+    if(mode==='review')valid=false;
+    policy.resolve();
+    if(mode==='sent')await writing;
+    else await assert.rejects(writing);
+    assert.equal(writer.pending,null);
+    assert.deepEqual(state.frames.map(frame=>frame.op),mode==='sent'?['schedule_change','schedule_original']:[]);
+  }
+});
+
+test('Missed recurring snapshots reject edits and timing-only dispatch even with stale positive capabilities',async()=>{
+  for(const op of ['edit','retime']){
+    const {writer,reader,state,change}=fixture();
+    Object.assign(reader.scope.page.entries[0],{state:'missed',series_id:operation,can_edit:op==='edit',can_retime:op==='retime'});
+    await assert.rejects(writer.change({...change,op}));
+    assert.equal(writer.pending,null);assert.deepEqual(state.frames,[]);
+  }
+});
 
 test('Rotation schedules default to public, respect inherited privacy and retain private edits',async()=>{
   for(const [op,privateSource,expected] of [['create',false,false],['create',true,true],['edit',false,true]]){

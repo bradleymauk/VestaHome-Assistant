@@ -26,12 +26,13 @@ from .execution_targets import (
     capture_virtual_note_target,
     native_target_is_current,
 )
-from .publication_author import ASSISTANT_ACTOR, assistant_group, computer_actor
+from .publication_author import ASSISTANT_ACTOR, assistant_group, content_actor
 from .rotation_commands import RotationCommands
 from .rotation_run_records import RotationReplacement, RotationRuns
 from .rotation_runtime import RotationRuntime
 from .rotation_settlement import scheduled_result
 from .rotation_slot_publication import coordinator_send, publish_slot
+from .target_roster import capture_roster
 
 
 def _private_rotation(records, identity):
@@ -330,29 +331,9 @@ class ConnectedRotationHost:
         if participant is None or settings is None:
             raise LibraryError("rotation_execution_unavailable")
         binding = participant.host.current_bindings()
-        matches = [
-            target
-            for target in binding.available
-            if self.resolve(binding.native[target]) is coordinator
-        ]
-        provider = getattr(library, "assistant_playground", None)
-        virtual = provider() if provider is not None else None
-        if virtual is not None and self.resolve(virtual.native) is coordinator:
-            from .domain.assistant_playground import assistant_playground_identity
-
-            if (
-                virtual.identity != assistant_playground_identity(settings.host.store.context[0])
-                or virtual.identity in binding.native
-                or virtual.native in binding.native.values()
-            ):
-                raise LibraryError("publication_target_unavailable")
-            matches.append(virtual.identity)
-            native = virtual.native
-        else:
-            virtual = None
-            native = binding.native[matches[0]] if len(matches) == 1 else None
-        if len(matches) != 1:
-            raise LibraryError("publication_target_unavailable")
+        roster = capture_roster(library, binding)
+        identity, native = roster.for_coordinator(self.resolve, coordinator)
+        virtual = roster.virtual is not None and roster.virtual.identity == identity
         scope = PUBLICATION_SCOPE.get()
         if scope is not None and type(scope) is not PublicationScope:
             raise LibraryError("connected_unauthorized")
@@ -374,11 +355,7 @@ class ConnectedRotationHost:
                 or library.board_provisioning is not participant
                 or participant.host.current_bindings() is not binding
                 or self.resolve(native) is not coordinator
-                or virtual is not None
-                and (
-                    getattr(library, "assistant_playground", None) is not provider
-                    or provider() != virtual
-                )
+                or not roster.current(library)
                 or coordinator.closed
                 or library.shared_settings is not settings
                 or settings.host.closed
@@ -410,9 +387,7 @@ class ConnectedRotationHost:
                 await self.call(authorize)
 
         await preflight()
-        return await self.publish_reviewed(
-            matches[0], send, scope, preflight, virtual=virtual is not None
-        )
+        return await self.publish_reviewed(identity, send, scope, preflight, virtual=virtual)
 
     async def publish_reviewed(self, target, send, scope, preflight, *, virtual):
         group = (
@@ -625,11 +600,7 @@ class ConnectedRotationHost:
         binding.source_generation = _source_generation
         binding.public_schedule = _public_schedule
         binding.saved_rotation_id = _saved_rotation_id
-        publisher = (
-            ASSISTANT_ACTOR if access.actor.controller else computer_actor(access.actor.client)
-        )
-        if _publisher is not None:
-            publisher = _publisher
+        publisher = _publisher if _publisher is not None else content_actor(access.actor)
         if _group is not None:
             group = _group
         run = RunRecord(

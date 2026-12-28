@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 from uuid import UUID, uuid4
 
 from custom_components.vestahome import rotation_records
-from custom_components.vestahome.attribution_retention import _library_organization_keys
+from custom_components.vestahome.attribution_retention import _library_retention_keys
 from custom_components.vestahome.attribution_store import AttributionStore
 from custom_components.vestahome.connected_library_records import ConnectedRecords
 from custom_components.vestahome.connected_library_repository import ConnectedLibraryRepository
@@ -1241,7 +1241,7 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
             (collection, "rotation_delete", f"record:{identity}:1", "alice"),
         )
         self.assertEqual(
-            _library_organization_keys(self.directory, self.repository.validate_startup(), rows),
+            _library_retention_keys(self.directory, self.repository.validate_startup(), rows),
             ((collection, "rotation_move", expired),),
         )
 

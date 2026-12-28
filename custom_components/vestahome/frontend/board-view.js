@@ -6,7 +6,7 @@ import {styles} from './styles.js';
 import {UI_LABELS} from './board-labels.js';
 import {friendlyDateTime} from './date-display.js';
 import {boardFeedback,historyCaptureWarning} from './board-feedback.js';
-import {boardDisplayName,boardRoom,visibleConfiguredTargets} from './board-identity.js';
+import {boardDisplayName,boardRoom,fallbackTarget,visibleConfiguredTargets} from './board-identity.js';
 import {scheduleAccentRefresh,cancelAccentRefresh} from './text-theme.js';
 import {NativeRoomRefresh} from './native-room-refresh.js';
 import {observeDashboardContext} from './dashboard-handoff.js';
@@ -17,6 +17,9 @@ import {captureBrowserAuthority} from './record-read-scope.js';
 import {reportWorkspaceReadFailure} from './library-timing.js';
 const STATUS = { idle:'', sending:'Sending…', acknowledged:'Acknowledged · not proof of delivery', delivery_uncertain:'Delivery uncertain · refresh before deciding to send again', failed:'Send failed', cancelled_before_dispatch:'Cancelled before dispatch' };
 const READBACK = { pending:'Checking observed board…', matched:'Observed board matches', different:'Observed board differs from sent snapshot', failed:'Readback failed · last observed content retained', superseded:'Previous readback superseded', idle:'' };
+export function physicalOutcome(state){
+  return state&&(READBACK[state.readback_status]||STATUS[state.publish_status]);
+}
 export const COPY_LIVE_HELP=`${UI_LABELS.CopyLiveHelp}. Nothing is published. Available after a board is read or published locally; stop any running preview first.`;
 
 export function setText(element,text) {
@@ -62,6 +65,7 @@ export class VestaHomeView extends HTMLElement {
   get hass() { return this._hass; }
   connectedCallback() { scheduleAccentRefresh(this);globalThis.addEventListener?.('hashchange',this.settingsLinkHandler);globalThis.addEventListener?.('location-changed',this.settingsLinkHandler);this.startCurrentMotion();if (this._hass) this.load();this.settingsLinkHandler(); }
   retireConnectionViews(){
+    this.errorOverlay?.retireWorkflow?.('superseded');
     this.leaveNotePlayground?.(true);
     this.startupRecovery?.stop();this.liveFavorite?.disconnect();this.metadataWatch?.stop();this.metadataWatch=null;
     this.nativeRoomRefresh?.disconnect();this.settingsPanel?.disconnect();
@@ -146,7 +150,7 @@ export class VestaHomeView extends HTMLElement {
   }
   resolveStartupTarget(capabilities,requested){
     const targets=visibleConfiguredTargets(capabilities,{includeNotes:this.hasAttribute('workspace')});
-    return requested?targets.find(board=>board.entry_id===requested):targets[0];
+    return requested?targets.find(board=>board.entry_id===requested):fallbackTarget(targets);
   }
   connectStartupBoard(entry){
     return this.session.connect(this._hass,entry.entry_id,this.values,{retry:Boolean(this.syncWorkspaceError)});
@@ -223,7 +227,7 @@ export class VestaHomeView extends HTMLElement {
     const virtual=state?.virtual===true;
     if(this.isConnected)this.currentVisual.accept(state?state.current.bits.flat():Array(CELL_COUNT).fill('Blank'),{context:`${this.session.generation}:${this.session.stream}:${this.entryId}:${this.getAttribute('finish')}:${virtual}:${this.specialBit}:${JSON.stringify(this.capabilities.display)}`,animate:virtual&&this.session.ready&&state.read_success&&!state.stale&&!this.motionQuery?.matches,order:this.capabilities.preview_order,finish:this.getAttribute('finish'),options:state?.playground_transition,speed:this.animationSpeed??4,useFlaps:this.animationEnabled!==false});
     setText(this.health,!this.session.ready ? 'Unavailable · last known content may be stale' : state.stale ? 'Last read failed · stale' : virtual ? '' : `Last read: ${state.last_observed_at ? friendlyDateTime(state.last_observed_at) : 'unknown'}`);
-    const outcome = state && (virtual ? ({sending:'Publishing to Playground…',acknowledged:'Published locally to Playground · no hardware contacted',failed:'Playground publication failed · refresh before retrying'}[state.publish_status]||'') : (READBACK[state.readback_status] || STATUS[state.publish_status]));
+    const outcome = state && (virtual ? ({sending:'Publishing to Playground…',acknowledged:'Published locally to Playground · no hardware contacted',failed:'Playground publication failed · refresh before retrying'}[state.publish_status]||'') : physicalOutcome(state));
     const historyWarning=historyCaptureWarning(state?.history_status);
     const stateFailed=['failed','delivery_uncertain'].includes(state?.publish_status)||state?.readback_status==='failed';
     const notice=[this.session.noticeIsError?this.session.notice:stateFailed?outcome:'',historyWarning.trim()].filter(Boolean).join(' ');
@@ -242,6 +246,7 @@ export class VestaHomeView extends HTMLElement {
     if(this.refresh.disabled||owner.busy||this.loading||this._hass?.connection?.connected===false)return;
     const wasFocused=this.shadowRoot.activeElement===this.refresh;
     if(!owner.ready){
+      if(owner.isDirectPhysical)return owner.openDirect();
       const generation=this.loadGeneration+1;
       await this.load();
       if(this.isConnected&&generation===this.loadGeneration&&owner===this.currentSession)
@@ -280,7 +285,12 @@ export class VestaHomeView extends HTMLElement {
     control.disabled = disabled;
     if (disabled && wasFocused) this.shadowRoot.querySelector(recovery)?.focus();
   }
-  get canCopyLive() {const state=this.session.state;return Boolean(state&&(state.read_success||state.last_observed_at)&&!this.player?.active);}
+  get canCopyLive() {
+    if(this.player?.active)return false;
+    if(this.notePlayground?.active)return this.notePlayground.canCopy;
+    const state=this.session.state;
+    return Boolean(state&&(state.read_success||state.last_observed_at));
+  }
   startCurrentMotion() {if(!this.current||this.motionQuery)return;this.motionQuery=window.matchMedia('(prefers-reduced-motion: reduce)');this.motionChanged=()=>this.update();this.motionQuery.addEventListener('change',this.motionChanged);}
   stopCurrentMotion() {this.currentVisual?.settle();this.currentVisual?.reset();if(this.motionQuery)this.motionQuery.removeEventListener('change',this.motionChanged);this.motionQuery=null;this.motionChanged=null;if(this.current){this.current.dataset.animating='false';this.current.setAttribute('aria-busy','false');}}
 }

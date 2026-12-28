@@ -6,13 +6,13 @@ import {browserUser} from './library-session.mjs';
 export const bulkId=n=>n.toString(16).padStart(8,'0')+'-1111-4111-8111-111111111111';
 // Only the authenticated transport and DOM boundary are fake. The metadata
 // reader, continuation, LibraryClient and receipt-owning writer are production.
-export async function bulkBoardFixture(count,{dropAt=0,action='delete',projection=false,deleteDeltaAfter=null,product=null}={}){
+export async function bulkBoardFixture(count,{dropAt=0,action='delete',projection=false,deleteDeltaAfter=null,product=null,admin}={}){
   const collection=bulkId(10000),category=bulkId(10001),state={generation:1,revision:'1',frames:[],executes:0,afterCommit:null,dropAt,receipts:new Map()},client=new LibraryClient(new Set(['Blank']),product);
   const entries=Array.from({length:count+1},(_,i)=>({id:bulkId(i+1),name:'Synthetic board '+i,revision:'1',category_id:category,category_name:'Synthetic category',captured_utc:'2026-11-20T12:00:00.000001Z',deleted_utc:action==='delete'?null:'2026-11-20T12:00:00.000001Z',is_original:false,ownership:{owner_group:null,creator_computer:null,private:false,lineage:bulkId(i+1)},can_delete:action==='delete',can_restore:action!=='delete',can_purge:action!=='delete'}));
   for(const entry of entries)Object.assign(entry,{category_name:'Saved',captured_utc:'2026-11-20T12:00:00.000001Z'});
   if(action==='delete')for(const entry of entries)delete entry.deleted_utc;
   state.entries=entries;let sequence=0;
-  client.connect({user:browserUser(),connection:{connected:true},async callWS(frame){
+  client.connect({user:browserUser(admin),connection:{connected:true},async callWS(frame){
     if(frame.action!=='request')return {state:'ready',error:null,catalog:true,connected:true};
     const request=JSON.parse(frame.payload);state.frames.push(request);let result;
     if(request.op==='policy')result={collection,generation:String(state.generation),policy_revision:state.revision,group:null,role:null,aliases:{}};

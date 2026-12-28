@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
-from custom_components.vestahome.attribution_retention import _expired_history_keys
+from custom_components.vestahome.attribution_retention import _history_retention
 from custom_components.vestahome.connected_library_wire import dispatch
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.library_names import comparison_key
@@ -39,11 +39,6 @@ def bound_operation(client="alice"):
 
 
 class SharedNameTests(unittest.TestCase):
-    def test_independent_contract_pins_match_generated_snapshots(self):
-        from tools.import_owned_merge_contracts import import_or_check
-
-        import_or_check()
-
     def test_independent_shared_name_vectors(self):
         path = ROOT / "contracts/spec/test-vectors/owned-merge-names-v1.json"
         cases = json.loads(path.read_text(encoding="utf-8"))["cases"]
@@ -566,17 +561,18 @@ class HistoricalMergeTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertEqual(result, self.call(query))
         state = self.history.validate_startup()
         expired = str(uuid4())
-        self.assertEqual(
-            _expired_history_keys(
-                self.directory,
-                state,
-                (
-                    (state.store_id, "publish", result["canonical"], "alice"),
-                    (state.store_id, "publish", expired, "alice"),
-                ),
+        eligible, operations = _history_retention(
+            self.directory,
+            state,
+            (
+                (state.store_id, "publish", result["canonical"], "alice"),
+                (state.store_id, "publish", expired, "alice"),
             ),
-            ((state.store_id, "publish", expired),),
+            review_operations=True,
         )
+        self.assertEqual(eligible, ((state.store_id, "publish", expired),))
+        self.assertIn(result["canonical"], operations)
+        self.assertIn(value["operation"], operations)
 
     def test_capture_retention_order_and_deletion_never_reimport(self):
         values = [

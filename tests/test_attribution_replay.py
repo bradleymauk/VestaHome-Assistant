@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from custom_components.vestahome import attribution_store
 from custom_components.vestahome.library_database import LibraryStorageError
+from tests.attribution_fixture import leave_one_attribution_slot
 
 
 class AttributionReplayTests(unittest.TestCase):
@@ -74,20 +75,15 @@ class AttributionReplayTests(unittest.TestCase):
                 self.store.record(scope, (record,))
 
     def test_production_capacity_accepts_twenty_thousand_and_refuses_next_stamp(self):
-        with closing(sqlite3.connect(self.store.path)) as connection:
-            connection.executemany(
-                "INSERT INTO actions VALUES(?,?,?,?)",
-                (
-                    ("synthetic-library", "create", f"subject-{index}", "synthetic-actor")
-                    for index in range(19_998)
-                ),
-            )
-            connection.commit()
-
+        leave_one_attribution_slot(self.store)
         final = ("create", "last-stamp", "synthetic-actor")
         self.store.record("synthetic-library", (final,))
         self.assertEqual(len(self.store.snapshot()), 20_000)
-        with self.assertRaisesRegex(LibraryStorageError, "attribution_unavailable"):
+        with self.assertRaisesRegex(LibraryStorageError, "attribution_capacity"):
             self.store.record("synthetic-library", (("create", "over-limit", "synthetic-actor"),))
         self.assertEqual(self.store.resolve("synthetic-library", *final[:2]), final[2])
         self.assertIsNone(self.store.resolve("synthetic-library", "create", "over-limit"))
+        with closing(sqlite3.connect(self.store.path, autocommit=True)) as connection:
+            connection.execute("INSERT INTO actions VALUES('outside','create','excess','actor')")
+        with self.assertRaisesRegex(LibraryStorageError, "attribution_unavailable"):
+            self.store.snapshot()

@@ -1,3 +1,6 @@
+import {beginWorkflowTiming} from './workflow-timing.js';
+import {visibleConfiguredTargets} from './board-identity.js';
+
 // The existing load owner performs read-only recovery; this surface never sends.
 export class WorkspaceErrorOverlay {
   constructor(host,retry){this.host=host;this.retry=retry;this.paused=new Set();this.modals=[];}
@@ -7,6 +10,43 @@ export class WorkspaceErrorOverlay {
     const noteAvailable=notePlayground?.active||capabilities?.note_boards?.length;
     const reconnecting=offline||workspaceFailure==='reconnecting'||(!notePlayground?.active&&session.reconnecting);
     this.sync(reconnecting?'reconnecting':noteAvailable?null:workspaceFailure,loading,offline);
+    this.observeWorkflow(reconnecting,offline);
+  }
+  // One sample spans retries. A socket-ready notification alone does not
+  // establish whether the active editor can use its workspace again.
+  observeWorkflow(reconnecting,offline){
+    const {loading,workspaceFailure,notePlayground:note,session,capabilities}=this.host;
+    if(!this.host.isConnected)return;
+    if(!this.usable&&loading)this.finishWorkflow??=beginWorkflowTiming('startup');
+    if(this.usable&&reconnecting)this.finishWorkflow??=beginWorkflowTiming('reconnect');
+    // Only an observed socket outage has a transport interval. One sample
+    // covers repeated lost events until the socket actually becomes ready.
+    if(this.usable&&offline)this.finishTransport??=beginWorkflowTiming('reconnect');
+    if(!offline&&this.finishTransport){
+      this.finishTransport('ready','all','transport');
+      this.finishTransport=null;
+    }
+    if(!this.finishWorkflow||loading||reconnecting||workspaceFailure==='setup_retry')return;
+    if(workspaceFailure==='setup_error'||workspaceFailure==='not_configured'){
+      this.retireWorkflow('failed');
+      return;
+    }
+    const observed=note?.active
+      ?note.ready&&!note.pending&&!note.currentReadFailed&&note.snapshot
+      :session.ready&&session.state?.read_success&&!session.state.stale;
+    const empty=!note?.active&&!session.ready&&capabilities?.has_hidden_boards&&!visibleConfiguredTargets(capabilities).length;
+    if(!observed&&!empty)return;
+    const product=note?.active?'Note':session.ready?'Flagship':'all';
+    this.usable=true;
+    this.finishWorkflow?.('ready',product,empty?'workspace':'current');
+    this.finishWorkflow=null;
+  }
+  retireWorkflow(outcome){
+    this.finishTransport?.(outcome,'all','transport');
+    this.finishTransport=null;
+    this.finishWorkflow?.(outcome,'all','workspace');
+    this.finishWorkflow=null;
+    this.usable=false;
   }
   observe(connection,changed){
     if(this.connection!==connection){
@@ -96,6 +136,7 @@ export class WorkspaceErrorOverlay {
     this.previousFocus=null;
   }
   dispose(){
+    this.retireWorkflow('cancelled');
     this.stopObserving?.();this.stopObserving=null;this.connection=null;
     this.close();this.dialog?.remove();this.dialog=null;
   }

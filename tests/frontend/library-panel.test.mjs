@@ -572,8 +572,13 @@ test('Reconciled nested edit or purge refreshes the parent before closing, witho
     if(command==='purge')value.purge=dialog;else value.edit=dialog;
     value.client.pending.descriptor.command=command;
     value.items=async(cursor,valid)=>{assert.equal(cursor,null);valid();events.push('refresh');};
-    await value.confirmRecovered(dialog,{status:'committed',references:[]},()=>events.push('valid'));
-    assert.deepEqual(events,['valid','refresh','close']);
+    const receipt={status:'committed',references:[]};
+    const invalid=Object.assign(new Error('retired'),{code:'owned_cancelled'});
+    await assert.rejects(value.confirmRecovered(dialog,receipt,()=>{throw invalid;}),{code:'owned_cancelled'});
+    assert.deepEqual(events,[]);
+    assert.ok(dialog.open);
+    await value.confirmRecovered(dialog,receipt,()=>{assert.ok(dialog.open);});
+    assert.deepEqual(events,['refresh','close']);
     assert.equal(status.textContent,'');
     assert.equal(value.undo.length,0);
   }

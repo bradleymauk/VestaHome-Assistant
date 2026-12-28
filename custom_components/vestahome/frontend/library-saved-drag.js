@@ -2,10 +2,11 @@ import {libraryError} from './library-client.js';
 import {ROTATION_LABELS} from './board-labels.js';
 import {libraryDragPreview} from './library-layout.js';
 import {rotationCategoryCreation} from './rotation-category-creation.js';
-import {beginSavedMoveTiming} from './library-timing.js';
+import {beginSavedMoveTiming,captureSavedMoveCounts} from './library-timing.js';
 import {readRotationCategoryOrder,reorderedRotationCategories,rotationCategoryOrder} from './rotation-category-order.js';
 import {rotationMetadataChange,verifyRotationTargets,writeRotation} from './rotation-commands.js';
-import {verifiedMoveRows} from './library-move-projection.js';
+import {projectSavedBoardMove} from './library-move-projection.js';
+import {libraryReadFailure} from './record-read-scope.js';
 import {commitLibraryMoves} from './library-move-batch.js';
 
 const TYPE='application/x-vestahome-saved-records';
@@ -15,11 +16,12 @@ const changed=()=>libraryError('stale_revision');
 export class LibrarySavedDrag{
   constructor(records){this.records=records;this.owner=records.owner;this.source=null;}
   get client(){return this.records.client??this.owner.client;}
-  get boardScope(){return this.records.pageScope??(this.owner.boardNavigation?null:this.owner.pageScope);}
-  get boardRows(){return this.owner.boardNavigation?.visibleEntries()??this.owner.pageEntries;}
-  get boardCategories(){return this.owner.boardNavigation?.categoryProjection??this.owner.categoryPage;}
-  get boardFolder(){return this.owner.boardNavigation?.category??this.owner.pageScope?.category_id;}
-  ready(){const r=this.records,o=this.owner,b=o.boardNavigation;return r.active()&&r.saved&&!o.working&&!this.client.unresolved&&!o.client.unresolved&&!o.inlineSaved&&!o.inlineCategory&&!r.refreshing&&!r.visibilityPending
+  get boards(){return this.records.boards??this.owner;}
+  get boardScope(){return this.boards.pageScope;}
+  get boardRows(){return this.boards.pageEntries;}
+  get boardCategories(){return this.boards.categoryPage;}
+  get boardFolder(){return this.boardScope?.category_id;}
+  ready(){const r=this.records,o=this.owner,b=r.boardProjection;return r.active()&&r.saved&&!o.working&&!this.client.unresolved&&!o.client.unresolved&&!o.inlineSaved&&!o.inlineCategory&&!r.refreshing&&!r.visibilityPending
     &&(r.section!=='boards'||!b||Boolean(b.reviewPage)&&b.canEdit(b.epoch)&&!b.rename&&!b.loading&&!b.appending);}
   createCategory(kind){
     const entry=kind==='boards'?this.boardCategories?.entries[0]:this.records.catalog?.categories[0];
@@ -28,17 +30,17 @@ export class LibrarySavedDrag{
   capture(kind,entry,category=false){
     const r=this.records,o=this.owner,page=this.boardScope,scope=kind==='boards'?page?.authority&&{collection:page.authority.collection,policyRevision:page.authority.policy_revision,generation:page.generation}:r.scope;
     if(!this.ready()||!scope)return null;
-    const values=kind==='boards'?this.boardRows:r.filtered(),selection=kind==='boards'?o.boardNavigation?.selected??o.savedSelection:r.selection;
+    const values=kind==='boards'?this.boardRows:r.filtered(),selection=kind==='boards'?this.boards.savedSelection:r.selection;
     const entries=category?[entry]:(selection?.has(entry.id)?values.filter(row=>selection.has(row.id)):[entry]);
     if(!entries.length||entries.length>1000||entries.some(row=>category?!row.id:row.trashed||row.can_move===false||kind==='rotations'&&!row.can_edit))return null;
     return {kind,category,entries:entries.map(row=>({...row})),scope,epoch:o.epoch,session:o.librarySession,recordEpoch:r.epoch,section:r.section,
-      client:this.client,connection:this.client.generation,page:kind==='boards'?o.boardNavigation?.reviewPage:null,folder:kind==='boards'?this.boardFolder:r.category};
+      client:this.client,connection:this.client.generation,page:kind==='boards'?this.boardScope:null,folder:kind==='boards'?this.boardFolder:r.category};
   }
   check(source,valid=()=>{}){
     valid();const r=this.records,o=this.owner;
     if(!r.active()||!r.saved||!o.library.open||source.epoch!==o.epoch||source.session!==o.librarySession||source.recordEpoch!==r.epoch||source.section!==r.section
       ||source.client!==this.client||source.connection!==this.client.generation
-      ||source.kind==='boards'&&source.page!==o.boardNavigation?.reviewPage
+      ||source.kind==='boards'&&source.page!==this.boardScope
       ||source.folder!==(source.kind==='boards'?this.boardFolder:r.category))throw libraryError('owned_cancelled');
   }
   install(){
@@ -102,7 +104,7 @@ export class LibrarySavedDrag{
     const box=element.getBoundingClientRect();return {element,id,revision:destination.revision,after:event.clientY>box.top+box.height/2};
   }
   clearMark(){for(const node of this.owner.library.querySelectorAll('[data-drop-position]'))delete node.dataset.dropPosition;}
-  clear(){const {preview,source}=this;this.preview=null;this.source=null;this.clearMark();preview?.();if(source)this.owner.boardNavigation?.watcher?.poke();}
+  clear(){const {preview,source}=this;this.preview=null;this.source=null;this.clearMark();preview?.();if(source)this.records.boardProjection?.watcher?.poke();}
   async drop(source,target){
     if(!this.ready())return;
     try{this.check(source);}catch{return;}
@@ -110,19 +112,20 @@ export class LibrarySavedDrag{
       const entry=source.entries[0];return this.owner.applyDrop({kind:'category',id:entry.id,revision:entry.revision,generation:source.scope.generation,epoch:source.epoch,session:source.session,view:'saved'},{kind:'category',...target});
     }
     const moving=source.entries.filter(entry=>entry.category_id!==target.id),note=this.client.product==='Note';
-    const presentation=source.kind==='boards'?this.owner.boardNavigation:null;
-    let move,failure,latest=source.scope.generation;
+    const boards=source.kind==='boards'?this.boards:null;
+    const draft=boards?.draft;
     const hass=this.owner.workspace.hass;
     const report=hass?.callWS? summary=>hass.callWS({type:'vestahome/library',action:'bulk_timing',payload:summary}):null;
-    const timing=!source.category&&!target.create?beginSavedMoveTiming(source.kind,moving.length,report):null;
+    const timing=!source.category&&!target.create?beginSavedMoveTiming(source.kind,moving.length,note?'Note':'Flagship',report):null;
+    const countsReady=timing&&captureSavedMoveCounts(this.owner.library,source.kind,moving,target.id);
     let admission,completed,settledGeneration=null;
     try{completed=await this.owner.run(this.owner.library,async valid=>{
       const check=()=>{
-        if(!admission&&!move){this.check(source,valid);return;}
+        if(!admission){this.check(source,valid);return;}
         valid();
         const o=this.owner;
         if(!o.workspace.isConnected||o.epoch!==source.epoch||o.librarySession!==source.session||this.client!==source.client||source.client.generation!==source.connection
-          ||(move?presentation.moveAuthority!==move||move.draft!==presentation.draft||presentation.host.hidden:o.savedMoveBrowsing!==admission))
+          ||o.savedMoveBrowsing!==admission||boards&&(boards!==this.boards||boards.draft!==draft||boards.host?.hidden||boards.moveAuthority===null))
           throw libraryError('owned_cancelled');
       };check();
       if(source.category)return this.sortRotations(source,target,check);
@@ -151,8 +154,7 @@ export class LibrarySavedDrag{
       }
       const pendingRows=[];
       try{
-        if(presentation)move=presentation.beginMovePresentation(source.page);
-        else if(source.entries.length)admission=this.owner.beginSavedMoveBrowsing?.(source.kind,source.entries,destination,check,this.client);
+        if(source.entries.length)admission=this.owner.beginSavedMoveBrowsing(source.kind,source.entries,destination,check,this.client);
         for(const entry of source.entries){
           if(entry.category_id===destination)continue;
           const row=source.kind==='boards'?this.owner.library.querySelector(`[data-saved-row="${entry.id}"]`):this.records.rows.get(entry.id)?.row;
@@ -160,6 +162,7 @@ export class LibrarySavedDrag{
           pendingRows.push(row);row.dataset.savedMovePending='';
           row.inert=true;
         }
+        const onReceiptVerified=timing?.receipt;
         let visible=false;
         await commitLibraryMoves(source.entries,destination,scope.generation,{
           check,
@@ -168,39 +171,49 @@ export class LibrarySavedDrag{
             const category=source.kind==='boards'?this.boardFolder:this.records.category;
             visible=(this.records.view??this.owner.view)==='saved'&&this.records.section===source.kind&&(!category||category===destination);
             if(source.kind==='rotations')return writeRotation(this.client,{...scope,generation},check,
-              rotationMetadataChange(entry,entry.name,destination),{savedMove:true,requestDelta:visible});
+              rotationMetadataChange(entry,entry.name,destination),{savedMove:true,requestDelta:visible,onReceiptVerified});
             return this.client.mutate('move',{identity:entry.id,revision:entry.revision,category_id:destination},
-              {expectedGeneration:generation,expectedCollection:scope.collection,expectedPolicyRevision:scope.policyRevision,checkCurrent:check,savedMove:true,requestDelta:visible});
+              {expectedGeneration:generation,expectedCollection:scope.collection,expectedPolicyRevision:scope.policyRevision,checkCurrent:check,savedMove:true,requestDelta:visible,onReceiptVerified});
           },
-          publish:(entry,result,base)=>{
-            timing?.receipt();
-            if(move){
-              latest=result.generation;
-              move.projection.record(entry,destination,latest);
-              presentation.paintMoveReceipt(move.source,base,result,move.projection,entry,destination);
-              scope={...scope,generation:latest};
-              return;
-            }
-            if(admission)admission.activeIdentity=null;
-            const projected=note&&this.records.applyCommittedMetadata(entry,destination,scope,result);
-            if(visible&&admission&&!projected)this.queueSettledRow(source.kind,entry,destination,scope,result,admission,check);
+          publish:(entry,result)=>{
+            admission.activeIdentity=null;
+            const base=scope;
             scope={...scope,generation:result.generation};
-            if(source.kind==='boards'&&admission)this.owner.settleSavedMoveSourceBoard?.(entry,scope,admission);
-            if(source.kind==='rotations'&&admission)this.records.settleSavedMoveSourceRotation?.(entry,scope,admission);
-            if(admission)this.owner.publishSavedMoveCounts(admission,entry,destination,scope.generation,scope);
+            const projected=!boards&&this.records.settleSavedMoveSourceRotation(entry,destination,base,result,admission);
+            this.owner.publishSavedMoveCounts(admission,entry,destination,scope.generation,scope);
+            if(boards||visible&&!projected)this.queueSettledRow(source.kind,entry,destination,base,result,admission,check);
             this.owner.loadSavedMoveTab?.(admission,check);
           },
         });
         await this.policy(scope,check,true);
         settledGeneration=scope.generation;
+        const retained=boards&&admission&&this.records.active()&&this.records.saved&&this.records.section==='boards'
+          &&this.boardScope?.generation===scope.generation&&this.boardCategories?.generation===scope.generation
+          &&this.boardScope.authority?.collection===scope.collection&&this.boardScope.authority.policy_revision===scope.policyRevision
+          &&boards.completeBoardWindow&&!admission.navigationDeferred&&!admission.rowPaintFailed;
         if(admission&&!admission.recovery&&(admission.rowPaint||admission.galleryRefresh||admission.navigationTask||admission.navigation)){
-          admission.refreshAfterSettlement=true;
+          // A held preview may outlive the write. Retain the verified window
+          // without waiting for an unrelated preview to complete.
+          admission.refreshAfterSettlement=!retained||Boolean(admission.navigation);
           return;
         }
-        if(move)return;
-        if(note){
-          if(this.records.active()&&this.records.section==='rotations'&&this.records.scope?.generation!==scope.generation)
-            await this.records.openCatalog({waitForPreview:false});
+        // A verified window needs no closing download. Missing proof refills
+        // just the visible records under fresh authority.
+        if(source.kind==='rotations'&&this.records.active()&&this.records.section==='rotations'){
+          const current=this.records.scope;
+          if(current?.generation!==scope.generation||current.collection!==scope.collection
+            ||current.policyRevision!==scope.policyRevision||admission?.navigationDeferred||admission?.rowPaintFailed){
+            const refill=this.records.openCatalog({waitForPreview:false});
+            if(!admission?.navigated)await refill;
+          }
+          return;
+        }
+        if(boards&&this.records.active()&&this.records.section==='boards'){
+          if(!retained)await boards.refillBoardWindow(check);
+          return;
+        }
+        if(this.records.active()){
+          await this.records.refreshRecordProjection(check,false);
           return;
         }
         await admission?.galleryRefresh;
@@ -216,7 +229,11 @@ export class LibrarySavedDrag{
             await this.owner.items(null,valid,0,{reason:'mutation-fallback'});
         }
       }catch(error){
-        failure=error;
+        if(boards&&libraryReadFailure(error?.code)==='authority'){
+          this.owner.reportLibraryReadFailure(error,'saved-move');
+        }else if(boards&&this.records.saved&&!this.client.unresolved&&libraryReadFailure(error?.code)==='retry'){
+          await boards.refillBoardWindow(valid);
+        }
         // Advanced hides the Library recovery surface. Bring it back when a
         // move needs attention, without triggering a read or replaying a write.
         if(admission?.navigated&&this.owner.view==='advanced'&&this.owner.savedMoveBrowsing===admission){
@@ -231,19 +248,14 @@ export class LibrarySavedDrag{
       }}
     });return completed;}finally{
       const owner=this.owner,records=this.records;
-      const countTargets=timing&&new Set([...moving.map(row=>row.category_id),target.id]);
       timing?.finish(completed===true,()=>{
         if(!completed||!settledGeneration||owner.view!=='saved'||records.section!==source.kind
           ||owner.librarySession!==source.session||owner.epoch!==source.epoch||!owner.library.open
           ||(source.kind==='boards'?this.boardScope?.generation:records.scope?.generation)!==settledGeneration)return false;
-        const selector=source.kind==='boards'?'[data-category-id]':'[data-deleted-rotation-category]';
-        return [...owner.library.querySelectorAll(selector)].filter(button=>
-          countTargets.has(button.dataset.categoryId??button.dataset.deletedRotationCategory)
-          &&button.getClientRects().length).length===countTargets.size;
+        return countsReady();
       });
       if(admission)await owner.finishSavedMoveBrowsing(admission,completed);
-      if(move)await presentation.finishMovePresentation(move,latest,failure);
-      else if(note)owner.boardPresentation.recoveryControls();
+      if(!boards)this.records.boardProjection?.recoveryControls();
     }
   }
   queueSettledRow(kind,entry,destination,scope,result,move,check){
@@ -265,21 +277,12 @@ export class LibrarySavedDrag{
       }
     }).finally(()=>{move.rowPaint=null;});
   }
-  async projectSettledRow(kind,entry,destination,scope,result,admission,check){
-    const delta=result.delta;
-    if(result.references.length!==1)return;
-    const changes=verifiedMoveRows(delta,kind,scope.generation,{collection:scope.collection,
-      policy_revision:scope.policyRevision,generation:result.generation});
-    if(changes?.length!==1)return;
-    const [moved]=changes;
-    if(moved?.id!==entry.id||moved.revision!==result.references[0].revision||moved.category_id!==destination
-      ||moved.name!==entry.name||moved.trashed!==false)return;
-    if(kind==='boards'){
-      if(moved.is_original!==false||moved.captured_utc!==entry.captured_utc)return;
-      await this.owner.projectSettledSavedBoard(moved,scope,admission,check);
-    }else if(delta.definition_unchanged===true&&moved.kind==='rotation'&&moved.created_utc===entry.created_utc){
-      this.records.projectSettledSavedRotation(entry,moved,scope,admission);
-    }
+  projectSettledRow(kind,entry,destination,scope,result,move,check){
+    if(kind==='rotations')return this.records.projectSettledSavedRotation(entry,destination,scope,result,move);
+    move.movingIds.delete(entry.id);
+    if(!this.records.saved||this.records.section!=='boards')return;
+    const projection=projectSavedBoardMove(this.boards,scope,result,move.projection,entry,destination);
+    if(projection)return this.boards.publishSavedMoveWindow(projection,check);
   }
   async policy(expected,check,settlingMove=false){const p=await this.client.ownedPolicy(false,check,'policy-total',settlingMove);check();if(p.collection!==expected.collection||p.policy_revision!==expected.policyRevision||p.generation!==expected.generation)throw changed();return expected;}
   async verify(source,generation,check){

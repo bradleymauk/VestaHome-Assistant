@@ -483,8 +483,8 @@ def git_blob(source, revision, path):
     return result.stdout
 
 
-def refresh_ui_labels(source, revision):
-    """Refresh only the AppText export snapshot from an explicitly approved commit."""
+def require_commit(source, revision):
+    """Reject abbreviated revisions and working-tree references before reading blobs."""
     if not re.fullmatch(r"[a-f0-9]{40}", revision):
         raise ValueError("Pass the full approved VestaHome commit SHA.")
     subprocess.run(
@@ -493,6 +493,11 @@ def refresh_ui_labels(source, revision):
         timeout=15,
         check=True,
     )
+
+
+def refresh_ui_labels(source, revision):
+    """Refresh only the AppText export snapshot from an explicitly approved commit."""
+    require_commit(source, revision)
     lock = load_lock()
     contents = {path: (ROOT / "contracts" / path).read_bytes() for path in PATHS}
     authenticate(contents, lock)

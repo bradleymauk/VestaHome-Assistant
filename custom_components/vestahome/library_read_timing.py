@@ -15,6 +15,11 @@ _LOGGER = logging.getLogger(__name__)
 def log_browser_bulk_timing(value):
     """Accept only bounded scalar diagnostics from the authenticated Library UI."""
     if type(value) is not dict or value.keys() != {
+        "v",
+        "client",
+        "side",
+        "product",
+        "withDelta",
         "kind",
         "requested",
         "verified",
@@ -25,6 +30,14 @@ def log_browser_bulk_timing(value):
         "countPaintMs",
     }:
         return False
+    if (
+        type(value["v"]) is not int
+        or value["v"] != 1
+        or value["client"] != "HA"
+        or value["side"] != "writer"
+        or value["product"] not in ("Flagship", "Note")
+    ):
+        return False
     kind, outcome = value["kind"], value["outcome"]
     if kind not in ("boards", "rotations") or outcome not in ("settled", "incomplete"):
         return False
@@ -32,7 +45,8 @@ def log_browser_bulk_timing(value):
     if (
         type(requested) is not int
         or type(verified) is not int
-        or not 0 <= verified <= requested <= 1000
+        or type(value["withDelta"]) is not int
+        or not 0 <= value["withDelta"] <= verified <= requested <= 1000
         or requested < 2
         or (outcome == "settled" and verified != requested)
     ):
@@ -53,7 +67,8 @@ def log_browser_bulk_timing(value):
         or (paint is not None and (outcome != "settled" or paint < settled))
     ):
         return False
-    _LOGGER.debug("Saved bulk move browser timing: %s", json.dumps(value, sort_keys=True))
+    if _LOGGER.isEnabledFor(logging.DEBUG):
+        _debug("Saved bulk move browser timing: %s", json.dumps(value, sort_keys=True))
     return True
 
 
@@ -86,7 +101,7 @@ _EXECUTE_STAGES = _POLICY_STAGES | {
 
 
 @contextmanager
-def execution_trace():
+def execution_trace(command=None):
     """Closed request-local Execute costs; no record, actor or payload values."""
     if not _LOGGER.isEnabledFor(logging.DEBUG):
         yield
@@ -97,8 +112,15 @@ def execution_trace():
         yield
     finally:
         _EXECUTE_TRACE.reset(token)
+        label = _EXECUTIONS.get(command, "Library")
         for stage, (calls, elapsed) in spans.items():
-            _debug("Library Execute stage %s: calls %d; elapsed %.1f ms", stage, calls, elapsed)
+            _debug(
+                "%s | Library Execute stage %s: calls %d; elapsed %.1f ms",
+                label,
+                stage,
+                calls,
+                elapsed,
+            )
 
 
 def execution_stage(stage):
@@ -198,13 +220,19 @@ _OPERATIONS = frozenset(
 _PREPARATIONS = {
     "delete": "Library board delete preparation",
     "add_category": "Library category preparation",
+    "rename": "Library board rename preparation",
     "move": "Library board move preparation",
     "move_original": "Library board move preparation",
     "rotation_move": "Library rotation move preparation",
+    "rotation_rename": "Library rotation rename preparation",
 }
 _EXECUTIONS = {
     "delete": "Library board delete execution",
+    "rename": "Library board rename execution",
+    "move": "Library board move execution",
+    "move_original": "Library board move execution",
     "rotation_move": "Library rotation move execution",
+    "rotation_rename": "Library rotation rename execution",
 }
 _BATCH_LABELS = {
     "delete_selected": "Library board batch delete",
@@ -226,6 +254,21 @@ def _debug(template, *values):
         pass
 
 
+def _now():
+    try:
+        return perf_counter()
+    except Exception:
+        return None
+
+
+def _duration(started, template, *labels):
+    if started is None:
+        return
+    finished = _now()
+    if finished is not None:
+        _debug(template, *labels, (finished - started) * 1000)
+
+
 async def scheduled_read(schedule, call, value, *, read, ready):
     """Retain scheduling, admission, cancellation and actual worker ownership."""
     if not _LOGGER.isEnabledFor(logging.DEBUG):
@@ -243,14 +286,18 @@ async def scheduled_read(schedule, call, value, *, read, ready):
             return await schedule(call, read=read, ready=ready)
     else:
         return await schedule(call, read=read, ready=ready)
-    queued = perf_counter()
+    queued = _now()
+    if queued is None:
+        return await schedule(call, read=read, ready=ready)
     completed = None
 
     def measured():
         nonlocal completed
-        started = perf_counter()
+        started = _now()
         result = call()
-        finished = perf_counter()
+        finished = _now()
+        if started is None or finished is None:
+            return result
         completed = finished
         _debug(
             "%s: queue %.1f ms; worker %.1f ms",
@@ -261,12 +308,8 @@ async def scheduled_read(schedule, call, value, *, read, ready):
         return result
 
     result = await schedule(measured, read=read, ready=ready)
-    if (
-        not read
-        and completed is not None
-        and value.get("command") in {"delete", "rotation_move", *_BATCH_LABELS}
-    ):
-        _debug("%s: return_to_loop %.1f ms", label, (perf_counter() - completed) * 1000)
+    if not read and completed is not None and value.get("command") in _EXECUTIONS:
+        _duration(completed, "%s: return_to_loop %.1f ms", label)
     return result
 
 
@@ -275,9 +318,9 @@ def prepare(repository, authority, actor, request, *, before_commit):
     label = _PREPARATIONS.get(request["command"])
     if label is None or not _LOGGER.isEnabledFor(logging.DEBUG):
         return repository.prepare(authority, actor, **request, before_commit=before_commit)
-    started = perf_counter()
+    started = _now()
     result = repository.prepare(authority, actor, **request, before_commit=before_commit)
-    _debug("%s: reservation %.1f ms", label, (perf_counter() - started) * 1000)
+    _duration(started, "%s: reservation %.1f ms", label)
     return result
 
 
@@ -286,9 +329,9 @@ def query(repository, access, request):
     op = request["op"]
     if op not in _OPERATIONS or not _LOGGER.isEnabledFor(logging.DEBUG):
         return repository.query(access, request)
-    started = perf_counter()
+    started = _now()
     result = repository.query(access, request)
-    _debug("Library read %s: query %.1f ms", op, (perf_counter() - started) * 1000)
+    _duration(started, "Library read %s: query %.1f ms", op)
     return result
 
 
@@ -296,9 +339,9 @@ def current_policy(repository, authority, actor, request):
     """Measure the fresh-capture policy path without retaining an access decision."""
     if not _LOGGER.isEnabledFor(logging.DEBUG):
         return repository.current_policy(authority, actor, request)
-    started = perf_counter()
+    started = _now()
     result = repository.current_policy(authority, actor, request)
-    _debug("Library read policy: query %.1f ms", (perf_counter() - started) * 1000)
+    _duration(started, "Library read policy: query %.1f ms")
     return result
 
 
@@ -306,13 +349,9 @@ def execute(repository, authority, actor, request, *, before_commit, include_cat
     """Record a closed reason code for a category commit failure before it propagates."""
     label = _EXECUTIONS.get(request["command"])
     measured = label is not None and _LOGGER.isEnabledFor(logging.DEBUG)
-    started = perf_counter() if measured else 0
+    started = _now() if measured else None
     try:
-        with (
-            execution_trace()
-            if request["command"] in {*_BATCH_LABELS, "rotation_move"}
-            else nullcontext()
-        ):
+        with execution_trace(request["command"]) if measured else nullcontext():
             return repository.execute(
                 authority,
                 actor,
@@ -335,12 +374,7 @@ def execute(repository, authority, actor, request, *, before_commit, include_cat
             _debug("Library category commit failed: reason=%s", reason)
         raise
     finally:
-        if measured:
-            _debug(
-                "%s: commit_and_delta %.1f ms",
-                label,
-                (perf_counter() - started) * 1000,
-            )
+        _duration(started, "%s: commit_and_delta %.1f ms", label)
 
 
 def encode(op, result):
@@ -361,13 +395,12 @@ def encode_with(op, serialize):
         "direct",
         "reconcile_direct",
     } and _LOGGER.isEnabledFor(logging.DEBUG)
-    started = perf_counter() if measured else 0
+    started = _now() if measured else None
     response = serialize()
-    if measured:
-        _debug(
-            "Library %s %s: encoding %.1f ms",
-            "write" if op in {"prepare", "execute", "direct", "reconcile_direct"} else "read",
-            op,
-            (perf_counter() - started) * 1000,
-        )
+    _duration(
+        started,
+        "Library %s %s: encoding %.1f ms",
+        "write" if op in {"prepare", "execute", "direct", "reconcile_direct"} else "read",
+        op,
+    )
     return response

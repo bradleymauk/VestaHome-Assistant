@@ -10,6 +10,7 @@
   "category_entry_fields": ["name"],
   "catalog_entry_fields": ["name", "category", "deleted", "purged", "deleted_utc"],
   "schedule_entry_fields": ["name", "target", "local", "repeat", "message", "missed", "store", "executor", "zone", "fence"],
+  "schedule_optional_fields": ["options", "missed_snapshot"],
   "original_fields": ["version", "op", "collection", "source", "operation", "kind", "identity"],
   "creator": ["self", "unknown"],
   "outcome_fields": ["collection", "source", "kind", "identity", "operation", "canonical", "name", "state", "reason"],

@@ -68,6 +68,7 @@ REASONS = {
     "busy": "board busy",
     "blocked": "current policy",
     "rotation_conflict": "rotation conflict",
+    "schedule_conflict": "schedule conflict",
     "rotation_empty": "rotation empty",
     "rotation_minimum": "too few rotation members",
     "rotation_source": "rotation source unavailable",

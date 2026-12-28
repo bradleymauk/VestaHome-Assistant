@@ -269,6 +269,42 @@ def resume_local(item, replacement, now):
     return next_occurrence(item, now)
 
 
+def reservation_time(previous, local, timezone, now, *, resume=False, prefix=""):
+    """Select the next civil clock before either storage adapter decorates the row."""
+    if resume:
+        if previous["state"] != "paused":
+            raise ScheduleError("note_schedule_not_paused" if prefix else "stale_schedules")
+        if previous["repeat"] != "once" and local is not None and prefix:
+            raise ScheduleError("invalid_note_schedule")
+        local = resume_local(previous, local, now)
+    else:
+        if previous is not None and not can_edit_occurrence(previous):
+            raise ScheduleError("invalid_schedule_edit")
+        if future_instant(local, timezone, now) is None:
+            local = None
+    if local is None:
+        raise ScheduleError(prefix + "schedule_future_required")
+    return local
+
+
+def reserves_instant(row, when):
+    return row["state"] in ("active", "claimed") and instant(row["local"], row["zone"]) == when
+
+
+def demand_reservation(candidate, rows, adjacent=(), *, prefix=""):
+    """Capacity belongs to a ledger partition. Active occupancy spans the target."""
+    others = [row for row in rows if row["id"] != candidate["id"]]
+    if candidate["state"] == "active":
+        when = instant(candidate["local"], candidate["zone"])
+        if when is not None and any(
+            row["target_id"] == candidate["target_id"] and reserves_instant(row, when)
+            for row in (*others, *adjacent)
+        ):
+            raise ScheduleError(prefix + "schedule_conflict")
+    if sum(row["state"] in ("active", "paused", "claimed") for row in others) >= LIMIT:
+        raise ScheduleError("schedule_limit")
+
+
 def pause_active(rows, matches):
     """Pause only selected active work; leave claimed and terminal evidence intact."""
     return [
@@ -287,6 +323,23 @@ def missed_locals(item, now):
         (previous + timedelta(days=days * index)).isoformat(timespec="minutes")
         for index in range(max(0, last - LIMIT + 1), last + 1)
     ]
+
+
+def can_edit_occurrence(row):
+    """Recurring missed rows record the past. Only their live series can be edited."""
+    series = row.get("series_id", row.get("series"))
+    return row["state"] != "claimed" and (
+        row["state"] != "missed" or series is None or series == row["id"]
+    )
+
+
+def elapsed_reason(item, local, outcome):
+    """Preserve the reviewed reason only for its own occurrence."""
+    if local == item["local"]:
+        return outcome
+    if instant(local, item["zone"]) is None:
+        return "invalid_local_time"
+    return "late" if outcome == "published" else "startup_overdue"
 
 
 def recurrence_settlement(item, now, *, delivered):

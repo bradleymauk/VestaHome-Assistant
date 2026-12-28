@@ -4,7 +4,7 @@ import {withRecordDom,recordNode} from './record-test-dom.mjs';
 import {LibraryPanel} from '../../custom_components/vestahome/frontend/library-panel.js';
 import {LibraryBoardPresentation} from '../../custom_components/vestahome/frontend/library-board-presentation.js';
 import {adoptLibraryBoardRecords} from '../../custom_components/vestahome/frontend/library-board-rows.js';
-import {LibraryMoveProjection,projectBoardPeerWindow} from '../../custom_components/vestahome/frontend/library-move-projection.js';
+import {LibraryMoveProjection,projectBoardPeerWindow,projectSavedBoardMove} from '../../custom_components/vestahome/frontend/library-move-projection.js';
 
 test('Metadata-only peer edits retain a verified frame and reject a recaptured row or a mismatched scope',()=>{
   const savedId='saved',category='folder',captured_utc='2026-12-01T12:00:00Z';
@@ -95,8 +95,8 @@ test('A Note move receipt keeps the existing Saved row and action controls in Al
   const owner=Object.create(LibraryBoardPresentation.prototype);
   const host=recordNode('div'),empty=recordNode('div');
   const page={generation:'1',collection:'library',revision:'1',connection:1};
-  Object.assign(owner,{view:'saved',category:'',epoch:1,client:{},reviewPage:page,categoryNames:new Map([['new','Destination']]),
-    categoryProjection:{generation:'1',entries:[{id:'old',active_count:'1'},{id:'new',active_count:'0'}]},
+  Object.assign(owner,{view:'saved',category:'',epoch:1,client:{generation:1},reviewPage:page,categoryNames:new Map([['new','Destination']]),
+    categoryProjection:{generation:'1',entries:[{id:'old',active_count:'1'},{id:'new',name:'Destination',active_count:'0'}]},
     rowBindings:new Map(),hoverRows:new WeakMap(),selected:new Set(['one']),completePage:true,
     find:selector=>selector==='[data-items]'?host:selector==='[data-empty]'?empty:null,
     renderCategories:()=>{},updateSelectionActions:()=>{}});
@@ -105,7 +105,10 @@ test('A Note move receipt keeps the existing Saved row and action controls in Al
   const row=host.children[0];
   const controls=row.querySelectorAll('button');
   const journal=new LibraryMoveProjection('boards');journal.record(original,'new','2');
-  owner.paintMoveReceipt(page,'1',{generation:'2',references:[{id:'one',revision:'2'}]},journal,original,'new');
+  const settle=(row,destination,generation)=>owner.publishSavedMoveWindow(projectSavedBoardMove(owner,
+    {generation:owner.reviewPage.generation,collection:page.collection,policyRevision:page.revision},
+    {generation,references:[{id:row.id,revision:generation}]},journal,row,destination));
+  settle(original,'new','2');
   assert.equal(owner.rowBindings.get(original.id).row,row);
   assert.deepEqual(row.querySelectorAll('button'),controls);
   assert.equal(row.parentElement,host);
@@ -116,7 +119,7 @@ test('A Note move receipt keeps the existing Saved row and action controls in Al
   owner.completePage=false;
   const moved=owner.rowBindings.get(original.id).record;
   journal.record(moved,'old','3');
-  owner.paintMoveReceipt(page,'2',{generation:'3',references:[{id:'one',revision:'3'}]},journal,moved,'old');
+  settle(moved,'old','3');
   assert.equal(owner.rowBindings.size,0);
   assert.equal(empty.textContent,'','An incomplete window cannot prove that the category is empty');
 }));

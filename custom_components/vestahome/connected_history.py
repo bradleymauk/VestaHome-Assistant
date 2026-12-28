@@ -1,13 +1,13 @@
 """History projections and visibility on the retained authority/SQL worker."""
 
 import json
-from types import MappingProxyType
 
 from .domain.history import NOTE_HISTORY_TARGET, HistoryError
 from .domain.history_identity import history_key
 from .domain.library import LibraryError
 from .history_wire import project
 from .rotation_mixed_history import history_product, retained_rows
+from .target_roster import capture_roster
 
 
 class HistoryScope:
@@ -76,62 +76,37 @@ def capture_targets(library, product, register_check):
     """Resolve native identifiers on the loop and fence the map through delivery."""
     participant = library.board_provisioning
     bindings = participant.host.current_bindings() if participant is not None else None
-    portable = {native: board for board, native in bindings.native.items()} if bindings else {}
-    note = product == "Note"
-    owner = getattr(library, "note_playground", None) if note else None
-    provider = None if note else getattr(library, "assistant_playground", None)
-    virtual = provider() if provider is not None else None
-    settings = None if note else library.shared_settings
-    if owner is not None:
-        portable[NOTE_HISTORY_TARGET] = NOTE_HISTORY_TARGET
-    if settings is not None:
-        from .domain.assistant_playground import assistant_playground_identity
-
-        identity = assistant_playground_identity(settings.host.store.context[0])
-        if identity in portable and portable[identity] != identity:
-            raise LibraryError("publication_target_unavailable")
-        portable[identity] = identity
-        if virtual is not None:
-            if virtual.identity != identity or portable.get(virtual.native, identity) != identity:
-                raise LibraryError("publication_target_unavailable")
-            portable[virtual.native] = identity
+    settings = library.shared_settings
+    roster = capture_roster(library, bindings)
+    owner = getattr(library, "note_playground", None)
 
     def check():
         if (
             library.board_provisioning is not participant
             or participant is not None
             and participant.host.current_bindings() != bindings
-            or note
+            or library.shared_settings is not settings
+            or not roster.current(library)
+            or product == "Note"
             and getattr(library, "note_playground", None) is not owner
-            or not note
-            and (
-                library.shared_settings is not settings
-                or getattr(library, "assistant_playground", None) is not provider
-                or provider is not None
-                and provider() != virtual
-            )
         ):
             raise LibraryError("publication_target_unavailable")
 
     register_check(check)
-    return MappingProxyType(portable)
+    return roster.historical(product, owner)
 
 
-def _connected_row(source, portable, product):
-    """Translate only at the wire edge. Rotation targets are already portable."""
+def _connected_row(source, portable):
+    """Pair exact captures and mixed summaries without disclosing native target IDs."""
     row = source.copy()
-    mixed = "kind" in row
-    if mixed:
+    if "identity" in row:
         row["id"] = row.pop("identity")
-        row.pop("_product", None)
+    row.pop("_product", None)
+    row.pop("product", None)
     native = row.pop("target_id")
-    if product == "Note" and row.get("kind") != "rotation":
-        row.pop("kind", None)
-        row["target_id"] = portable.get(native)
-        return row
-    row["target"] = native if row.get("kind") == "rotation" else portable.get(native)
-    if mixed:
-        row["rotation_revision"] = row.pop("revision", None)
+    kind = row.setdefault("kind", "board")
+    row["target"] = native if kind == "rotation" else portable.get(native)
+    row["rotation_revision"] = row.pop("revision", None)
     row.setdefault("author", None)
     row.setdefault("author_accent", None)
     return row
@@ -182,7 +157,7 @@ def read(host, captured, fence, portable):
             check_collection()
             return _encode(_stale_point(captured, product))
         raise LibraryError("history_unavailable") from None
-    if product == "Note" and result["schema_version"] != 5:
+    if result["schema_version"] != 5:
         raise LibraryError("history_unavailable")
     sources = (
         [result["record"]]
@@ -190,7 +165,7 @@ def read(host, captured, fence, portable):
         else retained_rows(history, result, fence, admission, resolve_actor)
     )
     rows = [
-        _connected_row(row, portable, product)
+        _connected_row(row, portable)
         for row in sources
         if history_product(row) == product
         and (row["target_id"] != NOTE_HISTORY_TARGET or NOTE_HISTORY_TARGET in portable)
@@ -207,19 +182,19 @@ def read(host, captured, fence, portable):
             check_collection()
             return _encode(_stale_point(captured, product))
     check_collection()
-    if product == "Note":
-        result = dict(store_id=result["store_id"], revision=result["revision"], product=product)
-    else:
-        capture_schema = 4 if result["schema_version"] == 5 else result["schema_version"]
-        if not point:
-            result["capture_schema_version"] = capture_schema
-        result["schema_version"] = capture_schema if point else 5
-    result["collection"] = collection
-    if point:
-        result["record"] = rows[0]
-    else:
-        result["entries"] = rows
-    return _encode(result)
+    # The wire schema describes a mixed page. Capture metadata uses the same
+    # public revision on a point read and never exposes the SQLite version.
+    return _encode(
+        dict(
+            collection=collection,
+            store_id=result["store_id"],
+            revision=result["revision"],
+            product=product,
+            schema_version=5,
+            capture_schema_version=4,
+            **({"record": rows[0]} if point else {"entries": rows}),
+        )
+    )
 
 
 def _encode(result):

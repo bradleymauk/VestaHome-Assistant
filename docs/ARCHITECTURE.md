@@ -125,9 +125,9 @@ and that response substitutes a blank frame.
 Paired History captures portable target mappings on the HA event loop and
 rejects a changed binding before returning a list or exact frame. The worker
 uses the same product decision as mixed History for both reads. Board and
-Rotation retention precedes product filtering. Only the wire adapter chooses
-the product-specific response shape. Original lookup stays with the settlement
-owner and never dispatches a publish.
+Rotation retention precedes product filtering. Both products use the same
+[paired History envelope](#connected-windows-history-reads-back-085).
+Original lookup stays with the settlement owner and never dispatches a publish.
 
 The connected list operation is `rotation_history_mixed`. The reader batches
 hidden Board keys and reads run summaries without decoding run definitions.
@@ -160,11 +160,33 @@ the existing reservation with History. Activity and follow-up actions run
 after the confirmed commit. If completion cannot be confirmed, original lookup
 reads the exact outcome without sending again.
 
+Both physical editors subscribe to the selected board's Current stream
+through `BoardSession`. Opening the editor observes cached status without
+interrupting provider readback. A send or pending readback blocks a new
+attempt even in a tab without an original. Uncertain delivery requires
+explicit review. Changing the target, authority, stream, observed state
+or reviewed draft invalidates consent. Reconnection only restores observation.
+The original checkpoint continues to own exact recovery.
+
 Fresh Schedule stores are created directly with keyed definition, occurrence, and original rows,
 plus indexes for due candidates and Rotation source retirement.
+The scheduler clock governs mutation admission for both products. Missed
+occurrences retain their actual reason through durable readback and Activity.
+Redacted projections omit the reason. Independent missed entries can be
+rescheduled while preserving identity and content. Recurring missed snapshots
+cannot be edited, retimed or resumed. Automatic handoff carries only a
+`missed_snapshot` flag for this distinction and assigns a separate local
+series reference. Manual publication retains its own admission.
 The HA browser and paired clients use one connected Schedule request owner for
 collection checks and conditional list responses. Its product adapters share the
 Quiet Hours review and keep original lookup independent of live Quiet Hours.
+Native browser requests verify the administrator, scheduler lifetime,
+capability and execution mode at entry, before mutation and before returning
+content. After provisioning, only an exact native Note receipt bound to the
+requesting actor can use the old Note route. Reload the list under current
+authority. Manage and inline scheduling consult the same pending-operation
+policy, including unresolved native Quiet Hours changes. Each affected
+writer retains its own receipt key.
 Manual Publish Now binds the live actor, target, request, occurrence revision
 and reviewed policy through admission. Approval recorded for automatic
 delivery applies only to that definition. A manual override requires its
@@ -583,12 +605,23 @@ Changing the shared zone pauses stale virtual Note occurrences before dispatch.
 Edit or retime under the current zone, then explicitly resume a paused series.
 Resume cannot silently convert the old timing or preserve a stale approval.
 Virtual Note uses the definition identity to produce its row-bound preview proof.
-One ordered manifest covers every occurrence and original. Virtual Note uses
-the same immutable Board content and row writer, and its Current and Board
-Settings bind the Schedule store identity. Its Board and Rotation rows share
-the playback target. The executor uses content kind to route each occurrence.
-The original reader checks the retained actor and revision. Startup
-refuses earlier Schedule layouts.
+One ordered manifest covers every occurrence and original. Reads and writes
+use the same SQL predicates for the two settlement scopes. Virtual Note Board
+edits settle against Current and keep a monotonically increasing committed
+revision under the actor and request ID. All other entries, including Rotations
+on that same target, retain request fingerprints and execution outcomes.
+An identical request ID in those scopes cannot satisfy both lookups. The
+immutable definitions and row writer are shared. Startup refuses earlier layouts.
+Both Schedule editors use the same civil-time and reservation decisions.
+An active or claimed Board or Rotation occupies its target at the resolved
+instant. The writer checks again under the publication transaction. Capacity
+remains scoped to the owning partition. Editor reads verify the full manifest
+and ordered occurrence metadata while decoding only the reviewed definition
+and operation. At the retention limit, the owning receipt sequence is read to
+evict its oldest member in order. Virtual Note rechecks the same scoped
+selection against Current and the observed Schedule revision before committing.
+Backup and integrity review still validate every definition and original.
+
 Fresh setup creates publication schema 16 (optimized) directly. Virtual Flagship and Note frames use
 one product-keyed Current table. Board Settings in the same database stores
 appearance and visibility in one target relation for physical Flagship, physical Note,
@@ -675,6 +708,15 @@ Board History deletion and rollover use exact removed identities. The attached
 attribution participant rolls back with the content and leaves original
 receipts, deletion markers and scheduling references intact. Existing orphan
 review continues through the separate exact-key offline tool.
+The review reads one History revision and one binding per merge participant
+inside the same snapshot. Capacity refusal must leave that evidence and the
+exact original readable after reopen on either product.
+
+At 20,000 valid attribution actions, a request needing another stamp fails
+with `attribution_capacity`. The content transaction rolls back and existing
+records, diagnostics and exact originals remain readable. A physical claim
+already committed before delivery remains uncertain and must never be resent.
+Invalid or over-limit stores still close admission.
 
 Diagnostics Data (BACK-162) uses the existing administrator Library WebSocket
 and checks the current HA user, connection and Library owner before returning
@@ -1735,6 +1777,11 @@ projection or cursor uses the existing full refresh.
 The browser checks that the receipt identifies the submitted rotation before
 clearing the pending original. After it confirms the receipt, a projection or
 refresh failure can report stale Library content while preserving save success.
+Board and Rotation confirmations share the Library client's authority check.
+Before dispatch the client checks the captured connection, actor and administrator
+status even if the host updated the same object in place. Only the preparation
+that owns the pending review can proceed. A submitted original stays bound to
+its actor for recovery. The server checks permission again at the write.
 A Library change notification still queues a policy check. A submitted rotation
 save stays open until its writer has settled and applied or declined the delta.
 Browse reads a page of definitions through the bounded, generation-bound batch
@@ -2783,9 +2830,8 @@ Projection schema five is a carrier format, not a History-file schema migration.
 List SQL projects metadata without decoding whole run definitions, and resolves
 only the publishers represented in that bounded projection. Visibility lookups
 use indexed IDs rather than loading the permanent tombstone set into memory.
-Connected computers consume that same ordering/visibility through history_list,
-with kind and rotation_revision per row and the original capture schema retained
-for normal points. Targets remain portable IDs. Client History stays read-only;
+Connected computers consume that same ordering and visibility through
+`history_list`. Targets remain portable IDs. Client History stays read-only;
 typed rows grant no controller deletion privileges. WPF's connected view uses the
 same actual carousel and bounded acknowledged pages, with no single-board use
 action on a rotation.
@@ -2961,7 +3007,7 @@ after authorization. Repository Issues track delivery and verification status.
 domain.rotations owns immutable ordered occurrences, source IDs, captured logical
 content/transitions, minute timing, source-deletion filtering and pure elapsed-slot
 calculation. Core and Python consume the same separately hash-pinned evidence in
-contracts/locks/rotation-contracts.lock.json through tools/import_rotation_contracts.py. The normal
+contracts/locks/rotation-contracts.lock.json through tools/import_reviewed_contracts.py. The normal
 offline gate checks these snapshots without refreshing existing protocol pins.
 This defines no SQL schema, gateway capability, timer, authority or runtime UI.
 BACK-116–121 in the parent backlog own reusable frontend/editor/storage, durable
@@ -3067,6 +3113,19 @@ no Cloud API or installed/macOS evidence is introduced here.
 
 The existing approved-computer v2 Library carrier now admits `history_list` and
 `history_get`, governed by the parent's `spec/connected-publication-v2.md`.
+Both use `schema_version` 5 and `capture_schema_version` 4 with a single
+`product` at the envelope level. A Board point repeats the exact list row,
+including `kind`, nullable `rotation_revision`, `target` and publisher fields,
+and adds the frame. An expired point returns only the reviewed scope and status.
+The browser's HA-only mixed projection retains native target keys.
+
+Assistant controller actions use a fixed content identity. The login digest
+still binds the exact original. Paired publishers retain their originating
+computer reference. Virtual Note stores its publisher in the hashed History
+row, so attribution writes only the independent saver stamp when present.
+Other Board captures retain the transactionally attached publisher stamp.
+Imported provenance stays with its merge original.
+
 The retained worker reuses admitted History/attribution owners and checks current
 connection/role admission before and after the read. All approved roles may read
 common publication captures; these operations never initialize, upgrade, append,
@@ -4888,10 +4947,15 @@ the descriptor grants no authority by itself.
 Native capabilities/Settings and new History captures reuse the presentation
 name without rewriting native entries, Current or historical records. The existing
 physical-only shared profile schema remains unchanged. The native resolver admits
-loaded coordinators; execution_targets.py distinguishes trusted physical bindings
-from the reserved Assistant descriptor behind the common connected interface.
-It checks the exact installation-derived identity and refuses collisions or
-coordinator replacement without inventing hardware profiles or credentials.
+loaded coordinators. `target_roster.py` captures the provisioning registry and
+Playground descriptor on the HA loop. Publication, Schedule, Rotation, native
+actions and metadata, discovery and History use its forward and reverse maps.
+A physical binding cannot claim either Playground identity or share a native
+target. The virtual Note uses its device identity even when both Playgrounds
+share an entry. Visibility and execution checks remain operation-specific.
+History can translate retired physical bindings and retained portable Flagship
+captures without making those targets executable. Schedule carries the reviewed
+snapshot into worker operations and checks live providers back on the HA loop.
 connected_targets.py supplies the read-only owned `targets` operation through
 the existing authority/worker/carrier. Physical bindings and the trusted native
 Assistant descriptor produce the same ID/name/special-bit shape. No endpoint,

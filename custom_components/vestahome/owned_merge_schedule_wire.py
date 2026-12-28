@@ -22,7 +22,7 @@ def validate(entry, operation, *, rotation):
             "zone",
             "fence",
         },
-        {"options"},
+        {"options", "missed_snapshot"},
     )
     normalize_name(entry["name"])
     if type(entry["zone"]) is not str or not 1 <= len(entry["zone"]) <= 80:
@@ -30,6 +30,10 @@ def validate(entry, operation, *, rotation):
     for key in ("target", "store", "executor", "fence"):
         _identity(entry[key])
     if entry["fence"] != operation or type(entry["missed"]) is not bool:
+        raise LibraryError("invalid_operation")
+    if "missed_snapshot" in entry and (
+        entry["missed_snapshot"] is not True or not entry["missed"] or entry["repeat"] != "once"
+    ):
         raise LibraryError("invalid_operation")
     from .domain.scheduling import definition
 

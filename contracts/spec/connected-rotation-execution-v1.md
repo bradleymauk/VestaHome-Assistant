@@ -139,7 +139,7 @@ duplicate (kind, UUID) pairs are refused.
 ## Requests and review
 
 Connected computers receive that same ordered visibility through history_list.
-Projection schema five additionally carries capture_schema_version (1–4).
+Projection schema five carries product and capture_schema_version (4).
 Each row has kind board/rotation and rotation_revision (null for a board,
 canonical positive counter for a rotation), with the existing portable target,
 name, source, publication instant and dynamically resolved author metadata.
@@ -147,7 +147,7 @@ The Rotation source is the run's admitted delivery kind (`physical` or
 `playground`). Both controller and paired History reads use the historical
 value. Later changes to the target roster cannot change it. Permission to
 read published History is independent of permission to start a Rotation.
-Normal points retain their capture schema; rotation points use the bounded
+Board points repeat the list envelope and summary. Rotation points use the bounded
 rotation_history_get carrier. Connected History is read-only unless the carrier
 advertises administrator History deletion and the current policy authorizes it.
 Note and Flagship use the same reviewed deletion and retained outcome lifecycle.

@@ -36,10 +36,7 @@ for(const product of [null,'Note'])for(const retained of [true,false])
     assert.equal(client.pending.phase,'unknown');assert.equal(owner.rotation.saved,draft.saved);
     if(!retained)owner.bulkSequence=null;
     const original=await client.reconcile();
-    if(product==='Note'){
-      owner.noteLibraryOpener=true;owner.boardPresentation={client};
-      await owner.refreshRecoveredNoteRotations(original,()=>{});
-    }else await owner.confirmRecovered(owner.library,original,()=>{});
+    await owner.confirmRecovered(owner.library,original,()=>{});
     await view.windowTask;
     if(product==='Note')assert.equal(view.rows.has(suffix.id),true);
     assert.equal(owner.rotation.saved,null);assert.equal(owner.rotation.savedSelect.value,'');

@@ -8,6 +8,16 @@ const fail=code=>Object.assign(new Error('Review the original schedule action be
 const require=value=>{if(!value)throw fail('invalid_schedule_response');};
 const freeze=value=>{if(value&&typeof value==='object'){Object.values(value).forEach(freeze);Object.freeze(value);}return value;};
 
+// The missed child is historical evidence. Its series, or an independent
+// missed one-off, can still be rescheduled under the reviewed permissions.
+export const missedSeriesSnapshot=row=>row.state==='missed'&&row.series_id!=null&&row.series_id!==row.id;
+export function scheduleEditMode(page,row){
+  if(!row||row.state==='claimed'||missedSeriesSnapshot(row)||page.note&&!page.targets?.length)return null;
+  if(row.can_retime===true)return 'retime';
+  if(row.redacted||row.can_edit===false||(page.connected||page.collection)&&row.can_edit!==true)return null;
+  return 'edit';
+}
+
 // Dispatch once, retain until the product adapter has verified the original.
 export async function settleScheduleChange({retain,sendVerified,forget,forgetRefusal=()=>false}){
   retain();
@@ -88,7 +98,7 @@ export class ConnectedScheduleWriter{
       return await reader.list();
     }finally{this.busy=false;}
   }
-  async change(payload){
+  async change(payload,admit=()=>true){
     if(this.busy||this.pending)throw fail('schedule_action_pending');
     const reader=this.reader,scope=reader.scope,hass=reader.getHass();
     require(scope&&scope.connection===hass?.connection&&payload.store_id===scope.page.store_id&&payload.generation===scope.page.generation&&['create','edit','delete','retime','delete_selected','resume'].includes(payload.op));
@@ -97,7 +107,8 @@ export class ConnectedScheduleWriter{
     if(batch){
       require(Array.isArray(payload.entries)&&payload.entries.length>=2&&payload.entries.length<=200&&new Set(payload.entries.map(entry=>entry.id)).size===payload.entries.length);
       require(payload.entries.every(entry=>scope.page.entries.some(row=>row.id===entry.id&&row.revision===entry.revision&&row.state!=='claimed'&&row.can_cancel===true)));
-    }else require(payload.op==='create'?!row:row&&row.state!=='claimed'&&(payload.op==='delete'?row.can_cancel:payload.op==='retime'?row.can_retime===true:row.can_edit&&!row.redacted));
+    }else require(payload.op==='create'?!row:row&&row.state!=='claimed'&&(payload.op==='delete'?row.can_cancel:
+      payload.op==='resume'?row.can_edit&&!row.redacted:scheduleEditMode(scope.page,row)===payload.op));
     const change=freeze(structuredClone(payload));
     if(change.op==='delete'||batch)require(change.confirm===true&&change.confirmed===true);
     require(typeof change.request_id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(change.request_id));
@@ -110,7 +121,9 @@ export class ConnectedScheduleWriter{
     const key=this.originals.key;
     try{
       await reader.check(scope.policy,hass,scope.epoch);
-      require(reader.scope===scope&&this.originals.key===key&&!this.pending);
+      // The review belongs to the unsent command. Once dispatched, only
+      // authority and the persisted operation identify its original.
+      require(reader.scope===scope&&this.originals.key===key&&!this.pending&&admit());
       // Retain before dispatch, including a policy failure after a successful commit.
       const {confirmed=false,savedRotation,rotationPrivate=false,source_id,...command}=change;
       const rotation=change.op!=='resume'&&(command.definition?.message?.kind==='rotation'||row?.content_kind==='rotation');

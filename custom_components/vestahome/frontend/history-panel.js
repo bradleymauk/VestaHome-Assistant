@@ -1,4 +1,5 @@
 import {validateMessage} from './editor.js';
+import {beginWorkflowTiming} from './workflow-timing.js';
 import {MixedHistory,rotationHistoryProduct} from './mixed-history.js';
 import {historyCapturedTime as capturedTime} from './library-client.js';
 import {UI_LABELS,ROTATION_LABELS} from './board-labels.js';
@@ -159,7 +160,11 @@ export class HistoryPanel {
   q(selector) {if(selector==='[data-detail]'&&this.detail)return this.detail;if(selector==='[data-preview]'&&this.previewElement)return this.previewElement;return this.dialog.querySelector(selector);}
   connect(hass) {this.client.connect(hass);}
   get noteEditor(){return this.editor?.product==='Note';}
-  get canInitialize(){return !this.noteEditor&&this.scope?.initialized===false;}
+  get canInitialize(){
+    const hass=this.workspace._hass;
+    return this.scope?.initialized===false&&hass?.user?.is_admin===true&&!!hass.user.id&&
+      !!hass.connection&&hass.connection.connected!==false&&this.admittedHistoryRevision?.authority(hass)===true;
+  }
   refreshFocus() {return this.manager.refreshFocus();}
   disconnect() {this.client.disconnect();this.dialog.close();this.retirePresentation();}
   retirePresentation(){
@@ -181,7 +186,9 @@ export class HistoryPanel {
     const bulkDelete=count>1&&this.scope?.schema_version===5;
     this.q('[data-delete-selected]').hidden=!bulkDelete;
     this.q('[data-delete-selected]').disabled=this.working||pending||this.historyRevisionRejected||!bulkDelete;
-    this.q('[data-initialize]').disabled=!this.canInitialize||this.working||pending||this.historyRevisionRejected;
+    const initialize=this.q('[data-initialize]');
+    initialize.hidden=!this.canInitialize;
+    initialize.disabled=initialize.hidden||this.working||pending||this.historyRevisionRejected;
     this.q('[data-check-history-original]').hidden=!pending;this.q('[data-count]').textContent='';
     for(const row of this.q('[data-entries]').children) {
       row.querySelector('[data-history-select]').setAttribute('aria-selected',String(this.selection?.has(row.dataset.identity)));
@@ -211,13 +218,16 @@ export class HistoryPanel {
     this.historyRows=this.historyContext=this.historyConnection=this.historyRenderer=null;
     this.clear();this.selection=new Set();this.anchor=null;this.scope=null;this.q('[data-entries]').replaceChildren();this.q('[data-initialize]').hidden=true;boardFeedback(this.q('[data-notice]'),this.client.pending?'Deletion outcome is not confirmed. Check the original deletion; do not start another.':error?.code==='stale_history'?'History changed or the original deletion receipt expired. Refresh and review History before a new action. Nothing was replayed.':'History unavailable. Refresh before continuing.','error');
   }
-  async run(operation) {
+  async run(operation,finishRead) {
     const {client}=this,current=captureHistoryOwner(this);
     if(this.working)return;this.retirePreview();this.focusAfter=null;this.working=true;const epoch=this.epoch,token=this.operation={};let failed=false;this.controls();
     const valid=()=>{this.valid(epoch);if(!current())throw failure('history_session_changed');};
     let finish;const drain=this.workDrain=new Promise(resolve=>finish=resolve);
     try {this.hover?.cancel();if(this.previewRead)await this.previewRead;if(this.observation)await this.observation;if(this.client.readDrain)await this.client.readDrain;valid();await operation(valid);}
-    catch(error) {if(client===this.client&&epoch===this.epoch&&this.dialog.open){failed=true;this.readFailed(error);}}
+    catch(error) {
+      finishRead?.(!this.dialog.open?'cancelled':epoch!==this.epoch||!current()?'superseded':'failed');
+      if(client===this.client&&epoch===this.epoch&&this.dialog.open){failed=true;this.readFailed(error);}
+    }
     finally {finish();if(this.workDrain===drain)this.workDrain=null;if(this.operation===token){this.working=false;const focus=this.focusAfter;this.focusAfter=null;if(epoch===this.epoch&&this.dialog.open){this.controls();if(failed)(this.client.pending?this.q('[data-check-history-original]'):this.refreshFocus()).focus?.();else if(focus&&!focus.disabled)focus.focus?.();}}this.manager?.historyWatch?.poke();}
   }
   observe(){
@@ -248,8 +258,8 @@ export class HistoryPanel {
       catch(next){if(next.code!=='stale_history')throw next;return null;}
     }
   }
-  refresh(initialize=false) {
-    if(!this.dialog.open||this.working)return;
+  refresh(initialize=false,{background=false}={}) {
+    if(!this.dialog.open||this.working||initialize&&(!this.canInitialize||this.client.pending||this.historyRevisionRejected))return;
     const retain=Boolean(this.scope);
     if(!retain){
       this.historyRows=this.historyContext=this.historyConnection=this.historyRenderer=null;
@@ -258,11 +268,18 @@ export class HistoryPanel {
       this.q('[data-initialize]').hidden=true;
       const entries=this.q('[data-entries]');entries.replaceChildren();entries.dataset.listState='loading';entries.textContent=UI_LABELS.HistoryLoading;
     }
+    // Both editors read the same timeline. Never filter or label it by
+    // the editor that happens to own the Use action.
+    const finish=initialize||background?null:beginWorkflowTiming('history');
     return this.run(async valid=>{
-      if(initialize)await this.client.initialize();valid();
+      if(initialize){
+        if(!this.canInitialize||this.client.pending||this.historyRevisionRejected)return;
+        await this.client.initialize();valid();
+      }
       const page=await this.readHistoryPage();valid();
-      this.adopt(page,{retain});
-    });
+      const adopted=this.adopt(page,{retain});
+      finish?.(adopted===false?'superseded':'ready');
+    },finish);
   }
   createHistoryRow(binding) {
       const {entry,index}=binding;
@@ -323,7 +340,6 @@ export class HistoryPanel {
     this.hover?.cancel();this.scope=page;this.selection=selection;this.anchor=anchor;
     if(!selected){if(!sameContext||this.selected||this.preview)this.clear();}else this.selected=selected;
     boardFeedback(this.q('[data-notice]'),this.client.pending?'An original deletion needs its outcome checked.':'',this.client.pending?'error':'idle');
-    this.q('[data-initialize]').hidden=!this.canInitialize;
     const records=new Map();
     for(const [index,entry]of page.entries.entries()){
       const signature=JSON.stringify(entry),prior=retainedProjectionRow(this.historyRows,entry.id,host,sameContext);
@@ -390,7 +406,7 @@ export class HistoryPanel {
             });
             if(!record){this.controls();continue;}
             valid();
-            this.preview={record,draftRevision:this.workspace.draft.revision,session:this.workspace.session.generation};
+            this.preview={record,draftRevision:this.workspace.draft.revision};
             paintHistoryFrame(this.renderer,this.q('[data-preview]'),record.message,this.metadata.display);appendAuthorPreview(this.q('[data-preview]'),next.selected,{date:next.selected.published_utc});this.q('[data-detail]').hidden=false;
             const row=[...this.q('[data-entries]').children].find(row=>row.dataset?.identity===next.selected.id);if(row)row.append(this.q('[data-detail]'));
           }
@@ -416,30 +432,34 @@ export class HistoryPanel {
     });
   }
   canLoad(entry){
-    if(this.historyRevisionRejected||!historyFrameCompatible(entry,this.noteEditor))return false;
+    if(this.historyRevisionRejected||!historyFrameCompatible(entry,this.noteEditor)||!this.editor?.current?.())return false;
     if(entry.kind==='rotation')return mixedHistoryScope(this.scope)&&
       typeof this.workspace.libraryPanel?.openEditorLibrary==='function';
-    return !this.noteEditor||typeof this.editor?.load==='function';
+    return true;
   }
   load() {
-    if(this.working||!this.preview||this.selection?.size!==1||!this.canLoad(this.preview.record))return;const capture=this.preview,entry=this.selected,scope=this.scope;
+    if(this.working||!this.preview||this.selection?.size!==1||!this.canLoad(this.preview.record))return;
+    const capture=this.preview,entry=this.selected,scope=this.scope,editor=this.editor;
     return this.run(async valid=>{
       const record=await this.readReviewedHistoryFrame(scope,entry,valid);
       if(!record)return;
       valid();
-      if(this.preview!==capture||this.workspace.draft.revision!==capture.draftRevision||this.workspace.session.generation!==capture.session)throw failure('stale_history');
-      if(!this.canLoad(record))throw failure('stale_history');
-      if(this.noteEditor){if(this.editor.load(record.message))this.dialog.close();return;}
-      this.workspace.stopPreview();this.workspace.edit(()=>this.workspace.draft.load(record.message,this.workspace.values));this.loaded=true;this.dialog.close();
+      if(this.preview!==capture||this.workspace.draft.revision!==capture.draftRevision)throw failure('stale_history');
+      if(editor!==this.editor||!this.canLoad(record))throw failure('stale_history');
+      this.workspace.edit(()=>{
+        editor.draft.load(record.message,editor.values);
+        this.loaded=true;
+      });
+      if(this.loaded)this.dialog.close();
     });
   }
   loadRotation(entry){
     if(this.working||this.client.pending||entry.kind!=='rotation'||!this.canLoad(entry)||!this.scope.entries.includes(entry))return;
-    const scope=this.scope,connection=this.workspace._hass.connection,editor=this.workspace.libraryPanel?.rotation;
+    const scope=this.scope,connection=this.workspace._hass.connection,editor=this.workspace.libraryPanel?.rotation,destination=this.editor;
     if(!editor)return;
     return this.run(async valid=>{
-      const product=rotationHistoryProduct(entry),trigger=this.editor.trigger;
-      const current=()=>{valid();if(this.scope!==scope||this.workspace._hass.connection!==connection||!this.canLoad(entry))throw failure('stale_history');};
+      const product=rotationHistoryProduct(entry),trigger=destination.trigger;
+      const current=()=>{valid();if(this.scope!==scope||this.editor!==destination||editor!==this.workspace.libraryPanel?.rotation||!this.canLoad(entry))throw failure('stale_history');};
       const openLibrary=()=>this.workspace.libraryPanel.openEditorLibrary(trigger);
       const adopted=await editor.useHistory(check=>this.mixedHistory.readAll(scope,entry,check),current,{product,openLibrary});current();
       if(adopted){this.rotationDestination={editor,epoch:editor.epoch,connection};this.dialog.close();}

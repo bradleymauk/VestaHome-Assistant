@@ -157,12 +157,9 @@ def main():
     sys.addaudithook(deny_network)
     check_text()
     import_or_check()
-    from tools.import_owned_merge_contracts import import_or_check as check_owned_merge
+    from tools.import_reviewed_contracts import check_snapshots
 
-    check_owned_merge()
-    from tools.import_rotation_contracts import import_or_check as check_rotations
-
-    check_rotations()
+    check_snapshots()
     from tools.import_hashtag_contracts import import_or_check as check_hashtags
 
     check_hashtags()

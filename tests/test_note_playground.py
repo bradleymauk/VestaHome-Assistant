@@ -48,6 +48,9 @@ class SyntheticStore:
     async def async_load_for_dispatch(self, observed, *, review_active):
         return await self.async_load(), None
 
+    async def async_load_schedule_edit(self, entry, operation):
+        return await self.async_load()
+
     async def async_load_schedule_read(self, *, entry=None, original=None, metadata=False):
         from custom_components.vestahome import schedule_rows
         from custom_components.vestahome.schedule_store import encode
@@ -341,7 +344,14 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
         )
 
         async def call(payload, admission=lambda: None, *, user_id="admin"):
-            return await execute_note_schedule(note, payload, "UTC", admission, actor_id=user_id)
+            return await execute_note_schedule(
+                note,
+                payload,
+                "UTC",
+                admission,
+                actor_id=user_id,
+                clock=lambda: datetime(2026, 12, 1, tzinfo=UTC),
+            )
 
         checks = 0
 
