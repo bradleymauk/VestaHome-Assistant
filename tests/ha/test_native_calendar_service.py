@@ -25,6 +25,7 @@ from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.domain.scheduling import default_quiet
 from custom_components.vestahome.library_host import DATA_KEY
 from custom_components.vestahome.native_status import owner as status_owner
+from tests.ha.test_playground import bind_native_playground
 from tests.ha.test_playground import playground as playground
 
 
@@ -40,15 +41,11 @@ async def native_calendar(hass, playground, monkeypatch):
     status = status_owner(hass, playground)
     await status.async_refresh()
     assert status.last_update_success
-    target = str(uuid4())
-    binding = NS(available=(), native={})
-    virtual = NS(identity=target, native=playground.entry_id)
-    state = NS(rows=[], workers=[], target=target)
     loop_thread = threading.get_ident()
 
     def read_active_targets(targets):
         assert threading.get_ident() != loop_thread
-        assert targets == {target: virtual.native}
+        assert targets == {state.target: playground.entry_id}
         state.workers.append(threading.get_ident())
         return dict(
             state="ready",
@@ -58,8 +55,8 @@ async def native_calendar(hass, playground, monkeypatch):
 
     forbidden = AsyncMock(side_effect=AssertionError("Calendar reads must not publish or refresh."))
     with monkeypatch.context() as changes:
-        changes.setattr(library, "connected_schedules", NS(bindings=lambda: binding))
-        changes.setattr(library, "assistant_playground", lambda: virtual, raising=False)
+        target = bind_native_playground(library, playground, changes)
+        state = NS(rows=[], workers=[], target=target)
         changes.setattr(library.service._schedules, "read_active_targets", read_active_targets)
         changes.setattr(playground.runtime_data, "async_publish", forbidden)
         changes.setattr(playground.runtime_data, "async_request_refresh", forbidden)

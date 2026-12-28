@@ -3,6 +3,7 @@
 import asyncio
 import json
 import threading
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -12,6 +13,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.vestahome.const import CONF_PLAYGROUND, PLAYGROUND_UNIQUE_ID
+from custom_components.vestahome.domain.assistant_playground import assistant_playground_identity
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.errors import OperationBusy
 from custom_components.vestahome.library_host import DATA_KEY
@@ -24,6 +26,23 @@ from custom_components.vestahome.websocket import (
 from tests.ha.test_library_host import connected
 from tests.ha.test_websocket import dispatch
 from tests.ha.ws_helpers import connection
+
+
+def bind_native_playground(library, entry, changes):
+    """Give synthetic discovery the same installation identity as the real target roster."""
+    settings = library.shared_settings
+    if settings is None:
+        # These unpaired HA hosts have no shared settings participant. Supply
+        # only its installation context and keep the real roster checks active.
+        store = SimpleNamespace(context=(uuid4().hex,))
+        settings = SimpleNamespace(host=SimpleNamespace(store=store))
+        changes.setattr(library, "shared_settings", settings)
+    identity = assistant_playground_identity(settings.host.store.context[0])
+    virtual = SimpleNamespace(identity=identity, native=entry.entry_id)
+    binding = SimpleNamespace(available=(), native={})
+    changes.setattr(library, "connected_schedules", SimpleNamespace(bindings=lambda: binding))
+    changes.setattr(library, "assistant_playground", lambda: virtual, raising=False)
+    return identity
 
 
 @pytest.fixture

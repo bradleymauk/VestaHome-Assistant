@@ -34,6 +34,7 @@ from custom_components.vestahome.domain.rotations import (
 from custom_components.vestahome.library_host import DATA_KEY
 from custom_components.vestahome.publication_author import assistant_group
 from custom_components.vestahome.rotation_run_records import RotationRuns
+from tests.ha.test_playground import bind_native_playground
 from tests.ha.test_playground import playground as playground
 
 
@@ -44,10 +45,7 @@ async def native_stop(hass, playground, monkeypatch):
     library = hass.data[DATA_KEY]
     connected = library.connected_library
     assert connected is not None
-    target = uuid4()
     board = playground.runtime_data
-    binding = NS(available=(), native={})
-    virtual = NS(identity=str(target), native=playground.entry_id)
     calls = []
 
     original_request = connected.request
@@ -105,8 +103,7 @@ async def native_stop(hass, playground, monkeypatch):
     with monkeypatch.context() as changes:
         changes.setattr(connected, "request", request)
         changes.setattr(library, "connected_rotations", host)
-        changes.setattr(library, "connected_schedules", NS(bindings=lambda: binding))
-        changes.setattr(library, "assistant_playground", lambda: virtual, raising=False)
+        target = UUID(bind_native_playground(library, playground, changes))
         await host.runtime.initialize()
         try:
             yield NS(

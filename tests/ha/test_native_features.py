@@ -36,6 +36,7 @@ from custom_components.vestahome.native_status import owner as status_owner
 from custom_components.vestahome.publish_action_dispatch import ACTION_ORIGIN
 from custom_components.vestahome.publish_actions_host import setup_publish_actions
 from tests.ha.test_entities import loaded as loaded
+from tests.ha.test_playground import bind_native_playground
 from tests.ha.test_playground import playground as playground
 
 
@@ -43,7 +44,6 @@ from tests.ha.test_playground import playground as playground
 async def native_carrier(hass, playground, monkeypatch):
     """Fake only the connected transport; HA auth/service/script owners are real."""
     owner = hass.data[DATA_KEY]
-    target = str(uuid4())
     state = NS(
         calls=[],
         contexts=[],
@@ -93,14 +93,11 @@ async def native_carrier(hass, playground, monkeypatch):
         check()
         return json.dumps(dict(result=result))
 
-    binding = NS(available=(), native={})
-    virtual = NS(identity=target, native=playground.entry_id)
     with monkeypatch.context() as changes:
         # Background Library work still binds refresh listeners to the real repository
         # and authority store while these service calls use the synthetic transport.
         changes.setattr(owner.connected_library, "request", request)
-        changes.setattr(owner, "connected_schedules", NS(bindings=lambda: binding))
-        changes.setattr(owner, "assistant_playground", lambda: virtual, raising=False)
+        target = bind_native_playground(owner, playground, changes)
         yield state
 
 
