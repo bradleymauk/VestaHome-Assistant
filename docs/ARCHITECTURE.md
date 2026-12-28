@@ -656,7 +656,9 @@ settles visibility, startup selection, affected Schedule pauses and any paired
 visibility receipt in that file. Native HA metadata changes retain a reviewed
 intent for explicit recovery. Shared board registration still binds the shared
 profile and private credential store under a single same-volume rollback-journal
-transaction. Content exports must exclude that private store.
+transaction. The private store checks its registration and journal policy
+on the connection that performs the commit. Registration opens no second
+private connection. Content exports must exclude that private store.
 Note and Flagship use the same first-instant rule to admit a future local
 minute for create, edit, or Resume, including daylight-saving transitions.
 The frame, occurrence, History and committed Note revision stay atomic.
@@ -710,6 +712,12 @@ A repeated Rotation settlement leaves the Schedule occurrence and refresh
 state intact.
 
 BACK-078 retires known attribution keys with their owning SQLite transaction.
+The shared attribution participant admits the same registered rollback
+journal for content operations, native receipt projection, exact actor
+lookup and backup. Missing data is never initialized by a reader. Only
+SQLite hot-journal recovery permits a writable reopen, and application
+queries remain read-only in that snapshot. Existing receipts require no
+writer reservation. New actions recheck the original actor under the lock.
 Board and Rotation purge use one indexed delete per purged identity, scoped to
 the collection, display actions, and canonical record revisions through the
 final purged revision. Operation attribution keyed by the original nonce stays

@@ -29,23 +29,11 @@ def register(
     actor(publisher)
     if store.context != private.context or store.directory.parent != private.directory.parent:
         raise SharedSettingsError("shared_settings_context_changed")
-    # Existing owner validation checks regular local paths, registration markers
-    # and forbidden WAL/SHM state. ATTACH uses mode=rw so it cannot create a file.
     try:
-        with closing(private._connect()):
-            if private.path.stat().st_dev != store.path.stat().st_dev:
-                raise SharedSettingsError("board_provisioning_unavailable")
         with closing(store._connect()) as connection:
             connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, max(MAX_BYTES + 1024, 3 * 65536))
-            connection.execute(
-                "ATTACH DATABASE ? AS board_registry", (private.path.as_uri() + "?mode=rw",)
-            )
-            connection.execute("PRAGMA board_registry.synchronous=EXTRA")
-            if (
-                connection.execute("PRAGMA board_registry.journal_mode").fetchone() != ("delete",)
-                or connection.execute("PRAGMA board_registry.synchronous").fetchone() != (3,)
-                or connection.execute("PRAGMA main.synchronous").fetchone() != (3,)
-            ):
+            private.attach(connection, store.path)
+            if connection.execute("PRAGMA main.synchronous").fetchone() != (3,):
                 raise SharedSettingsError("board_provisioning_unavailable")
             connection.execute("BEGIN IMMEDIATE")
             try:

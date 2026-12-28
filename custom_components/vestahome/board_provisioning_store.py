@@ -80,7 +80,7 @@ class BoardProvisioningStore:
         except OSError, sqlite3.Error, BoardSettingsError:
             raise SharedSettingsError("board_provisioning_unavailable") from None
 
-    def _connect(self):
+    def _registered_uri(self):
         self._parents()
         _plain(self.directory, directory=True)
         _plain(self.path)
@@ -94,13 +94,32 @@ class BoardProvisioningStore:
             for suffix in ("-wal", "-shm")
         ):
             raise SharedSettingsError("board_provisioning_unavailable")
-        connection = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True, timeout=1)
+        return self.path.as_uri() + "?mode=rw"
+
+    @staticmethod
+    def _configure(connection, schema):
+        if schema not in {"main", "board_registry"}:
+            raise SharedSettingsError("board_provisioning_unavailable")
+        connection.execute(f"PRAGMA {schema}.synchronous=EXTRA")
+        if connection.execute(f"PRAGMA {schema}.journal_mode").fetchone() != (
+            "delete",
+        ) or connection.execute(f"PRAGMA {schema}.synchronous").fetchone() != (3,):
+            raise SharedSettingsError("board_provisioning_unavailable")
+
+    def attach(self, connection, settings_path):
+        """Join private bindings to the settings owner before its writer lock."""
+        uri = self._registered_uri()
+        if self.path.stat().st_dev != settings_path.stat().st_dev:
+            raise SharedSettingsError("board_provisioning_unavailable")
+        connection.execute("ATTACH DATABASE ? AS board_registry", (uri,))
+        self._configure(connection, "board_registry")
+
+    def _connect(self):
+        connection = sqlite3.connect(self._registered_uri(), uri=True, timeout=1)
         try:
             connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_BYTES + 1024)
             connection.execute("PRAGMA trusted_schema=OFF")
-            connection.execute("PRAGMA synchronous=EXTRA")
-            if connection.execute("PRAGMA journal_mode").fetchone() != ("delete",):
-                raise SharedSettingsError("board_provisioning_unavailable")
+            self._configure(connection, "main")
             return connection
         except BaseException:
             connection.close()

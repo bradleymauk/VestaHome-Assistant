@@ -23,18 +23,77 @@ class AttributionReplayTests(unittest.TestCase):
     def test_empty_projection_does_not_create_a_store(self):
         store = attribution_store.AttributionStore(self.store.path.with_name("empty.sqlite3"))
         store.record("native_boards", ())
+        self.assertIsNone(store.resolve("native_boards", *self.record[:2]))
+        self.assertIsNone(store.snapshot())
+        self.assertEqual(store.backup_snapshot(), (None, ()))
+        self.assertEqual(store.native_removal_rows(), ())
         self.assertFalse(store.path.exists())
         self.assertFalse(store.marker.exists())
 
+    def test_wal_refuses_exact_receipt_and_bulk_readers_without_changing_mode(self):
+        with closing(sqlite3.connect(self.store.path, autocommit=True)) as connection:
+            self.assertEqual(connection.execute("PRAGMA journal_mode=WAL").fetchone(), ("wal",))
+            for read in (
+                lambda: self.store.resolve("native_boards", *self.record[:2]),
+                self.store.snapshot,
+                self.store.backup_snapshot,
+                self.store.native_removal_rows,
+                lambda: self.store.record("native_boards", (self.record,)),
+            ):
+                with (
+                    self.subTest(read=read),
+                    self.assertRaisesRegex(LibraryStorageError, "attribution_unavailable"),
+                ):
+                    read()
+            self.assertEqual(connection.execute("PRAGMA journal_mode").fetchone(), ("wal",))
+
+    def test_only_hot_journal_reopens_and_the_retry_is_query_only(self):
+        before = self.store.path.read_bytes()
+        attach = self.store._attach_metadata
+        validate = self.store._validate
+        error = sqlite3.OperationalError("interrupted read")
+
+        def interrupt(connection, *, readonly):
+            if readonly:
+                raise error
+            attach(connection, readonly=readonly)
+
+        def check_read(connection):
+            self.assertEqual(connection.execute("PRAGMA query_only").fetchone(), (1,))
+            self.assertTrue(connection.in_transaction)
+            validate(connection)
+
+        with (
+            patch.object(self.store, "_attach_metadata", side_effect=interrupt) as opening,
+            patch.object(self.store, "_validate", side_effect=check_read) as validation,
+        ):
+            error.sqlite_errorcode = sqlite3.SQLITE_READONLY
+            with self.assertRaises(LibraryStorageError):
+                self.store.snapshot()
+            opening.assert_called_once()
+            validation.assert_not_called()
+            error.sqlite_errorcode = sqlite3.SQLITE_READONLY_ROLLBACK
+            self.assertEqual(self.store.snapshot(), (("native_boards", *self.record),))
+            self.assertEqual(
+                [call.kwargs["readonly"] for call in opening.call_args_list], [True, True, False]
+            )
+            validation.assert_called_once()
+        self.assertEqual(self.store.path.read_bytes(), before)
+
     def test_known_receipt_needs_no_write_lock_and_cannot_replace_original_actor(self):
         before = self.store.path.read_bytes()
-        with closing(sqlite3.connect(self.store.path, autocommit=True)) as writer:
+        with (
+            closing(sqlite3.connect(self.store.path, autocommit=True)) as writer,
+            patch.object(attribution_store, "attributed") as mutation,
+        ):
             writer.execute("BEGIN IMMEDIATE")
             try:
                 self.store.record("native_boards", (self.record,))
                 self.store.record(
                     "native_boards", ((self.record[0], self.record[1], "other-user"),)
                 )
+                self.assertEqual(self.store.snapshot(), self.store.backup_snapshot()[0])
+                mutation.assert_not_called()
             finally:
                 writer.execute("ROLLBACK")
         self.assertEqual(before, self.store.path.read_bytes())
@@ -62,13 +121,22 @@ class AttributionReplayTests(unittest.TestCase):
         with closing(sqlite3.connect(self.store.path, autocommit=True)) as connection:
             connection.execute("UPDATE actions SET actor=?", ("invalid actor",))
         before = self.store.path.read_bytes()
-        with self.assertRaises(LibraryStorageError):
-            self.store.record("native_boards", (self.record,))
+        for read in (
+            lambda: self.store.record("native_boards", (self.record,)),
+            lambda: self.store.resolve("native_boards", *self.record[:2]),
+            self.store.snapshot,
+            self.store.backup_snapshot,
+        ):
+            with self.subTest(read=read), self.assertRaises(LibraryStorageError):
+                read()
         self.assertEqual(before, self.store.path.read_bytes())
 
-    def test_unchanged_proof_still_validates_supplied_scope_and_actor(self):
+    def test_unchanged_proof_still_validates_scope_action_subject_and_actor(self):
         for scope, record in (
             ("", self.record),
+            ("native_boards", ("", *self.record[1:])),
+            ("native_boards", (self.record[0], "", self.record[2])),
+            ("native_boards", (*self.record[:2], None)),
             ("native_boards", (*self.record[:2], "bad actor")),
         ):
             with self.subTest(scope=scope), self.assertRaises(LibraryStorageError):

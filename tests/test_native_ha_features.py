@@ -196,7 +196,9 @@ class NativeProjectionTests(unittest.TestCase):
     def test_automation_observation_survives_disabled_activity_recording(self):
         events = []
         entry = NS(
-            domain="vestahome", options={activity.OPTION: dict.fromkeys(activity.DEFAULTS, False)}
+            entry_id="board",
+            domain="vestahome",
+            options={activity.OPTION: dict.fromkeys(activity.DEFAULTS, False)},
         )
         hass = NS(
             data={native_board_events.KEY: True},

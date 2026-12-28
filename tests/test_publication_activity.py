@@ -5,10 +5,16 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
+from custom_components.vestahome import activity, native_board_events
 from custom_components.vestahome.activity import DEFAULTS, NOTE_OPTION, deliver_publication
+from custom_components.vestahome.const import CONF_PLAYGROUND, PLAYGROUND_UNIQUE_ID
 from custom_components.vestahome.history_repository import HistoryRepository
 from custom_components.vestahome.note_playground import TARGET_ID
-from custom_components.vestahome.publication_activity import PublicationActivityDelivery
+from custom_components.vestahome.publication_activity import (
+    CONTEXT_LIMIT,
+    PublicationActivityDelivery,
+    append,
+)
 from tests import test_connected_playground_publication as fixture
 
 
@@ -23,16 +29,136 @@ class PublicationActivityTests(fixture.ConnectedLibraryFixture, unittest.Isolate
     send = fixture.ConnectedPlaygroundPublicationTests.send
 
     def install_delivery(self, repository):
-        entry = SimpleNamespace(entry_id="native_virtual", domain="vestahome", options={})
+        entry = SimpleNamespace(
+            entry_id="native_virtual",
+            domain="vestahome",
+            unique_id=PLAYGROUND_UNIQUE_ID,
+            data={CONF_PLAYGROUND: True},
+            options={},
+        )
         hass = SimpleNamespace(
             config_entries=SimpleNamespace(
-                async_get_entry=lambda identity: entry if identity == entry.entry_id else None
+                async_get_entry=lambda identity: entry if identity == entry.entry_id else None,
+                async_entries=lambda _: [entry],
             ),
             bus=Mock(),
         )
         delivery = PublicationActivityDelivery(hass, lambda: repository, self.worker)
         self.library.service.publication_activity = delivery
+        self.addCleanup(delivery.begin_close)
         return delivery
+
+    async def enqueue_pair_stream(self, delivery, count=2):
+        events, origins = [], {}
+        for index in range(count):
+            note = bool(index % 2)
+            origin = object()
+            with activity.CONTEXT.set(origin):
+                event = delivery.capture(
+                    TARGET_ID if note else "native_virtual", note=note, source="manual"
+                )
+            self.assertIsNotNone(event)
+            events.append(event)
+            origins[event.identity] = origin
+
+        def seed(connection, _state):
+            for event in events:
+                append(connection, event)
+
+        await self.worker(lambda: self.records._run(seed, write=True, refresh_scope=()))
+        return events, origins
+
+    async def drain(self, delivery):
+        with (
+            patch.object(
+                activity,
+                "device_for",
+                side_effect=lambda _, target, owner: SimpleNamespace(id=f"device-{target}"),
+            ),
+            patch.object(activity, "entity_for", return_value=None),
+            patch.object(native_board_events, "emit") as native,
+            activity.CONTEXT.set(object()),
+        ):
+            delivery.wake()
+            await delivery.task
+            native.assert_not_called()
+        calls = delivery.hass.bus.async_fire.call_args_list
+        for call in calls:
+            self.assertEqual(call.args[0], activity.EVENT)
+            self.assertEqual(call.args[1]["device_id"], f"device-{call.args[1]['entry_id']}")
+        return calls
+
+    async def test_burst_eviction_and_retry_keep_only_the_exact_origin(self):
+        await self.virtual()
+        delivery = self.install_delivery(self.records)
+        events, origins = await self.enqueue_pair_stream(delivery, CONTEXT_LIMIT + 2)
+        self.assertEqual(CONTEXT_LIMIT, 256)
+        # Refuse the last two native handoffs until the next drain.
+        fire = delivery.hass.bus.async_fire
+        fire.side_effect = [None] * CONTEXT_LIMIT + [RuntimeError, RuntimeError]
+        calls = await self.drain(delivery)
+        self.assertEqual([call.args[1]["activity_id"] for call in calls], list(origins))
+        for index, call in enumerate(calls):
+            event = events[index]
+            expected = None if index < 2 else origins[event.identity]
+            self.assertIs(call.kwargs["context"], expected)
+        failures = calls[-2:]
+        fire.reset_mock(side_effect=True)
+        self.assertEqual(await self.drain(delivery), failures)
+        self.assertFalse(await self.worker(lambda: delivery._read(0)))
+
+    async def test_same_id_different_sibling_cannot_borrow_context_and_opt_out_is_rechecked(self):
+        await self.virtual()
+        delivery = self.install_delivery(self.records)
+        events, _ = await self.enqueue_pair_stream(delivery)
+        entry = delivery.hass.config_entries.async_get_entry("native_virtual")
+        entry.options[NOTE_OPTION] = {**DEFAULTS, "publication": False}
+
+        def swap(connection, _state):
+            connection.execute("UPDATE publication_activity SET note=1-note")
+
+        await self.worker(lambda: self.records._run(swap, write=True, refresh_scope=()))
+        (call,) = await self.drain(delivery)
+        self.assertEqual(call.args[1]["activity_id"], events[1].identity)
+        self.assertIsNone(call.kwargs["context"])
+        self.assertFalse(await self.worker(lambda: delivery._read(0)))
+
+    async def test_only_restart_can_repeat_accepted_metadata_after_lost_ack(self):
+        await self.virtual()
+        for recovery in ("restart_before_handoff", "restart_after_handoff", "retry_in_process"):
+            with self.subTest(recovery=recovery):
+                delivery = self.install_delivery(self.records)
+                events, origins = await self.enqueue_pair_stream(delivery)
+                if recovery != "restart_before_handoff":
+                    with (
+                        patch.object(delivery, "_acknowledge", side_effect=OSError),
+                        self.assertLogs(
+                            "custom_components.vestahome.publication_activity", level="WARNING"
+                        ),
+                    ):
+                        calls = await self.drain(delivery)
+                    self.assertEqual(
+                        [call.kwargs["context"] for call in calls], list(origins.values())
+                    )
+                    pending = await self.worker(lambda owner=delivery: owner._read(0))
+                    self.assertEqual([event for _, event in pending], events)
+                    if recovery == "retry_in_process":
+                        delivery.hass.bus.async_fire.reset_mock()
+                        self.assertFalse(await self.drain(delivery))
+                        self.assertFalse(await self.worker(lambda owner=delivery: owner._read(0)))
+                        delivery.begin_close()
+                        continue
+                delivery.begin_close()
+                reopened = HistoryRepository(self.records._path)
+                await self.worker(reopened.validate_startup)
+                resumed = self.install_delivery(reopened)
+                calls = await self.drain(resumed)
+                self.assertEqual([c.args[1]["activity_id"] for c in calls], list(origins))
+                self.assertEqual(
+                    [c.args[1]["occurred_utc"] for c in calls], [e.occurred_utc for e in events]
+                )
+                self.assertTrue(all(c.kwargs["context"] is None for c in calls))
+                self.assertFalse(await self.worker(lambda owner=resumed: owner._read(0)))
 
     async def test_invalid_pending_event_retries_after_repair_without_dropping_later_rows(self):
         await self.virtual()
@@ -62,16 +188,7 @@ class PublicationActivityTests(fixture.ConnectedLibraryFixture, unittest.Isolate
         reopened = HistoryRepository(self.records._path)
         await self.worker(reopened.validate_startup)
         resumed = self.install_delivery(reopened)
-        with (
-            patch(
-                "custom_components.vestahome.activity.device_for",
-                return_value=SimpleNamespace(id="device"),
-            ),
-            patch("custom_components.vestahome.activity.entity_for", return_value=None),
-        ):
-            resumed.wake()
-            await resumed.task
-        calls = resumed.hass.bus.async_fire.call_args_list
+        calls = await self.drain(resumed)
         self.assertEqual([call.args[1]["activity_id"] for call in calls], ids)
         self.assertFalse(await self.worker(lambda: resumed._read(0)))
 
@@ -101,18 +218,8 @@ class PublicationActivityTests(fixture.ConnectedLibraryFixture, unittest.Isolate
         delivery = self.install_delivery(reopened)
         ((_, expected),) = await self.worker(lambda: delivery._read(0))
         delivery.hass.bus.async_fire.side_effect = [RuntimeError, None]
-        with (
-            patch(
-                "custom_components.vestahome.activity.device_for",
-                return_value=SimpleNamespace(id="native-device"),
-            ),
-            patch("custom_components.vestahome.activity.entity_for", return_value=None),
-        ):
-            delivery.wake()
-            await delivery.task
-            delivery.wake()
-            await delivery.task
-        first, second = delivery.hass.bus.async_fire.call_args_list
+        await self.drain(delivery)
+        first, second = await self.drain(delivery)
         self.assertEqual(first, second)
         kind, data = second.args
         self.assertEqual(kind, "vestahome_activity")
@@ -120,30 +227,13 @@ class PublicationActivityTests(fixture.ConnectedLibraryFixture, unittest.Isolate
             data,
             dict(
                 version=1,
-                device_id="native-device",
+                device_id="device-native_virtual",
                 entry_id="native_virtual",
                 kind="published",
                 activity_id=expected.identity,
                 occurred_utc=expected.occurred_utc,
             ),
         )
-        self.assertFalse(await self.worker(lambda: delivery._read(0)))
-
-    async def test_delivered_event_is_not_refired_if_sql_acknowledgement_is_interrupted(self):
-        await self.virtual()
-        delivery = self.install_delivery(self.records)
-        prepared = await self.prepare_virtual()
-        self.assertEqual((await self.execute(prepared))["state"], "published")
-        with patch(
-            "custom_components.vestahome.activity.deliver_publication", return_value=True
-        ) as handoff:
-            with patch.object(delivery, "_acknowledge", side_effect=OSError):
-                delivery.wake()
-                await delivery.task
-            self.assertEqual(len(await self.worker(lambda: delivery._read(0))), 1)
-            delivery.wake()
-            await delivery.task
-            handoff.assert_called_once()
         self.assertFalse(await self.worker(lambda: delivery._read(0)))
 
     async def test_note_handoff_cannot_follow_a_replacement_playground_entry(self):

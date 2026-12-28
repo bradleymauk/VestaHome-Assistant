@@ -8,6 +8,13 @@ from datetime import UTC, datetime
 from functools import partial
 from uuid import UUID, uuid4
 
+from .activity import (
+    CONTEXT,
+    PUBLICATION_SOURCES,
+    activity_entry,
+    publication_activity_kind,
+    recording_enabled,
+)
 from .domain.history import HistoryError
 
 SCHEMA = (
@@ -19,6 +26,7 @@ SCHEMA = (
     "occurred_utc TEXT NOT NULL CHECK(length(occurred_utc)<=40)) STRICT"
 )
 PAGE_SIZE = 32
+CONTEXT_LIMIT = 256
 RETRY_SECONDS = 15
 _LOGGER = logging.getLogger(__name__)
 
@@ -33,7 +41,7 @@ class PublicationActivity:
 
     @property
     def kind(self):
-        return "rotation_member" if self.source == "rotation" else "published"
+        return publication_activity_kind("published", self.source)
 
 
 def capture(service, target_id, *, note=False, source=None):
@@ -78,7 +86,7 @@ def _page(connection, _state, after):
                 or not entry_id.isascii()
                 or not entry_id.isprintable()
                 or note not in (0, 1)
-                or source not in (None, "manual", "schedule", "script", "rotation")
+                or (source is not None and source not in PUBLICATION_SOURCES)
                 or parsed.utcoffset() != UTC.utcoffset(None)
                 or parsed.isoformat() != occurred
             ):
@@ -116,7 +124,7 @@ class PublicationActivityDelivery:
         self.hass = hass
         self.history = history
         self.worker = worker
-        self.contexts = OrderedDict()
+        self._contexts = OrderedDict()
         self.accepted = []
         self.task = None
         self.timer = None
@@ -124,35 +132,29 @@ class PublicationActivityDelivery:
         self.closed = False
 
     def capture(self, target_id, *, note, source):
-        from .activity import CONTEXT, KINDS, NOTE_OPTION, OPTION, note_activity_entry, preferences
-
         try:
-            if note:
-                from .note_playground import TARGET_ID
-
-                entry = note_activity_entry(self.hass) if target_id == TARGET_ID else None
-            else:
-                entry = self.hass.config_entries.async_get_entry(target_id)
-            if entry is None or entry.domain != "vestahome":
-                return None
-            if source not in {"manual", "schedule", "script", "rotation"}:
-                source = None
+            entry = activity_entry(self.hass, target_id, note=note)
             if (
-                type(entry.entry_id) is not str
+                entry is None
+                or type(entry.entry_id) is not str
                 or not 1 <= len(entry.entry_id) <= 128
                 or not entry.entry_id.isascii()
                 or not entry.entry_id.isprintable()
             ):
                 return None
+            if source not in PUBLICATION_SOURCES:
+                source = None
             event = PublicationActivity(
                 str(uuid4()), entry.entry_id, note, source, datetime.now(UTC).isoformat()
             )
-            if not preferences(entry, NOTE_OPTION if note else OPTION)[KINDS[event.kind][0]]:
+            if not recording_enabled(entry, event.kind, note=note):
                 return None
-            if (context := CONTEXT.get()) is not None:
-                self.contexts[event.identity] = context
-                if len(self.contexts) > 256:
-                    self.contexts.popitem(last=False)
+            # Keep only the exact captured metadata associated with each native
+            # context. A different target with the same ID cannot borrow its cause.
+            if not self.closed and (context := CONTEXT.get()) is not None:
+                self._contexts[event] = context
+                if len(self._contexts) > CONTEXT_LIMIT:
+                    self._contexts.popitem(last=False)
             return event
         except Exception:
             return None
@@ -174,23 +176,24 @@ class PublicationActivityDelivery:
         retry = False
         after = 0
         try:
-            if self.accepted and not self.closed:
-                await self.worker(partial(self._acknowledge, self.accepted))
-                self.accepted.clear()
             while not self.closed:
+                # Keep accepted IDs through a failed SQL acknowledgement. The
+                # next drain retries the delete before reading another page.
+                if self.accepted:
+                    await self.worker(partial(self._acknowledge, self.accepted))
+                    self.accepted.clear()
+                    if self.closed:
+                        break
                 rows = await self.worker(partial(self._read, after))
                 if self.closed or not rows:
                     break
                 after = rows[-1][0]
                 for _, event in rows:
-                    if deliver_publication(self.hass, event, self.contexts.get(event.identity)):
+                    if deliver_publication(self.hass, event, self._contexts.get(event)):
                         self.accepted.append(event.identity)
-                        self.contexts.pop(event.identity, None)
+                        self._contexts.pop(event, None)
                     else:
                         retry = True
-                if self.accepted:
-                    await self.worker(partial(self._acknowledge, self.accepted))
-                    self.accepted.clear()
         except HistoryError as error:
             # Startup can precede first-use History initialization.
             if error.code == "invalid_publication_activity":
@@ -224,6 +227,7 @@ class PublicationActivityDelivery:
 
     def begin_close(self):
         self.closed = True
+        self._contexts.clear()
         if self.timer is not None:
             self.timer.cancel()
             self.timer = None

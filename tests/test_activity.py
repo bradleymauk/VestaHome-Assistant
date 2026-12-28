@@ -46,7 +46,7 @@ class ActivityTests(unittest.TestCase):
     def setUp(self):
         self.hass, self.entries, self.events = fixture()
         self.patch = patch.object(
-            activity, "device_for", lambda hass, identity: NS(id="device-" + identity)
+            activity, "device_for", lambda hass, target, entry: NS(id="device-" + target)
         )
         self.patch.start()
         self.addCleanup(self.patch.stop)
@@ -262,7 +262,7 @@ class ActivityRegistryTests(unittest.TestCase):
             activity.emit(hass, TARGET_ID, "published", note=True, source="manual")
             entry.options[activity.NOTE_OPTION] = {**activity.DEFAULTS, "publication": False}
             activity.emit(hass, TARGET_ID, "published", note=True)
-        self.assertEqual(calls, [(("vestahome", TARGET_ID), entry.entry_id)] * 2)
+        self.assertEqual(calls, [(("vestahome", TARGET_ID), entry.entry_id)])
         self.assertEqual(len(events), 1)
         self.assertEqual(
             events[0][1],
@@ -286,7 +286,7 @@ class ActivityRegistryTests(unittest.TestCase):
         registry = NS(async_get_device_by_identifier=lookup)
         helpers = NS(device_registry=NS(async_get=lambda hass: registry))
         with patch.dict(sys.modules, {"homeassistant.helpers": helpers}):
-            self.assertIs(activity.device_for(NS(), "one"), device)
+            self.assertIs(activity.device_for(NS(), "one", "one"), device)
         self.assertEqual(calls, [(("vestahome", "one"), "one")])
 
 

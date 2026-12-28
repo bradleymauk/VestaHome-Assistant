@@ -10,6 +10,7 @@ OPTION = "activity_preferences"
 NOTE_OPTION = "note_activity_preferences"
 SOURCE = ContextVar("vestahome_activity_source", default=None)
 CONTEXT = ContextVar("vestahome_activity_context", default=None)
+PUBLICATION_SOURCES = ("manual", "schedule", "script", "rotation")
 DEFAULTS = dict.fromkeys(
     (
         "publication",
@@ -132,11 +133,11 @@ def baseline(entry, option=OPTION):
     ).hexdigest()
 
 
-def device_for(hass, entry_id):
+def device_for(hass, target_id, entry_id):
     from homeassistant.helpers import device_registry
 
     return device_registry.async_get(hass).async_get_device_by_identifier(
-        ("vestahome", entry_id), entry_id
+        ("vestahome", target_id), entry_id
     )
 
 
@@ -179,23 +180,44 @@ def update_note_publication_status(hass, entry):
         status.note_publication()
 
 
-def deliver_publication(hass, event, context=None):
-    """Hand off a retained event to HA without replaying automations or scripts."""
-    if event.note:
-        from .note_playground import TARGET_ID
+def activity_entry(hass, target_id, *, note):
+    """Only the virtual Note sibling uses a different registry owner and target."""
+    if note:
+        from .domain.history import NOTE_HISTORY_TARGET
 
-        target = TARGET_ID
-    else:
-        target = event.entry_id
-    return emit(
-        hass,
-        target,
-        event.kind,
-        source=event.source,
-        context=context,
-        note=event.note,
-        delivery=event,
+        return note_activity_entry(hass) if target_id == NOTE_HISTORY_TARGET else None
+    return hass.config_entries.async_get_entry(target_id)
+
+
+def recording_enabled(entry, kind, *, note):
+    return (
+        entry is not None
+        and entry.domain == "vestahome"
+        and preferences(entry, NOTE_OPTION if note else OPTION)[KINDS[kind][0]]
     )
+
+
+def deliver_publication(hass, event, context=None):
+    """A retained handoff only records Activity. It never enters live dispatch."""
+    try:
+        from .domain.history import NOTE_HISTORY_TARGET
+
+        target = NOTE_HISTORY_TARGET if event.note else event.entry_id
+        entry = activity_entry(hass, target, note=event.note)
+        if entry is None or entry.entry_id != event.entry_id:
+            return True  # Retire the row without attributing it to a replacement.
+        return _record(
+            hass,
+            entry,
+            target,
+            event.kind,
+            source=event.source,
+            context=context,
+            note=event.note,
+            delivery=event,
+        )
+    except Exception:
+        return False
 
 
 def emit(
@@ -209,7 +231,6 @@ def emit(
     script_entity_id=None,
     script_name=None,
     note=False,
-    delivery=None,
 ):
     """Best effort, loop-side and bounded. Failures cannot affect the actual operation."""
     try:
@@ -217,57 +238,66 @@ def emit(
             return
         from .native_board_events import emit as emit_native
 
-        if note:
-            from .note_playground import TARGET_ID
-
-            entry = note_activity_entry(hass)
-            if entry_id != TARGET_ID or entry is None:
-                return delivery is not None
-            if delivery is not None and delivery.entry_id != entry.entry_id:
-                return True
-            if delivery is None:
-                emit_native(hass, entry.entry_id, kind, context=context, target=TARGET_ID)
-                if kind in {"published", "rotation_member"}:
-                    update_note_publication_status(hass, entry)
-            from homeassistant.helpers import device_registry
-
-            device = device_registry.async_get(hass).async_get_device_by_identifier(
-                ("vestahome", TARGET_ID), entry.entry_id
-            )
-            option = NOTE_OPTION
-        else:
-            if delivery is None:
-                emit_native(hass, entry_id, kind, context=context)
-            entry = hass.config_entries.async_get_entry(entry_id)
-            option = OPTION
-        if (
-            entry is None
-            or entry.domain != "vestahome"
-            or not preferences(entry, option)[KINDS[kind][0]]
-        ):
-            return delivery is not None
-        if not note:
-            device = device_for(hass, entry_id)
-        if device is None:
-            return False
-        data = dict(version=1, device_id=device.id, entry_id=entry_id, kind=kind)
-        if entity := entity_for(hass, entry.entry_id, note=note):
-            data["entity_id"] = entity
-        if source in {"schedule", "rotation", "script", "manual"}:
-            data["source"] = source
-        if delivery is not None:
-            data.update(activity_id=delivery.identity, occurred_utc=delivery.occurred_utc)
-        if reason in REASONS:
-            data["reason"] = reason
-        if kind.startswith("script_") and script_identity(script_entity_id):
-            data["script_entity_id"] = script_entity_id
-            if name := label(script_name):
-                data["script_name"] = name
-        hass.bus.async_fire(EVENT, data, context=context)
-        return True
+        entry = activity_entry(hass, entry_id, note=note)
+        if entry is None:
+            return
+        # Device triggers are independent of the Activity recording preference.
+        emit_native(hass, entry.entry_id, kind, context=context, target=entry_id)
+        if note and kind in {"published", "rotation_member"}:
+            update_note_publication_status(hass, entry)
+        return _record(
+            hass,
+            entry,
+            entry_id,
+            kind,
+            source=source,
+            context=context,
+            note=note,
+            reason=reason,
+            script_entity_id=script_entity_id,
+            script_name=script_name,
+        )
     except Exception:
         # No exception text, document, identity or content is logged here.
         return False
+
+
+def _record(
+    hass,
+    entry,
+    target,
+    kind,
+    *,
+    source,
+    context,
+    note,
+    delivery=None,
+    reason=None,
+    script_entity_id=None,
+    script_name=None,
+):
+    # Recheck preferences after settlement and on every retry, before resolving
+    # native metadata. Opting out retires an already queued event.
+    if not recording_enabled(entry, kind, note=note):
+        return delivery is not None
+    device = device_for(hass, target, entry.entry_id)
+    if device is None:
+        return False
+    data = dict(version=1, device_id=device.id, entry_id=target, kind=kind)
+    if entity := entity_for(hass, entry.entry_id, note=note):
+        data["entity_id"] = entity
+    if source in PUBLICATION_SOURCES:
+        data["source"] = source
+    if delivery is not None:
+        data.update(activity_id=delivery.identity, occurred_utc=delivery.occurred_utc)
+    if reason in REASONS:
+        data["reason"] = reason
+    if kind.startswith("script_") and script_identity(script_entity_id):
+        data["script_entity_id"] = script_entity_id
+        if name := label(script_name):
+            data["script_name"] = name
+    hass.bus.async_fire(EVENT, data, context=context)
+    return True
 
 
 class BoardActivity:

@@ -251,7 +251,9 @@ class ConnectedBoardRegistrationTests(ConnectedLibraryFixture, unittest.Isolated
 
         def commit(*args):
             nonlocal committed
-            result = original(*args)
+            # The attached registry is the only private database opened for the commit.
+            with patch.object(args[1], "_connect", side_effect=AssertionError("second open")):
+                result = original(*args)
             committed = True
             return result
 

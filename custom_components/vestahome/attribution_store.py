@@ -58,12 +58,8 @@ def valid_actor(actor):
     return type(actor) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", actor) is not None
 
 
-@contextmanager
-def attributed(store, actor, action, subject, *, creator=None, saver=None):
-    """Only trusted host callers establish actor context, never wire payloads."""
-    if store is None or actor is None:
-        yield
-        return
+def _validate_stamp(actor, action, subject):
+    # Replay and backup must validate rows without installing a mutation context.
     if (
         not valid_actor(actor)
         or type(action) is not str
@@ -72,6 +68,20 @@ def attributed(store, actor, action, subject, *, creator=None, saver=None):
         or not 1 <= len(subject) <= 256
     ):
         _fail()
+
+
+def _validate_scope(scope):
+    if type(scope) is not str or not 1 <= len(scope) <= 128:
+        _fail()
+
+
+@contextmanager
+def attributed(store, actor, action, subject, *, creator=None, saver=None):
+    """Only trusted host callers establish actor context, never wire payloads."""
+    if store is None or actor is None:
+        yield
+        return
+    _validate_stamp(actor, action, subject)
     token = _CURRENT.set((store, actor, action, subject, creator, saver))
     try:
         yield
@@ -213,7 +223,7 @@ class AttributionStore:
             _fail()
         return metadata
 
-    def initialize(self):
+    def _registered(self):
         _off_loop()
         try:
             for parent in self.path.parents:
@@ -236,9 +246,17 @@ class AttributionStore:
                     or int.from_bytes(header[68:72], "big") != APPLICATION_ID
                 ):
                     _fail()
-                return
+                return True
             if registration is not None:
                 _fail()
+            return False
+        except OSError:
+            _fail()
+
+    def initialize(self):
+        if self._registered():
+            return
+        try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             # Exclusive reservation makes an interrupted initialization fail closed.
             with self.path.open("xb"):
@@ -263,12 +281,22 @@ class AttributionStore:
         except OSError, sqlite3.Error:
             _fail()
 
+    def _attach_metadata(self, connection, *, readonly):
+        # Never recreate a file removed between admission and ATTACH.
+        mode = "ro" if readonly else "rw"
+        connection.execute(
+            "ATTACH DATABASE ? AS actor_metadata", (self.path.as_uri() + "?mode=" + mode,)
+        )
+        if connection.execute("PRAGMA actor_metadata.journal_mode").fetchone() != ("delete",):
+            _fail()
+        if not readonly:
+            connection.execute("PRAGMA actor_metadata.synchronous=EXTRA")
+            if connection.execute("PRAGMA actor_metadata.synchronous").fetchone() != (3,):
+                _fail()
+
     def attach(self, connection):
         self.initialize()
-        # URI mode forbids re-creating a file removed between admission and ATTACH.
-        connection.execute(
-            "ATTACH DATABASE ? AS actor_metadata", (self.path.as_uri() + "?mode=rw",)
-        )
+        self._attach_metadata(connection, readonly=False)
         root = self.path.parent.resolve()
         for row in connection.execute("PRAGMA database_list"):
             schema = row[1]
@@ -277,6 +305,8 @@ class AttributionStore:
             path = Path(row[2])
             if path.parent.resolve() != root or path.stat().st_dev != self.path.stat().st_dev:
                 _fail()
+            if schema == "actor_metadata":
+                continue
             if not re.fullmatch(r"[A-Za-z_]+", schema):
                 _fail()
             if connection.execute(f"PRAGMA {schema}.journal_mode").fetchone() != ("delete",):
@@ -304,16 +334,21 @@ class AttributionStore:
             _fail()
 
     @staticmethod
-    def write(connection, scope, action, subject, actor):
-        if type(scope) is not str or not 1 <= len(scope) <= 128:
-            _fail()
-        existing = connection.execute(
+    def _actor(connection, scope, action, subject):
+        row = connection.execute(
             "SELECT actor FROM actor_metadata.actions WHERE scope=? AND action=? AND subject=?",
             (scope, action, subject),
         ).fetchone()
-        if existing is not None:
-            if not valid_actor(existing[0]):
-                _fail()
+        if row is None:
+            return None
+        if not valid_actor(row[0]):
+            _fail()
+        return row[0]
+
+    @classmethod
+    def write(cls, connection, scope, action, subject, actor):
+        _validate_scope(scope)
+        if cls._actor(connection, scope, action, subject) is not None:
             return
         count = connection.execute("SELECT count(*) FROM actor_metadata.actions").fetchone()[0]
         if count > LIMIT:
@@ -327,11 +362,9 @@ class AttributionStore:
         )
 
     def resolve(self, scope, action, subject):
-        _off_loop()
-        if not self.path.exists() and not self.marker.exists():
-            return None
-        self.initialize()
-        return self._resolve(scope, action, subject, readonly=True)
+        return self._read_metadata(
+            lambda connection: self._actor(connection, scope, action, subject), missing=None
+        )
 
     def record(self, scope, records):
         """Idempotently project a retained native receipt in one metadata commit."""
@@ -341,33 +374,20 @@ class AttributionStore:
             return
         if len(records) > 1024:
             _fail()
+        _validate_scope(scope)
         for action, subject, actor in records:
-            with attributed(self, actor, action, subject):
-                if actor is None:
-                    _fail()
-        if type(scope) is not str or not 1 <= len(scope) <= 128:
-            _fail()
+            _validate_stamp(actor, action, subject)
         self.initialize()
         try:
-            with closing(
-                sqlite3.connect(":memory:", uri=True, autocommit=True, timeout=LOCK_TIMEOUT_SECONDS)
-            ) as connection:
-                # Metadata-only projection has one disk participant; no content
-                # owner is being committed through this connection.
-                connection.execute(
-                    "ATTACH DATABASE ? AS actor_metadata", (self.path.as_uri() + "?mode=rw",)
-                )
-                if connection.execute("PRAGMA actor_metadata.journal_mode").fetchone() != (
-                    "delete",
-                ):
-                    _fail()
-                connection.execute("PRAGMA actor_metadata.synchronous=EXTRA")
-                self._validate(connection)
-                # Existing immutable receipts need no writer reservation. Keep
-                # the proof in one read snapshot; missing rows use the original
-                # write transaction and recheck each key there, never a cache.
+            with self._open_metadata(readonly=False) as connection:
+                # Existing immutable receipts need no writer reservation. Check
+                # missing keys again under the writer lock before insertion.
                 connection.execute("BEGIN")
-                if self._recorded(connection, scope, records):
+                self._validate(connection)
+                if all(
+                    self._actor(connection, scope, action, subject) is not None
+                    for action, subject, _actor in records
+                ):
                     connection.execute("COMMIT")
                     return
                 connection.execute("ROLLBACK")
@@ -378,62 +398,28 @@ class AttributionStore:
         except OSError, sqlite3.Error:
             _fail()
 
-    @staticmethod
-    def _recorded(connection, scope, records):
-        for action, subject, _actor in records:
-            row = connection.execute(
-                "SELECT actor FROM actor_metadata.actions WHERE scope=? AND action=? AND subject=?",
-                (scope, action, subject),
-            ).fetchone()
-            if row is None:
-                return False
-            if not valid_actor(row[0]):
-                _fail()
-        return True
-
     def snapshot(self):
         """Read bounded, validated private rows without initializing missing stores."""
-        _off_loop()
-        if not self.path.exists() and not self.marker.exists():
-            return None
-        self.initialize()
-        return self._snapshot(readonly=True)
+        return self._read_metadata(self._actions, missing=None)
 
     def backup_snapshot(self):
         """Capture attribution and native removal originals in one read snapshot."""
-        _off_loop()
-        if self._missing():
-            return None, ()
-        self.initialize()
-        return self._snapshot(readonly=True, include_removals=True)
+        return self._read_metadata(
+            lambda connection: (self._actions(connection), self._removal_rows(connection)),
+            missing=(None, ()),
+        )
 
-    def _snapshot(self, *, readonly, include_removals=False):
-        try:
-            with self._open_metadata(readonly=readonly) as connection:
-                if include_removals:
-                    connection.execute("BEGIN")
-                self._validate(connection)
-                rows = tuple(
-                    connection.execute(
-                        "SELECT scope,action,subject,actor FROM actor_metadata.actions ORDER BY scope,action,subject"
-                    )
-                )
-                for scope, action, subject, actor in rows:
-                    if type(scope) is not str or not 1 <= len(scope) <= 128:
-                        _fail()
-                    with attributed(self, actor, action, subject):
-                        if actor is None:
-                            _fail()
-                return (rows, self._removal_rows(connection)) if include_removals else rows
-        except sqlite3.Error as error:
-            if (
-                readonly
-                and getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_READONLY_ROLLBACK
-            ):
-                return self._snapshot(readonly=False, include_removals=include_removals)
-            _fail()
-        except OSError:
-            _fail()
+    @staticmethod
+    def _actions(connection):
+        rows = tuple(
+            connection.execute(
+                "SELECT scope,action,subject,actor FROM actor_metadata.actions ORDER BY scope,action,subject"
+            )
+        )
+        for scope, action, subject, actor in rows:
+            _validate_scope(scope)
+            _validate_stamp(actor, action, subject)
+        return rows
 
     @staticmethod
     def _validate_removal(entry_id, operation, actor):
@@ -462,25 +448,8 @@ class AttributionStore:
             cls._validate_removal(*row)
         return rows
 
-    def native_removal_rows(self, *, readonly=True):
-        _off_loop()
-        if self._missing():
-            return ()
-        self.initialize()
-        try:
-            with self._open_metadata(readonly=readonly) as connection:
-                connection.execute("BEGIN")
-                self._validate(connection)
-                return self._removal_rows(connection)
-        except sqlite3.Error as error:
-            if (
-                readonly
-                and getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_READONLY_ROLLBACK
-            ):
-                return self.native_removal_rows(readonly=False)
-            _fail()
-        except OSError:
-            _fail()
+    def native_removal_rows(self):
+        return self._read_metadata(self._removal_rows, missing=())
 
     def retain_native_removal(self, entry_id, operation, actor):
         """Only the first operation and actor for a removed native entry are durable."""
@@ -514,49 +483,34 @@ class AttributionStore:
         except OSError, sqlite3.Error:
             _fail()
 
-    def _missing(self):
-        return not any(path.exists() or path.is_symlink() for path in (self.path, self.marker))
-
     @contextmanager
     def _open_metadata(self, *, readonly):
+        # Metadata-only operations have a single disk participant. Use the
+        # same schema alias and keyed queries as content-owner transactions.
         with closing(
             sqlite3.connect(":memory:", uri=True, autocommit=True, timeout=LOCK_TIMEOUT_SECONDS)
         ) as connection:
             connection.execute("PRAGMA trusted_schema=OFF")
-            connection.execute(
-                "ATTACH DATABASE ? AS actor_metadata",
-                (self.path.as_uri() + ("?mode=ro" if readonly else "?mode=rw"),),
-            )
-            if connection.execute("PRAGMA actor_metadata.journal_mode").fetchone() != ("delete",):
-                _fail()
-            if not readonly:
-                connection.execute("PRAGMA actor_metadata.synchronous=EXTRA")
+            self._attach_metadata(connection, readonly=readonly)
             yield connection
 
-    def _resolve(self, scope, action, subject, *, readonly):
-        try:
-            with closing(
-                sqlite3.connect(":memory:", uri=True, autocommit=True, timeout=LOCK_TIMEOUT_SECONDS)
-            ) as connection:
-                connection.execute(
-                    "ATTACH DATABASE ? AS actor_metadata",
-                    (self.path.as_uri() + ("?mode=ro" if readonly else "?mode=rw"),),
-                )
-                self._validate(connection)
-                value = connection.execute(
-                    "SELECT actor FROM actor_metadata.actions WHERE scope=? AND action=? AND subject=?",
-                    (scope, action, subject),
-                ).fetchone()
-                if value is not None and not valid_actor(value[0]):
+    def _read_metadata(self, read, *, missing):
+        for readonly in (True, False):
+            if not self._registered():
+                if readonly:
+                    return missing
+                _fail()
+            try:
+                with self._open_metadata(readonly=readonly) as connection:
+                    connection.execute("PRAGMA query_only=ON")
+                    connection.execute("BEGIN")
+                    self._validate(connection)
+                    return read(connection)
+            except sqlite3.Error as error:
+                # Only SQLite's hot rollback journal justifies a writable reopen.
+                if not readonly or (
+                    getattr(error, "sqlite_errorcode", None) != sqlite3.SQLITE_READONLY_ROLLBACK
+                ):
                     _fail()
-                return value[0] if value is not None else None
-        except sqlite3.Error as error:
-            if (
-                readonly
-                and getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_READONLY_ROLLBACK
-            ):
-                # Only guarded native rollback may write during this read.
-                return self._resolve(scope, action, subject, readonly=False)
-            _fail()
-        except OSError:
-            _fail()
+            except OSError:
+                _fail()

@@ -14,7 +14,7 @@ The optional HA Logbook platform describes `vestahome_activity` events. They are
 linked by native `device_id`, so physical boards and entity-free Playgrounds can
 appear in device Activity. Recorder/Activity must be enabled and its normal
 retention/exclusion settings still apply. Confirmed publication Activity is
-queued with the outcome in History SQLite. On startup the integration resumes
+queued with the outcome in `publication.sqlite3`. On startup the integration resumes
 pending metadata handoffs with their existing IDs. It does not recreate
 Activity from History rows or original lookups.
 Device lookup uses the native config-entry-scoped identifier API, avoiding the
@@ -73,8 +73,15 @@ actual run context is used when observed, allowing native cause/trace navigation
 where HA retained the run. Unrelated scripts/contexts never supply a trace. The
 temporary listener is removed on success, failure, timeout or cancellation; these
 best-effort metadata hooks cannot trigger execution, retry delivery or change an
-outcome. A recovered handoff after restart omits the original native context.
-Unknown causes and unavailable traces are not fabricated.
+outcome.
+
+Both products share a limit of 256 pending context links. Each link belongs
+to the exact captured event, including its target and original timestamp.
+If the limit is exceeded, the oldest link expires. Closing the integration
+releases all links. The durable queue still delivers the same event ID and
+timestamp after eviction or restart, without borrowing another action's cause.
+The service rechecks the original registry owner and recording preference
+before each handoff. Removal, replacement or opt-out retires the pending row.
 
 Logbook descriptors expose the actual event context ID for HA's native detail
 chain and trace lookup. Script wording says request accepted/failed/uncertain,

@@ -120,7 +120,8 @@ or uncertain calls raise a concise HA error instead of pretending success.
 
 Open the calling automation/script's native HA trace to inspect the action and
 response variable. Native context links continue into Activity and attached-script
-traces; VestaHome does not maintain a second trace database.
+traces when available. [Activity recovery](ACTIVITY.md) retains the event identity
+across restarts. Original automation links are best effort and stay in memory.
 
 ## Visual triggers
 
