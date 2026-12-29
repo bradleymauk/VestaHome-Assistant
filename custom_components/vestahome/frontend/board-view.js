@@ -223,7 +223,6 @@ export class VestaHomeView extends HTMLElement {
   update(state=this.session.state) {
     if (!this.current || !this.capabilities) return;
     this.liveFavorite?.sync();
-    this.libraryPanel?.rotation?.targetPreview?.update();
     const virtual=state?.virtual===true;
     if(this.isConnected)this.currentVisual.accept(state?state.current.bits.flat():Array(CELL_COUNT).fill('Blank'),{context:`${this.session.generation}:${this.session.stream}:${this.entryId}:${this.getAttribute('finish')}:${virtual}:${this.specialBit}:${JSON.stringify(this.capabilities.display)}`,animate:virtual&&this.session.ready&&state.read_success&&!state.stale&&!this.motionQuery?.matches,order:this.capabilities.preview_order,finish:this.getAttribute('finish'),options:state?.playground_transition,speed:this.animationSpeed??4,useFlaps:this.animationEnabled!==false});
     setText(this.health,!state||!this.session.ready ? 'Unavailable · last known content may be stale' : state.stale ? 'Last read failed · stale' : virtual ? '' : `Last read: ${state.last_observed_at ? friendlyDateTime(state.last_observed_at) : 'unknown'}`);

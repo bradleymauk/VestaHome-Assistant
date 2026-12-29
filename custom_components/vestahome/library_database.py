@@ -93,6 +93,17 @@ class LibraryDatabase:
             raise
 
     @staticmethod
+    def _integrity(connection):
+        from .setup_work import validation_section
+
+        with validation_section("integrity"):
+            if (
+                connection.execute("PRAGMA quick_check(1)").fetchone() != ("ok",)
+                or connection.execute("PRAGMA foreign_key_check").fetchone() is not None
+            ):
+                raise LibraryStorageError("invalid_library_store")
+
+    @staticmethod
     def _metadata(connection, *, integrity=True, expected_version):
         if connection.execute("PRAGMA application_id").fetchone()[0] != APPLICATION_ID:
             raise LibraryStorageError("invalid_library_store")
@@ -100,14 +111,7 @@ class LibraryDatabase:
         if version != expected_version:
             raise LibraryStorageError("unsupported_library_schema")
         if integrity:
-            from .setup_work import validation_section
-
-            with validation_section("integrity"):
-                if (
-                    connection.execute("PRAGMA quick_check(1)").fetchone() != ("ok",)
-                    or connection.execute("PRAGMA foreign_key_check").fetchone() is not None
-                ):
-                    raise LibraryStorageError("invalid_library_store")
+            LibraryDatabase._integrity(connection)
         rows = connection.execute(
             "SELECT c.collection_id,c.generation,c.category_count,c.operation_sequence,"
             "s.name,s.revision,s.position FROM collection c LEFT JOIN categories s "

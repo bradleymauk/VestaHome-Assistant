@@ -47,6 +47,17 @@ class Fence:
 
 
 class ConnectedLibraryFixture:
+    def forbid_collection_policy(self):
+        """Internal consumers must not materialize full policy just to check binding."""
+        query = ConnectedLibraryRepository.query
+
+        def bounded(repository, access, request):
+            if request["op"] == "policy":
+                raise AssertionError("unexpected full policy projection")
+            return query(repository, access, request)
+
+        self.enterContext(patch.object(ConnectedLibraryRepository, "query", bounded))
+
     @staticmethod
     def catalog_text():
         return (ROOT / "contracts/spec/graphic-catalog-v1.json").read_text(encoding="utf-8")

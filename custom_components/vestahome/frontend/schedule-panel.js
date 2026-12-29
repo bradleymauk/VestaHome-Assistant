@@ -1,4 +1,5 @@
 import {beginWorkflowTiming} from './workflow-timing.js';
+import {inlineScheduleReady,schedulePublicationPending} from './session.js';
 // Actual product scheduling UI. Synthetic review may replace transport, never rows.
 import {validateMessage,validNoteTransitionOptions} from './editor.js';
 import {RotationCarousel,rotationTimingCaption} from './rotation-components.js';
@@ -106,9 +107,16 @@ function scheduleChoices(workspace,page,definition){
 
 const scheduleBinding=board=>board&&JSON.stringify([board.entry_id,board.shared_board,
   board.product??'Flagship',Boolean(board.virtual),board.publication_mode]);
+// Manage can target an unselected board. Use only its own retained proof.
+// The server rechecks the destination at commit even without a local stream.
+function requireScheduleDestination(workspace,board,collection){
+  if(!board)throw fail('target_unavailable');
+  if(schedulePublicationPending(workspace,board,collection))throw fail('schedule_publication_pending');
+}
 function requireScheduleChoice(workspace,page,definition,target,reviewed){
   const current=scheduleChoices(workspace,page,definition).filter(row=>row.id===target);
   if(current.length!==1||reviewed.get(target)!==scheduleBinding(current[0]))throw fail('target_unavailable');
+  requireScheduleDestination(workspace,current[0],page.collection);
 }
 const reviewScheduleChoices=choices=>new Map(choices.map(row=>[row.id,scheduleBinding(row)]));
 const timingFields = () => `<div class="schedule-date-field"><label for="schedule-edit-date">${UI_LABELS.ScheduleDateAndTime}</label><input id="schedule-edit-date" data-local type="datetime-local" required></div><label>${UI_LABELS.Recurrence}${recurrenceSelect}</label>`;
@@ -563,6 +571,7 @@ export class ScheduleClient {
   }
 }
 const ERRORS={
+  schedule_publication_pending:'Wait for publication to settle on this board or choose another board.',
   schedule_checkpoint_unavailable:'This tab could not save the recovery reference. No schedule change was sent. Check browser storage before trying again.',
   note_schedule_hidden:'The target Note is hidden. Nothing was scheduled.',note_schedule_conflict:SCHEDULE_CONFLICT_MESSAGE,invalid_schedule_time:'Choose a valid date and time.',schedule_conflict:'That board already has a schedule at that time.',schedule_future_required:'Choose a valid future date and time.',schedule_running:'This occurrence is being processed. Refresh before editing it.',target_unavailable:'The target board is unavailable. Nothing was scheduled.',stale_schedules:'Schedules changed. Refresh and review before saving again.',schedule_limit:'At most 100 active schedules are supported.',quiet_hours:'Quiet hours blocked publication.'};
 
@@ -687,7 +696,7 @@ export class SchedulePanel {
   handleScheduleActionFailure(error){this.handleScheduleFailure(error);}
   handleScheduleFailure(error,{listRead=false}={}){
     if(error.code==='connected_schedule_read_superseded'&&!error.olderGeneration)return;
-    if(!listRead&&error.code==='schedule_checkpoint_unavailable'){
+    if(!listRead&&['schedule_checkpoint_unavailable','schedule_publication_pending'].includes(error.code)){
       const text=ERRORS[error.code];
       boardFeedback(this.q('[data-status]'),text,'error');
       this.edit.querySelector('[data-error]').textContent=text;
@@ -904,7 +913,9 @@ export class SchedulePanel {
         // Resume reviews the saved revision. The server owns final admission.
         if(entry.repeat==='once'&&entry.local<=new Date(scheduleWallTime(new Date(),entry.zone)).toISOString().slice(0,16))
           return this.editEntry(entry);
-        return this.run(()=>this.changeRow(page,entry.id,'resume',{id:entry.id,revision:entry.revision}));
+        const review=()=>requireScheduleDestination(this.workspace,scheduleTarget(scope,entry.target_id,this.workspace),scope.collection);
+        return this.run(()=>this.changeRow(page,entry.id,'resume',{id:entry.id,revision:entry.revision},
+          this.scheduleReadCurrent(page),review));
       }
       return this.ask(action,entry);
     };
@@ -1187,7 +1198,7 @@ export class SchedulePanel {
   }
   setInlineMode(scheduled){
     const note=this.workspace.notePlayground;
-    if(this.working||scheduled&&note?.active&&!note.canSchedule)return;
+    if(this.working||scheduled&&!inlineScheduleReady(this.workspace,note?.active?note:null))return;
     this.syncInlineMode();
     const {local,calendar,suggestedDate}=this.inlineFields;
     if(scheduled&&!local.value)local.value=suggestedDate();
@@ -1201,7 +1212,7 @@ export class SchedulePanel {
   }
   inlineAvailable(note){
     return this.scheduledMode&&!this.inlinePending(note)
-      &&(note?note.canSchedule&&!note.publishing:this.workspace.session.canSend);
+      &&inlineScheduleReady(this.workspace,note);
   }
   canSubmitInline(note){return !this.working&&this.inlineAvailable(note);}
   async createInline(){

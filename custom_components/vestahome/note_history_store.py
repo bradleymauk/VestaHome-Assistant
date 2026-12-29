@@ -389,7 +389,13 @@ class NoteHistoryStore:
                         raise HistoryError("history_unavailable") from None
                 else:
                     retain_revision(connection, original)
-            self._write_state(connection, state, self._playground_state(data, ledger))
+            # Both paths above compared the full reviewed snapshot under this write lock.
+            return self._write_state(
+                connection,
+                state,
+                self._playground_state(data, ledger),
+                previous=NoteMessage.from_data(previous_data["frame"]),
+            )
 
         save = partial(
             settle_publication,
@@ -465,7 +471,8 @@ class NoteHistoryStore:
         return result
 
     @staticmethod
-    def _write_state(connection, state, data):
+    def _write_state(connection, state, data, *, previous=None):
         frame, *_ = NotePlayground.validate_storage(data)
-        write_frame(connection, frame)
+        changed = write_frame(connection, frame, previous=previous)
         write_target(connection, state.store_id, data)
+        return changed

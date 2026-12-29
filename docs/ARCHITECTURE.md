@@ -15,6 +15,15 @@ Library on its worker with `resolve_connected_repository` before attaching roles
 authorizing a Playground or settling a Rotation. Resolution must neither open nor
 repair a store. Each caller still checks its own role file and action authority.
 
+The catalog repository pins its collection at successful startup. Reopening a
+different valid file under the same path cannot transfer that authority. Check
+the pin before normal catalog work and before attached Rotation registration.
+Flagship Playground publication and exact replay validate the Library contents
+without putting other readers back into startup. The read-only attachment still
+checks schema, collection and generation under the publication transaction.
+Neither an unchanged generation nor SQLite's structural check detects a damaged
+category key. Startup alone may recover a hot Library journal.
+
 The current candidate starts from a new data directory and fresh pairing.
 Library schema 24 (optimized) holds saved content, source retirements, template
 state and receipts, and owned merge outcomes. Publication schema 16 (optimized)
@@ -32,6 +41,14 @@ it together with Current, History, the applicable original, attribution,
 Schedule progress and pending Activity. Release its runtime clock only after
 commit. A veto leaves the previous run active. A lost reply permits only
 original lookup. Physical devices retain the pre-dispatch claim boundary.
+
+Both virtual products compare typed Current frames under the write lock.
+The initial blank frame still needs a durable row. On an identical later
+publication Flagship updates only its Current revision and timestamp. Note
+keeps its revision and publication time in target preferences, where Hide
+and Show can also advance its revision. An unchanged Note frame without
+History captures requires no History digest update. New publications still
+settle their captures, originals and applicable Schedule changes.
 
 Native and paired single-board publication use the same command fingerprint
 in `publication_originals.py`. It binds the target, logical frame, normalized
@@ -183,6 +200,14 @@ attempt even in a tab without an original. Uncertain delivery requires
 explicit review. Changing the target, authority, stream, observed state
 or reviewed draft invalidates consent. Reconnection only restores observation.
 The original checkpoint continues to own exact recovery.
+
+The main editor and Rotation preview consume the same observation status,
+including updates with unchanged bits. A send or pending readback holds
+future scheduling on that destination. The browser also checks its original
+for the selected target. Native and connected creation, edits, retiming and
+Resume check the reviewed destination on the event loop before dispatch to
+the worker and at commit. Other targets, cancellation, Hide, original lookup
+and settlement of existing work remain independent.
 
 Fresh Schedule stores are created directly with keyed definition, occurrence, and original rows,
 plus indexes for due candidates and Rotation source retirement.
@@ -3220,6 +3245,22 @@ draft only through explicit use. Installed/device acceptance remains separate.
 
 ## Connected settings and publication composition
 
+The connected Library repository checks a caller's expected collection
+through the authorized binding query. That read uses the collection ID
+already verified in the transaction. It does not construct role, alias or
+move-floor projections. A caller needing those fields must read policy.
+Current keeps its read worker and checks again after observation. History,
+Schedule, Settings, publication and merge retain their respective actor,
+revision, destination and original checks across waits.
+
+Native Board edit and physical import share configuration admission, room
+capture, receipt lookup and option persistence. Each namespace admits at
+most 256 operation records across entries. Lookup checks every row, binds
+the original to the actor and collection, and checks the entry and receipt
+again after asynchronous work. Each operation validates its own evidence.
+Import still requires a controller. A settings receipt alone cannot certify
+that native application finished.
+
 Additional shared-board registration uses the existing v2 metadata carrier.
 Current Admin/controller reads expose only unregistered HA-native proposals and
 opaque review fingerprints. Registration binds the reviewed native target inside
@@ -3896,6 +3937,18 @@ retained SQL worker; session authority is rechecked before delivery. The interna
 Python handoff is not a portable response contract or a direct public response.
 
 ### Gateway principal and private authorization foundation (BACK-055)
+
+`GatewayManagement` resolves the live installation and checks owner identity
+for the management surfaces and retained reviews. A replacement, shutdown
+or closed manager invalidates the old callback. Early connection descriptors
+are checked before a manager exists.
+
+Execution may refresh an access context across a display-only edit when the
+authority, principal and aliases still match. Schedule and Rotation keep
+their execution epoch checks so revocation followed by a new grant cannot
+revive old work. Ordinary reads still require the reviewed policy revision.
+The access context checks the Schedule or Publish right separately from
+source visibility, target admission and commit-time checks.
 
 `gateway_ha.py` adapts the reviewed HA 2026.10.1 callback API to
 `gateway_principal.py`. Bind accepts only a server-owned ActiveConnection and a

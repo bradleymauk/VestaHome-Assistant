@@ -68,6 +68,7 @@ class ConnectedTargetActivationTests(ConnectedLibraryFixture, unittest.IsolatedA
         return await self.send("alice", "targets_activate", collection=self.collection)
 
     async def test_standalone_controller_activates_without_any_paired_computer_or_publication(self):
+        self.forbid_collection_policy()
         await self.setup_native()
         roles = await self.worker(self.roles.read)
         await self.worker(

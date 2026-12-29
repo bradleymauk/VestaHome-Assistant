@@ -37,18 +37,29 @@ def read_frame(connection, product):
         raise HistoryError("invalid_history_store") from None
 
 
-def write_frame(connection, frame, *, revision=None, published=None):
-    """Upsert just the changed product row inside its settlement transaction."""
+def write_frame(connection, frame, *, previous, revision=None, published=None):
+    """Use the frame verified in this transaction. Return None for an untouched row."""
     product = "Note" if isinstance(frame, NoteMessage) else "Flagship"
+    if previous == frame:
+        # Note's aggregate revision and publication time live in target preferences.
+        if revision is None:
+            return None
+        changed = connection.execute(
+            "UPDATE virtual_board_current SET revision=?,published_utc=? "
+            "WHERE product=? AND revision=?",
+            (revision, published, product, revision - 1),
+        )
+        if changed.rowcount != 1:
+            raise HistoryError("stale_history_publication")
+        return frame
     payload = frame.to_json()
     connection.execute(
         "INSERT INTO virtual_board_current(product,frame,frame_hash,revision,published_utc) "
         "VALUES(?,?,?,?,?) ON CONFLICT(product) DO UPDATE SET frame=excluded.frame,"
-        "frame_hash=excluded.frame_hash,revision=excluded.revision,published_utc=excluded.published_utc "
-        "WHERE frame_hash<>excluded.frame_hash OR revision IS NOT excluded.revision "
-        "OR published_utc IS NOT excluded.published_utc",
+        "frame_hash=excluded.frame_hash,revision=excluded.revision,published_utc=excluded.published_utc",
         (product, payload, _digest(payload), revision, published),
     )
+    return frame
 
 
 def read_flagship(connection, _state):
@@ -63,5 +74,11 @@ def blank_flagship():
 def publish_flagship(connection, current, message, revision, published):
     if current.revision != revision:
         raise LibraryError("stale_playground")
-    write_frame(connection, message, revision=revision + 1, published=published)
+    write_frame(
+        connection,
+        message,
+        previous=current.message if current.revision else None,
+        revision=revision + 1,
+        published=published,
+    )
     return PlaygroundSnapshot(message, revision + 1, published)

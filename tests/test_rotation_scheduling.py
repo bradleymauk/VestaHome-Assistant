@@ -1,6 +1,7 @@
 """Actual typed schedule carrier, ledger, runtime and Assistant ownership."""
 
 import json
+import unittest
 from datetime import timedelta
 from functools import partial
 from unittest.mock import patch
@@ -12,13 +13,22 @@ from custom_components.vestahome.domain.rotation_execution import RunStatus
 from custom_components.vestahome.domain.rotations import BoardRotation, RotationEntry
 from custom_components.vestahome.domain.scheduling import ScheduleError
 from custom_components.vestahome.publication_author import ASSISTANT_ACTOR, assistant_group
+from tests import test_connected_rotation_host as fixture
 from tests.rotation_evidence import recent_runs
-from tests.test_connected_rotation_host import ConnectedRotationTests
+from tests.test_connected_library import ConnectedLibraryFixture
 from tests.test_scheduling import definition, request
 from tests.test_shared_settings import BOARD
 
 
-class RotationSchedulingTests(ConnectedRotationTests):
+class RotationSchedulingTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTestCase):
+    # Reuse the real authority and worker fixture without discovering its
+    # standalone Rotation tests again under Schedule.
+    loop_factory = fixture.ConnectedRotationTests.loop_factory
+    asyncSetUp = fixture.ConnectedRotationTests.asyncSetUp
+    worker = fixture.ConnectedRotationTests.worker
+    send = fixture.ConnectedRotationTests.send
+    rotation = fixture.ConnectedRotationTests.rotation
+
     async def test_color_field_schedule_is_refused_before_installing_a_job(self):
         from uuid import UUID
 

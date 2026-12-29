@@ -39,6 +39,22 @@ test('Resume on an expired one-off opens Edit and only a fresh review dispatches
   assert.deepEqual(requests,[{id,op:'resume',fields:{id,revision:2}}]);
 }));
 
+test('Resume checks the row destination again and keeps the list available during sending',()=>fixture(async({panel,adopt,host,writes})=>{
+  const state={publish_status:'sending'};
+  panel.workspace.session={entryId:'physical-a',state};
+  panel.workspace.capabilities.boards=[{entry_id:'physical-a',shared_board:'target-a',name:'Front'}];
+  const id=panel.page.entries[0].id;
+  adopt(page=>Object.assign(page.entries[0],{state:'paused',repeat:'daily'}));
+  panel.client.change=async(command,{review})=>{review();writes.push(command);return null;};
+  const resume=()=>action(host.children[panel.page.entries.findIndex(entry=>entry.id===id)],'resume').onclick();
+  await resume();
+  assert.deepEqual(writes,[]);
+  assert.equal(panel.readFailed,false);
+  state.publish_status='acknowledged';
+  await resume();
+  assert.deepEqual(writes.map(command=>command.op),['resume']);
+}));
+
 function prepareEditor(panel){
   const fields=new Map();
   panel.edit.querySelector=selector=>{
@@ -107,6 +123,31 @@ for(const product of ['Flagship','Note'])for(const rotation of [false,true])for(
       assert.equal(f.writes[0].op,'edit');
       assert.equal(f.writes[0].definition.target_id,picker.value);
     }
+  }));
+  test(label+' rechecks only the edited destination during publication',()=>fixture(async f=>{
+    const {panel}=f;
+    const workspace=panel.workspace,state={publish_status:'idle',readback_status:'idle'};
+    workspace._hass.user={is_admin:true,id:'operator'};
+    f.adopt();
+    const {row,original,other,picker,ledgerId}=editScenario(f,product,rotation,connected);
+    const session={entryId:original.entry_id,state};
+    if(product==='Note')workspace.notePlayground={physicalSession:session};
+    else workspace.session=session;
+    await panel.editEntry(row);
+    assert.ok(panel.edit.open);
+    state.readback_status='pending';
+    await panel.save();
+    assert.deepEqual(f.writes,[]);
+    assert.ok(panel.edit.open);
+    state.readback_status='matched';
+    const key='vestahome.direct-publication.'+JSON.stringify(['operator',product,original.entry_id]);
+    sessionStorage.setItem(key,JSON.stringify({operation:'pending'}));
+    await panel.save();
+    assert.deepEqual(f.writes,[]);
+    picker.value=ledgerId(other);
+    await panel.save();
+    assert.deepEqual(f.writes.map(write=>write.definition.target_id),[ledgerId(other)]);
+    assert.ok(sessionStorage.getItem(key));
   }));
   for(const state of ['hidden','replaced'])test(label+' refuses '+state+' selection on Save',()=>fixture(async f=>{
     const {panel}=f,{row,original}=editScenario(f,product,rotation,connected);

@@ -1,6 +1,7 @@
 import { EDIT_TEXT, COLUMNS, CELL_COUNT, transitionIntensity, boardTransitionOptions, applicationPreviewTimeline, PreviewPlayer } from './editor.js';
 import {showCapturedReview} from './dialog-chrome.js';
 import {VestaHomeView,physicalOutcome,setText} from './board-view.js';
+import {currentObservation,inlineScheduleReady} from './session.js';
 import './dashboard-card.js';
 import {actionIcon} from './action-icons.js';
 import { styles } from './styles.js';
@@ -143,6 +144,7 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.managePanel=new ManagePanel(this,this.historyPanel,this.schedulePanel);
     for(const dialog of [this.libraryPanel.library,this.libraryPanel.save,this.managePanel.dialog])
       dialog.addEventListener('close',()=>this.resumeEditorFallback());
+    this.libraryPanel.library.addEventListener('close',()=>this.syncBoardPublication());
     this.settingsPanel=new SettingsPanel(this);
     this.liveFavorite=new LiveBoardFavorite(this);
     this.update();
@@ -354,19 +356,14 @@ class VestaHomeWorkspace extends VestaHomeView {
     setText(this.notice,(physical?.noticeIsError&&physical.notice)||physicalOutcome(physical?.state)||note.notice||'');
     this.dashboardHandoff?.sync();
     q('[data-open-manage]').disabled=!note.canBrowse;
-    q('[data-schedule]').disabled=!note.canSchedule;
     this.updateLiveBoardAction();
-    const scheduled=this.schedulePanel?.scheduledMode;
-    this.send.disabled=scheduled?!this.schedulePanel.canSubmitInline(note):!note.canPublish;
-    this.syncPublicationLabels(this.currentBoardLabel);
   }
   syncLiveBoardConnectivity(){
     if(!this.current?.dataset)return;
     const note=this.notePlayground?.active?this.notePlayground:null;
-    const status=this.session?.state;
-    const observed=note?Boolean(note.visibleSnapshot):Boolean(status?.read_success&&this.session?.ready);
-    const stale=note?Boolean(note.visibleSnapshot&&note.currentReadFailed):status?.stale===true;
-    const virtual=note?!note.physicalTarget:status?.virtual===true;
+    const observed=note?note.visibleSnapshot:currentObservation(this.session);
+    const stale=observed&&(observed.stale||note?.currentReadFailed);
+    const virtual=note?!note.physicalTarget:this.session?.state?.virtual===true;
     const state=stale?'stale':!observed?'offline':virtual?'virtual':'connected';
     this.current.dataset.connectionState=state;
     this.current.title={stale:'Last observed board is stale',offline:'Board is unavailable',
@@ -616,18 +613,24 @@ class VestaHomeWorkspace extends VestaHomeView {
   }
   update() {
     if(!this.notePlayground?.active)super.update();
+    this.libraryPanel?.rotation?.syncObservation?.();
     this.dashboardHandoff?.sync();
     this.syncWorkspaceError();
     this.libraryPanel?.syncSaveAvailability();
     this.renderPreview();
     this.syncNotePlayground();
-    if(!this.send||this.notePlayground?.active)return;
+    this.syncBoardPublication();
+  }
+  syncBoardPublication(){
+    if(!this.send)return;
+    const note=this.notePlayground?.active?this.notePlayground:null;
+    const schedule=this.shadowRoot.querySelector('[data-schedule]');
+    if(schedule)schedule.disabled=!inlineScheduleReady(this,note);
     const scheduled=this.schedulePanel?.scheduledMode;
     this.syncPublicationLabels(this.currentBoardLabel);
-    const schedule=this.shadowRoot.querySelector('[data-schedule]');if(schedule)schedule.disabled=false;
-    this.setDisabled(this.send,scheduled?!this.schedulePanel.canSubmitInline(null):!this.session.canSend,
+    this.setDisabled(this.send,scheduled?!this.schedulePanel.canSubmitInline(note):!(note?note.canPublish:this.session.canSend),
       scheduled?'.publish-group .inline-schedule-date .schedule-calendar-field > button':undefined);
-    this.syncEditorTarget();
+    if(!note)this.syncEditorTarget();
   }
   renderPreview() {
     if (!this.preview || !this.draft || !this.capabilities) return;

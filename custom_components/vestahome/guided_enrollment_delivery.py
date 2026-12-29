@@ -9,7 +9,6 @@ from datetime import timedelta
 from homeassistant.auth.models import TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN
 
 from .gateway_management import GatewayManagement
-from .gateway_management_host import STATE_KEY as MANAGEMENT_KEY
 from .guided_enrollment import CLAIM_WAIT_SECONDS, GUIDED_TOKEN_PREFIX, EnrollmentRequestError
 from .guided_enrollment import STATE_KEY as ENROLLMENT_KEY
 from .guided_enrollment_crypto import _public, seal_credential, verify_claim
@@ -24,16 +23,13 @@ class EnrollmentDelivery:
 
     def _require(self, records, pending):
         hass = self._hass
-        manager = hass.data.get(MANAGEMENT_KEY)
-        computers = (
-            manager.computers if type(manager) is GatewayManagement and not manager.closed else None
-        )
+        manager = GatewayManagement.active(hass)
+        computers = manager.computers if manager is not None else None
         policy = computers.snapshot if computers is not None else None
         consent = pending.consent
         reviewer = hass.auth.async_get_refresh_token(consent.token)
         if (
-            hass.is_stopping
-            or hass.data.get(ENROLLMENT_KEY) is not records
+            hass.data.get(ENROLLMENT_KEY) is not records
             or not records.current(pending)
             or policy is None
             or policy["restore_pending"]

@@ -182,6 +182,25 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
                 with self.assertRaisesRegex(LibraryError, "publication_target_unavailable"):
                     await read
 
+    async def test_virtual_note_only_authorized_current_advances_observation(self):
+        from custom_components.vestahome.note_playground import NotePlayground
+        from tests.test_note_playground import MemoryStore, frame_with, publish_frame
+
+        events = []
+        store = MemoryStore()
+        self.library.note_playground = NotePlayground(store, activity=events.append)
+        target = dict(
+            collection=(await self.send("alice", "policy"))["collection"],
+            target=VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
+        )
+        await self.send("alice", "target_current", **target)
+        await publish_frame(NotePlayground(store), 0, frame_with("A"))
+        await self.send("alice", "target_observed", **target)
+        self.assertEqual(events, [])
+        await self.send("alice", "target_current", **target)
+        await self.send("alice", "target_current", **target)
+        self.assertEqual(events, ["observed"])
+
     async def test_paired_note_schedule_uses_owned_route_and_recovers_original(self):
         from datetime import UTC, datetime, timedelta
 
@@ -836,6 +855,7 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         self.assertEqual(self.library.service.state, "ready")
 
     async def test_restart_after_lost_merge_reply_reads_original_without_replaying_write(self):
+        self.forbid_collection_policy()
         await self.merge_interruption(committed=True)
 
     async def test_disconnect_before_merge_commit_rolls_back_and_restart_does_not_invent_receipt(
@@ -1223,6 +1243,7 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         self.assertEqual(item["ownership"]["creator_computer"], "alice")
 
     async def test_quiet_hours_v2_updates_are_admin_or_controller_only_with_original_lookup(self):
+        self.forbid_collection_policy()
         before, host = await self.seed_settings()
         proposed = before.document()["quiet_hours"]
         proposed["enabled"] = True

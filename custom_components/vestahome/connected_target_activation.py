@@ -81,11 +81,9 @@ async def activate(host, access, request, admission, fence, register):
         try:
             await scheduler.idle.wait()
             admission()
-            await host._call(access.check)
-            policy = await host._call(partial(host.repository.query, access, {"op": "policy"}))
-            if policy["collection"] != request["collection"]:
-                raise LibraryError("connected_library_changed")
-            context = (*loader.context(), policy["collection"])
+            verify = partial(host.repository.require_collection, access, request["collection"])
+            collection = await host._call(verify)
+            context = (*loader.context(), collection)
             async with loader.gate:
                 loader.current(admission, context)
                 state = await host._call(scheduler.store.snapshot)
@@ -136,6 +134,8 @@ async def activate(host, access, request, admission, fence, register):
                     fence.claim()
                     access.check()
 
+                await host._call(verify)
+                admission()
                 await host._call(
                     partial(
                         reconcile,

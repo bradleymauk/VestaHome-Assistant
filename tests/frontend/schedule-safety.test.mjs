@@ -46,7 +46,7 @@ for(const product of ['Note','Flagship'])for(const rotation of [false,true])test
     workspace.capabilities={note_boards:[physicalTarget]};
     workspace.notePlayground={active:true,canSchedule:true,canBrowse:true,generation:0,physicalTarget};
   }else{
-    workspace.entryId=native;workspace.capabilities={boards:[physicalTarget]};workspace.session={canSend:true};
+    workspace.entryId=native;workspace.capabilities={boards:[physicalTarget]};workspace.session={canSchedule:true};
   }
   const client=new ScheduleClient(()=>workspace._hass,new Set(['Blank','A']));
   const panel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,client,scheduledMode:true,
@@ -99,7 +99,7 @@ test('Default schedule time uses the scheduler zone, rounds up, and carries midn
 
 test('Inline Schedule submits the selected live board and refuses a target switch during the read',async()=>{
   const calls=[],local={value:'2027-01-01T12:00',reportValidity:()=>true},repeat={value:'weekly'};
-  const workspace={entryId:'selected-board',capabilities:{boards:[{entry_id:'selected-board'}]},_hass:{connection:{}},session:{canSend:true},isConnected:true,
+  const workspace={entryId:'selected-board',capabilities:{boards:[{entry_id:'selected-board'}]},_hass:{connection:{}},session:{canSchedule:true},isConnected:true,
     draft:new Draft({}),readTransition:()=>({strategy:'classic'}),update(){},error:{}};
   const page={state:'ready',store_id:identity,generation:'1'};
   const panel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,scheduledMode:true,epoch:0,dialog:{open:false},
@@ -127,7 +127,7 @@ test('Connected Playground schedule uses the admitted portable ID and rejects mi
     const workspace={entryId:native,capabilities:{boards:[board]},_hass:{connection:{connected:true},async callWS(command){
       const {op}=JSON.parse(command.payload);
       return {payload:JSON.stringify({version:2,result:op==='policy'?{collection:identity,policy_revision:'1',role:null,group:null}:{collection:identity,revision:'1',quiet_hours:quiet}})};
-    }},session:{canSend:true},isConnected:true,draft:new Draft({}),readTransition:()=>({}),update(){},error:{}};
+    }},session:{canSchedule:true},isConnected:true,draft:new Draft({}),readTransition:()=>({}),update(){},error:{}};
     const panel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,scheduledMode:true,epoch:0,dialog:{open:false},
       inlineFields:{local,repeat},client:{generation:0,pending:null,
         async list(){if(mode==='changed')board.shared_board=requestId;return {state:'ready',connected:true,store_id:identity,generation:'1',targets:[{id:mode==='wrong-target'?requestId:identity}]};},
@@ -140,7 +140,8 @@ test('Connected Playground schedule uses the admitted portable ID and rejects mi
 
 test('The shared inline Schedule controls retain separate mode, date and repeat for Note and Flagship',()=>{
   const toggle=()=>({attrs:{},getAttribute(key){return this.attrs[key];},setAttribute(key,value){this.attrs[key]=value;}});
-  const workspace={send:{},update(){},notePlayground:{active:false,canSchedule:true}};
+  const workspace={send:{},update(){},entryId:'desk',capabilities:{boards:[{entry_id:'desk'}]},
+    session:{canSchedule:true},notePlayground:{active:false,canSchedule:true}};
   const local={value:''},repeat={value:'once'},now=toggle(),schedule=toggle();
   const panel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,inlineDrafts:new Map(),inlineTiming:{dataset:{}},
     inlineFields:{local,repeat,now,schedule,calendar:{sync(){}},suggestedDate:()=> '2027-01-01T12:00'}});
@@ -206,7 +207,7 @@ for(const product of ['Flagship','Note'])test(product+' inline scheduling rechec
   const options={strategy:'column',step_size:1},sent=[];
   const note=product==='Note'?{active:true,physicalTarget:target,generation:1,canBrowse:true,canSchedule:true}:null;
   const workspace={entryId:target.entry_id,_hass:{connection:{},user:{id:'inline-admin'}},draft,notePlayground:note,
-    capabilities:{boards:note?[]:[target],note_boards:note?[target]:[]},session:{canSend:true},
+    capabilities:{boards:note?[]:[target],note_boards:note?[target]:[]},session:{canSchedule:true},
     readTransition:()=>options,isConnected:true,error:{},update(){}};
   const panel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,scheduledMode:true,epoch:0,dialog:{open:false},
     inlineFields:{local:{value:'2027-01-01T12:00',reportValidity:()=>true},repeat:{value:'once'}},

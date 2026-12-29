@@ -9,7 +9,7 @@ from .domain.board_save import BoardSaveIntent, NativeEdit
 from .domain.board_settings import BoardSettingsError
 from .domain.library import LibraryError
 from .execution_targets import capture
-from .physical_import import digest, native_owner
+from .native_board_configuration import digest, native_owner
 
 
 def _result(request, value, outcome, **details):

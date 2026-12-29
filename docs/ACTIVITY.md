@@ -104,11 +104,17 @@ Successful physical reads establish an in-memory observation baseline. First and
 unchanged reads are quiet; acknowledgements seed readback suppression. Physical
 verification reads do not become external-change entries. A later verified
 difference is described as a detected change, without inventing its publisher or
-original change time. Playground refreshes use the same baseline/own-write rule.
+original change time. Both Playgrounds use the same baseline and own-write
+suppression on refresh. A successful local publication seeds the baseline
+after commit. Inspecting Settings, reading an original outcome or requesting
+cached state does not advance it. Each board starts with a fresh baseline
+when its owner is created.
 Observation recording never increases polling frequency or creates a permanent
 subscription. Two consecutive failed physical reads after a successful baseline
 emit one connection-lost entry; the next success emits one restored entry.
 Single transient failures, startup baseline and shutdown do not emit transitions.
+Only physical boards offer connection triggers. A Playground has no provider
+connection to lose or restore.
 
 Rotation lifecycle notifications follow admitted/settled run evidence. Reopening
 a retained original does not emit another start or replay a publication. Member

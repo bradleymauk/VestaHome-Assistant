@@ -39,7 +39,6 @@ class InstallationRepository:
         self.database = LibraryDatabase(path)
         self._repository = None
         self._bound_repository = None
-        self._collection_id = None
         self._rotation_history_resolver = lambda: None
 
     def _read_catalog(self):
@@ -91,16 +90,12 @@ class InstallationRepository:
             selected = self._bound_repository or self._repository_for_catalog()
         with validation_section("library_snapshot"):
             metadata = selected.validate_startup()
-        if self._collection_id is not None and metadata.collection_id != self._collection_id:
-            selected._admitted = False
-            raise LibraryStorageError("invalid_library_store")
         if self._bound_repository is not None:
             # A revalidated generation can require a full refresh. Do not serve
             # deltas captured before the failed admission or external repair.
             with selected.peer_changes_lock:
                 selected.peer_changes.clear()
         self._bound_repository = selected
-        self._collection_id = metadata.collection_id
         self._repository = selected
         return metadata
 

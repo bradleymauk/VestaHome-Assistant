@@ -4,7 +4,7 @@ import {Draft} from './editor.js';
 import {sha256} from './sha256.js';
 import {captureBrowserAuthority} from './record-read-scope.js';
 import {settleReviewedOriginal,readOriginalCheckpoint,requireOriginalCheckpoint,forgetOriginalCheckpoint} from './original-checkpoint.js';
-import {BoardSession,accessLost,captureCurrentAdmission,dispatchReviewedBoard} from './session.js';
+import {BoardSession,accessLost,captureCurrentAdmission,noteObservation,dispatchReviewedBoard} from './session.js';
 
 // Match publication_originals.command_fingerprint for the direct Note route.
 // Current can verify the frame even after animation options have been discarded.
@@ -47,10 +47,11 @@ export class NotePlayground {
   get canRefresh() {return this.canBrowse&&!this.pending;}
   get isDirectPhysical() {return this.physicalTarget?.publication_mode==='direct';}
   get needsPhysicalBinding() {return this.physicalTarget?.publication_mode==='connected'&&!this.physicalTarget.shared_board;}
-  get canSchedule() {return this.canBrowse&&!this.currentReadFailed&&this.snapshot?.visible===true
-    &&(!this.physicalTarget||this.isDirectPhysical||Boolean(this.physicalTarget.shared_board));}
-  get canPublish() {return this.canRefresh&&this.canSchedule&&!this.original()
-    &&(!this.physicalTarget||Boolean(this.physicalSession?.canSend&&(this.isDirectPhysical||this.publicationClient())));}
+  get scheduleReady() {return this.canBrowse&&!this.currentReadFailed&&this.snapshot?.visible===true
+    &&!this.publishing&&!this.original()&&(!this.physicalTarget||Boolean(this.physicalSession?.canSchedule));}
+  get canSchedule() {return this.scheduleReady&&!this.needsPhysicalBinding;}
+  get canPublish() {return this.canRefresh&&this.canSchedule
+    &&(!this.physicalTarget||this.isDirectPhysical||Boolean(this.publicationClient()));}
   get visibleSnapshot() {return this.canBrowse&&this.snapshot?.visible===true?this.snapshot:null;}
   get canCopy() {return Boolean(this.visibleSnapshot);}
   get currentFrame(){
@@ -114,14 +115,10 @@ export class NotePlayground {
     this.pending=true;
     const session=this.physicalSession=new BoardSession(()=>{
       if(this.physicalSession!==session)return;
-      const state=admitted()?session.state:null;
       this.pending=this.publishing=session.busy;
-      this.currentReadFailed=!session.ready||!state?.read_success||state.stale;
-      if(!state)this.snapshot=undefined;
-      else if(!this.currentReadFailed&&state!==this.observedPhysical){
-        this.observedPhysical=state;
-        this.snapshot={bits:state.current.bits.flat(),visible:true,appearance:target.appearance};
-      }
+      const observation=admitted()?noteObservation(session,target.appearance,this.snapshot):null;
+      this.snapshot=observation?.snapshot;
+      this.currentReadFailed=!observation||observation.stale;
       this.notice=admitted()?session.notice:'';
       this.changed();
     });
@@ -139,7 +136,7 @@ export class NotePlayground {
 
   close() {
     this.physicalSession?.disconnect();
-    this.physicalSession=this.observedPhysical=null;
+    this.physicalSession=null;
     this.generation++;
     this.active=this.pending=this.publishing=false;
     this.snapshot=this.notice=undefined;
@@ -166,12 +163,16 @@ export class NotePlayground {
   }
 
   original(user=this.getHass()?.user?.id) {
+    return this.targetOriginal(this.physicalTarget,user);
+  }
+
+  targetOriginal(target,user=this.getHass()?.user?.id) {
     if(!user)return null;
-    if(this.physicalTarget){
-      const key=this.physicalOriginalKey(user);
+    if(target){
+      const key=this.physicalOriginalKey(user,target);
       if(!key)return null;
       const stored=this.originals.get(key)??readOriginalCheckpoint(key,1024);
-      if(stored?.target!==this.physicalTarget.shared_board||!validPublicationReceipt(stored,true))return null;
+      if(stored?.target!==target.shared_board||!validPublicationReceipt(stored,true))return null;
       this.originals.set(key,stored);
       return stored;
     }
@@ -276,8 +277,8 @@ export class NotePlayground {
     }
   }
 
-  physicalOriginalKey(user){
-    const target=this.physicalTarget?.shared_board;
+  physicalOriginalKey(user,board=this.physicalTarget){
+    const target=board?.shared_board;
     return target?`vestahome.physical-publication.${user}.${target}`:null;
   }
 

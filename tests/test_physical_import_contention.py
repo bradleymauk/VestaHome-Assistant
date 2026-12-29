@@ -5,7 +5,7 @@ import unittest
 from dataclasses import replace
 from unittest.mock import patch
 
-from custom_components.vestahome import physical_import
+from custom_components.vestahome import native_board_configuration, physical_import
 from custom_components.vestahome.board_settings_host import DATA_KEY
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.shared_settings import SharedSettingsError
@@ -119,7 +119,7 @@ class ImportContentionTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestC
         reviewed = await self.association_review()
         owner = self.hardware.hass.data[DATA_KEY]
         entered, release, closing_entered = asyncio.Event(), asyncio.Event(), asyncio.Event()
-        real_health = physical_import.native_healthy
+        real_health = native_board_configuration.native_healthy
         real_commit = self.importer.commit
         read = commit = None
         closing = asyncio.create_task(closing_entered.wait())
@@ -141,7 +141,7 @@ class ImportContentionTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestC
 
         try:
             with (
-                patch.object(physical_import, "native_healthy", after_health),
+                patch.object(native_board_configuration, "native_healthy", after_health),
                 patch.object(self.importer, "commit", after_commit),
             ):
                 commit = asyncio.create_task(self.commit(reviewed, credential=None))

@@ -130,16 +130,23 @@ export class RotationComposerLayout{
         if(button.disabled!==timingDisabled)button.disabled=timingDisabled;
     }
     this.footer.hidden=!editor.active||!browsing&&editor.host.hidden;this.footer.inert=Boolean(editor.opening);editor.owner.library.dataset.rotationComposing=String(!this.footer.hidden);
-    if(browsing){
-      const blocked=this.localDraftBlocked()||libraryWriteBlocked(editor.actionScope??editor.owner)||editor.refreshPending||Boolean(editor.pending)||!record?.available||minimum||!editor.browser.authorized();
-      const publish=this.footer.querySelector('[data-submit-rotation]'),schedule=this.footer.querySelector('[data-mode-schedule]');
-      const publishDisabled=blocked||!editor.target.value;
-      if(publish.disabled!==publishDisabled)publish.disabled=publishDisabled;
-      if(schedule.disabled!==blocked)schedule.disabled=blocked;
-    }
+    this.syncPublication();
     for(const selector of ['save','submit-rotation','mode-schedule']){const button=this.footer.querySelector('[data-'+selector+']');button.title=minimum?ROTATION_LABELS.RotationMinimum:selector==='save'?ROTATION_LABELS.SaveRotationHeading:'';if(minimum)button.setAttribute('aria-describedby',this.minimum.id);else button.removeAttribute('aria-describedby');}
     for(const row of editor.carousel.host.querySelectorAll('[data-occurrence]'))row.setAttribute('aria-keyshortcuts','Alt+ArrowLeft Alt+ArrowRight Delete');
     if(!editor.active)this.menu.close(false);
+  }
+  syncPublication(){
+    const editor=this.editor,browsing=editor.active&&editor.rotationsNav?.open;
+    const record=browsing?editor.browser?.records.get(editor.savedSelect.value):null;
+    const blocked=!editor.active||libraryWriteBlocked(editor.actionScope??editor.owner)||editor.refreshPending||editor.pending
+      ||(browsing?this.localDraftBlocked()||!record?.available||!editor.browser.authorized():false)
+      ||(browsing?record?.definition.entries.length??0:editor.entries.length)<2||!editor.target.value
+      ||editor.directRotation&&editor.nativeHeld;
+    const scheduleDisabled=Boolean(blocked||!editor.canScheduleTarget);
+    const publishDisabled=editor.scheduleMode?scheduleDisabled:Boolean(blocked||editor.directRotation&&!editor.canPublishNativeTarget);
+    const publish=this.footer.querySelector('[data-submit-rotation]'),schedule=this.footer.querySelector('[data-mode-schedule]');
+    if(publish.disabled!==publishDisabled)publish.disabled=publishDisabled;
+    if(schedule.disabled!==scheduleDisabled)schedule.disabled=scheduleDisabled;
   }
   close(){this.menu.close(false);this.clearDrag();}
   restoreDraftTiming(){if(!this.draftTiming)return;this.footer.querySelector('[data-frequency]').value=this.draftTiming.frequency;this.footer.querySelector('[data-duration]').value=this.draftTiming.duration;this.draftTiming=null;}

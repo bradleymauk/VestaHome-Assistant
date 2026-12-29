@@ -18,10 +18,10 @@ from custom_components.vestahome.connected_library_wire import parse as parse_co
 from custom_components.vestahome.domain.configuration import ConnectionDraft
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.history_installation import HistoryInstallation
+from custom_components.vestahome.native_board_configuration import configuration_admission
 from custom_components.vestahome.physical_import import (
     OPTION,
     PhysicalBoardImport,
-    configuration_admission,
     reserve_flow,
     take_flow,
 )
@@ -616,7 +616,8 @@ class PhysicalImportTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCas
             return True
 
         with patch(
-            "custom_components.vestahome.physical_import.native_healthy", replace_during_check
+            "custom_components.vestahome.native_board_configuration.native_healthy",
+            replace_during_check,
         ):
             held = await self.send("alice", "physical_board_import_original", **request)
         self.assertEqual(held["status"], "held")

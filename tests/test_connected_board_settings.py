@@ -46,6 +46,7 @@ class ConnectedBoardSettingsTests(ConnectedLibraryFixture, unittest.IsolatedAsyn
         )
 
     async def test_room_catalog_is_current_admin_metadata_without_initializing_settings(self):
+        self.forbid_collection_policy()
         self.setup_settings()
         owner = self.library.connected_board_settings
         data = dict(

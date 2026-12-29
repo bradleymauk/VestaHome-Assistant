@@ -8,6 +8,7 @@ from .domain.assistant_playground import (
 )
 from .domain.history import NOTE_HISTORY_TARGET
 from .domain.library import LibraryError
+from .domain.publication import PublishStatus, ReadbackStatus
 from .domain.scheduling import ScheduleError
 from .target_roster import capture_roster, resolve_coordinator
 
@@ -103,9 +104,9 @@ class VirtualNoteExecutionTarget:
         ):
             raise LibraryError("publication_target_unavailable")
 
-    async def check_visible(self, library):
+    async def check_visible(self, library, *, refresh=None):
         self.check(library, None)
-        snapshot = await self.owner.snapshot()
+        snapshot = await self.owner.snapshot(refresh=refresh)
         self.check(library, None)
         if not snapshot["visible"]:
             raise LibraryError("publication_target_unavailable")
@@ -142,6 +143,20 @@ class ScheduleDestination:
     virtual: bool = False
     note: VirtualNoteExecutionTarget | None = None
 
+    def check_schedule_write(self):
+        """Check the reviewed board on the loop, including at the SQLite commit fence."""
+        self.check()
+        self.require_settled()
+
+    def require_settled(self):
+        # The coordinator owns sends from other clients too. A running schedule
+        # must still be able to settle its own delivery, and Hide can pause it.
+        if (
+            getattr(self.coordinator, "publish_status", None) == PublishStatus.SENDING
+            or getattr(self.coordinator, "readback_status", None) == ReadbackStatus.PENDING
+        ):
+            raise ScheduleError("target_unavailable")
+
     def check(self):
         """Loop-only. A Hide followed by Show also retires the original review."""
         self.check_binding()
@@ -176,12 +191,10 @@ class ScheduleDestination:
         return self.identity == identity
 
 
-async def review_schedule_destination(library, identity, *, roster=None, reviewed_note=None):
-    """Resolve the connected identity or a native entry before dispatch to the worker."""
-    target = await capture_schedule_binding(
-        library, identity, roster=roster, reviewed_note=reviewed_note
-    )
-    target.check()
+async def review_schedule_write(library, identity, *, roster=None):
+    """Admit new timing or Resume on a native or connected destination."""
+    target = await capture_schedule_binding(library, identity, roster=roster)
+    target.check_schedule_write()
     return target
 
 

@@ -174,7 +174,7 @@ async def _note_request(
             _, _, current = capture_native_publication_context(hass, standalone_only=True)
         admission()
         if operation is None:
-            result = await owner.snapshot()
+            result = await owner.snapshot(refresh=admission)
             result = result | {"name": owner.display_name}
         else:
             result = await native_virtual_note_publication(

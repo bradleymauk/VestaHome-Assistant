@@ -17,7 +17,7 @@ import {RotationNavigation} from './rotation-navigation.js';
 import {publicationControls} from './publication-controls.js';
 import {RotationCarousel,rotationTransition,rotationStepper} from './rotation-components.js';
 import {validateRotation} from './rotation-definition.js';
-import {createUuid,directPublication,readOriginalCheckpoint,requireOriginalCheckpoint,forgetOriginalCheckpoint} from './original-checkpoint.js';
+import {createUuid,readOriginalCheckpoint,requireOriginalCheckpoint,forgetOriginalCheckpoint} from './original-checkpoint.js';
 import {currentReadSettled,validateCurrentState} from './session.js';
 import {exchangeSchedulePayload,validScheduleId} from './connected-schedule-reader.js';
 import {savedFeedback,showCapturedReview} from './dialog-chrome.js';
@@ -136,18 +136,28 @@ export class RotationEditor{
       (this.directFlagship.entry_id===this.target.value?this.directFlagship:null):this.directFlagship;
     return selected?.publication_mode==='direct'&&!selected.virtual?selected:null;
   }
-  nativeTargetReady(schedule){
-    const note=this.directNote,target=this.nativeTarget,workspace=this.owner.workspace;
-    if(!target||workspace.isConnected===false||workspace._hass?.connection?.connected===false)return false;
-    if(!note)return workspace.entryId===target.entry_id&&workspace.session?.entryId===target.entry_id&&workspace.session.canSend;
-    if(target.entry_id===note.physicalTarget?.entry_id)return schedule?note.canSchedule:note.canPublish;
-    // An alternate Note borrows no readiness or publication hold from the
-    // active editor. Its fenced read and original belong to the picked device.
-    return Boolean(note.available&&target.publication_mode==='direct'&&this.targetPreview.noteSnapshot(target)?.visible
-      &&!directPublication(workspace._hass,target.entry_id,this.product).pending());
+  get canScheduleTarget(){
+    const workspace=this.owner.workspace;
+    if(!this.target.value||workspace.isConnected===false||workspace._hass?.connection?.connected===false)return false;
+    if(!this.note){
+      const target=this.targetPreview?.native();
+      return Boolean(target&&workspace.entryId===target.entry_id&&workspace.session?.entryId===target.entry_id
+        &&workspace.session.canSchedule);
+    }
+    const note=workspace.notePlayground,target=this.physicalNote;
+    if(!target&&this.target.value!==VIRTUAL_NOTE_PLAYBACK_TARGET_ID)return false;
+    // Rotation activation can register a connected target. Its observation
+    // and pending publication still belong to that exact device.
+    if(this.targetPreview.usesActiveNotePreview(target))return note.scheduleReady;
+    return Boolean(note.available&&!note.targetOriginal(target)&&this.targetPreview.alternateReady(target));
   }
-  get canScheduleNativeTarget(){return this.nativeTargetReady(true);}
-  get canPublishNativeTarget(){return this.nativeTargetReady(false);}
+  get canPublishNativeTarget(){return Boolean(this.nativeTarget&&this.canScheduleTarget);}
+  get nativeHeld(){return Boolean(this.nativeOriginal()||this.nativeOriginal(this.nativeOriginalKey('stop')));}
+  syncObservation(){
+    if(!this.active)return;
+    this.targetPreview.update();
+    this.layout?.syncPublication?.();
+  }
   get physicalNoteBinding(){
     if(!this.physicalNote)return null;
     const board=workspaceTarget(this.owner.workspace,this.physicalNote.entry_id,'Note');
@@ -155,9 +165,20 @@ export class RotationEditor{
   }
   get publicationCollection(){return this.scopePage?.authority?.collection??this.scopePage?.collection??this.navigation?.collection;}
   get publicationKey(){
+    return this.publicationKeyFor(this.publicationCollection,this.product,this.note?this.physicalNote?.entry_id:undefined,this.target?.value);
+  }
+  publicationKeyFor(collection,product,entry,target){
     const workspace=this.owner.workspace,hass=workspace._hass??workspace.hass;
-    return 'vestahome.rotation-publication.'+JSON.stringify([hass?.user?.id,this.publicationCollection,this.product,
-      this.physicalNote?.entry_id,this.target?.value]);
+    return 'vestahome.rotation-publication.'+JSON.stringify([hass?.user?.id,collection,product,entry,target]);
+  }
+  hasPublicationHold(board,collection){
+    if(this.nativeOriginal(this.nativeOriginalKey('start',board))||this.nativeOriginal(this.nativeOriginalKey('stop',board)))return true;
+    const product=board.product??'Flagship',note=product==='Note';
+    const target=note&&board.virtual?VIRTUAL_NOTE_PLAYBACK_TARGET_ID:board.shared_board??board.id;
+    const scope=collection??this.publicationCollection??this.client?.originalCollection;
+    if(!scope||!target)return false;
+    const key=this.publicationKeyFor(scope,product,note&&!board.virtual?board.entry_id:undefined,target);
+    return validRotationReference(this.rotationOriginals?.get(key)??readOriginalCheckpoint(key),scope,target);
   }
   get pending(){
     if(!this.owner.workspace)return null;
@@ -551,18 +572,8 @@ export class RotationEditor{
     q(this.owner.library,'.library-detail').hidden=this.active;
     if(this.active)for(const button of this.owner.library.querySelectorAll('footer [data-load],footer [data-delete],footer [data-owned-copy]'))button.hidden=true;
     const refreshing=!!this.refreshPending;
-    if(!browsing||!this.layout){
-      const publishDisabled=libraryWriteBlocked(this.actionScope)||refreshing||!!this.pending
-        ||(direct&&(!this.canScheduleNativeTarget||Boolean(this.nativeOriginal()||this.nativeOriginal(this.nativeOriginalKey('stop')))))
-        ||(direct&&!this.scheduleMode&&!this.canPublishNativeTarget)
-        ||this.entries.length<2||!this.target.value;
-      for(const selector of ['submit-rotation','mode-schedule']){
-        const button=rotationControl(this,'[data-'+selector+']');
-        if(button.disabled!==publishDisabled)button.disabled=publishDisabled;
-      }
-    }
     const stop=this.stopButton;
-    if(stop){stop.hidden=!direct;stop.disabled=!direct||this.owner.working||Boolean(this.nativeOriginal()||this.nativeOriginal(this.nativeOriginalKey('stop')));}
+    if(stop){stop.hidden=!direct;stop.disabled=!direct||this.owner.working||this.nativeHeld;}
     rotationControl(this,'[data-check-original-publication]').hidden=!direct&&!this.pending;
     rotationControl(this,'[data-acknowledge]').hidden=direct||!this.pending;
     const blocked=libraryWriteBlocked(this.actionScope);
@@ -578,7 +589,7 @@ export class RotationEditor{
     this.navigation?.sync(!canReadLibraryPresentation(this.actionScope)||refreshing&&!retainControls&&!browseCatalog);
     this.browser?.sync({layout:false});
     this.categories?.sync();
-    this.layout?.sync();this.targetPreview?.update();
+    this.targetPreview?.update();this.layout?.sync();
     rotationControl(this,'[data-save]').disabled=blocked||refreshing||this.entries.length<2;
     if(this.addCurrent){
       for(const selector of ['save','rotation-delete']){
@@ -740,7 +751,7 @@ export class RotationEditor{
   }
   useHistory(read,current,options){return new RotationHistoryTransfer(this).load(read,current,options);}
   setPublicationMode(schedule){
-    if(this.owner?.working)return;
+    if(this.owner?.working||schedule&&(!this.canScheduleTarget||this.pending||this.directRotation&&this.nativeHeld))return;
     this.scheduleMode=schedule;
     const timing=this.layout?.scheduleTiming;
     if(timing){
@@ -751,6 +762,7 @@ export class RotationEditor{
     rotationControl(this,'[data-mode-now]').setAttribute('aria-pressed',String(!schedule));
     rotationControl(this,'[data-mode-schedule]').setAttribute('aria-pressed',String(schedule));
     rotationControl(this,'[data-submit-rotation]').textContent=schedule?UI_LABELS.ScheduleHeading:UI_LABELS.PublishNow;
+    this.layout?.syncPublication?.();
   }
   useSaved(read,current){return new RotationHistoryTransfer(this).load(read,current,{preserveSavedIdentity:true});}
   async delete(){
@@ -774,18 +786,18 @@ export class RotationEditor{
     if(capture&&this.directRotation)return;
     const source=capture?{identity:capture.id,revision:capture.revision}:null;
     const timing=this.layout?.scheduleTiming,panel=this.owner.workspace.schedulePanel;
-    if(!timing||!panel||!this.scheduleMode||(capture?.definition.entries.length??this.entries.length)<2||this.pending||!this.target.value||!timing.local.reportValidity())return;
+    if(!timing||!panel||!this.scheduleMode||(capture?.definition.entries.length??this.entries.length)<2||this.pending||!this.canScheduleTarget||!timing.local.reportValidity())return;
     const definition=structuredClone(capture?.definition??this.definition()),signature=JSON.stringify(definition),local=timing.local.value,repeat=timing.repeat.value;
     const rotationPrivate=capture?capture.private===true:this.saved?.private===true||this.copyMetadata?.private===true
       ||definition.entries.some(entry=>this.occurrencePresentation?.get(entry.id)?.private===true);
     return this.run(async check=>{
       const direct=this.directRotation,directTarget=this.nativeTarget,selection=this.targetSelectionRevision;
-      if(direct&&(!this.canScheduleNativeTarget||!directTarget
-        ||this.nativeOriginal()||this.nativeOriginal(this.nativeOriginalKey('stop'))))return;
+      if(!this.canScheduleTarget||direct&&(!directTarget||this.nativeHeld))return;
       const target=direct?directTarget.entry_id:await this.activateTarget(check);check();
       const valid=()=>{check();if(panel!==this.owner.workspace.schedulePanel||!this.scheduleMode||this.pending
         ||selection!==this.targetSelectionRevision
-        ||direct&&(!this.directRotation||this.nativeTarget?.entry_id!==directTarget.entry_id||!this.canScheduleNativeTarget)
+        ||!this.canScheduleTarget||direct!==this.directRotation
+        ||direct&&(this.nativeTarget?.entry_id!==directTarget.entry_id||this.nativeHeld)
         ||target!==this.target.value||local!==timing.local.value||repeat!==timing.repeat.value
         ||(capture?this.directRotation||!this.savedPublicationCurrent(capture,source.revision)
           ||signature!==JSON.stringify(capture.definition)
@@ -884,8 +896,8 @@ export class RotationEditor{
       this.sync();
     });
   }
-  nativeOriginalKey(intent='start'){
-    const user=this.owner.workspace._hass?.user,target=this.nativeTarget;
+  nativeOriginalKey(intent='start',target=this.nativeTarget){
+    const user=this.owner.workspace._hass?.user;
     return user?.is_admin===true&&user.id&&target
       ?'vestahome.native-rotation.'+JSON.stringify(intent==='start'?[user.id,target.entry_id]:[user.id,target.entry_id,intent]):null;
   }

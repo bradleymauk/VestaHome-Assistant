@@ -1,6 +1,8 @@
 import { validateMessage, TRANSITIONS } from './editor.js';
 import {captureBrowserAuthority} from './record-read-scope.js';
 import {directPublication} from './original-checkpoint.js';
+import {workspaceTarget} from './board-identity.js';
+import {noteBoardIdentity} from './note-board-settings.js';
 
 export const accessLost=code=>['unauthorized','not_admin','auth_invalid','board_visibility_changed','not_found','forbidden'].includes(code);
 
@@ -63,9 +65,46 @@ export function validateCurrentState(state, values, product) {
   return bits;
 }
 
+export function publicationInFlight(state){
+  return state?.publish_status==='sending'||state?.readback_status==='pending';
+}
+
+// Manage can choose a board outside the workspace. Do not borrow an unrelated
+// stream or an original from the editor that happened to open the dialog.
+export function schedulePublicationPending(workspace,board,collection){
+  const note=board.product==='Note'?workspace.notePlayground:null;
+  const session=board.product==='Note'?note?.physicalSession:workspace.session;
+  return Boolean((session?.entryId===board.entry_id&&publicationInFlight(session?.state))
+    ||directPublication(workspace._hass,board.entry_id,board.product??'Flagship').pending()
+    ||note?.targetOriginal?.(board.virtual?null:board)
+    ||workspace.libraryPanel?.rotation?.hasPublicationHold?.(board,collection));
+}
+
+export function inlineScheduleReady(workspace,note){
+  if(!(note??workspace.session)?.canSchedule)return false;
+  const board=note&&!note.physicalTarget?noteBoardIdentity(note.snapshot)
+    :workspaceTarget(workspace,note?note.physicalTarget.entry_id:workspace.entryId,note?'Note':'Flagship');
+  return Boolean(board&&!schedulePublicationPending(workspace,board));
+}
+
 export function currentReadSettled(state){
-  return state?.read_success===true&&state.stale===false
-    &&state.publish_status!=='sending'&&state.readback_status!=='pending';
+  return state?.read_success===true&&state.stale===false&&!publicationInFlight(state);
+}
+
+// A retained frame is display evidence only. Status-only updates (including
+// failures with identical bits) must reach every consumer of this stream.
+export function currentObservation(session){
+  const state=session?.state;
+  if(!session?.ready||!state||session.connection?.connected===false||session.authority&&!session.authority(session.hass))return null;
+  return {stale:state.stale===true||state.read_success===false,last_observed_at:state.last_observed_at};
+}
+
+export function noteObservation(session,appearance,previous){
+  const observed=currentObservation(session);
+  const stale=!observed||observed.stale;
+  const snapshot=stale?(session.state?previous:undefined)
+    :{bits:session.state.current.bits.flat(),visible:true,appearance};
+  return {snapshot,stale};
 }
 
 // Own one stream. A delayed subscription, old callback or send response cannot
@@ -184,6 +223,7 @@ export class BoardSession {
   get canSend() {
     return this.ready && this.authority?.(this.hass) && this.connection?.connected !== false && !this.busy && !this.pendingPublication && currentReadSettled(this.state);
   }
+  get canSchedule(){return this.canSend;}
   async refresh(confirmMissing=null,{cached=false,recover=null}={}) {
     if (this.busy || !this.authority?.(this.hass) || this.connection?.connected === false) return false;
     const {generation}=this;

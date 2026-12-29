@@ -39,6 +39,7 @@ class CatalogRepository:
         self.database, self.text = LibraryDatabase(path), text
         self.new_id, self.now = new_id, now
         self._admitted = False
+        self._collection_id = None
         self._default_rotation_history = HistoryInstallation(
             self.database._path.with_name(PUBLICATION_DATABASE)
         )
@@ -50,18 +51,25 @@ class CatalogRepository:
     def _refresh_scopes(self, records):
         return ("library",)
 
+    def _require_bound_collection(self, metadata, *, admission=False):
+        if self._collection_id == metadata.collection_id:
+            return
+        if admission:
+            if self._collection_id is not None:
+                raise LibraryStorageError("invalid_library_store")
+            return
+        raise LibraryError("connected_library_changed")
+
     def _transaction(
         self,
         operation,
         *,
         write=False,
-        startup=False,
-        recover=False,
         before_commit=None,
         rotation=False,
     ):
         _off_loop()
-        if not startup and not self._admitted:
+        if not self._admitted:
             raise LibraryStorageError("catalog_startup_required")
         if before_commit is not None and not write:
             raise LibraryError("invalid_operation")
@@ -69,7 +77,7 @@ class CatalogRepository:
             from .rotation_storage import HISTORY_ALIAS, admit_history, attach_history
 
             with policy_stage("sql_open"), validation_section("sql_open"):
-                connection = self.database._connect(readonly=not (write or recover))
+                connection = self.database._connect(readonly=not write)
             with closing(connection):
                 rotation_history = self._rotation_history() if rotation else None
                 marker_id = None
@@ -86,23 +94,15 @@ class CatalogRepository:
                         )
                     connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 try:
-                    if recover:
-                        connection.execute("PRAGMA query_only=ON")
-                    if startup or marker_id:
-                        # Startup validates the whole store. Attached execution can write
-                        # registration or retirement evidence before catalog admission.
+                    if marker_id:
+                        # Attached execution can write registration or retirement
+                        # evidence before catalog admission.
                         with policy_stage("metadata"):
                             metadata = self.database._metadata(
                                 connection, integrity=False, expected_version=self.schema_version
                             )
+                        self._require_bound_collection(metadata)
                         records = self._records(connection, metadata.generation)
-                        catalog = records
-                    else:
-                        catalog = CatalogRecords(
-                            connection, self.text, records_factory=self._records, now=self.now
-                        )
-                        metadata, records = catalog.metadata, catalog.records
-                    if marker_id:
                         admit_history(
                             connection,
                             rotation_history,
@@ -115,8 +115,13 @@ class CatalogRepository:
                             from .rotation_run_records import reconcile_source_retirements
 
                             reconcile_source_retirements(records)
-                        if not startup:
-                            catalog = CatalogRecords.from_records(records, self.text, now=self.now)
+                        catalog = CatalogRecords.from_records(records, self.text, now=self.now)
+                    else:
+                        catalog = CatalogRecords(
+                            connection, self.text, records_factory=self._records, now=self.now
+                        )
+                        metadata, records = catalog.metadata, catalog.records
+                        self._require_bound_collection(metadata)
                     result = operation(catalog)
                     if records.changed:
                         connection.execute(
@@ -141,16 +146,7 @@ class CatalogRepository:
                     if connection.in_transaction:
                         connection.execute("ROLLBACK")
                     raise
-        except sqlite3.Error as error:
-            if (
-                startup
-                and not recover
-                and getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_READONLY_ROLLBACK
-            ):
-                self.database._admit_journal_recovery(expected_version=self.schema_version)
-                return self._transaction(operation, startup=True, recover=True)
-            raise LibraryStorageError("library_unavailable") from None
-        except OSError:
+        except sqlite3.Error, OSError:
             raise LibraryStorageError("library_unavailable") from None
 
     def _before_commit(self, _connection):
@@ -160,18 +156,52 @@ class CatalogRepository:
         """Private synthetic lost-reply seam, only after COMMIT."""
 
     def validate_startup(self):
+        _off_loop()
         self._admitted = False
-        metadata = self._transaction(
-            self._validate_records,
-            startup=True,
-        )
+        metadata = self._validate_snapshot(startup=True)
+        self._collection_id = metadata.collection_id
         self._admitted = True
         return metadata
 
+    def validate_publication(self):
+        """Verify the admitted collection without restarting it under other readers."""
+        _off_loop()
+        if not self._admitted:
+            raise LibraryStorageError("catalog_startup_required")
+        try:
+            return self._validate_snapshot()
+        except LibraryStorageError:
+            self._admitted = False
+            raise
+
+    def _validate_snapshot(self, *, startup=False, recover=False):
+        try:
+            with policy_stage("sql_open"), validation_section("sql_open"):
+                connection = self.database._connect(readonly=not recover)
+            with closing(connection):
+                if recover:
+                    connection.execute("PRAGMA query_only=ON")
+                connection.execute("BEGIN")
+                metadata = self._validate_connection(connection)
+                connection.execute("COMMIT")
+                return metadata
+        except sqlite3.Error as error:
+            if (
+                startup
+                and getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_READONLY_ROLLBACK
+            ):
+                self.database._admit_journal_recovery(expected_version=self.schema_version)
+                return self._validate_snapshot(recover=True)
+            raise LibraryStorageError("library_unavailable") from None
+        except OSError:
+            raise LibraryStorageError("library_unavailable") from None
+
     def _validate_connection(self, connection):
-        metadata = self.database._metadata(
-            connection, integrity=False, expected_version=self.schema_version
-        )
+        with policy_stage("metadata"):
+            metadata = self.database._metadata(
+                connection, integrity=False, expected_version=self.schema_version
+            )
+        self._require_bound_collection(metadata, admission=True)
         return self._validate_records(self._records(connection, metadata.generation))
 
     def _validate_records(self, records):

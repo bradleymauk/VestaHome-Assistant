@@ -4,10 +4,10 @@ import {libraryError} from './library-client.js';
 import {installBoardTargetPicker,workspaceTargets} from './board-identity.js';
 import {friendlyDateTime} from './date-display.js';
 import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID,noteSnapshotFrame} from './note-board-settings.js';
-import {captureCurrentAdmission} from './session.js';
+import {BoardSession,captureCurrentAdmission,currentObservation,noteObservation} from './session.js';
 
-// Borrow the main page's exact native target and current session. No polling,
-// extra subscription or name-based correspondence is introduced.
+// Reuse the workspace stream for its exact device. Only an independently
+// selected physical Note needs its own stream for the selection lifetime.
 export class RotationTargetPreview{
   constructor(editor){
     this.editor=editor;const label=editor.target.parentElement;label.classList.add('rotation-target');if(label.firstChild?.nodeType===3)label.firstChild.remove();
@@ -106,7 +106,7 @@ export class RotationTargetPreview{
     const observation=this.directObservation(target);
     if(!observation){editor.syncCurrentSource?.();return;}
     const epoch=editor.epoch,selection=editor.targetSelectionRevision;
-    const session=editor.note?workspace.notePlayground.physicalSession:workspace.session;
+    const session=this.observationSession(target);
     const current=captureCurrentAdmission(session??workspace.notePlayground,workspace._hass,()=>workspace._hass);
     const signature=JSON.stringify(observation);
     // The draft and the selected target may belong to different devices.
@@ -114,12 +114,17 @@ export class RotationTargetPreview{
     this.reviewedCurrent=()=>{
       if(editor.epoch!==epoch||editor.targetSelectionRevision!==selection||workspace!==editor.owner.workspace
         ||!current()||!editor.owner.library.open||editor.nativeTarget?.entry_id!==target.entry_id
-        ||session!==(editor.note?workspace.notePlayground.physicalSession:workspace.session)
+        ||session!==this.observationSession(target)
         ||this.directObservation(editor.nativeTarget)!==observation||JSON.stringify(observation)!==signature)return null;
       return editor.note?noteSnapshotFrame(observation.bits):observation;
     };
     editor.syncCurrentSource?.();
   });}
+  observationSession(target){
+    const {editor}=this,workspace=editor.owner.workspace;
+    if(!editor.note)return workspace.session;
+    return this.usesActiveNotePreview(target)?workspace.notePlayground.physicalSession:this.noteObservation?.session;
+  }
   directObservation(target){
     const {editor}=this,workspace=editor.owner.workspace;
     if(!target||target.entry_id!==editor.target.value||workspace.isConnected===false
@@ -139,8 +144,19 @@ export class RotationTargetPreview{
   }
   updateVisual(){
     if(!this.editor.active||!this.editor.owner.library.open){this.clear();return;}
-    if(this.editor.note){this.updateNote();return;}
     this.synchronizeChoices();
+    if(this.noteObservation&&!this.noteObservation.current())this.retireObservation();
+    if(this.editor.note){
+      const {editor}=this;
+      editor.target.syncSelectionPicker?.();
+      const target=this.selectedNote(),choice=target??this.noteChoices().find(row=>row.virtual&&this.key(row)===editor.target.value);
+      const snapshot=choice&&this.noteSnapshot(target);
+      const session=this.observationSession(target);
+      const status=snapshot?.visible&&(target?currentObservation(session)
+        :{stale:this.usesActiveNotePreview(target)&&editor.owner.workspace.notePlayground.currentReadFailed});
+      this.present(choice,session,status,status?noteSnapshotFrame(snapshot.bits):null);
+      return;
+    }
     const editor=this.editor,workspace=editor.owner.workspace,board=this.native(),session=workspace.session;
     if(board)this.nativeEntry=board.entry_id;
     else this.repairTarget();
@@ -149,40 +165,40 @@ export class RotationTargetPreview{
     if(editor.active&&!this.selecting&&currentKey&&Array.from(editor.target.options).some(option=>option.value===currentKey)&&editor.target.value!==currentKey){editor.target.value=currentKey;return this.update();}
     this.editor.target.syncSelectionPicker?.();
     const liveState=board&&workspace.isConnected!==false&&workspace._hass?.connection?.connected!==false
-      &&workspace.entryId===board.entry_id&&session?.entryId===board.entry_id&&session?.ready?session.state:null;
+      &&workspace.entryId===board.entry_id&&session?.entryId===board.entry_id?currentObservation(session):null;
+    this.present(board,session,liveState,liveState?session.state.current:null);
+  }
+  present(board,session,liveState,frame){
+    const {editor}=this,workspace=editor.owner.workspace;
     const checkedAt=liveState?.last_observed_at;
     // Presentation reuse only: resolve the exact native target and current
     // session on every pass. Include content rather than object identity so an
     // in-place state/display update cannot leave a stale private preview.
     const capture={session,connection:workspace._hass?.connection,checkedAt,signature:JSON.stringify([
       workspace.entryId,editor.target.value,board?.entry_id,board?.shared_board,board?.name,board?.virtual,
-      session?.entryId,session?.ready,session?.state?.current,session?.state?.stale,
+      session?.entryId,session?.ready,frame,board?.appearance,
       workspace.isConnected,workspace._hass?.connection?.connected,
       editor.owner.metadata?.display,workspace.specialBit,workspace.values?.has([...board?.name||''][0]?.toUpperCase())])};
+    capture.stale=liveState?.stale;
     if(this.capture&&this.capture.session===capture.session&&this.capture.connection===capture.connection&&this.capture.signature===capture.signature){
-      if(liveState&&this.capture.checkedAt!==checkedAt){
+      if(liveState&&(this.capture.checkedAt!==checkedAt||this.capture.stale!==capture.stale)){
         this.showCurrentStatus(board,liveState.stale,checkedAt);
-        this.capture.checkedAt=checkedAt;
+        this.capture=capture;
       }
       return;
     }
     this.resetVisual(board);
     if(!liveState){this.status.textContent=ROTATION_LABELS.LiveTargetUnavailable;this.capture=capture;return;}
-    editor.owner.board(this.preview,liveState.current);const initial=[...board.name][0]?.toUpperCase();if(editor.owner.renderer&&workspace.values)editor.owner.renderer(this.bit,[workspace.values.has(initial)?initial:'Blank'],editor.owner.metadata.display);
+    editor.owner.board(this.preview,frame);
+    const initial=[...board.name][0]?.toUpperCase();
+    if(!editor.note&&editor.owner.renderer&&workspace.values)editor.owner.renderer(this.bit,[workspace.values.has(initial)?initial:'Blank'],editor.owner.metadata.display);
     this.showCurrentStatus(board,liveState.stale,checkedAt);
     this.capture=capture;
   }
-  updateNote(){
-    const {editor}=this;
-    this.synchronizeChoices();
-    editor.target.syncSelectionPicker?.();
-    const target=this.selectedNote(),choice=target??this.noteChoices().find(row=>row.virtual&&this.key(row)===editor.target.value);
-    const snapshot=choice&&this.noteSnapshot(target);
-    const signature=JSON.stringify([editor.target.value,choice?.name,choice?.virtual,snapshot?.visible,snapshot?.revision,snapshot?.bits,snapshot?.stale,snapshot?.last_observed_at]);
-    if(this.capture?.note===true&&this.capture.signature===signature)return;
-    this.resetVisual(choice);this.capture={note:true,signature};
-    if(snapshot?.visible){editor.owner.board(this.preview,noteSnapshotFrame(snapshot.bits));this.showCurrentStatus(choice,snapshot.stale,snapshot.last_observed_at);}
-    else this.status.textContent=ROTATION_LABELS.LiveTargetUnavailable;
+  alternateReady(target){
+    const observation=this.noteObservation;
+    return Boolean(observation?.current()&&observation.snapshot?.visible
+      &&(!target||observation.session?.entryId===target.entry_id&&observation.session.canSchedule));
   }
   noteSnapshot(target){
     const workspace=this.editor.owner.workspace;
@@ -204,12 +220,24 @@ export class RotationTargetPreview{
       &&note===workspace.notePlayground&&admitted()&&editor.epoch===epoch&&editor.target.value===target&&editor.targetSelectionRevision===selection
       &&(physical?this.selectedNote()?.entry_id===physical.entry_id&&this.selectedNote()?.shared_board===physical.shared_board
         :target===VIRTUAL_NOTE_PLAYBACK_TARGET_ID&&this.noteChoices().some(row=>row.virtual));
-    this.noteObservation=null;
+    this.retireObservation();
     this.update();
     if(!current()||this.usesActiveNotePreview(physical))return;
+    if(physical){
+      const observation=this.noteObservation={current};
+      const session=observation.session=new BoardSession(()=>{
+        if(this.noteObservation!==observation)return;
+        if(!current()){this.retireObservation();return;}
+        observation.snapshot=noteObservation(session,physical.appearance,observation.snapshot).snapshot;
+        editor.syncObservation();
+      });
+      await session.connect(workspace._hass,physical.entry_id,note.values??workspace.values,{product:'Note'});
+      if(this.noteObservation===observation&&!current())this.retireObservation();
+      return;
+    }
     try{
       const snapshot=await editor.currentNote(()=>{if(!current())throw libraryError('library_session_changed');});
-      if(current()){this.noteObservation={current,snapshot};this.update();if(editor.directRotation)editor.sync();}
+      if(current()){this.noteObservation={current,snapshot};editor.syncObservation();}
     }catch{/* The editor draft remains available without a verified Current. */}
   }
   resetVisual(board){
@@ -217,5 +245,9 @@ export class RotationTargetPreview{
     this.name.textContent=board?.name??'';this.status.textContent='';
     this.dot.dataset.state='unavailable';this.dot.title=ROTATION_LABELS.LiveTargetUnavailable;this.dot.setAttribute('aria-label',this.dot.title);
   }
-  clear(){this.repair=null;this.repairScope=null;this.nativeEntry=null;this.noteObservation=this.reviewedCurrent=null;this.resetVisual(null);}
+  retireObservation(){
+    this.noteObservation?.session?.disconnect();
+    this.noteObservation=null;
+  }
+  clear(){this.repair=null;this.repairScope=null;this.nativeEntry=null;this.retireObservation();this.reviewedCurrent=null;this.resetVisual(null);}
 }

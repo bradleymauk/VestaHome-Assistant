@@ -185,15 +185,11 @@ class ConnectedLibraryRepository(CatalogRepository):
         operation,
         *,
         write=False,
-        startup=False,
-        recover=False,
         before_commit=None,
         access=None,
         rotation=False,
         command=None,
     ):
-        if startup:
-            return super()._transaction(operation, startup=True, recover=recover)
         if type(access) is not AccessContext or (write and not callable(before_commit)):
             raise LibraryError("connected_unauthorized")
         with execution_stage("entry_authority"):
@@ -806,6 +802,20 @@ class ConnectedLibraryRepository(CatalogRepository):
 
             return self._run_authorized_transaction(query, access, write=False, before_commit=None)
 
+    def require_collection(
+        self, access, expected, *, error=LibraryError, mismatch="connected_library_changed"
+    ):
+        """Verify a retained binding on its worker without projecting the actor's policy."""
+        try:
+            collection = self.query(access, {"op": "binding"})["collection"]
+        except LibraryError as changed:
+            if changed.code != "connected_library_changed":
+                raise
+            raise error(mismatch) from None
+        if collection != expected:
+            raise error(mismatch)
+        return collection
+
     def query(self, access, request):
         def read(catalog):
             if request["op"] == "get":
@@ -907,6 +917,8 @@ class ConnectedLibraryRepository(CatalogRepository):
 
     def _query(self, catalog, access, request):
         op = request["op"]
+        if op == "binding":
+            return dict(collection=catalog.metadata.collection_id)
         if op in {"categories", "items"}:
             return self._query_board_page(catalog, access, request)
         if op == "library_peer_delta":
@@ -948,12 +960,6 @@ class ConnectedLibraryRepository(CatalogRepository):
                 policy_revision=str(access.revision),
                 generation=generation,
                 **counts,
-            )
-        if op == "binding":
-            return dict(
-                collection=catalog.connection.execute(
-                    "SELECT collection_id FROM collection"
-                ).fetchone()[0]
             )
         if op == "policy":
             policy = dict(

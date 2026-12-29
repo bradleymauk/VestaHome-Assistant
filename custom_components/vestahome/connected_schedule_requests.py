@@ -55,12 +55,6 @@ async def capture_schedule_policy(library, connected, settings, admission, colle
     return reviewed
 
 
-def require_schedule_collection(connected, access, collection):
-    policy = connected.repository.query(access, {"op": "policy"})
-    if policy["collection"] != collection:
-        raise ScheduleError("connected_library_changed")
-
-
 def capture_scheduled_actor(authority, roles, entry):
     """Require positive controller approval or the current linked computer at execution."""
     ownership = entry["ownership"]
@@ -191,9 +185,10 @@ class ConnectedScheduleRequests:
         if owner is None or scheduler is None or scheduler.closed:
             raise LibraryError("schedules_unavailable")
         collection = request["collection"]
-        await self.connected._call(
-            partial(require_schedule_collection, self.connected, access, collection)
+        verify = partial(
+            self.connected.repository.require_collection, access, collection, error=ScheduleError
         )
+        await self.connected._call(verify)
         change = request["op"] in ("schedule_change", "schedule_retime", "schedule_reauthorize")
         original_read = request["op"] == "schedule_original"
         if original_read:
@@ -261,7 +256,7 @@ class ConnectedScheduleRequests:
             snapshot = connected_note_snapshot(
                 result, request["op"], access, roles, target_name=target_name
             )
-            access.check()
+            verify()
             return snapshot
 
         response = await self.connected._call(project)

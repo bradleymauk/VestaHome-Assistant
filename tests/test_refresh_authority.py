@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from custom_components.vestahome import refresh_authority
 from custom_components.vestahome.gateway_client_host import _CLIENT_KEY, _Client
-from custom_components.vestahome.gateway_management_host import STATE_KEY
+from custom_components.vestahome.gateway_management import STATE_KEY, GatewayManagement
 from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.library_host import DATA_KEY
 from custom_components.vestahome.refresh_observation import (
@@ -81,7 +81,8 @@ class RefreshAuthorityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.closed, [True])
 
     async def test_resumed_computer_reuses_exact_grant_without_controller_or_management_scope(self):
-        manager, grants = SimpleNamespace(closed=False), []
+        manager = GatewayManagement(SimpleNamespace(host=None, owner=object()))
+        grants = []
         grant = SimpleNamespace(check=lambda: grants.append("checked"))
         client = SimpleNamespace(
             principal=self.principal,
@@ -106,7 +107,17 @@ class RefreshAuthorityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.actors[-1].client, "alice")
         self.assertFalse(self.actors[-1].controller)
         self.assertFalse(self.restore_flags[-1])
-        self.assertEqual(grants, ["checked"])
+        self.assertEqual(grants, ["checked", "checked"])
+        original = self.connected._call
+
+        async def replaced(*args, **kwargs):
+            await original(*args, **kwargs)
+            self.hass.data[STATE_KEY] = GatewayManagement(manager.sessions)
+
+        self.connected._call = replaced
+        with self.assertRaisesRegex(ValueError, "connected_unauthorized"):
+            await authorize()
+        self.hass.data[STATE_KEY] = manager
         close()
         self.assertEqual(self.closed, [])
         holder.active = False
@@ -194,7 +205,7 @@ class RefreshRestoreTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTestC
             with self.assertRaises(ValueError):
                 await self.send("controller", "policy")
 
-            manager = SimpleNamespace(closed=False)
+            manager = GatewayManagement(SimpleNamespace(host=None, owner=object()))
             client = SimpleNamespace(
                 principal=principal,
                 _resumed_client="alice",

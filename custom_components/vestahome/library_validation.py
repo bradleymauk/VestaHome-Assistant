@@ -33,11 +33,7 @@ def _rows(connection, sql):
 def validate(records, *, catalog_text):
     """Admit the role-bound Library's single installed schema."""
     from . import connected_board_deletions, connected_board_savers
-    from .connected_library_schema import (
-        OPERATION_PRODUCT_VERSION,
-        connected_statements,
-        validate_connected,
-    )
+    from .connected_library_schema import connected_statements, validate_connected
     from .library_catalog_schema import catalog_statements
     from .owned_merge_schema import STATEMENTS, present
     from .owned_merge_schema import validate as validate_merge
@@ -71,12 +67,7 @@ def validate(records, *, catalog_text):
         )
         expected += extensions(connection, check_deadline)
         with validation_section("base"):
-            result = _validate(
-                records,
-                check_deadline,
-                expected,
-                OPERATION_PRODUCT_VERSION,
-            )
+            result = _validate(records, check_deadline, expected)
         from .library_tag_records import validate as validate_tags
 
         validate_tags(records, check_deadline)
@@ -96,7 +87,7 @@ def validate(records, *, catalog_text):
         connection.set_progress_handler(None, 0)
 
 
-def _validate(records, check_deadline, expected, version):
+def _validate(records, check_deadline, expected):
     from .library_records import category_metadata_fields
 
     connection = records.connection
@@ -110,7 +101,10 @@ def _validate(records, check_deadline, expected, version):
         (len(expected) + 1,),
     ).fetchall()
     _require(len(objects) == len(expected) and {row[0] for row in objects} == set(expected))
-    LibraryDatabase._metadata(connection, expected_version=version)
+    # The same snapshot already supplied header, Saved and generation checks.
+    # Verify integrity here under the validation deadline. Positions below
+    # also certify the active category count.
+    LibraryDatabase._integrity(connection)
     singleton, collection, generation, rank, count, sequence = connection.execute(
         "SELECT * FROM collection"
     ).fetchone()

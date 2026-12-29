@@ -1243,6 +1243,13 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
                 query=lambda _access, _request: {"collection": collection}, _transaction=transaction
             ),
         )
+        from custom_components.vestahome.connected_library_repository import (
+            ConnectedLibraryRepository,
+        )
+
+        host.repository.require_collection = ConnectedLibraryRepository.require_collection.__get__(
+            host.repository
+        )
         access = SimpleNamespace(check=lambda: None, verified_roles=lambda: {})
         captured = SimpleNamespace(
             access=access, request={"collection": collection, "op": "history_list"}
@@ -1639,21 +1646,123 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
             published["receipt"],
         )
 
-        state_writes = []
-        write_state = NoteHistoryStore._write_state
-
-        def count_writes(connection, state, data):
-            before = connection.total_changes
-            write_state(connection, state, data)
-            state_writes.append(connection.total_changes - before)
-
         snapshot = await reopened.snapshot()
-        with patch.object(NoteHistoryStore, "_write_state", staticmethod(count_writes)):
-            edited = await reopened.set_preferences(snapshot["revision"], visible=True)
+        edited = await reopened.set_preferences(snapshot["revision"], visible=True)
         self.assertTrue(edited["visible"])
         self.assertEqual((await reopened.review_visibility(owner, lambda: None))[2], False)
-        self.assertEqual(state_writes, [1])
         self.assertEqual((await reopened.snapshot())["frame"], frame)
+
+    async def test_same_frame_publications_keep_distinct_revision_domains_across_backup(self):
+        import sqlite3
+
+        from custom_components.vestahome import content_backup, note_history_store
+        from custom_components.vestahome.history_publication import publish_playground
+        from custom_components.vestahome.library_installation import InstallationRepository
+        from custom_components.vestahome.native_playground_authority import access
+        from custom_components.vestahome.virtual_board_current import read_flagship
+        from tests.test_history_repository import capture
+
+        note = await self.reopen()
+        library = InstallationRepository(self.path.with_name("library.sqlite3"))
+        await self.execute(library._create_catalog)
+        await self.execute(library.validate_startup)
+        writes = set()
+        connect = self.history._connect
+
+        def trace(action, table, column, database, _source):
+            if (
+                database == "main"
+                and table in ("virtual_board_current", "state")
+                and action in (sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_INSERT)
+            ):
+                writes.add((table, column))
+            return sqlite3.SQLITE_OK
+
+        def traced(*, readonly):
+            connection = connect(readonly=readonly)
+            connection.set_authorizer(trace)
+            return connection
+
+        def publish(record, previous):
+            repo = library.repository
+            return publish_playground(
+                self.history, repo, record, previous, previous, access=access(repo)
+            )
+
+        with patch.object(self.history, "_connect", side_effect=traced):
+            # A blank default has no durable Flagship row until the first publication.
+            await self.execute(publish, capture(0, source="playground"), 0)
+            self.assertIn(("virtual_board_current", None), writes)
+            writes.clear()
+            same = capture(2, source="playground")
+            with patch.object(self.history, "_before_commit", side_effect=OSError("rollback")):
+                with self.assertRaises(HistoryError):
+                    await self.execute(publish, same, 1)
+            self.assertEqual((await self.execute(self.history._run, read_flagship)).revision, 1)
+            writes.clear()
+            flagship = await self.execute(publish, same, 1)
+            self.assertEqual(
+                (flagship.revision, flagship.published_utc), (2, same.summary.published_utc)
+            )
+            history = {("state", "revision"), ("state", "content_hash")}
+            self.assertEqual(
+                writes,
+                history
+                | {
+                    ("virtual_board_current", "revision"),
+                    ("virtual_board_current", "published_utc"),
+                },
+            )
+            writes.clear()
+            self.assertEqual(await self.execute(publish, same, 1), flagship)
+            await note.change_schedule(
+                0,
+                "create",
+                datetime(2026, 12, 2, 12, tzinfo=UTC),
+                local="2026-12-02T12:01",
+                repeat="once",
+                timezone="UTC",
+                proposed=frame_with("A"),
+            )
+            hidden = await note.set_preferences(1, visible=False)
+            self.assertEqual(hidden["revision"], 2)
+            self.assertEqual((await note.schedules())["revision"], 2)
+            self.assertEqual((await note.set_preferences(2, visible=True))["revision"], 3)
+            self.assertFalse(writes)
+            request = {
+                "op": "publish_execute",
+                "operation": str(uuid4()),
+                "collection": str(uuid4()),
+                "revision": 3,
+                "frame": frame_with("Heart"),
+            }
+            await note.publication(request, ACTOR, admitted)
+            self.assertIn(("virtual_board_current", None), writes)
+            writes.clear()
+            repeated = request | {"operation": str(uuid4()), "revision": 4}
+            result = await note.publication(repeated, ACTOR, admitted)
+            self.assertEqual(writes, history)
+            self.assertEqual(result["revision"], 5)
+
+        note = await self.reopen()
+        self.assertEqual(await note.read(), (request["frame"], 5))
+        self.assertEqual(await self.execute(self.history._run, read_flagship), flagship)
+        recovered = await note.publication(repeated | {"op": "publish_original"}, ACTOR, admitted)
+        self.assertEqual(recovered, result)
+        self.assertEqual(len(await self.history_rows()), 4)
+
+        def verify_backup():
+            directory = self.path.with_name("backup")
+            expected = content_backup.backup(self.path.parent, directory)
+            self.assertEqual(content_backup.validate_backup(directory), expected)
+            owner = HistoryInstallation(directory / self.path.name)
+            self.assertEqual(owner.validate_startup().revision, 4)
+            self.assertEqual(owner.repository._run(read_flagship), flagship)
+            return owner.repository._run(note_history_store.read_note_state)
+
+        copied = await self.execute(verify_backup)
+        self.assertEqual((copied["revision"], copied["schedule_revision"]), (5, 3))
+        self.assertEqual(copied["frame"], request["frame"].to_data())
 
     async def test_fresh_row_store_preserves_the_original_across_reopen_and_dispatch(self):
         ledger = ScheduleStore(self.path)

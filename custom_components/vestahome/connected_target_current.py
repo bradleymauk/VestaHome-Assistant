@@ -31,15 +31,15 @@ async def read(host, access, request, admission, register_check):
 
     async def check():
         admitted()
-        policy = await host._call(
-            partial(host.repository.query, access, {"op": "policy"}), read=True
+        await host._call(
+            partial(host.repository.require_collection, access, request["collection"]), read=True
         )
         admitted()
-        if policy["collection"] != request["collection"]:
-            raise LibraryError("connected_library_changed")
 
     await check()
     identity = request["target"]
+    refresh = request["op"] == "target_current" and "operation" not in request
+    observation = None
     if identity == VIRTUAL_NOTE_PLAYBACK_TARGET_ID:
         target = review_virtual_note_target(library, identity, presentation=True)
         binding = partial(target.check, library, None)
@@ -49,11 +49,13 @@ async def read(host, access, request, admission, register_check):
         admitted()
         binding()
         frame, metadata = await _note_frame(target, recovering, binding)
+        if refresh:
+            observation = target.owner.observation
     else:
-        target, binding = await _coordinator(host, request, admitted)
+        target, binding = await _coordinator(host, request, admitted, refresh=refresh)
         frame, metadata = target.coordinator.data, {}
 
-    # Both virtual transports can advance while the closing policy read is on
+    # Both virtual transports can advance while the closing binding read is on
     # the worker. A reply must still describe the reviewed owner and revision.
     owner = target.coordinator
     revision = (
@@ -73,6 +75,10 @@ async def read(host, access, request, admission, register_check):
     # need the same final decision even without an enclosing check registry.
     current()
     register_check(current)
+    # Reading a Note snapshot alone has no effects. A superseded review must
+    # not advance the external-change baseline before the closing binding read.
+    if observation is not None:
+        observation.observed(frame)
     return dict(
         format=1,
         collection=request["collection"],
@@ -103,7 +109,7 @@ async def _note_frame(target, recovering, binding):
     return NoteMessage.from_data(snapshot["frame"]), {"note": note}
 
 
-async def _coordinator(host, request, admission):
+async def _coordinator(host, request, admission, *, refresh):
     library = host.library
     if library.shared_settings is None:
         loader = getattr(library, "connected_board_settings", None)
@@ -144,7 +150,7 @@ async def _coordinator(host, request, admission):
         target.check_current_binding(library, resolve, participant.host.current_bindings())
 
     check_binding()
-    if request["op"] == "target_current":
+    if refresh:
         await target.coordinator.async_request_refresh()
         admission()
         # Only a concurrent settings edit requires another profile read.

@@ -18,7 +18,6 @@ from .gateway_exchange import MAX_BYTES, read_document, read_pairing_review_reco
 from .gateway_identity import CoordinatorIdentity
 from .gateway_ledger import _document
 from .gateway_management import GatewayManagement
-from .gateway_management_host import STATE_KEY
 from .gateway_pairing_context import client_context
 from .gateway_pairing_context import read_request as read_context_request
 from .gateway_reconciliation import read_document as receipt_document
@@ -392,19 +391,11 @@ async def async_client(hass, connection, message, *, bind):
     ):
         error("invalid_format")
         return
-    manager = hass.data.get(STATE_KEY)
-    if type(manager) is not GatewayManagement or manager.closed or hass.is_stopping is not False:
+    manager = GatewayManagement.active(hass)
+    if manager is None:
         error("unavailable")
         return
-
-    def current(owner):
-        return (
-            owner is manager.owner
-            and hass.data.get(STATE_KEY) is manager
-            and not manager.closed
-            and hass.is_stopping is False
-        )
-
+    current = manager.admission(hass)
     holder = connection.subscriptions.get(_CLIENT_KEY)
     library = (
         hass.data.get(LIBRARY_KEY)

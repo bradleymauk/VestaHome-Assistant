@@ -65,7 +65,9 @@ def settle_publication(
         current = write_current(connection, state) if write_current is not None else None
         if replacement is not None:
             replaced = replacement.settle(connection)
-        if not captures and write_current is not None:
+        # With no captured History, only a changed virtual Current row affects
+        # the History digest. Note preferences have their own integrity check.
+        if not captures and current is not None:
             history._advance(connection, state, state.revision)
         for record in captures:
             expected = (
@@ -207,9 +209,9 @@ def publish_playground(
             raise HistoryError("invalid_history_publication")
     except OSError:
         raise HistoryError("history_unavailable") from None
-    # Full Library semantic admission precedes attachment. The same transaction
-    # then rechecks collection identity and schema before touching Current.
-    metadata = library.validate_startup()
+    # A matching generation cannot certify semantic integrity. Check the bound
+    # catalog without re-running startup or temporarily revoking other readers.
+    metadata = library.validate_publication()
 
     def attach(connection):
         # Current belongs to History in fresh installations. Keep only the

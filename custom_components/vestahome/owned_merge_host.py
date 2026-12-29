@@ -50,9 +50,13 @@ async def _request(host, captured, admission, claim):
     await host._call(access.check)
     if access.actor.controller:
         raise LibraryError("connected_unauthorized")
-    policy = await host._call(partial(host.repository.query, access, {"op": "policy"}))
-    if policy["collection"] != value["collection"]:
-        raise LibraryError("connected_policy_changed")
+    verify = partial(
+        host.repository.require_collection,
+        access,
+        value["collection"],
+        mismatch="connected_policy_changed",
+    )
+    await host._call(verify)
     if op == "merge_capabilities":
         result = dict(
             version=1,
@@ -104,7 +108,7 @@ async def _request(host, captured, admission, claim):
             _LOGGER.debug(
                 "Library merge %s (%s): store returned %s", op, value["kind"], safe_outcome
             )
-    await host._call(access.check)
+    await host._call(verify)
     admission()
     return json.dumps(dict(version=2, result=result), separators=(",", ":"))
 

@@ -66,6 +66,10 @@ for(const product of ['Flagship','Note']){
     assert.deepEqual(editor.occurrencePresentation.get(first.id),{id:first.id,board:id,private:true,synced:true,last_saver:item.last_saver});
     editor.scheduleMode=true;editor.layout.scheduleTiming={local:{value:'2027-01-01T12:00',reportValidity:()=>true},repeat:{value:'once'}};
     editor.activateTarget=async()=>editor.target.value;
+    const target={entry_id:'native',shared_board:editor.target.value,product,publication_mode:'connected'};
+    Object.assign(workspace,{entryId:target.entry_id,session:{entryId:target.entry_id,canSchedule:true},
+      capabilities:{boards:[target]},notePlayground:{physicalTarget:target,scheduleReady:true}});
+    editor.targetPreview=Object.assign(Object.create(RotationTargetPreview.prototype),{editor});
     let scheduled;
     workspace.schedulePanel={createRotationInline(payload,check,_control,_target,_source,privacy){check();scheduled={payload,privacy};}};
     await editor.schedule();
@@ -101,9 +105,15 @@ test('Add Current uses selected physical Note B through a held read and never fa
     const target=entry_id=>({entry_id,name:entry_id,publication_mode:'direct',product:'Note',virtual:false,visible:true});
     const a=target('a'),b=target('b');
     workspace.capabilities={note_boards:[a,b]};
-    workspace.notePlayground={physicalTarget:a,isDirectPhysical:true,available:true,canSchedule:false,canPublish:false,
+    workspace.notePlayground={physicalTarget:a,isDirectPhysical:true,available:true,scheduleReady:false,targetOriginal:()=>null,
       draft:{message:()=>frame('Note','A')},snapshot:{visible:true,bits:frame('Note','A').bits.flat()}};
-    workspace._hass.callWS=request=>{assert.deepEqual(request,{type:'vestahome/current',product:'Note',entry_id:'b'});return read.promise;};
+    workspace._hass.callWS=()=>assert.fail('An alternate observation cannot poll Current');
+    let observe;
+    Object.assign(workspace._hass.connection,{addEventListener(){},removeEventListener(){},
+      async subscribeMessage(update,request){
+        assert.deepEqual(request,{type:'vestahome/subscribe',product:'Note',entry_id:'b'});
+        observe=update;update({sequence:1,state:await read.promise});return ()=>{};
+      }});
     owner.board=(_,message)=>painted.push(message);
     editor.target.value='b';editor.addCurrent={};
     editor.targetPreview=Object.assign(Object.create(RotationTargetPreview.prototype),{editor,resetVisual(){},showCurrentStatus(){},status:{}});
@@ -112,7 +122,7 @@ test('Add Current uses selected physical Note B through a held read and never fa
     assert.equal(editor.addCurrent.disabled,true);assert.equal(button.disabled,false);
     editor.addNativeBoard(true);assert.equal(editor.entries.length,0);
     editor.addNativeBoard(false);assert.deepEqual(editor.entries[0].message,frame('Note','A'));
-    assert.equal(editor.canScheduleNativeTarget,false);assert.equal(editor.canPublishNativeTarget,false);
+    assert.equal(editor.canScheduleTarget,false);assert.equal(editor.canPublishNativeTarget,false);
     read.resolve({read_success:change!=='unavailable',stale:change==='stale',current:frame('Note','B'),
       publish_status:'idle',readback_status:change==='readback'?'pending':'idle'});await pending;
     if(change==='stream')workspace.notePlayground.generation=2;
@@ -122,8 +132,15 @@ test('Add Current uses selected physical Note B through a held read and never fa
     if(change==='offline')workspace._hass.connection.connected=false;
     editor.syncSourceActions();
     const accepted=change==='none'||change==='quiet-reselect';
-    assert.equal(editor.canScheduleNativeTarget,accepted,change);assert.equal(editor.canPublishNativeTarget,accepted,change);
+    assert.equal(editor.canScheduleTarget,accepted,change);assert.equal(editor.canPublishNativeTarget,accepted,change);
     assert.equal(editor.addCurrent.disabled,!accepted,change);
+    if(change==='readback'){
+      const state={current:frame('Note','B'),read_success:true,stale:false,publish_status:'acknowledged'};
+      observe({sequence:2,state:{...state,readback_status:'matched'}});
+      assert.equal(editor.canScheduleTarget,true);assert.equal(editor.addCurrent.disabled,false);
+      observe({sequence:3,state:{...state,readback_status:'pending'}});
+      assert.equal(editor.canScheduleTarget,false);assert.equal(editor.addCurrent.disabled,true);
+    }
     editor.addNativeBoard(true);assert.equal(editor.entries.length,accepted?2:1,change);
     if(accepted){
       assert.deepEqual(painted.at(-1),frame('Note','B'));

@@ -300,36 +300,43 @@ def _record(
     return True
 
 
-class BoardActivity:
-    """Read baselines and ACK suppression live only with their target coordinator."""
+class BoardObservation:
+    """Each target keeps a transient refresh baseline, seeded by its own commits."""
 
-    def __init__(self, hass, entry_id):
-        self.hass, self.entry_id = hass, entry_id
-        self.observation = None
-        self.health = None
-        self.failures = 0
+    def __init__(self, notify):
+        self._notify = notify
+        self._last_observation = None
 
     def acknowledged(self, message):
-        self.observation = message
+        self._last_observation = message
 
     def observed(self, message, *, suppress=False):
         if suppress:
             return
-        previous, self.observation = self.observation, message
+        previous, self._last_observation = self._last_observation, message
         if previous is not None and previous != message:
-            emit(self.hass, self.entry_id, "observed")
+            self._notify("observed")
+
+
+class BoardActivity(BoardObservation):
+    """The coordinator owns provider health independently of frame changes."""
+
+    def __init__(self, hass, entry_id):
+        super().__init__(lambda kind: emit(hass, entry_id, kind))
+        self.health = None
+        self.failures = 0
 
     def connection(self, success):
         if success:
             self.failures = 0
             if self.health is False:
-                emit(self.hass, self.entry_id, "connection_restored")
+                self._notify("connection_restored")
             self.health = True
         else:
             self.failures += 1
             if self.failures >= 2 and self.health is True:
                 self.health = False
-                emit(self.hass, self.entry_id, "connection_lost")
+                self._notify("connection_lost")
 
 
 def publication_activity_kind(outcome, source):

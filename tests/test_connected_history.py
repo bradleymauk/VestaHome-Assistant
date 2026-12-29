@@ -101,6 +101,7 @@ class ConnectedHistoryTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         return json.loads(result)["result"]
 
     async def test_list_and_point_are_read_only_portable_and_revision_bound(self):
+        self.forbid_collection_policy()
         page = await self.send()
         self.assertEqual(len(page["entries"]), 1)
         entry = page["entries"][0]

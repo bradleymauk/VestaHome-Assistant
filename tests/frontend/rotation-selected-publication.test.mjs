@@ -20,6 +20,9 @@ function fixture(storage=new Map()){
   const calls=[],capture={id:'saved',revision:'7',name:'Saved name',available:true,definition:{entries:[{id:'saved-one'},{id:'saved-two'}]}},status={textContent:'',setAttribute(){}},editor=Object.assign(Object.create(RotationEditor.prototype),{owner:{working:false,workspace:{_hass:{user:{id:'alice'}}},pageScope:{authority:{collection}}},entries:[{id:'draft-one'}],target:{value:board},savedSelect:{value:capture.id},host:{querySelector:()=>status},browser:{current:row=>row===capture},
     async run(action){this.owner.working=true;try{await action(()=>{if(this.retired)throw Error('retired');});}finally{this.owner.working=false;}},sync(){},definition(){assert.fail('Saved publication consumed editable draft');},async discoverPending(){},async activateTarget(){return this.target.value;},
     async request(op,args){calls.push({op,args});if(op==='schedules')return {collection,targets:[{id:board}]};if(op==='rotation_publish_prepare')return review=prepared(args);if(op==='rotation_publish_execute')return {...review,state:'running',first_acknowledged:true};}});
+  Object.assign(editor.owner.workspace,{entryId:'native',session:{entryId:'native',canSchedule:true},
+    capabilities:{boards:[{entry_id:'native',shared_board:board}]}});
+  editor.targetPreview=Object.assign(Object.create(RotationTargetPreview.prototype),{editor});
   return {editor,capture,calls};
 }
 
@@ -157,11 +160,11 @@ for(const product of ['Note','Flagship'])test(`A direct ${product} uses captured
   const target={entry_id:'native-'+product,product,publication_mode:'direct'};
   editor.entries=[];editor.active=true;editor.scheduleMode=true;editor.render=()=>{};
   editor.owner.noteLibraryOpener=product==='Note'?{}:null;editor.owner.boardPresentation={client:{}};
-  const note={isDirectPhysical:true,canSchedule:true,canPublish:true,physicalTarget:target,
+  const note={isDirectPhysical:true,scheduleReady:true,physicalTarget:target,
     draft:{message:()=>frame},snapshot:{visible:true,bits:frame.bits.flat()}};
   editor.owner.library={open:true};
   Object.assign(editor.owner.workspace,{notePlayground:note,entryId:target.entry_id,capabilities:{boards:[target]},
-    values:new Set(['Blank']),draft:{message:()=>frame},session:{ready:true,canSend:true,entryId:target.entry_id,state:{current:frame}}});
+    values:new Set(['Blank']),draft:{message:()=>frame},session:{ready:true,canSchedule:true,entryId:target.entry_id,state:{current:frame}}});
   editor.target.value=target.entry_id;
   editor.targetPreview=Object.assign(Object.create(RotationTargetPreview.prototype),{editor,updateVisual(){}});
   editor.targetPreview.update();
@@ -193,7 +196,7 @@ for(const product of ['Note','Flagship'])test(`A direct ${product} uses captured
 
 test('Rotation publication mode changes the primary action label without opening Schedule',()=>{
   const controls=new Map();for(const key of ['[data-mode-now]','[data-mode-schedule]','[data-submit-rotation]'])controls.set(key,{attributes:{},setAttribute(name,value){this.attributes[name]=value;}});
-  const editor=Object.assign(Object.create(RotationEditor.prototype),{host:{querySelector:selector=>controls.get(selector)}});
+  const {editor}=fixture();editor.host.querySelector=selector=>controls.get(selector);
   editor.setPublicationMode(true);assert.equal(editor.scheduleMode,true);assert.equal(controls.get('[data-submit-rotation]').textContent,'Schedule');assert.equal(controls.get('[data-mode-schedule]').attributes['aria-pressed'],'true');
   editor.setPublicationMode(false);assert.equal(controls.get('[data-submit-rotation]').textContent,'Publish');assert.equal(controls.get('[data-mode-now]').attributes['aria-pressed'],'true');
 });

@@ -307,7 +307,7 @@ class NativeActionTests(unittest.IsolatedAsyncioTestCase):
         if self.fail_at == op:
             self.user.is_admin = False
             admission()
-        if op == "policy":
+        if op == "binding":
             result = {"collection": self.collection}
         elif op == "targets":
             result = {"targets": [{"id": self.target_id}]}
@@ -348,7 +348,7 @@ class NativeActionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["outcome"], "published")
         self.assertEqual(
             [row["op"] for row in self.operations],
-            ["policy", "targets", "get", "publish_prepare", "publish_execute"],
+            ["binding", "targets", "get", "publish_prepare", "publish_execute"],
         )
         self.assertEqual(self.operations[-2]["source_id"], self.source_id)
         self.assertFalse(self.operations[-1]["confirmed"])
@@ -604,20 +604,40 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_registered_refresh_checks_exact_sibling_before_and_after_dispatch(self):
         from custom_components.vestahome.domain.history import NOTE_HISTORY_TARGET
+        from custom_components.vestahome.domain.message import LogicalMessage
         from custom_components.vestahome.library_host import DATA_KEY
+        from custom_components.vestahome.note_playground import NotePlayground
+        from tests.test_note_playground import MemoryStore, frame_with, publish_frame
 
         _, hass, entry, devices, _ = self.trigger_devices()
         handler = self.services["refresh_board"]
         admin = NS(is_admin=True, is_active=True)
         hass.auth = NS(async_get_user=AsyncMock(return_value=admin))
-        note = NS(visibility_epoch=1, snapshot=AsyncMock(return_value={"visible": True}))
+        store = MemoryStore()
+
+        def notify(kind, **details):
+            activity.emit(hass, NOTE_HISTORY_TARGET, kind, note=True, **details)
+
+        note = NotePlayground(store, activity=notify)
+        read = AsyncMock(wraps=store.async_load_current)
+        store.async_load_current = read
         hass.data[DATA_KEY] = NS(
             _stop_task=None,
             service=NS(backup_paused=False),
             connected_library=None,
             note_playground=note,
         )
-        primary = NS(virtual=True, async_request_refresh=AsyncMock(), last_update_success=True)
+        read_primary = AsyncMock(
+            return_value=NS(message=LogicalMessage.blank(), published_utc=None)
+        )
+        primary = virtual_fixture.playground_type()(
+            NS(
+                service=NS(history_configured=False, async_get_playground=read_primary),
+                async_start=AsyncMock(),
+            ),
+            target_id=entry.entry_id,
+            hass=hass,
+        )
         websocket = NS(
             _loaded_board=lambda _, key: (entry, primary) if key == entry.entry_id else None
         )
@@ -638,8 +658,8 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
 
         sibling = devices[NOTE_HISTORY_TARGET]
         self.assertEqual(await refresh(device_id=sibling.id), "refreshed")
-        note.snapshot.assert_awaited_once()
-        primary.async_request_refresh.assert_not_awaited()
+        read.assert_awaited_once()
+        read_primary.assert_not_awaited()
         self.assertEqual(await refresh(device_id=devices[entry.entry_id].id), "refreshed")
         self.assertEqual(await refresh(config_entry_id=entry.entry_id), "refreshed")
         self.assertEqual(await refresh(), "blocked")
@@ -649,18 +669,99 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await refresh(device_id="unknown"), "blocked")
         admin.is_admin = False
         self.assertEqual(await refresh(device_id=sibling.id), "blocked")
-        note.snapshot.assert_awaited_once()
+        read.assert_awaited_once()
         admin.is_admin = True
+        hass.bus.async_fire.assert_not_called()
+        await publish_frame(note, 0, frame_with("A"))
+        self.assertEqual(await refresh(device_id=sibling.id), "refreshed")
+        await publish_frame(NotePlayground(store), 1, frame_with("B"))
+        await note.snapshot()
+        await note.settings_snapshot()
+        hass.bus.async_fire.assert_not_called()
+        for _ in range(2):
+            self.assertEqual(await refresh(device_id=sibling.id), "refreshed")
+        read_primary.return_value = NS(
+            message=LogicalMessage([["Heart"] * 22 for _ in range(6)]), published_utc=None
+        )
+        for _ in range(2):
+            self.assertEqual(await refresh(device_id=devices[entry.entry_id].id), "refreshed")
+        self.assertEqual(
+            [call.args for call in hass.bus.async_fire.call_args_list],
+            [
+                (
+                    native_board_events.EVENT,
+                    dict(
+                        version=1,
+                        entry_id=NOTE_HISTORY_TARGET,
+                        config_entry_id=entry.entry_id,
+                        kind="observed",
+                    ),
+                ),
+                (native_board_events.EVENT, dict(version=1, entry_id="entry", kind="observed")),
+            ],
+        )
+        hass.bus.async_fire.reset_mock()
+        await publish_frame(NotePlayground(store), 2, frame_with("C"))
+        hass.data[DATA_KEY].note_playground = NotePlayground(store, activity=notify)
+        self.assertEqual(await refresh(device_id=sibling.id), "refreshed")
+        await publish_frame(NotePlayground(store), 3, frame_with("D"))
 
         async def retired():
             sibling.config_entries.clear()
-            return {"visible": True}
+            return await store.async_load()
 
-        note.snapshot.side_effect = retired
+        read.side_effect = retired
         self.assertEqual(await refresh(device_id=sibling.id), "blocked")
-        self.assertEqual(note.snapshot.await_count, 2)
-        self.assertEqual(primary.async_request_refresh.await_count, 2)
+        self.assertEqual(read_primary.await_count, 4)
         hass.bus.async_fire.assert_not_called()
+
+    async def test_connection_triggers_require_physical_read_evidence_for_either_product(self):
+        from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
+        from custom_components.vestahome.errors import CannotConnect
+        from tests.test_publish_action_adapters import coordinator_type
+
+        adapter, hass, entry, devices, attached = self.trigger_devices()
+        health = {"connection_lost", "connection_restored"}
+        for device in devices.values():
+            for kind in health:
+                config = dict(device_id=device.id, type=kind)
+                with self.assertRaises(ValueError):
+                    await adapter.async_validate_trigger_config(hass, config)
+                with self.assertRaises(ValueError):
+                    await adapter.async_attach_trigger(hass, config, "action", "info")
+        attached.assert_not_awaited()
+        device = devices[entry.entry_id]
+        entry.unique_id = "synthetic-physical"
+        for product, frame in (("Flagship", LogicalMessage.blank()), ("Note", NoteMessage.blank())):
+            entry.data = {"product": product}
+            triggers = await adapter.async_get_triggers(hass, device.id)
+            rules = {}
+            for item in triggers:
+                if item["type"] in health:
+                    await adapter.async_validate_trigger_config(hass, item)
+                    await adapter.async_attach_trigger(hass, item, "action", "info")
+                    rules[item["type"]] = attached.await_args.args[1]
+            self.assertEqual(set(rules), health)
+            send = AsyncMock()
+            read = AsyncMock(side_effect=[frame, CannotConnect(), CannotConnect(), frame, frame])
+            coordinator = coordinator_type(send, read)(hass, entry, object())
+            hass.bus.async_fire.reset_mock()
+            await coordinator._async_update_data()
+            for count in (0, 1):
+                with self.assertRaises(RuntimeError):
+                    await coordinator._async_update_data()
+                self.assertEqual(hass.bus.async_fire.call_count, count)
+            for _ in range(2):
+                await coordinator._async_update_data()
+            self.assertEqual(hass.bus.async_fire.call_count, 2)
+            for fired, kind in zip(
+                hass.bus.async_fire.call_args_list,
+                ("connection_lost", "connection_restored"),
+                strict=True,
+            ):
+                self.assertEqual(fired.args[0], rules[kind]["event_type"])
+                self.assertEqual(fired.args[1], {"version": 1, **rules[kind]["event_data"]})
+            send.assert_not_awaited()
 
     async def test_trigger_is_device_entry_scoped_and_uses_native_event_attachment(self):
         from custom_components.vestahome.board_native import register_playground_device
@@ -674,7 +775,15 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
         for target, device in devices.items():
             triggers = await adapter.async_get_triggers(hass, device.id)
             self.assertEqual(
-                {item["type"] for item in triggers}, publication | native_board_events.KINDS
+                {item["type"] for item in triggers},
+                publication
+                | {
+                    "observed",
+                    "schedule_skipped",
+                    "rotation_started",
+                    "rotation_completed",
+                    "rotation_interrupted",
+                },
             )
             for item in triggers:
                 self.assertEqual(await adapter.async_validate_trigger_config(hass, item), item)

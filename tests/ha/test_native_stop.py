@@ -54,7 +54,7 @@ async def native_stop(hass, playground, monkeypatch):
         check()
         op = json.loads(payload)["op"]
         calls.append(op)
-        if op == "policy":
+        if op == "binding":
             result = await original_request(actor, payload, check)
         elif op == "targets":
             await connected._call(lambda: connected.authority.capture(actor).check(), read=True)
@@ -156,7 +156,7 @@ async def test_native_stop_retains_originals_and_never_publishes(
     assert result["outcome"] == expected and result["retry_safe"] is False
     assert UUID(result["operation_id"]).int
     state.publish.assert_not_awaited()
-    assert state.calls == ["policy", "targets"]
+    assert state.calls == ["binding", "targets"]
     assert not state.library.service._gateway_fences
     assert not state.host.runtime.operations and not state.host.runtime.targets
     if original is None:
@@ -263,7 +263,7 @@ async def test_native_stop_postcommit_fault_stays_uncertain_without_replay(
             result = await stop(hass, playground, admin)
         assert result["outcome"] == "uncertain" and not result["retry_safe"]
         assert "reason" not in result
-        assert committed == [True] and state.calls == ["policy", "targets"]
+        assert committed == [True] and state.calls == ["binding", "targets"]
         retained = await state.host.call(state.store.original, original.id)
         assert retained.status == RunStatus.INTERRUPTED
         assert retained.revision == original.revision + 1
@@ -318,7 +318,7 @@ async def test_native_stop_cancelled_service_drains_committed_reply_before_gate_
     retained = await state.host.call(state.store.original, original.id)
     assert retained.status == RunStatus.INTERRUPTED
     assert retained.revision == original.revision + 1
-    assert state.calls == ["policy", "targets"]
+    assert state.calls == ["binding", "targets"]
     state.publish.assert_not_awaited()
     state.notices.assert_not_called()
     assert not state.library.service._gateway_fences

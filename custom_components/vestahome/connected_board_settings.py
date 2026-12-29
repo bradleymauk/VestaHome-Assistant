@@ -219,12 +219,10 @@ class ConnectedBoardSettings:
         register_check=lambda _check: None,
     ):
         async with self.gate:
-            policy = await self.library.connected_library._call(
-                partial(self.library.connected_library.repository.query, access, {"op": "policy"})
-            )
-            context = (*self.context(), policy["collection"])
-            if policy["collection"] != request["collection"]:
-                raise LibraryError("connected_library_changed")
+            host = self.library.connected_library
+            verify = partial(host.repository.require_collection, access, request["collection"])
+            collection = await host._call(verify)
+            context = (*self.context(), collection)
             self.current(admission, context)
             if request["op"] == "board_settings_rooms":
                 from .room_catalog import room_catalog
@@ -238,7 +236,7 @@ class ConnectedBoardSettings:
                 if reader is None:
                     raise LibraryError("shared_settings_unavailable")
                 result = room_catalog(reader(), context[2])
-                await self.library.connected_library._call(access.check)
+                await host._call(verify)
                 self.current(admission, context)
                 if (
                     self.rooms is not reader
@@ -317,7 +315,7 @@ class ConnectedBoardSettings:
                 if shared is None:
                     return None
             self.current(admission, context)
-            await self.library.connected_library._call(access.check)
+            await host._call(verify)
             native = frozenset(row["native"] for row in self.capture())
             bindings = participant.bindings()
             profiles = {row["board"] for row in shared.document()["boards"]}

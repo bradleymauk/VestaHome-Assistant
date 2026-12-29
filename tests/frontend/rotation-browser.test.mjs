@@ -21,8 +21,8 @@ test('Closing a Rotation menu restores focus only for the original current row',
 
 for(const product of ['Note','Flagship'])test(`Direct ${product} Rotation recovers the exact lost start reply without resending`,()=>withRecordDom(async()=>{
   const host=recordNode(),status=recordNode();status.dataset.rotationStatus='';host.append(status);
-  const target={entry_id:'direct-'+product,name:product,publication_mode:'direct',shared_board:id(408)};
-  const note={physicalTarget:target,isDirectPhysical:true,canPublish:true};
+  const target={entry_id:'direct-'+product,name:product,product,publication_mode:'direct',shared_board:id(408)};
+  const note={physicalTarget:target,isDirectPhysical:true,scheduleReady:true};
   const calls=[];
   const hass={user:{id:'rotation-owner',is_admin:true},connection:{connected:true},async callWS(wire){
     const payload=JSON.parse(wire.payload);calls.push(payload);
@@ -31,11 +31,11 @@ for(const product of ['Note','Flagship'])test(`Direct ${product} Rotation recove
   }};
   const editor=Object.assign(Object.create(RotationEditor.prototype),{
     owner:{noteLibraryOpener:product==='Note',boardPresentation:{},workspace:{_hass:hass,notePlayground:note,
-      entryId:target.entry_id,capabilities:{boards:[target]},session:{entryId:target.entry_id,canSend:true}}},
+      entryId:target.entry_id,capabilities:{boards:[target]},session:{entryId:target.entry_id,canSchedule:true}}},
     host,target:{value:target.entry_id},entries:[{},{}],definition:()=>({entries:[{},{}]}),
     run:work=>work(()=>{}),sync(){},
   });
-  const picker=Object.assign(Object.create(RotationTargetPreview.prototype),{editor});
+  const picker=editor.targetPreview=Object.assign(Object.create(RotationTargetPreview.prototype),{editor});
   assert.equal(picker.key(target),target.entry_id);
   await assert.rejects(editor.publish(),{code:'disconnected'});
   const operation=editor.nativeOriginal();

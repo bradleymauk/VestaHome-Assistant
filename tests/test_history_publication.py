@@ -2,7 +2,9 @@
 
 import asyncio
 import sqlite3
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
@@ -149,7 +151,7 @@ class HistoryPublicationTests(unittest.TestCase):
 
     def test_identity_change_between_admission_and_attach_is_rejected(self):
         history, library = self.stores()
-        validate = library.validate_startup
+        validate = library.validate_publication
 
         def replaced(validate=validate, library=library):
             metadata = validate()
@@ -157,11 +159,94 @@ class HistoryPublicationTests(unittest.TestCase):
                 connection.execute("UPDATE collection SET generation=generation+1")
             return metadata
 
-        with patch.object(library, "validate_startup", side_effect=replaced):
+        with patch.object(library, "validate_publication", side_effect=replaced):
             with self.assertRaisesRegex(HistoryError, "history_library_changed"):
                 self.publish(history, library, capture(source="playground"), 0, 0)
         self.assertEqual(history.list_metadata()[0].revision, 0)
         self.assertEqual(history._run(read_flagship).revision, 0)
+
+    def test_held_publication_admission_preserves_concurrent_binding_and_checks_metadata_once(self):
+        history, library = self.stores()
+        owner = library.validate_startup().collection_id
+        record = capture(source="playground")
+        entered, release = threading.Event(), threading.Event()
+        validate = library._validate_records
+        statements = []
+        connect = library.database._connect
+
+        def trace(*args, **kwargs):
+            connection = connect(*args, **kwargs)
+            if threading.current_thread() is not reader:
+                connection.set_trace_callback(statements.append)
+            return connection
+
+        def hold(records):
+            entered.set()
+            self.assertTrue(release.wait(5))
+            return validate(records)
+
+        reader = threading.current_thread()
+        with (
+            ThreadPoolExecutor(max_workers=1) as worker,
+            patch.object(library.database, "_connect", side_effect=trace),
+            patch.object(library, "_validate_records", side_effect=hold),
+        ):
+            for _ in range(2):
+                entered.clear()
+                release.clear()
+                statements.clear()
+                pending = worker.submit(self.publish, history, library, record, 0, 0)
+                try:
+                    self.assertTrue(entered.wait(5))
+                    self.assertEqual(library.require_collection(access(library), owner), owner)
+                finally:
+                    release.set()
+                self.assertEqual(pending.result().revision, 1)
+                self.assertEqual(
+                    sum("FROM collection c LEFT JOIN categories" in sql for sql in statements), 1
+                )
+                self.assertIn("PRAGMA quick_check(1)", statements)
+        self.assertEqual(history.list_metadata()[0].revision, 1)
+
+    def test_exact_replay_rejects_same_generation_corruption_even_with_clean_sqlite_checks(self):
+        history, library = self.stores()
+        record = capture(source="playground")
+        current = self.publish(history, library, record, 0, 0)
+        path = library.database._path
+        with closing(sqlite3.connect(path, autocommit=True)) as connection:
+            metadata = library.database._metadata(
+                connection, expected_version=library.schema_version
+            )
+            connection.execute("UPDATE categories SET name_key=x'00' WHERE name='Saved'")
+            self.assertEqual(
+                library.database._metadata(connection, expected_version=library.schema_version),
+                metadata,
+            )
+        with self.assertRaisesRegex(LibraryStorageError, "invalid_library_store"):
+            self.publish(history, library, record, 0, 0)
+        self.assertEqual(history._run(read_flagship), current)
+        self.assertEqual(history.list_metadata()[0].revision, 1)
+
+    def test_replay_rejects_another_valid_collection_then_accepts_verified_backup(self):
+        history, library = self.stores()
+        path = library.database._path
+        backup = path.with_name("verified.sqlite3")
+        expected = library.backup(backup)
+        record = capture(source="playground")
+        current = self.publish(history, library, record, 0, 0)
+        other = InstallationRepository(path.parent.parent / "other" / path.name)
+        self.assertNotEqual(other.validate_startup().collection_id, expected.collection_id)
+        path.write_bytes(other.database._path.read_bytes())
+        with self.assertRaisesRegex(LibraryStorageError, "invalid_library_store"):
+            self.publish(history, library, record, 0, 0)
+        with self.assertRaisesRegex(LibraryStorageError, "invalid_library_store"):
+            library.validate_startup()
+        path.write_bytes(backup.read_bytes())
+        with self.assertRaisesRegex(LibraryStorageError, "catalog_startup_required"):
+            self.publish(history, library, record, 0, 0)
+        self.assertEqual(library.validate_startup(), expected)
+        self.assertEqual(self.publish(history, library, record, 0, 0), current)
+        self.assertEqual(history.list_metadata()[0].revision, 1)
 
     def test_invalid_input_and_unadmitted_history_have_no_write(self):
         history, library = self.stores()

@@ -2,6 +2,7 @@
 
 EVENT = "vestahome_board_event"
 KEY = "vestahome_native_automations"
+CONNECTION_KINDS = ("connection_lost", "connection_restored")
 
 
 def device_scope(hass, device):
@@ -39,16 +40,24 @@ def event_scope(entry_id, target):
     return {"entry_id": target, "config_entry_id": entry_id}
 
 
-KINDS = frozenset(
-    {
-        "observed",
-        "schedule_skipped",
-        "rotation_started",
-        "rotation_completed",
-        "rotation_interrupted",
-        "connection_lost",
-        "connection_restored",
-    }
+def supports_trigger(hass, identity, kind):
+    """Only provider reads can report a change in connection health."""
+    from .const import CONF_PLAYGROUND
+
+    if kind not in CONNECTION_KINDS:
+        return True
+    owner, target = identity
+    entry = hass.config_entries.async_get_entry(owner)
+    return owner == target and entry is not None and entry.data.get(CONF_PLAYGROUND) is not True
+
+
+KINDS = (
+    "observed",
+    "schedule_skipped",
+    "rotation_started",
+    "rotation_completed",
+    "rotation_interrupted",
+    *CONNECTION_KINDS,
 )
 
 

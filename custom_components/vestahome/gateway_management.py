@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from dataclasses import dataclass, field
+from functools import partial
 from uuid import uuid4
 
 from .gateway_approvals import ApprovalError, check_admission
@@ -16,6 +17,7 @@ from .gateway_unpair_store import validate_unpair_review
 from .refresh_changes import changed
 
 _LOGGER = logging.getLogger(__name__)
+STATE_KEY = "vestahome_gateway_management"
 
 
 @dataclass(repr=False)
@@ -61,6 +63,21 @@ class GatewayManagement:
         self.activate_after_commit = None
         self._saving_unpair = False
         self._denial_generation = 0
+
+    @staticmethod
+    def active(hass):
+        """Resolve the installed owner only while it accepts new work."""
+        manager = hass.data.get(STATE_KEY)
+        if type(manager) is GatewayManagement and not manager.closed and hass.is_stopping is False:
+            return manager
+        return None
+
+    def owns(self, hass, owner):
+        return owner is self.owner and self.active(hass) is self
+
+    def admission(self, hass):
+        """Bind principal checks to this installation, even across an awaited reply."""
+        return partial(self.owns, hass)
 
     def _pairing(self):
         if self.checkpoint.occupied:

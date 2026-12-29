@@ -947,6 +947,27 @@ class ClientTransportTests(unittest.IsolatedAsyncioTestCase):
             self.connection.subscriptions, {self.principal._key: self.principal._notification}
         )
 
+    async def test_management_replaced_during_resume_retires_grant_and_reply(self):
+        frame = await self.prepare_resume()
+        await self.send()
+        count = len(self.responses)
+        self.entered.clear()
+        self.release.clear()
+        task = asyncio.create_task(self.send(frame))
+        try:
+            await asyncio.wait_for(self.entered.wait(), 2)
+            # Keep the same session owner. Only the installed manager changes.
+            self.hass.data[STATE_KEY] = GatewayManagement(self.sessions)
+        finally:
+            self.release.set()
+            await task
+        self.assertEqual(len(self.responses), count)
+        self.assertEqual(self.manager.clients, set())
+        self.assertEqual(self.sessions._sessions, {})
+        self.assertEqual(
+            self.connection.subscriptions, {self.principal._key: self.principal._notification}
+        )
+
     async def test_revocation_during_receipt_io_suppresses_private_reply(self):
         await self.commit()
         await self.coordinator.activate()

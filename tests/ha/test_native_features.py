@@ -60,7 +60,7 @@ async def native_carrier(hass, playground, monkeypatch):
         data = json.loads(payload)
         op = data["op"]
         state.calls.append(op)
-        if op == "policy":
+        if op == "binding":
             result = dict(collection=str(uuid4()))
         elif op == "targets":
             result = dict(targets=[dict(id=target)])

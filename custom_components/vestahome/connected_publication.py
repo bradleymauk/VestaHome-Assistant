@@ -162,11 +162,22 @@ class ConnectedPublication:
         ):
             raise LibraryError("publication_changed")
 
+    async def _check_collection(self, access, evidence, *, read=False):
+        await self.connected._call(
+            partial(
+                self.connected.repository.require_collection,
+                access,
+                evidence["collection"],
+                mismatch="connected_policy_changed",
+            ),
+            read=read,
+        )
+
     async def claim_execution(self, row, access, admission, confirmed):
         """Claim the same reviewed operation exactly once before either adapter writes."""
         self.check_target(row, admission)
-        await self.connected._call(access.check)
         receipt = row["receipt"]
+        await self._check_collection(access, receipt)
         try:
             self.check_target(row, admission)
             if receipt["state"] != "prepared":
@@ -230,7 +241,7 @@ class ConnectedPublication:
                 else dict(row["receipt"])
             )
             # A discarded role can still own a stored original. Delivery requires live authority.
-            await self.connected._call(access.check, read=True)
+            await self._check_collection(access, request, read=True)
             admission()
             return result
         receipt = row["receipt"]
@@ -444,15 +455,7 @@ class ConnectedPublication:
     async def prepare(self, access, request, admission):
         library = self.connected.library
         await self.connected._call(access.check)
-        if (
-            evaluate(
-                access.principal,
-                "Publish",
-                Resource("LibraryItem", access.principal.group),
-            )
-            != "Allowed"
-        ):
-            raise LibraryError("connected_unauthorized")
+        access.require_publication(scheduled=False)
         if library.shared_settings is None:
             loader = getattr(library, "connected_board_settings", None)
             if loader is None or await loader.load_existing() is None:
@@ -471,11 +474,7 @@ class ConnectedPublication:
             not virtual_note and (private is None or self.resolve is None)
         ):
             raise LibraryError("publication_target_unavailable")
-        policy = await self.connected._call(
-            partial(self.connected.repository.query, access, {"op": "policy"})
-        )
-        if policy["collection"] != request["collection"]:
-            raise LibraryError("connected_policy_changed")
+        await self._check_collection(access, request)
         binding = None if virtual_note else private.host.current_bindings()
         target = request["target"]
         document = value.document()

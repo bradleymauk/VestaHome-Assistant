@@ -35,6 +35,7 @@ class ConnectedTargetsTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         return await self.send(caller, "targets", collection=self.collection, **values)
 
     async def test_physical_and_virtual_share_one_credential_free_projection(self):
+        self.forbid_collection_policy()
         identity = assistant_playground_identity(self.value["coordinator"])
         virtual = AssistantPlaygroundTarget(identity, "native_virtual", "Degree")
         self.library.assistant_playground = lambda: virtual
@@ -216,7 +217,12 @@ class ConnectedTargetsTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
             NOTE_HISTORY_TARGET: ("playground", "Study"),
         }
         self.library.target_presentation = rooms.copy
-        for change in (*rooms, "product", "replacement", "role"):
+        repository = self.library.connected_library.repository
+        other = await self.worker(
+            partial(self.create_repository, self.directory / "other.sqlite3", self.text)
+        )
+        original = repository.database
+        for change in (*rooms, "product", "replacement", "collection", "role"):
 
             async def retire(change=change):
                 if change in rooms:
@@ -225,6 +231,8 @@ class ConnectedTargetsTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
                     self.target.product = "Note"
                 elif change == "replacement":
                     self.target = SimpleNamespace(closed=False)
+                elif change == "collection":
+                    repository.database = other.database
                 else:
                     state = await self.worker(self.roles.read)
                     await self.worker(
@@ -242,6 +250,7 @@ class ConnectedTargetsTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
             )
             with self.subTest(change=change), self.assertRaises(LibraryError):
                 await self.catalog(format=2)
+            repository.database = original
             self.target.product = "Flagship"
         self.assertEqual(self.sends, [])
 

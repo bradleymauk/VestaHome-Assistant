@@ -15,7 +15,6 @@ from .attribution_store import PUBLICATION_ACTOR
 from .connected_library_authority import ServerActor
 from .connected_library_commands import ConnectedCommands
 from .domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
-from .domain.connected_access import Resource, evaluate
 from .domain.connected_scheduling import QuietHoursConsent, quiet_from_shared
 from .domain.library import LibraryError
 from .domain.rotation_execution import RunError, RunRecord
@@ -117,16 +116,11 @@ class RotationBinding:
 
     def fresh(self, host, *, slot=None):
         self.check(host, slot=slot)
-        fresh = host.connected.authority.capture(self.access.actor)
+        fresh = self.access.execution_access(
+            host.connected.authority, changed=LibraryError("rotation_execution_changed")
+        )
         self.check(host, slot=slot)
-        if fresh.principal != self.access.principal or fresh.aliases != self.access.aliases:
-            raise LibraryError("rotation_execution_changed")
-        action = "Schedule" if self.scheduled else "Publish"
-        if (
-            evaluate(fresh.principal, action, Resource("LibraryItem", fresh.principal.group))
-            != "Allowed"
-        ):
-            raise LibraryError("connected_unauthorized")
+        fresh.require_publication(scheduled=self.scheduled)
         return fresh
 
 
@@ -340,7 +334,7 @@ class ConnectedRotationHost:
         role_epoch = self.connected.authority.store.execution_epoch
         policy_epoch = settings.host.execution_epoch
 
-        async def preflight():
+        def current():
             check = (
                 scope.preflight if scope is not None and scope.preflight is not None else admission
             )
@@ -366,25 +360,18 @@ class ConnectedRotationHost:
                 or library.board_configuration.backup_held
             ):
                 raise LibraryError("rotation_execution_changed")
+
+        def authorize():
+            fresh = scope.access.execution_access(
+                self.connected.authority, changed=LibraryError("connected_unauthorized")
+            )
+            fresh.require_publication(scheduled=scope.scheduled)
+
+        async def preflight():
+            current()
             if scope is not None:
-
-                def authorize():
-                    fresh = self.connected.authority.capture(scope.access.actor)
-                    if (
-                        fresh.principal != scope.access.principal
-                        or fresh.aliases != scope.access.aliases
-                    ):
-                        raise LibraryError("connected_unauthorized")
-                    action = "Schedule" if scope.scheduled else "Publish"
-                    if (
-                        evaluate(
-                            fresh.principal, action, Resource("LibraryItem", fresh.principal.group)
-                        )
-                        != "Allowed"
-                    ):
-                        raise LibraryError("connected_unauthorized")
-
                 await self.call(authorize)
+                current()
 
         await preflight()
         return await self.publish_reviewed(identity, send, scope, preflight, virtual=virtual)
@@ -524,9 +511,7 @@ class ConnectedRotationHost:
     def check_saved_source(self, access, definition, name, source, *, public_schedule=False):
         from . import rotation_metadata, rotation_records
 
-        fresh = self.connected.authority.capture(access.actor)
-        if fresh.principal != access.principal or fresh.aliases != access.aliases:
-            raise LibraryError("connected_policy_changed")
+        fresh = access.execution_access(self.connected.authority)
         identity, revision = source
 
         def check(catalog):
@@ -549,9 +534,7 @@ class ConnectedRotationHost:
         self, access, definition, *, public_schedule=False, saved_rotation_id=None
     ):
         """Recheck on the retained worker immediately before another store commits."""
-        fresh = self.connected.authority.capture(access.actor)
-        if fresh.principal != access.principal or fresh.aliases != access.aliases:
-            raise LibraryError("connected_policy_changed")
+        fresh = access.execution_access(self.connected.authority)
 
         def check(catalog):
             repository = self.connected.repository

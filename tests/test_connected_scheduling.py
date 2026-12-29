@@ -800,6 +800,7 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         self.assertEqual(await note.snapshot(), published)
 
     async def test_browser_virtual_note_schedule_uses_connected_policy_and_original(self):
+        self.forbid_collection_policy()
         self.install_virtual_note()
         library = self.library
         target = VIRTUAL_NOTE_SCHEDULE_STORE_ID
@@ -1167,6 +1168,68 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         self.assertEqual(result["entries"][0]["state"], "active")
         self.assertTrue(result["entries"][0]["private"])
         self.assertFalse(self.sends)
+
+    async def test_schedule_hold_follows_publication_target_only(self):
+        self.forbid_collection_policy()
+        other = await self.add_second_target()
+        self.library.scheduler.resolve = {
+            "synthetic": self.target,
+            "second": SimpleNamespace(closed=False),
+        }.get
+        self.target.publish_status = "sending"
+        with self.assertRaisesRegex(LibraryError, "target_unavailable"):
+            await self.create()
+        identity = await self.create(target=other)
+        self.assertEqual([row["id"] for row in self.snapshot["entries"]], [identity])
+        self.assertEqual(self.sends, [])
+
+    async def test_schedule_commit_rechecks_physical_publication_for_each_content_kind(self):
+        from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
+        from custom_components.vestahome.domain.publication_content import encode
+
+        recheck = CommitFence._check_on_loop
+
+        def pending(fence):
+            self.target.readback_status = "pending"
+            recheck(fence)
+
+        for product, frame in (("Flagship", LogicalMessage.blank()), ("Note", NoteMessage.blank())):
+            if product == "Note":
+                await self.use_physical_note()
+            for rotation in (False, True):
+                with self.subTest(product=product, rotation=rotation):
+                    state = await self.worker(self.store.snapshot)
+                    fields = definition(target=BOARD)
+                    fields["message"] = (
+                        self.scheduled_rotation(frame) if rotation else encode(frame)
+                    )
+                    op = "schedule_rotation_change" if rotation else "schedule_change"
+                    change = request(state, id=str(uuid4()), definition=fields)
+                    self.target.readback_status = "idle"
+                    with (
+                        patch.object(CommitFence, "_check_on_loop", pending),
+                        self.assertRaisesRegex(LibraryError, "target_unavailable"),
+                    ):
+                        await self.send("alice", op, change=change, private=True, confirmed=False)
+                    self.assertEqual(self.target.readback_status, "pending")
+                    self.assertEqual(
+                        await self.worker(ScheduleStore(self.store.path).snapshot), state
+                    )
+                    self.assertEqual(self.sends, [])
+
+    async def test_publication_after_schedule_claim_does_not_retire_its_receipt(self):
+        claim = CommitFence.claim
+
+        def after_claim(fence):
+            claim(fence)
+            self.target.publish_status = "sending"
+
+        with patch.object(CommitFence, "claim", after_claim):
+            identity = await self.create()
+        reopened = await self.worker(ScheduleStore(self.store.path).snapshot)
+        self.assertEqual([entry["id"] for entry in reopened["entries"]], [identity])
+        self.assertEqual(self.snapshot["entries"][0]["id"], identity)
+        self.assertEqual(self.sends, [])
 
     async def test_two_due_targets_share_one_quiet_hours_read_and_settle_on_one_tick(self):
         other = await self.add_second_target()

@@ -253,6 +253,15 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
             "auto_approve": True,
             "auto_approval": {"user": self.reviewer.user_id, "token": self.reviewer.token_id},
         }
+
+        async def replaced(manager, policy):
+            self.hass.data[STATE_KEY] = GatewayManagement(self.sessions)
+            return self.reviewer
+
+        with patch.object(self.manager.computers, "standing_consent", replaced):
+            await capture_guided_standing_consent(self.hass, records, proved)
+        self.assertIsNone(proved.consent)
+        self.hass.data[STATE_KEY] = self.manager
         await capture_guided_standing_consent(self.hass, records, proved)
         self.assertEqual(approvals, [5])
         approved = records.prove(proof, lambda *_: True)
@@ -365,6 +374,20 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
     async def test_default_transport_status_is_unavailable_and_has_no_private_metadata(self):
         self.hass.data.clear()
         self.assertEqual(await self.send(), (1, {"state": "unavailable", "pending": None}))
+
+    async def test_stopping_during_management_binding_releases_the_held_browser(self):
+        async def stopping(*args):
+            reviewer = await self.bind(*args)
+            self.hass.is_stopping = True
+            return reviewer
+
+        before = self.browser.subscriptions.copy()
+        await async_manage(
+            self.hass, self.browser, {"id": 1, "type": COMMAND, "action": "status"}, bind=stopping
+        )
+        self.assertEqual(self.responses, [])
+        self.assertEqual(self.manager.browsers, set())
+        self.assertEqual(self.browser.subscriptions, before)
 
     async def test_transport_retains_one_browser_identity_for_review_and_approval(self):
         first = await self.send()

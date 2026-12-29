@@ -126,7 +126,7 @@ async def websocket_schedules(hass, connection, msg):
 
     try:
         from .computer_host import execution_guard
-        from .execution_targets import review_schedule_destination
+        from .execution_targets import review_schedule_write
         from .gateway_approvals import ApprovalError
         from .gateway_commit_fence import CommitFence
 
@@ -249,7 +249,7 @@ async def websocket_schedules(hass, connection, msg):
                         fields = request["definition"]
                         frame = definition_content(fields)
                         target_id = fields["target_id"]
-                    destination = await review_schedule_destination(owner, target_id)
+                    destination = await review_schedule_write(owner, target_id)
                     destination.require_content(frame)
                     target = _loaded_board(hass, target_id)
                     if target is None or target[1] is not destination.coordinator:
@@ -277,7 +277,7 @@ async def websocket_schedules(hass, connection, msg):
                 def direct_admission():
                     admission()
                     if destination is not None:
-                        destination.check()
+                        destination.check_schedule_write()
                         loaded = _loaded_board(hass, target_id)
                         if loaded is None or loaded[0] is not target[0]:
                             raise ScheduleError("target_unavailable")

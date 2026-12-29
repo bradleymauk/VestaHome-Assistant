@@ -151,7 +151,7 @@ async def execute(hass, call, *, operation_id=None):
     operation = operation_id or str(uuid4())
     if call.service == "refresh_board":
         if note is not None:
-            await note.check_visible(library)
+            await note.check_visible(library, refresh=check)
         else:
             await coordinator.async_request_refresh()
         check()
@@ -196,8 +196,7 @@ async def execute(hass, call, *, operation_id=None):
     if connected is None:
         raise LibraryError("connected_policy_required")
     actor = ServerActor(None, ASSISTANT_ACTOR, ASSISTANT_ACTOR, True)
-    policy = await request(connected, actor, check, "policy")
-    collection = policy["collection"]
+    collection = (await request(connected, actor, check, "binding"))["collection"]
     identity, check = await resolve_publication_target(
         connected, actor, check, collection, native, product=product
     )

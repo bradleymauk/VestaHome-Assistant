@@ -12,6 +12,7 @@ from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
+from custom_components.vestahome.gateway_management import STATE_KEY, GatewayManagement
 from custom_components.vestahome.guided_enrollment import (
     EnrollmentConsent,
     EnrollmentRequestError,
@@ -20,13 +21,6 @@ from custom_components.vestahome.guided_enrollment import (
 from custom_components.vestahome.guided_enrollment_store import EnrollmentStore
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 from tests.test_guided_enrollment import payload
-
-
-class Manager:
-    closed = False
-
-    def _pairing(self):
-        pass
 
 
 def delivery_type():
@@ -44,8 +38,7 @@ def delivery_type():
         hashlib=hashlib,
         json=json,
         timedelta=timedelta,
-        GatewayManagement=Manager,
-        MANAGEMENT_KEY="manager",
+        GatewayManagement=GatewayManagement,
         ENROLLMENT_KEY="enrollment",
         EnrollmentRequestError=EnrollmentRequestError,
         GUIDED_TOKEN_PREFIX="VestaHome guided ",
@@ -119,11 +112,11 @@ class DeliveryRecoveryTests(unittest.IsolatedAsyncioTestCase):
             tokens.pop(token.id, None)
             user.refresh_tokens.pop(token.id, None)
 
-        manager = Manager()
+        manager = GatewayManagement(SimpleNamespace(host=None, owner=object()))
         manager.computers = SimpleNamespace(snapshot={"revision": 1, "restore_pending": False})
         hass = SimpleNamespace(
             is_stopping=False,
-            data={"manager": manager, "enrollment": records},
+            data={STATE_KEY: manager, "enrollment": records},
             async_add_executor_job=worker,
             auth=SimpleNamespace(
                 async_get_refresh_token=tokens.get,

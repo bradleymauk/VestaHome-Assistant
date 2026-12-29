@@ -101,7 +101,10 @@ class NotePlayground:
         publication_activity=None,
         publication_status=None,
     ):
+        from .activity import BoardObservation
+
         self._activity = activity
+        self.observation = BoardObservation(self.activity)
         self._publication_activity = publication_activity
         self._publication_status = publication_status
         self._action_provider = action_provider
@@ -136,13 +139,17 @@ class NotePlayground:
             frame, revision, _ = await self._load_current()
             return frame, revision
 
-    async def snapshot(self):
-        """Return one consistent frame and its owner-controlled presentation."""
+    async def snapshot(self, *, refresh=None):
+        """Only explicitly admitted refreshes may advance the observation baseline."""
         async with self._lock:
             frame, revision, preferences = await self._load_current()
             self._adopt_startup_visibility(preferences)
             self.current_revision = revision
-            return self._current_snapshot(frame, revision, preferences)
+            result = self._current_snapshot(frame, revision, preferences)
+            if refresh is not None and result["visible"]:
+                refresh()
+                self.observation.observed(frame)
+            return result
 
     async def settings_snapshot(self):
         """Read reviewed target metadata without coupling Settings to a frame."""
@@ -965,6 +972,7 @@ class NotePlayground:
                 if rotation_options is not None:
                     self._rotation_presentation = (revision, dict(rotation_options))
                 if captures:
+                    self.observation.acknowledged(frame)
                     self.last_observed_at = datetime.fromisoformat(preferences["published_utc"])
 
                 def notify_actions():

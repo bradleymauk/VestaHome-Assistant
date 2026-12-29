@@ -3,13 +3,12 @@
 import asyncio
 
 from .gateway_approvals import ApprovalError
-from .gateway_management import GatewayManagement
+from .gateway_management import STATE_KEY, GatewayManagement
 from .gateway_pairing_context import inspect_context
 from .guided_enrollment import STATE_KEY as ENROLLMENT_KEY
 from .guided_enrollment import EnrollmentConsent, EnrollmentRequestError, PendingEnrollments
 
 COMMAND = "vestahome/gateway/manage"
-STATE_KEY = "vestahome_gateway_management"
 _BROWSER_KEY = "vestahome_gateway_management_browser"
 
 
@@ -90,22 +89,15 @@ async def async_manage(hass, connection, message, *, bind):
     ):
         error("invalid_format")
         return
-    manager = hass.data.get(STATE_KEY)
-    if type(manager) is not GatewayManagement or manager.closed or hass.is_stopping is not False:
+    manager = GatewayManagement.active(hass)
+    if manager is None:
         if action == "status":
             connection.send_result(request_id, {"state": "unavailable", "pending": None})
         else:
             error("unavailable")
         return
 
-    def current(owner):
-        return (
-            owner is manager.owner
-            and hass.data.get(STATE_KEY) is manager
-            and not manager.closed
-            and hass.is_stopping is False
-        )
-
+    current = manager.admission(hass)
     browser = connection.subscriptions.get(_BROWSER_KEY)
     if browser is not None and (type(browser) is not _Browser or browser.manager is not manager):
         if type(browser) is _Browser:
@@ -217,10 +209,8 @@ async def async_manage(hass, connection, message, *, bind):
 
 async def capture_guided_standing_consent(hass, records, pending):
     """Reuse live standing admin consent to approve one proved request."""
-    manager = hass.data.get(STATE_KEY)
-    computers = (
-        manager.computers if type(manager) is GatewayManagement and not manager.closed else None
-    )
+    manager = GatewayManagement.active(hass)
+    computers = manager.computers if manager is not None else None
     policy = computers.snapshot if computers is not None else None
     if (
         policy is None
@@ -234,7 +224,10 @@ async def capture_guided_standing_consent(hass, records, pending):
     try:
         manager._pairing()
         reviewer = await computers.standing_consent(manager, policy)
-        if hass.is_stopping or hass.data.get(ENROLLMENT_KEY) is not records:
+        if (
+            GatewayManagement.active(hass) is not manager
+            or hass.data.get(ENROLLMENT_KEY) is not records
+        ):
             return
         manager._pairing()
         reviewer.check_owner(manager.owner)

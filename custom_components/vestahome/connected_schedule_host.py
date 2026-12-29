@@ -8,7 +8,6 @@ from .connected_schedule_requests import (
     SchedulePolicyReview,
     capture_schedule_policy,
     capture_scheduled_actor,
-    require_schedule_collection,
 )
 from .domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
 from .domain.connected_access import Resource, evaluate
@@ -32,7 +31,7 @@ from .execution_targets import (
     ScheduleDestination,
     capture_schedule_binding,
     capture_virtual_note_target,
-    review_schedule_destination,
+    review_schedule_write,
 )
 from .gateway_approvals import ApprovalError
 from .target_roster import capture_roster
@@ -81,13 +80,10 @@ class ExecutionContext:
 
     def worker_check(self):
         self.check()
-        # Display metadata shares the durable role revision but cannot alter its
-        # authority image. Real role/link/revoke changes advance role_epoch and
-        # still retire this execution, including changes that later switch back.
-        fresh = self.host.connected.authority.capture(self.access.actor)
+        fresh = self.access.execution_access(
+            self.host.connected.authority, changed=ScheduleError("target_unavailable")
+        )
         self.check()
-        if fresh.principal != self.access.principal or fresh.aliases != self.access.aliases:
-            raise ScheduleError("target_unavailable")
         self.access = fresh
 
     def authorize(self, state, entry):
@@ -182,11 +178,6 @@ class ConnectedScheduleHost:
 
             await self.connected._call(partial(reconcile, self))
 
-    async def _destination(self, policy, identity, register_check):
-        target = await review_schedule_destination(self.library, identity, roster=policy.roster)
-        register_check(target.check)
-        return target
-
     async def policy(self, admission):
         admission()
         if (
@@ -215,9 +206,13 @@ class ConnectedScheduleHost:
         await self.reconcile_pending()
         if request["collection"] != value.context[2]:
             raise ScheduleError("connected_library_changed")
-        await self.connected._call(
-            partial(require_schedule_collection, self.connected, access, request["collection"])
+        verify = partial(
+            self.connected.repository.require_collection,
+            access,
+            request["collection"],
+            error=ScheduleError,
         )
+        await self.connected._call(verify)
         op = request["op"]
         typed_rotation = op in {"schedule_rotation_change", "schedule_rotation_get"}
         if typed_rotation:
@@ -226,7 +221,6 @@ class ConnectedScheduleHost:
             op = op.replace("schedule_rotation_", "schedule_")
             request = {**request, "op": op, "rotation": True}
         store = self.store
-        await self.connected._call(access.check)
 
         def check_owner():
             if self.library.connected_schedules is not self or self.store is not store:
@@ -240,12 +234,35 @@ class ConnectedScheduleHost:
             access.check()
             check_owner()
 
+        claimed = False
+        denial = "connected_unauthorized"
+
+        async def destination(identity):
+            target = await review_schedule_write(self.library, identity, roster=policy.roster)
+
+            def recheck():
+                nonlocal denial
+                # Visibility and authority still gate receipt delivery. A new
+                # publication after claim cannot invalidate the accepted timing.
+                target.check()
+                if not claimed:
+                    try:
+                        target.require_settled()
+                    except ScheduleError as error:
+                        denial = error.code
+                        raise
+
+            register_check(recheck)
+            return target
+
         def commit():
+            nonlocal claimed
             current()
             try:
                 fence.claim()
             except ApprovalError:
-                raise ScheduleError("connected_unauthorized") from None
+                raise ScheduleError(denial) from None
+            claimed = True
             current()
 
         if op == "schedule_initialize":
@@ -301,7 +318,7 @@ class ConnectedScheduleHost:
             )
             if op == "schedules" and "connected" not in state:
                 existing = state.get("has_existing_data", False)
-                await self.connected._call(access.check)
+                await self.connected._call(verify)
                 admission()
                 check_owner()
                 return dict(
@@ -321,9 +338,10 @@ class ConnectedScheduleHost:
                 entry = next((row for row in state["entries"] if row["id"] == request["id"]), None)
                 if entry is None:
                     raise ScheduleError("schedule_missing")
-                await self.connected._call(access.check)
                 admission()
                 projected = (await self.project(access, [entry], quiet, payload=True))[0]
+                await self.connected._call(verify)
+                admission()
                 check_owner()
                 return dict(
                     collection=value.context[2],
@@ -331,7 +349,7 @@ class ConnectedScheduleHost:
                     generation=str(state["generation"]),
                 )
             if op == "schedule_retime":
-                state = await self.retime(access, request, policy, current, commit, register_check)
+                state = await self.retime(access, request, policy, current, commit, destination)
             elif op == "schedule_reauthorize":
                 state = await self.reauthorize(access, request, current, commit, state, timezone)
             elif op == "schedule_change":
@@ -339,13 +357,14 @@ class ConnectedScheduleHost:
                     state = await self.manual(access, request, policy, admission, state)
                 else:
                     state = await self.change(
-                        access, request, policy, current, commit, register_check, state
+                        access, request, policy, current, commit, destination, state
                     )
             elif op != "schedules":
                 raise ScheduleError("invalid_schedule_request")
-        await self.connected._call(access.check)
         admission()
         if op == "schedule_change" and request["change"]["op"] == "delete_selected":
+            await self.connected._call(verify)
+            admission()
             return dict(
                 collection=value.context[2],
                 operation_id=request["change"]["request_id"],
@@ -373,6 +392,8 @@ class ConnectedScheduleHost:
         note_rotation_available = can_edit_note and await self.note_rotation_available(
             register_check
         )
+        await self.connected._call(verify)
+        admission()
         if op == "schedules":
             check_owner()
         return dict(
@@ -403,8 +424,13 @@ class ConnectedScheduleHost:
         store = self.store
 
         def read():
-            access.check()
-            require_schedule_collection(self.connected, access, collection)
+            verify = partial(
+                self.connected.repository.require_collection,
+                access,
+                collection,
+                error=ScheduleError,
+            )
+            verify()
             state = store.read_snapshot(original=request["operation"])
             if state.get("connected", {}).get("collection") != collection:
                 raise ScheduleError("connected_policy_required")
@@ -415,7 +441,7 @@ class ConnectedScheduleHost:
             )
             if receipt is not None and receipt.get("actor") != access.actor.digest.hex():
                 raise ScheduleError("connected_unauthorized")
-            access.check()
+            verify()
             return receipt
 
         admission()
@@ -564,13 +590,13 @@ class ConnectedScheduleHost:
         )
         return state
 
-    async def retime(self, access, request, policy, current, commit, register_check):
+    async def retime(self, access, request, policy, current, commit, destination):
         quiet, timezone = policy.quiet, policy.timezone
         if request["policy_revision"] != access.revision or not (
             access.actor.controller or access.principal.role == "Admin"
         ):
             raise ScheduleError("connected_unauthorized")
-        target = await self._destination(policy, request["target_id"], register_check)
+        target = await destination(request["target_id"])
 
         def authorize(state):
             current()
@@ -639,7 +665,7 @@ class ConnectedScheduleHost:
         except LibraryError as error:
             raise ScheduleError(error.code) from None
 
-    async def change(self, access, request, policy, current, commit, register_check, snapshot):
+    async def change(self, access, request, policy, current, commit, destination, snapshot):
         settings, quiet, timezone = policy.value, policy.quiet, policy.timezone
         store = self.store
         change = request["change"]
@@ -656,13 +682,13 @@ class ConnectedScheduleHost:
             if existing is None:
                 raise ScheduleError("schedule_missing")
             require_change(access, existing, op)
-            target = await self._destination(policy, existing["target_id"], register_check)
+            target = await destination(existing["target_id"])
         elif not deleting:
             fields = change["definition"]
             rotation = definition_content(fields)
             if (type(rotation) is BoardRotation) != request.get("rotation", False):
                 raise ScheduleError("invalid_schedule_request")
-            target = await self._destination(policy, fields["target_id"], register_check)
+            target = await destination(fields["target_id"])
             target.require_content(rotation)
 
         def authorize(state):
@@ -775,9 +801,10 @@ class ConnectedScheduleHost:
             if policy is None:
                 policy = await self.policy(lambda: None)
             policy.demand_current()
-            destination = await review_schedule_destination(
+            destination = await capture_schedule_binding(
                 self.library, entry["target_id"], roster=policy.roster, reviewed_note=reviewed_note
             )
+            destination.check()
             context = await self._review_actor(entry, policy, destination, access)
             context.check_target()
             return context
@@ -795,8 +822,10 @@ class ConnectedScheduleHost:
             # Capture the epoch before a queued revoke and reapproval can replace it.
             role_epoch = authority.store.execution_epoch
             if access is not None:
+                if access.authority is not authority or access.restore_review:
+                    raise ScheduleError("target_unavailable")
                 access.check()
-                captured_access = authority.capture(access.actor)
+                captured_access = access
                 require(captured_access, "EditSchedule", entry)
             else:
                 captured_access = capture_scheduled_actor(authority, authority.store.read(), entry)

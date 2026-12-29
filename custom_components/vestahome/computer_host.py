@@ -9,6 +9,7 @@ from .computer_policy import allows
 from .connected_role_store import ConnectedRoleStore
 from .gateway_approvals import ApprovalError
 from .gateway_commit_fence import CommitFence
+from .gateway_management import STATE_KEY, GatewayManagement
 from .gateway_trusted_review import PairingReviewOwner
 from .guided_enrollment import GUIDED_TOKEN_PREFIX
 from .guided_enrollment import STATE_KEY as ENROLLMENT_KEY
@@ -56,9 +57,6 @@ class Computers:
         run = participant.async_startup_read if startup else participant._call
         await run(call)
 
-    def manager(self):
-        return self.hass.data.get("vestahome_gateway_management")
-
     def allows(self, token, user, capability=None):
         return token in self.tokens and allows(self.snapshot, token, user, capability)
 
@@ -76,7 +74,8 @@ class Computers:
         await self.change(value["revision"], update)
 
     def retire(self):
-        manager = self.manager()
+        # Retirement must reach the installed sessions even during shutdown.
+        manager = self.hass.data.get(STATE_KEY)
         if manager is not None:
             manager.sessions.retire()
 
@@ -289,10 +288,8 @@ class StandingConsent:
         token_id, user_id = consent["token"], consent["user"]
         token = self.computers.hass.auth.async_get_refresh_token(token_id)
         if (
-            owner is not self.manager.owner
+            not self.manager.owns(self.computers.hass, owner)
             or (check_snapshot and self.computers.snapshot is not self.snapshot)
-            or self.manager.closed
-            or self.computers.manager() is not self.manager
             or not self.snapshot["auto_approve"]
             or self.snapshot["restore_pending"]
             or self.user is None
@@ -332,10 +329,7 @@ class GuidedConsent:
         token = hass.auth.async_get_refresh_token(consent.token)
         computer = hass.auth.async_get_refresh_token(self.enrollment.delivered_token)
         if (
-            hass.is_stopping
-            or owner is not self.manager.owner
-            or self.manager.closed
-            or self.computers.manager() is not self.manager
+            not self.manager.owns(hass, owner)
             or (check_snapshot and self.computers.snapshot is not self.snapshot)
             or self.snapshot["restore_pending"]
             or self.snapshot["revision"] != consent.policy_revision
@@ -378,12 +372,15 @@ def execution_guard(hass, connection, capability):
         return lambda: None
     computers = hass.data.get(KEY)
     snapshot = computers.snapshot if computers is not None else None
+    manager = GatewayManagement.active(hass)
 
     def check():
         from .domain.library import LibraryError
 
         if (
             computers is None
+            or manager is None
+            or GatewayManagement.active(hass) is not manager
             or computers.snapshot is not snapshot
             or connection.user is not user
             or connection.refresh_token_id != token_id
@@ -395,8 +392,7 @@ def execution_guard(hass, connection, capability):
         ):
             raise LibraryError("unauthorized")
 
-        manager = computers.manager()
-        session = manager.sessions._sessions.get(token_id) if manager is not None else None
+        session = manager.sessions._sessions.get(token_id)
         if session is None:
             raise LibraryError("unauthorized")
         manager.sessions.admit(session[0], session[2], "content").check()

@@ -382,7 +382,17 @@ class ConnectedLibraryHost:
 
     async def _quiet(self, quiet, admission, fence):
         service = self.library.service
-        policy = await service._call(partial(self.repository.query, quiet.access, {"op": "policy"}))
+        request = quiet.request
+        op = request["op"]
+        if op == "quiet_hours_update":
+            collection = await service._call(
+                partial(self.repository.require_collection, quiet.access, request["collection"])
+            )
+        else:
+            binding = await service._call(
+                partial(self.repository.query, quiet.access, {"op": "binding"})
+            )
+            collection = binding["collection"]
         participant = self.library.shared_settings
         if participant is None:
             loader = getattr(self.library, "connected_board_settings", None)
@@ -395,24 +405,15 @@ class ConnectedLibraryHost:
 
                 async with loader.gate:
                     loading()
-                    participant = await loader.open(
-                        (*loader.context(), policy["collection"]), loading
-                    )
+                    participant = await loader.open((*loader.context(), collection), loading)
         if participant is None:
             raise LibraryError("quiet_hours_unavailable")
         current = await participant.host.read(admission)
-        if (
-            current.context[2] != policy["collection"]
-            or self.library.shared_settings is not participant
-        ):
+        if current.context[2] != collection or self.library.shared_settings is not participant:
             raise LibraryError("connected_policy_changed")
-        request = quiet.request
-        op = request["op"]
-        if op == "quiet_hours_update" and request["collection"] != policy["collection"]:
-            raise LibraryError("connected_library_changed")
         if op == "quiet_hours":
             result = dict(
-                collection=policy["collection"],
+                collection=collection,
                 revision=str(current.revision),
                 quiet_hours=current.document()["quiet_hours"],
             )
@@ -426,7 +427,7 @@ class ConnectedLibraryHost:
                 ):
                     raise SharedSettingsError("shared_settings_operation_mismatch")
                 result = dict(
-                    collection=policy["collection"],
+                    collection=collection,
                     operation=request["operation"],
                     revision=str(original.revision),
                     quiet_hours=original.document()["quiet_hours"],
@@ -453,12 +454,12 @@ class ConnectedLibraryHost:
                     admission,
                 )
                 result = dict(
-                    collection=policy["collection"],
+                    collection=collection,
                     operation=request["operation"],
                     revision=str(committed.revision),
                     quiet_hours=committed.document()["quiet_hours"],
                 )
-        await service._call(quiet.access.check)
+        await service._call(partial(self.repository.require_collection, quiet.access, collection))
         if self.library.shared_settings is not participant:
             raise LibraryError("connected_policy_changed")
         return json.dumps(dict(version=2, result=result), separators=(",", ":"))

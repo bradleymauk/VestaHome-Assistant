@@ -311,8 +311,14 @@ class ConnectedPlaygroundPublicationTests(
         self.assertEqual(self.host.permits, {})
 
     async def test_both_virtual_currents_retire_during_final_policy_read(self):
+        from tests.test_note_playground import frame_with, publish_frame
+
         target = await self.virtual()
-        note = self.library.note_playground = NotePlayground(publication_tests.MemoryStore())
+        events = []
+        store = publication_tests.MemoryStore()
+        note = self.library.note_playground = NotePlayground(store, activity=events.append)
+        await note.snapshot(refresh=live)
+        await publish_frame(NotePlayground(store), 0, frame_with("A"))
         host = self.library.connected_library
         call = host._call
         for identity in (
@@ -327,7 +333,10 @@ class ConnectedPlaygroundPublicationTests(
                         async def held(work, change=change, identity=identity, **kwargs):
                             nonlocal checks
                             result = await call(work, **kwargs)
-                            if isinstance(work, partial) and work.func == host.repository.query:
+                            if (
+                                isinstance(work, partial)
+                                and work.func == host.repository.require_collection
+                            ):
                                 checks += 1
                                 if checks == 2:
                                     if change == "backup":
@@ -350,6 +359,7 @@ class ConnectedPlaygroundPublicationTests(
                         finally:
                             self.library.service.backup_paused = False
                         self.assertEqual(checks, 2)
+                        self.assertEqual(events, [])
         self.assertEqual(self.sends, [])
         self.assertEqual(self.host.permits, {})
 

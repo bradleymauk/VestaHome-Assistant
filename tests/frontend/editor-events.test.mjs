@@ -5,6 +5,9 @@ import {readFileSync} from 'node:fs';
 import {CurrentVisual,Draft,EDIT_TEXT} from '../../custom_components/vestahome/frontend/editor.js';
 import {applyWorkspaceTargets,boardDisplayName,workspaceTargets} from '../../custom_components/vestahome/frontend/board-identity.js';
 import {RotationTargetPreview} from '../../custom_components/vestahome/frontend/rotation-target-preview.js';
+import {RotationEditor} from '../../custom_components/vestahome/frontend/rotation-editor.js';
+import {RotationComposerLayout} from '../../custom_components/vestahome/frontend/rotation-composer-layout.js';
+import {friendlyDateTime} from '../../custom_components/vestahome/frontend/date-display.js';
 import {flagshipPreviewGeometry} from '../../custom_components/vestahome/frontend/preview-geometry.js';
 import {previewBitFace} from './preview-face.mjs';
 import {prepareDashboardCard,retireDashboardCard} from '../../custom_components/vestahome/frontend/dashboard-handoff.js';
@@ -350,6 +353,81 @@ test('Only the selected Current session receives refresh and a retired read cann
   }
 });
 
+for(const product of ['Flagship','Note'])for(const mode of ['direct','connected'])test(
+  product+' '+mode+' physical Current drives both previews and holds only this board’s Schedule controls',()=>withRecordDom(async()=>{
+    const isNote=product==='Note',workspace=Object.create(Workspace.prototype),calls=[],streams=[],painted=[];
+    const hass={user:{id:'admission-'+product+mode,is_admin:true},connection:{connected:true,
+      addEventListener(){},removeEventListener(){},async subscribeMessage(update,wire){streams.push({update,wire});return ()=>{};}},
+      callWS(request){calls.push(request);throw Error('Unexpected network call');}};
+    const board={entry_id:'desk',shared_board:'10000000-1111-4111-8111-111111111111',name:'Desk',product,publication_mode:mode,visible:true};
+    const capabilities={glyphs:{},logical_values:['Blank'],boards:isNote?[]:[board],note_boards:isNote?[board]:[]};
+    const client={},note=new NotePlayground(capabilities,()=>hass,()=>workspace.update(),()=>client);
+    const session=new BoardSession(()=>workspace.update()),library=recordNode('dialog'),target=recordNode('select'),label=recordNode('label');
+    library.open=true;label.append(target);library.append(label);
+    target.value=mode==='direct'?board.entry_id:board.shared_board;
+    target.append(new Option('Desk',target.value));
+    const submit=recordNode('button'),schedule=recordNode('button'),inline=recordNode('button');
+    const footer={querySelector:key=>key==='[data-mode-schedule]'?schedule:submit};
+    const pageScope={collection:'20000000-1111-4111-8111-111111111111'};
+    const owner={workspace,library,client,pageScope,board:(_,frame)=>painted.push(frame),noteLibraryOpener:isNote,boardPresentation:{client,pageScope}};
+    const rotation=Object.assign(Object.create(RotationEditor.prototype),{owner,target,active:true,entries:[{},{}],scheduleMode:true});
+    rotation.targetPreview=new RotationTargetPreview(rotation);
+    rotation.layout=Object.assign(Object.create(RotationComposerLayout.prototype),{editor:rotation,footer});
+    const panel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,scheduledMode:true,client:{}});
+    Object.assign(workspace,{isConnected:true,_hass:hass,session,notePlayground:note,values:note.values,
+      entryId:isNote?null:board.entry_id,capabilities,libraryPanel:{rotation,syncSaveAvailability(){}},schedulePanel:panel,
+      send:{},shadowRoot:{querySelector:key=>key==='[data-schedule]'?inline:null},syncPublicationLabels(){},
+      syncEditorTarget(){},syncWorkspaceError(){},renderPreview(){}});
+    if(isNote){note.selectTarget(board);await note.open();}
+    else await session.connect(hass,board.entry_id,note.values);
+    const original=globalThis.sessionStorage,stored=new Map();
+    globalThis.sessionStorage={getItem:key=>stored.get(key)??null};
+    const key=entry=>'vestahome.direct-publication.'+JSON.stringify([hass.user.id,product,entry]);
+    const frame=new Draft({},product).message(),dot=rotation.targetPreview.dot;
+    let sequence=0;
+    const emit=changes=>streams[0].update({sequence:++sequence,state:{current:frame,read_success:true,stale:false,
+      publish_status:'idle',readback_status:'idle',...changes}});
+    const expectReady=ready=>{
+      assert.equal(inline.disabled,!ready);
+      assert.equal(panel.canSubmitInline(isNote?note:null),ready);
+      assert.equal(schedule.disabled,!ready);
+      assert.equal(submit.disabled,!ready);
+      assert.equal(isNote?note.canPublish:session.canSend,ready);
+      if(mode==='direct')assert.equal(Boolean(rotation.targetPreview.reviewedCurrent?.()),ready);
+    };
+    try{
+      const first='2026-12-25T00:00:00Z',second='2026-12-25T00:05:00Z';
+      emit({last_observed_at:first});expectReady(true);
+      assert.equal(dot.dataset.state,'connected');assert.ok(dot.title.endsWith(friendlyDateTime(first)));
+      emit({last_observed_at:first,stale:true,read_success:false});expectReady(false);
+      assert.equal(dot.dataset.state,'stale');assert.equal(dot.title,dot.getAttribute('aria-label'));
+      emit({last_observed_at:second});expectReady(true);
+      assert.equal(dot.dataset.state,'connected');assert.ok(dot.getAttribute('aria-label').endsWith(friendlyDateTime(second)));
+      stored.set(key('other'),JSON.stringify({operation:'other'}));
+      for(const pending of [false,true]){
+        if(pending)stored.set(key('desk'),JSON.stringify({operation:'held'}));
+        emit({});expectReady(!pending);
+        emit({publish_status:'sending'});expectReady(false);
+        emit({publish_status:'acknowledged',readback_status:'pending'});expectReady(false);
+      }
+      stored.clear();emit({publish_status:'acknowledged',readback_status:'matched'});expectReady(true);
+      const operation='30000000-1111-4111-8111-111111111111';
+      const receipt=mode==='direct'?{operation}:{operation,collection:pageScope.collection,target:board.shared_board};
+      stored.set(mode==='direct'?rotation.nativeOriginalKey():rotation.publicationKey,JSON.stringify(receipt));
+      emit({});assert.equal(inline.disabled,true);assert.equal(panel.canSubmitInline(isNote?note:null),false);
+      assert.equal(schedule.disabled,true);
+      assert.equal(rotation.hasPublicationHold({...board,entry_id:'peer',shared_board:'other'}),false);
+      if(mode==='connected')rotation.pending=null;
+      stored.clear();emit({});expectReady(true);
+      assert.equal(painted.length,1,'status updates do not replace identical frames');
+      board.visible=false;emit({});assert.equal(inline.disabled,true);assert.equal(schedule.disabled,true);
+      board.visible=true;emit({});expectReady(true);
+      streams[0].update({closed:true,code:'unauthorized'});expectReady(false);
+      emit({});expectReady(false);
+      assert.equal(dot.dataset.state,'unavailable');assert.equal(streams.length,1);assert.deepEqual(calls,[]);
+    }finally{globalThis.sessionStorage=original;note.close();session.disconnect();}
+  }));
+
 test('The workspace reports verified virtual and physical status from the selected product',()=>{
   const workspace=Object.create(Workspace.prototype);
   workspace.current={dataset:{}};
@@ -458,7 +536,8 @@ test('Pending inline scheduling keeps focus in the date and time controls',()=>{
   }};
   const calendar={focus(){root.activeElement=this;}},refresh={focus(){root.activeElement=this;}};
   const schedulePanel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,scheduledMode:true,working:true,client:{}});
-  Object.assign(workspace,{send,picker,session:{canSend:true},schedulePanel,
+  Object.assign(workspace,{send,picker,entryId:'desk',capabilities:{boards:[{entry_id:'desk'}]},
+    session:{canSend:true,canSchedule:true},schedulePanel,
     syncWorkspaceError(){},renderPreview(){}});
 
   workspace.update();

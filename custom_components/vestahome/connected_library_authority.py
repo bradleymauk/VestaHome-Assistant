@@ -114,6 +114,12 @@ class AccessContext:
     def owner(self, group):
         return dict(self.aliases).get(group, group)
 
+    def require_publication(self, *, scheduled):
+        """Check the delivery right separately from source and target eligibility."""
+        action = "Schedule" if scheduled else "Publish"
+        if self.decision(action, Resource("LibraryItem", self.principal.group)) != "Allowed":
+            raise LibraryError("connected_unauthorized")
+
     def owners(self, group):
         return (group, *(old for old, target in self.aliases if target == group))
 
@@ -127,13 +133,27 @@ class AccessContext:
             raise LibraryError("connected_policy_changed")
         return roles
 
+    def _same_identity(self, fresh):
+        return fresh.principal == self.principal and fresh.aliases == self.aliases
+
+    def execution_access(self, authority, *, changed=None):
+        """Refresh an execution grant on the worker, never widen an ordinary read.
+
+        Profile edits may advance the revision. The caller still fences the
+        execution epoch for revoke/regrant and checks its own action and target.
+        """
+        if authority is self.authority:
+            fresh = authority.capture(self.actor)
+            if self._same_identity(fresh):
+                return fresh
+        raise changed or LibraryError("connected_policy_changed")
+
     def verified_roles(self):
         """Read fresh authority and allow only the matching reply to use its profile data."""
         fresh, roles = self.authority._capture(self.actor, restore_review=self.restore_review)
         if (
             fresh.revision != self.revision
-            or fresh.principal != self.principal
-            or fresh.aliases != self.aliases
+            or not self._same_identity(fresh)
             or fresh.category_grant != self.category_grant
         ):
             raise LibraryError("connected_policy_changed")

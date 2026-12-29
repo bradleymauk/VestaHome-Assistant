@@ -204,6 +204,9 @@ test('Browse inline scheduling captures the saved definition and rejects changed
     const editor=Object.assign(Object.create(RotationEditor.prototype),{host,active:true,entries:[],rotationsNav:{open:true},savedSelect:{value:row.id},target:{value:'board'},scheduleMode:true,
       owner:{workspace:{schedulePanel:panel}},layout:{scheduleTiming:{local:{value:'2026-11-21T12:00',reportValidity:()=>true},repeat:{value:'once'}}},browser:{records:new Map([[row.id,row]]),current:value=>value===row,authorized:()=>true},
       run:action=>action(()=>{}),async activateTarget(){if(mode==='selection')this.savedSelect.value='other';if(mode==='definition')row.definition.frequency_minutes=20;return 'board';},definition(){assert.fail('Browse cannot schedule the hidden draft.');}});
+    Object.assign(editor.owner.workspace,{entryId:'native',session:{entryId:'native',canSchedule:true},
+      capabilities:{boards:[{entry_id:'native',shared_board:'board'}]}});
+    editor.targetPreview=Object.assign(Object.create(RotationTargetPreview.prototype),{editor});
     if(mode==='valid'){await editor.schedule(row);assert.equal(sent.length,1);assert.deepEqual(sent[0].message.definition,row.definition);assert.notEqual(sent[0].message.definition,row.definition);}
     else{await assert.rejects(editor.schedule(row),{code:'library_session_changed'});assert.equal(sent.length,0);}
   }
@@ -251,18 +254,27 @@ function targetFixture(document){
 
 test('A selected alternate Note reads independently and discards a retired target or authority',async()=>{
   for(const retire of ['none','selection','visibility','authority']){
-    const read=Promise.withResolvers(),snapshot={visible:true,revision:1,bits:[]};
-    const workspace={_hass:{connection:{},user:{id:'alice'}},notePlayground:{physicalTarget:{entry_id:'active'}}};
+    const read=Promise.withResolvers(),bits=Array(45).fill('A');
+    let disposed=0;
+    const connection={addEventListener(){},removeEventListener(){},async subscribeMessage(update){
+      await read.promise;
+      update({sequence:1,state:{current:{version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('A'))},
+        read_success:true,stale:false,publish_status:'idle',readback_status:'idle'}});
+      return ()=>disposed++;
+    }};
+    const workspace={_hass:{connection,user:{id:'alice'}},values:new Set(bits),notePlayground:{physicalTarget:{entry_id:'active'}}};
     let selected={entry_id:'alternate'};
     const editor={active:true,epoch:1,targetSelectionRevision:1,target:{value:'alternate'},
-      owner:{workspace,library:{open:true}},currentNote:()=>read.promise};
+      owner:{workspace,library:{open:true}},syncObservation(){}};
     const preview=Object.assign(Object.create(RotationTargetPreview.prototype),{editor,update(){},selectedNote:()=>selected});
     const pending=preview.observeNoteSelection();
     if(retire==='selection')editor.targetSelectionRevision++;
     if(retire==='visibility')selected=null;
     if(retire==='authority')workspace._hass={...workspace._hass,user:{id:'bob'}};
-    read.resolve(snapshot);await pending;
-    assert.equal(preview.noteObservation?.snapshot,retire==='none'?snapshot:undefined);
+    read.resolve();await pending;
+    assert.deepEqual(preview.noteObservation?.snapshot?.bits,retire==='none'?bits:undefined);
+    assert.equal(disposed,retire==='none'?0:1);
+    preview.retireObservation();assert.equal(disposed,1);
   }
 });
 

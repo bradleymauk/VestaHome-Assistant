@@ -1,13 +1,13 @@
 """Admin complete native edits with actor-bound phase evidence and original lookup."""
 
-import re
 from dataclasses import replace
 from functools import partial
 
 from .board_settings_host import DATA_KEY
 from .domain.library import LibraryError, _identity
 from .domain.shared_board_configuration import SharedBoardConfiguration
-from .physical_import import (
+from .native_board_configuration import (
+    NativeBoardConfiguration,
     configuration_admission,
     digest,
     native_healthy,
@@ -15,88 +15,40 @@ from .physical_import import (
     ready_delivery,
 )
 from .room_catalog import room_catalog
-from .shared_board_application import PENDING, apply_entry
+from .shared_board_application import apply_entry
 from .target_roster import resolve_coordinator
 
 OPTION = "native_board_edit_receipts"
 
 
-class NativeBoardEdit:
+class NativeBoardEdit(NativeBoardConfiguration):
     """Portable SQL success alone never means native application succeeded."""
 
-    def __init__(self, library, native):
-        self.library, self.native = library, native
+    option = OPTION
+    unavailable = "native_board_edit_unavailable"
+    limit = "native_board_edit_limit"
+    fields = {
+        "operation",
+        "actor",
+        "collection",
+        "fingerprint",
+        "target",
+        "status",
+        "native_only",
+        "revision",
+        "profile_hash",
+    }
+    hash_fields = ("actor", "fingerprint", "profile_hash")
 
-    async def state(self, access, request, admission):
-        library = self.library
-        admission()
+    @staticmethod
+    def validate_receipt(_entry, row):
+        _identity(row["target"])
         if (
-            library._stop_task is not None
-            or library.service.backup_paused
-            or library.board_configuration.backup_held
+            type(row["native_only"]) is not bool
+            or type(row["revision"]) is not int
+            or not 1 <= row["revision"] <= 2**63 - 1
         ):
-            raise LibraryError("native_board_edit_unavailable")
-        host, loader = library.connected_library, library.connected_board_settings
-        await host._call(access.check)
-        policy = await host._call(partial(host.repository.query, access, {"op": "policy"}))
-        if request["collection"] != policy["collection"]:
-            raise LibraryError("connected_library_changed")
-        if library.shared_settings is None and await loader.load_existing() is None:
-            raise LibraryError("shared_settings_unavailable")
-        shared = await library.shared_settings.host.read(admission)
-        if shared.context[2] != request["collection"]:
-            raise LibraryError("connected_library_changed")
-        return shared, room_catalog(loader.rooms(), request["collection"])
-
-    def find(self, access, request):
-        matches = []
-        total = 0
-        for entry in self.native.entries():
-            rows = getattr(entry, "options", {}).get(OPTION, [])
-            if type(rows) is not list or len(rows) > 256:
-                raise LibraryError("native_board_edit_unavailable")
-            for row in rows:
-                total += 1
-                if total > 256:
-                    raise LibraryError("native_board_edit_limit")
-                if type(row) is not dict or set(row) != {
-                    "operation",
-                    "actor",
-                    "collection",
-                    "fingerprint",
-                    "target",
-                    "status",
-                    "native_only",
-                    "revision",
-                    "profile_hash",
-                }:
-                    raise LibraryError("native_board_edit_unavailable")
-                try:
-                    for key in ("operation", "collection", "target"):
-                        _identity(row[key])
-                    if row["status"] not in {"held", "ready"} or any(
-                        type(row[key]) is not str or re.fullmatch(r"[0-9a-f]{64}", row[key]) is None
-                        for key in ("actor", "fingerprint", "profile_hash")
-                    ):
-                        raise ValueError
-                    if (
-                        type(row["native_only"]) is not bool
-                        or type(row["revision"]) is not int
-                        or not 1 <= row["revision"] <= 2**63 - 1
-                    ):
-                        raise ValueError
-                except Exception:
-                    raise LibraryError("native_board_edit_unavailable") from None
-                if row["operation"] == request["operation"]:
-                    matches.append((entry, row))
-        if len(matches) > 1:
-            raise LibraryError("native_board_edit_unavailable")
-        if not matches:
-            return None
-        entry, row = matches[0]
-        if row["actor"] != access.actor.digest.hex() or row["collection"] != request["collection"]:
-            raise LibraryError("connected_unauthorized")
-        return entry, row
+            raise ValueError
 
     def review(self, access, request, shared, rooms):
         if request["revision"] != shared.revision:
@@ -200,8 +152,7 @@ class NativeBoardEdit:
             rooms=rooms,
         )
 
-    async def original(self, access, request, admission, register_check):
-        found = self.find(access, request)
+    async def resolve_original(self, access, request, admission, register_check, found):
         result = dict(
             collection=request["collection"],
             operation=request["operation"],
@@ -256,21 +207,14 @@ class NativeBoardEdit:
                 self, access, request, admission, fence, register_check
             )
         shared, rooms = await self.state(access, request, admission)
-        if request["op"] == "native_board_edit_original":
-            result = await self.original(access, request, admission, register_check)
-            await self.library.connected_library._call(access.check)
-            admission()
-            return ready_delivery(self.native, result, register_check)
         found = self.find(access, request)
-        fingerprint = digest([request["revision"], request["profile"], request["room"]])
-        if found is not None:
+        if found is not None and request["op"] != "native_board_edit_original":
+            fingerprint = digest([request["revision"], request["profile"], request["room"]])
             if found[1]["fingerprint"] != fingerprint:
                 raise LibraryError("shared_settings_operation_mismatch")
-            return ready_delivery(
-                self.native,
-                await self.original(access, request, admission, register_check),
-                register_check,
-            )
+        if found is not None or request["op"] == "native_board_edit_original":
+            result = await self.original(access, request, admission, register_check, found)
+            return ready_delivery(self.native, result, register_check)
         if not await native_healthy(self.native, admission):
             raise LibraryError("native_board_edit_recovery_required")
         if (
@@ -307,23 +251,6 @@ class NativeBoardEdit:
                 )
 
         return await self.library.board_configuration.run_owned(exclusive)
-
-    def save(self, entry, receipt, *, hold=False):
-        manager = self.native.hass.config_entries
-        if manager.async_get_entry(entry.entry_id) is not entry:
-            raise LibraryError("shared_board_registry_changed")
-        rows = list(entry.options.get(OPTION, []))
-        rows = [row for row in rows if row["operation"] != receipt["operation"]]
-        if len(rows) >= 256:
-            raise LibraryError("native_board_edit_limit")
-        manager.async_update_entry(
-            entry,
-            options={
-                **entry.options,
-                OPTION: [*rows, receipt],
-                **({PENDING: True} if hold else {}),
-            },
-        )
 
     async def commit(self, access, request, shared, reviewed, admission, fence, register_check):
         library, loader = self.library, self.library.connected_board_settings
@@ -396,7 +323,8 @@ class NativeBoardEdit:
                 raise LibraryError("shared_board_registry_changed")
 
         register_check(native_current)
-        self.save(entry, receipt, hold=True)
+        self.find(access, request, creating=True)
+        self.save_receipt(entry, receipt, hold=True)
         try:
             if receipt["native_only"]:
                 from .connected_settings_policy import SettingsFence
@@ -465,17 +393,19 @@ class NativeBoardEdit:
             stage[0] = "ready"
             await host._call(access.check)
             admission()
-            self.save(entry, receipt | dict(status="ready"))
+            self.save_receipt(entry, receipt | dict(status="ready"))
             changes = getattr(library, "refresh_changes", None)
             if changes is not None:
                 changes.notify(("boards", "library"))
             return ready_delivery(
                 self.native,
-                await self.original(access, request, admission, register_check),
+                await self.original(
+                    access, request, admission, register_check, self.find(access, request)
+                ),
                 register_check,
             )
         except Exception:
-            self.save(entry, receipt, hold=True)
+            self.save_receipt(entry, receipt, hold=True)
             return dict(
                 collection=request["collection"],
                 operation=request["operation"],

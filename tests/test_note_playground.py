@@ -242,7 +242,8 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
                 return await super().async_load()
 
         store = HeldStore()
-        note = NotePlayground(store)
+        events = []
+        note = NotePlayground(store, activity=lambda kind, **_: events.append(kind))
         replies = []
         connection = SimpleNamespace(
             user=SimpleNamespace(is_admin=True, id="admin"),
@@ -305,6 +306,7 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
         await current(hass, connection, target)
         self.assertEqual(replies[-1][1][1]["frame"], frame_with("A").to_data())
         self.assertEqual(replies[-1][1][1]["name"], "Desk")
+        self.assertNotIn("observed", events)
         lookup = target | {"operation": command["operation"]}
         await current(hass, connection, lookup)
         self.assertEqual(replies[-1][1][1], committed)
@@ -321,6 +323,13 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
         await current(hass, connection, lookup)
         self.assertIsNone(replies[-1][1][1]["receipt"])
         self.assertEqual(store.data["revision"], 3)
+        await note.set_preferences(3, visible=True)
+        await publish_frame(NotePlayground(store), 4, frame_with("B"))
+        await current(hass, connection, lookup)
+        self.assertNotIn("observed", events)
+        await current(hass, connection, target)
+        await current(hass, connection, target)
+        self.assertEqual(events.count("observed"), 1)
 
     async def test_shared_schedule_request_keeps_note_revision_and_commit_admission(self):
         store = MemoryStore()

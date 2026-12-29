@@ -127,8 +127,12 @@ across restarts. Original automation links are best effort and stay in memory.
 
 Add a device trigger, choose the board/Playground and then choose Board published,
 Publication blocked/rejected, External board change detected, Scheduled publication
-missed/skipped, rotation start/completion/interruption or connection lost/restored.
-Each Playground device has independent triggers. Virtual Note uses
+missed/skipped or rotation start/completion/interruption.
+Physical boards also offer connection lost and connection restored. Playgrounds
+use local storage and have no network connection to monitor.
+Each Playground device has independent triggers. An authorized Current refresh
+can detect a changed frame on either Playground. The initial observation, a
+repeat of the same frame and readback of its own publication stay quiet. Virtual Note uses
 `vestahome_board_event` with the owning configuration entry, logical device
 and event kind. Existing entry-based publication events still identify the
 primary board. Startup, original lookup and delivery of queued Activity do

@@ -119,8 +119,7 @@ def read(host, captured, fence, portable):
 
     def check_collection():
         admission()
-        if host.repository.query(access, {"op": "policy"})["collection"] != collection:
-            raise LibraryError("connected_library_changed")
+        host.repository.require_collection(access, collection)
 
     check_collection()
     history = HistoryScope(host, access)

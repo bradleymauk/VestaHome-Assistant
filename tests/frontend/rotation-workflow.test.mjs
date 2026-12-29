@@ -27,7 +27,7 @@ test('A failed full refresh after a verified rotation save asks for a refresh wi
 test('Inline rotation scheduling uses the explicitly selected target and reports writer errors',async()=>{
   const definition={version:1,entries:[{id:id(3)},{id:id(4)}]},failure=Error('synthetic writer failure');let captured,observed;
   const panel={async createRotationInline(value,valid){valid();captured=value;throw failure;}};
-  const editor={owner:{workspace:{schedulePanel:panel}},entries:definition.entries,target:{value:id(2)},scheduleMode:true,
+  const editor={owner:{workspace:{schedulePanel:panel}},entries:definition.entries,target:{value:id(2)},scheduleMode:true,get canScheduleTarget(){return !!this.target.value;},
     layout:{scheduleTiming:{local:{value:'2027-01-01T12:00',reportValidity:()=>true},repeat:{value:'daily'}}},
     host:{querySelector:()=>({})},activateTarget(){return this.target.value;},definition:()=>definition,
     async run(operation){try{await operation(()=>{});}catch(error){observed=error;}}};

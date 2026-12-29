@@ -2,7 +2,6 @@
 
 from .connected_library_authority import AccessContext
 from .connected_role_rows import ROLE_DATABASE
-from .domain.connected_access import Resource, evaluate
 from .domain.library import LibraryError
 from .gateway_approvals import ApprovalError
 from .gateway_commit_fence import CommitFence
@@ -43,7 +42,6 @@ async def publish(
     ):
         raise LibraryError("connected_unauthorized")
     publication = scope.access
-    action = "Schedule" if scope.scheduled else "Publish"
 
     def loop_check():
         admission()
@@ -52,13 +50,7 @@ async def publish(
 
     def authorized():
         publication.check()
-        if (
-            evaluate(
-                publication.principal, action, Resource("LibraryItem", publication.principal.group)
-            )
-            != "Allowed"
-        ):
-            raise LibraryError("connected_unauthorized")
+        publication.require_publication(scheduled=scope.scheduled)
 
     loop_check()
     fence = CommitFence(loop_check)

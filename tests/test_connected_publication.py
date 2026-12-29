@@ -158,6 +158,7 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         return json.loads(result)["result"]
 
     async def test_current_and_observation_bind_typed_frames_and_only_refresh_on_request(self):
+        self.forbid_collection_policy()
         self.target.data = LogicalMessage.blank()
         self.target.last_update_success = True
         self.target.async_request_refresh = AsyncMock()
@@ -178,6 +179,32 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         self.target.data = NoteMessage.blank()
         with self.assertRaisesRegex(LibraryError, "publication_target_unavailable"):
             await self.send("alice", "target_observed", collection=self.collection, target=BOARD)
+        self.assertEqual(self.sends, [])
+
+    async def test_collection_replaced_during_current_retires_frame_permit_and_original(self):
+        self.forbid_collection_policy()
+        repository = self.library.connected_library.repository
+        other = await self.worker(
+            partial(self.create_repository, self.directory / "other.sqlite3", self.text)
+        )
+        self.target.data = LogicalMessage.blank()
+        self.target.last_update_success = True
+        receipt = await self.prepare()
+        original = repository.database
+
+        async def refresh():
+            repository.database = other.database
+
+        self.target.async_request_refresh = refresh
+        try:
+            with self.assertRaisesRegex(LibraryError, "connected_library_changed"):
+                await self.send("alice", "target_current", collection=self.collection, target=BOARD)
+            self.assertEqual((await self.execute(receipt))["state"], "blocked")
+            with self.assertRaisesRegex(LibraryError, "connected_policy_changed"):
+                await self.original(receipt)
+        finally:
+            repository.database = original
+        self.assertEqual((await self.original(receipt))["state"], "blocked")
         self.assertEqual(self.sends, [])
 
     async def test_current_checks_selected_binding_without_rebuilding_catalog(self):
@@ -855,6 +882,7 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         self.assertEqual(self.sends, [])
 
     async def test_lost_reply_retains_original_without_replaying(self):
+        self.forbid_collection_policy()
         started, release = asyncio.Event(), asyncio.Event()
 
         async def after():

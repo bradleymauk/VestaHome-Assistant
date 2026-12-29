@@ -141,6 +141,25 @@ class CatalogStorageTests(CatalogStorageFixture, unittest.TestCase):
             )
         self.assertEqual(self.inspect(path).generation, 0)
 
+        # A different valid Library can carry the same generation. Neither an
+        # ordinary writer nor an attached writer may claim it for this owner.
+        path.write_bytes(self.fresh().read_bytes())
+        before = path.read_bytes()
+        for rotation in (False, True):
+            with (
+                self.subTest(rotation=rotation),
+                patch.object(rotation_storage, "admit_history") as registration,
+                self.assertRaisesRegex(LibraryError, "connected_library_changed"),
+            ):
+                CatalogRepository._transaction(
+                    owner,
+                    lambda _: self.fail("dispatched foreign catalog"),
+                    write=True,
+                    rotation=rotation,
+                )
+            registration.assert_not_called()
+            self.assertEqual(path.read_bytes(), before)
+
     def test_retired_header_and_missing_rotation_recent_index_fail_closed(self):
         for defect, expected in (
             ("PRAGMA user_version=17", "unsupported_library_schema"),

@@ -24,10 +24,8 @@ async def read(host, access, request, admission):
     """
     library = host.library
     admission()
-    await host._call(access.check)
-    policy = await host._call(partial(host.repository.query, access, {"op": "policy"}))
-    if policy["collection"] != request["collection"]:
-        raise LibraryError("connected_library_changed")
+    verify = partial(host.repository.require_collection, access, request["collection"])
+    await host._call(verify)
     if library.shared_settings is None:
         loader = getattr(library, "connected_board_settings", None)
         if loader is None or await loader.load_existing() is None:
@@ -117,7 +115,7 @@ async def read(host, access, request, admission):
         )
     if len(targets) > 256:
         raise LibraryError("publication_capacity")
-    await host._call(access.check)
+    await host._call(verify)
     admission()
     if (
         library.connected_library is not host

@@ -1014,6 +1014,82 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         self.assertEqual(self.sends, [])
         self.assertEqual(await rotations.call(recent_runs, rotations.store, 100), ())
 
+    async def test_execution_accepts_profile_edits_but_refuses_alias_replacement(self):
+        rotations = self.library.connected_rotations
+        rotations.clock = lambda: self.now
+        definition, access, _ = await self.rotation(private=True)
+        await self.send(
+            "alice",
+            "customization_initialize",
+            operation=str(uuid4()),
+            profile=dict(name="Alex", accent="#F59E0B", preview="Realistic"),
+        )
+        with self.assertRaisesRegex(LibraryError, "connected_policy_changed"):
+            await self.worker(access.check)
+        self.assertTrue(await rotations.validate_sources(access, definition))
+        run = await rotations.start(access, BOARD, definition, "Synthetic", str(uuid4()), live)
+        self.assertEqual(len(self.sends), 1)
+        review = await self.send(
+            "controller",
+            "computer_review",
+            kind="link",
+            source="bob",
+            target="alice",
+            primary=access.principal.group,
+        )
+        await self.send(
+            "controller", "computer_commit", operation=str(uuid4()), review=review, confirmed=True
+        )
+        after = await self.worker(partial(access.authority.capture, self.actors["alice"]))
+        self.assertEqual(after.principal, access.principal)
+        self.assertNotEqual(after.aliases, access.aliases)
+        with self.assertRaisesRegex(LibraryError, "connected_policy_changed"):
+            await rotations.validate_sources(access, definition)
+        with self.assertRaisesRegex(LibraryError, "rotation_execution_changed"):
+            await rotations.capture(access, BOARD, live)
+        self.assertEqual((await rotations.call(rotations.store.original, run.id)).id, run.id)
+        self.assertEqual(len(self.sends), 1)
+
+    async def test_revoke_and_regrant_while_authorizing_never_reaches_target_arbitration(self):
+        from unittest.mock import patch
+
+        from custom_components.vestahome.publication_scope import (
+            PUBLICATION_SCOPE,
+            PublicationScope,
+        )
+
+        rotations = self.library.connected_rotations
+        _, access, _ = await self.rotation()
+        call = rotations.call
+
+        async def revoke_after_read(method, *args):
+            result = await call(method, *args)
+            for approved in (False, True):
+                await self.worker(
+                    partial(
+                        self.roles.set_approval,
+                        self.roles.snapshot["revision"],
+                        "alice",
+                        approved,
+                        before_commit=live,
+                    )
+                )
+            return result
+
+        for scheduled in (False, True):
+            token = PUBLICATION_SCOPE.set(PublicationScope(access, scheduled=scheduled))
+            try:
+                with (
+                    patch.object(rotations, "call", revoke_after_read),
+                    patch.object(rotations, "publish_reviewed") as publish,
+                    self.assertRaisesRegex(LibraryError, "rotation_execution_changed"),
+                ):
+                    await rotations.publish_single(self.target, self.target.async_publish)
+                publish.assert_not_awaited()
+                self.assertEqual(self.sends, [])
+            finally:
+                PUBLICATION_SCOPE.reset(token)
+
     async def test_binding_change_fences_a_running_rotation_without_replay(self):
         rotations = self.library.connected_rotations
         rotations.clock = lambda: self.now

@@ -34,6 +34,8 @@ from custom_components.vestahome.domain.shared_settings import SharedSettingsErr
 from custom_components.vestahome.native_board_edit import OPTION, NativeBoardEdit
 from custom_components.vestahome.note_history_store import NoteHistoryStore
 from custom_components.vestahome.note_playground import NotePlayground
+from custom_components.vestahome.physical_import import OPTION as IMPORT_OPTION
+from custom_components.vestahome.physical_import import PhysicalBoardImport
 from custom_components.vestahome.playground_presentation import AssistantPlaygroundTarget
 from custom_components.vestahome.schedule_runtime import ScheduleRuntime
 from custom_components.vestahome.schedule_store import ScheduleStore
@@ -89,6 +91,91 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
                 room=reviewed["room"],
                 review=reviewed["review"],
             )
+
+    async def test_edit_and_import_require_the_current_collection_after_the_settings_read(self):
+        await self.setup_edit()
+        self.forbid_collection_policy()
+        read = self.library.shared_settings.host.read
+
+        async def replaced(admission):
+            previous = await read(admission)
+            return SimpleNamespace(context=(*previous.context[:2], str(uuid4())))
+
+        for review in (self.review, self.edit_review):
+            with (
+                self.subTest(review=review.__name__),
+                patch.object(self.library.shared_settings.host, "read", replaced),
+                self.assertRaisesRegex(LibraryError, "connected_library_changed"),
+            ):
+                await review()
+        self.assertEqual(self.entries.writes, [])
+        self.assertEqual(self.creations, [])
+
+    async def test_native_originals_are_bounded_actor_bound_and_isolated_after_restart(self):
+        await self.setup_edit()
+        self.forbid_collection_policy()
+        # The same operation UUID is legal in these independent journals.
+        operation = self.edit_operation
+        association = await self.review(
+            operation=operation, profile=self.source | dict(board_id="hardware-board")
+        )
+        imported = await self.commit(association, credential=None)
+        edited = await self.edit_commit(await self.edit_review())
+        self.assertEqual((imported["status"], edited["status"]), ("ready", "ready"))
+        await self.native_owner.async_stop()
+        store = BoardSettingsStore(self.native_store.directory)
+        owner = self.hardware.hass.data[DATA_KEY] = BoardSettingsHost(store)
+        owner.management = BoardManagement(
+            owner, CombinedBoardSave(store, self.worker, self.hardware), self.hardware
+        )
+        await owner.read()
+        self.library.native_board_edit = NativeBoardEdit(self.library, self.hardware)
+        self.library.physical_board_import = PhysicalBoardImport(self.library, self.hardware)
+        writes, reloads = list(self.entries.writes), list(self.entries.reloads)
+        for option, command, actor, expected in (
+            (IMPORT_OPTION, "physical_board_import_original", "alice", imported),
+            (OPTION, "native_board_edit_original", "admin", edited),
+        ):
+            with self.subTest(option=option):
+                scope = dict(collection=self.collection, operation=operation)
+                with patch.object(
+                    owner.management, "snapshot", wraps=owner.management.snapshot
+                ) as health:
+                    self.assertEqual(await self.send(actor, command, **scope), expected)
+                    health.assert_awaited_once()
+                with self.assertRaisesRegex(LibraryError, "connected_library_changed"):
+                    await self.send(actor, command, operation=operation, collection=str(uuid4()))
+                with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                    await self.send("owner", command, **scope)
+                entry = self.entries.entry
+                (row,) = entry.options[option]
+                unrelated = row | dict(operation=str(uuid4()))
+                for rows in (
+                    [row, row],
+                    [row, unrelated | dict(fingerprint="bad")],
+                    [row, unrelated | dict(status="other")],
+                    [row, unrelated | dict(extra=True)],
+                    [row, unrelated | dict(revision=True)]
+                    if option == OPTION
+                    else [row, unrelated | dict(profile={})],
+                ):
+                    with (
+                        patch.dict(entry.options, {option: rows}),
+                        self.assertRaisesRegex(LibraryError, "_unavailable"),
+                    ):
+                        await self.send(actor, command, **scope)
+                full = [row | dict(operation=str(uuid4())) for _ in range(256)]
+                extra = SimpleNamespace(data=entry.data, options={option: [row]})
+                with patch.dict(entry.options, {option: full}):
+                    result = await self.send(actor, command, **scope)
+                    self.assertEqual(result["status"], "unknown")
+                    with (
+                        patch.object(self.hardware, "entries", return_value=[entry, extra]),
+                        self.assertRaisesRegex(LibraryError, "_limit"),
+                    ):
+                        await self.send(actor, command, **scope)
+        self.assertEqual((self.entries.writes, self.entries.reloads), (writes, reloads))
+        self.assertEqual(self.creations, [])
 
     async def test_admin_edit_saves_portable_and_native_fields_and_explicit_no_room(self):
         await self.setup_edit()
@@ -158,7 +245,8 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
                 return True
 
             with patch(
-                "custom_components.vestahome.physical_import.native_healthy", replace_during_read
+                "custom_components.vestahome.native_board_configuration.native_healthy",
+                replace_during_read,
             ):
                 self.assertEqual((await original())["status"], "held")
             self.coordinators[native].product = peer

@@ -70,9 +70,9 @@ test('A virtual Note schedule has no authority to write Quiet Hours or claim its
   assert.equal(view.originalUsesNoteScope,false);
   assert.deepEqual(view.schedulePending,pending);
   assert.equal(view.scheduleWriteBlocked,true);
-  const virtual={active:true,canSchedule:true},physical={...virtual,physicalTarget:{entry_id:'desk'}};
+  const virtual={active:true,canSchedule:true},physical={...virtual,physicalTarget:{entry_id:'desk',product:'Note'}};
   view.scheduledMode=true;
-  view.workspace={session:{canSend:true}};
+  view.workspace={session:{canSchedule:true},entryId:'lobby',capabilities:{boards:[{entry_id:'lobby'}],note_boards:[physical.physicalTarget]}};
   for(const note of [virtual,physical,null]){
     view.workspace.notePlayground=note;
     assert.equal(view.canSubmitInline(note),false);

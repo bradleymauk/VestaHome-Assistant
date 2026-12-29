@@ -6,7 +6,7 @@ from functools import partial
 from .connected_library_authority import ServerActor
 from .domain.library import LibraryError
 from .gateway_client_host import _CLIENT_KEY, _Client
-from .gateway_management_host import STATE_KEY
+from .gateway_management import GatewayManagement
 from .library_database import LibraryStorageError
 from .library_host import DATA_KEY
 from .refresh_changes import PAIRED_SCOPES
@@ -41,9 +41,10 @@ async def bind(hass, connection, library, active):
         actor = ServerActor(None, principal.user_id, principal.token_id, True)
         scopes = None
     else:
-        manager = hass.data.get(STATE_KEY)
+        manager = GatewayManagement.active(hass)
         if (
             type(holder) is not _Client
+            or manager is None
             or holder.manager is not manager
             or not holder.active
             or holder.client is None
@@ -59,7 +60,7 @@ async def bind(hass, connection, library, active):
         # scopes are metadata-only notifications for existing role-filtered reads.
         scopes = PAIRED_SCOPES
 
-    async def authorize():
+    def check_binding():
         current()
         principal.check()
         if holder is not None:
@@ -67,14 +68,16 @@ async def bind(hass, connection, library, active):
                 connection.subscriptions.get(_CLIENT_KEY) is not holder
                 or not holder.active
                 or holder.client is not client
-                or hass.data.get(STATE_KEY) is not manager
-                or manager.closed
+                or GatewayManagement.active(hass) is not manager
             ):
                 raise LibraryError("connected_unauthorized")
             client.check()
             grant.check()
         if library.connected_library is not connected:
             raise LibraryError("connected_unauthorized")
+
+    async def authorize():
+        check_binding()
         if connected is not None:
             while True:
                 try:
@@ -101,8 +104,7 @@ async def bind(hass, connection, library, active):
                     # Preserve the one dirty stream through actual bounded
                     # Library backpressure; never add a polling/retry timer.
                     await asyncio.shield(worker)
-        current()
-        principal.check()
+            check_binding()
 
     try:
         await authorize()

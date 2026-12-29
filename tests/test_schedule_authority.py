@@ -122,6 +122,14 @@ class ScheduleAuthorityTests(unittest.IsolatedAsyncioTestCase):
             state = await self.worker(self.store.snapshot)
             identity = str(uuid4())
             create = schedules.request(state, id=identity, definition=schedules.definition())
+            self.target.publish_status = "sending"
+            self.assertEqual(await submit(create), "target_unavailable")
+            self.assertEqual(await self.worker(self.store.snapshot), state)
+            self.target.publish_status = "acknowledged"
+            self.target.readback_status = "pending"
+            self.assertEqual(await submit(create), "target_unavailable")
+            self.assertEqual(await self.worker(self.store.snapshot), state)
+            self.target.readback_status = "matched"
             self.assertEqual((await submit(create))["entries"][0]["state"], "active")
             await self.runtime.pause_for_visibility({"synthetic"})
             paused = await self.worker(self.store.snapshot)
@@ -137,6 +145,15 @@ class ScheduleAuthorityTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(CommitFence, "_check_on_loop", retire):
                 self.assertEqual(await submit(resume), "target_unavailable")
             self.assertEqual(await self.worker(self.store.snapshot), paused)
+
+            def start_readback(fence):
+                self.target.readback_status = "pending"
+                recheck(fence)
+
+            with patch.object(CommitFence, "_check_on_loop", start_readback):
+                self.assertEqual(await submit(resume), "target_unavailable")
+            self.assertEqual(await self.worker(self.store.snapshot), paused)
+            self.target.readback_status = "matched"
             self.assertEqual((await submit(resume))["entries"][0]["state"], "active")
             self.assertEqual(self.sends, [])
 
