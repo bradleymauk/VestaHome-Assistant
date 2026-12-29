@@ -2,7 +2,6 @@ import {installLibrarySurfaceActions} from './library-surface-actions.js';
 import {LibraryListKeyboard} from './library-list-keyboard.js';
 export {libraryKeyboardTarget,libraryViewportStep,libraryTypeAhead} from './library-list-keyboard.js';
 import {libraryEmptyText,adoptLibraryBoardRecords,libraryBoardRecordRow,reconcileBoardRecord,reconcileInlineBoardPreview} from './library-board-rows.js';
-import {sortLibraryRecordDates} from './library-record-rotation-reader.js';
 import {LibraryRecovery} from './library-recovery.js';
 import {LibraryBulkDiagnostic,bulkDiagnosticEnabled} from './library-bulk-diagnostic.js';
 import {boardBatchArguments,isBoardRemovalBatch,projectBoardRemovalWindow,readBulkBoardSelection,
@@ -17,7 +16,7 @@ import {beginLibraryTiming,beginLibraryReadyTiming,libraryPaintTiming,measureLib
 import {beginWorkflowTiming} from './workflow-timing.js';
 import {CarouselMutations} from './carousel-mutations.js';
 import {LibraryMoveBenchmark,moveBenchmarkEnabled} from './library-move-benchmark.js';
-import {LibraryMoveProjection,onlyLibraryMovesSince,captureBoardPage,verifiedSavedBoardEdit} from './library-move-projection.js';
+import {LibraryMoveProjection,onlyLibraryMovesSince,captureBoardPage} from './library-move-projection.js';
 import {boardCategoryProjection} from './category-delta.js';
 import {RotationEditor} from './rotation-editor.js';
 import {LibraryRecordRotations} from './library-record-rotations.js';
@@ -28,12 +27,12 @@ export {LIBRARY_THUMBNAILS,libraryCarouselScrollState,libraryCarouselScrollTarge
 import {LibraryCategoryRail,readLibraryCategories} from './library-category-rail.js';
 export {libraryCategoryRows} from './library-category-rail.js';
 import {setFieldError} from './field-validation.js';
-import {watchLibraryWindow,reconcileBoardWindow} from './library-policy-watch.js';
+import {watchLibraryWindow,reconcileBoardWindow,readSavedBoardEdit} from './library-policy-watch.js';
 import {watchRefresh} from './refresh-subscription.js';
 // Permanent typed Library, also used by the isolated synthetic-data review.
 // Neither this panel nor its client persists content in the browser or sends a
 // board command. The layout owner may retain its scalar width preference.
-import {createLibraryBoardFrameReader,LibraryClient,libraryError,matchesLibraryBoardRecord,openLibraryPresentation,readVerifiedLibraryBoard,retainedCapturedTime,submitLibraryBoard} from './library-client.js';
+import {createLibraryBoardFrameReader,LibraryClient,libraryError,matchesLibraryBoardRecord,openLibraryPresentation,readVerifiedLibraryBoard,retainedCapturedTime,savedBoardEdit,submitLibraryBoard} from './library-client.js';
 import {LibraryNames,categoryNameConflict} from './library-names.js';
 import {addCategoryOnEnter,showCategoryNameConflict} from './category-name-feedback.js';
 import {catalogBoardName,catalogCategoryName} from './catalog-display-text.js';
@@ -101,28 +100,6 @@ export function libraryItemCommand(command,item,generation) {
   return {command:command==='new-category'?'move_to_new_category':command,args};
 }
 
-// Recaptured edits can change ordering. Only a complete Saved window has
-// enough information to apply the new timestamp and membership locally.
-function projectSavedBoardMetadataWindow(rows,categories,category,savedId,prior,entry,generation){
-  if(categories.next_cursor||!retainedCapturedTime(entry.captured_utc))return null;
-  const byId=new Map(categories.entries.map(folder=>[folder.id,folder]));
-  const count=row=>typeof row?.active_count==='string'&&/^(0|[1-9][0-9]{0,18})$/.test(row.active_count)
-    ?BigInt(row.active_count):null;
-  const source=count(byId.get(prior.category_id)),destination=count(byId.get(entry.category_id));
-  const total=category?count(byId.get(category)):count({active_count:categories.counts?.active});
-  if(source===null||source<1n||destination===null||total!==BigInt(rows.length))return null;
-  const moved=prior.category_id!==entry.category_id;
-  const entries=moved?categories.entries.map(folder=>folder.id===prior.category_id
-    ?{...folder,active_count:String(source-1n)}:folder.id===entry.category_id
-      ?{...folder,active_count:String(destination+1n)}:folder):categories.entries;
-  const counts={...categories.counts},saved=entries.find(folder=>folder.id===savedId);
-  if(saved&&Object.hasOwn(counts,'saved_active'))counts.saved_active=saved.active_count;
-  const next={...prior,name:entry.name,revision:entry.revision,category_id:entry.category_id,
-    category_name:byId.get(entry.category_id).name,captured_utc:entry.captured_utc};
-  return {rows:sortLibraryRecordDates(rows.map(row=>row===prior?next:row)
-    .filter(row=>!category||row.category_id===category),'captured_utc'),
-    categories:{...categories,generation,entries,counts}};
-}
 
 // Reordering requires one complete, coherent metadata permutation, never the
 // visible page alone. This request budget is not a Library capacity limit.
@@ -559,21 +536,18 @@ export class LibraryPanel {
     const editing=this.inlineSaved;
     return this.run(this.library,async valid=>{
       this.assertInlineSaved(editing);this.focusAfterElement=editing.input;
-      const args={identity:editing.identity,revision:editing.revision,name:this.names.normalize(editing.input.value),category_id:editing.select.value};
-      const scope=this.pageScope,prior=this.pageEntries.find(row=>row.id===args.identity);
-      if(prior?.revision!==args.revision)throw libraryError('stale_revision');
-      const rename=prior.category_id===args.category_id&&prior.name!==args.name;
-      const move=prior.category_id!==args.category_id&&prior.name===args.name;
-      const {category_id,...renameArgs}=args;
-      const moveArgs={identity:args.identity,revision:args.revision,category_id};
+      const scope=this.pageScope,prior=this.pageEntries.find(row=>row.id===editing.identity);
+      if(prior?.revision!==editing.revision)throw libraryError('stale_revision');
+      const edit=savedBoardEdit(editing,this.names.normalize(editing.input.value),editing.select.value);
+      if(!edit)return;
       const options={requestDelta:true,expectedGeneration:scope.generation,
         expectedCollection:editing.authority.collection,expectedPolicyRevision:editing.authority.policy_revision,
         checkCurrent:()=>{valid();this.assertInlineSaved(editing);if(this.pageScope!==scope)throw libraryError('owned_cancelled');}};
       let result;
-      try{result=await this.mutation(rename?'rename':move?'move':'edit',rename?renameArgs:move?moveArgs:args,valid,options);}
+      try{result=await this.mutation(edit.command,edit.args,valid,options);}
       catch(error){if(this.client.unresolved)this.closeInlineSaved(false);throw error;}
       this.closeInlineSaved(false);this.focusAfterElement=null;
-      await this.finishSavedEdit(result,valid,{scope,prior,args,rename,move});
+      await this.finishSavedEdit(result,valid,{scope,prior,...edit});
     });
   }
   async finishSavedEdit(result,valid,edit=null) {
@@ -591,32 +565,19 @@ export class LibraryPanel {
       else if(failure!=='retired')q(this.library,'[data-error]').textContent='Changes committed, but the display refresh could not finish. Refresh Library; do not repeat the edit.';
     }
   }
-  async applySavedBoardEdit(result,{scope,prior,args,rename,move},valid){
-    const categories=this.categoryPage,rows=this.pageEntries;
-    const cursorKeys=['itemCursor','itemPrevious','itemNext','itemPageAnchor'];
-    const cursors=cursorKeys.map(key=>this[key]);
-    if(!result.delta||this.view!=='saved'||this.pageScope!==scope||!rows.includes(prior)||!scope.users_only
-      ||!scope.recent||scope.trashed||categories?.generation!==scope.generation||(!rename&&cursors.some(Boolean)))return false;
-    if(cursors.some(cursor=>cursor&&(cursor.collection_id!==scope.authority.collection||cursor.generation!==scope.generation
-      ||cursor.scope?.length!==3||cursor.scope[0]!=='catalog-user-items-recent'||cursor.scope[1]!==scope.category_id
-      ||cursor.scope[2]!==false)))return false;
-    const current=recordReadCurrent(this,this.library,()=>this.view==='saved'&&scope===this.pageScope
-      &&categories===this.categoryPage&&rows===this.pageEntries&&cursorKeys.every((key,index)=>this[key]===cursors[index]));
+  async applySavedBoardEdit(result,{scope,prior,...edit},valid){
+    const rows=this.pageEntries;
+    if(!rows.includes(prior))return false;
+    const current=recordReadCurrent(this,this.library,()=>scope===this.pageScope&&rows===this.pageEntries);
     const check=()=>{valid();if(!current())throw libraryError('owned_cancelled');};
-    const policy=await openLibraryPresentation(this.client,check,scope.authority);check();
-    const entry=verifiedSavedBoardEdit(result,scope.generation,policy,prior,
-      {name:args.name,category:args.category_id},'Flagship');
-    if(!entry||(rename||move)&&entry.captured_utc!==prior.captured_utc)return false;
-    const projection=rename?{rows:rows.map(row=>row===prior?{...row,name:entry.name,revision:entry.revision}:row),
-      categories:{...categories,generation:result.generation}}:projectSavedBoardMetadataWindow(rows,categories,scope.category_id,
-        this.savedId,prior,entry,result.generation);
+    const adopt=await readSavedBoardEdit(this,scope,rows,edit,result,check);
+    const projection=adopt?.();
     if(!projection)return false;
     if(matchesLibraryBoardRecord(prior,this.selected,scope)){
       const next=projection.rows.find(row=>row.id===prior.id);
       if(next)this.selected={...this.selected,...next};else this.clearSelection();
     }
-    this.pageEntries=projection.rows;this.pageScope={...scope,generation:result.generation};this.categoryPage=projection.categories;
-    for(const [index,cursor] of cursors.entries())if(cursor)this[cursorKeys[index]]={...cursor,generation:result.generation};
+    this.pageEntries=projection.rows;this.categoryPage=projection.categories;
     await this.publishBoardWindow(valid);valid();this.watchOwnedLibrary();
     return true;
   }

@@ -1,5 +1,5 @@
 import {captureLibrarySurfaceControls} from './library-surface-actions.js';
-import {checkpointFailure,createLibraryBoardFrameReader,libraryError,matchesLibraryBoardRecord,openLibraryPresentation,readLibraryBoardEnvelope,readLibraryBoardPage,readLibraryBoardProjection,readLibraryBoardWindow,submitLibraryBoard,readVerifiedLibraryBoard,verifyLibraryPresentation} from './library-client.js';
+import {checkpointFailure,createLibraryBoardFrameReader,libraryError,matchesLibraryBoardRecord,openLibraryPresentation,readLibraryBoardEnvelope,readLibraryBoardPage,readLibraryBoardProjection,readLibraryBoardWindow,savedBoardEdit,submitLibraryBoard,readVerifiedLibraryBoard,verifyLibraryPresentation} from './library-client.js';
 import {renderStoredBoardPreview} from './board-renderer.js';
 import {createColorPattern,PATTERN_COLORS} from './color-pattern.js';
 import {catalogBoardName} from './catalog-display-text.js';
@@ -12,9 +12,9 @@ import {appendLibraryRecordPreviewBadges} from './record-row.js';
 import {friendlyDateTime} from './date-display.js';
 import {libraryEmptyText,adoptLibraryBoardRecords,libraryBoardRecordRow,reconcileBoardRecord,reconcileInlineBoardPreview} from './library-board-rows.js';
 import {boardPreviewNeedsMetadata,planLibraryBoardSelection,readLibraryBoardPresentationPreview,retainLibraryBoardSelection,LibraryBoardPreviewOwner} from './library-record-selection-reads.js';
-import {watchLibraryWindow,reconcileBoardWindow} from './library-policy-watch.js';
+import {watchLibraryWindow,reconcileBoardWindow,readSavedBoardEdit} from './library-policy-watch.js';
 import {canReadLibraryBoardSelection,canReadLibraryPresentation,libraryReadCurrent,libraryReadFailure,libraryWriteBlocked,publishLibraryBoardFrame,retainRecordPreview} from './record-read-scope.js';
-import {projectBoardPeerWindow,rebaseBoardCursors,verifiedSavedBoardEdit} from './library-move-projection.js';
+import {rebaseBoardCursors} from './library-move-projection.js';
 import {unknownLibraryOriginal} from './owned-library-ui.js';
 import {beginWorkflowTiming} from './workflow-timing.js';
 import {boardBatchArguments,bulkFailureText,isBoardRemovalBatch,projectBoardRemovalWindow,
@@ -471,17 +471,6 @@ export class LibraryBoardPresentation {
     this.categoryProjection={...categories,generation};
     return true;
   }
-  publishPeerBoardUpdate(page,categories,policy,delta){
-    const previous=this.visibleEntries();
-    const next=projectBoardPeerWindow(previous,categories,policy.generation,delta,{
-      category:this.category,savedId:this.savedId,trashed:this.view==='deleted',
-      hasContinuation:Boolean(this.cursor||this.pageCursor||this.previousCursor||this.cursorStack?.length),
-    });
-    if(!next)return false;
-    if(next.retainsBoardWindow&&!this.advanceBoardCursors(page,policy.generation))return false;
-    this.publishPeerBoardWindow(page,next.categories,previous,next.entries);
-    return true;
-  }
   publishPeerBoardWindow(page,categories,previous,next){
     this.reviewPage={...page,generation:categories.generation};
     this.pageGeneration=categories.generation;
@@ -656,12 +645,12 @@ export class LibraryBoardPresentation {
     this.syncRename();
     if(editing.save.disabled)return;
     const name=this.names.normalize(editing.input.value),category_id=editing.select.value;
-    const renamed=name!==editing.originalName,moved=category_id!==editing.originalCategory;
-    const {identity,revision,epoch,generation}=editing;
+    const {identity,epoch,generation}=editing;
+    const edit=savedBoardEdit(editing,name,category_id);
+    if(!edit)return;
     const before=this.host.getRootNode?.()?.activeElement||this.host.ownerDocument?.activeElement;
     this.editors.close('saved',!before||editing.element.contains(before)||before===editing.restoreFocus);
-    await this.change(renamed&&moved?'edit':renamed?'rename':'move',
-      {identity,revision,...(renamed?{name}:{}),...(moved?{category_id}:{})},generation);
+    await this.change(edit.command,edit.args,generation);
     const root=this.host.getRootNode?.(),document=this.host.ownerDocument;
     const focused=root?.activeElement||document?.activeElement;
     if(this.epoch===epoch+1&&this.view==='saved'&&
@@ -903,9 +892,22 @@ export class LibraryBoardPresentation {
       matchesLibraryBoardRecord(binding.record,binding.item,this.previewScope));
   }
   async applyCommittedChange(command,args,result,page,epoch,allowPartial=false){
-    if(command==='rename'&&this.view!=='deleted')return this.applyCommittedRename(args,result,page,epoch);
+    if(['rename','move','edit'].includes(command)){
+      const previous=this.visibleEntries(),scope=this.boardListScope;
+      if(scope?.page!==page)return false;
+      const check=()=>{
+        this.current(epoch);
+        if(this.boardListScope!==scope||previous.some(row=>this.rowBindings.get(row.id)?.record!==row)
+          ||previous.length!==this.rowBindings.size)throw libraryError('owned_cancelled');
+      };
+      const adopt=await readSavedBoardEdit(this,scope,previous,{command,args},result,check);
+      const next=adopt?.();
+      if(!next)return false;
+      this.publishPeerBoardWindow(page,next.categories,previous,next.rows);
+      return true;
+    }
     if((isBoardRemovalBatch(command)||['delete','restore','purge'].includes(command))&&await this.applyCommittedRemoval(command,args,result,page,epoch))return true;
-    if(this.view==='boards'||['move','edit','overwrite'].includes(command))return false;
+    if(this.view==='boards'||command==='overwrite')return false;
     const created=command==='create';
     const partial=!this.completePage;
     if(partial&&(!allowPartial||created)||!this.pageGeneration||result.status!=='committed'||
@@ -972,26 +974,6 @@ export class LibraryBoardPresentation {
     this.syncEmptyBoardView();
     this.status('');
     return true;
-  }
-  async applyCommittedRename(args,result,page,epoch){
-    const categories=this.categoryProjection,reference=result.references?.[0];
-    if(result.status!=='committed'||result.references?.length!==1||reference.id!==args.identity
-      ||categories?.generation!==page.generation||BigInt(result.generation)!==BigInt(page.generation)+1n)return false;
-    const check=()=>{
-      this.current(epoch);
-      if(this.reviewPage!==page||page.connection!==this.client.generation)throw libraryError('owned_cancelled');
-    };
-    const policy=await openLibraryPresentation(this.client,check,{collection:page.collection,policy_revision:page.revision});
-    check();
-    if(policy.generation!==result.generation)return false;
-    const prior=this.rowBindings.get(args.identity)?.record;
-    const entry=prior?.revision===args.revision&&verifiedSavedBoardEdit(result,page.generation,policy,prior,
-      {name:args.name,category:prior.category_id},this.client.product);
-    if(entry)return this.publishPeerBoardUpdate(page,categories,policy,{renames:[entry]});
-    const delta=await this.client.readPeerChanges(policy,'boards',page.generation,check);
-    check();
-    return delta?.renames?.length===1&&delta.renames[0].id===reference.id&&delta.renames[0].revision===reference.revision
-      &&this.publishPeerBoardUpdate(page,categories,policy,delta);
   }
   syncEmptyBoardView(){
     const target=this.find('[data-empty]'),text=this.rowBindings.size?'':libraryEmptyText(this.view,{product:this.client.product,category:this.category});
@@ -1147,7 +1129,7 @@ export class LibraryBoardPresentation {
         throw libraryError('library_session_changed');
       const result=command==='reconcile'?await this.client.reconcile():await this.client.mutate(command,args,{
         expectedGeneration,expectedCollection:page.collection,expectedPolicyRevision:page.revision,
-        review,requestDelta:this.client.owned&&(['rename','delete','restore','purge'].includes(command)||isBoardRemovalBatch(command)),
+        review,requestDelta:this.client.owned&&(['rename','move','edit','delete','restore','purge'].includes(command)||isBoardRemovalBatch(command)),
         checkCurrent:()=>{this.current(epoch);admit?.();},
       });
       this.current(epoch);
@@ -1165,7 +1147,7 @@ export class LibraryBoardPresentation {
     }catch(error){
       if(epoch===this.epoch){
         if(error.code==='owned_cancelled')return;
-        if(isBoardRemovalBatch(command)&&libraryReadFailure(error.code)==='authority'){
+        if(libraryReadFailure(error.code)==='authority'){
           this.retireReadProjection();
           this.recoveryControls();
           this.status('Library access changed. Refresh to review current content.',true);

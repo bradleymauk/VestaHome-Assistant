@@ -91,6 +91,7 @@ for(const product of ['Flagship','Note'])test(product+' Saved rename never reque
     assert.equal(request.product??'Flagship',product);
     assert.deepEqual(request.arguments,{identity:entry.id,revision:entry.revision,name:'Renamed'});
   }
+  assert.ok(f.state.requests.slice(f.state.requests.indexOf(writes[0])+1).some(row=>row.op==='policy'));
   assert.equal(f.state.requests.some(row=>['rotation_get','rotation_get_batch','rotation_items'].includes(row.op)),false);
   assert.equal(f.view.rows.get(entry.id).entry.name,'Renamed');
   assert.equal(f.view.payloads.get(entry.id)?.definition,preview.definition);
@@ -153,6 +154,25 @@ for(const change of ['generation','authority','revision','session','denied'])tes
   if(change==='revision')f.state.entries[0].revision='3';if(change==='session')f.owner.librarySession++;
   if(change==='denied')f.state.entries[0].can_edit=false;
   await f.owner.saveInlineSaved();assert.equal(f.state.executions,0);
+}));
+
+for(const product of ['Flagship','Note'])test(product+' Saved rotation revocation after commit retires the view without resending',()=>withRecordDom(async document=>{
+  const f=await fixture(document,product);
+  await f.view.beginMetadataEdit(f.entry);
+  f.owner.inlineSaved.input.value='Committed before revocation';
+  const mutate=f.client.mutate.bind(f.client);
+  f.client.mutate=async(...args)=>{
+    const result=await mutate(...args);
+    f.state.revision=String(Number(f.state.revision)+1);
+    return result;
+  };
+  await f.owner.saveInlineSaved();
+  assert.equal(f.owner.inlineSaved,null);
+  assert.equal(f.state.executions,1);
+  assert.equal(f.client.unresolved,false);
+  assert.equal(f.owner.invalidations,1);
+  assert.equal(f.view.rows.size,0);
+  assert.equal(f.view.payloads.size,0);
 }));
 
 test('A duplicate Saved rotation marks the row and name while retaining the draft',()=>withRecordDom(async document=>{

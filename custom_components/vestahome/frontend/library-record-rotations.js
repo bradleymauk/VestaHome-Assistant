@@ -12,7 +12,7 @@ import {buttonFamily} from './button-families.js';
 import {categoryDeleteReview} from './category-delete-review.js';
 import {libraryError} from './library-client.js';
 import {libraryMoveFloor,onlyLibraryMovesSince,retainedRotationMovePreview} from './library-move-projection.js';
-import {committedRotationMetadata} from './rotation-receipt.js';
+import {committedRotationMetadata,rotationReceiptPolicy} from './rotation-receipt.js';
 import {LIBRARY_SELECTION_LIMIT,selectLibraryCategory,selectionBudget} from './library-bulk-actions.js';
 import {captureLibraryListScroll,installCategoryAddOption,matchesProjectionValue,paintProjectionCount,reconcileCategoryRows,retainedProjectionRow,revealLibraryRecord} from './library-layout.js';
 import {rotationCategoryCreation} from './rotation-category-creation.js';
@@ -636,7 +636,12 @@ export class LibraryRecordRotations{
         throw error;
       }
       if(owner.inlineSaved===editing)owner.closeInlineSaved(false);
-      if(this.applyCommittedMetadata(editing.entry,category,scope,result,name))return;
+      const catalog=this.catalog;
+      const policy=result.delta&&await rotationReceiptPolicy(client,{...scope,generation:result.generation},valid);
+      valid();
+      if(policy&&this.scope===scope&&this.catalog===catalog&&this.epoch===editing.recordEpoch
+        &&this.section==='rotations'&&this.rows.get(editing.identity)?.entry===editing.entry
+        &&this.applyCommittedMetadata(editing.entry,category,scope,result,name))return;
       await this.refreshRecordProjection(valid);
     });
   }

@@ -55,6 +55,15 @@ function committedSave(result,nav,saved,args,archive){
   return row;
 }
 
+export async function rotationReceiptPolicy(client,scope,check){
+  try{return await libraryRecordRotationPolicy(client,scope,check);}
+  catch(error){
+    check();
+    if(['stale_page','connected_unauthorized'].includes(error.code))return null;
+    throw error;
+  }
+}
+
 export async function adoptEditorRotationReceipt(editor,result,review,check){
   check();
   const {owner,navigation:nav,saved,sourceNavigationRevision}=editor;
@@ -74,13 +83,8 @@ export async function adoptEditorRotationReceipt(editor,result,review,check){
       ?items.filter(item=>item.id!==row.id):items.map(item=>item.id===row.id?row:item);
   const client=editor.client??owner.client,selection=editor.savedSelect.value;
   const scope={collection,policyRevision,generation:result.generation};
-  let policy;
-  try{policy=await libraryRecordRotationPolicy(client,scope,check);}
-  catch(error){
-    check();
-    if(['stale_page','connected_unauthorized'].includes(error.code))return false;
-    throw error;
-  }
+  const policy=await rotationReceiptPolicy(client,scope,check);
+  if(!policy)return false;
   if((editor.client??owner.client)!==client||editor.navigation!==nav||!nav.loaded||nav.items!==items
     ||nav.categories!==categories||nav.window!==window||nav.selected!==selected||nav.collection!==collection
     ||nav.policyRevision!==policyRevision||nav.generation!==generation||editor.saved!==saved

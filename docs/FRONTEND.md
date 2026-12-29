@@ -594,10 +594,19 @@ transaction receipts and original lookup. A combined rename and move is one
 metadata operation. An overwrite requires the same privacy flag before and
 after confirmation and preserves the private status of the draft or target.
 
+Inline Saved Board edits use one command selection and projection contract
+in `library-client.js`, `library-policy-watch.js` and `library-move-projection.js`. A peer rename identified only by ID and revision
+cannot prove the local edit. Both presenters must verify the reviewed name,
+destination, unchanged frame, current authority and page before adopting a
+receipt. Rename retains valid cursors. Membership and capture-time changes
+require a complete window with reconciled rail counts. Missing proof triggers
+a bounded read, never another write. Exercise rename, move, combined edits,
+late or mismatched evidence and lost replies through the presenters.
+
 For Note and Flagship, `rotation-receipt.js` checks the optional Rotation
 projection against the settled references and reviewed scope. Editor Save,
 overwrite, rename, move and delete close the policy read before changing
-navigation. Saved uses the same metadata check for individual moves and
+navigation. Saved uses the same closing policy read for inline edits and the same metadata check for individual moves and
 renames. The Board presenter retains its cursor format and preview lifetime.
 `captureBoardPage` in `library-move-projection.js` guards both presenters'
 page identity, rail and cursors across the read. Only metadata-only edits

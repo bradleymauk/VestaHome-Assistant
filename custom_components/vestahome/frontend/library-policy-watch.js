@@ -1,8 +1,31 @@
 import {watchRefresh} from './refresh-subscription.js';
-import {libraryError} from './library-client.js';
-import {libraryMoveFloor,onlyLibraryMovesSince,projectBoardPeerWindow,rebaseBoardCursors} from './library-move-projection.js';
+import {libraryError,openLibraryPresentation,retainedCapturedTime} from './library-client.js';
+import {captureBoardPage,verifiedSavedBoardEdit,projectSavedBoardMetadataWindow,libraryMoveFloor,onlyLibraryMovesSince,projectBoardPeerWindow,rebaseBoardCursors} from './library-move-projection.js';
 
 import {activeLibraryClient,captureBrowserAuthority} from './record-read-scope.js';
+
+// A peer change only proves what the Library contains now. It cannot replace
+// the receipt for this particular edit, even at the same row revision.
+export async function readSavedBoardEdit(surface,scope,rows,{command,args},result,check){
+  const {client,categoryPage:categories}=surface;
+  const prior=rows.find(row=>row.id===args.identity);
+  if(!result.delta||!scope?.authority||scope!==surface.pageScope||surface.view!=='saved'
+    ||!prior||prior.revision!==args.revision)return null;
+  const {collection,policy_revision:policyRevision}=scope.authority;
+  const advance=captureBoardPage(surface,{collection,policyRevision,generation:scope.generation},
+    {records:true,complete:command!=='rename'});
+  if(!advance)return null;
+  const policy=await openLibraryPresentation(client,check,scope.authority);check();
+  const entry=verifiedSavedBoardEdit(result,scope.generation,policy,prior,
+    {name:args.name??prior.name,category:args.category_id??prior.category_id},client.product??'Flagship');
+  if(!entry||command!=='edit'&&entry.captured_utc!==prior.captured_utc
+    ||command!=='rename'&&!retainedCapturedTime(entry.captured_utc))return null;
+  const projection=command==='rename'
+    ?{rows:rows.map(row=>row===prior?{...row,name:entry.name,revision:entry.revision}:row),
+      categories:{...categories,generation:result.generation}}
+    :projectSavedBoardMetadataWindow(rows,categories,scope.category_id,surface.savedId,prior,entry,result.generation);
+  return ()=>{check();return projection&&advance(result.generation)?projection:null;};
+}
 
 // Keep the visible query and its counts on a single generation. A rejected
 // interval or cursor owns exactly one scoped refill, never an aggregate read.

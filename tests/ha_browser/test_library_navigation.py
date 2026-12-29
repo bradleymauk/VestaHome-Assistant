@@ -5,16 +5,19 @@ from unittest.mock import patch
 from playwright.async_api import expect
 
 from tests.ha_browser.test_library import library_dialog, seed, select_category
+from tests.ha_browser.test_playground import open_virtual_workspace
+from tests.ha_browser.test_playground import virtual_entry as virtual_entry
 from tests.ha_browser.test_workspace import browser_engine as browser_engine
 from tests.ha_browser.test_workspace import browser_page as browser_page
 from tests.ha_browser.test_workspace import open_workspace
 
 
 async def test_library_tabs_keep_rail_alignment_and_content_insets(
-    installation, browser_page, hass
+    virtual_entry, browser_page, hass
 ):
+    # Direct physical composition intentionally hides the two section headers.
     await seed(hass, "Layout check")
-    workspace = await open_workspace(installation, browser_page)
+    workspace = await open_virtual_workspace(browser_page, virtual_entry)
     library = await library_dialog(workspace, view="boards")
     splitter = library.locator("[data-library-splitter]")
     first_heading = None

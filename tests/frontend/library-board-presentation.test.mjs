@@ -819,7 +819,7 @@ test('Note peer rename retains the selection and continuation while an old frame
       move_floors:{notes:generation,note_renames:'1',note_rotations:rotationFloor}});
     if(request.op==='categories')return packet({...metadata,entries:[{id:saved,name:'Saved',active_count:'2'}],
       counts:{active:'2',deleted:'0'}});
-    if(request.op==='items')return packet({...metadata,entries:[item],next_cursor:anchor});
+    if(request.op==='items')return packet({...metadata,entries:[generation==='1'?item:after],next_cursor:{...anchor,generation}});
     assert.equal(request.op,'library_peer_delta');
     return packet({delta:{...metadata,format:1,collection,base_generation:request.base_generation,category_order:null,
       entries:[],board_renames:[{...after,trashed:false}]}});
@@ -857,7 +857,8 @@ test('Note peer rename retains the selection and continuation while an old frame
   };
   const start=calls.length;
   await library.change('rename',{identity:board,revision:'2',name:'Local rename'},'2');
-  assert.deepEqual(calls.slice(start),['policy','library_peer_delta']);
+  assert.ok(calls.slice(start).includes('items'),'A missing local delta re-reads the bounded list.');
+  assert.equal(calls.slice(start).includes('library_peer_delta'),false);
   assert.equal(library.visibleEntries()[0].name,'Local rename');
   assert.deepEqual(library.cursor,{...anchor,generation:'3'});
   await library.selectedPreviews.sync();
@@ -1511,7 +1512,7 @@ test('Note inline rename and category drop use revision-bound shared commands',(
   const root=recordNode(),nodes=new Map();
   root.querySelector=selector=>{if(!nodes.has(selector))nodes.set(selector,recordNode());return nodes.get(selector);};
   const destination='55555555-5555-4555-8555-555555555555';
-  const row={id:board,name:'Original Note',revision:'1',category_id:saved};
+  const row={id:board,name:'Original Note',revision:'1',category_id:saved,captured_utc:'2026-08-20T00:00:00Z'};
   let generation=1,receipt,original;
   const sent=[];
   const library=noteLibrary(root,new Set());
@@ -1545,13 +1546,10 @@ test('Note inline rename and category drop use revision-bound shared commands',(
     if(args.arguments.category_id)row.category_id=args.arguments.category_id;
     receipt={generation:String(generation),references:[[board,row.revision]],affected:null};
     if(args.command==='move')throw Error('lost response');
-    if(args.command==='rename'){
-      assert.equal(args.delta,1);
-      return packet({...receipt,delta:{format:1,collection,policy_revision:'1',base_generation:args.generation,
-        generation:receipt.generation,category_order:null,entries:[{...row,device_type:'Note',is_original:false,
-          trashed:false,frame_unchanged:true}]}});
-    }
-    return packet(receipt);
+    assert.equal(args.delta,1);
+    return packet({...receipt,delta:{format:1,collection,policy_revision:'1',base_generation:args.generation,
+      generation:receipt.generation,category_order:null,entries:[{...row,device_type:'Note',is_original:false,
+        trashed:false,frame_unchanged:true}]}});
   }},()=>null);
   const find=selector=>root.querySelector(selector);
   const item=()=>find('[data-items]').children[0];
@@ -1618,8 +1616,12 @@ test('Note inline rename and category drop use revision-bound shared commands',(
   combinedName.value='Moved and renamed';
   combined.querySelector('[data-category]').value=saved;
   combinedName.oninput();
+  const beforeEdit=sent.length;
   await combined.querySelector('[data-inline-save]').click();
   assert.equal(find('[data-items]').children.length,0);
+  assert.equal(sent.slice(beforeEdit).some(args=>['items','categories','library_peer_delta'].includes(args.op)),false);
+  assert.deepEqual(categoryButtons().map(button=>button.children.map(label=>label.textContent)),
+    [['All categories','1'],['Destination','0'],['Saved','1']]);
   await library.refresh('saved',saved);
   assert.equal(name(),'Moved and renamed');
   assert.deepEqual(sent.filter(args=>args.op==='direct').map(args=>args.command),['rename','rename','move','edit']);

@@ -184,8 +184,9 @@ const pageCursorKeys=['itemCursor','itemPrevious','itemNext','itemPageAnchor'];
 
 // Capture the actual presentation before a closing policy read. A matching
 // generation alone cannot distinguish two page requests for the same category.
-export function captureBoardPage(panel,base,{gallery,records=false}){
-  const adapter=panel.boardNavigation,surface=adapter??panel;
+export function captureBoardPage(panel,base,{gallery,records=false,complete=false}){
+  const typed=typeof panel.boardCursors==='function';
+  const adapter=typed?panel:panel.boardNavigation,surface=adapter??panel;
   const scope=surface.pageScope,rail=surface.categoryPage,blank=panel.rotationBlank,view=panel.view;
   if(!scope?.authority||gallery&&view!=='boards'||!gallery&&!records
     ||Boolean(scope.trashed)!==(view==='deleted')||Boolean(scope.recent)!==records
@@ -195,12 +196,14 @@ export function captureBoardPage(panel,base,{gallery,records=false}){
     ||gallery&&!adapter&&blank&&blank.generation!==base.generation)return null;
   const read=()=>adapter?adapter.boardCursors():pageCursorKeys.map(key=>panel[key]);
   const captured=read();
+  if(complete&&(captured.some(Boolean)||adapter&&!adapter.completePage))return null;
   const kind=(panel.client.catalog?'catalog-':'')+(scope.users_only?'user-items':'items')+(gallery?'':'-recent');
   return (generation,entries=rail.entries)=>{
-    if(panel.view!==view||panel.boardNavigation!==adapter||surface.pageScope!==scope||surface.categoryPage!==rail
+    if(panel.view!==view||(!typed&&panel.boardNavigation!==adapter)||surface.pageScope!==scope||surface.categoryPage!==rail
       ||gallery&&panel.rotationBlank!==blank)return false;
     const current=read();
     if(current.length!==captured.length||current.some((cursor,i)=>cursor!==captured[i]))return false;
+    if(typed)return adapter.advanceBoardCursors(scope.page,generation);
     if(adapter)return adapter.advanceUnchangedBoardWindow(scope.page,rail,generation);
     const rebased=rebaseBoardCursors(captured,base,generation,[kind,scope.category_id,Boolean(scope.trashed)]);
     if(!rebased)return false;
@@ -215,6 +218,29 @@ export function captureBoardPage(panel,base,{gallery,records=false}){
     }
     return true;
   };
+}
+
+// Recaptured edits can change ordering. Only a complete Saved window has
+// enough information to apply the new timestamp and membership locally.
+export function projectSavedBoardMetadataWindow(rows,categories,category,savedId,prior,entry,generation){
+  if(categories.next_cursor)return null;
+  const byId=new Map(categories.entries.map(folder=>[folder.id,folder]));
+  const count=row=>typeof row?.active_count==='string'&&/^(0|[1-9][0-9]{0,18})$/.test(row.active_count)
+    ?BigInt(row.active_count):null;
+  const source=count(byId.get(prior.category_id)),destination=count(byId.get(entry.category_id));
+  const total=category?count(byId.get(category)):count({active_count:categories.counts?.active});
+  if(source===null||source<1n||destination===null||total!==BigInt(rows.length))return null;
+  const moved=prior.category_id!==entry.category_id;
+  const entries=moved?categories.entries.map(folder=>folder.id===prior.category_id
+    ?{...folder,active_count:String(source-1n)}:folder.id===entry.category_id
+      ?{...folder,active_count:String(destination+1n)}:folder):categories.entries;
+  const counts={...categories.counts},saved=entries.find(folder=>folder.id===savedId);
+  if(saved&&Object.hasOwn(counts,'saved_active'))counts.saved_active=saved.active_count;
+  const next={...prior,name:entry.name,revision:entry.revision,category_id:entry.category_id,
+    category_name:byId.get(entry.category_id).name,captured_utc:entry.captured_utc};
+  return {rows:sortLibraryRecordDates(rows.map(row=>row===prior?next:row)
+    .filter(row=>!category||row.category_id===category),'captured_utc'),
+    categories:{...categories,generation,entries,counts}};
 }
 
 export function projectBoardPeerWindow(previous,categories,generation,delta,{category,savedId,trashed,hasContinuation}){

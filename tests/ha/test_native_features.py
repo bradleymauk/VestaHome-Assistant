@@ -463,21 +463,24 @@ async def test_calendar_names_follow_exact_devices_and_entry_titles(hass, loaded
     await hass.async_block_till_done()
     check(playground, playground.entry_id, "New service")
     check(playground, NOTE_HISTORY_TARGET, "Desk")
-    note_device, _, calendar = identities[NOTE_HISTORY_TARGET]
-    entities.async_update_entity(calendar, name="Custom calendar")
-    registry.async_update_device(note_device, name_by_user="New desk")
-    await hass.async_block_till_done()
-    assert entities.async_get(calendar).name == "Custom calendar"
-    assert board_display_name(hass, playground, note=True) == "New desk"
+    overrides = ((playground.entry_id, "New lobby"), (NOTE_HISTORY_TARGET, "New desk"))
+    for target, name in overrides:
+        device_id, _, calendar = identities[target]
+        entities.async_update_entity(calendar, name=f"Custom {name}")
+        registry.async_update_device(device_id, name_by_user=name)
+        await hass.async_block_till_done()
+        assert entities.async_get(calendar).name == f"Custom {name}"
+        assert board_display_name(hass, playground, note=target == NOTE_HISTORY_TARGET) == name
     assert await hass.config_entries.async_reload(playground.entry_id)
     await hass.async_block_till_done()
-    assert entities.async_get(calendar).name == "Custom calendar"
-    assert entities.async_get(calendar).device_id == note_device
     check(loaded[0], loaded[0].entry_id, "Gallery")
-    entities.async_update_entity(calendar, name=None)
-    await hass.async_block_till_done()
-    check(playground, playground.entry_id, "New service")
-    check(playground, NOTE_HISTORY_TARGET, "New desk")
+    for target, name in overrides:
+        device_id, _, calendar = identities[target]
+        assert entities.async_get(calendar).name == f"Custom {name}"
+        assert entities.async_get(calendar).device_id == device_id
+        entities.async_update_entity(calendar, name=None)
+        await hass.async_block_till_done()
+        check(playground, target, name)
 
 
 async def test_device_trigger_works_with_activity_recording_disabled(hass, playground):

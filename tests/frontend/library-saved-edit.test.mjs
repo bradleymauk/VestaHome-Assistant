@@ -16,7 +16,7 @@ function fixture() {
   row.dataset.item='user';library.querySelector=key=>key==='[data-status]'?status:key==='[data-error]'?error:row;library.querySelectorAll=()=>[row];
   const item={id:'user',revision:'3',name:'Before',category_id:'category',is_original:false,trashed:false,message:{synthetic:true}},events=[];
   Object.assign(value,{library,workspace:{isConnected:true},view:'saved',epoch:1,librarySession:2,savedId:'saved',working:false,railReady:true,pageScope:{generation:'9',category_id:null,authority:{collection:'collection',policy_revision:'2'}},categoryPage:{generation:'9'},pageEntries:[item],selected:item,
-    client:{owned:true,unresolved:false,boardDetails:async()=>{const {message,...metadata}=item;return [{...metadata,device_type:'Flagship'}];},
+    client:{catalog:true,owned:true,unresolved:false,boardDetails:async()=>{const {message,...metadata}=item;return [{...metadata,device_type:'Flagship'}];},
       get:async(_id,op)=>op==='get_category'?{id:'category',name:'Birthday',revision:'1'}:item,page:async()=>({generation:'9'})}});
   value.run=async(_dialog,operation)=>operation(()=>{});value.closeInlineCategory=value.clearDrag=value.buttons=value.drawGraphicColors=value.board=()=>{};
   value.names={normalize:name=>{if(!name.trim())throw {code:'invalid_library_name'};return name.trim();}};
@@ -26,7 +26,7 @@ function fixture() {
     const element=node(),input=Object.assign(node(),{value:detail.name,isConnected:true,disabled:false,select(){this.selected=true;}}),select={value:detail.category_id,replaceChildren(){}},save={};
     controls.set('[data-inline-cancel]',{});
     element.querySelector=key=>controls.get(key);
-    return {element,input,select,save,row:source,identity:detail.id,revision:detail.revision,generation:'9',epoch:1,session:2};
+    return {element,input,select,save,row:source,identity:detail.id,revision:detail.revision,originalName:detail.name,originalCategory:detail.category_id,generation:'9',epoch:1,session:2};
   };
   return {value,library,row,item,events,status,error,controls};
 }
@@ -52,12 +52,12 @@ test('Connected Saved editor uses generation-bound metadata and opens no Board f
   assert.equal(value.inlineSaved?.revision,'3');assert.equal(reads,1);
 }));
 
-for(const mode of ['rename','move','category-only','invalid','paged-move'])test(`Connected Saved ${mode} settles the reviewed edit`,()=>options(async()=>{
+for(const mode of ['rename','move','category-only','invalid','wrong-name','late-cursor','paged-move'])test(`Connected Saved ${mode} settles the reviewed edit`,()=>options(async()=>{
   const {value,row,item}=fixture();
   const authority={collection:'collection',policy_revision:'2'};
   const captured='2026-12-01T00:00:00Z';
   const destination='destination';
-  const rename=mode==='rename'||mode==='invalid';
+  const rename=['rename','invalid','wrong-name','late-cursor'].includes(mode);
   Object.assign(item,{captured_utc:captured,device_type:'Flagship'});
   Object.assign(value.pageScope,{authority,users_only:true,recent:true,trashed:false,category_id:'category'});
   Object.assign(value.categoryPage,{counts:{active:'1',saved_active:'0'},entries:[
@@ -67,7 +67,10 @@ for(const mode of ['rename','move','category-only','invalid','paged-move'])test(
     scope:['catalog-user-items-recent','category',false]};
   await value.beginSavedEdit(row);
   value.client.owned=true;
-  value.client.ownedPolicy=async()=>({...authority,generation:'10'});
+  value.client.ownedPolicy=async()=>{
+    if(mode==='late-cursor')value.itemNext={generation:'9'};
+    return {...authority,generation:'10'};
+  };
   const next={id:item.id,revision:'4',name:mode==='category-only'?item.name:'After',category_id:rename?'category':destination,
     device_type:'Flagship',is_original:false,trashed:false,captured_utc:captured,frame_unchanged:mode!=='invalid'};
   value.mutation=async(command,args,_valid,flags)=>{
@@ -75,7 +78,7 @@ for(const mode of ['rename','move','category-only','invalid','paged-move'])test(
     assert.equal(Object.hasOwn(args,'category_id'),!rename);
     assert.equal(flags.requestDelta,true);assert.equal(flags.expectedGeneration,'9');
     return {status:'committed',generation:'10',affected:null,references:[{id:item.id,revision:'4'}],
-      delta:{format:1,...authority,base_generation:'9',generation:'10',entries:[next],category_order:null}};
+      delta:{format:1,...authority,base_generation:'9',generation:'10',entries:[mode==='wrong-name'?{...next,name:'Unexpected'}:next],category_order:null}};
   };
   let reloads=0,paints=0;
   value.categories=async()=>reloads++;

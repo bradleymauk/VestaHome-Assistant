@@ -279,6 +279,13 @@ export function retainedCapturedTime(value){
   const date=new Date(value);return Number.isFinite(date.valueOf())&&date.toISOString().slice(0,19)===value.slice(0,19);
 }
 export const historyCapturedTime=retainedCapturedTime;
+
+export function savedBoardEdit({identity,revision,originalName,originalCategory},name,category_id){
+  const rename=name!==originalName,move=category_id!==originalCategory;
+  if(!rename&&!move)return null;
+  return {command:rename&&move?'edit':rename?'rename':'move',
+    args:{identity,revision,...(rename?{name}:{}),...(move?{category_id}:{})}};
+}
 function identity(value) {require(object(value)&&id(value.id)&&count(value.revision,true));}
 function bytes(value) {return new TextEncoder().encode(value).length;}
 function controllerOwnership(value){
