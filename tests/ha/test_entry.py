@@ -48,23 +48,30 @@ async def test_failed_entry_read_maps_to_platform_failure_without_runtime_state(
     assert not hasattr(entry, "runtime_data")
 
 
-async def test_cancelled_entry_read_remains_cancellation(hass):
-    entry = MockConfigEntry(domain="vestahome", data=DATA, state=ConfigEntryState.SETUP_IN_PROGRESS)
+@pytest.mark.parametrize("product", ["Flagship", "Note"])
+async def test_cancelled_entry_read_remains_cancellation(hass, product):
+    entry = MockConfigEntry(
+        domain="vestahome",
+        data=DATA | {"product": product},
+        state=ConfigEntryState.SETUP_IN_PROGRESS,
+    )
     started = asyncio.Event()
     released = asyncio.Event()
 
-    async def stalled(*args):
+    async def stalled(_hass, _draft, *, product):
         started.set()
         try:
             await asyncio.Event().wait()
         finally:
             released.set()
 
-    with patch(VERIFY, side_effect=stalled):
+    with patch(VERIFY, side_effect=stalled) as verify:
         task = asyncio.create_task(async_setup_entry(hass, entry))
         await started.wait()
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
     assert released.is_set()
+    verify.assert_awaited_once()
+    assert verify.await_args.kwargs == {"product": product}
     assert not hasattr(entry, "runtime_data")
