@@ -1,6 +1,5 @@
 """Activity uses synthetic HA metadata only; no host, credentials or network."""
 
-import asyncio
 import sys
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -301,11 +300,7 @@ class VirtualObservationTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(pool.shutdown, wait=True)
 
         async def worker(call, *args):
-            future = pool.submit(call, *args)
-            async with asyncio.timeout(30):
-                while not future.done():
-                    await asyncio.sleep(0.001)
-            return future.result()
+            return await PollingWorkerLoop.wait_for_storage(pool.submit(call, *args))
 
         with TemporaryDirectory() as directory:
             content = Path(directory) / "content"

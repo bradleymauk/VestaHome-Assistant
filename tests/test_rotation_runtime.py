@@ -60,7 +60,9 @@ class RotationRuntimeFixture:
         self.executor = self.enterContext(ThreadPoolExecutor(max_workers=1))
         self.path = directory / "content" / "library.sqlite3"
         self.ticks, self.sent = 0, []
-        await self.call(self.prepare)
+        # Preparing several SQLite stores and three committed Boards can exceed
+        # one operation's budget on hosted Windows. Keep the runtime bound below.
+        await PollingWorkerLoop.wait_for_storage(self.executor.submit(self.prepare))
         self.runtime = RotationRuntime(
             self.store, self.call, self.publish, self.authorize, monotonic_ticks=lambda: self.ticks
         )
@@ -148,11 +150,8 @@ class RotationRuntimeFixture:
         return self.change("restore", {"identity": identity, "revision": str(revision)})
 
     async def call(self, method, *args, **kwargs):
-        future = self.executor.submit(partial(method, *args, **kwargs))
-        async with asyncio.timeout(5):
-            while not future.done():
-                await asyncio.sleep(0.001)
-        return future.result()
+        future = self.executor.submit(method, *args, **kwargs)
+        return await PollingWorkerLoop.wait_for_storage(future, timeout=5)
 
     async def authorize(self, _run):
         return True

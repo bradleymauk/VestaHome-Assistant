@@ -1,6 +1,5 @@
 """Offline atomic Note publication History through the shared History repository."""
 
-import asyncio
 import hashlib
 import json
 import sys
@@ -92,11 +91,7 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         self.history = await self.execute(lambda: self.installation.repository)
 
     async def execute(self, call, *args):
-        future = self.pool.submit(call, *args)
-        async with asyncio.timeout(30):
-            while not future.done():
-                await asyncio.sleep(0.001)
-        return future.result()
+        return await PollingWorkerLoop.wait_for_storage(self.pool.submit(call, *args))
 
     async def reopen(self, *, attribution=None):
         self.installation = HistoryInstallation(self.path, attribution=attribution)

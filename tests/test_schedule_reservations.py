@@ -73,11 +73,7 @@ class ScheduleReservationTests(unittest.IsolatedAsyncioTestCase):
         self.pool = self.enterContext(ThreadPoolExecutor(max_workers=2))
 
     async def execute(self, call, *args, **kwargs):
-        task = self.pool.submit(call, *args, **kwargs)
-        async with asyncio.timeout(30):
-            while not task.done():
-                await asyncio.sleep(0.001)
-        return task.result()
+        return await PollingWorkerLoop.wait_for_storage(self.pool.submit(call, *args, **kwargs))
 
     async def test_concurrent_creates(self):
         await self.contend("create")

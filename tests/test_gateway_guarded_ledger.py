@@ -124,6 +124,14 @@ class PollingWorkerLoop(SocketFreeTestLoop):
     def _write_to_self(self):
         pass
 
+    @staticmethod
+    async def wait_for_storage(future, *, timeout=30):
+        """Bound the socket-free test bridge independently of production fences."""
+        async with asyncio.timeout(timeout):
+            while not future.done():
+                await asyncio.sleep(0.001)
+        return future.result()
+
 
 class GuardedLedgerTests(unittest.IsolatedAsyncioTestCase):
     loop_factory = PollingWorkerLoop
@@ -142,14 +150,7 @@ class GuardedLedgerTests(unittest.IsolatedAsyncioTestCase):
         async def execute(call):
             self.entered.set()
             await self.release.wait()
-            future = self.pool.submit(call)
-            # Hosted Windows storage can take more than five seconds. This is
-            # only the test bridge's completion bound: the real CommitFence
-            # still independently rejects expired or revoked authorization.
-            async with asyncio.timeout(30):
-                while not future.done():
-                    await asyncio.sleep(0.001)
-            return future.result()
+            return await PollingWorkerLoop.wait_for_storage(self.pool.submit(call))
 
         self.execute = execute
         self.identities = IdentityStore(self.root / "identity", ORIGIN)
