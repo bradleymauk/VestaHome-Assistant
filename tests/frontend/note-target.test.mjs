@@ -324,6 +324,38 @@ test('Virtual Note Rotation slots prefer their verified Wave, Drift and Classic 
   assert.deepEqual(note.visualTransition.options,viewer);
 });
 
+test('A reconnected Note uses a fresh read on the same HA connection and rejects late frames',async()=>{
+  const pending=Promise.withResolvers(),listeners=new Set(),requests=[];
+  const connection={connected:true,addEventListener:(_,fn)=>listeners.add(fn),removeEventListener:(_,fn)=>listeners.delete(fn)};
+  const reply={target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,visible:true,revision:2,frame:new Draft({},'Note').message()};
+  const hass={connection,user:{id:'reconnected',is_admin:true},callWS(command){
+    requests.push(command.type);
+    return requests.length===1?pending.promise:reply;
+  }};
+  const note=new NotePlayground({glyphs:{},logical_values:['Blank']},()=>hass,()=>{});
+  const previous=note.open();
+  const editor=Object.create(RotationEditor.prototype);
+  editor.owner={workspace:{_hass:hass,values:['Blank']}};
+  const reviewed=editor.currentNote(()=>{});
+  assert.equal(requests.length,2);
+  connection.connected=false;
+  for(const lost of listeners)lost();
+  note.retireCurrent();
+  connection.connected=true;
+  await assert.rejects(reviewed,{code:'unauthorized'});
+  await note.refreshObserved();
+  assert.equal(note.snapshot.revision,2);
+  pending.resolve({...reply,revision:1});
+  await previous;
+  assert.equal(note.snapshot.revision,2);
+  assert.equal(listeners.size,0);
+  assert.deepEqual(requests,['vestahome/current','vestahome/current','vestahome/current']);
+  hass.callWS=async()=>{throw Object.assign(new Error(),{code:'board_visibility_changed'});};
+  assert.equal(await note.refreshObserved(),false);
+  assert.equal(note.canCopy,false);
+  assert.equal(note.canPublish,false);
+});
+
 test('An inline Note reply cannot paint after connection replacement or removal of admin rights',async()=>{
   const pending=Promise.withResolvers();
   const original={connection:{},user:{id:'owner',is_admin:true},callWS:()=>pending.promise};
@@ -384,6 +416,11 @@ test('Settings Hide retires a held Current reply and leaves draft and original r
   assert.equal(note.original(),original);
   assert.equal(note.draft.cells[0],'A');
   assert.deepEqual(calls,[{type:'vestahome/current',product:'Note',entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID}]);
+  assert.equal(await note.refresh(),false);
+  assert.equal(note.original(),original);
+  assert.equal(note.canCopy,false);
+  assert.equal(calls.at(-1).type,'vestahome/current');
+  assert.equal(calls.at(-1).operation,original.operation);
 });
 
 test('Passive Note Current adopts a peer preference without touching the draft or settling an original',async()=>{
@@ -404,6 +441,10 @@ test('Passive Note Current adopts a peer preference without touching the draft o
   assert.equal(note.snapshot.revision,2);
   assert.equal(note.draft.cells[0],'A');
   assert.equal(calls.length,2);
+  visible=true;
+  assert.equal(await note.refresh(),false);
+  assert.equal(note.snapshot.visible,false);
+  assert.equal(note.canCopy,false);
   assert.ok(calls.every(request=>request.type==='vestahome/current'&&!request.operation));
 });
 

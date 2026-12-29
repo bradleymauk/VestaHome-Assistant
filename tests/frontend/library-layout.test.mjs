@@ -115,7 +115,9 @@ test('Saved and Deleted pin shared lowercase board wording in a centered collect
   }
   installLibraryLayout(value.root,value.layout,value.sidebar,value.content);const css=value.root.children.at(-1).textContent;
   assert.match(css,/\[data-library-content\]\{display:grid;grid-template-rows:auto minmax\(0,1fr\);overflow:hidden/);
-  assert.match(css,/\[data-items\]\{grid-row:2;grid-column:1;border:1px solid var\(--divider-color\);border-radius:6px/);
+  assert.match(css,/\[data-items\]\{grid-row:2;grid-column:1;margin:0;border:1px solid var\(--divider-color\);border-radius:6px/);
+  assert.match(css,/--record-edge:calc\(8px \+ var\(--library-content-inset,8px\)\);padding-block:var\(--record-edge\);padding-inline-end:var\(--record-edge\)/);
+  assert.doesNotMatch(styles,/data-record-rotations\]\)\{margin-block-start:/);
   assert.match(css,/\[data-empty\]\{grid-row:2;grid-column:1;display:grid;place-items:center;text-align:center;color:var\(--vh-text-secondary\);margin:0/);
   assert.match(css,/\[data-empty\]:empty\{display:none\}/);
 }));
@@ -134,7 +136,7 @@ test('Save category shares the divider and add footer without a separate action 
     const picker={dataset:{},value:'saved',children:[],append(...items){this.children.push(...items);}},dialog={dataset:{},querySelector:()=>picker};let opened=0;
     assert.equal(installSaveCategoryAction(dialog,()=>opened++,'Create a new Library category.'),picker);
     assert.equal(picker.children[0].dataset.categoryAddSeparator,'');assert.equal(picker.children[1].textContent,'add');picker.value='__add_category__';picker.onchange();assert.equal(opened,1);assert.equal(picker.value,'saved');
-    assert.equal(dialog.dataset.saveBoard,'');assert.match(styles,/\[data-save-board\]>label>/);
+    assert.equal(dialog.dataset.saveBoard,'');assert.match(styles,/\[data-save-board\]>label>:is\(input,select,\.library-category-picker\)\{[^}]*width:calc\(100% - 60px\);margin-inline:30px/);
   } finally {if(previous===undefined)delete globalThis.document;else globalThis.document=previous;if(priorOption===undefined)delete globalThis.Option;else globalThis.Option=priorOption;}
 });
 
@@ -295,18 +297,18 @@ test('Graphics divider retains the desktop category rail and resizing',()=>shell
 
 test('Graphics cards retain WPF-sized previews and single-line names when the category rail resizes',()=>shell(async value=>{
   let resized=0;const controller=installLibraryLayout(value.root,value.layout,value.sidebar,value.content,{onResize:()=>resized++}),css=value.root.children.at(-1).textContent;
-  assert.match(css,/\.saved-list\.thumbnail-list\{grid-template-columns:repeat\(4,230px\);scrollbar-width:thin/);
+  assert.match(css,/\.thumbnail-list>\[data-item\]\{[^}]*flex:0 0 230px/);
   assert.match(css,/\.thumbnail-list \.item-label\{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis/);
   assert.equal(resized,1);controller.apply(130);assert.equal(resized,2);
 }));
 test('Empty Graphics message overlays the fixed gallery slot instead of moving the preview',()=>shell(async value=>{
   installLibraryLayout(value.root,value.layout,value.sidebar,value.content);const css=value.root.children.at(-1).textContent;
-  assert.match(css,/grid-template-rows:clamp\(60px,25%,190px\) auto auto minmax\(0,1fr\)/);
+  assert.match(css,/grid-template-rows:var\(--library-carousel-height\) auto auto minmax\(0,1fr\)/);
   assert.match(css,/graphic-colors\{[^}]*min-height:156px;[^}]*overflow:visible/);
   assert.match(css,/input\[type="range"\]\{[^}]*width:calc\(100% - 40px\);max-width:100%;min-width:0;margin:0 20px;padding:0/);
   assert.match(css,/footer\{display:grid;grid-template-columns:auto minmax\(0,1fr\) auto;align-items:center/);
   assert.match(css,/data-library-view="boards"\] \[data-items\]\{grid-row:1;grid-column:1;box-sizing:border-box;height:100%;min-height:0/);
-  assert.match(css,/data-library-view="boards"\] \[data-empty\]\{position:absolute;inset:var\(--library-carousel-top-gap\) 0 auto;[^}]*height:clamp\(60px,25%,190px\);margin:0/);
+  assert.match(css,/data-library-view="boards"\] \[data-empty\]\{grid-row:1;grid-column:1;display:grid;place-items:center;margin:0/);
   assert.match(css,/data-library-content\]\{position:relative/);
   assert.match(css,/data-library-sidebar\]\{[^}]*padding:0;[^}]*scrollbar-gutter:auto/);
   assert.match(css,/data-library-content\]\{[^}]*padding-inline-start:var\(--library-content-inset,8px\)/);
@@ -323,11 +325,11 @@ test('Graphics configuration uses WPF-referenced insets and wider group/swatch s
 
 test('Product carousel flanks the thumbnail track with WPF-sized arrows',()=>shell(async value=>{
   installLibraryLayout(value.root,value.layout,value.sidebar,value.content);const css=value.root.children.at(-1).textContent;
-  assert.match(css,/data-library-view="boards"\] \[data-library-content\]\{--library-carousel-top-gap:24px;box-sizing:border-box;padding-top:var\(--library-carousel-top-gap\);display:grid/);
+  assert.match(css,/data-library-view="boards"\] \[data-library-content\]\{--library-carousel-height:168px;[^}]*padding-top:24px;display:grid/);
   assert.match(css,/data-carousel\]\{grid-row:1;grid-column:1;display:grid;grid-template-columns:32px minmax\(0,1fr\) 32px/);
   assert.match(css,/data-items\]\{grid-row:1;grid-column:1;[^}]*margin:0 38px;padding-inline:0/);
   assert.match(css,/data-carousel\] button\{width:32px;min-width:32px;height:72px;[^}]*pointer-events:auto/);
-  assert.match(css,/data-items\]\{[^}]*align-content:center/);
+  assert.match(css,/data-items\]\{[^}]*display:flex;align-items:center;[^}]*padding-block:4px;overflow-x:auto;overflow-y:hidden/);
   assert.match(css,/data-carousel-prev\]\{grid-column:1\}/);assert.match(css,/data-carousel-next\]\{grid-column:3\}/);
   assert.match(css,/data-carousel-position\]\{position:absolute;[^}]*clip-path:inset\(50%\)/);
   assert.match(css,/data-carousel\]\{[^}]*background:transparent/);

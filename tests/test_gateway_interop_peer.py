@@ -42,6 +42,39 @@ class InteropPeerTests(unittest.IsolatedAsyncioTestCase):
         self.ready = await self.peer.start()
         self.addAsyncCleanup(self.peer.close)
 
+    async def check_current(self, scope, *, note, key="target"):
+        current = None
+        for op in ("target_current", "target_observed"):
+            query = dict(version=2, op=op, target=scope[key], collection=scope["collection"])
+            sent = base64.b64encode(json.dumps(query).encode()).decode()
+            row = await self.peer.command(dict(op="exchange", payload=sent))
+            value = json.loads(base64.b64decode(row["payload"]))["result"]
+            self.assertEqual(value["target"], scope[key])
+            self.assertEqual(value["message"]["rows"], 3 if note else 6)
+            if current is not None:
+                self.assertEqual(value, current)
+            current = value
+        return current
+
+    async def test_virtual_note_schedule_peer_routes_passive_current_without_a_send(self):
+        scope = await self.peer.command(dict(op="virtual-schedule-start", note=True))
+        value = await self.check_current(scope, note=True)
+        self.assertIn("revision", value["note"])
+        self.assertEqual(self.peer.virtual_schedule.attempts, 0)
+
+    async def test_physical_note_current_observation_does_not_poll(self):
+        scope = await self.peer.command(dict(op="physical-note-setup"))
+        await self.check_current(scope, note=True)
+        self.peer.physical_note.target.async_request_refresh.assert_awaited_once()
+        self.assertEqual(self.peer.physical_note.sends, [])
+
+    async def test_both_flagship_current_observations_do_not_poll(self):
+        scope = await self.peer.command(dict(op="flagship-setup"))
+        for key, native in (("physical", "board-a"), ("virtual", "virtual-a")):
+            await self.check_current(scope, note=False, key=key)
+            self.peer.flagship.coordinators[native].async_request_refresh.assert_awaited_once()
+        self.assertEqual(self.peer.flagship.sends, [])
+
     async def test_refused_recurring_commit_is_locatable_and_leaves_no_original(self):
         def decline(_fence):
             raise ApprovalError()

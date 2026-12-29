@@ -29,9 +29,9 @@ from .domain.scheduling import (
     require_reviewed_zone,
 )
 from .execution_targets import (
+    ScheduleDestination,
     capture_virtual_note_target,
     review_schedule_destination,
-    review_virtual_note_target,
 )
 from .gateway_approvals import ApprovalError
 from .target_roster import capture_roster
@@ -50,16 +50,12 @@ class ExecutionContext:
     access: object
     policy: SchedulePolicyReview
     role_epoch: int
-    native: str
-    coordinator: object
+    destination: ScheduleDestination
     executor: str
-    note_target: object = None
 
     def check_target(self):
         self.check()
-        resolve = self.host.library.scheduler.resolve
-        if self.note_target is None and resolve(self.native) is not self.coordinator:
-            raise ScheduleError("target_unavailable")
+        self.destination.check()
         self.host.check_roster(self.policy.roster)
 
     def check(self):
@@ -76,9 +72,9 @@ class ExecutionContext:
             or library.board_configuration.backup_held
         ):
             raise ScheduleError("target_unavailable")
-        if self.note_target is not None:
+        if self.destination.note is not None:
             try:
-                self.note_target.check(library, None)
+                self.destination.note.check(library, None)
             except ValueError:
                 raise ScheduleError("target_unavailable") from None
 
@@ -138,7 +134,7 @@ class ConnectedScheduleHost:
         self.settings = library.shared_settings
         self._reviewed_revocations = None
 
-    def capture_roster(self, coordinator, profiles=()):
+    def capture_roster(self, coordinator, profiles=None):
         try:
             return capture_roster(
                 self.library, self.bindings(), coordinator=coordinator, profiles=profiles
@@ -185,23 +181,10 @@ class ConnectedScheduleHost:
 
             await self.connected._call(partial(reconcile, self))
 
-    @staticmethod
-    def native(roster, target):
-        try:
-            return roster.native(target)
-        except LibraryError:
-            raise ScheduleError("target_unavailable") from None
-
     async def _destination(self, policy, identity, register_check):
         target = await review_schedule_destination(self.library, identity, roster=policy.roster)
         register_check(target.check)
         return target
-
-    @staticmethod
-    def _schedule_product(message):
-        from .domain.publication_content import decode, product
-
-        return product(decode(message))
 
     async def policy(self, admission):
         admission()
@@ -217,7 +200,9 @@ class ConnectedScheduleHost:
         )
         document = review.value.document()
         profiles = document.get("boards", document.get("appearances", ()))
-        roster = self.capture_roster(review.value.context[0], (row["board"] for row in profiles))
+        roster = self.capture_roster(
+            review.value.context[0], {row["board"]: row for row in profiles}
+        )
         return replace(review, roster=roster)
 
     async def request(self, access, request, admission, fence, register_check):
@@ -372,14 +357,19 @@ class ConnectedScheduleHost:
             timing_edits=request.get("timing_edits") == 1,
             metadata=op == "schedules",
         )
-        can_resume_note = any(
-            row["target_id"] == VIRTUAL_NOTE_PLAYBACK_TARGET_ID
-            and row["state"] == "paused"
-            and row.get("content_kind") == "rotation"
-            and row.get("can_edit") is True
+        targets = self.targets(policy)
+        note_targets = {target["id"] for target in targets if target.get("product") == "Note"}
+        note_targets.add(VIRTUAL_NOTE_PLAYBACK_TARGET_ID)
+        can_edit_note = any(
+            (
+                row["target_id"] in note_targets
+                and row.get("content_kind") == "rotation"
+                and row.get("can_edit") is True
+            )
+            or (row["target_id"] == VIRTUAL_NOTE_PLAYBACK_TARGET_ID and row.get("can_retime"))
             for row in entries
         )
-        note_rotation_available = can_resume_note and await self.note_rotation_available(
+        note_rotation_available = can_edit_note and await self.note_rotation_available(
             register_check
         )
         if op == "schedules":
@@ -390,7 +380,7 @@ class ConnectedScheduleHost:
             generation=str(state["generation"]),
             executor=state["connected"]["executor"],
             time_zone=timezone,
-            targets=self.targets(policy),
+            targets=targets,
             note_rotation_available=note_rotation_available,
             entries=entries,
         )
@@ -460,8 +450,13 @@ class ConnectedScheduleHost:
             for profile in profiles
             if profile["board"] in roster.binding.available
             and visible(roster.native(profile["board"]))
+            and roster.coordinator(profile["board"], self.library.scheduler.resolve) is not None
         ]
-        if virtual is not None and visible(virtual.native):
+        if (
+            virtual is not None
+            and visible(virtual.native)
+            and roster.coordinator(virtual.identity, self.library.scheduler.resolve) is not None
+        ):
             result.append(
                 dict(
                     id=virtual.identity,
@@ -764,32 +759,10 @@ class ConnectedScheduleHost:
                 policy = await self.policy(lambda: None)
             policy.demand_current()
             value = policy.value
-            note_target = None
-            if reviewed_note is not None:
-                # The frame owner already holds the visibility lock for the joint
-                # collision write. Re-entering snapshot() would wait on that lock.
-                note_target = review_virtual_note_target(self.library, entry["target_id"])
-                if note_target.owner is not reviewed_note:
-                    raise ScheduleError("target_unavailable")
-            elif entry["target_id"] == VIRTUAL_NOTE_PLAYBACK_TARGET_ID:
-                note_target = await _capture_note_schedule_target(self.library)
-            native = (
-                note_target.native
-                if note_target is not None
-                else self.native(policy.roster, entry["target_id"])
+            destination = await review_schedule_destination(
+                self.library, entry["target_id"], roster=policy.roster, reviewed_note=reviewed_note
             )
-
-            coordinator = (
-                note_target.coordinator
-                if note_target is not None
-                else self.library.scheduler.resolve(native)
-            )
-            if note_target is None and (
-                coordinator is None
-                or getattr(coordinator, "product", "Flagship")
-                != self._schedule_product(entry["message"])
-            ):
-                raise ScheduleError("target_unavailable")
+            destination.require_content(decode(entry["message"]))
 
             def capture():
                 authority = self.connected.authority
@@ -815,10 +788,8 @@ class ConnectedScheduleHost:
                 captured_access,
                 policy,
                 role_epoch,
-                native,
-                coordinator,
+                destination,
                 executor,
-                note_target,
             )
             context.check_target()
             return context

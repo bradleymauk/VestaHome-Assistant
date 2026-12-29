@@ -18,6 +18,7 @@ from custom_components.vestahome.note_playground import NotePlayground
 from custom_components.vestahome.publication_author import computer_actor
 from custom_components.vestahome.publication_scope import PUBLICATION_SCOPE
 from custom_components.vestahome.schedule_store import ScheduleStore
+from tests.gateway_interop_current import seed_current
 from tests.gateway_interop_publication_attribution import saved_publications
 from tests.test_connected_library import live
 from tests.test_rotation_publication import RotationPublicationTests
@@ -30,6 +31,7 @@ class PhysicalNoteFixture(RotationPublicationTests):
         await execute(self.setUp)
         await self.asyncSetUp()
         await self.physical_note()
+        seed_current(self.target, note=True)
         await self.reopen_publications()
         installation, history, attribution = await self.worker(self.open_history)
         self.library.service._history = installation
@@ -74,6 +76,7 @@ class PhysicalNoteFixture(RotationPublicationTests):
                 )
             record = capture.prepare(message)
             await publish(message, admission=admission, **options)
+            self.target.data = message
             await self.worker(
                 partial(
                     attribute_history,

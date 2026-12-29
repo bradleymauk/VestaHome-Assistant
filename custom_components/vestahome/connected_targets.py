@@ -12,7 +12,7 @@ from .domain.assistant_playground import (
 from .domain.history import NOTE_HISTORY_TARGET
 from .domain.library import LibraryError
 from .execution_targets import publication_visible
-from .target_roster import capture_roster, resolve_physical
+from .target_roster import capture_roster, resolve_coordinator
 
 
 async def read(host, access, request, admission):
@@ -59,7 +59,7 @@ async def read(host, access, request, admission):
         if product != "Flagship" and format_number != 2:
             continue
         native = roster.native(identity)
-        coordinator = resolve_physical(resolve, native, product)
+        coordinator = resolve_coordinator(resolve, native, product)
         if coordinator is None:
             continue
         targets.append(
@@ -136,7 +136,7 @@ async def read(host, access, request, admission):
         and note_presentation is not None
         and note.target_presentation_epoch != note_epoch
         or any(
-            resolve_physical(resolve, native, product) is not coordinator
+            resolve_coordinator(resolve, native, product) is not coordinator
             for native, product, coordinator in captured
         )
         or not roster.current(library)

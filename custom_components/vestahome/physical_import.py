@@ -15,8 +15,9 @@ from .domain.library import LibraryError, _identity
 from .physical_import_diagnostics import ImportTrace
 from .physical_import_wire import profile as validate_profile
 from .room_catalog import room_catalog
+from .shared_board_application import PENDING
 from .shared_board_registration_store import register
-from .target_roster import resolve_physical
+from .target_roster import resolve_coordinator
 
 OPTION = "physical_import_receipts"
 _FLOW_INPUTS = {}
@@ -124,6 +125,42 @@ async def native_healthy(native, admission):
         return False
 
 
+def ready_target(owner, entry, target, product):
+    """Physical imports and edits require the same live, fully applied binding."""
+    binding = owner.library.board_provisioning.host.current_bindings()
+    if (
+        owner.native.hass.config_entries.async_get_entry(entry.entry_id) is not entry
+        or entry.options.get(PENDING) is not None
+        or entry.data.get("product", "Flagship") != product
+        or binding.native.get(target) != entry.entry_id
+    ):
+        return None
+    return resolve_coordinator(
+        owner.library.connected_library.publications.resolve, entry.entry_id, product
+    )
+
+
+async def ready_binding(owner, entry, target, product, admission, register_check):
+    """A reload while native health is pending must not certify a different owner."""
+    coordinator = ready_target(owner, entry, target, product)
+    if coordinator is None or not await native_healthy(owner.native, admission):
+        return None
+    admission()
+    if ready_target(owner, entry, target, product) is not coordinator:
+        return None
+    binding = owner.library.board_provisioning.host.current_bindings()
+
+    def current():
+        if (
+            owner.library.board_provisioning.host.current_bindings() is not binding
+            or ready_target(owner, entry, target, product) is not coordinator
+        ):
+            raise LibraryError("shared_board_registry_changed")
+
+    register_check(current)
+    return binding
+
+
 def ready_delivery(native, result, register_check):
     """Do not deliver ready after another native operation/recovery has started."""
     if result["status"] == "ready":
@@ -184,7 +221,7 @@ class PhysicalBoardImport:
             raise LibraryError("physical_import_limit")
         return rows
 
-    async def original(self, access, request, admission):
+    async def original(self, access, request, admission, register_check):
         matches = [
             (entry, row)
             for entry, row in self.receipts()
@@ -199,27 +236,13 @@ class PhysicalBoardImport:
             raise LibraryError("connected_unauthorized")
         status = "held"
         product = row["profile"].get("device_type", "Flagship")
-        if row["status"] == "ready":
-            coordinator = self.ready_target(entry, row["target"], product)
-            if coordinator is not None and await native_healthy(self.native, admission):
-                admission()
-                if self.ready_target(entry, row["target"], product) is coordinator:
-                    status = "ready"
-        return self.result(request, status, row["target"], row["profile"])
-
-    def ready_target(self, entry, target, product):
-        """Keep an original bound to its native entry, product and live owner."""
-        binding = self.library.board_provisioning.host.current_bindings()
         if (
-            self.native.hass.config_entries.async_get_entry(entry.entry_id) is not entry
-            or entry.options.get("shared_configuration_pending") is not None
-            or entry.data.get("product", "Flagship") != product
-            or binding.native.get(target) != entry.entry_id
+            row["status"] == "ready"
+            and await ready_binding(self, entry, row["target"], product, admission, register_check)
+            is not None
         ):
-            return None
-        return resolve_physical(
-            self.library.connected_library.publications.resolve, entry.entry_id, product
-        )
+            status = "ready"
+        return self.result(request, status, row["target"], row["profile"])
 
     @staticmethod
     def result(request, status, target, profile):
@@ -360,13 +383,13 @@ class PhysicalBoardImport:
         shared, rooms = await self.state(access, request, admission)
         trace.phase = "original"
         if request["op"] == "physical_board_import_original":
-            result = await self.original(access, request, admission)
+            result = await self.original(access, request, admission, register_check)
             await self.library.connected_library._call(access.check)
             admission()
-            if await self.original(access, request, admission) != result:
+            if await self.original(access, request, admission, register_check) != result:
                 raise LibraryError("shared_board_registry_changed")
             return ready_delivery(self.native, result, register_check)
-        prior = await self.original(access, request, admission)
+        prior = await self.original(access, request, admission, register_check)
         if prior["status"] != "unknown":
             if request["op"] != "physical_board_import_commit":
                 raise LibraryError("physical_import_operation_exists")
@@ -426,7 +449,7 @@ class PhysicalBoardImport:
             # Verify after returning from the retained task: a queued metadata
             # read may have acquired native management during that handoff.
             trace.phase = "delivery_verification"
-            result = await self.original(access, request, admission)
+            result = await self.original(access, request, admission, register_check)
         return ready_delivery(self.native, result, register_check)
 
     async def commit(
@@ -539,8 +562,6 @@ class PhysicalBoardImport:
             await host._call(access.check)
             admission()
             if reviewed["mode"] == "create":
-                from .shared_board_application import PENDING
-
                 options = dict(entry.options)
                 options.pop(PENDING, None)
                 self.native.hass.config_entries.async_update_entry(entry, options=options)
@@ -548,12 +569,12 @@ class PhysicalBoardImport:
                     raise LibraryError("physical_import_unavailable")
             admission()
             product = profile.get("device_type", "Flagship")
-            coordinator = self.ready_target(entry, target, product)
+            coordinator = ready_target(self, entry, target, product)
             if coordinator is None:
                 raise LibraryError("physical_import_unavailable")
             await host._call(access.check)
             admission()
-            if self.ready_target(entry, target, product) is not coordinator:
+            if ready_target(self, entry, target, product) is not coordinator:
                 raise LibraryError("physical_import_unavailable")
             self.save_receipt(entry, receipt | dict(status="ready"))
             changes = getattr(library, "refresh_changes", None)
@@ -563,8 +584,6 @@ class PhysicalBoardImport:
         except Exception as error:
             trace.failure(error)
             if reviewed["mode"] == "create":
-                from .shared_board_application import PENDING
-
                 if self.native.hass.config_entries.async_get_entry(entry.entry_id) is entry:
                     self.native.hass.config_entries.async_update_entry(
                         entry, options={**entry.options, PENDING: True}

@@ -4,6 +4,7 @@ import ast
 import asyncio
 import json
 import unittest
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,6 +12,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from custom_components.vestahome.attribution_store import AttributionStore
+from custom_components.vestahome.connected_target_current import read as read_current
 from custom_components.vestahome.domain.assistant_playground import assistant_playground_identity
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import LogicalMessage
@@ -18,6 +20,7 @@ from custom_components.vestahome.errors import LocalApiError
 from custom_components.vestahome.gateway_shared_settings import BoardBindings
 from custom_components.vestahome.history_installation import HistoryInstallation
 from custom_components.vestahome.history_repository import HistoryRepository
+from custom_components.vestahome.note_playground import NotePlayground
 from custom_components.vestahome.playground_presentation import AssistantPlaygroundTarget
 from custom_components.vestahome.publication_activity import PublicationActivityDelivery
 from custom_components.vestahome.publication_author import computer_actor
@@ -306,6 +309,92 @@ class ConnectedPlaygroundPublicationTests(
         self.assertEqual(await self.library.service.async_get_playground(), before)
         self.assertEqual(self.sends, [])
         self.assertEqual(self.host.permits, {})
+
+    async def test_both_virtual_currents_retire_during_final_policy_read(self):
+        target = await self.virtual()
+        note = self.library.note_playground = NotePlayground(publication_tests.MemoryStore())
+        host = self.library.connected_library
+        call = host._call
+        for identity in (
+            self.descriptor.identity,
+            publication_tests.VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
+        ):
+            for op in ("target_observed", "target_current"):
+                for change in ("revision", "backup", "role"):
+                    with self.subTest(identity=identity, op=op, change=change):
+                        checks = 0
+
+                        async def held(work, change=change, identity=identity, **kwargs):
+                            nonlocal checks
+                            result = await call(work, **kwargs)
+                            if isinstance(work, partial) and work.func == host.repository.query:
+                                checks += 1
+                                if checks == 2:
+                                    if change == "backup":
+                                        self.library.service.backup_paused = True
+                                    elif change == "role":
+                                        self.roles.execution_epoch += 1
+                                    elif identity == self.descriptor.identity:
+                                        target._snapshot = replace(
+                                            target._snapshot, revision=target.current_revision + 1
+                                        )
+                                    else:
+                                        note.current_revision += 1
+                            return result
+
+                        try:
+                            with patch.object(host, "_call", held), self.assertRaises(LibraryError):
+                                await self.send(
+                                    "alice", op, collection=self.collection, target=identity
+                                )
+                        finally:
+                            self.library.service.backup_paused = False
+                        self.assertEqual(checks, 2)
+        self.assertEqual(self.sends, [])
+        self.assertEqual(self.host.permits, {})
+
+    async def test_direct_virtual_current_rechecks_visibility_and_owner_without_registry(self):
+        await self.virtual()
+        host = self.library.connected_library
+        note = self.library.note_playground = NotePlayground(publication_tests.MemoryStore())
+        provider = self.library.assistant_playground
+        scheduler = SimpleNamespace(
+            target_visible=lambda _: True, target_visibility_stamp=lambda _: 1
+        )
+        note_target = publication_tests.VIRTUAL_NOTE_PLAYBACK_TARGET_ID
+        for identity in (self.descriptor.identity, note_target):
+            for retire in ("visibility", "replacement"):
+                with self.subTest(identity=identity, retire=retire):
+                    self.library.note_playground = note
+                    self.library.assistant_playground = provider
+                    scheduler.target_visible = lambda _: True
+                    checks = 0
+
+                    async def policy(work, *, read, identity=identity, retire=retire):
+                        nonlocal checks
+                        self.assertTrue(read)
+                        checks += 1
+                        if checks == 2:
+                            if retire == "visibility":
+                                scheduler.target_visible = lambda _: False
+                                note.target_presentation_epoch += 1
+                            elif identity == note_target:
+                                self.library.note_playground = None
+                            else:
+                                self.library.assistant_playground = lambda: None
+                        return {"collection": self.collection}
+
+                    request = dict(
+                        op="target_observed", collection=self.collection, target=identity
+                    )
+                    with (
+                        patch.object(host, "_call", policy),
+                        patch.object(self.library, "scheduler", scheduler),
+                        self.assertRaisesRegex(LibraryError, "publication_target_unavailable"),
+                    ):
+                        await read_current(host, None, request, live, lambda _: None)
+                    self.assertEqual(checks, 2)
+        self.assertEqual(self.sends, [])
 
     async def test_current_retires_when_target_is_removed_while_refreshing(self):
         target = await self.virtual()

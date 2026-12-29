@@ -326,6 +326,14 @@ def missed_locals(item, now):
     ]
 
 
+def require_dispatchable(row, *, manual):
+    """Publish Now is separate from editing, including for a missed series snapshot."""
+    if row["state"] not in (("active", "missed", "uncertain") if manual else ("active",)):
+        raise ScheduleError("stale_schedules")
+    if row.get("reason") in {"rotation_empty", "rotation_minimum", "rotation_source"}:
+        raise ScheduleError(row["reason"])
+
+
 def can_edit_occurrence(row):
     """Recurring missed rows record the past. Only their live series can be edited."""
     series = row.get("series_id", row.get("series"))

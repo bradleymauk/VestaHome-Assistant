@@ -152,6 +152,7 @@ async def _note_request(
     lease = _RequestLease()
     connection.subscriptions[lease_key] = lease
     current = None
+    presentation = owner.target_presentation_epoch
 
     def admission():
         if (
@@ -160,6 +161,7 @@ async def _note_request(
             or connection.user is not user
             or not user.is_admin
             or hass.data.get(_DATA_KEY) is not owner
+            or (frame is None and owner.target_presentation_epoch != presentation)
         ):
             raise HistoryError("unauthorized")
         if publish_admission is not None:
@@ -185,6 +187,15 @@ async def _note_request(
                 transition=transition,
             )
         admission()
+        if not result["visible"]:
+            # An exact original may still be settled after Hide. Never pass
+            # the hidden display frame or its profile to the browser.
+            result = {
+                key: value
+                for key, value in result.items()
+                if key not in ("profile", "name", "rotation_transition")
+            }
+            result["frame"] = NoteMessage.blank().to_data()
         connection.send_result(message_id, result)
     except (OSError, ValueError) as error:
         if lease.active:

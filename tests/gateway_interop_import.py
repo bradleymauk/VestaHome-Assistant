@@ -11,7 +11,7 @@ from custom_components.vestahome.board_settings_host import DATA_KEY, ERRORS
 from custom_components.vestahome.connected_rotation_host import ConnectedRotationHost
 from custom_components.vestahome.domain.board_settings import BoardSettingsError, parse_request
 from custom_components.vestahome.domain.library import LibraryError
-from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
+from tests.gateway_interop_current import seed_current
 from tests.test_physical_import import PhysicalImportTests
 from tests.test_schedule_authority import production_body
 
@@ -60,15 +60,13 @@ class ImportFixture(PhysicalImportTests):
         return result
 
     async def prepare_retirement(self, target, note):
-        frame = NoteMessage.blank() if note else LogicalMessage.blank()
         coordinator = self.coordinators["created-board"]
-        coordinator.data, coordinator.last_update_success = frame, True
+        seed_current(coordinator, note=note)
 
         async def publish(_frame, *, admission, **_options):
             admission()
 
         coordinator.async_publish = AsyncMock(side_effect=publish)
-        coordinator.async_request_refresh = AsyncMock()
         self.retirement_coordinator = coordinator
         self.imported_target = target
         self.library.target_presentation = lambda: {

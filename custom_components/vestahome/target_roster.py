@@ -20,6 +20,7 @@ class TargetRoster:
     available: object
     reverse: object
     retained: object
+    products: object
 
     def current(self, library):
         """Recheck native descriptors only on the HA loop."""
@@ -38,6 +39,14 @@ class TargetRoster:
         if native == NOTE_HISTORY_TARGET:
             return VIRTUAL_NOTE_PLAYBACK_TARGET_ID
         return self.reverse.get(native)
+
+    def coordinator(self, identity, resolve):
+        """A connected Schedule must agree with its portable profile and delivery kind."""
+        virtual = self.virtual is not None and self.virtual.identity == identity
+        product = "Flagship" if virtual else self.products.get(identity)
+        if product is None:
+            return None
+        return resolve_coordinator(resolve, self.native(identity), product, virtual=virtual)
 
     def for_coordinator(self, resolve, coordinator):
         matches = [
@@ -62,20 +71,20 @@ class TargetRoster:
         return MappingProxyType(result)
 
 
-def resolve_physical(resolve, native, product):
-    """Catalog and import must agree that a live physical owner matches its profile."""
+def resolve_coordinator(resolve, native, product, *, virtual=False):
+    """Use the same product and delivery proof for discovery, writes and readback."""
     coordinator = resolve(native)
     if (
         coordinator is None
         or coordinator.closed
-        or getattr(coordinator, "virtual", False)
+        or bool(getattr(coordinator, "virtual", False)) != virtual
         or getattr(coordinator, "product", "Flagship") != product
     ):
         return None
     return coordinator
 
 
-def capture_roster(library, binding, *, coordinator=None, profiles=()):
+def capture_roster(library, binding, *, coordinator=None, profiles=None):
     """Reserve both Playground identities even when a sibling is hidden or unloaded."""
     if coordinator is None:
         settings = getattr(library, "shared_settings", None)
@@ -84,6 +93,7 @@ def capture_roster(library, binding, *, coordinator=None, profiles=()):
     flagship_id = assistant_playground_identity(coordinator) if coordinator is not None else None
     provider = getattr(library, "assistant_playground", None)
     virtual = provider() if provider is not None else None
+    profiles = profiles or {}
     physical = binding.native if binding is not None else {}
     retained = {native: board for board, native in physical.items()}
     reserved = {flagship_id, VIRTUAL_NOTE_PLAYBACK_TARGET_ID, NOTE_HISTORY_TARGET}
@@ -113,4 +123,7 @@ def capture_roster(library, binding, *, coordinator=None, profiles=()):
         MappingProxyType(active),
         MappingProxyType({native: board for board, native in active.items()}),
         MappingProxyType(retained),
+        MappingProxyType(
+            {key: row.get("device_type", "Flagship") for key, row in profiles.items()}
+        ),
     )

@@ -8,14 +8,56 @@ const fail=code=>Object.assign(new Error('Review the original schedule action be
 const require=value=>{if(!value)throw fail('invalid_schedule_response');};
 const freeze=value=>{if(value&&typeof value==='object'){Object.values(value).forEach(freeze);Object.freeze(value);}return value;};
 
+// The native administrator list can omit grants. Shared lists (including
+// virtual Note) must explicitly permit each action, even before UI projection.
+const shared=page=>Boolean(page.connected||page.collection);
+const granted=(page,row,key)=>shared(page)?row[key]===true:row[key]!==false;
+export const canGroupScheduleCancellation=page=>Array.isArray(page?.entries);
+export const canPublishScheduleNow=(page,row)=>Boolean(row&&!shared(page)&&!row.redacted
+  &&(!page.note||page.targets?.some(target=>target.id===row.target_id))
+  &&['active','missed','uncertain'].includes(row.state));
+export const canCancelSchedule=(page,row)=>Boolean(row&&row.state!=='claimed'&&granted(page,row,'can_cancel'));
+export function canResumeSchedule(page,row){
+  if(row?.state!=='paused'||row.redacted||!granted(page,row,'can_edit'))return false;
+  if(!shared(page)&&!page.note)return true; // Native targets come from the workspace.
+  if(row.target_id===VIRTUAL_NOTE_PLAYBACK_TARGET_ID)
+    return row.content_kind==='rotation'&&page.note_rotation_available===true;
+  return page.targets?.some(target=>target.id===row.target_id)===true;
+}
+
 // The missed child is historical evidence. Its series, or an independent
 // missed one-off, can still be rescheduled under the reviewed permissions.
 export const missedSeriesSnapshot=row=>row.state==='missed'&&row.series_id!=null&&row.series_id!==row.id;
 export function scheduleEditMode(page,row){
   if(!row||row.state==='claimed'||missedSeriesSnapshot(row)||page.note&&!page.targets?.length)return null;
   if(row.can_retime===true)return 'retime';
-  if(row.redacted||row.can_edit===false||(page.connected||page.collection)&&row.can_edit!==true)return null;
+  if(row.redacted||!granted(page,row,'can_edit'))return null;
   return 'edit';
+}
+
+export function admitScheduleAction(page,change){
+  require(page&&Array.isArray(page.entries)&&change.store_id===page.store_id&&change.generation===page.generation
+    &&validScheduleId(change.request_id));
+  const {op,id,entries}=change;
+  if(op==='delete'||op==='delete_selected')
+    require(change.confirm===true&&(!shared(page)||page.note||change.confirmed===true));
+  if(op==='delete_selected'){
+    require(canGroupScheduleCancellation(page)&&Array.isArray(entries)&&entries.length>=2&&entries.length<=200);
+    const remaining=new Map(page.entries.map(row=>[row.id,row]));
+    for(const item of entries){
+      const row=remaining.get(item.id);
+      require(canCancelSchedule(page,row)&&row.revision===item.revision);
+      remaining.delete(item.id);
+    }
+    return;
+  }
+  const row=page.entries.find(row=>row.id===id);
+  if(op==='create')require(!row);
+  else if(op==='publish_now')require(canPublishScheduleNow(page,row)&&row.revision===change.revision&&change.confirm===true);
+  else if(op==='delete')require(canCancelSchedule(page,row));
+  else if(op==='resume')require(canResumeSchedule(page,row)&&row.revision===change.revision);
+  else require((op==='edit'||op==='retime')&&scheduleEditMode(page,row)===op);
+  return row;
 }
 
 // Dispatch once, retain until the product adapter has verified the original.
@@ -28,15 +70,16 @@ export async function settleScheduleChange({retain,sendVerified,forget,forgetRef
   return result;
 }
 
-// Both adapters may read an original after loss of a reply. The captured
-// checkpoint and review must still own the view when the lookup settles.
-export async function recoverScheduleChange({current,lookup,verified,acknowledged=()=>false,forget,missing}){
+// An exact receipt cannot release the checkpoint if its accompanying page
+// regresses a newer read. Admit that page while the original still owns it.
+export async function recoverScheduleChange({current,lookup,verified,acknowledged=()=>false,adopt=value=>value,forget,missing}){
   require(current());
   const reply=await lookup();
   require(current());
   if(verified(reply)||acknowledged(reply)){
+    const result=adopt(reply);
     forget();
-    return reply;
+    return result;
   }
   return missing(reply);
 }
@@ -108,22 +151,11 @@ export class ConnectedScheduleWriter{
   async change(payload,admit=()=>true){
     if(this.busy||this.pending)throw fail('schedule_action_pending');
     const reader=this.reader,scope=reader.scope,hass=reader.getHass();
-    require(scope&&scope.connection===hass?.connection&&payload.store_id===scope.page.store_id&&payload.generation===scope.page.generation&&['create','edit','delete','retime','delete_selected','resume'].includes(payload.op));
+    require(scope&&scope.connection===hass?.connection&&validScheduleId(scope.page.collection));
+    const row=admitScheduleAction(scope.page,payload);
     const batch=payload.op==='delete_selected';
-    const row=scope.page.entries.find(row=>row.id===payload.id);
-    if(batch){
-      require(Array.isArray(payload.entries)&&payload.entries.length>=2&&payload.entries.length<=200&&new Set(payload.entries.map(entry=>entry.id)).size===payload.entries.length);
-      require(payload.entries.every(entry=>scope.page.entries.some(row=>row.id===entry.id&&row.revision===entry.revision&&row.state!=='claimed'&&row.can_cancel===true)));
-    }else require(payload.op==='create'?!row:row&&row.state!=='claimed'&&(payload.op==='delete'?row.can_cancel:
-      payload.op==='resume'?row.can_edit&&!row.redacted:scheduleEditMode(scope.page,row)===payload.op));
     const change=freeze(structuredClone(payload));
-    if(change.op==='delete'||batch)require(change.confirm===true&&change.confirmed===true);
-    require(typeof change.request_id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(change.request_id));
-    if(change.op==='resume')require(row.state==='paused'&&row.revision===change.revision&&(
-      row.target_id===VIRTUAL_NOTE_PLAYBACK_TARGET_ID
-        ? row.content_kind==='rotation'&&scope.page.note_rotation_available===true
-        : scope.page.targets?.some(target=>target.id===row.target_id)));
-    else if(change.op!=='delete'&&!batch)require(admittedDestination(scope.page,row,change));
+    if(change.op!=='resume'&&change.op!=='delete'&&!batch)require(admittedDestination(scope.page,row,change));
     this.busy=true;
     const key=this.originals.key;
     try{

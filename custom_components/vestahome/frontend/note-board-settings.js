@@ -1,4 +1,5 @@
 import {validateMessage,validNoteTransitionOptions} from './editor.js';
+import {captureBrowserAuthority} from './record-read-scope.js';
 
 export const VIRTUAL_NOTE_WORKSPACE_TARGET_ID = 'urn:vestahome:assistant-playground:note:v1';
 export const VIRTUAL_NOTE_PLAYBACK_TARGET_ID = '871e0d15-b915-56a9-b614-8930634a34d8';
@@ -17,17 +18,32 @@ export function noteBoardIdentity(snapshot){
 
 const currentReads=new WeakMap();
 
-export function readCurrentNote(hass, operation) {
+export function readCurrentNote(hass, operation, {fresh=false}={}) {
   const request={type:'vestahome/current',product:'Note',entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID};
-  if(operation)return hass.callWS({...request,operation});
-  const connection=hass.connection,user=hass.user;
-  const pending=currentReads.get(connection);
-  if(pending&&pending.user===user&&pending.admin===user?.is_admin)return pending.work;
-  const owner={user,admin:user?.is_admin,work:null};
-  owner.work=Promise.resolve(hass.callWS(request)).finally(()=>{
-    if(currentReads.get(connection)===owner)currentReads.delete(connection);
-  });
-  currentReads.set(connection,owner);
+  if(operation)request.operation=operation;
+  const connection=hass.connection;
+  // A confirmation or an original needs its own read after review. Only
+  // simultaneous observations may consume the same outstanding reply.
+  const shared=Boolean(connection&&!operation&&!fresh);
+  const pending=shared?currentReads.get(connection):null;
+  if(pending?.authority(hass))return pending.work;
+  const owner={authority:captureBrowserAuthority(hass),work:null};
+  // The HA object survives a socket reconnect. Its old reply cannot seed
+  // the new session even if the same administrator is still signed in.
+  let retired=false;
+  const retire=()=>{
+    retired=true;
+    connection?.removeEventListener?.('disconnected',retire);
+    if(shared&&currentReads.get(connection)===owner)currentReads.delete(connection);
+  };
+  const reply=hass.callWS(request);
+  connection?.addEventListener?.('disconnected',retire);
+  owner.work=Promise.resolve(reply).then(value=>{
+    if(retired||shared&&currentReads.get(connection)!==owner||!owner.authority(hass)||connection?.connected===false)
+      throw Object.assign(new Error('Board access changed.'),{code:'unauthorized'});
+    return value;
+  }).finally(retire);
+  if(shared)currentReads.set(connection,owner);
   return owner.work;
 }
 

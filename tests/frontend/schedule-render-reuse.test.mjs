@@ -95,10 +95,12 @@ for(const product of ['Flagship','Note'])for(const rotation of [false,true])for(
     const {panel}=f,{row,picker,target,ledgerId,other}=editScenario(f,product,rotation,connected,{virtual});
     await panel.editEntry(row);
     const permitted=!(virtual&&!connected&&rotation);
-    const expected=product==='Note'?(permitted?[target]:[]):[...(permitted?[target]:[]),ledgerId(other)];
+    const expected=product==='Note'&&virtual
+      ?!permitted?[]:rotation?[ledgerId(other),target]:[target]
+      :[...(permitted?[target]:[]),ledgerId(other)];
     assert.deepEqual(picker.options.map(option=>option.value),expected);
     assert.equal(picker.value,target);
-    if(product==='Flagship'&&permitted)picker.value=ledgerId(other);
+    if(permitted&&expected.includes(ledgerId(other)))picker.value=ledgerId(other);
     await panel.save();
     assert.equal(f.writes.length,permitted?1:0);
     if(permitted){
@@ -119,12 +121,24 @@ for(const product of ['Flagship','Note'])for(const rotation of [false,true])for(
     const {panel}=f,{row,picker,target}=editScenario(f,product,rotation,connected,{timingOnly:true});
     await panel.editEntry(row);
     assert.deepEqual(f.reads,[]);
-    assert.deepEqual(picker.options.map(option=>option.value),product==='Note'?[target]:[target,'other']);
+    assert.deepEqual(picker.options.map(option=>option.value),[target,'other']);
     await panel.save();
     assert.equal(f.writes[0].op,'retime');
     assert.deepEqual(Object.keys(f.writes[0].definition).sort(),['local','repeat','target_id']);
   }));
 }
+
+test('Authorized physical Note Rotation can move to Playground, with visibility rechecked at Save',()=>fixture(async f=>{
+  const {panel}=f,{row,picker}=editScenario(f,'Note',true,true);
+  panel.workspace.boardSettings={boards:[{entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,product:'Note',visible:true,available:true,virtual:true,name:'Virtual'}]};
+  panel.page.note_rotation_available=true;
+  await panel.editEntry(row);
+  assert.ok(picker.options.some(option=>option.value===VIRTUAL_NOTE_PLAYBACK_TARGET_ID));
+  picker.value=VIRTUAL_NOTE_PLAYBACK_TARGET_ID;
+  panel.workspace.boardSettings.boards[0].visible=false;
+  await panel.save();
+  assert.deepEqual(f.writes,[]);
+}));
 
 test('A held physical Note Rotation read cannot open an editor for a replacement binding',()=>fixture(async f=>{
   const {panel}=f,{row,original}=editScenario(f,'Note',true,true);
@@ -145,17 +159,19 @@ test('Only missed one-offs are reschedulable across native Note, native general 
     entries:[null,first.id].map((series,i)=>({id:i?second.id:first.id,series,target:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,
       product:'Note',local:first.local,repeat:'once',state:'missed',zone:'UTC',reason:'startup_overdue'}))});
   assert.deepEqual(notePage.entries.map(row=>row.series_id),[first.id,first.id]);
-  for(const page of [notePage,{...f.page,connected:false},f.page,{...notePage,collection:f.page.collection}]){
+  for(const page of [notePage,{...f.page,connected:false,collection:undefined},f.page,{...notePage,collection:f.page.collection}]){
     for(const [index,entry] of notePage.entries.entries()){
       const record=page.note?entry:{...first,...entry,target_id:first.target_id};
-      const row=f.panel.createScheduleRow(page,{...record,can_edit:true},index,null);
+      const row=f.panel.createScheduleRow(page,{...record,can_edit:true,can_cancel:true},index,null);
       assert.equal(action(row,'edit').disabled,index===1);
       assert.equal(action(row,'delete').disabled,false);
-      if(!page.note&&!page.connected)assert.equal(action(row,'publish_now').disabled,false);
+      if(!page.collection&&!page.connected)assert.equal(action(row,'publish_now').disabled,false);
+      else assert.ok(!action(row,'publish_now'));
       const timingOnly=f.panel.createScheduleRow(page,{...record,redacted:true,can_edit:false,can_retime:true},index,null);
       assert.equal(action(timingOnly,'edit').disabled,index===1);
-      const denied=f.panel.createScheduleRow(page,{...record,redacted:true,can_edit:false},index,null);
+      const denied=f.panel.createScheduleRow(page,{...record,redacted:true,can_edit:false,can_cancel:undefined},index,null);
       assert.equal(action(denied,'edit').disabled,true);
+      assert.equal(action(denied,'delete').disabled,Boolean(page.collection));
     }
   }
 }));

@@ -50,6 +50,30 @@ test('reviewed virtual Note actions use the connected Schedule carrier and recov
   assert.equal(calls[5][1].operation,operation);
 });
 
+test('Virtual Note Publish Now recovers the exact operation after restart without replay',async()=>{
+  const calls=[];
+  let published=false;
+  const hass={connection:{},user:{id:'manual-admin',is_admin:true},callWS:async wire=>{
+    if(wire.action==='status')return {connected:false,shared_execution:false};
+    const request=JSON.parse(wire.payload);
+    calls.push(request.op);
+    if(request.op==='list')return {payload:JSON.stringify({
+      revision:published?5:4,entries:published?[]:[{...row,state:'active'}],target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,visible:true})};
+    if(request.op==='publish_now'){published=true;throw Error('Lost reply');}
+    assert.deepEqual(request,{product:'Note',op:'original',store_id:VIRTUAL_NOTE_SCHEDULE_STORE_ID,operation});
+    return {payload:JSON.stringify({revision:5,receipt:{request_id:operation,revision:5}})};
+  }};
+  const client=new ScheduleClient(()=>hass,new Set(['Blank']));
+  const page=await client.list({note:true});
+  const change={op:'publish_now',id,confirm:true,store_id:page.store_id,generation:4,revision:4,override_quiet:false,request_id:operation};
+  await assert.rejects(client.change(change,{page:{...page,targets:[]}}));
+  await assert.rejects(client.change(change,{page}));
+  const reloaded=new ScheduleClient(()=>hass,new Set(['Blank']));
+  assert.deepEqual((await reloaded.reconcile({note:true})).entries,[]);
+  assert.equal(reloaded.pendingNoteSchedule,null);
+  assert.deepEqual(calls,['list','publish_now','original','list']);
+});
+
 test('Provisioning leaves a native Note receipt readable but refreshes only through shared policy',async()=>{
   const store=VIRTUAL_NOTE_SCHEDULE_STORE_ID,collection=crypto.randomUUID(),calls=[];
   const shared=result=>({payload:JSON.stringify({version:2,result})});
@@ -198,10 +222,71 @@ test('shared Schedule reads only reviewed Note frames and never retries an uncer
   assert.equal(client.pendingNoteSchedule,null);
 });
 
+test('Schedule denies ineligible rows and entire stale selections before retaining an original',async()=>{
+  for(const [note,collection] of [[false],[true],[true,crypto.randomUUID()]]){
+    let sends=0;
+    const hass={user:{id:crypto.randomUUID(),is_admin:true},connection:{},callWS:async()=>{sends++;throw new Error('unexpected dispatch');}};
+    const client=new ScheduleClient(()=>hass,new Set(['Blank']));
+    const target_id=note?VIRTUAL_NOTE_WORKSPACE_TARGET_ID:crypto.randomUUID();
+    const first={id,state:'paused',target_id,revision:4,can_edit:true,can_cancel:true};
+    const second={...first,id:crypto.randomUUID()};
+    const page={state:'ready',note,collection,generation:note?4:'4',store_id:target_id,targets:[{id:target_id}]};
+    const denied=async(patch,change,extra={})=>{
+      const payload={store_id:page.store_id,generation:page.generation,request_id:operation,...change};
+      await assert.rejects(client.change(payload,{page:{...page,entries:[{...first,...patch},second],...extra}}),
+        {code:'invalid_schedule_response'});
+      assert.equal(sends,0);
+      assert.equal(client.pendingOriginal(note),null);
+    };
+    for(const patch of [{state:'claimed'},{can_cancel:false},...(collection?[{can_cancel:undefined}]:[])])
+      await denied(patch,{op:'delete',id,confirm:true});
+    const resume={op:'resume',id,revision:4};
+    for(const patch of [{state:'active'},{can_edit:false},{redacted:true},{revision:5}])
+      await denied(patch,resume);
+    if(note)await denied({},resume,{targets:[]});
+    const entries=[second,first].map(({id,revision})=>({id,revision}));
+    const batch={op:'delete_selected',confirm:true,confirmed:true,entries};
+    await denied({can_cancel:false},batch);
+    await denied({revision:5},batch);
+    await denied({},{...batch,entries:[entries[0],entries[0]]});
+  }
+});
+
+test('Lost virtual Note Resume retains the exact original until the replacement page can be admitted',async()=>{
+  const commands=[];
+  let revision=4;
+  const hass={user:{id:crypto.randomUUID(),is_admin:true},connection:{},callWS:async wire=>{
+    if(wire.action==='status')return {connected:false};
+    const command=JSON.parse(wire.payload);
+    commands.push(command);
+    if(command.op==='resume')throw Error('lost after commit');
+    const reply=command.op==='original'?{revision:5,receipt:{request_id:operation,revision:5}}
+      :{revision,entries:[revision===4?row:{...row,state:'active'}],target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,visible:true};
+    return {payload:JSON.stringify(reply)};
+  }};
+  const first=new ScheduleClient(()=>hass,new Set(['Blank']));
+  const page=await first.list({note:true});
+  const resume={op:'resume',id,revision:4,store_id:page.store_id,generation:4,request_id:operation};
+  await assert.rejects(first.change(resume,{page}),/lost after commit/);
+  const restarted=new ScheduleClient(()=>hass,new Set(['Blank']));
+  revision=6;
+  await restarted.list({note:true});
+  revision=5;
+  await assert.rejects(restarted.reconcile({note:true}),{code:'connected_schedule_read_superseded'});
+  assert.equal(restarted.pendingNoteSchedule?.request_id,operation);
+  await assert.rejects(restarted.change(resume,{page}),{code:'schedule_action_pending'});
+  revision=6;
+  assert.equal((await restarted.reconcile({note:true})).entries[0].state,'active');
+  assert.equal(restarted.pendingNoteSchedule,null);
+  assert.deepEqual(commands.map(command=>command.op),['list','resume','list','original','list','original','list']);
+  for(const command of commands.filter(command=>command.op==='original'))
+    assert.equal(command.operation,operation);
+});
+
 test('Note cancellation remains unsent if the tab cannot retain its original',async()=>{
   const hass={user:{...browserUser(),is_admin:true},connection:{},callWS:async()=>assert.fail('unsent')};
   const client=new ScheduleClient(()=>hass,new Set(['Blank']));
-  const page={note:true,generation:4,store_id:VIRTUAL_NOTE_SCHEDULE_STORE_ID};
+  const page={note:true,generation:4,store_id:VIRTUAL_NOTE_SCHEDULE_STORE_ID,entries:[{id,state:'paused',revision:4}]};
   const set=sessionStorage.setItem;
   try{
     sessionStorage.setItem=()=>{throw new Error('synthetic storage denial');};

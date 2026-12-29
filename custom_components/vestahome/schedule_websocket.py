@@ -1,6 +1,7 @@
 """HA-only admin/lifecycle adapter; no alternative provider or automatic retry."""
 
 import asyncio
+from contextlib import nullcontext
 
 import probatio
 from homeassistant.components import websocket_api
@@ -177,16 +178,19 @@ async def websocket_schedules(hass, connection, msg):
 
             admission()
             if is_note:
-                result = encode(
-                    await execute_note_schedule(
-                        note,
-                        request,
-                        hass.config.time_zone,
-                        admission,
-                        actor_id=getattr(user, "id", None),
-                        clock=lambda: scheduler.clock(),
+                async with (
+                    scheduler.manual_virtual_note() if op == "publish_now" else nullcontext()
+                ):
+                    result = encode(
+                        await execute_note_schedule(
+                            note,
+                            request,
+                            hass.config.time_zone,
+                            admission,
+                            actor_id=getattr(user, "id", None),
+                            clock=lambda: scheduler.clock(),
+                        )
                     )
-                )
             elif rotation and op not in ("rotation_original", "rotation_acknowledge"):
                 result = await native_rotation_publication(
                     scheduler.native_rotations, request, user, admission, authority

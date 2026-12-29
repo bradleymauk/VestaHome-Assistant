@@ -149,15 +149,11 @@ export class VestaHomeCard extends VestaHomeView {
   static getConfigElement() { return document.createElement('vestahome-board-card-editor'); }
   static getStubConfig(hass) { return dashboardCardStub(hass); }
   get isVirtualNoteCard(){return this.config?.entry_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID;}
-  get physicalNoteTarget(){
-    return dashboardTargets(this.capabilities,this.hass)
-      .find(board=>board.product==='Note'&&board.entry_id===this.config?.entry_id);
-  }
   setConfig(config) {
     if (!config || typeof config.entry_id!=='string' || !config.entry_id) throw new Error('Select a Vestaboard in the card editor.');
     this.retireNoteCard();
     this.retireBoardEligibility();
-    if(this.cardProduct==='Note')this.clearBoardCard(this.capabilities);
+    if(this.config?.entry_id&&this.config.entry_id!==config.entry_id)this.clearBoardCard(this.capabilities);
     this.config={entry_id:config.entry_id};
     this.cardProduct=null;
     this.legacyFinish='Black';
@@ -254,7 +250,7 @@ export class VestaHomeCard extends VestaHomeView {
   retireConnectionViews(){
     this.retireNoteCard();
     this.retireBoardEligibility();
-    if(this.cardProduct==='Note')this.clearBoardCard(this.capabilities);
+    this.clearBoardCard(this.capabilities);
     super.retireConnectionViews();
   }
   async refreshNoteCard(){
@@ -280,39 +276,38 @@ export class VestaHomeCard extends VestaHomeView {
     return true;
   }
   update(){
-    if(!this.isVirtualNoteCard){
-      if(this.cardProduct==='Note'){this.updatePhysicalNote();return;}
-      if(this.compose)this.compose.hidden=!dashboardTargets(this.capabilities,this.hass).some(board=>board.entry_id===this.config?.entry_id);
-      super.update();
-      if(this.compose?.hidden&&this.refresh)this.refresh.disabled=true;
-      return;
-    }
     if(!this.current||!this.capabilities)return;
-    const visible=this.hass?.user?.is_admin===true&&this.hass.connection?.connected!==false;
-    const snapshot=visible?this.noteSnapshot:null;
-    this.paintNoteCard(noteBoardIdentity(snapshot),snapshot?.bits);
-    this.health.textContent=!visible?'Note is unavailable.':this.noteRead&&!snapshot?'Checking Note…':
-      !snapshot?'Note is hidden or unavailable.':'';
-    this.notice.textContent='';
-    this.refresh.disabled=!visible||this.loading||Boolean(this.noteRead);
-    this.compose.hidden=!snapshot;
-    this.compose.href=`/vestahome?entry_id=${encodeURIComponent(VIRTUAL_NOTE_WORKSPACE_TARGET_ID)}`;
+    const id=this.config?.entry_id;
+    const authorized=this.isConnected&&this.hass?.user?.is_admin===true&&this.hass.connection?.connected!==false;
+    // Virtual Note obtains visibility with its Current snapshot. Other boards
+    // have a separate directory entry and an identity-bound Current stream.
+    const virtualNote=this.isVirtualNoteCard;
+    const target=authorized&&!virtualNote&&dashboardTargets(this.capabilities,this.hass)
+      .find(board=>board.entry_id===id&&(board.product??'Flagship')===this.cardProduct);
+    const state=virtualNote?(authorized?this.noteSnapshot:null)
+      :target&&this.session.entryId===id&&this.session.product===this.cardProduct?this.session.state:null;
+    if(virtualNote){
+      this.paintNoteCard(noteBoardIdentity(state),state?.bits);
+      this.health.textContent=!authorized?'Note is unavailable.':this.noteRead&&!state?'Checking Note…':
+        !state?'Note is hidden or unavailable.':'';
+      this.notice.textContent='';
+      this.refresh.disabled=this.loading||Boolean(this.noteRead);
+    }else if(this.cardProduct==='Note')this.updatePhysicalNote(target,state);
+    else super.update(state??null);
+    if(!authorized||!virtualNote&&!target)this.refresh.disabled=true;
+    // Retained content during reconnection is display evidence only.
+    this.compose.hidden=!state||!virtualNote&&!this.session.ready;
+    if(this.compose.hidden)this.compose.removeAttribute('href');
+    else this.compose.href=`/vestahome?entry_id=${encodeURIComponent(id)}`;
   }
-  updatePhysicalNote(){
-    if(!this.current||!this.capabilities)return;
-    const target=this.physicalNoteTarget;
+  updatePhysicalNote(target,state){
     const session=this.session;
-    const state=target&&this.hass?.connection?.connected!==false
-      &&session.product==='Note'&&session.entryId===target.entry_id?session.state:null;
     this.paintNoteCard(target,state?.current.bits.flat());
     this.health.textContent=!target?'The selected Vestaboard is hidden or unavailable.':!state?'Note is unavailable.':
       !session.ready?'Reconnecting · last observed board':state.stale?'Last read failed · stale':
       `Last read: ${state.last_observed_at?friendlyDateTime(state.last_observed_at):'unknown'}`;
     this.notice.textContent=target&&this.session.noticeIsError?this.session.notice:'';
     this.updateLiveBoardAction();
-    if(!target)this.refresh.disabled=true;
-    this.compose.hidden=!state;
-    this.compose.href=target?`/vestahome?entry_id=${encodeURIComponent(target.entry_id)}`:'';
   }
   paintNoteCard(board,bits){
     const name=board?boardDisplayName(board,this.hass):'Vestaboard Note';
@@ -326,6 +321,7 @@ export class VestaHomeCard extends VestaHomeView {
     if(this.current) return;
     this.shadowRoot.innerHTML=`<style>${styles}</style><ha-card><div class="card-shell"><div class="heading"><h2 data-name>Vestaboard</h2><span class="card-room muted" data-card-room></span></div><div class="board" data-current role="img" aria-describedby="read-health"></div><div class="foot"><span id="read-health" class="muted" data-health role="status" aria-atomic="true"></span><div class="card-board-actions"><a data-compose class="primary">compose</a><nav class="board-action-rail" aria-label="Live board actions"><button data-refresh title="refresh" aria-label="refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v6h-6M20 10a8 8 0 1 0 0 5"/></svg></button></nav></div></div><div data-notice class="muted notice" role="status" aria-atomic="true"></div></div></ha-card>`;
     this.wireCommon(); this.compose=this.shadowRoot.querySelector('[data-compose]');
+    this.compose.hidden=true;
     const refresh=this.refresh.onclick;
     this.refresh.onclick=()=>{
       if(!this.isVirtualNoteCard)return refresh();

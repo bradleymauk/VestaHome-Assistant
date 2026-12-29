@@ -308,10 +308,19 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
         lookup = target | {"operation": command["operation"]}
         await current(hass, connection, lookup)
         self.assertEqual(replies[-1][1][1], committed)
+        await note.set_preferences(2, visible=False)
+        for read in (target, lookup):
+            await current(hass, connection, read)
+            hidden = replies[-1][1][1]
+            self.assertFalse(hidden["visible"])
+            self.assertEqual(hidden["frame"], NoteMessage.blank().to_data())
+            self.assertNotIn("profile", hidden)
+            self.assertNotIn("name", hidden)
+        self.assertEqual(hidden["receipt"], committed["receipt"])
         connection.user = SimpleNamespace(is_admin=True, id="other-admin")
         await current(hass, connection, lookup)
         self.assertIsNone(replies[-1][1][1]["receipt"])
-        self.assertEqual(store.data["revision"], 2)
+        self.assertEqual(store.data["revision"], 3)
 
     async def test_shared_schedule_request_keeps_note_revision_and_commit_admission(self):
         store = MemoryStore()

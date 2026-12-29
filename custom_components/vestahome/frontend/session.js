@@ -2,7 +2,18 @@ import { validateMessage, TRANSITIONS } from './editor.js';
 import {captureBrowserAuthority} from './record-read-scope.js';
 import {directPublication} from './original-checkpoint.js';
 
-const accessLost=code=>['unauthorized','not_admin','auth_invalid','board_visibility_changed'].includes(code);
+export const accessLost=code=>['unauthorized','not_admin','auth_invalid','board_visibility_changed','not_found','forbidden'].includes(code);
+
+// A reconnect can reuse a HA connection. Match the selected owner and its
+// stream as well as the browser principal before accepting a late result.
+export function captureCurrentAdmission(owner,hass,getHass,authority=captureBrowserAuthority(hass)){
+  const {generation,stream}=owner;
+  return ()=>{
+    const active=getHass();
+    return generation===owner.generation&&stream===owner.stream&&authority(active)
+      &&active?.connection?.connected!==false;
+  };
+}
 
 // Approval applies to one immutable draft, binding and policy. A synchronous
 // UI callback can retire that review too, even after the dialog has closed.
@@ -170,8 +181,8 @@ export class BoardSession {
   }
   async refresh(confirmMissing=null,{cached=false,recover=null}={}) {
     if (this.busy || !this.authority?.(this.hass) || this.connection?.connected === false) return false;
-    const {generation,stream}=this;
-    const current=()=>generation===this.generation&&stream===this.stream&&this.authority(this.hass)&&this.connection.connected!==false;
+    const {generation}=this;
+    const current=captureCurrentAdmission(this,this.hass,()=>this.hass,this.authority);
     this.busy = true; this.changed();
     try {
       const observe=async()=>{
@@ -205,8 +216,8 @@ export class BoardSession {
   }
   async send(draft, strategy, tuning={}, {confirm,reviewCurrent=()=>true,prepare=null}={}) {
     if (!this.canSend) return false;
-    const {generation,stream,hass,entryId,product,state,quietBlocked}=this;
-    const current=()=>generation===this.generation&&stream===this.stream&&this.authority(hass)&&this.connection.connected!==false;
+    const {generation,hass,entryId,product,state,quietBlocked}=this;
+    const current=captureCurrentAdmission(this,hass,()=>this.hass,this.authority);
     const {revision}=draft;
     const message = draft.message();
     const options=strategy?{strategy,...(tuning.step_size!==undefined?{step_size:tuning.step_size}:{}),...(tuning.step_interval_ms!==undefined?{step_interval_ms:tuning.step_interval_ms}:{})}:{};

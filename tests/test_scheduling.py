@@ -153,6 +153,37 @@ class ScheduleStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ScheduleError, "schedule_operation_reused"):
             self.store.mutate(altered, NOW, "UTC")
 
+    def test_native_batch_requires_admin_commit_and_exact_members_then_recovers(self):
+        self.create()
+        self.create(target="second")
+        state = self.store.snapshot()
+        reviewed = [{k: row[k] for k in ("id", "revision")} for row in state["entries"]]
+        change = request(state, "delete_selected", entries=reviewed, confirm=True)
+        with self.assertRaisesRegex(ScheduleError, "blocked"):
+            dispatch(self.store, encode(change), "UTC")
+        with self.assertRaisesRegex(ScheduleError, "stale_schedules"):
+            stale = [reviewed[0], reviewed[1] | {"revision": 110}]
+            dispatch(
+                self.store, encode(change | {"entries": stale}), "UTC", before_commit=lambda: None
+            )
+
+        def revoked():
+            raise ScheduleError("unauthorized")
+
+        with self.assertRaisesRegex(ScheduleError, "unauthorized"):
+            dispatch(self.store, encode(change), "UTC", before_commit=revoked)
+        self.assertEqual(ScheduleStore(self.path).snapshot(), state)
+        with (
+            patch.object(self.store, "_after_commit", side_effect=ScheduleError("lost_reply")),
+            self.assertRaisesRegex(ScheduleError, "lost_reply"),
+        ):
+            dispatch(self.store, encode(change), "UTC", before_commit=lambda: None)
+        reopened = ScheduleStore(self.path)
+        receipt = json.loads(dispatch(reopened, encode(original_reference(change)), "UTC"))
+        self.assertEqual(receipt["original_outcome"], "committed")
+        self.assertEqual(receipt["operation_id"], change["request_id"])
+        self.assertEqual(reopened.snapshot()["entries"], [])
+
     def test_native_quiet_settings_reopen_with_original_and_reject_stale_policy(self):
         policy = default_quiet()
         policy["enabled"] = True

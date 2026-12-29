@@ -32,6 +32,7 @@ from .domain.scheduling import (
     definition_payload,
     demand_reservation,
     pause_active,
+    require_dispatchable,
     require_reviewed_zone,
     reservation_transition,
 )
@@ -108,6 +109,7 @@ class NotePlayground:
         self._lock = asyncio.Lock()
         self.visibility_epoch = 0
         self.target_presentation_epoch = 0
+        self.current_revision = None
         self.native_area = None
         self.native_name = None
         self.startup_visibility_revision = None
@@ -139,6 +141,7 @@ class NotePlayground:
         async with self._lock:
             frame, revision, preferences = await self._load_current()
             self._adopt_startup_visibility(preferences)
+            self.current_revision = revision
             return self._current_snapshot(frame, revision, preferences)
 
     async def settings_snapshot(self):
@@ -313,6 +316,7 @@ class NotePlayground:
             ):
                 raise ScheduleError("note_schedule_hidden")
             candidate = None
+            published = ()
             if action == "create":
                 if (
                     type(proposed) is not NoteMessage
@@ -339,6 +343,20 @@ class NotePlayground:
                         row["saved_board_id"] = saved_board_id
                     note_scheduling.validate(row)
                 candidate, updated = row, rows
+            elif action == "publish_now":
+                if access is not None or not confirmed or operation is None or admission is None:
+                    raise ScheduleError("blocked")
+                row = next((item for item in rows if item["id"] == row_id), None)
+                if row is None:
+                    raise ScheduleError("stale_schedules")
+                if "ownership" in row:
+                    raise ScheduleError("connected_policy_required")
+                require_dispatchable(row, manual=True)
+                # A local virtual frame has no physical handoff. Consume the
+                # occurrence, Current, History and exact original in one commit.
+                frame, updated, published = note_scheduling.settle(
+                    rows, frame, now, [(row, None, None)]
+                )
             elif action == "delete_selected":
                 if not row_ids or not row_ids.issubset({row["id"] for row in rows}):
                     raise ScheduleError("invalid_note_schedule")
@@ -408,9 +426,27 @@ class NotePlayground:
                 admission=admission,
                 before_commit=before_commit,
                 reservation=candidate,
+                captures=self._scheduled_captures(published, now),
+                require_clear_rotation=bool(published),
+                activity_source="schedule" if published else None,
             )
             result = self._schedule_snapshot(schedule_revision, updated, preferences, access, quiet)
+            if published:
+                self._notify_publication("published", source="schedule")
+                result["publication_outcome"] = "published"
             return result | {"receipt": self._schedule_receipt(settled)} if settled else result
+
+    def _scheduled_captures(self, published, dispatched_at):
+        return tuple(
+            self._capture(
+                value,
+                dispatched_at,
+                schedule_creator_actor(row) or ASSISTANT_ACTOR,
+                tuple(row["board_saver"]) if "board_saver" in row else None,
+                name=self.display_name,
+            )
+            for row, value in published
+        )
 
     @asynccontextmanager
     async def review_scheduled_frame(self, observed, *, review_active, admission):
@@ -445,16 +481,7 @@ class NotePlayground:
                     updated,
                     schedule_receipts,
                     schedule_revision=schedule_revision + 1,
-                    captures=tuple(
-                        self._capture(
-                            value,
-                            dispatched_at,
-                            schedule_creator_actor(row) or ASSISTANT_ACTOR,
-                            tuple(row["board_saver"]) if "board_saver" in row else None,
-                            name=self.display_name,
-                        )
-                        for row, value in published
-                    ),
+                    captures=self._scheduled_captures(published, dispatched_at),
                     dispatch_due=due,
                     replacement=replacement,
                     require_clear_rotation=bool(published),
@@ -931,9 +958,9 @@ class NotePlayground:
                 fence.retire()
             if save.done() and not save.cancelled() and save.exception() is None:
                 self._adopt_startup_visibility(preferences)
+                self.current_revision = revision
                 if visibility_changed:
                     self.visibility_epoch += 1
-                if visibility_changed:
                     self.target_presentation_epoch += 1
                 if rotation_options is not None:
                     self._rotation_presentation = (revision, dict(rotation_options))

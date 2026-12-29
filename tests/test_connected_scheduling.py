@@ -1076,6 +1076,36 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         self.assertEqual(await self.worker(ScheduleStore(self.store.path).snapshot), before)
         self.assertEqual(self.sends, [])
 
+    async def test_schedule_picker_write_and_execution_reject_wrong_product_or_delivery(self):
+        from custom_components.vestahome.domain.publication_content import encode
+
+        await self.use_physical_note()
+        before = await self.worker(self.store.snapshot)
+        self.target.product = "Flagship"
+        with self.subTest(phase="picker"):
+            self.assertEqual((await self.send("alice", "schedules"))["targets"], [])
+        with self.subTest(phase="save"):
+            with self.assertRaisesRegex((ScheduleError, LibraryError), "target_unavailable"):
+                await self.create()
+            self.assertEqual(await self.worker(ScheduleStore(self.store.path).snapshot), before)
+        self.target.product = "Note"
+        change = request(
+            before,
+            id=str(uuid4()),
+            definition=definition(target=BOARD) | {"message": encode(frame_with("A"))},
+        )
+        await self.send("alice", "schedule_change", change=change, private=True, confirmed=False)
+        saved = await self.worker(self.store.snapshot)
+        execution = self.library.connected_schedules.execution
+        reviewed = await execution(saved["entries"][0])
+        self.target.virtual = True
+        with self.assertRaisesRegex(ScheduleError, "target_unavailable"):
+            reviewed.check_target()
+        self.assertIsNone(await execution(saved["entries"][0]))
+        self.assertEqual((await self.send("alice", "schedules"))["targets"], [])
+        self.assertEqual(await self.worker(ScheduleStore(self.store.path).snapshot), saved)
+        self.assertEqual(self.sends, [])
+
     async def test_physical_note_admits_create_edit_and_resume_only_for_reviewed_destination(self):
         from custom_components.vestahome.domain.publication_content import encode
 

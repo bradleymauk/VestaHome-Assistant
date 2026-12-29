@@ -126,11 +126,14 @@ Attached Rotation execution rechecks existing records after History registration
 and retirement work. Source availability also rechecks the current transaction
 and generation. Startup and backup retain their independent integrity checks.
 
-Paired Current and observed reads share collection admission, target rechecks
-and typed frame serialization. Coordinator reads refresh only on explicit
-request. Virtual Note reads its revision and presentation with the frame.
-Only a matching publication recovery binding can return a hidden Note revision
-and that response substitutes a blank frame.
+Paired Current and observed reads share collection, role, service and backup
+admission. The same handoff verifies the typed frame, retained target and
+virtual Current revision through the closing policy read. Coordinator reads
+refresh only on explicit request. Virtual Note reads its revision and
+presentation with the frame. Only a matching paired publication recovery
+binding can return a hidden Note revision. Both that reply and native hidden
+Note reads substitute a blank frame and omit the profile. Exact original
+review can settle a receipt without restoring content or dispatching a send.
 
 Paired History captures portable target mappings on the HA event loop and
 rejects a changed binding before returning a list or exact frame. The worker
@@ -205,6 +208,13 @@ and reviewed policy through admission. Approval recorded for automatic
 delivery applies only to that definition. A manual override requires its
 own confirmation and current authority. A Rotation checks the first slot
 against that decision and evaluates later slots under current policy.
+Native manual publications reserve the same target as the due scanner and
+apply the same occurrence rules to both ledgers. The virtual Note Board
+adapter commits Current, History, the next occurrence and the actor's receipt
+in one publication transaction. Physical delivery still claims before I/O.
+Batch cancellation stays within a single ledger and generation. A native
+batch requires the administrator commit fence. Provisioned batches require
+the connected policy for every reviewed occurrence.
 The runtime requires this schema for registered databases. A
 bounded manifest binds those rows to the store identity and generation.
 Mutations update only changed rows within their existing transaction.

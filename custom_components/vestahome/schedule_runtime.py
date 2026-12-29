@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from functools import partial
@@ -550,8 +551,9 @@ class ScheduleRuntime:
                 admit_pass()
 
         check_pass()
-        native = execution.native if execution is not None else entry.get("target_id")
-        note_target = getattr(execution, "note_target", None)
+        destination = execution.destination if execution is not None else None
+        native = destination.native if destination is not None else entry.get("target_id")
+        note_target = destination.note if destination is not None else None
         if (
             request is None
             and native is not None
@@ -559,7 +561,7 @@ class ScheduleRuntime:
             and not self.target_visible(native)
         ):
             return
-        candidate = execution.coordinator if execution is not None else self.resolve(native)
+        candidate = destination.coordinator if destination is not None else self.resolve(native)
         deferred = (
             getattr(candidate, "virtual", False)
             and getattr(candidate, "atomic_schedule_settlement", False)
@@ -617,7 +619,7 @@ class ScheduleRuntime:
                 claim_fence.retire()
         if captured is None:
             return
-        native = execution.native if execution is not None else captured["target_id"]
+        native = destination.native if destination is not None else captured["target_id"]
         target = candidate
         if execution is not None:
             quiet = execution.policy.quiet
@@ -880,6 +882,33 @@ class ScheduleRuntime:
             await finish(outcome, if_claimed=True)
         report_skip(outcome)
 
+    @asynccontextmanager
+    async def _manual_target(self, key):
+        """Exclude the due scanner and concurrent clients for this target alone."""
+        if self._blocked() or key in self._reserved:
+            raise ScheduleError("schedule_running")
+        self._reserved.add(key)
+        if self._scanner is not None:
+            self._scan_busy.add(key)
+        try:
+            async with self._slots:
+                yield
+        finally:
+            self._reserved.remove(key)
+
+    @asynccontextmanager
+    async def manual_virtual_note(self):
+        if self.connected is not None:
+            raise ScheduleError("connected_policy_required")
+        if self._blocked():
+            raise ScheduleError("schedule_running")
+        self._begin_pass()
+        try:
+            async with self._manual_target(VIRTUAL_NOTE_PLAYBACK_TARGET_ID):
+                yield
+        finally:
+            await self._finish_pass()
+
     async def manual(self, payload, *, admission=None, publisher=None):
         state, receipt = await self.publish_now(
             native_request(payload), admission=admission, publisher=publisher
@@ -936,22 +965,14 @@ class ScheduleRuntime:
                     key = UUID(key)
                 elif self.native_rotations is not None:
                     key = self.native_rotations.target_key(key)
-                if self._blocked() or key in self._reserved:
-                    raise ScheduleError("schedule_running")
-                self._reserved.add(key)
-                if self._scanner is not None:
-                    self._scan_busy.add(key)
-                try:
-                    async with self._slots:
-                        await self.execute(
-                            entry,
-                            request=request,
-                            authority=admission,
-                            review=review,
-                            manual_publisher=publisher,
-                        )
-                finally:
-                    self._reserved.remove(key)
+                async with self._manual_target(key):
+                    await self.execute(
+                        entry,
+                        request=request,
+                        authority=admission,
+                        review=review,
+                        manual_publisher=publisher,
+                    )
             state = await self.call(
                 self.store.read_snapshot, entries=True, original=request["request_id"]
             )

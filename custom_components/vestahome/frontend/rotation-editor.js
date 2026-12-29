@@ -1,7 +1,7 @@
 import {RotationDraftReview} from './rotation-draft-review.js';
 import {workspaceTarget} from './board-identity.js';
 import {validateMessage} from './editor.js';
-import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,readNoteSnapshot} from './note-board-settings.js';
+import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID,readCurrentNote,readNoteSnapshot} from './note-board-settings.js';
 import {measureLibraryWork} from './library-timing.js';
 import {RotationHistoryTransfer} from './rotation-history-transfer.js';
 import {validateOccurrencePresentation} from './rotation-preview-reader.js';
@@ -194,7 +194,7 @@ export class RotationEditor{
         throw libraryError('library_session_changed');
       return {visible:true,bits:validateMessage(reply.current,this.owner.workspace.values,'Note')};
     }
-    const reply=await this.owner.workspace._hass.callWS({type:'vestahome/current',product:'Note',entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID});check();
+    const reply=await readCurrentNote(this.owner.workspace._hass,undefined,{fresh:true});check();
     const snapshot=readNoteSnapshot(reply,this.owner.workspace.values);
     if(!snapshot?.visible)throw libraryError('library_session_changed');
     return snapshot;

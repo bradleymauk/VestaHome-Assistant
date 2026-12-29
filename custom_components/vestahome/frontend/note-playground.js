@@ -4,7 +4,7 @@ import {Draft} from './editor.js';
 import {sha256} from './sha256.js';
 import {captureBrowserAuthority} from './record-read-scope.js';
 import {settleReviewedOriginal,readOriginalCheckpoint,requireOriginalCheckpoint,forgetOriginalCheckpoint} from './original-checkpoint.js';
-import {BoardSession,dispatchReviewedBoard} from './session.js';
+import {BoardSession,accessLost,captureCurrentAdmission,dispatchReviewedBoard} from './session.js';
 
 // Match publication_originals.command_fingerprint for the direct Note route.
 // Current can verify the frame even after animation options have been discarded.
@@ -32,6 +32,7 @@ export class NotePlayground {
     this.physicalDrafts=new Map();
     this.generation=0;
     this.observationRevision=0;
+    this.minimumRevision=0;
     this.originals=new Map();
   }
 
@@ -58,9 +59,8 @@ export class NotePlayground {
   }
 
   captureAdmission(hass) {
-    const generation=this.generation,connection=hass.connection,user=hass.user.id;
-    return ()=>generation===this.generation&&this.canBrowse&&
-      this.getHass().connection===connection&&this.getHass().user.id===user;
+    const admitted=captureCurrentAdmission(this,hass,this.getHass);
+    return ()=>this.canBrowse&&admitted();
   }
 
   selectTarget(target=null) {
@@ -143,6 +143,7 @@ export class NotePlayground {
     this.generation++;
     this.active=this.pending=this.publishing=false;
     this.snapshot=this.notice=undefined;
+    this.minimumRevision=0;
     this.visualTransition=null;
     this.currentReadFailed=false;
     this.selectTarget();
@@ -211,6 +212,7 @@ export class NotePlayground {
     if(!this.active||this.physicalTarget||!target||target.target_revision<=(this.snapshot?.revision??-1))return;
     // A settings revision cannot establish a frame. Retire any held Current
     // read and let the normal observer wait for publication recovery to finish.
+    if(Number.isSafeInteger(target.target_revision))this.minimumRevision=Math.max(this.minimumRevision,target.target_revision);
     this.currentReadFailed=true;
     if(!target.visible)this.snapshot=undefined;
     if(watch)watch.invalidate();
@@ -433,9 +435,15 @@ export class NotePlayground {
         this.snapshot=undefined;
         throw new Error('Invalid Note snapshot');
       }
-      if(visual?.previous&&snapshot.revision<visual.previous.revision)return false;
+      // Explicit refresh and original lookup must respect the same lower
+      // bound as observed reads, even after Hide cleared the previous frame.
+      if(snapshot.revision<this.minimumRevision){
+        this.currentReadFailed=true;
+        return false;
+      }
       const adopt=observation===this.observationRevision;
       if(adopt){
+        this.minimumRevision=snapshot.revision;
         this.currentReadFailed=false;
         if(!snapshot.name&&this.snapshot?.name)snapshot.name=this.snapshot.name;
         this.snapshot=snapshot;
@@ -461,14 +469,15 @@ export class NotePlayground {
           const valid=()=>current()&&observation===this.observationRevision&&this.original(user)===original;
           const read=connected?async()=>{
             const recovered=await this.readConnectedVirtualOriginal(owner.client,original,valid);
-            return {fresh:await readCurrentNote(hass),recovered};
+            return {fresh:await readCurrentNote(hass,undefined,{fresh:true}),recovered};
           }:async()=>({fresh:await readCurrentNote(hass,original.operation)});
           await settleReviewedOriginal({current:valid,confirm:confirmMissing,read,
             settle:({fresh,recovered})=>{
               const observed=readNoteSnapshot(fresh,this.values);
-              if(!observed?.visible||!connected&&fresh.operation!==original.operation)throw new Error('Invalid Note original review');
+              if(!observed?.visible||observed.revision<this.minimumRevision||!connected&&fresh.operation!==original.operation)throw new Error('Invalid Note original review');
               if(connected?isTerminalPublication(recovered):this.settleOriginal(user,original,fresh)){
                 if(connected)this.settleConnectedVirtual(user,original,recovered);
+                this.minimumRevision=observed.revision;
                 this.snapshot=observed;return true;
               }
               if(!connected&&fresh.receipt!==null)throw new Error('Invalid Note receipt');
@@ -483,7 +492,7 @@ export class NotePlayground {
     } catch (error) {
       if(!current())return false;
       this.currentReadFailed=true;
-      if(!preserveNotice||['unauthorized','not_found','forbidden'].includes(error?.code)||!this.available)
+      if(!preserveNotice||accessLost(error?.code)||!this.available)
         this.snapshot=undefined;
       if(!original||this.original(user))
         this.notice=original?'The original Note publication could not be verified. Refresh to check its outcome. Your draft is still here.'

@@ -35,6 +35,7 @@ from custom_components.vestahome.schedule_runtime import ScheduleRuntime
 from custom_components.vestahome.schedule_store import ScheduleStore
 from custom_components.vestahome.shared_settings_host import SharedSettingsHost
 from custom_components.vestahome.shared_settings_store import SharedSettingsStore
+from tests.gateway_interop_current import seed_current
 from tests.gateway_interop_publication_attribution import saved_publications
 from tests.test_native_board_edit import NativeBoardEditTests
 from tests.test_scheduling import NOW, board, definition, request
@@ -101,12 +102,14 @@ class FlagshipFixture(NativeBoardEditTests):
                         await service.async_record_history(
                             history.prepare(frame), PublishStatus.ACKNOWLEDGED
                         )
+                self.coordinators[target].data = frame
                 if scope is not None and not scope.scheduled and scope.saver is not None:
                     self.saved_deliveries.append((target, PUBLICATION_ACTOR.get(), scope.saver))
 
             self.coordinators[native] = SimpleNamespace(
                 closed=False, virtual=not physical, current_revision=0, async_publish=publish
             )
+            seed_current(self.coordinators[native], note=False)
         self.now = NOW
         await self.worker(self.library.service._schedules.initialize)
         await self.reopen()

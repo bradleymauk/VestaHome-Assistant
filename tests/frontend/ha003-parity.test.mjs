@@ -27,9 +27,10 @@ test('Schedule lost reply retains the exact original operation and blocks unrela
     return {payload:JSON.stringify({...page(),operation_id:operation,original_outcome:'committed'})};
   }};
   const client=new ScheduleClient(()=>hass,new Set(['Blank'])),payload=Object.freeze({op:'delete',request_id:operation,id,store_id:id,generation:'1',confirm:true});
-  await assert.rejects(client.change(payload));
+  const scope={page:page()};
+  await assert.rejects(client.change(payload,scope),/synthetic lost reply/);
   assert.ok(client.pending);
-  await assert.rejects(client.change({...payload,request_id:id}));
+  await assert.rejects(client.change({...payload,request_id:id},scope),{code:'schedule_action_pending'});
   lose=false;
   const reopened=new ScheduleClient(()=>hass,new Set(['Blank']));
   assert.deepEqual(reopened.pending,client.pending);

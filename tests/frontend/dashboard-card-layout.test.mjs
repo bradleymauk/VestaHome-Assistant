@@ -132,6 +132,52 @@ test('A configured Flagship card suspends when hidden and reloads only its exact
   assert.equal(card.resolveStartupTarget(loaded[0],card.config.entry_id),target);
 });
 
+test('Dashboard actions use the same visible, authorized target for either stream',async t=>{
+  const registry=new Map();
+  for(const [name,value] of Object.entries({
+    HTMLElement:class {},
+    customElements:{get:name=>registry.get(name),define:(name,value)=>registry.set(name,value)},
+    window:{},
+  })){
+    const previous=Object.getOwnPropertyDescriptor(globalThis,name);
+    Object.defineProperty(globalThis,name,{value,configurable:true,writable:true});
+    t.after(()=>previous?Object.defineProperty(globalThis,name,previous):delete globalThis[name]);
+  }
+  const {VestaHomeCard}=await import('../../custom_components/vestahome/frontend/dashboard-card.js');
+  await withRecordDom(async()=>{
+    for(const product of ['Flagship','Note']){
+      const board={entry_id:'selected',product};
+      const session={entryId:board.entry_id,product,state:null,ready:false};
+      const hass={connection:{connected:true},user:{id:'owner',is_admin:true}};
+      const card=Object.assign(Object.create(VestaHomeCard.prototype),{
+        _hass:hass,isConnected:true,config:{entry_id:board.entry_id},entryId:board.entry_id,cardProduct:product,
+        capabilities:{boards:product==='Flagship'?[board]:[],note_boards:product==='Note'?[board]:[],display:{}},
+        current:recordNode(),name:recordNode(),cardRoom:recordNode(),health:recordNode(),notice:recordNode(),
+        refresh:recordNode(),compose:recordNode(),getAttribute(){},currentVisual:{accept(){}},session,
+        updateLiveBoardAction(){this.refresh.disabled=false;},
+      });
+      card.update();
+      assert.equal(card.compose.hidden,true);
+      assert.equal(card.refresh.disabled,false);
+      session.state={current:{bits:Array.from({length:product==='Note'?3:6},()=>Array(product==='Note'?15:22).fill('Blank'))}};
+      session.ready=true;card.update();
+      assert.equal(card.compose.hidden,false);
+      assert.equal(card.compose.href,'/vestahome?entry_id=selected');
+      session.entryId='other';card.update();
+      assert.equal(card.compose.hidden,true);
+      session.entryId=board.entry_id;session.ready=false;card.update();
+      assert.equal(card.compose.hidden,true);
+      assert.equal(card.refresh.disabled,false);
+      session.ready=true;
+      for(const revoke of [()=>hass.connection.connected=false,()=>hass.user.is_admin=false,()=>board.visible=false]){
+        hass.user.is_admin=true;hass.connection.connected=true;revoke();card.update();
+        assert.equal(card.compose.hidden,true);
+        assert.equal(card.refresh.disabled,true);
+      }
+    }
+  });
+});
+
 test('The picker, live stream, Refresh and Compose follow the same exact physical Note',async t=>{
   const registry=new Map();
   for(const [name,value] of Object.entries({

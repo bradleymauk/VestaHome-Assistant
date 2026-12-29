@@ -196,6 +196,67 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.execute(attribution.snapshot), ())
         self.assertEqual(await self.history_rows(), [])
 
+    async def test_manual_note_schedule_commits_current_history_and_actor_original_once(self):
+        from custom_components.vestahome.domain.assistant_playground import (
+            VIRTUAL_NOTE_SCHEDULE_STORE_ID,
+        )
+        from custom_components.vestahome.note_schedule_request import execute_note_schedule
+
+        now = datetime(2026, 12, 2, 12, tzinfo=UTC)
+        note = await self.reopen()
+        scheduled = await note.change_schedule(
+            (await note.schedules())["revision"],
+            "create",
+            now,
+            local="2026-12-02T12:01",
+            repeat="once",
+            timezone="UTC",
+            proposed=frame_with("A"),
+        )
+        revision = scheduled["revision"]
+        key = dict(product="Note", store_id=VIRTUAL_NOTE_SCHEDULE_STORE_ID)
+        operation = str(uuid4())
+        change = dict(
+            **key,
+            op="publish_now",
+            generation=str(revision),
+            request_id=operation,
+            id=scheduled["entries"][0]["id"],
+            revision=revision,
+            confirm=True,
+            override_quiet=False,
+        )
+        original = dict(**key, op="original", operation=operation)
+
+        async def call(request, actor="admin", **kwargs):
+            return await execute_note_schedule(
+                note, request, "UTC", lambda: None, actor_id=actor, clock=lambda: now, **kwargs
+            )
+
+        def revoke():
+            raise ScheduleError("blocked")
+
+        with self.assertRaisesRegex(ScheduleError, "invalid_schedule_request"):
+            await call(change, access=object())
+        with self.assertRaisesRegex(ScheduleError, "stale_schedules"):
+            await call(change | {"revision": revision + 1})
+        with self.assertRaisesRegex(ScheduleError, "blocked"):
+            await call(change, before_commit=revoke)
+        note = await self.reopen()
+        self.assertEqual(await note.schedules(), scheduled)
+        self.assertEqual(await self.history_rows(), [])
+        self.assertIsNone((await call(original))["receipt"])
+        reply = await call(change)
+        self.assertEqual(reply["publication_outcome"], "published")
+        note = await self.reopen()
+        self.assertIsNone((await call(original, "another"))["receipt"])
+        self.assertEqual((await call(original))["receipt"], reply["receipt"])
+        self.assertEqual((await note.snapshot())["frame"], frame_with("A").to_data())
+        self.assertEqual((await note.schedules())["entries"], [])
+        with self.assertRaisesRegex(ScheduleError, "schedule_action_pending"):
+            await call(change)
+        self.assertEqual([row.message for row in await self.history_rows()], [frame_with("A")])
+
     async def test_note_schedule_preview_survives_publication_and_history_keeps_creator(self):
         now = datetime(2026, 12, 2, 12, tzinfo=UTC)
         before = MemoryStore()

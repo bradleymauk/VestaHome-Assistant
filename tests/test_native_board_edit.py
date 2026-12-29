@@ -115,6 +115,58 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
         self.assertEqual(self.entries.reloads, ["board-a"])
         self.assertIsNone(self.library.board_configuration.pending)
 
+    async def test_physical_edit_and_original_require_the_reviewed_product_and_delivery(self):
+        await self.setup_edit()
+        note = await self.commit(
+            await self.review(profile=self.source | dict(device_type="Note", special_bit="Heart"))
+        )
+        self.devices.note_device = self.device_rows["created-board"]
+        for native, target, peer in (
+            ("board-a", self.profile["board"], "Note"),
+            ("created-board", note["target"], "Flagship"),
+        ):
+            self.page = await self.call("admin")
+            profile = next(row for row in self.page["snapshot"]["boards"] if row["board"] == target)
+            self.profile = profile | dict(name=f"Edited {profile['device_type']}")
+            self.edit_operation = str(uuid4())
+            reviewed = await self.edit_review()
+            before = self.coordinators[native]
+            reloads = list(self.entries.reloads)
+            for changed in (dict(product=peer), dict(virtual=True)):
+                with self.subTest(native=native, changed=changed):
+                    self.coordinators[native] = SimpleNamespace(**(vars(before) | changed))
+                    with self.assertRaisesRegex(LibraryError, "shared_board_unavailable"):
+                        await self.edit_commit(reviewed)
+                    self.assertEqual(self.entries.reloads, reloads)
+                    self.assertNotIn(OPTION, self.entries.rows[native].options)
+            self.coordinators[native] = before
+            result = await self.edit_commit(reviewed)
+            self.assertEqual(result["status"], "ready")
+            current = self.coordinators[native]
+
+            async def original():
+                return await self.send(
+                    "admin",
+                    "native_board_edit_original",
+                    collection=self.collection,
+                    operation=self.edit_operation,
+                )
+
+            async def replace_during_read(*_, key=native, owner=current):
+                self.coordinators[key] = SimpleNamespace(**vars(owner))
+                return True
+
+            with patch(
+                "custom_components.vestahome.physical_import.native_healthy", replace_during_read
+            ):
+                self.assertEqual((await original())["status"], "held")
+            self.coordinators[native].product = peer
+            held = await original()
+            self.assertEqual((held["status"], held["settings"]), ("held", None))
+            self.coordinators[native] = current
+            self.assertEqual(await original(), result)
+            self.assertEqual(self.entries.reloads, [*reloads, native])
+
     async def test_paired_visibility_uses_admin_review_and_exact_retained_original(self):
         await self.setup_edit()
         await self.start_visibility()

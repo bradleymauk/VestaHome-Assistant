@@ -30,6 +30,8 @@ class SchedulePrivacyReviewTests(ConnectedLibraryFixture, unittest.IsolatedAsync
     worker = fixture.ConnectedScheduleTests.worker
     asyncSetUp = fixture.ConnectedScheduleTests.asyncSetUp
     send = fixture.ConnectedScheduleTests.send
+    use_physical_note = fixture.ConnectedScheduleTests.use_physical_note
+    update_targets = fixture.ConnectedScheduleTests.update_targets
 
     async def review(self, identity, expected, kind="board", product="Flagship", actor="alice"):
         policy = await self.send(actor, "policy")
@@ -70,7 +72,8 @@ class SchedulePrivacyReviewTests(ConnectedLibraryFixture, unittest.IsolatedAsync
 
     async def test_saved_rotation_and_member_match_their_own_product_after_original_read(self):
         for product, frame in (("Flagship", LogicalMessage.blank()), ("Note", NoteMessage.blank())):
-            self.target.product = product
+            if product == "Note":
+                await self.use_physical_note()
             board = await self.worker(partial(self.create_product_board, "alice", product, product))
             message = encode(
                 BoardRotation(
@@ -241,7 +244,7 @@ class SchedulePrivacyReviewTests(ConnectedLibraryFixture, unittest.IsolatedAsync
             await self.review(board["id"], [])
 
     async def test_physical_note_remains_reviewable_while_paused_but_not_after_cancel(self):
-        self.target.product = "Note"
+        await self.use_physical_note()
         board = await self.worker(partial(self.create_product_board, "alice", "Note", "Note"))
         fields = definition(target=BOARD)
         fields["message"] = encode(NoteMessage.blank())

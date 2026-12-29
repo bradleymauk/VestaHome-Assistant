@@ -9,7 +9,7 @@ from .domain.assistant_playground import (
 from .domain.history import NOTE_HISTORY_TARGET
 from .domain.library import LibraryError
 from .domain.scheduling import ScheduleError
-from .target_roster import capture_roster
+from .target_roster import capture_roster, resolve_coordinator
 
 
 def publication_visible(library, native):
@@ -52,12 +52,18 @@ class ExecutionTarget:
     native: str
     name: str
     coordinator: object
+    product: str
     provider: object = None
     descriptor: object = None
 
     def check(self, library, resolve):
         """Loop-side preflight; native proof/providers are never called on a worker."""
-        if self.coordinator.closed or resolve(self.native) is not self.coordinator:
+        if (
+            resolve_coordinator(
+                resolve, self.native, self.product, virtual=self.provider is not None
+            )
+            is not self.coordinator
+        ):
             raise LibraryError("publication_target_unavailable")
         if self.provider is not None and (
             getattr(library, "assistant_playground", None) is not self.provider
@@ -65,15 +71,11 @@ class ExecutionTarget:
         ):
             raise LibraryError("publication_target_unavailable")
 
-    def check_current_binding(self, library, resolve, binding, product):
+    def check_current_binding(self, library, resolve, binding):
         """An unrelated binding may change during a read. Writes keep their full fence."""
         self.check(library, resolve)
         roster = capture_roster(library, binding)
-        if (
-            roster.native(self.identity) != self.native
-            or bool(getattr(self.coordinator, "virtual", False)) != (self.provider is not None)
-            or getattr(self.coordinator, "product", "Flagship") != product
-        ):
+        if roster.native(self.identity) != self.native:
             raise LibraryError("publication_target_unavailable")
 
 
@@ -86,6 +88,7 @@ class VirtualNoteExecutionTarget:
     presentation: bool = False
     identity = VIRTUAL_NOTE_PLAYBACK_TARGET_ID
     native = NOTE_HISTORY_TARGET
+    product = "Note"
     name: str = field(default=ASSISTANT_PLAYGROUND_NOTE_NAME, compare=False)
 
     @property
@@ -136,6 +139,7 @@ class ScheduleDestination:
     coordinator: object
     product: str
     visibility: object
+    virtual: bool = False
     note: VirtualNoteExecutionTarget | None = None
 
     def check(self):
@@ -147,11 +151,10 @@ class ScheduleDestination:
                 self.note.check(self.library, None)
             except LibraryError:
                 raise ScheduleError("target_unavailable") from None
-        elif (
-            self.scheduler.resolve(self.native) is not self.coordinator
-            or self.coordinator.closed
-            or getattr(self.coordinator, "product", "Flagship") != self.product
-            or not target_visibility_is_current(self.library, self.native, self.visibility)
+        elif resolve_coordinator(
+            self.scheduler.resolve, self.native, self.product, virtual=self.virtual
+        ) is not self.coordinator or not target_visibility_is_current(
+            self.library, self.native, self.visibility
         ):
             raise ScheduleError("target_unavailable")
 
@@ -165,20 +168,32 @@ class ScheduleDestination:
         return self.identity == identity
 
 
-async def review_schedule_destination(library, identity, *, roster=None):
+async def review_schedule_destination(library, identity, *, roster=None, reviewed_note=None):
     """Resolve the connected identity or a native entry before dispatch to the worker."""
     scheduler = library.scheduler
     if scheduler is None or scheduler.closed:
         raise ScheduleError("target_unavailable")
     try:
         if roster is not None and identity == VIRTUAL_NOTE_PLAYBACK_TARGET_ID:
-            note = await capture_virtual_note_target(library, identity)
+            if reviewed_note is None:
+                note = await capture_virtual_note_target(library, identity)
+            else:
+                # Collision settlement already holds the Note visibility lock.
+                note = review_virtual_note_target(library, identity)
+                if note.owner is not reviewed_note:
+                    raise ScheduleError("target_unavailable")
             target = ScheduleDestination(
-                library, scheduler, identity, note.native, note.owner, "Note", None, note
+                library, scheduler, identity, note.native, note.owner, "Note", None, True, note
             )
         else:
+            if reviewed_note is not None:
+                raise ScheduleError("target_unavailable")
             native = roster.native(identity) if roster is not None else identity
-            coordinator = scheduler.resolve(native)
+            coordinator = (
+                roster.coordinator(identity, scheduler.resolve)
+                if roster is not None
+                else scheduler.resolve(native)
+            )
             if coordinator is None:
                 raise ScheduleError("target_unavailable")
             target = ScheduleDestination(
@@ -189,6 +204,7 @@ async def review_schedule_destination(library, identity, *, roster=None):
                 coordinator,
                 getattr(coordinator, "product", "Flagship"),
                 publication_visibility_stamp(library, native),
+                bool(getattr(coordinator, "virtual", False)),
             )
     except LibraryError:
         raise ScheduleError("target_unavailable") from None
@@ -213,11 +229,11 @@ def capture(
     )
     virtual = roster.virtual
     if product == "Flagship" and virtual is not None and identity == virtual.identity:
-        coordinator = resolve(virtual.native)
-        if coordinator is None or not getattr(coordinator, "virtual", False):
+        coordinator = resolve_coordinator(resolve, virtual.native, product, virtual=True)
+        if coordinator is None:
             raise LibraryError("publication_target_unavailable")
         target = ExecutionTarget(
-            identity, virtual.native, virtual.name, coordinator, roster.provider, virtual
+            identity, virtual.native, virtual.name, coordinator, product, roster.provider, virtual
         )
     else:
         profile = physical.get(identity)
@@ -231,15 +247,11 @@ def capture(
         ):
             raise LibraryError("publication_target_unavailable")
         native = roster.native(identity)
-        coordinator = resolve(native)
-        if (
-            coordinator is None
-            or getattr(coordinator, "virtual", False)
-            or getattr(coordinator, "product", "Flagship") != product
-        ):
+        coordinator = resolve_coordinator(resolve, native, product)
+        if coordinator is None:
             raise LibraryError("publication_target_unavailable")
         target = ExecutionTarget(
-            identity, native, (profile or {}).get("name", "Shared board"), coordinator
+            identity, native, (profile or {}).get("name", "Shared board"), coordinator, product
         )
     target.check(library, resolve)
     return target

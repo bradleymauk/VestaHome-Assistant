@@ -21,6 +21,7 @@ const text=(value,max,empty=false)=>typeof value==='string'&&value.length>=(empt
 const optional=(value,max)=>value===null||text(value,max);
 const immutable=value=>{if(value&&typeof value==='object'){Object.values(value).forEach(immutable);Object.freeze(value);}return value;};
 export const validScheduleId=id;
+export const validScheduleCounter=counter;
 export const validScheduleRecurrence=value=>['once','daily','weekly'].includes(value);
 export function connectedVirtualNoteCommand(command) {
   const {op,collection,confirmed,source_id,...fields}=command;
@@ -44,9 +45,14 @@ export async function exchangeSchedulePayload(hass,request,current,{limit=131072
       new TextEncoder().encode(reply.payload).length>limit)throw error();
   return JSON.parse(reply.payload);
 }
+export function validScheduleRow(row){
+  return object(row)&&id(row.id)&&id(row.series_id)&&Number.isSafeInteger(row.revision)&&row.revision>0
+    &&text(row.target_id,64)&&text(row.zone,80)&&text(row.reason,80,true)
+    &&['active','paused','claimed','missed','uncertain'].includes(row.state)
+    &&validScheduleRecurrence(row.repeat)&&validScheduleLocal(row.local);
+}
 export function connectedScheduleRow(row,{payload=false,virtualNote=false}={}){
-  require(object(row)&&id(row.id)&&id(row.series_id)&&Number.isSafeInteger(row.revision)&&row.revision>0&&text(row.target_id,64)&&text(row.zone,80)&&text(row.reason,80,true)&&['active','paused','claimed','missed','uncertain'].includes(row.state)&&validScheduleRecurrence(row.repeat));
-  require(validScheduleLocal(row.local));
+  require(validScheduleRow(row));
   for(const key of ['private','redacted','own_group','can_edit','can_cancel','quiet_conflict','quiet_approved'])require(typeof row[key]==='boolean');
   require(!row.redacted||row.private);
   require(!row.private||row.redacted||row.own_group&&(virtualNote||row.creator_computer==='vestahome_assistant'&&row.author==='VestaHome Assistant'&&row.content_kind==='rotation'));

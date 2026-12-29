@@ -9,7 +9,7 @@ from .domain.scheduling import LIMIT, REPEAT, ScheduleError, local_time
 from .schedule_schema import occurrence_kind
 from .schedule_store import encode, pairs
 
-MUTATIONS = ("create", "edit", "delete", "quiet", "publish_now", "resume")
+MUTATIONS = ("create", "edit", "delete", "delete_selected", "quiet", "publish_now", "resume")
 NATIVE_SCHEDULE_MAX_BYTES = 256 * 1024
 
 
@@ -22,7 +22,7 @@ class NativeSchedulePayload:
     @cached_property
     def schedule(self):
         # Other operations on this socket have their own closed request shapes.
-        return validate_request(self.value, native_original=True)
+        return validate_request(self.value, native_original=True, allow_batch=True)
 
 
 def native_request(payload):
@@ -107,7 +107,9 @@ def validate_request(
             local_time(request["local"])
             if request["repeat"] not in REPEAT:
                 raise ValueError()
-        elif op == "delete_selected" and allow_batch:
+        elif op == "delete_selected":
+            if not allow_batch:
+                raise ValueError()
             expected = {"op", "store_id", "generation", "request_id", "entries", "confirm"}
             identity(request["request_id"])
             entries = request["entries"]

@@ -254,7 +254,8 @@ test('Schedule recovery stores a fingerprint only and survives disconnect and re
   const hass={connection,user:{is_admin:true,id:'test'},callWS:command=>{dispatched=JSON.parse(command.payload);return wait.promise;}};
   const client=new ScheduleClient(()=>hass,new Set(['Blank']));
   const payload={op:'create',store_id:identity,generation:'1',request_id:requestId,id:identity,definition:{target_id:'synthetic',local:'2027-01-01T12:00',repeat:'once',message:message(),options:{}}};
-  const action=client.change(payload);payload.definition.message.bits[0][0]='A';listeners.get('disconnected')();wait.resolve(response('committed'));await assert.rejects(action);
+  const page={store_id:identity,generation:'1',entries:[]};
+  const action=client.change(payload,{page});payload.definition.message.bits[0][0]='A';listeners.get('disconnected')();wait.resolve(response('committed'));await assert.rejects(action);
   assert.equal(dispatched.definition.message.bits[0][0],'Blank');
   assert.deepEqual(Object.keys(client.pending).sort(),['fingerprint','op','request_id','store_id']);
   assert.match(client.pending.fingerprint,/^[0-9a-f]{64}$/);
@@ -269,7 +270,9 @@ test('Pending manual publication is checked by reading the original outcome with
     return reply;
   }};
   const client=new ScheduleClient(()=>hass,new Set(['Blank'])),payload={op:'publish_now',request_id:requestId,store_id:identity,generation:'1',id:identity,revision:1,confirm:true,override_quiet:false};
-  await assert.rejects(client.change(payload),{code:'schedule_action_pending'});
+  const page={store_id:identity,generation:'1',entries:[{id:identity,revision:1,state:'missed'}]};
+  await assert.rejects(client.change({...payload,revision:2},{page}),{code:'invalid_schedule_response'});
+  await assert.rejects(client.change(payload,{page}),{code:'schedule_action_pending'});
   await assert.rejects(client.reconcile(),{code:'schedule_action_pending'});
   assert.ok(client.pending);outcome='blocked';
   const original={op:'original',request:client.pending};

@@ -364,6 +364,6 @@ test('Scheduled multi-selection keeps the hidden action group in the row layout'
 });
 
 test('Rotation source carousel reserves a fixed tile track and space for its focus edges',()=>{
-  assert.match(styles,/\[data-library-content\]:has\(>\[data-rotation-editor\]:not\(\[hidden\]\)\)\{grid-template-rows:168px minmax\(0,1fr\);/);
-  assert.match(styles,/\[data-rotation-browsing="false"\] \[data-items\]\{[^}]*padding-block:4px;overflow-x:auto;overflow-y:hidden;/);
+  assert.match(styles,/\[data-library-content\]:has\(>\[data-rotation-editor\]:not\(\[hidden\]\)\)\{grid-template-rows:var\(--library-carousel-height\) minmax\(0,1fr\);gap:0;\}/);
+  assert.doesNotMatch(styles,/\[data-rotation-browsing="false"\] \[data-items\]\{/);
 });

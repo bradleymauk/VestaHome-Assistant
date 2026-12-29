@@ -35,6 +35,7 @@ from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 from tests.test_shared_settings import BOARD, BOARDS, ZONES, Permit, profile_state
 
 MAX_FRAME = 768 * 1024
+CURRENT_REQUESTS = {"target_current", "target_observed"}
 
 
 async def original_lookup_read_only(request, call):
@@ -355,7 +356,7 @@ class Peer:
             }:
                 return await interop_reply(self.library_acceptance, request)
             if hasattr(self, "virtual_schedule") and (
-                request.get("op") in {"policy", "target_current"}
+                request.get("op") in {"policy", *CURRENT_REQUESTS}
                 or request.get("op", "").startswith("schedule")
             ):
                 return await interop_reply(self.virtual_schedule, request)
@@ -369,8 +370,7 @@ class Peer:
                     "policy",
                     "rotation_deliveries",
                     "rotation_execution",
-                    "target_current",
-                    "target_observed",
+                    *CURRENT_REQUESTS,
                 }
                 or request.get("op", "").startswith("rotation_publish_")
             ):
@@ -384,7 +384,7 @@ class Peer:
                     "rotation_publish_pending",
                     "targets",
                     "board_settings",
-                    "target_current",
+                    *CURRENT_REQUESTS,
                     "publish_prepare",
                     "publish_execute",
                     "publish_original",
@@ -410,7 +410,7 @@ class Peer:
                 in {
                     "policy",
                     "rotation_publish_pending",
-                    "target_current",
+                    *CURRENT_REQUESTS,
                     "history_list",
                     "history_get",
                 }
@@ -428,6 +428,7 @@ class Peer:
                 in {
                     "policy",
                     "rotation_publish_pending",
+                    *CURRENT_REQUESTS,
                     "schedule_change",
                     "schedule_original",
                     "schedules",

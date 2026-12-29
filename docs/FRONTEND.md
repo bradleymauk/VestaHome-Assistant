@@ -157,9 +157,12 @@ view. Reconciliation
 keeps unchanged rows in place and reuses an admitted preview only for the
 same identity and revision under the current authority. The Note frame uses
 the same board painter and hover lifecycle as other board previews.
-Live Note rendering and Copy require a visible Current snapshot. Hiding the
-target clears its rendered frame even if an authorized read supplied content
-for preference or original review. A physical Note refresh can retain the last
+Board refresh and handoff share a browser authority, selection and stream
+check. A reconnect retires pending Note reads even on a reused HA socket.
+Live Note rendering and Copy require a visible Current snapshot. Hide clears
+the rendered frame. Observed reads, manual refresh and original review reject
+revisions older than the last verified Current or Settings change.
+A physical Note refresh can retain the last
 verified frame after a retryable failure with unchanged authority. Publication
 and scheduling wait for fresh Current. A failure to observe Current after an
 acknowledged publication reports both outcomes independently.
@@ -207,6 +210,9 @@ operation. A new browser session has no such guarantee.
 The Manage dialog uses the same Schedule rows, editor,
 confirmation, and preview lifecycle for Note and Flagship. The administrator
 schedule endpoint dispatches Note requests to the revision-checked Note owner.
+Native Publish Now includes missed recurring snapshots without admitting
+edits to those snapshots. Shared browser lists do not grant manual delivery.
+Multi-selection cancellation checks each revision in a single Schedule scope.
 Connected Flagship scheduling continues to use the role-scoped Library bridge.
 The shared recovery controls can look up a Note schedule action by its retained
 operation ID after a lost reply. If the receipt is unavailable, acknowledging
@@ -719,6 +725,10 @@ Resources to that current directory and reload the dashboard. Setup admission
 requires the same-origin, current module path; it does not silently write HA
 resource/dashboard configuration or grant publication authority. File-based
 offline fixtures retain the stable unversioned path.
+
+Dashboard Compose requires the administrator's visible, verified current
+target on both products. A retained frame during reconnect does not count as
+current. Refresh can still request the first frame for an eligible target.
 
 Dashboard cards retain their natural content size and the user's native grid
 configuration. The existing 8 px top gap, 24 px empty notice and 18 px bottom
@@ -2659,10 +2669,12 @@ previews cancel without consuming that same Escape, so they do not require an
 extra press to close the window. No action is submitted by cancellation.
 Carousel arrows retain their
 32 by 72 geometry with visible neutral button silhouettes and hover/focus states.
-The Graphics content column reserves a 24-pixel top inset above the carousel,
-giving the rounded collection breathing room like WPF. Track and arrows move
-together; the empty-state overlay shares that inset, while other Library tabs
-and the outer dialog dimensions are unchanged.
+Boards and the Rotation source picker share a 24-pixel top inset, a
+168-pixel carousel row and 230-pixel tiles. Only actual tiles contribute
+to horizontal overflow. Arrows and the empty message occupy that same row.
+Saved and Deleted lists mirror the gap from the splitter on all four edges.
+Save Board uses the same 30-pixel horizontal inset for the name field and
+the category picker, including its rendered dropdown.
 Cards and both arrows share the gallery's vertical centerline, for a single card
 and a full page, while the reserved gallery/preview geometry remains unchanged.
 Dragging a card to the existing add-category button retains the source row,

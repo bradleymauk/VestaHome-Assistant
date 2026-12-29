@@ -187,17 +187,18 @@ async def execute_note_schedule(
         allow_reauthorize=reauthorize,
     )
     op = command["op"]
+    manual = op == "publish_now" and access is None
     generation = int(command.get("generation", "0"))
     if (
         op not in ("list", "get", "original", *_MUTATIONS)
-        and not (retime or reauthorize)
+        and not (retime or reauthorize or manual)
         or command.get("store_id", VIRTUAL_NOTE_SCHEDULE_STORE_ID) != VIRTUAL_NOTE_SCHEDULE_STORE_ID
         or generation >= 2**53
     ):
         raise ScheduleError("invalid_schedule_request")
 
     row_revision = max(1, generation)
-    if op in ("resume", "retime") and command["revision"] != row_revision:
+    if op in ("resume", "retime", "publish_now") and command["revision"] != row_revision:
         raise ScheduleError("stale_schedules")
     entries = command.get("entries")
     if entries is not None and any(row["revision"] != row_revision for row in entries):
@@ -235,7 +236,7 @@ async def execute_note_schedule(
             access=access,
             private=private,
             quiet=quiet,
-            confirmed=confirmed,
+            confirmed=command["confirm"] if manual else confirmed,
             board_saver=board_saver,
             saved_board_id=saved_board_id,
         )

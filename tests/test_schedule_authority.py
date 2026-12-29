@@ -8,6 +8,7 @@ import ast
 import asyncio
 import json
 import unittest
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -51,6 +52,7 @@ class ScheduleAuthorityTests(unittest.IsolatedAsyncioTestCase):
             __name__="custom_components.vestahome.schedule_websocket",
             __package__="custom_components.vestahome",
             asyncio=asyncio,
+            nullcontext=nullcontext,
             ScheduleError=ScheduleError,
             decode=decode,
             definition_content=definition_content,
@@ -143,7 +145,7 @@ class ScheduleAuthorityTests(unittest.IsolatedAsyncioTestCase):
     async def test_note_commit_and_result_require_current_native_authority(self):
         from tests.test_note_playground import FileStore
 
-        for stage in ("load", "commit", "reply"):
+        for stage in ("load", "commit", "reply", "publish_commit", "publish_reply"):
             for change in ("provision", "revoke", "unload"):
                 with self.subTest(stage=stage, change=change), TemporaryDirectory() as root:
                     await self.check_note_authority(FileStore(Path(root) / "note"), stage, change)
@@ -160,7 +162,9 @@ class ScheduleAuthorityTests(unittest.IsolatedAsyncioTestCase):
             timezone="UTC",
             proposed=NoteMessage.blank(),
         )
-        scheduler = SimpleNamespace(closed=False, clock=lambda: now)
+        scheduler = schedules.ScheduleRuntime(
+            SimpleNamespace(), lambda _: None, lambda: "UTC", clock=lambda: now
+        )
         owner = SimpleNamespace(scheduler=scheduler, note_playground=note)
         user = SimpleNamespace(id="admin", is_admin=True)
         hass = SimpleNamespace(
@@ -191,6 +195,10 @@ class ScheduleAuthorityTests(unittest.IsolatedAsyncioTestCase):
                 request_id=operation,
             )
         )
+
+        if stage.startswith("publish_"):
+            stage = stage.removeprefix("publish_")
+            request.update(op="publish_now", revision=1, override_quiet=False)
 
         async def submit(command):
             payload = json.dumps(dict(product="Note", **command))

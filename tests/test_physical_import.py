@@ -607,8 +607,6 @@ class PhysicalImportTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCas
         self.assertEqual(result["status"], "ready")
         entry = self.entries.rows["created-board"]
         request = dict(collection=self.collection, operation=reviewed["operation"])
-        row = entry.options[OPTION][0]
-        access = SimpleNamespace(actor=SimpleNamespace(digest=bytes.fromhex(row["actor"])))
         writes = list(self.entries.writes)
 
         async def replace_during_check(_native, _admission):
@@ -620,7 +618,7 @@ class PhysicalImportTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCas
         with patch(
             "custom_components.vestahome.physical_import.native_healthy", replace_during_check
         ):
-            held = await self.importer.original(access, request, lambda: None)
+            held = await self.send("alice", "physical_board_import_original", **request)
         self.assertEqual(held["status"], "held")
         self.coordinators[entry.entry_id].product = "Note"
         original = await self.send("alice", "physical_board_import_original", **request)

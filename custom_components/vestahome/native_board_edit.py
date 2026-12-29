@@ -7,9 +7,16 @@ from functools import partial
 from .board_settings_host import DATA_KEY
 from .domain.library import LibraryError, _identity
 from .domain.shared_board_configuration import SharedBoardConfiguration
-from .physical_import import configuration_admission, digest, native_healthy, ready_delivery
+from .physical_import import (
+    configuration_admission,
+    digest,
+    native_healthy,
+    ready_binding,
+    ready_delivery,
+)
 from .room_catalog import room_catalog
 from .shared_board_application import PENDING, apply_entry
+from .target_roster import resolve_coordinator
 
 OPTION = "native_board_edit_receipts"
 
@@ -119,8 +126,13 @@ class NativeBoardEdit:
             ),
             None,
         )
-        coordinator = self.library.connected_library.publications.resolve(target)
-        if selected is None or coordinator is None or coordinator.closed:
+        if (
+            selected is None
+            or resolve_coordinator(
+                self.library.connected_library.publications.resolve, target, profile["device_type"]
+            )
+            is None
+        ):
             raise LibraryError("shared_board_unavailable")
         if request.get("expected_name", selected.name) != selected.name:
             raise LibraryError("shared_board_registry_changed")
@@ -188,7 +200,7 @@ class NativeBoardEdit:
             rooms=rooms,
         )
 
-    async def original(self, access, request, admission):
+    async def original(self, access, request, admission, register_check):
         found = self.find(access, request)
         result = dict(
             collection=request["collection"],
@@ -209,7 +221,7 @@ class NativeBoardEdit:
             shared = await participant.lookup(
                 request["operation"], "boards_" + access.actor.digest.hex(), admission
             )
-        if shared is None or receipt["status"] != "ready" or entry.options.get(PENDING) is not None:
+        if shared is None or receipt["status"] != "ready":
             return result
         profile = next(
             (row for row in shared.document()["boards"] if row["board"] == receipt["target"]), None
@@ -220,16 +232,10 @@ class NativeBoardEdit:
             or shared.revision != receipt["revision"] + (not receipt["native_only"])
         ):
             raise LibraryError("native_board_edit_unavailable")
-        bindings = self.library.board_provisioning.host.current_bindings()
-        coordinator = self.library.connected_library.publications.resolve(entry.entry_id)
-        if (
-            bindings.native.get(receipt["target"]) != entry.entry_id
-            or coordinator is None
-            or coordinator.closed
-            or getattr(coordinator, "virtual", False)
-        ):
-            return result
-        if not await native_healthy(self.native, admission):
+        bindings = await ready_binding(
+            self, entry, receipt["target"], profile["device_type"], admission, register_check
+        )
+        if bindings is None:
             return result
         result.update(
             status="ready",
@@ -251,7 +257,7 @@ class NativeBoardEdit:
             )
         shared, rooms = await self.state(access, request, admission)
         if request["op"] == "native_board_edit_original":
-            result = await self.original(access, request, admission)
+            result = await self.original(access, request, admission, register_check)
             await self.library.connected_library._call(access.check)
             admission()
             return ready_delivery(self.native, result, register_check)
@@ -261,7 +267,9 @@ class NativeBoardEdit:
             if found[1]["fingerprint"] != fingerprint:
                 raise LibraryError("shared_settings_operation_mismatch")
             return ready_delivery(
-                self.native, await self.original(access, request, admission), register_check
+                self.native,
+                await self.original(access, request, admission, register_check),
+                register_check,
             )
         if not await native_healthy(self.native, admission):
             raise LibraryError("native_board_edit_recovery_required")
@@ -462,7 +470,9 @@ class NativeBoardEdit:
             if changes is not None:
                 changes.notify(("boards", "library"))
             return ready_delivery(
-                self.native, await self.original(access, request, admission), register_check
+                self.native,
+                await self.original(access, request, admission, register_check),
+                register_check,
             )
         except Exception:
             self.save(entry, receipt, hold=True)

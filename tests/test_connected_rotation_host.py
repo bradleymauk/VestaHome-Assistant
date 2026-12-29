@@ -27,6 +27,8 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
     worker = fixture.ConnectedScheduleTests.worker
     asyncSetUp = fixture.ConnectedScheduleTests.asyncSetUp
     send = fixture.ConnectedScheduleTests.send
+    add_second_target = fixture.ConnectedScheduleTests.add_second_target
+    update_targets = fixture.ConnectedScheduleTests.update_targets
 
     async def verify_virtual_tick(self, rotations, history):
         """Replay only the exact settlement inside SQLite, never the delivery."""
@@ -933,6 +935,11 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         await self.send(
             "alice", "schedule_rotation_change", change=change, private=True, confirmed=False
         )
+        self.assertTrue((await self.send("alice", "schedules"))["note_rotation_available"])
+        timing = await self.send("admin", "schedules", timing_edits=1)
+        self.assertTrue(timing["entries"][0]["redacted"])
+        self.assertTrue(timing["note_rotation_available"])
+        self.assertNotIn("content_kind", timing["entries"][0])
         await self.library.scheduler.pause_for_visibility({VIRTUAL_NOTE_PLAYBACK_TARGET_ID})
         state = await self.worker(self.store.snapshot)
         resume = request(state, "resume", id=identity, revision=state["entries"][0]["revision"])
@@ -1119,18 +1126,13 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         from datetime import timedelta
         from types import SimpleNamespace
 
-        from custom_components.vestahome.gateway_shared_settings import BoardBindings
-
         self.library.service._history = self.store.history
         host = self.library.connected_rotations
         host.clock = lambda: self.now
         ticks = [0]
         host.runtime.clock = lambda: ticks[0]
         definition, access, _ = await self.rotation()
-        second = str(uuid4())
-        self.binding = BoardBindings(
-            {BOARD: "synthetic", second: "second"}, frozenset({BOARD, second})
-        )
+        second = await self.add_second_target()
         entered, release = asyncio.Event(), asyncio.Event()
         delivered = []
 

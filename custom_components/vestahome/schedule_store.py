@@ -24,6 +24,7 @@ from .domain.scheduling import (
     pause_active,
     quiet_policy,
     recurrence_settlement,
+    require_dispatchable,
     reservation_transition,
     reserves_instant,
     retain_missed,
@@ -868,8 +869,15 @@ class ScheduleStore:
                     raise ScheduleError("schedule_running")
                 value["quiet"] = quiet_policy(request["quiet"])
             elif request["op"] == "delete_selected":
-                if authorize is None or "connected" not in value:
-                    raise ScheduleError("connected_policy_required")
+                if "connected" in value:
+                    if authorize is None:
+                        raise ScheduleError("connected_policy_required")
+                elif authorize is not None or before_commit is None:
+                    # Only the native administrator's final HA lease/role
+                    # recheck can admit a batch on an unprovisioned store.
+                    raise ScheduleError("blocked")
+                if request.get("confirm") is not True:
+                    raise ScheduleError("invalid_schedule_request")
                 selected = {entry["id"]: entry["revision"] for entry in request["entries"]}
                 rows = [entry for entry in value["entries"] if entry["id"] in selected]
                 if len(rows) != len(selected) or any(
@@ -1064,10 +1072,7 @@ class ScheduleStore:
                 raise ScheduleError("stale_schedules")
             if authorize is not None:
                 authorize(value, entry)
-            if entry["state"] == "paused" or not manual and entry["state"] != "active":
-                raise ScheduleError("stale_schedules")
-            if entry["reason"] in {"rotation_empty", "rotation_minimum", "rotation_source"}:
-                raise ScheduleError(entry["reason"])
+            require_dispatchable(entry, manual=manual)
             if entry["target_id"] == VIRTUAL_NOTE_PLAYBACK_TARGET_ID:
                 when = instant(entry["local"], entry["zone"])
                 if when is not None and any(

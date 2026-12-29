@@ -1,4 +1,4 @@
-"""Read the existing target coordinator through the ordinary owned carrier."""
+"""Own Current admission and handoff for every connected target."""
 
 from functools import partial
 
@@ -14,37 +14,65 @@ from .execution_targets import (
 
 
 async def read(host, access, request, admission, register_check):
+    library = host.library
+    service = library.service
     roles = host.authority.store
     role_epoch = roles.execution_epoch
 
     def authorized():
         if roles is not host.authority.store or roles.execution_epoch != role_epoch:
             raise LibraryError("connected_unauthorized")
+        if host.library is not library or library.service is not service or service.backup_paused:
+            raise LibraryError("publication_target_unavailable")
 
-    register_check(authorized)
+    def admitted():
+        admission()
+        authorized()
 
     async def check():
-        admission()
+        admitted()
         policy = await host._call(
             partial(host.repository.query, access, {"op": "policy"}), read=True
         )
-        admission()
+        admitted()
         if policy["collection"] != request["collection"]:
             raise LibraryError("connected_library_changed")
 
     await check()
-    if request["target"] == VIRTUAL_NOTE_PLAYBACK_TARGET_ID:
+    identity = request["target"]
+    if identity == VIRTUAL_NOTE_PLAYBACK_TARGET_ID:
+        target = review_virtual_note_target(library, identity, presentation=True)
+        binding = partial(target.check, library, None)
         recovering = "operation" in request and await host.publications.has_recovery_binding(
             access, request
         )
-        frame, metadata, current = await _virtual_note(host.library, request["target"], recovering)
+        admitted()
+        binding()
+        frame, metadata = await _note_frame(target, recovering, binding)
     else:
-        frame, metadata, current = await _coordinator(host, request, admission)
-    # Recheck the reviewed target across the final policy read and through handoff.
+        target, binding = await _coordinator(host, request, admitted)
+        frame, metadata = target.coordinator.data, {}
+
+    # Both virtual transports can advance while the closing policy read is on
+    # the worker. A reply must still describe the reviewed owner and revision.
+    owner = target.coordinator
+    revision = (
+        metadata["note"]["revision"] if metadata else getattr(owner, "current_revision", None)
+    )
+    expected = NoteMessage if target.product == "Note" else LogicalMessage
+
+    def current():
+        authorized()
+        binding()
+        if type(frame) is not expected or getattr(owner, "current_revision", None) != revision:
+            raise LibraryError("publication_target_unavailable")
+
+    current()
+    await check()
+    # The carrier retains this check across serialization. Direct consumers
+    # need the same final decision even without an enclosing check registry.
     current()
     register_check(current)
-    await check()
-    current()
     return dict(
         format=1,
         collection=request["collection"],
@@ -54,27 +82,25 @@ async def read(host, access, request, admission, register_check):
     )
 
 
-async def _virtual_note(library, identity, recovering):
-    target = review_virtual_note_target(library, identity, presentation=True)
-    current = partial(target.check, library, None)
+async def _note_frame(target, recovering, binding):
     try:
-        if recovering:
-            snapshot = await target.owner.snapshot()
-            current()
-        else:
-            snapshot = await target.check_visible(library)
+        snapshot = await target.owner.snapshot()
     except OSError, ValueError:
         raise LibraryError("publication_target_unavailable") from None
+    # A retired owner may no longer have a complete frame to decode.
+    binding()
     if not snapshot["visible"]:
+        if not recovering:
+            raise LibraryError("publication_target_unavailable")
         # The exact terminal original remains available without reopening access to hidden content.
         note = {"revision": snapshot["revision"], "visible": False}
-        return NoteMessage.blank(), {"note": note}, current
+        return NoteMessage.blank(), {"note": note}
     note = {
         key: snapshot[key]
         for key in ("revision", "profile", "rotation_transition")
         if key in snapshot
     }
-    return NoteMessage.from_data(snapshot["frame"]), {"note": note}, current
+    return NoteMessage.from_data(snapshot["frame"]), {"note": note}
 
 
 async def _coordinator(host, request, admission):
@@ -108,7 +134,6 @@ async def _coordinator(host, request, admission):
         if (
             library.shared_settings is not settings
             or library.board_provisioning is not participant
-            or library.service.backup_paused
             or settings.host.closed
             or settings.host.paused
             or settings.host.execution_epoch != epoch
@@ -116,16 +141,7 @@ async def _coordinator(host, request, admission):
             or not target_visibility_is_current(library, target.native, stamp)
         ):
             raise LibraryError("publication_target_unavailable")
-        target.check_current_binding(library, resolve, participant.host.current_bindings(), product)
-
-    def current():
-        check_binding()
-        expected = NoteMessage if product == "Note" else LogicalMessage
-        if (
-            not target.coordinator.last_update_success
-            or type(target.coordinator.data) is not expected
-        ):
-            raise LibraryError("publication_target_unavailable")
+        target.check_current_binding(library, resolve, participant.host.current_bindings())
 
     check_binding()
     if request["op"] == "target_current":
@@ -137,5 +153,11 @@ async def _coordinator(host, request, admission):
             _, latest = await read_profile()
             if latest != profile:
                 raise LibraryError("publication_target_unavailable")
-    current()
-    return target.coordinator.data, {}, current
+    reviewed = target.coordinator.data
+
+    def verified():
+        check_binding()
+        if not target.coordinator.last_update_success or target.coordinator.data != reviewed:
+            raise LibraryError("publication_target_unavailable")
+
+    return target, verified

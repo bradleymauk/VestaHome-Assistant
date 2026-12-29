@@ -1,6 +1,6 @@
 import { Draft,CELL_COUNT,CurrentVisual } from './editor.js';
 import {dialogChrome,savedFeedback,restoreActionFocus} from './dialog-chrome.js';
-import {BoardSession} from './session.js';
+import {BoardSession,captureCurrentAdmission} from './session.js';
 import {WorkspaceStartupRecovery,requestedStartupBoard,startupDenied} from './workspace-startup-recovery.js';
 import {styles} from './styles.js';
 import {UI_LABELS} from './board-labels.js';
@@ -220,14 +220,13 @@ export class VestaHomeView extends HTMLElement {
     this.setAttribute('special-bit',this.specialBit);
     this.stopPreview?.();this.stopCurrentMotion();this.setAttribute('finish',appearance);this.startCurrentMotion();
   }
-  update() {
+  update(state=this.session.state) {
     if (!this.current || !this.capabilities) return;
-    const state = this.session.state;
     this.liveFavorite?.sync();
     this.libraryPanel?.rotation?.targetPreview?.update();
     const virtual=state?.virtual===true;
     if(this.isConnected)this.currentVisual.accept(state?state.current.bits.flat():Array(CELL_COUNT).fill('Blank'),{context:`${this.session.generation}:${this.session.stream}:${this.entryId}:${this.getAttribute('finish')}:${virtual}:${this.specialBit}:${JSON.stringify(this.capabilities.display)}`,animate:virtual&&this.session.ready&&state.read_success&&!state.stale&&!this.motionQuery?.matches,order:this.capabilities.preview_order,finish:this.getAttribute('finish'),options:state?.playground_transition,speed:this.animationSpeed??4,useFlaps:this.animationEnabled!==false});
-    setText(this.health,!this.session.ready ? 'Unavailable · last known content may be stale' : state.stale ? 'Last read failed · stale' : virtual ? '' : `Last read: ${state.last_observed_at ? friendlyDateTime(state.last_observed_at) : 'unknown'}`);
+    setText(this.health,!state||!this.session.ready ? 'Unavailable · last known content may be stale' : state.stale ? 'Last read failed · stale' : virtual ? '' : `Last read: ${state.last_observed_at ? friendlyDateTime(state.last_observed_at) : 'unknown'}`);
     const outcome = state && (virtual ? ({sending:'Publishing to Playground…',acknowledged:'Published locally to Playground · no hardware contacted',failed:'Playground publication failed · refresh before retrying'}[state.publish_status]||'') : physicalOutcome(state));
     const historyWarning=historyCaptureWarning(state?.history_status);
     const stateFailed=['failed','delivery_uncertain'].includes(state?.publish_status)||state?.readback_status==='failed';
@@ -236,7 +235,6 @@ export class VestaHomeView extends HTMLElement {
     boardFeedback(this.notice,notice,failure?'error':'idle');this.notice.classList.add('notice');
     this.updateLiveBoardAction();
     if(this.copyLiveButton)this.setDisabled(this.copyLiveButton,!this.canCopyLive);
-    if (this.compose) this.compose.href = `/vestahome?entry_id=${encodeURIComponent(this.entryId || '')}`;
   }
   paintCurrentVisual(cells) {
     this.paintBoard(this.current,cells,this.capabilities.display,-1,[],this.currentBoardLabel);
@@ -254,8 +252,8 @@ export class VestaHomeView extends HTMLElement {
         restoreActionFocus(this.shadowRoot,this.refresh,wasFocused);
       return;
     }
-    const {generation,stream}=owner;
-    const current=()=>this.isConnected&&owner===this.currentSession&&generation===owner.generation&&stream===owner.stream;
+    const admitted=captureCurrentAdmission(owner,this._hass,()=>this._hass);
+    const current=()=>this.isConnected&&owner===this.currentSession&&admitted();
     try{
       const confirm=this.confirmMissingOriginal&&((review)=>current()&&this.confirmMissingOriginal(owner,review));
       if(await owner.refresh(confirm)&&current())await savedFeedback(this.refresh,{label:'Board refreshed'});
