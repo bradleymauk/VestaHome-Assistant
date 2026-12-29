@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 MAX_ORIGIN_CHARACTERS = 2048
 MAX_CREDENTIAL_CHARACTERS = 4096
 _HOST_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", re.ASCII)
+_NUMERIC_HOST = re.compile(r"(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+)){0,3}")
 
 
 class InvalidOrigin(ValueError):
@@ -55,7 +56,8 @@ def normalize_origin(value: str) -> str:
         or port == 0
     ):
         raise InvalidOrigin()
-    if all(character in "0123456789." for character in host):
+    # Some resolvers interpret legacy hexadecimal hostnames as IPv4 literals.
+    if all(character in "0123456789." for character in host) or _NUMERIC_HOST.fullmatch(host):
         try:
             ipaddress.IPv4Address(host)
         except ipaddress.AddressValueError:
@@ -64,7 +66,8 @@ def normalize_origin(value: str) -> str:
         not _HOST_LABEL.fullmatch(label) for label in host.removesuffix(".").split(".")
     ):
         raise InvalidOrigin()
-    return "http://" + host + (":" + str(port) if port is not None else "")
+    # Shared Settings and Windows serialize the default HTTP port implicitly.
+    return "http://" + host + (":" + str(port) if port not in (None, 80) else "")
 
 
 def normalize_setup_origin(value: str) -> str:

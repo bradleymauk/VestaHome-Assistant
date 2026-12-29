@@ -2,7 +2,7 @@
 
 import asyncio
 
-from .gateway_approvals import ApprovalError, ApprovalState
+from .gateway_approvals import ApprovalError, ApprovalState, check_admission
 from .gateway_authorization import GatewayAuthorizationError, PairingAuthority
 
 
@@ -31,14 +31,8 @@ class ApprovalHost:
         return self._pending is not None and not self._pending.done()
 
     def _check(self, *, ready=False):
-        try:
-            current = asyncio.get_running_loop()
-        except RuntimeError:
-            raise ApprovalError() from None
-        if current is not self._loop or self.closed or self.busy or (ready and not self.ready):
-            raise ApprovalError()
-        task = asyncio.current_task()
-        if task is not None and task.cancelling():
+        check_admission(self._loop, closed=self.closed)
+        if self.busy or (ready and not self.ready):
             raise ApprovalError()
 
     def _retire(self):

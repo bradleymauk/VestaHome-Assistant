@@ -82,7 +82,19 @@ function composer(document){
   const transition=recordNode();transition.dataset.transition='';host.append(transition);
   library.append(recordNode('footer'));
   const source=recordNode('button');source.dataset.item=id(20);library.append(source);const workspace={isConnected:true,ownerDocument:document,shadowRoot:recordNode()},calls=[];
-  const editor=Object.assign(Object.create(RotationEditor.prototype),{owner:{workspace,library,working:false,client:{unresolved:false},galleryReady:true,pageEntries:[{id:id(20),can_move:false}]},host,target,active:true,epoch:1,boardsNav:{open:true},entries:[{id:id(1),board:id(20),message:{same:true},transition:{strategy:'wave'}},{id:id(2),board:id(20),message:{same:true},transition:{strategy:'row'}}],selected:id(1),async add(identity){calls.push(identity);}});
+  const editor=Object.assign(Object.create(RotationEditor.prototype),{owner:{workspace,library,working:false,client:{unresolved:false},galleryReady:true,pageEntries:[{id:id(20),can_move:false}]},host,target,active:true,epoch:1,boardsNav:{open:true},entries:[{id:id(1),board:id(20),message:{same:true},transition:{strategy:'wave'}},{id:id(2),board:id(20),message:{same:true},transition:{strategy:'row'}}],selected:id(1)});
+  const row=editor.owner.pageEntries[0],pageScope={generation:'1'};
+  row.revision='2';
+  workspace.values=new Set(['A']);
+  editor.owner.run=(_,action)=>action(()=>{});
+  editor.owner.selected=row;
+  editor.owner.client.get=async identity=>{
+    calls.push(identity);
+    return {...row,device_type:editor.product,trashed:false,name:'Source',ownership:{private:true},
+      message:{version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('A'))}};
+  };
+  Object.assign(editor.owner,{view:'boards',pageScope,thumbnailScope:pageScope,
+    thumbnailPayloads:new Map([[row.id,{...row,device_type:'Flagship',trashed:false}]])});
   editor.carousel=new RotationCarousel(carouselHost,()=>{});let layout;editor.render=()=>{editor.carousel.render(editor.entries,editor.selected);layout?.sync();};layout=new RotationComposerLayout(editor);editor.layout=layout;editor.render();return {editor,layout,source,calls,fields};
 }
 
@@ -159,6 +171,11 @@ test('Board carousel copies a read-only source into the empty rotation draft',()
   assert.equal(drop.prevented,true);assert.equal(transfer.dropEffect,'copy');
   await editor.host.ondrop(drop);
   assert.deepEqual(calls,[source.dataset.item]);assert.equal(editor.dragSource,null);
+  assert.equal(editor.entries[0].board,source.dataset.item);
+  assert.equal(editor.occurrencePresentation.get(editor.entries[0].id).private,true);
+  await layout.addSource.click();
+  assert.equal(editor.entries.length,2);
+  assert.deepEqual(editor.entries[0].message,editor.entries[1].message);
 }));
 
 test('Browse keeps the same footer and target while saved timing cannot dirty the draft',()=>withRecordDom(document=>{
@@ -198,8 +215,21 @@ test('Lower double-click and context Remove act on the clicked occurrence, prese
 }));
 
 test('Upper activation/context Add captures the clicked source and lower Alt+arrows/Delete retain occurrence identities',()=>withRecordDom(async document=>{
-  const {editor,layout,source,calls}=composer(document),initial=editor.entries[0];await editor.owner.library.listeners.get('dblclick')(event(source));editor.owner.library.listeners.get('contextmenu')(event(source));await layout.menu.api.choices.querySelector('button').click();assert.deepEqual(calls,[id(20),id(20)]);
-  const key=editor.carousel.host.listeners.get('keydown');key(event(editor.carousel.host.querySelector('[data-occurrence]'),{key:'ArrowRight',altKey:true}));assert.equal(editor.entries[1],initial);assert.equal(editor.selected,id(1));key(event(editor.carousel.host.querySelector('[data-occurrence]'),{key:'Delete'}));assert.deepEqual(editor.entries,[initial]);
+  const {editor,layout,source,calls}=composer(document);
+  editor.entries=[];editor.render();
+  await editor.owner.library.listeners.get('dblclick')(event(source));
+  editor.owner.library.listeners.get('contextmenu')(event(source));
+  await layout.menu.api.choices.querySelector('button').click();
+  assert.deepEqual(calls,[id(20),id(20)]);
+  assert.deepEqual(editor.entries.map(row=>row.board),calls);
+  const initial=editor.entries[0];
+  editor.selected=initial.id;
+  editor.render();
+  const key=editor.carousel.host.listeners.get('keydown');
+  key(event(editor.carousel.host.querySelector('[data-occurrence]'),{key:'ArrowRight',altKey:true}));
+  assert.equal(editor.entries[1],initial);assert.equal(editor.selected,initial.id);
+  key(event(editor.carousel.host.querySelector('[data-occurrence]'),{key:'Delete'}));
+  assert.deepEqual(editor.entries,[initial]);
 }));
 
 test('Busy, unresolved, retired menu callbacks and IME/repeated shortcuts cannot alter occurrences',()=>withRecordDom(document=>{
@@ -209,7 +239,8 @@ test('Busy, unresolved, retired menu callbacks and IME/repeated shortcuts cannot
 
 test('Zero/one-occurrence actions and the Color Field source are refused before any operation/read',async()=>{
   for(const count of [0,1]){const editor=Object.assign(Object.create(RotationEditor.prototype),{entries:Array.from({length:count},()=>({})),owner:{working:false,client:{unresolved:false},workspace:{}},run(){assert.fail('Minimum must be checked before admission');}});await editor.save();await editor.publish();await editor.schedule();}
-  const editor={active:true,entries:[],run(){assert.fail('Color Field must not be read');}};await RotationEditor.prototype.add.call(editor,'b34fa6e0-4d76-4fcb-9f82-51dad74b0001');
+  const editor=Object.assign(Object.create(RotationEditor.prototype),{owner:{client:{}},active:true,entries:[],run(){assert.fail('Color Field must not be read');}});
+  await editor.add('b34fa6e0-4d76-4fcb-9f82-51dad74b0001');
 });
 
 function targetFixture(document){
@@ -252,8 +283,8 @@ test('Live target uses exact trusted IDs and the existing main selector/session 
 for(const note of [false,true])test(`${note?'Note':'Flagship'} virtual Rotation preview and accessible status agree across reconnect`,()=>withRecordDom(document=>{
   const {editor,preview,workspace,painted}=targetFixture(document);
   if(note){
-    editor.note=true;editor.noteFrame=bits=>bits;
-    workspace.notePlayground={snapshot:{visible:true,bits:['A'],revision:1}};
+    editor.note=true;
+    workspace.notePlayground={snapshot:{visible:true,bits:Array(45).fill('A'),revision:1}};
     editor.target.value=VIRTUAL_NOTE_PLAYBACK_TARGET_ID;
   }else workspace.capabilities.boards[0].virtual=true;
   for(const connected of [true,false,true]){

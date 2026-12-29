@@ -834,7 +834,8 @@ test('Physical Rotation admission and review read only the selected shared physi
   const calls=[];
   const workspace={notePlayground:{physicalTarget:physical},capabilities:{note_boards:[physical]},
     values:new Set(['Blank']),_hass:{async callWS(request){calls.push(request);return {
-      read_success:true,stale:false,current:{version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))},
+      read_success:true,stale:false,publish_status:'idle',readback_status:'idle',
+      current:{version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))},
     };}}};
   editor.owner={noteLibraryOpener:true,boardPresentation:{},workspace};
   editor.target={value:physical.shared_board};

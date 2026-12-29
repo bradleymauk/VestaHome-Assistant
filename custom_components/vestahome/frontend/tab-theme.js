@@ -1,17 +1,21 @@
 // Manual activation keeps keyboard exploration from starting reads or retiring drafts.
 let tabGroupSequence=0;
-export function installTabNavigation(root,selector,selected,label,panelFor=null,{orientation='horizontal'}={}){
+export function installTabNavigation(root,selector,selected,label,panelFor=null,{orientation='horizontal',activate=null}={}){
   const identity=`vh-tabs-${++tabGroupSequence}`;
   root.setAttribute('role','tablist');root.setAttribute('aria-label',label);
   root.setAttribute('aria-orientation',orientation);
   let focused=null;
   const tabs=()=>[...root.querySelectorAll(selector)].filter(tab=>!tab.hidden&&!tab.disabled&&tab.getAttribute('aria-disabled')!=='true');
+  if(activate)for(const tab of root.querySelectorAll(selector))tab.onclick=()=>activate(tab,selected(tab));
   const sync=()=>{
     const available=tabs(),active=[...root.querySelectorAll(selector)].find(tab=>!tab.hidden&&selected(tab))||available[0];
     if(!available.includes(focused))focused=active;
     let index=0;
     for(const tab of root.querySelectorAll(selector)){
-      tab.setAttribute('role','tab');tab.setAttribute('aria-selected',String(tab===active));
+      const value=String(tab===active);
+      if(tab.getAttribute('role')!=='tab')tab.setAttribute('role','tab');
+      if(tab.getAttribute('aria-selected')!==value)tab.setAttribute('aria-selected',value);
+      if(activate&&tab.getAttribute('aria-pressed')!==value)tab.setAttribute('aria-pressed',value);
       if(!tab.id)tab.id=`${identity}-tab-${index}`;
       const panel=panelFor?.(tab);
       if(panel){

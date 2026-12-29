@@ -14,7 +14,7 @@ fields; explicit copy and configuration-backup actions retain their existing
 behavior. No key is revealed in a validation message, tooltip or modal.
 
 The first five lines are the heading `Vestaboard API key backup`, a warning
-starting `PRIVATE: `, `Format: vestahome.board-configuration`, `Version: 1`,
+starting `PRIVATE: `, `Format: vestahome.board-configuration`, a version line,
 then an empty line. Exactly ten `Label: value` lines follow, in this order:
 
 1. Name
@@ -28,25 +28,27 @@ then an empty line. Exactly ten `Label: value` lines follow, in this order:
 9. Local API Key
 10. Bit (`Heart` or `Degree`)
 
-This is the fresh, unreleased version-one format. Board ID and Bit are required.
-Earlier development formats are not supported; no migration or inferred identity
-is provided. Board ID follows board-identity.md and Bit retains the selection.
+Board ID and Bit are required. Board ID follows board-identity.md.
+Match the version line and product before opening authentication.
+
+| Version line | Product | Bit |
+| --- | --- | --- |
+| `Version: 1` | Flagship | Heart or Degree |
+| `Version: 2` | Note | Heart |
 
 The stable Format discriminator and explicit Version are dispatch keys. File
 extensions are chooser filters, never evidence that contents are trusted.
 Reject missing/duplicate/reordered/extra fields, unknown versions/format IDs,
 multiline values, control characters and unknown product/provider combinations.
-Version 1 supports `Product: Flagship`, `Color: Black` or `White`, and `API: Local`.
+Both versions support `Color: Black` or `White` and require `API: Local`.
 Names/locations are nonblank trimmed labels up to 100 characters; Playground is
 not a valid imported physical-board name. Both credentials are nonblank printable
 ASCII, at most 512 characters. The endpoint follows local-api-address-input.md.
 Validate every field before network access. A legacy unversioned `.txt` backup
 must be resaved in the new format; never guess its schema or silently migrate it.
 
-Product and API remain explicit so a future Note/Note Array or Cloud schema can
-define its own fields and capability checks without guessing from hostname/key
-shape. Version-one consumers reject those products/providers today. No speculative
-Cloud credential fields or local configuration GUID is stored. The manually
+Reject Note Array, Cloud and mismatched version/product pairs. Never infer
+the product from the hostname or key. The file omits the local GUID. The manually
 copied manufacturer Board ID is included independently of the local GUID.
 Import allocates a fresh local identity and cannot overwrite an existing board.
 

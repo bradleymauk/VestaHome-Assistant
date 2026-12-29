@@ -167,10 +167,12 @@ class GuardedLedgerTests(unittest.IsolatedAsyncioTestCase):
             self.owner,
             lambda: self.host.expected(),
         )
+        self.before = ExpectedCheckpoint.capture(self.identity, empty(self.identity))
+        initial = await execute(self.checkpoints.load)
+        await execute(lambda: self.checkpoints.save(initial, initial.seed(self.before)))
         self.host = self.make_host()
         await self.host.read()
-        self.before = ExpectedCheckpoint.capture(self.identity, empty(self.identity))
-        await self.host.confirm_initial(self.host.review_initial(self.before))
+        self.assertEqual(self.host.expected(), self.before)
         await self.coordinator.activate()
         self.reviews = PairingReviewOwner(self.coordinator, self.owner, self.host.expected)
         value = json.loads(json.dumps(REQUEST))
@@ -272,6 +274,23 @@ class GuardedLedgerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(final.approvals.rows, ())
         self.assertEqual(len(final.receipts), 2)
         self.assertEqual(self.host.expected(), ExpectedCheckpoint.capture(self.identity, final))
+
+    async def test_cancelled_caller_cannot_begin_or_capture_a_new_ledger_operation(self):
+        reviewed = self.capture()
+        self.entered.clear()
+
+        async def cancelled():
+            asyncio.current_task().cancel()
+            with self.assertRaises(ApprovalError):
+                self.host.capture_record()
+            with self.assertRaises(ApprovalError):
+                await self.commit(reviewed)
+            await asyncio.sleep(0)
+
+        with self.assertRaises(asyncio.CancelledError):
+            await asyncio.create_task(cancelled())
+        self.assertFalse(self.entered.is_set())
+        self.assertEqual(self.host.expected(), self.before)
 
     async def test_worker_boundary_rechecks_principal_on_loop(self):
         original = self.ledger.save

@@ -1,4 +1,4 @@
-import {validateMessage,validNoteTransitionOptions} from './editor.js';
+import {NOTE_COLUMNS,NOTE_ROWS,validateMessage,validNoteTransitionOptions} from './editor.js';
 import {captureBrowserAuthority} from './record-read-scope.js';
 
 export const VIRTUAL_NOTE_WORKSPACE_TARGET_ID = 'urn:vestahome:assistant-playground:note:v1';
@@ -45,6 +45,14 @@ export function readCurrentNote(hass, operation, {fresh=false}={}) {
   }).finally(retire);
   if(shared)currentReads.set(connection,owner);
   return owner.work;
+}
+
+// Session snapshots expose validated cells. Editors, previews and durable
+// captures all require the same typed row grid.
+export function noteSnapshotFrame(bits) {
+  if(!Array.isArray(bits)||bits.length!==NOTE_ROWS*NOTE_COLUMNS)throw new Error('Invalid Note snapshot.');
+  return {version:1,rows:NOTE_ROWS,columns:NOTE_COLUMNS,
+    bits:Array.from({length:NOTE_ROWS},(_,row)=>bits.slice(row*NOTE_COLUMNS,(row+1)*NOTE_COLUMNS))};
 }
 
 export function readNoteSnapshot(reply,values) {

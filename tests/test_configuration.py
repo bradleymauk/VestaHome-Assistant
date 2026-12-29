@@ -17,7 +17,7 @@ class ConfigurationTests(unittest.TestCase):
             (" HTTP://Vestaboard.local:7000/ ", "http://vestaboard.local:7000"),
             ("http://vestaboard-2.local:7000", "http://vestaboard-2.local:7000"),
             ("http://192.0.2.10:7000/", "http://192.0.2.10:7000"),
-            ("http://board:80", "http://board:80"),
+            ("http://board:80", "http://board"),
             ("http://board", "http://board"),
             ("http://board.local.", "http://board.local."),
         ):

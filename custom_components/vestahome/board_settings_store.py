@@ -7,7 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from . import target_preferences
-from .domain.board_save import BoardSaveIntent, board_name
+from .domain.board_save import BoardSaveIntent, NativeEdit, board_name
 from .domain.board_settings import (
     MAX_PROFILES,
     VIRTUAL_NOTE_STARTUP_ENTRY_ID,
@@ -60,15 +60,16 @@ def _encode_intent(intent):
     return json.dumps(intent.document(), ensure_ascii=True, separators=(",", ":"), sort_keys=True)
 
 
-def _target_key(owner, field):
-    if len(owner) != 4:
+def _target_key(owner, kind: NativeEdit):
+    if type(kind) is not NativeEdit or len(owner) != 4:
         raise BoardSettingsError("invalid_board_settings")
-    return f"{field}:{original_key(owner[:3])}:{portable_identity(owner[3])}"
+    return f"{kind.value}:{original_key(owner[:3])}:{portable_identity(owner[3])}"
 
 
 def _target_original(row):
     if type(row) is dict and row.get("kind") in ("native_visibility", "native_name"):
-        field = "visible" if row["kind"] == "native_visibility" else "name"
+        kind = NativeEdit(row["kind"].removeprefix("native_"))
+        field = kind.field
         if (
             set(row) != {"kind", "owner", field}
             or type(row["owner"]) is not list
@@ -77,7 +78,7 @@ def _target_original(row):
             raise BoardSettingsError("invalid_board_settings")
         if field == "name":
             board_name(row["name"])
-        key = _target_key(row["owner"], "visibility" if field == "visible" else "name")
+        key = _target_key(row["owner"], kind)
         return key, json.dumps(row, separators=(",", ":"), sort_keys=True)
     payload = revision_document(row, settings=True)
     return original_key(row["owner"]), payload
@@ -176,7 +177,7 @@ class BoardSettingsStore:
             visible = intent.after.is_visible(target)
             if current == intent.after:
                 # Explicit Finish may see a durable change after a lost commit reply.
-                if self._read_visibility(connection, owner) is not visible:
+                if self._read_native(connection, NativeEdit.VISIBILITY, owner) is not visible:
                     raise BoardSettingsError("board_save_recovery_required")
                 return
             self.retain_target_original(
@@ -284,43 +285,23 @@ class BoardSettingsStore:
         )
 
     @classmethod
-    def _read_visibility(cls, connection, owner):
+    def _read_native(cls, connection, kind: NativeEdit, owner):
         if connection is None:
             return None
-        key = _target_key(owner, "visibility")
+        key = _target_key(owner, kind)
         row = cls._read_original(connection, key)
-        return None if row is None else cls._decode_target_original(key, *row)["visible"]
+        return None if row is None else cls._decode_target_original(key, *row)[kind.field]
 
-    def inspect(self):
-        """Keep native recovery evidence and the settings it describes in one SQLite snapshot."""
-        return self._run(lambda connection: (self._read(connection), self._read_intent(connection)))
+    def inspect(self, original=None):
+        """Read live settings, intent and any requested exact outcome in one snapshot."""
 
-    def inspect_visibility(self, owner):
-        """Read the live settings, recovery intent and one exact outcome together."""
-        return self._run(
-            lambda connection: (
-                self._read(connection),
-                self._read_intent(connection),
-                self._read_visibility(connection, owner),
-            )
-        )
+        def read(connection):
+            snapshot = self._read(connection), self._read_intent(connection)
+            if original is None:
+                return snapshot
+            return *snapshot, self._read_native(connection, *original)
 
-    @classmethod
-    def _read_name(cls, connection, owner):
-        if connection is None:
-            return None
-        key = _target_key(owner, "name")
-        row = cls._read_original(connection, key)
-        return None if row is None else cls._decode_target_original(key, *row)["name"]
-
-    def inspect_rename(self, owner):
-        return self._run(
-            lambda connection: (
-                self._read(connection),
-                self._read_intent(connection),
-                self._read_name(connection, owner),
-            )
-        )
+        return self._run(read)
 
     def load(self):
         return self._run(self._read)
@@ -376,14 +357,14 @@ class BoardSettingsStore:
                         if proposed != replace(expected, completed=True):
                             raise BoardSettingsError("board_settings_changed")
                         self._settle_note_profile(connection, proposed)
-                if not proposed.completed and proposed.visibility_owner is not None:
+                if not proposed.completed and (owner := proposed.visibility_owner) is not None:
                     self._check_capacity(connection)
-                    if self._read_visibility(connection, proposed.visibility_owner) is not None:
+                    if self._read_native(connection, NativeEdit.VISIBILITY, owner) is not None:
                         raise BoardSettingsError("board_settings_changed")
                 if (owner := proposed.rename_owner) is not None:
                     if not proposed.completed:
                         self._check_capacity(connection)
-                        if self._read_name(connection, owner) is not None:
+                        if self._read_native(connection, NativeEdit.NAME, owner) is not None:
                             raise BoardSettingsError("board_settings_changed")
                     elif expected is not None and not expected.completed:
                         if (

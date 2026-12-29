@@ -106,7 +106,7 @@
       },
       "board": {
         "title": "Connect a physical Vestaboard {configuration_product}",
-        "description": "Enter board details and the emailed enablement token. Include the Local API key if the board is already enabled. Discover resolves only the entered hostname. Enablement changes the board immediately and returns a key for backup. HA saves the connection only after a complete read of the selected product. HA configuration and backups may contain the key.",
+        "description": "Enter board details and the emailed enablement token. Include the Local API key if the board is already enabled. Address checks test the TCP port without sending credentials. Enablement changes the board immediately and returns a key for backup. HA saves the connection only after a complete read of the selected product. HA configuration and backups may contain the key.",
         "data": {
           "origin": "Local API address",
           "api_key": "Local API key",

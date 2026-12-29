@@ -14,6 +14,8 @@ from unittest.mock import AsyncMock, patch
 
 from custom_components.vestahome.board_settings_host import board_visibility_stamp
 from custom_components.vestahome.const import DOMAIN
+from custom_components.vestahome.domain.history import NOTE_HISTORY_TARGET
+from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.native_read import NativeRead, NativeScopeChanged, calendar_events
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 from tests.test_schedule_authority import production_body
@@ -202,6 +204,7 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
     def fixture(self):
         row = dict(
             id="one",
+            content_kind="board",
             target_id="virtual",
             local="2026-11-25T12:00",
             zone="UTC",
@@ -210,8 +213,10 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
         )
         schedules = NS(snapshot=lambda: dict(state="ready", entries=[row]))
 
-        def read_active_targets(targets):
+        def read_native_targets(targets, *, status):
             data = schedules.snapshot()
+            if status:
+                return data
             return data | {
                 "entries": [
                     entry
@@ -220,8 +225,7 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
                 ]
             }
 
-        schedules.read_active_targets = read_active_targets
-        schedules.read_status_targets = lambda _targets: schedules.snapshot()
+        schedules.read_native_targets = read_native_targets
         service = NS(
             backup_paused=False,
             attribution_store=None,
@@ -247,8 +251,6 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_empty_installed_ledger_needs_no_handoff_for_native_reads(self):
-        from custom_components.vestahome.domain.library import LibraryError
-
         hass, owner, _ = self.fixture()
         binding = NS(available=("target",), native={"target": "virtual"})
         owner.connected_schedules = NS(bindings=lambda: binding)
@@ -259,7 +261,6 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
         store = owner.service._schedules
         empty = dict(state="ready", entries=[], has_existing_data=False)
         store.snapshot = lambda: empty
-        store.read_active_virtual_note = store.snapshot
         read = NativeRead(hass)
         for note in (False, True):
             for status in (False, True):
@@ -280,7 +281,17 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
                 await read.schedules(status=True)
 
     async def test_calendar_expansion_runs_on_worker_and_closes_current_scope(self):
-        hass, owner, row = self.fixture()
+        for target in ("virtual", NOTE_HISTORY_TARGET):
+            for outcome in ("retired", "cancelled"):
+                with self.subTest(target=target, outcome=outcome):
+                    await self.check_held_calendar(target, outcome)
+
+    async def check_held_calendar(self, target, outcome):
+        from custom_components.vestahome.note_playground import STORAGE_KEY
+
+        hass, owner, _ = self.fixture()
+        note = NS(visibility_epoch=0, native_schedule_visibility=AsyncMock(return_value=(True, 0)))
+        hass.data[STORAGE_KEY] = note
         entered, release = threading.Event(), threading.Event()
         loop_thread = threading.get_ident()
         from custom_components.vestahome.native_projection import schedule_occurrences
@@ -293,12 +304,14 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
             return schedule_occurrences(*args)
 
         start = datetime(2026, 11, 25, tzinfo=UTC)
+        with self.assertRaisesRegex(LibraryError, "native_projection_unavailable"):
+            await calendar_events(hass, target, start, start + timedelta(days=367))
         with patch(
             "custom_components.vestahome.native_projection.schedule_occurrences",
             side_effect=blocked,
         ):
             task = asyncio.create_task(
-                calendar_events(hass, "virtual", start, start + timedelta(days=1))
+                calendar_events(hass, target, start, start + timedelta(days=1))
             )
             try:
                 deadline = time.monotonic() + 3
@@ -307,11 +320,19 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
                     await asyncio.sleep(0.001)
                 # This executes on the loop while actual expansion is retained.
                 self.assertFalse(task.done())
-                owner._stop_task = object()
+                if outcome == "cancelled":
+                    task.cancel()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await task
+                elif target == NOTE_HISTORY_TARGET:
+                    note.visibility_epoch += 1
+                else:
+                    owner._stop_task = object()
             finally:
                 release.set()
-            with self.assertRaises(ValueError):
-                await task
+            if outcome == "retired":
+                with self.assertRaises(NativeScopeChanged):
+                    await task
 
     async def test_overlapping_status_reads_share_one_worker_but_never_completed_evidence(self):
         hass, owner, row = self.fixture()
@@ -328,17 +349,17 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
             return await self.worker(function)
 
         owner.service._read = held
-        first = asyncio.create_task(NativeRead(hass).next_publication("virtual"))
+        first = asyncio.create_task(NativeRead(hass).schedule_status("virtual"))
         await entered.wait()
-        second = asyncio.create_task(NativeRead(hass).next_publication("virtual"))
+        second = asyncio.create_task(NativeRead(hass).schedule_status("virtual"))
         await asyncio.sleep(0)
         first.cancel()
         with self.assertRaises(asyncio.CancelledError):
             await first
         release.set()
-        self.assertIsNotNone(await second)
+        self.assertIsNotNone((await second)[0])
         self.assertEqual(reads, 1)
-        await NativeRead(hass).next_publication("virtual")
+        await NativeRead(hass).schedule_status("virtual")
         self.assertEqual(reads, 2)
         await asyncio.sleep(0)
         self.assertNotIn("vestahome_native_schedule_wave", hass.data)
@@ -383,7 +404,6 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
                 clock.now.return_value = start + timedelta(seconds=seconds)
                 expected = (upcoming if seconds else start, False, start if seconds < 60 else None)
                 self.assertEqual(await read.schedule_status("virtual"), expected)
-                self.assertEqual(await read.next_publication("virtual"), expected[0])
             clock.now.return_value = start + timedelta(seconds=15)
             current["ownership"] = {"private": True}
             self.assertEqual(await read.schedule_status("virtual"), (upcoming, False, None))
@@ -441,7 +461,7 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
 
         owner.service._read = retire
         with self.assertRaises(ValueError):
-            await NativeRead(hass).next_publication("virtual")
+            await NativeRead(hass).schedule_status("virtual")
 
     async def test_failed_wave_is_not_cached_or_replayed(self):
         hass, owner, row = self.fixture()
@@ -452,9 +472,9 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
 
         owner.service._read = failed
         with self.assertRaises(OSError):
-            await NativeRead(hass).next_publication("virtual")
+            await NativeRead(hass).schedule_status("virtual")
         owner.service._read = self.worker
-        self.assertIsNotNone(await NativeRead(hass).next_publication("virtual"))
+        self.assertIsNotNone((await NativeRead(hass).schedule_status("virtual"))[0])
 
     async def test_single_board_does_not_parse_unrelated_schedule_dates(self):
         from custom_components.vestahome.native_projection import instant
@@ -464,7 +484,8 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
         other = [dict(row, id=str(index), target_id="other") for index in range(100)]
         store = owner.service._schedules
 
-        def scoped(targets):
+        def scoped(targets, *, status):
+            self.assertTrue(status)
             return dict(
                 state="ready",
                 entries=[entry for entry in [row, *other] if entry["target_id"] in targets],
@@ -472,11 +493,11 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch.object(store, "snapshot", side_effect=AssertionError("full schedule read")),
-            patch.object(store, "read_status_targets", side_effect=scoped) as read,
+            patch.object(store, "read_native_targets", side_effect=scoped) as read,
             patch("custom_components.vestahome.native_projection.instant", wraps=instant) as parse,
         ):
-            self.assertIsNotNone(await NativeRead(hass).next_publication("virtual"))
-            read.assert_called_once_with({"virtual": "virtual"})
+            self.assertIsNotNone((await NativeRead(hass).schedule_status("virtual"))[0])
+            read.assert_called_once_with({"virtual": "virtual"}, status=True)
             self.assertEqual(parse.call_count, 1)
 
     async def test_late_unprojected_target_starts_fresh_work(self):
@@ -495,14 +516,14 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
             return await self.worker(function)
 
         owner.service._read = held
-        first = asyncio.create_task(NativeRead(hass).next_publication("virtual"))
+        first = asyncio.create_task(NativeRead(hass).schedule_status("virtual"))
         await entered.wait()
-        second = asyncio.create_task(NativeRead(hass).next_publication("other"))
+        second = asyncio.create_task(NativeRead(hass).schedule_status("other"))
         for _ in range(4):
             await asyncio.sleep(0)
         release.set()
-        self.assertIsNotNone(await first)
-        self.assertIsNotNone(await second)
+        self.assertIsNotNone((await first)[0])
+        self.assertIsNotNone((await second)[0])
         self.assertEqual(calls, 2)
 
     async def test_new_owner_never_joins_or_retires_an_old_owners_wave(self):
@@ -516,17 +537,17 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
             return await self.worker(function)
 
         owner.service._read = held
-        old = asyncio.create_task(NativeRead(hass).next_publication("virtual"))
+        old = asyncio.create_task(NativeRead(hass).schedule_status("virtual"))
         await entered.wait()
         _other, replacement, fresh = self.fixture()
         fresh["local"] = "2101-01-01T12:00"
         hass.data["vestahome_library"] = replacement
-        current = await NativeRead(hass).next_publication("virtual")
+        current, _, _ = await NativeRead(hass).schedule_status("virtual")
         self.assertEqual(current.year, 2101)
         release.set()
         with self.assertRaises(ValueError):
             await old
-        self.assertEqual((await NativeRead(hass).next_publication("virtual")).year, 2101)
+        self.assertEqual((await NativeRead(hass).schedule_status("virtual"))[0].year, 2101)
 
     async def test_private_metadata_filter_and_target_are_preserved_in_worker(self):
         hass, owner, row = self.fixture()

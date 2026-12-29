@@ -795,17 +795,13 @@ class ScheduleStore:
             candidates=partial(schedule_rows.target_occurrence_ids, targets=targets),
         )
 
-    def read_status_targets(self, targets):
-        """Read active and suspended Schedule metadata without opening any definitions."""
+    def read_native_targets(self, targets, *, status):
+        """Range reads need active slots only. Status also needs pauses and pending claims."""
         return self._snapshot(
             (None, False, None, None, None),
-            candidates=partial(schedule_rows.target_occurrence_ids, targets=targets, status=True),
+            candidates=partial(schedule_rows.target_occurrence_ids, targets=targets, status=status),
             metadata_group=schedule_rows.STATUS_METADATA,
         )
-
-    def read_active_virtual_note(self):
-        """Read virtual Note Boards and Rotations in one verified Schedule transaction."""
-        return self.read_active_targets((VIRTUAL_NOTE_PLAYBACK_TARGET_ID,))
 
     def _snapshot(self, selected, *, candidates=None, metadata_group=None):
         return self._run(

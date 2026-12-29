@@ -120,6 +120,33 @@ class HardwareAddressSaveTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(result["recovery"])
         self.assertEqual(self.entries.reloads, ["board-a"])
 
+    async def test_changed_entry_during_tcp_check_never_sends_the_previous_key(self):
+        change = await self.proposed()
+        verify = AsyncMock()
+
+        async def replace_key(_origin):
+            self.entries.entry.data["api_key"] = "synthetic-replacement"
+
+        with (
+            patch.dict(
+                sys.modules,
+                {
+                    "custom_components.vestahome.connection": SimpleNamespace(
+                        async_verify_connection=verify
+                    ),
+                    "custom_components.vestahome.provisioning": SimpleNamespace(
+                        async_check_origin=replace_key
+                    ),
+                },
+            ),
+            self.assertRaises(BoardSettingsError),
+        ):
+            await self.request("save", change)
+        verify.assert_not_awaited()
+        self.assertEqual(self.entries.entry.data["api_key"], "synthetic-replacement")
+        self.assertEqual(self.entries.entry.data["origin"], "http://192.0.2.10:7000")
+        self.assertFalse(self.entries.reloads)
+
     async def test_failed_verification_keeps_old_endpoint_and_recovery_intent(self):
         change = await self.proposed()
         before = dict(self.entries.entry.data)

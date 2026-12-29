@@ -16,7 +16,6 @@ export class AdvancedPanel {
   constructor(owner){
     this.owner=owner;this.workspace=owner.workspace;
     this.tab=document.createElement('button');this.tab.type='button';this.tab.dataset.advancedTab='';this.tab.dataset.view='advanced';this.tab.textContent=TEXT.Tab;this.tab.setAttribute('role','tab');owner.library.querySelector('[data-view="deleted"]').before(this.tab);
-    this.tab.setAttribute('aria-selected','false');this.tab.setAttribute('aria-pressed','false');this.tab.onclick=()=>{if(!this.owner.queueSavedMoveTab?.(this.tab,valid=>this.open(valid)))return this.open();};
   }
   build(){
     if(this.host)return;
@@ -145,8 +144,7 @@ export class AdvancedPanel {
   }
   sync(){
     const active=Boolean(this.active),session=this.session;if(!session)return;
-    this.host.hidden=this.use.hidden=!active;this.owner.library.dataset.advancedActive=String(active);this.tab.setAttribute('aria-selected',String(active));this.tab.setAttribute('aria-pressed',String(active));
-    if(active)for(const tab of this.owner.library.querySelectorAll('.library-tabs>button:not([data-refresh-library])')){tab.setAttribute('aria-selected',String(tab===this.tab));tab.setAttribute('aria-pressed',String(tab===this.tab));}
+    this.host.hidden=this.use.hidden=!active;this.owner.library.dataset.advancedActive=String(active);
     for(const tab of this.host.querySelectorAll('[data-source-mode]')){
       tab.setAttribute('aria-selected',String(tab.dataset.sourceMode===session.mode));
     }

@@ -9,39 +9,30 @@ from urllib.parse import urlsplit
 import aiohttp
 
 from .const import MAX_RESPONSE_BYTES, REQUEST_TIMEOUT_SECONDS
-from .domain.configuration import ConnectionDraft, InvalidCredential, normalize_origin
+from .domain.configuration import ConnectionDraft, InvalidCredential, normalize_setup_origin
 from .errors import CannotConnect, DeliveryUncertain, InvalidAuth
 
 
-async def async_resolve_origin(origin):
-    """Resolve only the entered hostname, never scan or claim device identity."""
-    origin = normalize_origin(origin)
-    parsed = urlsplit(origin)
-    try:
-        async with asyncio.timeout(REQUEST_TIMEOUT_SECONDS):
-            addresses = await asyncio.get_running_loop().getaddrinfo(
-                parsed.hostname, parsed.port or 80, family=socket.AF_INET, type=socket.SOCK_STREAM
-            )
-        address = str(ipaddress.IPv4Address(addresses[0][4][0]))
-    except OSError, TimeoutError, ValueError, IndexError:
-        raise CannotConnect() from None
-    return "http://" + address + (f":{parsed.port}" if parsed.port is not None else "")
-
-
 async def async_check_origin(origin):
-    """Bound resolution and one TCP connect to the entered host; send no API data."""
+    """Check one IPv4 port under a single deadline without sending API data."""
+    parsed = urlsplit(normalize_setup_origin(origin))
+    port = parsed.port or 80
     try:
         async with asyncio.timeout(REQUEST_TIMEOUT_SECONDS):
-            resolved = urlsplit(await async_resolve_origin(origin))
+            loop = asyncio.get_running_loop()
+            addresses = await loop.getaddrinfo(
+                parsed.hostname, port, family=socket.AF_INET, type=socket.SOCK_STREAM
+            )
+            # The resolved address belongs to this socket only. Preserve the
+            # hostname for the subsequent authenticated read and registration.
+            address = str(ipaddress.IPv4Address(addresses[0][4][0]))
             connection = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             try:
                 connection.setblocking(False)
-                await asyncio.get_running_loop().sock_connect(
-                    connection, (resolved.hostname, resolved.port or 80)
-                )
+                await loop.sock_connect(connection, (address, port))
             finally:
                 connection.close()
-    except OSError, TimeoutError:
+    except OSError, TimeoutError, ValueError, IndexError:
         raise CannotConnect() from None
 
 

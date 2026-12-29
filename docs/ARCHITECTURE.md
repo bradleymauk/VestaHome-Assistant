@@ -1001,8 +1001,17 @@ do not replace the linked-computer carrier or selected-origin publish bridge.
 Device triggers borrow native event/context attachment independently of Activity
 recording. Content-free status and read-only per-board calendars share a metadata
 coordinator; no extra board poll or source payload cache is introduced. Active
-rotation state has a scalar-only retained-worker read. Calendar recurrence uses
-the scheduler's timezone rules and only public active entries. See
+rotation state has a scalar-only retained-worker read. NativeRead projects
+Board and Rotation occurrences inside the retained worker using the scheduler's
+timezone rules. A single read_native_targets query covers both virtual siblings
+and physical targets. Private slots have generic calendar timing only and are
+excluded from public next-publication results. The worker rechecks authority,
+installation and target visibility before delivering a result to the loop.
+
+Gateway commands share check_admission at the current authority boundary.
+Board Settings checks the exact original by kind, actor, target and operation
+in the owning transaction. No broad Settings read can stand in for an original.
+See
 docs/NATIVE_HA_FEATURES.md and the parent spec/home-assistant-native-features.md.
 
 History metadata lists return the exact summaries already admitted by _run in
@@ -5476,9 +5485,15 @@ masked token field visible and requires both the token and the explicitly entere
 key, with a plain key textbox and explicit copy/backup icons. A supplied token/key
 pair validates the token's input shape and verifies only the key; it never repeats
 enablement or persists the token. Key-only native-flow callers remain compatible.
-`board_setup_flow.py` owns the transient details/activation draft. Explicit
-Discover resolves only the entered hostname to IPv4 under the request deadline;
-it neither scans networks nor proves board identity. `provisioning.py` uses the
+`board_setup_flow.py` owns the transient details/activation draft. Add, Edit,
+Import and changed-address verification use `async_check_origin` in
+`provisioning.py`. It normalizes bare hostnames and IPv4 addresses, resolves
+the first IPv4 address and opens one TCP connection under a single eight-second
+deadline. The socket closes without sending data. The resolved IP stays local
+to that check. Configuration keeps the normalized hostname and port. A changed
+address requires a fresh authenticated read after rechecking authority and the
+original entry. TCP reachability alone grants no permission to save.
+`provisioning.py` uses the
 same private session policy for one explicit POST to `/local-api/enablement` with
 the published enablement-token header. It bounds streamed JSON, rejects duplicate
 members and unsafe returned keys, and never retries a POST. Unconfirmed outcomes

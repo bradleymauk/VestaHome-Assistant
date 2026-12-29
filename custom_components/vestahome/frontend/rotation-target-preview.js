@@ -3,8 +3,8 @@ import {measureLibraryWork} from './library-timing.js';
 import {libraryError} from './library-client.js';
 import {installBoardTargetPicker,workspaceTargets} from './board-identity.js';
 import {friendlyDateTime} from './date-display.js';
-import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID} from './note-board-settings.js';
-import {captureBrowserAuthority} from './record-read-scope.js';
+import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID,noteSnapshotFrame} from './note-board-settings.js';
+import {captureCurrentAdmission} from './session.js';
 
 // Borrow the main page's exact native target and current session. No polling,
 // extra subscription or name-based correspondence is introduced.
@@ -97,7 +97,37 @@ export class RotationTargetPreview{
     if(board&&workspace.entryId!==board.entry_id){await workspace.selectFlagshipTarget(board.entry_id);check();if(target!==editor.target.value)throw new Error('Board changed.');}
     this.update();
   }
-  update(){return measureLibraryWork('rotation-target-preview',()=>this.updateVisual());}
+  update(){return measureLibraryWork('rotation-target-preview',()=>{
+    this.reviewedCurrent=null;
+    this.updateVisual();
+    const {editor}=this;
+    if(!editor.directRotation||!editor.active||!editor.owner.library.open)return;
+    const target=editor.nativeTarget,workspace=editor.owner.workspace;
+    const observation=this.directObservation(target);
+    if(!observation){editor.syncCurrentSource?.();return;}
+    const epoch=editor.epoch,selection=editor.targetSelectionRevision;
+    const session=editor.note?workspace.notePlayground.physicalSession:workspace.session;
+    const current=captureCurrentAdmission(session??workspace.notePlayground,workspace._hass,()=>workspace._hass);
+    const signature=JSON.stringify(observation);
+    // The draft and the selected target may belong to different devices.
+    // Only the exact observation just presented can supply Add Current.
+    this.reviewedCurrent=()=>{
+      if(editor.epoch!==epoch||editor.targetSelectionRevision!==selection||workspace!==editor.owner.workspace
+        ||!current()||!editor.owner.library.open||editor.nativeTarget?.entry_id!==target.entry_id
+        ||session!==(editor.note?workspace.notePlayground.physicalSession:workspace.session)
+        ||this.directObservation(editor.nativeTarget)!==observation||JSON.stringify(observation)!==signature)return null;
+      return editor.note?noteSnapshotFrame(observation.bits):observation;
+    };
+    editor.syncCurrentSource?.();
+  });}
+  directObservation(target){
+    const {editor}=this,workspace=editor.owner.workspace;
+    if(!target||target.entry_id!==editor.target.value||workspace.isConnected===false
+      ||workspace._hass?.connection?.connected===false||!editor.canPublishNativeTarget)return null;
+    if(!editor.note)return workspace.entryId===target.entry_id&&workspace.session.ready?workspace.session.state?.current:null;
+    const snapshot=this.noteSnapshot(target);
+    return snapshot?.visible&&!snapshot.stale?snapshot:null;
+  }
   showCurrentStatus(board,stale,checkedAt){
     const status=stale?ROTATION_LABELS.LiveTargetStale:ROTATION_LABELS.LiveTargetConnected;
     this.preview.title=status;
@@ -144,18 +174,21 @@ export class RotationTargetPreview{
   }
   updateNote(){
     const {editor}=this;
-    const note=editor.owner.workspace.notePlayground;
     this.synchronizeChoices();
     editor.target.syncSelectionPicker?.();
     const target=this.selectedNote(),choice=target??this.noteChoices().find(row=>row.virtual&&this.key(row)===editor.target.value);
-    const workspace=editor.owner.workspace;
-    const snapshot=!choice||workspace.isConnected===false||workspace._hass?.connection?.connected===false?null:this.usesActiveNotePreview(target)?note?.snapshot
-      :this.noteObservation?.current()?this.noteObservation.snapshot:null;
+    const snapshot=choice&&this.noteSnapshot(target);
     const signature=JSON.stringify([editor.target.value,choice?.name,choice?.virtual,snapshot?.visible,snapshot?.revision,snapshot?.bits,snapshot?.stale,snapshot?.last_observed_at]);
     if(this.capture?.note===true&&this.capture.signature===signature)return;
     this.resetVisual(choice);this.capture={note:true,signature};
-    if(snapshot?.visible){editor.owner.board(this.preview,editor.noteFrame(snapshot.bits));this.showCurrentStatus(choice,snapshot.stale,snapshot.last_observed_at);}
+    if(snapshot?.visible){editor.owner.board(this.preview,noteSnapshotFrame(snapshot.bits));this.showCurrentStatus(choice,snapshot.stale,snapshot.last_observed_at);}
     else this.status.textContent=ROTATION_LABELS.LiveTargetUnavailable;
+  }
+  noteSnapshot(target){
+    const workspace=this.editor.owner.workspace;
+    if(workspace.isConnected===false||workspace._hass?.connection?.connected===false)return null;
+    if(this.usesActiveNotePreview(target))return workspace.notePlayground?.snapshot;
+    return this.noteObservation?.current()?this.noteObservation.snapshot:null;
   }
   usesActiveNotePreview(target){
     const note=this.editor.owner.workspace.notePlayground;
@@ -166,9 +199,9 @@ export class RotationTargetPreview{
     const {editor}=this,workspace=editor.owner.workspace;
     const target=editor.target.value,epoch=editor.epoch,selection=editor.targetSelectionRevision;
     const physical=this.selectedNote();
-    const authority=captureBrowserAuthority(workspace._hass);
+    const note=workspace.notePlayground,admitted=captureCurrentAdmission(note,workspace._hass,()=>workspace._hass);
     const current=()=>editor.active&&editor.owner.library.open&&workspace.isConnected!==false
-      &&authority(workspace._hass)&&editor.epoch===epoch&&editor.target.value===target&&editor.targetSelectionRevision===selection
+      &&note===workspace.notePlayground&&admitted()&&editor.epoch===epoch&&editor.target.value===target&&editor.targetSelectionRevision===selection
       &&(physical?this.selectedNote()?.entry_id===physical.entry_id&&this.selectedNote()?.shared_board===physical.shared_board
         :target===VIRTUAL_NOTE_PLAYBACK_TARGET_ID&&this.noteChoices().some(row=>row.virtual));
     this.noteObservation=null;
@@ -176,13 +209,13 @@ export class RotationTargetPreview{
     if(!current()||this.usesActiveNotePreview(physical))return;
     try{
       const snapshot=await editor.currentNote(()=>{if(!current())throw libraryError('library_session_changed');});
-      if(current()){this.noteObservation={current,snapshot};this.update();}
-    }catch{/* Optional preview leaves the publication controls usable. */}
+      if(current()){this.noteObservation={current,snapshot};this.update();if(editor.directRotation)editor.sync();}
+    }catch{/* The editor draft remains available without a verified Current. */}
   }
   resetVisual(board){
     this.capture=null;this.preview.replaceChildren();this.preview.removeAttribute('title');this.bit.replaceChildren();
     this.name.textContent=board?.name??'';this.status.textContent='';
     this.dot.dataset.state='unavailable';this.dot.title=ROTATION_LABELS.LiveTargetUnavailable;this.dot.setAttribute('aria-label',this.dot.title);
   }
-  clear(){this.repair=null;this.repairScope=null;this.nativeEntry=null;this.resetVisual(null);}
+  clear(){this.repair=null;this.repairScope=null;this.nativeEntry=null;this.noteObservation=this.reviewedCurrent=null;this.resetVisual(null);}
 }

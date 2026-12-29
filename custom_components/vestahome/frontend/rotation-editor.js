@@ -1,8 +1,9 @@
 import {RotationDraftReview} from './rotation-draft-review.js';
+import {rotationRunStates,validRotationReference,verifyRotationOutcome} from './rotation-publication-receipt.js';
 import {adoptEditorRotationReceipt} from './rotation-receipt.js';
 import {workspaceTarget} from './board-identity.js';
-import {validateMessage} from './editor.js';
-import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID,readCurrentNote,readNoteSnapshot} from './note-board-settings.js';
+import {NOTE_COLUMNS,NOTE_ROWS,validateMessage} from './editor.js';
+import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID,noteSnapshotFrame,readCurrentNote,readNoteSnapshot} from './note-board-settings.js';
 import {measureLibraryWork} from './library-timing.js';
 import {RotationHistoryTransfer} from './rotation-history-transfer.js';
 import {validateOccurrencePresentation} from './rotation-preview-reader.js';
@@ -16,7 +17,8 @@ import {RotationNavigation} from './rotation-navigation.js';
 import {publicationControls} from './publication-controls.js';
 import {RotationCarousel,rotationTransition,rotationStepper} from './rotation-components.js';
 import {validateRotation} from './rotation-definition.js';
-import {createUuid,readOriginalCheckpoint,requireOriginalCheckpoint,forgetOriginalCheckpoint} from './original-checkpoint.js';
+import {createUuid,directPublication,readOriginalCheckpoint,requireOriginalCheckpoint,forgetOriginalCheckpoint} from './original-checkpoint.js';
+import {currentReadSettled,validateCurrentState} from './session.js';
 import {exchangeSchedulePayload,validScheduleId} from './connected-schedule-reader.js';
 import {savedFeedback,showCapturedReview} from './dialog-chrome.js';
 import {advanceRotationWindow,readPresentedRotations,rotationCategoryOptions} from './rotation-metadata.js';
@@ -24,9 +26,9 @@ import {sortLibraryRotationRecords} from './library-record-rotation-reader.js';
 import {rotationCategoryOrder} from './rotation-category-order.js';
 import {RotationTargetPreview} from './rotation-target-preview.js';
 import {RotationComposerLayout} from './rotation-composer-layout.js';
-import {libraryError} from './library-client.js';
+import {libraryError,matchesLibraryBoardRecord,readVerifiedLibraryBoard} from './library-client.js';
 import {MAX_LIBRARY_READ_RETRIES,waitForLibraryRetryDelay} from './library-navigation.js';
-import {canEditLocalLibraryDraft,canReadLibraryPresentation,captureBrowserAuthority,libraryReadFailure,libraryWriteBlocked,recordReadCurrent} from './record-read-scope.js';
+import {canEditLocalLibraryDraft,canReadLibraryPresentation,captureBoardView,captureBrowserAuthority,libraryReadCurrent,libraryReadFailure,libraryWriteBlocked,recordReadCurrent} from './record-read-scope.js';
 import {deleteSavedRotation} from './rotation-lifecycle.js';
 import {libraryMoveFloor,onlyLibraryMovesSince} from './library-move-projection.js';
 import {libraryExpander} from './expander.js';
@@ -34,10 +36,7 @@ import {boardFeedback} from './board-feedback.js';
 import {CAPTURED_BOARD_SOURCE_ID,ROTATION_BLANK_ID,ROTATION_COLOR_FIELD_ID} from './rotation-blank-source.js';
 const q=(root,selector)=>root.querySelector(selector);
 const rotationControl=(editor,selector)=>editor.host.querySelector(selector)||editor.layout?.footer.querySelector(selector)||editor.notice?.querySelector(selector);
-const matchesOriginal=(pending,original)=>original?.collection===pending.collection
-  &&original.operation===pending.operation&&original.target===pending.target;
 const editorClient=editor=>editor.client??editor.owner.client;
-const rotationRunStates=new Set(['active','completed','replaced','interrupted','uncertain','empty','blocked','acknowledged']);
 const defaultFrequency='5',defaultDuration='20';
 
 async function readRotationOriginal(editor,pending,check){
@@ -45,9 +44,7 @@ async function readRotationOriginal(editor,pending,check){
   const result=await editor.request('rotation_publish_original',{operation:pending.operation});
   check();
   if(editor.pending!==pending)throw libraryError('library_session_changed');
-  if(result!==null&&(!matchesOriginal(pending,result)||!rotationRunStates.has(result.state)
-    ||typeof result.revision!=='string'||!/^[1-9][0-9]{0,18}$/.test(result.revision)))throw libraryError('invalid_library_response');
-  return result;
+  return result===null?null:verifyRotationOutcome(result,pending,'original');
 }
 
 function acceptRotationOriginal(editor,original){
@@ -62,7 +59,7 @@ function acceptRotationOriginal(editor,original){
 // Playback belongs to the server. No draft/permit/message is persisted or replayed.
 export class RotationEditor{
   constructor(owner){
-    this.owner=owner;this.entries=[];this.epoch=0;this.active=false;this.saved=null;this.pending=null;this.scope=createUuid();
+    this.owner=owner;this.entries=[];this.epoch=0;this.active=false;this.saved=null;this.scope=createUuid();
     const root=owner.library;this.tab=document.createElement('button');this.tab.textContent=ROTATION_LABELS.RotationTab;this.tab.type='button';q(root,'.library-tabs').insertBefore(this.tab,q(root,'[data-view="boards"]').nextSibling);
     this.tab.setAttribute('role','tab');
     this.tab.dataset.rotationTab='';
@@ -78,7 +75,6 @@ export class RotationEditor{
     this.transition=rotationTransition(rotationControl(this,'[data-transition]'),value=>{const entry=this.entries.find(row=>row.id===this.selected);if(entry)entry.transition=value;},choice=>owner.workspace.transitionContent(choice));
     rotationControl(this,'[data-frequency]').replaceChildren(...[2,...Array.from({length:12},(_,i)=>(i+1)*5)].map(value=>new Option(String(value),String(value))));rotationControl(this,'[data-frequency]').value='5';
     const frequency=document.createElement('input');frequency.type='number';frequency.min='2';frequency.max='60';frequency.step='5';frequency.value='5';frequency.dataset.frequency='';frequency.setAttribute('aria-label','rotation frequency');rotationControl(this,'[data-frequency]').replaceWith(frequency);rotationStepper(frequency,[2,...Array.from({length:12},(_,i)=>(i+1)*5)]);rotationStepper(rotationControl(this,'[data-duration]'));
-    this.tab.onclick=()=>{if(!this.owner.queueSavedMoveTab?.(this.tab,valid=>this.open(valid)))return this.open();};rotationControl(this,'[data-add-rotation-board]').onclick=()=>this.add();
     for(const [selector,action] of [['move-occurrence-left',()=>this.move(-1)],['move-occurrence-right',()=>this.move(1)],['remove-rotation-occurrence',()=>this.remove()],['new',()=>this.resetDraft()],['save',()=>this.save()],['rotation-delete',()=>this.delete()],['check-original-publication',()=>this.original()],['acknowledge',()=>this.acknowledge()]])rotationControl(this,'[data-'+selector+']').onclick=action;
     root.addEventListener('dragstart',event=>this.startSourceDrag(event),true);
     root.addEventListener('close',()=>this.libraryClosed());
@@ -140,31 +136,46 @@ export class RotationEditor{
       (this.directFlagship.entry_id===this.target.value?this.directFlagship:null):this.directFlagship;
     return selected?.publication_mode==='direct'&&!selected.virtual?selected:null;
   }
-  get canScheduleNativeTarget(){
-    const target=this.nativeTarget;
-    return Boolean(target&&(this.directNote?this.directNote.canSchedule:
-      this.owner.workspace.session?.entryId===target.entry_id&&this.owner.workspace.session.canSend));
+  nativeTargetReady(schedule){
+    const note=this.directNote,target=this.nativeTarget,workspace=this.owner.workspace;
+    if(!target||workspace.isConnected===false||workspace._hass?.connection?.connected===false)return false;
+    if(!note)return workspace.entryId===target.entry_id&&workspace.session?.entryId===target.entry_id&&workspace.session.canSend;
+    if(target.entry_id===note.physicalTarget?.entry_id)return schedule?note.canSchedule:note.canPublish;
+    // An alternate Note borrows no readiness or publication hold from the
+    // active editor. Its fenced read and original belong to the picked device.
+    return Boolean(note.available&&target.publication_mode==='direct'&&this.targetPreview.noteSnapshot(target)?.visible
+      &&!directPublication(workspace._hass,target.entry_id,this.product).pending());
   }
-  get canPublishNativeTarget(){
-    const note=this.directNote,target=this.nativeNoteTarget;
-    return note?Boolean(target&&(target.entry_id===note.physicalTarget?.entry_id
-      ?note.canPublish:note.available&&target.publication_mode==='direct')):this.canScheduleNativeTarget;
-  }
+  get canScheduleNativeTarget(){return this.nativeTargetReady(true);}
+  get canPublishNativeTarget(){return this.nativeTargetReady(false);}
   get physicalNoteBinding(){
     if(!this.physicalNote)return null;
     const board=workspaceTarget(this.owner.workspace,this.physicalNote.entry_id,'Note');
     return board?.shared_board?board:null;
   }
+  get publicationCollection(){return this.scopePage?.authority?.collection??this.scopePage?.collection??this.navigation?.collection;}
   get publicationKey(){
     const workspace=this.owner.workspace,hass=workspace._hass??workspace.hass;
-    const collection=this.scopePage?.authority?.collection??this.scopePage?.collection??null;
-    return JSON.stringify([hass?.user?.id??null,collection,this.product,this.physicalNote?.entry_id??this.target?.value??null]);
+    return 'vestahome.rotation-publication.'+JSON.stringify([hass?.user?.id,this.publicationCollection,this.product,
+      this.physicalNote?.entry_id,this.target?.value]);
   }
-  get pending(){return this.rotationOriginals?.get(this.publicationKey)??null;}
+  get pending(){
+    if(!this.owner.workspace)return null;
+    const key=this.publicationKey,cached=this.rotationOriginals?.get(key);
+    if(cached)return cached;
+    const stored=readOriginalCheckpoint(key);
+    if(!validRotationReference(stored,this.publicationCollection,this.target?.value))return null;
+    this.pending=stored;
+    return stored;
+  }
   set pending(value){
-    if(value)this.rotationOriginals??=new Map();
-    if(value)this.rotationOriginals.set(this.publicationKey,value);
-    else this.rotationOriginals?.delete(this.publicationKey);
+    if(value)(this.rotationOriginals??=new Map()).set(this.publicationKey,value);
+    else this.releasePublication(this.publicationKey,this.rotationOriginals?.get(this.publicationKey));
+  }
+  releasePublication(key,reference){
+    if(!reference||this.rotationOriginals?.get(key)!==reference)return;
+    forgetOriginalCheckpoint(key,row=>row.operation,reference.operation);
+    this.rotationOriginals.delete(key);
   }
   get product(){return this.note?'Note':'Flagship';}
   get sourceEntries(){return this.note?.visibleEntries()??this.owner.pageEntries;}
@@ -175,7 +186,6 @@ export class RotationEditor{
     return {client:editorClient(this),working:this.owner.working||this.note.changing,canBrowseSavedMove:this.note.canBrowseSavedMove};
   }
   validate(value){return validateRotation(value,this.owner.workspace.values,this.product);}
-  noteFrame(bits){return {version:1,rows:3,columns:15,bits};}
   async currentNote(check){
     const physical=this.physicalNote;
     if(physical){
@@ -185,9 +195,9 @@ export class RotationEditor{
       // Inspect the selected board without interrupting its provider readback.
       const reply=await this.owner.workspace._hass.callWS({type:'vestahome/current',product:'Note',entry_id:physical.entry_id});check();
       if(this.physicalNote?.entry_id!==physical.entry_id||this.physicalNoteBinding?.shared_board!==binding?.shared_board||
-        this.target.value!==selected||reply?.read_success!==true||reply.stale!==false)
+        this.target.value!==selected||!currentReadSettled(reply))
         throw libraryError('library_session_changed');
-      return {visible:true,bits:validateMessage(reply.current,this.owner.workspace.values,'Note')};
+      return {visible:true,bits:validateCurrentState(reply,this.owner.workspace.values,'Note')};
     }
     const reply=await readCurrentNote(this.owner.workspace._hass,undefined,{fresh:true});check();
     const snapshot=readNoteSnapshot(reply,this.owner.workspace.values);
@@ -228,22 +238,39 @@ export class RotationEditor{
       }
     }
   }
-  canDragSource(row){
-    const owner=this.owner,id=row?.dataset.item,scope=this.actionScope;
-    return Boolean(id&&id!==ROTATION_COLOR_FIELD_ID
-      &&this.active&&!this.directRotation&&this.boardsNav.open&&!this.host.hidden&&!this.opening
-      &&owner.library.open&&owner.workspace.isConnected&&(this.note?this.note.reviewPage:owner.galleryReady)&&!row.disabled
-      &&!libraryWriteBlocked(scope)&&!owner.isCarouselMutationPending?.(id,scope.client)
-      &&this.sourceReady(id)
-      &&this.sourceEntries?.some(entry=>entry.id===id));
+  canDragSource(row){return Boolean(row&&!row.disabled&&this.reviewSource(row.dataset.item));}
+  sourceRow(identity){
+    const {owner,note}=this;
+    if(!identity||identity===ROTATION_COLOR_FIELD_ID||!this.active||this.directRotation||!this.boardsNav.open
+      ||this.host.hidden||this.opening||this.refreshPending||!owner.library.open||!owner.workspace.isConnected
+      ||(note??owner).view!=='boards'||owner.isCarouselMutationPending?.(identity,this.client))return null;
+    const row=this.sourceEntries?.find(entry=>entry.id===identity);
+    if(!row||!row.revision)return null;
+    if(note){
+      if(note.host.hidden||note.reviewPage?.connection!==this.client.generation)return null;
+      return identity===ROTATION_BLANK_ID||note.hasVerifiedPreview(identity)?row:null;
+    }
+    if(!owner.galleryReady||!owner.pageScope||owner.thumbnailScope!==owner.pageScope)return null;
+    const preview=owner.thumbnailPayloads?.get(identity);
+    return identity===ROTATION_BLANK_ID||matchesLibraryBoardRecord(row,preview,{product:this.product,trashed:false})?row:null;
   }
-  sourceReady(identity){
-    if(this.note)return identity===ROTATION_BLANK_ID||this.note.hasVerifiedPreview(identity);
-    const pending=this.owner.boardFramesPending;
-    return !pending||pending!==this.owner.pageScope||this.owner.thumbnailPayloads?.has(identity)===true;
+  reviewSource(identity){
+    if(libraryWriteBlocked(this.actionScope))return null;
+    const row=this.sourceRow(identity);
+    if(!row)return null;
+    const source={...row},presentation=this.note??this.owner,page=this.note?.reviewPage??this.scopePage;
+    const navigation=this.sourceNavigationRevision,epoch=this.epoch,selection=this.sourceIdentity,product=this.product;
+    const attached=captureBoardView(this.owner);
+    const current=libraryReadCurrent(presentation,()=>{
+      const live=this.sourceRow(identity);
+      return attached()&&epoch===this.epoch&&navigation===this.sourceNavigationRevision&&selection===this.sourceIdentity
+        &&presentation===(this.note??this.owner)&&page===(this.note?.reviewPage??this.scopePage)&&!this.client.unresolved
+        &&live===row&&live.revision===source.revision&&live.category_id===source.category_id&&live.is_original===source.is_original;
+    });
+    return {source,product,current};
   }
-  get scopedSourceActions(){
-    return Boolean(this.note||this.owner.boardFramesPending&&this.owner.boardFramesPending===this.owner.pageScope);
+  syncCurrentSource(){
+    if(this.addCurrent)this.addCurrent.disabled=!this.canAddNativeSource||!this.targetPreview?.reviewedCurrent?.();
   }
   syncSourceActions(){
     if(!this.active)return;
@@ -256,21 +283,22 @@ export class RotationEditor{
     if(this.directRotation){
       const add=rotationControl(this,'[data-add-rotation-board]');
       this.addCurrent.textContent=this.note?ROTATION_LABELS.AddCurrentNote:'add current board';
-      add.disabled=this.localDraftBlocked||!this.canScheduleNativeTarget||this.entries.length>=120;
-      this.addCurrent.disabled=add.disabled;
-    }else if(this.scopedSourceActions){
+      add.disabled=!this.canAddNativeSource;
+      this.syncCurrentSource();
+    }else{
       const add=rotationControl(this,'[data-add-rotation-board]'),identity=this.sourceIdentity;
-      const disabled=libraryWriteBlocked(this.actionScope)||!!this.refreshPending||!identity||!this.sourceReady(identity);
+      const disabled=!this.reviewSource(identity);
       if(add.disabled!==disabled)add.disabled=disabled;
     }
   }
   startSourceDrag(event){
     const row=event.target.closest('[data-item]');
-    if(!event.dataTransfer||!this.canDragSource(row))return false;
+    const review=event.dataTransfer&&row&&!row.disabled&&this.reviewSource(row.dataset.item);
+    if(!review)return false;
     // The Library's move gesture clears its transfer. A rotation instead owns a
     // copy gesture; stop propagation before that sibling owner can consume it.
     event.stopPropagation();event.dataTransfer.clearData();event.dataTransfer.setData('text/vestahome-board',row.dataset.item);event.dataTransfer.effectAllowed='copy';
-    this.layout?.clearDrag();this.dragSource=row.dataset.item;this.dragPreview?.();this.dragPreview=libraryDragPreview(row,event);return true;
+    this.layout?.clearDrag();this.dragSource=review;this.dragPreview?.();this.dragPreview=libraryDragPreview(row,event);return true;
   }
   chooseNavigation(section){
     if(!this.active||this.directRotation||!['boards','rotations'].includes(section))return;
@@ -485,7 +513,7 @@ export class RotationEditor{
       }catch(error){if(epoch===this.epoch)this.close();throw error;}
     };
     if(valid)await load(valid);
-    else await this.run(load);
+    else await this.run(load,{readOnly:true});
     }finally{if(epoch===this.epoch){this.opening=false;this.render();}}
     if(epoch===this.epoch&&this.active){
       const current=recordReadCurrent(this.owner,this.owner.library,()=>epoch===this.epoch&&this.active);
@@ -516,9 +544,7 @@ export class RotationEditor{
     const hideRefreshing=!this.opening&&!!this.refreshPending&&!this.refreshRetained;
     const browseCatalog=this.canBrowseRetainedCatalog();
     this.host.inert=Boolean(this.opening);
-    this.host.hidden=!this.active||browsing||hideRefreshing;this.savedSelect.hidden=true;if(this.browser)this.browser.host.hidden=!browsing||hideRefreshing&&!browseCatalog;if(this.refreshNotice)this.refreshNotice.hidden=!this.active||!this.refreshPending||!!this.refreshRetained||browsing&&browseCatalog;this.tab.setAttribute('aria-pressed',String(this.active));
-    this.tab.setAttribute('aria-selected',String(this.active));
-    for(const button of this.owner.library.querySelectorAll('[data-view]'))button.setAttribute('aria-pressed',String(!this.active&&button.dataset.view===this.owner.view));
+    this.host.hidden=!this.active||browsing||hideRefreshing;this.savedSelect.hidden=true;if(this.browser)this.browser.host.hidden=!browsing||hideRefreshing&&!browseCatalog;if(this.refreshNotice)this.refreshNotice.hidden=!this.active||!this.refreshPending||!!this.refreshRetained||browsing&&browseCatalog;
     this.owner.tabNavigation?.sync();
     if(this.owner.graphicColors)this.owner.graphicColors.hidden=this.active&&this.owner.graphicColors.style.visibility==='hidden';
     if(this.rotationsNav)this.rotationsNav.hidden=!sections||direct;
@@ -543,7 +569,7 @@ export class RotationEditor{
     const retainControls=refreshing&&this.refreshRetained&&!this.opening;
     for(const control of this.host.querySelectorAll('input,select,button:not([data-submit-rotation]):not([data-mode-schedule])')){
       // Layout, navigation and recovery own these controls and apply their rules below.
-      if(control===this.target||this.scopedSourceActions&&control.matches?.('[data-add-rotation-board]')||control.matches?.('[data-save],[data-rotation-delete],[data-move-occurrence-left],[data-move-occurrence-right],[data-remove-rotation-occurrence],[data-stop-rotation],[data-check-original-publication],[data-acknowledge]'))continue;
+      if(control===this.target||control===this.addCurrent||control.matches?.('[data-add-rotation-board],[data-save],[data-rotation-delete],[data-move-occurrence-left],[data-move-occurrence-right],[data-remove-rotation-occurrence],[data-stop-rotation],[data-check-original-publication],[data-acknowledge]'))continue;
       const disabled=blocked||refreshing;
       if(control.disabled!==disabled)control.disabled=disabled;
     }
@@ -577,30 +603,41 @@ export class RotationEditor{
     if(browsing&&(!capture||!this.browser.current(capture)||!capture.available))return;
     return this.scheduleMode?this.schedule(capture):this.publish(capture);
   }
-  async add(identity=this.sourceIdentity){
-    if(this.directRotation)return this.addNativeBoard(false);
-    if(!this.active||!identity||identity===ROTATION_COLOR_FIELD_ID||!this.sourceReady(identity))return;if(this.entries.length>=120){rotationControl(this,'[data-rotation-status]').textContent=ROTATION_LABELS.RotationLimit;return;}
-    await this.run(async check=>{
-      const selected=this.owner.selected?.id===identity?this.owner.selected:null;
-      const source=this.sourceEntries?.find(row=>row.id===identity);
-      if(this.note&&identity!==ROTATION_BLANK_ID&&!source)throw libraryError('stale_page');
-      const item=this.note?(identity===ROTATION_BLANK_ID?{name:'blank',message:this.noteFrame(Array.from({length:3},()=>Array(15).fill('Blank')))}
-        :await this.note.readPreview(source,this.note.epoch)):(identity===ROTATION_BLANK_ID?await editorClient(this).rotationBlankSource():await editorClient(this).get(identity,source?.is_original?'get_original':'get'));check();
-      const message=this.note?item.message:selected?.message??item.message;
-      const entry={id:createUuid(),board:identity,message:structuredClone(message),transition:null,name:item.name};this.validate({...this.definition(),entries:[...this.entries,entry].map(({name,...value})=>value)});this.entries.push(entry);const matched=JSON.stringify(message)===JSON.stringify(item.message);(this.occurrencePresentation??=new Map()).set(entry.id,{id:entry.id,board:identity,private:matched&&(item.ownership?.private===true||item.private===true),synced:true,last_saver:matched?item.last_saver??null:null});this.selected=entry.id;this.render();
+  async add(identity=this.sourceIdentity,review=null){
+    if(this.directRotation)return review?undefined:this.addNativeBoard(false);
+    review??=this.reviewSource(identity);
+    if(review?.source.id!==identity||!review?.current()||libraryWriteBlocked(this.actionScope))return;
+    if(this.entries.length>=120){rotationControl(this,'[data-rotation-status]').textContent=ROTATION_LABELS.RotationLimit;return;}
+    await this.run(async valid=>{
+      const check=()=>{valid();if(!review.current())throw libraryError('owned_cancelled');};
+      check();
+      const item=identity===ROTATION_BLANK_ID
+        ?this.note?{name:'blank',message:noteSnapshotFrame(Array(NOTE_ROWS*NOTE_COLUMNS).fill('Blank'))}:await this.client.rotationBlankSource()
+        :await readVerifiedLibraryBoard(this.client,review.source,check,{product:review.product,trashed:false});
+      check();
+      const entry=this.appendSource(identity,item.message,item.name,{
+        private:item.ownership?.private===true||item.private===true,synced:true,last_saver:item.last_saver??null,
+      });
       this.owner.focusAfterElement=[...this.carousel.host.querySelectorAll('[data-occurrence]')].find(row=>row.dataset.occurrence===entry.id);
     });
   }
+  get canAddNativeSource(){
+    return this.active&&this.directRotation&&!this.localDraftBlocked&&this.entries.length<120;
+  }
   addNativeBoard(current){
+    if(!this.canAddNativeSource)return;
     const note=this.directNote;
-    const workspace=this.owner.workspace;
-    if(!this.canScheduleNativeTarget||!this.active||this.localDraftBlocked||this.entries.length>=120)return;
-    const message=note?(current?this.noteFrame(note.visibleSnapshot.bits):note.draft.message())
-      :current?workspace.session.state.current:workspace.draft.message();
-    const entry={id:createUuid(),board:CAPTURED_BOARD_SOURCE_ID,message:structuredClone(message),
-      transition:null,name:note?(current?ROTATION_LABELS.CurrentNote:ROTATION_LABELS.NoteDraft):current?'Current board':'Board draft'};
+    const message=current?this.targetPreview?.reviewedCurrent?.():(note??this.owner.workspace).draft.message();
+    if(!message)return;
+    this.appendSource(CAPTURED_BOARD_SOURCE_ID,message,
+      note?(current?ROTATION_LABELS.CurrentNote:ROTATION_LABELS.NoteDraft):current?'Current board':'Board draft');
+  }
+  appendSource(board,message,name,presentation){
+    const entry={id:createUuid(),board,message:structuredClone(message),transition:null,name};
     this.validate({...this.definition(),entries:[...this.entries,entry].map(({name,...row})=>row)});
+    if(presentation)(this.occurrencePresentation??=new Map()).set(entry.id,{id:entry.id,board,...structuredClone(presentation)});
     this.entries.push(entry);this.selected=entry.id;this.render();
+    return entry;
   }
   move(delta){this.moveOccurrence(this.selected,delta);}
   get localDraftBlocked(){
@@ -782,7 +819,10 @@ export class RotationEditor{
       source_id:capture.id,revision:capture.revision}:null;
     await this.run(async check=>{
     if(this.pending){this.sync();return;}
-    const selection=this.targetSelectionRevision;
+    const selection=this.targetSelectionRevision,workspace=this.owner.workspace;
+    const sameActor=captureBrowserAuthority(workspace._hass??workspace.hass);
+    const draft=capture?null:this.draftSnapshot();
+    const revision=this.scopePage?.authority?.policy_revision;
     const activeTarget=await this.activateTarget(check);check();
     await this.discoverPending(check);if(this.pending){this.sync();return;}
     const definition=captured?.definition??this.definition(),policy=this.note?await editorClient(this).ownedPolicy(false,check):await this.request('schedules');check();
@@ -790,17 +830,43 @@ export class RotationEditor{
     const publicationKey=this.publicationKey;
     const valid=()=>{
       check();
-      if(publicationKey!==this.publicationKey||!targetId||targetId!==this.target.value||selection!==this.targetSelectionRevision
+      if(!sameActor(workspace._hass??workspace.hass)||workspace!==this.owner.workspace
+        ||revision!==this.scopePage?.authority?.policy_revision||!capture&&draft!==this.draftSnapshot()
+        ||publicationKey!==this.publicationKey||!targetId||targetId!==this.target.value||selection!==this.targetSelectionRevision
         ||capture&&!this.savedPublicationCurrent(capture,captured.revision))
         throw libraryError('library_session_changed');
     };
     valid();
     const source=captured?{source_id:captured.source_id,revision:captured.revision}:{};
-    const operation=createUuid(),prepared=await this.request('rotation_publish_prepare',{operation,target:targetId,name:captured?.name??(rotationControl(this,'[data-rotation-name]').value.trim()||'Rotation'),definition,...source},this.note?policy:null);valid();
-    const confirmed=prepared.quiet_blocked||prepared.active_run?await this.reviewPublication(prepared,definition.entries):false;valid();
-    if((prepared.quiet_blocked||prepared.active_run)&&!confirmed)return;
-    this.pending={collection:policy.collection,operation,target:targetId};this.sync();
-    const result=await this.request('rotation_publish_execute',{operation,permit:prepared.permit,confirmed});valid();
+    const operation=createUuid(),reference={collection:policy.collection,operation,target:targetId};
+    const name=captured?.name??(rotationControl(this,'[data-rotation-name]').value.trim()||'Rotation');
+    if(!(workspace._hass??workspace.hass)?.user?.id||!validRotationReference(reference,this.publicationCollection,targetId))
+      throw libraryError('library_session_changed');
+    requireOriginalCheckpoint(publicationKey,reference);
+    this.pending=reference;
+    let result;
+    try{
+      const reply=await this.request('rotation_publish_prepare',{operation,target:targetId,name,definition,...source},policy);
+      const prepared=verifyRotationOutcome(reply,{...reference,rotation_name:name},'prepare');
+      let confirmed=false;
+      try{
+        valid();
+        if(prepared.quiet_blocked||prepared.active_run){
+          confirmed=await this.reviewPublication(prepared,definition.entries);
+          if(!confirmed){this.releasePublication(publicationKey,reference);return;}
+        }
+        valid();
+        if(this.pending!==reference)throw libraryError('library_session_changed');
+      }catch(error){this.releasePublication(publicationKey,reference);throw error;}
+      this.sync();
+      const outcome=await this.request('rotation_publish_execute',{operation,permit:prepared.permit,confirmed},policy);
+      valid();
+      if(this.pending!==reference)throw libraryError('library_session_changed');
+      result=verifyRotationOutcome(outcome,prepared,'execute');
+    }catch(error){
+      if(error?.localUndispatched===true||error?.localAdmissionBusy===true)this.releasePublication(publicationKey,reference);
+      throw error;
+    }
     const unresolved=['uncertain','publishing'].includes(result.state);
     if(!unresolved)this.pending=null;
     const message=result.state==='running'?'':unresolved
@@ -854,8 +920,8 @@ export class RotationEditor{
     const readCurrent=async()=>{
       if(!current())throw libraryError('library_session_changed');
       const reply=await hass.callWS({type:'vestahome/refresh',entry_id:target.entry_id,...(product==='Note'?{product}:{})});
-      if(!current()||reply?.read_success!==true||reply.stale!==false)throw libraryError('target_unavailable');
-      validateMessage(reply.current,workspace.values,product);
+      if(!current()||!currentReadSettled(reply))throw libraryError('target_unavailable');
+      validateCurrentState(reply,workspace.values,product);
       return reply.current;
     };
     return {target,current,request,product,readCurrent};
@@ -1014,7 +1080,12 @@ export class RotationEditor{
     const target=this.target.value,selection=this.targetSelectionRevision,key=this.publicationKey;
     const result=await this.request('rotation_publish_pending',{target});check();
     if(key!==this.publicationKey||target!==this.target.value||selection!==this.targetSelectionRevision)throw libraryError('library_session_changed');
-    if(result!==null){if(result?.target!==target||result.state!=='uncertain'||typeof result.operation!=='string'||result.archived!==false||Object.hasOwn(result,'definition')||Object.hasOwn(result,'permit'))throw new Error('Original unavailable.');this.pending={collection:result.collection,operation:result.operation,target};rotationControl(this,'[data-rotation-status]').textContent='An original rotation remains uncertain. Check or acknowledge it before publishing.';}
+    if(result!==null){
+      const reference={collection:this.publicationCollection,operation:result?.operation,target};
+      if(verifyRotationOutcome(result,reference,'original').state!=='uncertain')throw libraryError('invalid_library_response');
+      this.pending=reference;
+      rotationControl(this,'[data-rotation-status]').textContent='An original rotation remains uncertain. Check or acknowledge it before publishing.';
+    }
   }
   async acknowledge(){
     const pending=this.pending;
@@ -1025,7 +1096,7 @@ export class RotationEditor{
         if(this.pending!==pending)throw libraryError('library_session_changed');
       };
       const capture=async original=>{
-        if(this.note){const snapshot=await this.currentNote(current);current();return {original,current:this.noteFrame(snapshot.bits),revision:snapshot.revision};}
+        if(this.note){const snapshot=await this.currentNote(current);current();return {original,current:noteSnapshotFrame(snapshot.bits),revision:snapshot.revision};}
         const observed=await this.request('target_observed',{target:pending.target});current();
         if(observed?.format!==1||observed.collection!==pending.collection||observed.target!==pending.target)
           throw libraryError('library_session_changed');
@@ -1051,7 +1122,7 @@ export class RotationEditor{
       if(reviewed.original?.state==='uncertain'){
         const acknowledged=await this.request('rotation_publish_acknowledge',{operation:pending.operation,revision:reviewed.original.revision,confirmed:true});
         current();
-        if(!matchesOriginal(pending,acknowledged)||acknowledged.state!=='acknowledged'
+        if(verifyRotationOutcome(acknowledged,pending,'original').state!=='acknowledged'
           ||acknowledged.revision!==String(BigInt(reviewed.original.revision)+1n))throw libraryError('invalid_library_response');
         acceptRotationOriginal(this,acknowledged);
         return;

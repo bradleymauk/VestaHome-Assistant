@@ -45,9 +45,9 @@ public static partial class AppText
     public const string BoardIdLabel = "Board ID";
     public const string BoardIdHelp = "In the Vestaboard app, open Settings, then Current Vestaboard.\nCopy the Board ID below the board name.";
     public const string ConfiguredBoardIdExists = "This Board ID is already configured. Edit the existing board to update its address.";
-    public const string SetupDiscover = "Discover";
     public const string SetupDiscovering = "Checking the Vestaboard connection...";
     public const string SetupDiscovered = "The address is responding. Continue to authenticate the Vestaboard.";
+    public const string BoardAddressResponding = "The address is responding. Saving will validate the connection.";
     public const string SetupNextHelp = "Continue to Local API authentication. No request is sent yet.";
     public const string SetupExistingKey = ApiKeyLabel;
     public const string SetupRequestTokenFailed = "The token request page could not be opened.";

@@ -2000,6 +2000,18 @@ checks metadata/detail agreement. Unknown actors and dates remain explicit.
 
 ## Rotation editor and records
 
+Add, double-click, drag and menu actions use the same insertion decision.
+Live sources use the preview target's verified frame. A draft uses its own
+frame. Saved sources require the exact visible Library revision and a current
+scope on completion. An obsolete preview cannot supply replacement content.
+
+Browser publication records a minimal recovery reference before preparing a
+draft or Saved Rotation. Tab session storage isolates the reference by caller
+and target context. It contains no message, permit or draft. Validate each
+phase against the reviewed request and recheck authority before execution.
+An ambiguous reply leaves the original available for exact lookup after reload.
+Only a known unsent request or verified resolution releases that protection.
+
 The Rotation picker admits compatible Note destinations in the editor's
 current execution mode. Publication and scheduling capture the selection and
 recheck it after review. Switching destinations leaves the editor's Board
@@ -2202,6 +2214,10 @@ do not grant content rights, hydrate Trash or own execution/recovery storage.
 
 ## Connected Schedule lists
 
+The Schedule client selects the pending operation for the current scope after
+outstanding work drains. An explicitly requested tab takes precedence over
+implicit recovery navigation. Reopening the view never resubmits the command.
+
 On the main workspace, Schedule switches the publish controls to inline date,
 time, and recurrence. Submitting schedules the current draft for the selected
 workspace board. The Playground and Rotations publication controls share the
@@ -2242,6 +2258,11 @@ It never starts an unattended scheduler or contacts a board. Normal product setu
 does not infer these participants from the review fixture.
 
 ## Shared tab theme
+
+Library installs navigation once on its retained tab strip. Selecting the
+active tab is a no-op. During a read, keep the controls stable and apply only
+the latest valid destination when the read completes. Changing scope or
+entering a protected write invalidates stale navigation.
 
 The HA-only Customization page uses the shared Settings header, scroller and
 black footer. Its VestaHome Assistant author badge and name are read-only.
@@ -2298,6 +2319,20 @@ Numeric steppers use HA-blue + and − glyphs in Playground and Settings.
 
 board-details-editor.js composes Add/Edit/Playground fields; hosts retain
 authentication, persistence, immutable ID display and modal actions.
+Add and Edit both check the entered address and TCP port from Home Assistant.
+The plug works before entering a Board ID, keeps the hostname and stays on
+Details. Next validates the complete draft and repeats the same check before
+authentication. Only Flagship submits special_bit. A failed address check keeps
+the draft editable. Show validation errors on the existing form and focus
+the invalid address. Ignore stale server defaults so the ID, name, address,
+room, appearance, special bit and monitoring choice survive correction.
+Do not cache or log rejected input. A successful check still uses the fresh
+normalized endpoint from the current setup flow.
+Only the active form is mounted so the board name never shares a form with
+password controls. Use HTTPS for the Home Assistant session when entering
+credentials. This is independent of the board's Local API address.
+The shared address action aligns to the input's right edge and starts 20px
+above it, with a centered 20px glyph in a 29 by 26px button.
 field-validation.js centralizes safe messages, aria-invalid/description and
 bold red external labels. Correcting a field clears only that field's error.
 text-theme.js owns shared semantic roles from the parent

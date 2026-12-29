@@ -12,6 +12,8 @@ from .domain.board_settings import (
     identity,
     revision,
 )
+from .domain.configuration import InvalidOrigin
+from .errors import CannotConnect
 
 
 class BoardManagement:
@@ -373,10 +375,15 @@ class BoardManagement:
             )
             if entry is None:
                 raise BoardSettingsError("board_settings_changed")
-            await async_check_origin(request["origin"])
+            try:
+                await async_check_origin(request["origin"])
+            except InvalidOrigin:
+                raise BoardSettingsError("invalid_origin") from None
+            except CannotConnect:
+                raise BoardSettingsError("address_unreachable") from None
             admission()
             self.native.check_fence()
-            return await self.snapshot(admission)
+            return {"entry_id": entry.entry_id, "tested_origin": request["origin"]}
         if action == "read_workspace":
             return await self.workspace(admission)
         if action == "save_target":

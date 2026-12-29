@@ -9,9 +9,6 @@ internal static class AppLinks
     // BRAD: Publish and approve a Vestaboard-specific public policy before enabling this link.
     public static Uri? PrivacyPolicyUri => null;
 
-    // Release notes become public and channel-aware with ENG-006 packaging.
-    public static Uri? ReleaseNotesUri => null;
-
     // The owner has requested a placeholder until the product page is published.
     public static Uri? HomeAssistantProductPageUri => null;
 

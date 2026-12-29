@@ -87,7 +87,7 @@ test('The unpaired Flagship Rotation tab opens the direct composer with native t
   client.owned=false;state.requests.length=0;
   Object.assign(panel.workspace,{entryId:board.entry_id,capabilities:{boards:[virtual,board]},
     session:{entryId:board.entry_id,canSend:true},draft:{message:()=>state.board}});
-  for(const key of ['addRotationBoard','modeNow','new']){
+  for(const key of ['modeNow','new']){
     const control=recordNode('button');control.dataset[key]='';editor.host.append(control);
   }
   for(const selector of ['[data-rotation-name]','[data-rotation-category]']){
@@ -136,8 +136,65 @@ test('Boards refresh verifies a retained draft and defers the hidden Rotation ca
   }finally{panel.policyWatch?.cancel();}
 }));
 
+function installTabs(panel,editor){
+  const strip=recordNode('div'),boards=panel.library.querySelector('[data-view]'),saved=recordNode('button'),advanced=recordNode('button');
+  saved.dataset.view='saved';advanced.dataset.view='advanced';editor.tab.dataset.rotationTab='';
+  panel.advanced={tab:advanced,host:recordNode()};
+  strip.querySelectorAll=()=>[boards,editor.tab,saved,advanced];
+  panel.installLibraryTabs(strip);
+  return {boards,saved,advanced};
+}
+
+test('Repeating an active tab retains expanders, selection and draft without reading or redrawing',()=>run(async()=>{
+  const {panel,editor,state}=await refreshFixture();
+  try{
+    const {boards,saved,advanced}=installTabs(panel,editor);
+    const requests=state.requests.length;
+    editor.open=panel.advanced.open=panel.loadLibraryView=()=>assert.fail('Reopened active tab');
+    editor.rotationsNav.open=true;editor.boardsNav.open=false;
+    const snapshot=editor.draftSnapshot();
+    await editor.tab.onclick();
+    assert.equal(editor.rotationsNav.open,true);assert.equal(editor.boardsNav.open,false);
+    assert.equal(editor.draftSnapshot(),snapshot);
+    editor.active=false;
+    for(const boardNavigation of [null,{}]){
+      panel.boardNavigation=boardNavigation;
+      for(const tab of [boards,saved,advanced]){
+        panel.view=tab.dataset.view;panel.tabNavigation.sync();await tab.onclick();
+        assert.equal(tab.getAttribute('aria-selected'),'true');
+      }
+    }
+    assert.equal(state.requests.length,requests);
+  }finally{panel.policyWatch?.cancel();}
+}));
+
+test('A held Library read keeps tabs enabled and only admits the latest live choice after success',()=>run(async()=>{
+  const {panel,editor}=await refreshFixture();
+  const {boards,saved}=installTabs(panel,editor),requests=[];
+  panel.switchLibraryView=view=>requests.push(view);
+  const original=panel.library.querySelectorAll.bind(panel.library);
+  panel.library.querySelectorAll=selector=>selector.startsWith('.library-tabs ')?[boards,saved,editor.tab]:original(selector);
+  try{
+    for(const mode of ['repeat','changed','success']){
+      let release;
+      const held=new Promise(resolve=>{release=resolve;});
+      const work=panel.run(panel.library,()=>held,{readOnly:true});
+      panel.syncLibraryTabAvailability();
+      assert.ok(!boards.disabled&&!saved.disabled&&!editor.tab.disabled);
+      saved.click=()=>saved.onclick();
+      boards.onclick();saved.onclick();
+      if(mode==='repeat')editor.tab.onclick();
+      if(mode==='changed')panel.librarySession++;
+      assert.deepEqual(requests,[]);
+      release();await work;
+    }
+    assert.deepEqual(requests,['saved']);
+  }finally{panel.policyWatch?.cancel();}
+}));
+
 test('Category refresh keeps only Rotations highlighted while admitted source checks are held',()=>run(async()=>{
   const {panel,editor,state}=await refreshFixture();let release,entered;
+  installTabs(panel,editor);
   state.sourceGate=new Promise(resolve=>{release=resolve;});const started=new Promise(resolve=>{entered=resolve;});
   state.hook=request=>{if(request.op==='get_boards'&&request.metadata_only)entered();};
   const work=panel.run(panel.library,check=>panel.items(null,check));await started;

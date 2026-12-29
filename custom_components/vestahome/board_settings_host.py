@@ -13,6 +13,8 @@ ERRORS = frozenset(
         "settings_busy",
         "settings_closed",
         "invalid_board_settings",
+        "invalid_origin",
+        "address_unreachable",
         "stale_board_settings",
         "board_settings_changed",
         "board_settings_limit",

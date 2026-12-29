@@ -11,6 +11,7 @@ import uuid
 from dataclasses import dataclass, replace
 
 from .gateway_approvals import ApprovalError
+from .gateway_pairing_json import _pairs
 
 STATE_KEY = "vestahome_guided_enrollment"
 GUIDED_TOKEN_PREFIX = "VestaHome guided "
@@ -29,15 +30,6 @@ class EnrollmentRequestError(ValueError):
     def __init__(self, code):
         super().__init__(code)
         self.code = code
-
-
-def _unique(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError()
-        result[key] = value
-    return result
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -63,7 +55,7 @@ class EnrollmentRequest:
         try:
             if type(payload) is not bytes or not 0 < len(payload) <= MAX_REQUEST_BYTES:
                 raise ValueError()
-            document = json.loads(payload.decode("utf-8"), object_pairs_hook=_unique)
+            document = json.loads(payload.decode("utf-8"), object_pairs_hook=_pairs)
             if type(document) is not dict or not _FIELDS <= set(document) <= _FIELDS | {
                 "profile",
                 "app_version",
@@ -322,7 +314,7 @@ class PendingEnrollments:
         try:
             if type(payload) is not bytes or not 0 < len(payload) <= MAX_REQUEST_BYTES:
                 raise ValueError()
-            document = json.loads(payload.decode("utf-8"), object_pairs_hook=_unique)
+            document = json.loads(payload.decode("utf-8"), object_pairs_hook=_pairs)
             if (
                 type(document) is not dict
                 or set(document) != {"version", "operation", "request", "delivery_key", "signature"}
@@ -400,7 +392,7 @@ class PendingEnrollments:
         try:
             if type(payload) is not bytes or not 0 < len(payload) <= MAX_REQUEST_BYTES:
                 raise ValueError()
-            document = json.loads(payload.decode("utf-8"), object_pairs_hook=_unique)
+            document = json.loads(payload.decode("utf-8"), object_pairs_hook=_pairs)
             if (
                 type(document) is not dict
                 or set(document) != {"version", "operation", "request", "signature"}

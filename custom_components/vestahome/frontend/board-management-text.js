@@ -4,6 +4,7 @@ const verificationFailed=P.SetupVerificationFailed;
 export const BOARD_TEXT=Object.freeze({
   importConfiguration:P.ImportConfiguration,importFailed:P.ImportConfigurationFailed,
   checkAddress:P.SetupDiscoverHelp,
+  addressResponding:'The address is responding. Continue to authenticate the Vestaboard.',
   networkAddressHelp:P.SetupAddressHelp,
   boardId:'Board ID',boardIdHelp:'In the Vestaboard app, open Settings, then Current Vestaboard. Copy the Board ID below the board name.',
   tokenRequestUrl:'https://www.vestaboard.com/local-api',
@@ -24,6 +25,7 @@ export const BOARD_TEXT=Object.freeze({
   finish:'Finish recorded Save',keep:'Keep current settings',
   finishHelp:'Finish the recorded changes shown below? This may reload boards whose polling option changed. Nothing will be published.',
   keepHelp:'Keep the currently observed settings and acknowledge the recorded Save? Partial changes are not rolled back. Nothing will be published.',
+  addressCheckFailed:'Home Assistant could not check this address. Review the board details and try again.',
   unknown:'The result was not confirmed. Refresh Boards before another change; do not repeat the action automatically.',
   readFailed:Object.freeze({
     settings_busy:'A board settings request is still running. Wait, then refresh.',
@@ -36,7 +38,7 @@ export const BOARD_TEXT=Object.freeze({
   vestaboard:'Vestaboard',note:'Note',noteArray:'Note Array',usePlayground:'use playground',
   noteTypeMismatch:'The board returned a frame for a different product. Check the address and board type.',
   chooseApi:P.SetupApiHeading,localApi:P.SetupLocal,cloudApi:P.SetupCloud,unsupported:P.NotYetSupported,details:P.SetupDetailsHeading,authentication:P.SetupAuthenticationHeading,next:P.SetupNext,back:P.SetupBack,
-  discover:'discover',token:P.SetupEmailedToken,existingKey:P.SetupExistingKeyChoice,enable:P.SetupActivate,requestToken:P.SetupRequestToken,
+  token:P.SetupEmailedToken,existingKey:P.SetupExistingKeyChoice,enable:P.SetupActivate,requestToken:P.SetupRequestToken,
   newKey:P.ApiKeyLabel,copyKey:P.SetupCopyKey,downloadKey:P.SetupSaveKey,keyBackedUp:'I have saved my new Local API key',
   keyBackupUnavailable:P.SetupKeyBackupAvailabilityHelp,
   keyCopyUnavailable:'Enter a Local API key to enable Copy.',

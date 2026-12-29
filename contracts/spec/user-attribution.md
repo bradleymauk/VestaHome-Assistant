@@ -178,8 +178,10 @@ changes and their board action stamps share the SQLite transaction.
 Local Library action references belong to the Library snapshot and SQLite
 transaction, alongside saves, edits, deletions/purges, publish History and active
 schedule creation/edit metadata. A failed attribution write rolls back content
-and generation too. The decorator advances its baseline only after persistence
-succeeds. Operational attribution does not enter the Windows settings file.
+and generation too. The scoped Schedule writer records the initiating actor
+and source author with the occurrence. A later Library save must not infer
+Schedule authorship from a snapshot comparison. The Library decorator advances
+its baseline only after persistence succeeds. Operational attribution does not enter the Windows settings file.
 
 The private SQLite extension has `action_attribution` and a version-one
 `attribution_state` marker. The fresh schema initializes both in one transaction.

@@ -60,8 +60,6 @@ def validate_profiles(rows):
             normalized = normalize_origin(row["endpoint"])
         except InvalidOrigin:
             raise SharedSettingsError() from None
-        if normalized.endswith(":80"):
-            normalized = normalized[:-3]
         if normalized != row["endpoint"]:
             raise SharedSettingsError()
         previous = board

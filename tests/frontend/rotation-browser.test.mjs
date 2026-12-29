@@ -58,7 +58,7 @@ for(const product of ['Note','Flagship'])test(`Direct ${product} missing origina
     if(wire.type==='vestahome/refresh'){
       assert.equal(wire.entry_id,target.entry_id);assert.equal(wire.product,product==='Note'?'Note':undefined);
       const current=structuredClone(frame);if(++reads%2===0&&changed)current.bits[0][0]='Heart';
-      return {read_success:true,stale:false,current};
+      return {read_success:true,stale:false,current,publish_status:'idle',readback_status:'idle'};
     }
     const payload=JSON.parse(wire.payload);calls.push(payload.op);
     assert.equal(payload.operation,operation);
@@ -263,25 +263,25 @@ test('Rotation publication review leaves the overlay warning until acknowledgmen
   editor.host=recordNode();editor.notice=recordNode();
   status.dataset.rotationStatus='';status.textContent='Publication is not confirmed.';
   editor.notice.append(status);
-  editor.pending={operation:'original',collection:'library',target:'board'};
+  editor.pending={operation:id(71),collection:id(100),target:id(72)};
   let board=items[0].definition.entries[0].message;
   editor.owner.workspace.values.add('A');
   editor.request=async(op,args)=>{
     requests.push([op,args]);
-    if(op==='target_observed')return {format:1,collection:'library',target:'board',message:structuredClone(board)};
-    if(op==='rotation_publish_acknowledge')return {state:'acknowledged',revision:'5',collection:'library',target:'board',operation:'original'};
-    return {state:'uncertain',revision:'4',collection:'library',target:'board',operation:'original'};
+    if(op==='target_observed')return {format:1,collection:id(100),target:id(72),message:structuredClone(board)};
+    if(op==='rotation_publish_acknowledge')return {archived:false,publisher:null,acknowledged_slots:0,state:'acknowledged',revision:'5',collection:id(100),target:id(72),operation:id(71)};
+    return {archived:false,publisher:null,acknowledged_slots:0,state:'uncertain',revision:'4',collection:id(100),target:id(72),operation:id(71)};
   };
   editor.sync=()=>{};
   editor.reviewPublication=async()=>false;
   await RotationEditor.prototype.acknowledge.call(editor);
-  assert.equal(editor.pending.operation,'original');
+  assert.equal(editor.pending.operation,id(71));
   assert.equal(status.textContent,'Publication is not confirmed.');
   editor.reviewPublication=async()=>{
     board=structuredClone(board);board.bits[0][0]='A';return true;
   };
   await RotationEditor.prototype.acknowledge.call(editor);
-  assert.equal(editor.pending.operation,'original');
+  assert.equal(editor.pending.operation,id(71));
   assert.match(status.textContent,/Review it again/);
   assert.ok(requests.every(([operation])=>operation!=='rotation_publish_acknowledge'));
   requests.length=0;
@@ -290,24 +290,24 @@ test('Rotation publication review leaves the overlay warning until acknowledgmen
   assert.equal(editor.pending,null);
   assert.equal(status.textContent,'');
   assert.deepEqual(requests,[
-    ['rotation_publish_original',{operation:'original'}],
-    ['target_observed',{target:'board'}],
-    ['rotation_publish_original',{operation:'original'}],
-    ['target_observed',{target:'board'}],
-    ['rotation_publish_acknowledge',{operation:'original',revision:'4',confirmed:true}],
+    ['rotation_publish_original',{operation:id(71)}],
+    ['target_observed',{target:id(72)}],
+    ['rotation_publish_original',{operation:id(71)}],
+    ['target_observed',{target:id(72)}],
+    ['rotation_publish_acknowledge',{operation:id(71),revision:'4',confirmed:true}],
   ]);
 }));
 
 for(const stale of [false,true])test(`A ${stale?'stale':'verified late'} Rotation outcome ${stale?'keeps the original':'settles without another write'}`,()=>withRecordDom(async()=>{
   const {editor,items}=fixture(1),status=recordNode('p'),requests=[];
   editor.host=recordNode();editor.notice=recordNode();status.dataset.rotationStatus='';editor.notice.append(status);
-  const pending=editor.pending={operation:'original',collection:'library',target:'board'};
+  const pending=editor.pending={operation:id(71),collection:id(100),target:id(72)};
   let settled=false;
   editor.request=async op=>{
     requests.push(op);
     if(op==='target_observed'&&!settled)return {format:1,collection:pending.collection,target:pending.target,message:items[0].definition.entries[0].message};
     assert.equal(op,'rotation_publish_original');
-    return {...pending,state:settled?'completed':'uncertain',revision:settled&&!stale?'5':'4'};
+    return {...pending,archived:false,publisher:null,acknowledged_slots:0,state:settled?'completed':'uncertain',revision:settled&&!stale?'5':'4'};
   };
   editor.sync=()=>{};
   editor.reviewPublication=async()=>{settled=true;return true;};

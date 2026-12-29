@@ -192,6 +192,7 @@ export class ScheduleClient {
         &&(value.collection===undefined||validScheduleId(value.collection))&&Number.isSafeInteger(value.revision)&&value.revision>=0,
       value=>[value.request_id,value.revision,value.collection].join("/"),220);}
   get pending(){return this.writer.pending||this.localOriginals.pending;}
+  static scopeFor(note){return note?(note.physicalTarget?'physical-target':'virtual-boards'):null;}
   static pendingFor(client,scope){
     // The virtual view includes its Board ledger and installation schedules.
     // Only the matching writer can reconcile each retained operation.
@@ -1196,7 +1197,7 @@ export class SchedulePanel {
     this.workspace.update();
   }
   inlinePending(note){
-    return ScheduleClient.pendingFor(this.client,note?(note.physicalTarget?'physical-target':'virtual-boards'):null);
+    return ScheduleClient.pendingFor(this.client,ScheduleClient.scopeFor(note));
   }
   inlineAvailable(note){
     return this.scheduledMode&&!this.inlinePending(note)

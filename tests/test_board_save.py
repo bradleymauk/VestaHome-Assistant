@@ -8,10 +8,15 @@ from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
+from uuid import uuid4
 
 from custom_components.vestahome.board_save_transaction import CombinedBoardSave
 from custom_components.vestahome.board_settings_store import BoardSettingsStore
-from custom_components.vestahome.domain.board_save import BoardSaveIntent, NativeBoardSettings
+from custom_components.vestahome.domain.board_save import (
+    BoardSaveIntent,
+    NativeBoardSettings,
+    NativeEdit,
+)
 from custom_components.vestahome.domain.board_settings import BoardSettings, BoardSettingsError
 from tests.test_animation_player import SocketFreeTestLoop
 from tests.test_board_settings import MemoryStore, draft
@@ -120,6 +125,25 @@ class JournalTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.store = BoardSettingsStore(Path(self.temporary.name))
+
+    def test_target_original_reopens_by_exact_kind_owner_and_target(self):
+        owner = ("a" * 64, str(uuid4()), str(uuid4()), str(uuid4()))
+        value = intent()
+        self.store.replace_intent(None, value)
+
+        def retain(connection):
+            for kind, result in ((NativeEdit.NAME, "Retained"), (NativeEdit.VISIBILITY, False)):
+                self.store.retain_target_original(
+                    connection,
+                    {"kind": "native_" + kind.value, "owner": list(owner), kind.field: result},
+                )
+
+        self.store._run(retain, write=True)
+        reopened = BoardSettingsStore(self.store.directory)
+        for kind, result in ((NativeEdit.NAME, "Retained"), (NativeEdit.VISIBILITY, False)):
+            self.assertEqual(reopened.inspect((kind, owner)), (value.before, value, result))
+            for other in (("b" * 64, *owner[1:]), (*owner[:3], str(uuid4()))):
+                self.assertIsNone(reopened.inspect((kind, other))[2])
 
     def test_first_read_is_side_effect_free_and_clear_retains_tombstone(self):
         self.assertIsNone(self.store.load_intent())

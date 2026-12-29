@@ -5,7 +5,7 @@ import logging
 from dataclasses import dataclass, field
 from uuid import uuid4
 
-from .gateway_approvals import ApprovalError
+from .gateway_approvals import ApprovalError, check_admission
 from .gateway_authorization import GatewayAuthorizationError
 from .gateway_checkpoint_management import CheckpointManagement
 from .gateway_exchange import read_document
@@ -68,14 +68,7 @@ class GatewayManagement:
 
     def check(self, reviewer=None):
         try:
-            task = asyncio.current_task()
-            if (
-                asyncio.get_running_loop() is not self._loop
-                or self.closed
-                or task is not None
-                and task.cancelling()
-            ):
-                raise ApprovalError()
+            check_admission(self._loop, closed=self.closed)
             if reviewer is not None:
                 if type(reviewer) is not HaReviewer:
                     raise ApprovalError()

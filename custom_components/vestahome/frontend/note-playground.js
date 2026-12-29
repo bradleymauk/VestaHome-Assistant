@@ -1,5 +1,5 @@
 import {operationUuid} from './operation-uuid.js';
-import {noteBoardIdentity,VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,readCurrentNote,readNoteSnapshot} from './note-board-settings.js';
+import {noteBoardIdentity,noteSnapshotFrame,VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,readCurrentNote,readNoteSnapshot} from './note-board-settings.js';
 import {Draft} from './editor.js';
 import {sha256} from './sha256.js';
 import {captureBrowserAuthority} from './record-read-scope.js';
@@ -55,7 +55,7 @@ export class NotePlayground {
   get canCopy() {return Boolean(this.visibleSnapshot);}
   get currentFrame(){
     const snapshot=this.visibleSnapshot;
-    return snapshot&&{version:1,rows:3,columns:15,bits:Array.from({length:3},(_,row)=>snapshot.bits.slice(row*15,(row+1)*15))};
+    return snapshot&&noteSnapshotFrame(snapshot.bits);
   }
 
   captureAdmission(hass) {

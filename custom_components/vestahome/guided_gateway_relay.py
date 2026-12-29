@@ -7,6 +7,7 @@ import re
 
 from .connected_library_wire import is_gateway_preview_request
 from .gateway_client_frame import read_resume
+from .gateway_pairing_json import _pairs
 from .gateway_reconciliation import read_document
 from .guided_gateway_websocket import MAX_MESSAGE_BYTES
 from .refresh_changes import PAIRED_SCOPES
@@ -18,19 +19,10 @@ _ACK = "vestahome/observe_ack"
 _COMMAND_SECONDS = 15
 
 
-def _unique(pairs):
-    result = {}
-    for name, value in pairs:
-        if name in result:
-            raise ValueError("Duplicate gateway field")
-        result[name] = value
-    return result
-
-
 def _document(raw):
     if type(raw) is not str or not 0 < len(raw.encode("utf-8")) <= MAX_MESSAGE_BYTES:
         raise ValueError("Invalid gateway document")
-    value = json.loads(raw, object_pairs_hook=_unique)
+    value = json.loads(raw, object_pairs_hook=_pairs)
     if type(value) is not dict:
         raise ValueError("Invalid gateway document")
     return value

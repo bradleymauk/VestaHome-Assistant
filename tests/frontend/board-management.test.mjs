@@ -179,10 +179,21 @@ test('Physical Edit keeps read-only identity in header metadata and feedback bes
 test('Address check feedback distinguishes success and failure and clears on editing',()=>dom(async()=>{
   const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));panel.editing='physical';panel.draw();
   const editor=panel.editorDialog,footer=editor.children.find(node=>node.tagName==='footer'),feedback=footer.children[0],input=panel.fields.get('physical').origin,board=panel.snapshot.boards[0];
-  input.value='http://synthetic.invalid';panel.workspace.hass.callWS=async()=>({});await panel.checkAddress(board,input.value,feedback);
+  input.value='board.local';const plug=editor.querySelectorAll('button').find(button=>Object.hasOwn(button.dataset,'setupDiscover'));
+  const success={entry_id:board.entry_id,tested_origin:input.value};
+  panel.workspace.hass.callWS=async request=>{assert.deepEqual(JSON.parse(request.settings),{entry_id:board.entry_id,origin:'board.local'});return success;};
+  await plug.onclick();
   assert.match(feedback.className,/success/);assert.equal(feedback.role,'status');assert.ok(feedback.textContent);
-  panel.workspace.hass.callWS=async()=>{throw Error('synthetic failure');};await panel.checkAddress(board,input.value,feedback);
-  assert.match(feedback.className,/error/);assert.equal(feedback.role,'alert');assert.equal(input['aria-invalid'],'true');
+  for(const code of ['invalid_origin','address_unreachable']){
+    panel.workspace.hass.callWS=async()=>{throw {code};};await plug.onclick();
+    assert.match(feedback.className,/error/);assert.equal(feedback.role,'alert');assert.equal(input['aria-invalid'],'true');
+    assert.ok(editor.querySelectorAll('small').some(node=>node.textContent===T.setupErrors[code]));
+    assert.equal(input.value,'board.local');assert.equal(input.focused,true);assert.equal(panel.client.uncertain,false);
+  }
+  for(const stale of [{...success,tested_origin:'other.local'},{...success,entry_id:'other'},{}]){
+    panel.workspace.hass.callWS=async()=>stale;await plug.onclick();
+    assert.equal(feedback.textContent,T.addressCheckFailed);
+  }
   editor.children.find(node=>(node.className||'').includes('settings-board-editor-fields')).emit('input');assert.equal(feedback.textContent,'');assert.match(feedback.className,/muted/);
 }));
 
@@ -731,15 +742,15 @@ test('Reconfigure leaves stored key blank; only explicit input is submitted and 
 }));
 
 test('Physical setup stages full details before explicit authentication and clears secrets on back',()=>dom(async()=>{
-  const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const calls=[];panel.workspace.hass.callApi=async(...args)=>{calls.push(args);const input=args[2];return input.action==='check_address'?{type:'form',flow_id:'flow-a',step_id:'board',data_schema:Object.entries(input).map(([name,value])=>({name,default:value})),description_placeholders:{address_checked_origin:input.origin}}:{type:'create_entry'};};panel.open=async()=>{};
+  const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const calls=[];panel.workspace.hass.callApi=async(...args)=>{calls.push(args);const input=args[2];return input.action==='check_address'?{type:'form',flow_id:'flow-a',step_id:'board',data_schema:Object.entries(input).map(([name,value])=>({name,default:value})),description_placeholders:{address_checked_origin:input.origin,tested_origin:input.origin}}:{type:'create_entry'};};panel.open=async()=>{};
   const actions=panel.native;actions.hass=panel.workspace.hass;actions.show({type:'form',flow_id:'flow-a',step_id:'board',data_schema:[{name:'board_id',default:'synthetic-board-id'},{name:'origin',default:'http://synthetic.invalid'}]},null);
   const dialog=actions.dialog,buttons=dialog.querySelectorAll('button'),form=dialog.querySelectorAll('form')[0],local=buttons.find(button=>button.textContent===T.localApi),back=buttons.find(button=>button.textContent===T.back);
-  assert.equal(T.back,'back');assert.equal(T.next,'next');assert.equal(form.hidden,true);assert.equal(buttons.find(button=>button.dataset.setupUnavailable==='true').disabled,true);local.onclick();assert.equal(form.children[0].hidden,false);assert.equal(form.children[1].hidden,true);assert.deepEqual(calls,[]);
+  assert.equal(T.back,'back');assert.equal(T.next,'next');assert.equal(form.hidden,true);assert.equal(buttons.find(button=>button.dataset.setupUnavailable==='true').disabled,true);local.onclick();assert.equal(form.hidden,false);assert.ok(!form.querySelectorAll('input').some(field=>field.type==='password'));assert.deepEqual(calls,[]);
   const next=buttons.find(button=>button.textContent===T.next),name=form.querySelectorAll('input').find(field=>field.maxLength===100);name.value='Studio';
   await next.onclick();assert.equal(actions.setupStage,'authentication');assert.equal(calls[0][2].action,'check_address');assert.equal(calls[0][2].name,'Studio');
   actions.key.value='throw-away-synthetic';actions.dialog.querySelectorAll('button').find(button=>button.textContent===T.back).onclick();assert.equal(actions.key.value,'');assert.equal(actions.setupStage,'details');
   await actions.dialog.querySelectorAll('button').find(button=>button.textContent===T.next).onclick();assert.equal(calls.length,2);
-  const current=actions.dialog.querySelectorAll('form')[0],existing=current.children[1].querySelectorAll('input').find(field=>field.type==='checkbox');
+  const current=actions.dialog.querySelectorAll('form')[0],existing=current.querySelectorAll('input').find(field=>field.type==='checkbox');
   existing.checked=true;existing.onchange();actions.secretFields[0].value='synthetic-token';actions.key.value='explicit-synthetic';await actions.dialog.querySelectorAll('button').find(button=>button.className==='primary').onclick();assert.deepEqual(calls[2],['POST','config/config_entries/flow/flow-a',{origin:'http://synthetic.invalid',name:'Studio',appearance:'Black',special_bit:'Heart',area_id:'',polling:true,board_id:'SYNTHETIC-BOARD-ID',enablement_token:'synthetic-token',api_key:'explicit-synthetic'}]);assert.equal(actions.key,null);
 }));
 
@@ -761,6 +772,108 @@ test('Authentication labels and setup errors use the generated AppText pin',()=>
   assert.equal(T.setupErrors.invalid_response,T.verificationFailed);
 });
 
+for(const product of ['Note','Flagship'])test(product+' setup sends only supported fields for the plug, Next and authentication',()=>dom(async()=>{
+  const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));
+  const actions=panel.native,calls=[],origin='board.local',resolved='http://board.local:7000';
+  const details={board_id:'TEST-42',origin,name:'Studio',appearance:'Black',area_id:'',polling:true,...(product==='Note'?{}:{special_bit:'Degree'})};
+  const response=(data,checked=false)=>({type:'form',flow_id:'flow-physical',step_id:'board',
+    description_placeholders:{configuration_product:product,tested_origin:origin,...(checked?{address_checked_origin:resolved}:{})},
+    data_schema:Object.entries(data).map(([name,value])=>({name,default:value}))});
+  actions.hass=panel.workspace.hass;actions.setupStage='details';
+  panel.workspace.hass.callApi=async(_method,_url,input)=>{
+    calls.push(input);
+    return input.action?response({...details,origin:resolved},input.action==='check_address'):{type:'create_entry'};
+  };
+  panel.open=async()=>{};actions.show(response(details),null);
+  const buttons=()=>actions.dialog.querySelectorAll('button'),inputs=()=>actions.dialog.querySelectorAll('input');
+  assert.ok(!inputs().some(field=>field.type==='password'));
+  await buttons().find(button=>Object.hasOwn(button.dataset,'setupDiscover')).onclick();
+  assert.deepEqual(calls[0],{board_id:'',origin,action:'test_address'});assert.equal(actions.setupStage,'details');
+  const address=inputs().find(field=>field.maxLength===2048);
+  assert.equal(address.value,origin);
+  const feedback=actions.dialog.querySelectorAll('p').find(node=>node.className.includes('board-action-feedback'));
+  assert.match(feedback.className,/success/);
+  assert.equal(feedback.textContent,T.addressResponding);
+  address.emit('input');assert.equal(feedback.textContent,'');
+  await buttons().find(button=>button.textContent===T.next).onclick();
+  assert.deepEqual(calls[1],{...details,action:'check_address'});
+  assert.equal(actions.setupStage,'authentication');assert.ok(!inputs().some(field=>field.maxLength===100));
+  assert.equal(inputs().filter(field=>field.type==='password').length,2);
+  actions.key.value='synthetic-token';actions.key.oninput();
+  await buttons().find(button=>button.className==='primary').onclick();
+  assert.deepEqual(calls[2],{...details,origin:resolved,enablement_token:'synthetic-token'});
+  assert.equal(calls.length,3);assert.equal(actions.dialog,null);
+}));
+
+for(const product of ['Note','Flagship'])for(const action of ['test_address','check_address']){
+  test(product+' '+action+' retains the edited draft after invalid_origin and submits only the correction',()=>dom(async()=>{
+    const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));
+    const actions=panel.native,calls=[],origin='http://192.0.2.45/invalid-path';
+    const details={board_id:'TEST-42',name:'Studio',origin,appearance:'White',polling:false,area_id:'studio',
+      ...(product==='Flagship'?{special_bit:'Degree'}:{})};
+    const response=(data,extra={})=>({type:'form',step_id:'board',flow_id:'address-review',
+      description_placeholders:{configuration_product:product},data_schema:Object.entries(data).map(([name,value])=>({name,default:value})),...extra});
+    actions.hass=panel.workspace.hass;actions.setupStage='details';
+    actions.hass.callApi=async(_method,_url,input)=>{
+      calls.push(input);
+      if(calls.length===1)return response({origin:'',board_id:'',name:'Vestaboard '+product},{errors:{origin:'invalid_origin'}});
+      const normalized='http://192.0.2.45:7000';
+      return response({...details,origin:normalized},{description_placeholders:{configuration_product:product,tested_origin:'192.0.2.45',address_checked_origin:normalized}});
+    };
+    actions.show(response({...details,name:'Unedited',board_id:'',origin:''}),null);
+    const fields=()=>actions.dialog.querySelectorAll('input'),find=max=>fields().find(input=>input.maxLength===max);
+    const buttons=()=>actions.dialog.querySelectorAll('button');
+    find(100).value=details.name;find(128).value=details.board_id;find(2048).value=origin;
+    await buttons().find(b=>action==='test_address'?Object.hasOwn(b.dataset,'setupDiscover'):b.textContent===T.next).onclick();
+    assert.deepEqual(calls,[action==='test_address'?{board_id:'',origin,action}:{...details,action}]);
+    assert.equal(find(2048).value,origin);assert.equal(find(2048).disabled,false);
+    assert.equal(find(2048)['aria-invalid'],'true');assert.equal(find(128).value,details.board_id);
+    assert.equal(find(100).value,details.name);assert.equal(actions.setupStage,'details');
+    assert.ok(!fields().some(field=>field.type==='password'));assert.equal(panel.client.uncertain,false);
+    find(2048).value='192.0.2.45';
+    await buttons().find(b=>b.textContent===T.next).onclick();
+    assert.deepEqual(calls[1],{...details,origin:'192.0.2.45',action:'check_address'});
+    assert.equal(calls.length,2);assert.equal(actions.setupStage,'authentication');
+  }));
+}
+
+test('Add plug works before Board ID, ignores a replaced address and refuses an unrelated result',()=>dom(async()=>{
+  const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));
+  const actions=panel.native;actions.hass=panel.workspace.hass;actions.setupStage='details';
+  const start={type:'form',step_id:'board',flow_id:'incomplete',data_schema:[{name:'origin',default:'board.local'}]};
+  actions.show(start,null);
+  const dialog=actions.dialog,address=dialog.querySelectorAll('input').find(node=>node.maxLength===2048);
+  const plug=dialog.querySelectorAll('button').find(button=>Object.hasOwn(button.dataset,'setupDiscover'));
+  const pending=deferred(),sent=[];
+  actions.hass.callApi=async(_method,_url,request)=>{sent.push(request);return pending.promise;};
+  const check=plug.onclick();assert.equal(address.disabled,true);
+  assert.deepEqual(sent,[{board_id:'',origin:'board.local',action:'test_address'}]);
+  address.value='replacement.local';
+  pending.resolve({...start,description_placeholders:{tested_origin:'board.local'}});await check;
+  const feedback=dialog.querySelectorAll('p').find(node=>node.className.includes('board-action-feedback'));
+  assert.equal(feedback.textContent,'');assert.equal(address.disabled,false);
+  await plug.onclick();
+  assert.equal(feedback.textContent,T.addressCheckFailed);
+  assert.equal(actions.setupStage,'details');assert.equal(address.value,'replacement.local');
+  assert.equal(panel.client.uncertain,false);
+}));
+
+test('A failed address preflight retains an editable draft without claiming an uncertain write',()=>dom(async()=>{
+  const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));
+  const actions=panel.native;actions.hass=panel.workspace.hass;actions.setupStage='details';
+  const calls=[];actions.hass.callApi=async(_method,_url,input)=>{calls.push(input.action);throw new Error('synthetic');};
+  actions.show({type:'form',flow_id:'flow-rejected',step_id:'board',description_placeholders:{configuration_product:'Note'},
+    data_schema:[{name:'board_id',default:'TEST-42'},{name:'origin',default:'192.0.2.45'}]},null);
+  const dialog=actions.dialog,buttons=dialog.querySelectorAll('button'),fields=dialog.querySelectorAll('input');
+  for(const button of [buttons.find(b=>Object.hasOwn(b.dataset,'setupDiscover')),buttons.find(b=>b.textContent===T.next)]){
+    await button.onclick();
+    assert.equal(actions.dialog,dialog);assert.equal(actions.setupStage,'details');assert.ok(!panel.client.uncertain);
+    assert.equal(fields.find(field=>field.maxLength===2048).disabled,false);
+    assert.ok(dialog.querySelectorAll('p').some(node=>node.textContent===T.addressCheckFailed));
+  }
+  assert.deepEqual(calls,['test_address','check_address']);
+}));
+
 test('Details Next submits a bare app hostname without secrets and waits for its checked native reply',()=>dom(async()=>{
   const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const wait=deferred(),calls=[];
   panel.workspace.hass.callApi=async(...args)=>{calls.push(args);return wait.promise;};
@@ -770,7 +883,7 @@ test('Details Next submits a bare app hostname without secrets and waits for its
   origin.value='vestaboard-7130424b.local';const next=actions.dialog.querySelectorAll('button').find(button=>button.textContent===T.next);
   const operation=next.onclick();assert.equal(actions.setupStage,'details');assert.equal(origin.disabled,true);await next.onclick();assert.equal(calls.length,1);
   assert.equal(calls[0][2].origin,'vestaboard-7130424b.local');assert.equal(calls[0][2].action,'check_address');assert.equal(Object.hasOwn(calls[0][2],'api_key'),false);assert.equal(Object.hasOwn(calls[0][2],'enablement_token'),false);
-  wait.resolve({type:'form',flow_id:'flow-check',step_id:'board',data_schema:[{name:'board_id',default:'synthetic-board-id'},{name:'origin',default:'http://vestaboard-7130424b.local:7000'}],description_placeholders:{address_checked_origin:'http://vestaboard-7130424b.local:7000'}});
+  wait.resolve({type:'form',flow_id:'flow-check',step_id:'board',data_schema:[{name:'board_id',default:'synthetic-board-id'},{name:'origin',default:'http://vestaboard-7130424b.local:7000'}],description_placeholders:{tested_origin:origin.value,address_checked_origin:'http://vestaboard-7130424b.local:7000'}});
   await operation;assert.equal(actions.setupStage,'authentication');assert.equal(actions.key.value,'');
 }));
 
@@ -779,7 +892,7 @@ test('Failed or mismatched address checks retain Details and never offer activat
     const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const actions=panel.native;actions.hass=panel.workspace.hass;actions.setupStage='details';
     actions.show({type:'form',flow_id:'flow-check',step_id:'board',data_schema:[{name:'board_id',default:'synthetic-board-id'},{name:'origin',default:'http://board.local:7000'}],
       ...(invalid?{description_placeholders:{address_checked_origin:'http://other.local:7000'}}:{errors:{origin:'address_unreachable'}})},null);
-    assert.equal(actions.setupStage,'details');const form=actions.dialog.querySelectorAll('form')[0];assert.equal(form.children[1].hidden,true);
+    assert.equal(actions.setupStage,'details');const form=actions.dialog.querySelectorAll('form')[0];assert.ok(!form.querySelectorAll('input').some(field=>field.type==='password'));
     if(!invalid)assert.ok(actions.dialog.querySelectorAll('p').some(node=>node.textContent===T.setupErrors.address_unreachable));
   }
 }));
@@ -865,7 +978,7 @@ test('Uncertain activation aborts the wizard and blocks further changes until re
 test('Setup field failures return to editable details and unknown error codes are never echoed',()=>dom(()=>{
   const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const actions=panel.native;actions.hass=panel.workspace.hass;actions.setupStage='authentication';actions.setupExisting=true;
   actions.show({type:'form',flow_id:'flow-error',step_id:'board',data_schema:[{name:'board_id',default:'synthetic-board-id'},{name:'origin',default:'http://synthetic.invalid'}],errors:{area_id:'invalid_area'}},null);
-  const form=actions.dialog.querySelectorAll('form')[0];assert.equal(form.children[0].hidden,false);assert.equal(form.children[1].hidden,true);assert.equal(form.querySelectorAll('select')[0]['aria-invalid'],'true');assert.ok(actions.dialog.querySelectorAll('p').some(node=>node.textContent===T.setupErrors.invalid_area));
+  const form=actions.dialog.querySelectorAll('form')[0];assert.equal(form.hidden,false);assert.ok(!form.querySelectorAll('input').some(field=>field.type==='password'));assert.equal(form.querySelectorAll('select')[0]['aria-invalid'],'true');assert.ok(actions.dialog.querySelectorAll('p').some(node=>node.textContent===T.setupErrors.invalid_area));
   actions.show({type:'form',flow_id:'flow-error',step_id:'board',errors:{base:'__proto__'}},null);assert.ok(actions.dialog.querySelectorAll('p').some(node=>node.textContent===T.setupFailed));
 }));
 

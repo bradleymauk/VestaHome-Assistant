@@ -95,7 +95,7 @@ class LibraryServiceTests(unittest.IsolatedAsyncioTestCase):
 
         await self.start()
         self.service._schedules = NS(
-            read_active_targets=lambda _targets: dict(state="ready", entries=[])
+            read_native_targets=lambda _targets, *, status: dict(state="ready", entries=[])
         )
         owner = NS(service=self.service, _stop_task=None, connected_schedules=None)
         reader = NativeRead(NS(data={"vestahome_library": owner}))
@@ -110,15 +110,17 @@ class LibraryServiceTests(unittest.IsolatedAsyncioTestCase):
             (await self.service._read(self.store.validate_startup)).collection_id,
             self.service._startup_collection,
         )
-        self.service._schedules.read_active_targets = lambda _targets: dict(state="unavailable")
+        self.service._schedules.read_native_targets = lambda _targets, *, status: dict(
+            state="unavailable"
+        )
         with self.assertRaisesRegex(LibraryError, "native_metadata_unavailable"):
             await reader.schedules(active_for={"synthetic"})
         self.assertEqual(self.service.state, "ready")
 
-        def corrupt_snapshot(_targets):
+        def corrupt_snapshot(_targets, *, status):
             raise LibraryStorageError("invalid_library_store")
 
-        self.service._schedules.read_active_targets = corrupt_snapshot
+        self.service._schedules.read_native_targets = corrupt_snapshot
         with self.assertRaisesRegex(LibraryStorageError, "invalid_library_store"):
             await reader.schedules(active_for={"synthetic"})
         self.assertEqual(

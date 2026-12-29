@@ -6,7 +6,7 @@ from contextlib import ExitStack
 from threading import Lock
 from weakref import WeakValueDictionary
 
-from .gateway_approvals import ApprovalError
+from .gateway_approvals import ApprovalError, check_admission
 from .gateway_commit_checkpoint import CommitCheckpoint
 from .gateway_commit_fence import CommitFence
 from .gateway_identity import ExpectedCheckpoint
@@ -38,7 +38,7 @@ class GuardedLedgerHost:
         self.checkpoints, self.ledger, self.coordinator = checkpoints, ledger, coordinator
         self.execute, self.owner, self.retire_grants = execute, owner, retire_grants
         self._loop = asyncio.get_running_loop()
-        self._record = self._initial_review = self._pending = self._fence = None
+        self._record = self._pending = self._fence = None
         self._generation = 0
         self._closed = False
         self._deadline = None
@@ -53,16 +53,7 @@ class GuardedLedgerHost:
         return self._pending is not None and not self._pending.done()
 
     def _check(self):
-        try:
-            task = asyncio.current_task()
-            if (
-                asyncio.get_running_loop() is not self._loop
-                or self._closed
-                or (task is not None and task.cancelling())
-            ):
-                raise ApprovalError()
-        except RuntimeError:
-            raise ApprovalError() from None
+        check_admission(self._loop, closed=self._closed)
 
     def expected(self):
         """Unknown/mutating/prepared state is unavailable, never fresh absence."""
@@ -75,11 +66,6 @@ class GuardedLedgerHost:
             raise ApprovalError()
         return record.checkpoint
 
-    def review_initial(self, checkpoint):
-        self.expected()
-        self._initial_review = self._record.seed(checkpoint)
-        return self._initial_review
-
     def capture_record(self):
         """Pin cached management metadata; it is not a validated grant expectation."""
         self._check()
@@ -87,18 +73,9 @@ class GuardedLedgerHost:
             raise ApprovalError()
         return self._record, self._generation
 
-    async def confirm_initial(self, review):
-        """Explicit exact host review only; never infer first use from missing files."""
-        self.expected()
-        captured, self._initial_review = self._initial_review, None
-        if captured is None or review is not captured:
-            raise ApprovalError()
-        expected = self._record
-        return await self._run(lambda: self.checkpoints.save(expected, captured))
-
     def _retire(self):
         self._generation += 1
-        self._record = self._initial_review = None
+        self._record = None
         if self._fence is not None:
             self._fence.retire()
 

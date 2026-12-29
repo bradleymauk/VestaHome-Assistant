@@ -5,7 +5,6 @@ import {LibraryContextMenu} from './library-context-menu.js';
 import {LIBRARY_SAVE_ICON,libraryChevron} from './library-icons.js';
 import {libraryDragPreview} from './library-layout.js';
 import {inlineScheduleControls,defaultScheduleLocal} from './schedule-panel.js';
-import {ROTATION_COLOR_FIELD_ID} from './rotation-blank-source.js';
 import {libraryWriteBlocked} from './record-read-scope.js';
 // Rehost product controls rather than duplicating timing, publication or state.
 export class RotationComposerLayout{
@@ -36,6 +35,7 @@ export class RotationComposerLayout{
     for(const selector of ['[data-move-occurrence-left]','[data-move-occurrence-right]','[data-remove-rotation-occurrence]'])q(selector).hidden=true;
     const add=buttonFamily(q('[data-add-rotation-board]'),'Icon');
     this.addSource=add;this.setAddSourceMode(null);
+    add.onclick=()=>editor.add();
     const addRow=add.parentElement;
     addRow.classList.remove('rotation-actions');addRow.classList.add('rotation-add-action');
     this.clear=buttonFamily(q('[data-new]'),'Secondary');this.clear.textContent='clear';this.clear.setAttribute('aria-label','Clear rotation editor');this.clear.hidden=true;captionRow.append(this.clear,caption);
@@ -51,21 +51,24 @@ export class RotationComposerLayout{
     // disabled-action tooltips, outside the scrolling/overlapping layout.
     this.minimum.hidden=true;this.minimum.className='sr-only';this.minimum.id='rotation-minimum-help';
     editor.host.replaceChildren(body,this.minimum);this.footer=footer;footer.hidden=true;const libraryFooter=editor.owner.library.querySelector('footer');libraryFooter.insertBefore(footer,libraryFooter.firstChild);
-    const source=event=>{if(!editor.boardsNav.open)return null;const row=event.target.closest('[data-item]');return row&&(editor.sourceEntries??editor.owner.pageEntries)?.some(item=>item.id===row.dataset.item)&&row.dataset.item!==ROTATION_COLOR_FIELD_ID?{row,id:row.dataset.item,kind:'source'}:null;};
+    const source=event=>{
+      const row=event.target.closest('[data-item]'),review=row&&!row.disabled&&editor.reviewSource(row.dataset.item);
+      return review?{row,id:row.dataset.item,kind:'source',review}:null;
+    };
     const destination=event=>{const row=event.target.closest('[data-occurrence]');return row&&carousel.contains(row)&&editor.entries.some(entry=>entry.id===row.dataset.occurrence)?{row,id:row.dataset.occurrence,kind:'occurrence'}:null;};
     const current=target=>{
       if(!target||!editor.active||!editor.owner.library.open||target.epoch!==editor.epoch||this.occurrenceBlocked(target))return false;
-      const resolve=target.kind==='source'?source:destination;
-      return resolve({target:target.row})?.id===target.id;
+      if(target.kind==='source')return target.review.current()&&target.row.dataset.item===target.id;
+      return destination({target:target.row})?.id===target.id;
     };
     this.menu=new LibraryContextMenu({workspace:editor.owner.workspace,surface:editor.owner.library,canRestore:current,
       choose:action=>{
         const target=this.menu.target;this.menu.close(false);if(!current(target))return;
-        if(action==='add')return editor.add(target.id);
+        if(action==='add')return editor.add(target.id,target.review);
         if(action==='remove')editor.removeOccurrence(target.id);
       }});
     editor.owner.library.addEventListener('contextmenu',event=>{const target=destination(event)||source(event);if(!target||this.occurrenceBlocked(target))return;event.preventDefault();event.stopPropagation();this.menu.show({...target,epoch:editor.epoch},[{action:target.kind==='source'?'add':'remove',label:target.kind==='source'?ROTATION_LABELS.AddOccurrence:ROTATION_LABELS.RemoveOccurrence}],event)?.focus();},true);
-    editor.owner.library.addEventListener('dblclick',event=>{const target=destination(event)||source(event);if(!target||this.occurrenceBlocked(target))return;event.preventDefault();event.stopPropagation();if(target.kind==='source')return editor.add(target.id);editor.removeOccurrence(target.id);},true);
+    editor.owner.library.addEventListener('dblclick',event=>{const target=destination(event)||source(event);if(!target||this.occurrenceBlocked(target))return;event.preventDefault();event.stopPropagation();if(target.kind==='source')return editor.add(target.id,target.review);editor.removeOccurrence(target.id);},true);
     carousel.addEventListener('keydown',event=>{if(this.localDraftBlocked()||event.isComposing||event.repeat||event.ctrlKey||event.metaKey||event.shiftKey)return;const target=destination(event);if(!target)return;if(event.key==='Delete'){event.preventDefault();event.stopPropagation();editor.removeOccurrence(target.id);}else if(event.altKey&&['ArrowLeft','ArrowRight'].includes(event.key)){event.preventDefault();event.stopPropagation();editor.moveOccurrence(target.id,event.key==='ArrowLeft'?-1:1);}},true);
     this.installDrag();
   }
@@ -88,7 +91,7 @@ export class RotationComposerLayout{
       const source=editor.dragOccurrence,board=editor.dragSource,row=event.target.closest('[data-occurrence]'),after=row?.dataset.dropPosition==='after',target=row?.dataset.occurrence;
       const occurrence=event.dataTransfer.getData('text/vestahome-occurrence'),id=event.dataTransfer.getData('text/vestahome-board');this.clearDrag();
       if(source&&occurrence===editor.scope+':'+source&&target&&source!==target){const index=editor.entries.findIndex(entry=>entry.id===source);if(index<0)return;const [entry]=editor.entries.splice(index,1),destination=editor.entries.findIndex(entry=>entry.id===target);if(destination<0){editor.entries.splice(index,0,entry);return;}editor.entries.splice(destination+(after?1:0),0,entry);editor.selected=entry.id;editor.render();}
-      else if(board&&id===board)return editor.add(id);
+      else if(board&&id===board.source.id&&board.current())return editor.add(id,board);
     };
     editor.owner.library.addEventListener('dragend',()=>this.clearDrag());
     editor.owner.library.addEventListener('keydown',event=>{if(event.key==='Escape')this.clearDrag();},true);

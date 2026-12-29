@@ -74,8 +74,7 @@ class ConnectedCalendarReadTests(ConnectedLibraryFixture, unittest.IsolatedAsync
                 | {
                     "id": board,
                     "target_id": VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
-                    "message": encode(NoteMessage.blank()),
-                    "options": {},
+                    "content_kind": "board",
                     "ownership": {"private": True},
                 }
             ],
@@ -84,7 +83,7 @@ class ConnectedCalendarReadTests(ConnectedLibraryFixture, unittest.IsolatedAsync
                 | {
                     "id": rotation,
                     "target_id": VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
-                    "message": {"kind": "rotation"},
+                    "content_kind": "rotation",
                 },
             ],
         }
@@ -98,7 +97,7 @@ class ConnectedCalendarReadTests(ConnectedLibraryFixture, unittest.IsolatedAsync
         start = datetime(2026, 11, 25, tzinfo=UTC)
         end = start + timedelta(days=1)
         with (
-            patch.object(self.store, "read_active_virtual_note", return_value=ledger) as scoped,
+            patch.object(self.store, "read_native_targets", return_value=ledger) as scoped,
             patch.object(self.store, "snapshot", side_effect=AssertionError("full Schedule read")),
         ):
             rows = await calendar_events(hass, NOTE_HISTORY_TARGET, start, end)
@@ -109,9 +108,9 @@ class ConnectedCalendarReadTests(ConnectedLibraryFixture, unittest.IsolatedAsync
                 },
                 {(board, True, None), (rotation, False, "rotation")},
             )
-            physical = await calendar_events(hass, "synthetic", start, end)
-            self.assertEqual(len(physical), 1)
-            scoped.assert_called_once_with()
+            scoped.assert_called_once_with(
+                {VIRTUAL_NOTE_PLAYBACK_TARGET_ID: NOTE_HISTORY_TARGET}, status=False
+            )
 
             original = self.library.service._read
 
@@ -181,7 +180,13 @@ class ConnectedCalendarReadTests(ConnectedLibraryFixture, unittest.IsolatedAsync
         before = self.store.path.read_bytes()
         hass = NS(data={"vestahome_library": self.library, STORAGE_KEY: note})
         end = start + timedelta(days=1)
-        with patch.object(self.store, "snapshot", side_effect=AssertionError("full Schedule read")):
+        with (
+            patch.object(self.store, "snapshot", side_effect=AssertionError("full Schedule read")),
+            patch(
+                "custom_components.vestahome.schedule_rows._decode_row",
+                side_effect=AssertionError("Calendar opened an occurrence definition"),
+            ),
+        ):
             self.assertEqual(
                 (await NativeRead(hass).note_schedule_status())[2:],
                 (start + timedelta(hours=11), False, None),
@@ -219,11 +224,11 @@ class ConnectedCalendarReadTests(ConnectedLibraryFixture, unittest.IsolatedAsync
         with (
             patch.object(self.store, "snapshot", side_effect=AssertionError("full schedule read")),
             patch.object(
-                self.store, "read_active_targets", wraps=self.store.read_active_targets
+                self.store, "read_native_targets", wraps=self.store.read_native_targets
             ) as read,
         ):
             result = await calendar_events(hass, "synthetic", start, start + timedelta(days=1))
-            read.assert_called_once_with({BOARD: "synthetic"})
+            read.assert_called_once_with({BOARD: "synthetic"}, status=False)
         self.assertEqual(len(result), 2)
         self.assertTrue(result[0]["uid"].startswith(public + ":"))
         self.assertEqual(result[0]["start"], start + timedelta(hours=12))

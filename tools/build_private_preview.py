@@ -65,6 +65,7 @@ MODULES = (
     "bundled-source-identities.js",
     "rotation-commands.js",
     "rotation-editor.js",
+    "rotation-publication-receipt.js",
     "rotation-receipt.js",
     "rotation-lifecycle.js",
     "rotation-blank-source.js",

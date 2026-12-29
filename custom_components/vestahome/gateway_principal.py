@@ -8,6 +8,7 @@ import asyncio
 import math
 import time
 
+from .gateway_approvals import check_admission
 from .gateway_authorization import GatewayAuthorizationError, _identity
 
 
@@ -164,13 +165,10 @@ class HaPrincipal:
     def check(self):
         """No await between this check and a loop-owned protected boundary."""
         try:
-            task = asyncio.current_task()
+            check_admission(self._loop, closed=not self._active)
             connection, user, token = self._connection, self._user, self._token
             if (
-                not self._active
-                or asyncio.get_running_loop() is not self._loop
-                or (task is not None and task.cancelling())
-                or self._is_current(self._owner) is not True
+                self._is_current(self._owner) is not True
                 or self._hass.auth is not self._auth
                 or (
                     self._socket_bound

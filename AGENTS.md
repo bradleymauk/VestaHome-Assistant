@@ -1,8 +1,9 @@
 # VestaHome Assistant contributor instructions
 
-For a requested cross-product consolidation pass, maintainers with access
-should follow `docs/CONSOLIDATION_DIRECTIVE.md` in the VestaHome parent
-checkout. Keep internal review evidence and planning in private tracking.
+For a requested cross-product architecture audit, maintainers with access
+should start with `docs/MASTER_ARCHITECTURE_AUDIT.md` in the VestaHome parent
+checkout. Follow its `docs/CONSOLIDATION_DIRECTIVE.md` for implementation.
+Keep internal review evidence and planning in private tracking.
 Standalone Assistant contributions follow the instructions here.
 
 Read README.md, docs/DEVELOPMENT.md, docs/ARCHITECTURE.md, and TODO.md before changes.

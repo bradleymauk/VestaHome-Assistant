@@ -9,7 +9,7 @@ from pathlib import Path
 from threading import Lock
 from weakref import WeakValueDictionary
 
-from .gateway_approvals import ApprovalError
+from .gateway_approvals import ApprovalError, check_admission
 from .gateway_identity import ExpectedCheckpoint
 from .gateway_ledger_store import LedgerStore
 
@@ -84,16 +84,7 @@ class CoordinatorOwner:
         return CoordinatorReadLease(self, identity, self._generation)
 
     def _check(self):
-        try:
-            task = asyncio.current_task()
-            if (
-                asyncio.get_running_loop() is not self._loop
-                or self.closed
-                or (task is not None and task.cancelling())
-            ):
-                raise ApprovalError()
-        except RuntimeError:
-            raise ApprovalError() from None
+        check_admission(self._loop, closed=self.closed)
 
     def _expectation(self):
         self._check()

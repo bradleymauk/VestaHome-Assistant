@@ -6,6 +6,13 @@ import {boardFeedback} from './board-feedback.js';
 
 const id=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value);
 const failed=()=>new Error(T.setupFailed);
+function setupErrorText(result){
+  const messages=Object.values(result.errors||{}).map(code=>{
+    if(code==='board_type_mismatch'&&result.description_placeholders?.configuration_product==='Note')return T.noteTypeMismatch;
+    return Object.hasOwn(T.setupErrors,code)?T.setupErrors[code]:T.setupFailed;
+  });
+  return [...new Set(messages)].join(' ');
+}
 export class BoardNativeActions {
   constructor(panel){this.panel=panel;this.generation=0;this.busy=false;this.flowId=null;}
   active(generation,connection){return generation===this.generation&&this.panel.settings.dialog.open&&this.panel.workspace.isConnected&&connection===this.panel.workspace.hass?.connection;}
@@ -30,15 +37,62 @@ export class BoardNativeActions {
     if(!this.flowId||(result.handler!==undefined&&result.handler!=='vestahome'))throw failed();
     if(!this.dialog){this.dialog=document.createElement('dialog');this.dialog.className='board-connection-dialog';this.panel.workspace.shadowRoot.append(this.dialog);this.dialog.addEventListener('cancel',event=>{if(event.target!==this.dialog)return;event.preventDefault();if(!this.busy)this.close();});}
     const dialog=this.dialog;dialog.dataset.setupTypes=String(result.type==='menu');dialog.replaceChildren();const title=document.createElement('h2');title.textContent=T.setup;dialog.append(title);
-    const content=document.createElement('div'),error=document.createElement('p'),footer=document.createElement('footer'),cancel=document.createElement('button');boardFeedback(error,'','error');error.textContent=[...new Set(Object.values(result.errors||{}).map(code=>code==='board_type_mismatch'&&result.description_placeholders?.configuration_product==='Note'?T.noteTypeMismatch:Object.hasOwn(T.setupErrors,code)?T.setupErrors[code]:T.setupFailed))].join(' ');if(result.step_id==='import_configuration'&&error.textContent){const feedback=error.textContent;error.textContent='';queueMicrotask(()=>{if(this.dialog===dialog&&dialog.open)showConfigurationError(this,feedback);});}cancel.type='button';cancel.textContent=T.cancel;cancel.dataset.cancel='';cancel.onclick=()=>this.close();footer.append(error,cancel);dialog.append(content,footer);
-    const submit=async input=>{if(this.busy)return;this.busy=true;for(const button of dialog.querySelectorAll('button'))button.disabled=true;const generation=this.generation,connection=this.hass.connection,flow=this.flowId;this.clearKey();try{const reply=await this.hass.callApi('POST',`config/config_entries/flow/${flow}`,input);if(this.active(generation,connection)){if(reply.type==='create_entry'||reply.type==='abort'&&['reconfigure_successful','reauth_successful'].includes(reply.reason))await savedFeedback(dialog.querySelector('.primary'));if(this.active(generation,connection))this.show(reply,entry);}}catch{if(this.active(generation,connection)){error.textContent=T.setupFailed;this.panel.client.uncertain=true;this.close();this.panel.report(T.unknown);}}finally{this.busy=false;for(const button of this.dialog?.querySelectorAll('button')||[])button.disabled=button.dataset.setupUnavailable==='true';this.panel.lock();}};
+    const content=document.createElement('div'),error=document.createElement('p'),footer=document.createElement('footer'),cancel=document.createElement('button');boardFeedback(error,'','error');error.textContent=setupErrorText(result);if(result.step_id==='import_configuration'&&error.textContent){const feedback=error.textContent;error.textContent='';queueMicrotask(()=>{if(this.dialog===dialog&&dialog.open)showConfigurationError(this,feedback);});}cancel.type='button';cancel.textContent=T.cancel;cancel.dataset.cancel='';cancel.onclick=()=>this.close();footer.append(error,cancel);dialog.append(content,footer);
+    const submit=async (input,current)=>{
+      if(this.busy)return;
+      this.busy=true;
+      for(const button of dialog.querySelectorAll('button'))button.disabled=true;
+      const generation=this.generation,connection=this.hass.connection,flow=this.flowId;
+      const preflight=!entry&&result.step_id==='board'&&['test_address','check_address'].includes(input.action);
+      if(!preflight)this.clearKey();
+      try{
+        const reply=await this.hass.callApi('POST',`config/config_entries/flow/${flow}`,input);
+        if(!this.active(generation,connection))return;
+        if(preflight){
+          if(!current())return;
+          if(reply.type!=='form'||reply.flow_id!==flow||reply.step_id!=='board'||(reply.handler!==undefined&&reply.handler!=='vestahome')
+            ||(reply.description_placeholders?.configuration_product??'Flagship')!==(result.description_placeholders?.configuration_product??'Flagship'))
+            throw failed();
+          // HA returns the previous defaults on validation failure. Keep the
+          // edited controls and present only errors from this exact flow.
+          if(Object.keys(reply.errors??{}).length){
+            const other=Object.entries(reply.errors).filter(([key])=>!['origin','board_id','name','area_id'].includes(key));
+            boardFeedback(error,setupErrorText({...reply,errors:Object.fromEntries(other)}),'error');
+            return reply.errors;
+          }
+          if(reply.description_placeholders?.tested_origin!==input.origin)throw failed();
+          if(input.action==='test_address'){
+            boardFeedback(error,T.addressResponding,'success');
+            return;
+          }
+          const checked=reply.description_placeholders.address_checked_origin;
+          if(!checked||reply.data_schema?.find(row=>row.name==='origin')?.default!==checked)throw failed();
+        }
+        if(reply.type==='create_entry'||reply.type==='abort'&&['reconfigure_successful','reauth_successful'].includes(reply.reason))
+          await savedFeedback(dialog.querySelector('.primary'));
+        if(this.active(generation,connection))this.show(reply,entry);
+      }catch{
+        if(!this.active(generation,connection))return;
+        // An address check cannot persist a board or enable its API. Keep the
+        // draft editable. Only a possible write needs Settings reconciliation.
+        if(preflight&&this.dialog===dialog&&dialog.open){
+          if(current())boardFeedback(error,T.addressCheckFailed,'error');
+          return;
+        }
+        this.panel.client.uncertain=true;this.close();this.panel.report(T.unknown);
+      }finally{
+        this.busy=false;
+        for(const button of this.dialog?.querySelectorAll('button')||[])button.disabled=button.dataset.setupUnavailable==='true';
+        this.panel.lock();
+      }
+    };
     if(result.type==='menu'){
       if(result.step_id!=='user'||!Array.isArray(result.menu_options)||result.menu_options.length>4||result.menu_options.some(value=>!['board','note','playground','import_configuration'].includes(value)))throw failed();
       boardTypeChoices(this,content,submit,result.menu_options,footer);
       cancel.hidden=true;
     }else{
       if(!['board','activated','playground','reconfigure','reauth_confirm','import_configuration'].includes(result.step_id))throw failed();
-      if(!entry&&boardSetupFields(this,result,{title,content,footer,cancel,submit})){
+      if(!entry&&boardSetupFields(this,result,{title,content,footer,cancel,submit,feedback:error})){
         dialogChrome(dialog,'[data-cancel]');if(!dialog.open)dialog.showModal();(this.setupFocus||cancel).focus();return;
       }
       const form=document.createElement('form'),values={};

@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 from dataclasses import replace
+from functools import partial
 
 from .domain.board_save import BoardSaveIntent
 from .domain.board_settings import BoardSettingsError
@@ -54,19 +55,13 @@ class CombinedBoardSave:
         self._pending.add_done_callback(lambda task: None if task.cancelled() else task.exception())
         return await asyncio.shield(self._pending)
 
-    async def inspect(self, admission=lambda: None, *, visibility_owner=None, rename_owner=None):
+    async def inspect(self, admission=lambda: None, *, original=None):
         """Read the current save and optionally one paired result without executing it."""
 
         async def operation():
-            if rename_owner is not None:
-                result = await self.execute(lambda: self.store.inspect_rename(rename_owner))
-                state, intent, _ = result
-            elif visibility_owner is None:
-                state, intent = await self.execute(self.store.inspect)
-                result = state, intent
-            else:
-                result = await self.execute(lambda: self.store.inspect_visibility(visibility_owner))
-                state, intent, _ = result
+            read = self.store.inspect
+            result = await self.execute(read if original is None else partial(read, original))
+            state, intent = result[:2]
             admission()
             if self.closed:
                 raise BoardSettingsError("settings_closed")

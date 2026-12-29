@@ -478,7 +478,7 @@ class NativeActionTests(unittest.IsolatedAsyncioTestCase):
             dict(job(), id="private", ownership={"private": True}),
         ]
         self.library.service._schedules = NS(
-            read_active_targets=lambda _targets: dict(state="ready", entries=entries)
+            read_native_targets=lambda _targets, *, status: dict(state="ready", entries=entries)
         )
         self.library.service._read = AsyncMock(side_effect=lambda method: method())
         rows, targets = await NativeRead(self.hass).schedules(active_for={"target"})

@@ -55,6 +55,11 @@ test('Blank client uses the scoped read and ordinary get remains an independent 
 test('Repeated blank occurrences have independent identities and preserve the immutable blank payload',async()=>{
   const editor=Object.assign(Object.create(RotationEditor.prototype),{active:true,entries:[],owner:{workspace:{values:new Set(['Blank','White'])},client:{rotationBlankSource:async()=>source()}},
     run:action=>action(()=>{}),render(){},carousel:{host:{querySelectorAll:()=>[]}}});
+  const scope={generation:'7'};
+  Object.assign(editor,{boardsNav:{open:true},host:{hidden:false}});
+  editor.owner.workspace.isConnected=true;
+  Object.assign(editor.owner,{library:{open:true},view:'boards',galleryReady:true,pageScope:scope,
+    thumbnailScope:scope,pageEntries:rotationSourceEntries({entries:[]})});
   editor.definition=()=>({version:1,frequency_minutes:5,duration_minutes:20,entries:editor.entries.map(({name,...entry})=>entry)});
   await editor.add(ROTATION_BLANK_ID);await editor.add(ROTATION_BLANK_ID);
   assert.equal(editor.entries.length,2);assert.notEqual(editor.entries[0].id,editor.entries[1].id);

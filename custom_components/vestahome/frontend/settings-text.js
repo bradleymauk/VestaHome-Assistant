@@ -84,7 +84,7 @@ export const BOARD_SETTINGS_TEXT=Object.freeze({
   "startupDefaultUnavailableBoardNotConfigured": "Startup default: unavailable board (not configured).",
   "enterABoardNameBetween1And": "Enter a board name between 1 and 256 characters",
   "savingBoardSettings": "Saving board settings…",
-  "theAddressIsRespondingSavingWillValidate": "The address is responding. Saving will validate API access again.",
+  "theAddressIsRespondingSavingWillValidate": "The address is responding. Saving will validate the connection.",
   "unavailableBoard": "Unavailable board",
   "currentSettingsRetained": "Current settings retained",
   "recordedSaveCompleted": "Recorded Save completed"

@@ -5,7 +5,7 @@ from dataclasses import replace
 
 from .board_management import target_edit
 from .domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
-from .domain.board_save import BoardSaveIntent
+from .domain.board_save import BoardSaveIntent, NativeEdit
 from .domain.board_settings import BoardSettingsError
 from .domain.library import LibraryError
 from .execution_targets import capture
@@ -104,17 +104,14 @@ async def request_target_edit(editor, access, request, admission, fence, registe
 
     async def run():
         with getattr(editor.native, "fence", nullcontext)():
-            if rename:
+            if rename or note is None:
+                kind = NativeEdit.NAME if rename else NativeEdit.VISIBILITY
                 state, intent, retained = await manager.transaction.inspect(
-                    owner_current, rename_owner=original
+                    owner_current, original=(kind, original)
                 )
-                evidence = ["name", native]
-            elif note is None:
-                state, intent, retained = await manager.transaction.inspect(
-                    owner_current, visibility_owner=original
-                )
-                value = state.is_visible(native)
-                evidence = [native]
+                evidence = ["name", native] if rename else [native]
+                if not rename:
+                    value = state.is_visible(native)
             else:
                 state, intent = await manager.transaction.inspect(owner_current)
                 revision, value, retained = await note.review_visibility(original[:3], current)

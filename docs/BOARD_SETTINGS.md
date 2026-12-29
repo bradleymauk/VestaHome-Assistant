@@ -102,9 +102,12 @@ settling the receipt or refreshing the editor.
 The edit dialog's primary action is pinned as `save board` in WPF and HA. Native
 physical setup presents API selection (Local enabled, Cloud unavailable), board
 details and authentication as separate stages with `back` and `next`.
-Details include explicit address/hostname discovery, name, Black/White previews,
-native Area and automatic reads. Normal navigation is local; Discover submits
-only the nonsecret draft to the native flow. Existing-key authentication requires
+Details include the Local API address, name, Black/White previews, native Area
+and automatic reads. The plug checks the address alone and keeps the draft open.
+Next validates the full draft and checks again before showing authentication.
+Both actions and the Edit plug resolve the entered host and connect to its TCP
+port under one eight-second deadline. The probe sends no API data. A changed
+address requires a fresh authenticated read before Save. Existing-key authentication requires
 both the emailed token and existing key, verifies communication without enabling
 the API again, and never retains the token. Token-only authentication performs one
 explicit enablement POST, presents only its newly issued key for optional copy
@@ -342,15 +345,15 @@ Refresh; Refresh replaces the draft with authoritative settings. Closing Setting
 or changing connection invalidates late replies. Saving remains visibly local to
 HA, never falsely reporting WPF synchronization.
 
-Physical Add accepts the mobile app's bare Local API hostname (or IPv4 address)
-and offers lower-left `import configuration` on the initial selector. The filtered
+Physical Add offers lower-left `import configuration` on the initial selector. The filtered
 `.vestahome` file uses the parent spec/board-configuration-file.md Format/Version
 contract. Strict bounded parsing and duplicate name/normalized-endpoint checks
 precede reachability; success opens prefilled existing-key authentication, with
 an explicit final authenticated read/Save. Files/credentials remain transient.
 Import maps Location to an existing Area by name; unmatched imported locations
-are shown without inventing an HA Area. Note/Cloud and old unversioned files are
-explicitly unsupported, rather than inferred from their keys or addresses.
+are shown without inventing an HA Area. Both apps accept Flagship version 1
+and Note version 2 with Heart. Reject mismatched products, Note Array, Cloud
+and unversioned files.
 
 Deleting an entry invokes the native removal callback and deletes every schedule
 state for that target via the retained worker. Missed/uncertain entries are not
@@ -360,7 +363,9 @@ schedule cleanup are not an atomic transaction; failed storage is never reset.
 
 Physical Add accepts the mobile app's bare Local API hostname (or IPv4 address)
 and adds HTTP port 7000 when no port was entered. Explicit HTTP URLs preserve
-their port semantics. Before authentication, Next submits a credential-free
+their port semantics. Omit the default port 80 when serializing an HTTP
+origin so that a successful setup also passes shared profile admission.
+Before authentication, Next submits a credential-free
 `check_address` to the native flow: bounded IPv4 DNS plus one TCP connect from
 the HA server, no API request or identity claim. Details stay open on failure.
 Submitted detail controls lock until the reply; closed/replaced flows cannot

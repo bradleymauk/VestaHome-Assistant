@@ -44,9 +44,9 @@ function dispose(unsubscribe) {
   try { Promise.resolve(unsubscribe()).catch(() => {}); } catch { /* Already closed. */ }
 }
 
-function validateState(state, values, product) {
+export function validateCurrentState(state, values, product) {
   if(state?.history_status!==undefined&&!['idle','pending','saved','failed'].includes(state.history_status))throw new Error('Invalid History status.');
-  validateMessage(state?.current, values, product);
+  const bits=validateMessage(state?.current, values, product);
   if (typeof state.read_success !== 'boolean' || typeof state.stale !== 'boolean' ||
       !['idle','sending','acknowledged','delivery_uncertain','failed','cancelled_before_dispatch'].includes(state.publish_status) ||
       !['idle','pending','matched','different','failed','superseded'].includes(state.readback_status)) {
@@ -60,6 +60,12 @@ function validateState(state, values, product) {
     else if(!TRANSITIONS.some(choice=>choice.value&&choice.value===hint.strategy))throw new Error('Invalid board status.');
     for(const key of ['step_size','step_interval_ms'])if(hint[key]!==undefined&&(!Number.isInteger(hint[key])||hint[key]<(key==='step_size'?1:0)||hint[key]>2147483647))throw new Error('Invalid board status.');
   }
+  return bits;
+}
+
+export function currentReadSettled(state){
+  return state?.read_success===true&&state.stale===false
+    &&state.publish_status!=='sending'&&state.readback_status!=='pending';
 }
 
 // Own one stream. A delayed subscription, old callback or send response cannot
@@ -120,7 +126,7 @@ export class BoardSession {
           if(code==='board_unavailable'||code==='board_visibility_changed')this.resume(generation,this.stream);return;
         }
         if (!Number.isInteger(event.sequence) || event.sequence <= sequence) return;
-        try { validateState(event.state, this.values, this.product); } catch { this.ready = false; this.setNotice('Invalid board update.',true); this.changed(); return; }
+        try { validateCurrentState(event.state, this.values, this.product); } catch { this.ready = false; this.setNotice('Invalid board update.',true); this.changed(); return; }
         if (sequence === 0 && /Connection lost|Unable to subscribe|Board unavailable|Invalid board update|No selected board is loaded|Unable to load boards|Waiting for Home Assistant/.test(this.notice)) this.setNotice('');
         sequence = event.sequence;
         this.state = event.state;
@@ -176,8 +182,7 @@ export class BoardSession {
     return directPublication(this.hass,this.entryId,this.product).pending();
   }
   get canSend() {
-    return this.ready && this.authority?.(this.hass) && this.connection?.connected !== false && !this.busy && !this.pendingPublication && this.state?.read_success && !this.state.stale &&
-      this.state.publish_status !== 'sending' && this.state.readback_status !== 'pending';
+    return this.ready && this.authority?.(this.hass) && this.connection?.connected !== false && !this.busy && !this.pendingPublication && currentReadSettled(this.state);
   }
   async refresh(confirmMissing=null,{cached=false,recover=null}={}) {
     if (this.busy || !this.authority?.(this.hass) || this.connection?.connected === false) return false;
@@ -190,7 +195,7 @@ export class BoardSession {
         if(!cached){
           const state=await this.hass.callWS(this.observationRequest('vestahome/refresh'));
           if(!current())return null;
-          validateState(state,this.values,this.product);
+          validateCurrentState(state,this.values,this.product);
         }
         // The stream owns Current even when a newer event arrived in the same batch.
         const review=this.state;

@@ -4,6 +4,7 @@ import json
 import re
 
 from .discovery import PRODUCT
+from .gateway_pairing_json import _pairs
 
 COMMAND = "vestahome/connection/check"
 MAX_BYTES = 4096
@@ -31,15 +32,6 @@ def descriptor():
             "library-rejections-v2",
         ],
     }
-
-
-def _pairs(items):
-    result = {}
-    for key, value in items:
-        if key in result:
-            raise ValueError()
-        result[key] = value
-    return result
 
 
 def _validate(value, depth=0):

@@ -41,7 +41,7 @@ import {UI_LABELS as SHARED_UI_LABELS} from './board-labels.js';
 import {BOARD_LABELS,ROTATION_LABELS,LIBRARY_RECOVERY_LABEL,OVERWRITE_PREVIOUS_CONTENTS,permanentBoardDeletePrompt} from './board-labels.js';
 import {libraryChevron,bundledMark,trashButton,libraryTrashButtons,boardStatusBadge,paintBoardStatuses} from './library-icons.js';
 import {blankLibraryMessage,captureLibraryBoardViewport,captureLibraryFocus,captureLibraryListScroll,installLibraryLayout,installLibraryRecoverySurface,installSaveCategoryAction,installCategoryAddOption,SAVE_CATEGORY_ADD,libraryDragPreview,matchesProjectionValue} from './library-layout.js';
-import {activeLibraryClient,libraryRecoveryClient,canReadLibraryBoardSelection,canReadLibraryPresentation,canUseVerifiedLibraryContent,captureBoardView,isPresentationAttached,libraryReadFailure,libraryWriteBlocked,publishLibraryBoardFrame,recordReadCurrent} from './record-read-scope.js';
+import {activeLibraryClient,libraryRecoveryClient,canReadLibraryBoardSelection,canReadLibraryPresentation,canUseVerifiedLibraryContent,captureBoardView,captureBrowserAuthority,isPresentationAttached,libraryReadFailure,libraryWriteBlocked,publishLibraryBoardFrame,recordReadCurrent} from './record-read-scope.js';
 import {ROTATION_BLANK_ID,ROTATION_COLOR_FIELD_ID,rotationSourceEntries,rotationSourceCategories} from './rotation-blank-source.js';
 import {ColorPatternState,createColorPattern,FIELD_COLORS,PATTERN_COLORS} from './color-pattern.js';
 import {dialogChrome,syncDialogChrome,savedFeedback,dismissRowEditOnOutsidePointer,confirmDialogOnEnter} from './dialog-chrome.js';
@@ -235,7 +235,6 @@ export class LibraryPanel {
       await this.mutation('replace_original',{review:target.review,message},valid,{checkCurrent:check});
       this.saved();
     });
-    for(const button of this.library.querySelectorAll('[data-view]'))button.onclick=()=>this.switchLibraryView(button.dataset.view);
     q(this.library,'[data-category]').onchange=()=>this.run(this.library,valid=>this.navigateLibraryItems(valid),{readOnly:true});
     q(this.library,'[data-add-category]').onclick=()=>this.openAddCategory();
     // The dialog lifecycle clears the old error before this listener revalidates.
@@ -313,7 +312,31 @@ export class LibraryPanel {
       .desktop-library[data-library-board-source="records"] :is(.screen-actions-menu,.library-utilities,
         [data-rename],[data-move],[data-delete],[data-restore],[data-purge]){display:none!important}
     `;
-    this.tabNavigation=installTabNavigation(q(this.library,'.library-tabs'),'[data-view],[data-rotation-tab]',tab=>this.rotation.active?tab===this.rotation.tab:tab.dataset.view===this.view,'Library',tab=>tab===this.advanced.tab?this.advanced.host:q(this.library,'[data-library-layout]'));
+    this.installLibraryTabs(tabStrip);
+  }
+  installLibraryTabs(strip){
+    this.tabNavigation=installTabNavigation(strip,'[data-view],[data-rotation-tab]',
+      tab=>this.rotation.active?tab===this.rotation.tab:tab.dataset.view===this.view,'Library',
+      tab=>tab===this.advanced?.tab?this.advanced.host:q(this.library,'[data-library-layout]'),
+      {activate:(tab,selected)=>this.activateLibraryTab(tab,selected)});
+  }
+  activateLibraryTab(tab,selected){
+    // A second click is not Refresh. A queued move can still have a different
+    // destination waiting for its receipt, in which case the latest choice wins.
+    if(tab.disabled)return;
+    if(this.workOwner?.readOnly&&this.working&&!this.canBrowseSavedMove){
+      const session=this.librarySession,authority=captureBrowserAuthority(this.workspace._hass);
+      this.workOwner.afterRead=selected?null:()=>{
+        if(session===this.librarySession&&this.library.open&&authority(this.workspace._hass)&&!tab.disabled)
+          tab.click();
+      };
+      return;
+    }
+    if(selected&&!this.savedMoveBrowsing?.navigation)return;
+    if(!canReadLibraryPresentation(this))return;
+    const editor=tab===this.rotation.tab?this.rotation:tab===this.advanced?.tab?this.advanced:null;
+    if(!editor)return this.switchLibraryView(tab.dataset.view);
+    if(!this.queueSavedMoveTab(tab,valid=>editor.open(valid)))return editor.open();
   }
   handleLibraryKey(event) {
     if(this.advanced?.active)return;
@@ -1214,7 +1237,7 @@ export class LibraryPanel {
     // already unavailable retain their normal dimming; this is not an enablement.
     const steady=dialog===this.library?[...dialog.querySelectorAll('button,select')].filter(control=>!control.disabled):[];
     for(const control of steady)control.setAttribute('data-library-busy','');
-    const owner={};
+    const owner={readOnly};
     this.workOwner=owner;
     this.cancelLibraryHover();
     this.closeLibraryContext(false);
@@ -1240,6 +1263,7 @@ export class LibraryPanel {
       }
       finishQueue();
       await operation(valid);
+      owner.completed=true;
       return true;
     }catch(error){
       if(dialog.open&&epoch===this.epoch&&error.code!=='owned_cancelled'
@@ -1264,6 +1288,10 @@ export class LibraryPanel {
     this.workOwner=null;this.working=false;this.buttons();for(const control of steady)control.removeAttribute('data-library-busy');
     const focus=this.focusAfter,element=this.focusAfterElement?.selectionPickerTrigger??this.focusAfterElement,railFocus=this.railFocus;this.focusAfter=this.focusAfterElement=null;this.railFocus=undefined;
     if(epoch!==this.epoch&&owner.focusEpoch!==this.epoch)return;
+    if(owner.completed&&owner.afterRead&&epoch===this.epoch&&this.workspace.isConnected){
+      owner.afterRead();
+      return;
+    }
     if(element?.isConnected&&!element.disabled&&this.workspace.isConnected&&(!focus?.open||focus.contains(element))){
       // A page append can retain Library focus without requesting a dialog change.
       element.focus({preventScroll:focus===this.library||Boolean(this.library?.contains?.(element))});
@@ -1921,7 +1949,10 @@ export class LibraryPanel {
       &&this.library.open&&move.epoch===this.epoch&&move.session===this.librarySession);
   }
   syncLibraryTabAvailability(){
-    const disabled=!canReadLibraryPresentation(this);
+    // Preserve focus while navigating. The click gate still serializes reads,
+    // and unresolved mutations continue to own admission.
+    const navigating=this.workOwner?.readOnly&&!libraryRecoveryClient(this).unresolved;
+    const disabled=!navigating&&!canReadLibraryPresentation(this);
     for(const tab of this.library.querySelectorAll('.library-tabs [data-view],.library-tabs [data-rotation-tab]'))
       if(tab.disabled!==disabled)tab.disabled=disabled;
     this.tabNavigation?.sync();
@@ -2639,7 +2670,6 @@ export class LibraryPanel {
     this.itemPageAnchor=cursor??null;
     this.itemBackwards=backwards;
     this.galleryOffset=offset;
-    for(const tab of this.library.querySelectorAll('[data-view]'))tab.setAttribute('aria-pressed',String(!this.rotation?.active&&tab.dataset.view===this.view));
     this.tabNavigation?.sync();
   }
   async publishBoardWindow(valid,retainedBoards,thumbnails,metadataOnly=false){

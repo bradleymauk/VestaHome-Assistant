@@ -2,7 +2,7 @@
 
 import asyncio
 
-from .gateway_approvals import ApprovalError
+from .gateway_approvals import ApprovalError, check_admission
 from .gateway_ledger import LedgerState
 
 
@@ -31,14 +31,10 @@ class LedgerHost:
 
     def _check(self, principal=None, *, ready=False):
         try:
-            task = asyncio.current_task()
-            if (
-                asyncio.get_running_loop() is not self._loop
-                or self.closed
-                or (task is not None and task.cancelling())
-                or (ready and not self.ready)
-                or self._is_current(self._owner, *self._identity) is not True
-            ):
+            check_admission(self._loop, closed=self.closed)
+            if (ready and not self.ready) or self._is_current(
+                self._owner, *self._identity
+            ) is not True:
                 raise ApprovalError()
             if principal is not None:
                 principal.check_owner(self._owner)

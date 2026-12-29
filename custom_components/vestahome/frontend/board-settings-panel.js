@@ -450,8 +450,21 @@ export class BoardSettingsPanel {
     const generation=this.generation,connection=this.workspace.hass?.connection,editor=this.editorDialog;this.busy=true;this.lock();boardFeedback(feedback);
     const input=this.fields.get(board.entry_id)?.origin;setBoardFieldError(input);
     const current=()=>this.active(generation,connection)&&this.editorDialog===editor&&input?.value===address;
-    try{await this.workspace.hass.callWS({type:'vestahome/board_management',action:'check_address',settings:JSON.stringify({entry_id:board.entry_id,origin:address})});if(current())boardFeedback(feedback,B.theAddressIsRespondingSavingWillValidate,'success');}
-    catch{if(current()){boardFeedback(feedback,T.testFailed,'error');setBoardFieldError(input,T.setupErrors.address_unreachable);}}finally{if(generation===this.generation){this.busy=false;this.lock();}}
+    let fieldError;
+    try{
+      const result=await this.workspace.hass.callWS({type:'vestahome/board_management',action:'check_address',settings:JSON.stringify({entry_id:board.entry_id,origin:address})});
+      if(!current())return;
+      if(result?.entry_id!==board.entry_id||result.tested_origin!==address)throw new Error();
+      boardFeedback(feedback,B.theAddressIsRespondingSavingWillValidate,'success');
+    }catch(error){
+      if(!current())return;
+      const code=error?.code;
+      if(code==='invalid_origin'||code==='address_unreachable'){
+        fieldError=T.setupErrors[code];
+      }
+      boardFeedback(feedback,T.addressCheckFailed,'error');
+    }finally{if(generation===this.generation){this.busy=false;this.lock();}}
+    if(fieldError&&current()){setBoardFieldError(input,fieldError);input.focus();}
   }
   updateMetadata(value){
     if(!Array.isArray(this.workspace.capabilities?.boards))return;

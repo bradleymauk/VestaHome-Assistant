@@ -3,7 +3,7 @@
 import asyncio
 from dataclasses import dataclass, replace
 
-from .gateway_approvals import ApprovalError
+from .gateway_approvals import ApprovalError, check_admission
 from .gateway_exchange import ExchangeDocument, _read
 from .gateway_identity import ExpectedCheckpoint
 from .gateway_ledger import LedgerState, _document
@@ -38,16 +38,7 @@ class PairingReviewOwner:
         self._closed = False
 
     def _check(self):
-        try:
-            task = asyncio.current_task()
-            if (
-                asyncio.get_running_loop() is not self._loop
-                or self._closed
-                or (task is not None and task.cancelling())
-            ):
-                raise ApprovalError()
-        except RuntimeError:
-            raise ApprovalError() from None
+        check_admission(self._loop, closed=self._closed)
 
     def _expectation(self):
         try:

@@ -1,5 +1,6 @@
 """Private approval snapshots, not a sync wire contract or active authority."""
 
+import asyncio
 import ipaddress
 import json
 import re
@@ -17,6 +18,21 @@ class ApprovalError(Exception):
 
     def __init__(self):
         super().__init__("gateway_approval_unconfirmed")
+
+
+def check_admission(loop, *, closed):
+    """Reject new use after retirement, caller cancellation or an event-loop change.
+
+    Disposal and worker drains must remain possible after cancellation.
+    Host-specific identity, readiness and grant checks remain with their owners.
+    """
+    try:
+        current = asyncio.get_running_loop()
+    except RuntimeError:
+        raise ApprovalError() from None
+    task = asyncio.current_task()
+    if current is not loop or closed or (task is not None and task.cancelling()):
+        raise ApprovalError()
 
 
 def protected_root(value):
@@ -159,18 +175,12 @@ class ApprovalState:
 
     @classmethod
     def decode(cls, payload):
-        def pairs(values):
-            result = {}
-            for key, value in values:
-                if key in result:
-                    raise ApprovalError()
-                result[key] = value
-            return result
+        from .gateway_pairing_json import _pairs
 
         try:
             if type(payload) is not str or len(payload.encode("utf-8")) > MAX_BYTES:
                 raise ApprovalError()
-            value = json.loads(payload, object_pairs_hook=pairs)
+            value = json.loads(payload, object_pairs_hook=_pairs)
             if (
                 type(value) is not dict
                 or set(value) != {"version", "origin", "coordinator", "revision", "registrations"}

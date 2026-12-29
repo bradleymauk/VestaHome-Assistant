@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import socket
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -95,7 +94,7 @@ def response_session(payload, status=200, headers=None):
 def flow_fixture(verify=None, activate=None):
     areas = {"studio"}
     progress = [{"flow_id": "synthetic-flow"}]
-    resolve = AsyncMock(return_value="http://192.0.2.20:7000")
+    check = AsyncMock()
     activate = activate or AsyncMock(return_value=ConnectionDraft(ORIGIN, "new-synthetic-key"))
     namespace = dict(
         __package__="custom_components.vestahome",
@@ -126,8 +125,7 @@ def flow_fixture(verify=None, activate=None):
         LocalApiError=LocalApiError,
         DeliveryUncertain=DeliveryUncertain,
         async_activate=activate,
-        async_resolve_origin=resolve,
-        async_check_origin=AsyncMock(),
+        async_check_origin=check,
         ConfigurationFileError=ConfigurationFileError,
         parse_configuration_file=parse_configuration_file,
         board_identity=board_identity,
@@ -157,7 +155,7 @@ def flow_fixture(verify=None, activate=None):
     flow._abort_if_unique_id_configured = MagicMock()
     flow.hass.config_entries.async_entries = lambda _domain: []
     verifier = verify or AsyncMock(return_value=None)
-    return flow, progress, areas, resolve, activate, verifier
+    return flow, progress, areas, check, activate, verifier
 
 
 class BoardSetupTests(unittest.IsolatedAsyncioTestCase):
@@ -251,14 +249,14 @@ class BoardSetupTests(unittest.IsolatedAsyncioTestCase):
                 flow.async_create_entry.assert_not_called()
 
     async def test_unshareable_or_reserved_labels_are_rejected_before_any_network_work(self):
-        flow, _progress, _areas, resolve, activate, verify = flow_fixture()
+        flow, _progress, _areas, check, activate, verify = flow_fixture()
         for name in (" playground ", "a" * 101, "\U0001f4a1" * 51, "one\u202etwo"):
             result = await flow._async_board_setup(
                 DETAILS | {"name": name, "api_key": "synthetic-key"}
             )
             self.assertEqual(result["errors"], {"name": "invalid_name"})
         flow.async_create_entry.assert_not_called()
-        resolve.assert_not_awaited()
+        check.assert_not_awaited()
         activate.assert_not_awaited()
         verify.assert_not_awaited()
 
@@ -367,16 +365,6 @@ class BoardSetupTests(unittest.IsolatedAsyncioTestCase):
             ):
                 await transport()(session, ORIGIN, "synthetic-token")
             session.post.assert_called_once()
-
-    async def test_discovery_resolves_only_entered_host_without_saving_or_authenticating(self):
-        flow, _progress, _areas, resolve, activate, verify = flow_fixture()
-        result = await flow._async_board_setup(DETAILS | {"action": "discover"})
-        self.assertEqual(result["type"], "form")
-        self.assertEqual(flow._board_details["origin"], "http://192.0.2.20:7000")
-        resolve.assert_awaited_once_with(ORIGIN)
-        activate.assert_not_awaited()
-        verify.assert_not_awaited()
-        flow.async_create_entry.assert_not_called()
 
     async def test_uncertain_activation_aborts_without_save_or_resubmission(self):
         flow, _progress, _areas, _resolve, activate, verify = flow_fixture(
@@ -499,23 +487,3 @@ class BoardSetupTests(unittest.IsolatedAsyncioTestCase):
         verify.assert_awaited_once()
         flow.async_create_entry.assert_not_called()
         activate.assert_not_awaited()
-
-    async def test_hostname_resolution_is_ipv4_bounded_and_preserves_the_entered_port(self):
-        namespace = dict(
-            asyncio=asyncio,
-            socket=socket,
-            normalize_origin=normalize_origin,
-            urlsplit=__import__("urllib.parse", fromlist=["urlsplit"]).urlsplit,
-            ipaddress=__import__("ipaddress"),
-            REQUEST_TIMEOUT_SECONDS=8,
-            CannotConnect=CannotConnect,
-        )
-        resolve = production_body(ROOT / "provisioning.py", "async_resolve_origin", namespace)
-        with patch.object(
-            asyncio.get_running_loop(),
-            "getaddrinfo",
-            AsyncMock(return_value=[(None, None, None, None, ("192.0.2.5", 7000))]),
-        ) as lookup:
-            self.assertEqual(await resolve(ORIGIN), "http://192.0.2.5:7000")
-            self.assertEqual(lookup.await_args.args, ("synthetic.invalid", 7000))
-            self.assertEqual(lookup.await_args.kwargs["family"], socket.AF_INET)

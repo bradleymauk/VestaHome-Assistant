@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from threading import Lock
 from weakref import WeakValueDictionary
 
-from .gateway_approvals import ApprovalError
+from .gateway_approvals import ApprovalError, check_admission
 from .gateway_checkpoint import CheckpointRecord
 
 _OWNERS = WeakValueDictionary()
@@ -48,16 +48,7 @@ class CheckpointHost:
         return self._pending is not None and not self._pending.done()
 
     def _check(self):
-        try:
-            task = asyncio.current_task()
-            if (
-                asyncio.get_running_loop() is not self._loop
-                or self._closed
-                or (task is not None and task.cancelling())
-            ):
-                raise ApprovalError()
-        except RuntimeError:
-            raise ApprovalError() from None
+        check_admission(self._loop, closed=self._closed)
 
     def expected(self):
         """Compatible with CoordinatorOwner; unreadable/unknown is never fresh absence."""

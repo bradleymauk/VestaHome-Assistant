@@ -4,6 +4,7 @@ import {installRecoveryRefresh} from './recovery-refresh.js';
 import {watchRefresh} from './refresh-subscription.js';
 import {installTabNavigation} from './tab-theme.js';
 import {externalLink} from './external-link.js';
+import {ScheduleClient} from './schedule-panel.js';
 import {captureBrowserAuthority,sameBrowserAuthority} from './record-read-scope.js';
 
 // Keep all existing nodes under their panel owner so its scoped handlers and
@@ -23,6 +24,7 @@ function captureEditor(manager,note){
   const target=note?note.physicalTarget?.entry_id:owner?.entryId;
   return Object.freeze({
     product:note?'Note':'Flagship',trigger,draft,values:note?.values??workspace?.values,
+    scheduleScope:ScheduleClient.scopeFor(note),physicalNoteEntry:note?target??null:null,
     current:()=>workspace===manager.workspace&&draft===workspace?.draft&&generation===owner?.generation&&(note
       ?note===workspace.notePlayground&&note.canBrowse&&target===note.physicalTarget?.entry_id
       :!workspace?.notePlayground?.active&&owner===workspace?.session&&target===owner?.entryId),
@@ -99,12 +101,11 @@ export class ManagePanel {
   // One editor owns both tabs until dismissal. Only the typed frame adapter
   // and the schedule authority depend on the selected product.
   beginEditor(note,editor=captureEditor(this,note)) {
-    const physicalEntry=note?.physicalTarget?.entry_id;
     this.history.loaded=false;this.history.rotationDestination=null;
     this.history.editor=editor;
     this.scheduled.noteMode=note?this.button:null;
-    this.scheduled.physicalNoteScheduleEntry=physicalEntry??null;
-    this.scheduled.noteScheduleScope=note?(physicalEntry?'physical-target':'virtual-boards'):null;
+    this.scheduled.physicalNoteScheduleEntry=editor.physicalNoteEntry;
+    this.scheduled.noteScheduleScope=editor.scheduleScope;
   }
   endEditor() {
     this.history.editor=null;
@@ -127,8 +128,7 @@ export class ManagePanel {
   }
   async open(view) {
     const note=this.workspace?.notePlayground?.active?this.workspace.notePlayground:null;
-    if(view===undefined)view=note&&!note.physicalTarget&&this.scheduled.client.pendingNoteSchedule?'scheduled':'history';
-    if(!['history','scheduled'].includes(view)||this.dialog.open
+    if(view!==undefined&&!['history','scheduled'].includes(view)||this.dialog.open
       &&(this.history.working||this.scheduled.working||this.active===view&&this[view].dialog.open))return;
     const request=this.openRequest=(this.openRequest||0)+1,current=captureBrowserAuthority(this.workspace?._hass);
     const editor=this.dialog.open?this.history.editor:captureEditor(this,note);
@@ -137,6 +137,9 @@ export class ManagePanel {
       if(request!==this.openRequest||this.workspace?.isConnected===false||!current(this.workspace?._hass)||!editor.current())return;
     }
     if(this.history.working||this.scheduled.working)return;
+    // A draining write can leave a new original. Resolve the initial tab only
+    // after that drain, for the same editor and user that requested Manage.
+    if(view===undefined)view=ScheduleClient.pendingFor(this.scheduled.client,editor.scheduleScope)?'scheduled':'history';
     if(this.dialog.open&&this.active===view&&this[view].dialog.open)return;
     const tabTitle=view==='history'?UI_LABELS.History:UI_LABELS.ScheduleHeading;
     this.heading.textContent=`${UI_LABELS.HomeAssistantApplicationName} ${tabTitle}`;

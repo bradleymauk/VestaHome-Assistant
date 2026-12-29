@@ -19,7 +19,7 @@ from .domain.configuration import (
 from .domain.configuration_file import ConfigurationFileError, parse_configuration_file
 from .domain.hardware_identity import board_identity, identity_key
 from .errors import DeliveryUncertain, LocalApiError
-from .provisioning import async_activate, async_check_origin, async_resolve_origin
+from .provisioning import async_activate, async_check_origin
 
 
 class ImportedBoardCollision(ConfigurationFileError):
@@ -46,7 +46,7 @@ class BoardSetupFlow:
         ):
             raise asyncio.CancelledError()
 
-    def _setup_form(self, errors=None, checked_origin=None, imported=None):
+    def _setup_form(self, errors=None, checked_origin=None, imported=None, *, tested_origin=None):
         details = getattr(self, "_board_details", {})
         note = details.get(CONF_PRODUCT) == "Note"
         importing = getattr(self, "_importing", False)
@@ -83,7 +83,7 @@ class BoardSetupFlow:
                     ),
                     probatio.Optional("polling", default=details.get("polling", True)): bool,
                     probatio.Optional("action", default="verify"): probatio.In(
-                        ["verify", "discover", "check_address", "back"]
+                        ["verify", "test_address", "check_address", "back"]
                     ),
                     probatio.Optional(
                         "api_key", **({"default": imported["Local API Key"]} if imported else {})
@@ -96,6 +96,7 @@ class BoardSetupFlow:
             ),
             errors=errors or {},
             description_placeholders={
+                **({"tested_origin": tested_origin} if tested_origin else {}),
                 "address_checked_origin": checked_origin or "",
                 "configuration_product": details.get(CONF_PRODUCT, "Flagship"),
                 "import_ready": "true" if importing else "",
@@ -188,6 +189,13 @@ class BoardSetupFlow:
         details = None
         try:
             product = getattr(self, "_board_details", {}).get(CONF_PRODUCT, "Flagship")
+            if user_input.get("action") == "test_address":
+                # The plug can run before Board ID is entered. It never changes
+                # the retained draft or grants access to the credential step.
+                details = self._board_details = dict(getattr(self, "_board_details", {}))
+                await async_check_origin(user_input["origin"])
+                self._setup_alive(details)
+                return self._setup_form(tested_origin=user_input["origin"])
             origin = normalize_setup_origin(user_input["origin"])
             try:
                 hardware_id = board_identity(user_input.get("board_id"))
@@ -239,12 +247,7 @@ class BoardSetupFlow:
             if user_input.get("action") == "check_address":
                 await async_check_origin(origin)
                 self._setup_alive(details)
-                return self._setup_form(checked_origin=origin)
-            if user_input.get("action") == "discover":
-                resolved = await async_resolve_origin(origin)
-                self._setup_alive(details)
-                details["origin"] = resolved
-                return self._setup_form()
+                return self._setup_form(checked_origin=origin, tested_origin=user_input["origin"])
             token, key = user_input.get("enablement_token", ""), user_input.get("api_key", "")
             if token:
                 # Existing-key setup validates the entered token but never sends
@@ -278,7 +281,7 @@ class BoardSetupFlow:
             return self.async_abort(reason="activation_uncertain")
         except LocalApiError as error:
             self._setup_alive(details)
-            if user_input.get("action") == "check_address":
+            if user_input.get("action") in ("test_address", "check_address"):
                 errors["origin"] = "address_unreachable"
             else:
                 errors["base"] = error.code

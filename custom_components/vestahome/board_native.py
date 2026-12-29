@@ -294,19 +294,24 @@ class NativeBoards:
             self.check_fence()
             entry = self.hass.config_entries.async_get_entry(new.entry_id)
             image = dict(entry.data)
+
+            def require_current(entry=entry, image=image):
+                admission()
+                self.check_fence()
+                if (
+                    self.hass.config_entries.async_get_entry(entry.entry_id) is not entry
+                    or entry.data != image
+                ):
+                    raise BoardSettingsError("board_settings_changed")
+
             await async_check_origin(new.origin)
+            require_current()
             await async_verify_connection(
                 self.hass,
                 ConnectionDraft(new.origin, image["api_key"]),
                 product=old.product,
             )
-            admission()
-            self.check_fence()
-            if (
-                self.hass.config_entries.async_get_entry(new.entry_id) is not entry
-                or entry.data != image
-            ):
-                raise BoardSettingsError("board_settings_changed")
+            require_current()
 
     async def reload(self, entry_id):
         self.check_fence()

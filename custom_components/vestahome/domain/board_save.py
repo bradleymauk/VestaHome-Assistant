@@ -3,6 +3,7 @@
 import re
 import unicodedata
 from dataclasses import dataclass, replace
+from enum import StrEnum
 from uuid import UUID
 
 from ..const import DEFAULT_POLL_INTERVAL_MINUTES, POLL_INTERVAL_OPTION, valid_poll_interval
@@ -16,6 +17,17 @@ from .board_settings import (
 from .configuration import normalize_setup_origin
 from .hardware_identity import board_identity
 from .history import identity as portable_identity
+
+
+class NativeEdit(StrEnum):
+    """Distinct original namespaces even when the same client operation ID is reused."""
+
+    NAME = "name"
+    VISIBILITY = "visibility"
+
+    @property
+    def field(self):
+        return "visible" if self is NativeEdit.VISIBILITY else "name"
 
 
 def board_name(value):

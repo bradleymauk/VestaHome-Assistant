@@ -22,6 +22,7 @@ from custom_components.vestahome.domain.assistant_playground import (
     VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
     assistant_playground_identity,
 )
+from custom_components.vestahome.domain.board_save import NativeEdit
 from custom_components.vestahome.domain.board_settings import (
     VIRTUAL_NOTE_STARTUP_ENTRY_ID,
     BoardSettingsError,
@@ -336,7 +337,7 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
         self.assertEqual((paused["id"], paused["state"]), (create["id"], "paused"))
         with (
             patch.object(
-                self.native_store, "_read_visibility", wraps=self.native_store._read_visibility
+                self.native_store, "_read_native", wraps=self.native_store._read_native
             ) as lookup,
             patch.object(self.native_owner.management.transaction, "save") as replay,
             patch.object(self.hardware, "apply") as apply,
@@ -350,6 +351,7 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
             )
             lookup.assert_called_once_with(
                 ANY,
+                NativeEdit.VISIBILITY,
                 (self.actors["admin"].digest.hex(), self.collection, hide["operation"], target),
             )
             replay.assert_not_awaited()
@@ -638,13 +640,14 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
         await self.reopen_note_visibility()
         self.library.note_playground.native_area = lambda: self.devices.note_device.area_id
         with patch.object(
-            self.native_store, "inspect_rename", wraps=self.native_store.inspect_rename
+            self.native_store, "_read_native", wraps=self.native_store._read_native
         ) as inspect:
             for index, (scope, response) in enumerate(originals, 1):
                 self.assertEqual(
                     await self.send("admin", "native_board_edit_name_original", **scope), response
                 )
                 self.assertEqual(inspect.call_count, index)
+                inspect.assert_called_with(ANY, NativeEdit.NAME, ANY)
         self.assertEqual(counts, (len(self.entries.writes), len(self.devices.writes)))
         self.assertEqual(self.hardware.capture(), latest)
         row = next(row for row in latest if row.virtual)

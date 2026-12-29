@@ -133,7 +133,7 @@ export async function refreshFixture({browsing=false,active=true}={}){
     buttons(){this.rotation?.sync();this.watchOwnedLibrary();}});
   const host=recordNode('section');
   for(const [tag,key,value] of [['input','rotationName','Unsaved draft'],['input','frequency','10'],['input','duration','25'],['select','rotationCategory',root],['p','rotationStatus','']])host.append(tagged(tag,key,value));
-  for(const key of ['submitRotation','modeSchedule','checkOriginalPublication','acknowledge','save','rotationDelete','moveOccurrenceLeft','moveOccurrenceRight','removeRotationOccurrence'])host.append(tagged('button',key));
+  for(const key of ['addRotationBoard','submitRotation','modeSchedule','checkOriginalPublication','acknowledge','save','rotationDelete','moveOccurrenceLeft','moveOccurrenceRight','removeRotationOccurrence'])host.append(tagged('button',key));
   const target=recordNode('select'),label=recordNode('label'),publication=recordNode();target.value='board';label.append(target);publication.append(label);host.append(publication);library.append(host);
   const savedSelect=recordNode('select'),nav=recordNode('nav'),browserHost=recordNode('section'),carouselHost=recordNode();host.append(carouselHost);library.append(nav,browserHost,savedSelect);
   const editor=Object.assign(Object.create(RotationEditor.prototype),{owner:panel,host,target,savedSelect,tab:recordNode('button'),active,epoch:1,scope:'refresh-scope',entries:structuredClone(definition.entries).reverse(),selected:definition.entries[1].id,saved:structuredClone(saved),pending:null,cleanDraft:'original clean baseline',boardsNav:{open:!browsing},rotationsNav:{open:browsing},transition:{show(){},setDisabled(){}},management:{update(){},sync(){},clear(){}},categories:{cancel(){},sync(){}}});

@@ -1,7 +1,8 @@
 import {validBoardName} from './note-board-settings.js';
 import {BOARD_TEXT as T} from './board-management-text.js';
 import {UI_LABELS} from './board-labels.js';
-import {PLUG_ZAP_PATH} from './board-configuration-file.js';
+// The shared WPF plug geometry spans x=1..14 and y=2..20.
+const PLUG_ZAP_PATH='M13 2 10 7h4l-3 5 M8 8l-3 3 M11 11l-3 3 M5 11l-2 2c-2 2 0 5 2 5l3-3 M3 18l-2 2 M8 8l4 4-4 4-4-4Z';
 import {specialBitChoices,choiceField} from './special-bit.js';
 import {areaPicker,areaPickerStyles} from './area-picker.js';
 import {validatedField,setFieldError} from './field-validation.js';
@@ -44,7 +45,7 @@ export function boardDetailsEditor({fields,adding=false,physical=true,thumbnail,
     address.dataset.boardField='address';
     fields.origin.maxLength=2048;fields.origin.required=adding||Boolean(fields.origin.value);fields.origin.title=T.networkAddressHelp;
     buttonFamily(button,'Icon');button.type='button';button.title=T.checkAddress;button.setAttribute('aria-label',T.checkAddress);button.dataset.setupDiscover='';button.dataset.boardRowAction='';
-    button.innerHTML=`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${PLUG_ZAP_PATH}"/></svg>`;button.onclick=checkAddress;button.hidden=typeof checkAddress!=='function';address.append(button);
+    button.innerHTML=`<svg viewBox="-2.5 1 20 20" aria-hidden="true"><path d="${PLUG_ZAP_PATH}"/></svg>`;button.onclick=checkAddress;button.hidden=typeof checkAddress!=='function';address.append(button);
     if(adding){
       const id=field(T.boardId,fields.boardId);fields.boardId.required=true;fields.boardId.maxLength=128;fields.boardId.pattern='[A-Za-z0-9_-]{1,128}';fields.boardId.title=T.boardIdHelp;
       fields.boardId.addEventListener('input',()=>{fields.boardId.value=fields.boardId.value.toUpperCase();});columns.append(id,address);root.append(columns,name);
@@ -75,12 +76,12 @@ export function boardDetailsEditor({fields,adding=false,physical=true,thumbnail,
 
 export const boardDetailsStyles=`
   ${areaPickerStyles}
-  .board-details-fields{--board-field-inset:30px;--board-field-end:12px;--board-field-gap:18px;--board-caption-height:36px;--board-header-action-size:36px;display:grid;gap:var(--board-field-gap);min-width:0;padding-inline-end:var(--board-field-end);}
+  .board-details-fields{--board-field-inset:30px;--board-field-end:12px;--board-field-gap:18px;--board-caption-height:36px;display:grid;gap:var(--board-field-gap);min-width:0;padding-inline-end:var(--board-field-end);}
   .board-details-fields label.board-detail-field{position:relative;display:grid;gap:8px;min-width:0;margin:0;color:var(--vh-text-primary);}
   .board-details-fields .board-detail-field>:is(input:not([type="checkbox"]),select){box-sizing:border-box;width:calc(100% - var(--board-field-inset));max-width:none;margin:0 0 0 var(--board-field-inset);}
   .board-details-fields .board-detail-field>.field-error{margin-inline-start:var(--board-field-inset);}
-  .board-details-fields .board-identity-columns{gap:16px;}
-  .board-details-fields .board-identity-columns>label{grid-template-rows:var(--board-caption-height) auto;}
+  .board-details-fields .board-identity-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start;}
+  .board-details-fields .board-identity-columns>label{grid-template-rows:var(--board-caption-height) auto;align-items:center;}
   .board-details-fields[data-mode="edit"] [data-board-field="name"]{grid-column:1;grid-row:1;}
   .board-details-fields[data-mode="edit"] [data-board-field="address"]{grid-column:2;grid-row:1;}
   .board-details-fields .board-choice-field{margin:0;}
@@ -88,9 +89,12 @@ export const boardDetailsStyles=`
   .board-details-fields .board-choice-field>.settings-board-colors{width:calc(100% - var(--board-field-inset));margin:0 0 0 var(--board-field-inset);}
   .board-details-fields .settings-board-colors{gap:12px;}
   .board-details-fields .settings-board-colors button,.board-details-fields .special-bit-choices button{padding:6px;}
-  .board-details-fields .board-detail-field>button[data-setup-discover]{position:absolute;display:flex;align-items:center;justify-content:center;box-sizing:border-box;right:0;top:calc(var(--board-caption-height) + 8px - var(--board-header-action-size)/2);width:var(--board-header-action-size);height:var(--board-header-action-size);min-width:var(--board-header-action-size);min-height:var(--board-header-action-size);padding:6px;overflow:visible;transform:none;}
-  .board-details-fields [data-setup-discover] svg{display:block;flex:none;width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.7;}
-  .board-details-fields .board-detail-field:has([data-setup-discover])>input{width:calc(100% - var(--board-field-inset));margin-inline-end:0;}
+  /* Match FieldInput's header action. Anchor to the input row, independent of caption height. */
+  .board-details-fields .board-detail-field>button[data-setup-discover]:not([hidden]){
+    position:absolute;grid-row:2;right:0;top:-20px;z-index:1;display:grid;place-items:center;
+    box-sizing:border-box;width:29px;height:26px;min-width:0;min-height:0;padding:0;margin:0;
+  }
+  .board-details-fields [data-setup-discover] svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;}
   .board-details-fields .board-setup-area-icon{left:40px;top:36px;bottom:auto;}
   .board-details-fields .board-detail-field>select{padding-inline-start:42px;}
   .board-details-fields .board-location-polling{display:grid;grid-template-columns:minmax(0,1fr) minmax(145px,26%);gap:16px;align-items:start;}

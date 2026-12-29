@@ -43,7 +43,8 @@ async def native_calendar(hass, playground, monkeypatch):
     assert status.last_update_success
     loop_thread = threading.get_ident()
 
-    def read_active_targets(targets):
+    def read_native_targets(targets, *, status):
+        assert not status
         assert threading.get_ident() != loop_thread
         assert targets == {state.target: playground.entry_id}
         state.workers.append(threading.get_ident())
@@ -57,7 +58,7 @@ async def native_calendar(hass, playground, monkeypatch):
     with monkeypatch.context() as changes:
         target = bind_native_playground(library, playground, changes)
         state = NS(rows=[], workers=[], target=target)
-        changes.setattr(library.service._schedules, "read_active_targets", read_active_targets)
+        changes.setattr(library.service._schedules, "read_native_targets", read_native_targets)
         changes.setattr(playground.runtime_data, "async_publish", forbidden)
         changes.setattr(playground.runtime_data, "async_request_refresh", forbidden)
         registry = entity_registry.async_get(hass)
@@ -75,6 +76,7 @@ def row(target, **changes):
     return (
         dict(
             id=str(uuid4()),
+            content_kind="board",
             target_id=target,
             local="2030-01-01T12:00",
             zone="UTC",
@@ -119,14 +121,14 @@ async def test_registered_calendar_shows_scheduler_and_filters_terminal_and_othe
         state.target,
         ownership=dict(private=False, creator=None),
         repeat="weekly",
-        message={"kind": "rotation"},
+        content_kind="rotation",
     )
     private = row(
         state.target,
         ownership=dict(private=True, creator="vestahome_assistant"),
         local="2030-01-01T13:00",
         repeat="daily",
-        message={"kind": "rotation"},
+        content_kind="rotation",
     )
     other = row(str(uuid4()))
     terminal = row(state.target, state="missed")
@@ -233,7 +235,7 @@ async def sql_calendar(hass, native_calendar, monkeypatch):
     store = library.service._schedules
     assert store.path.resolve().is_relative_to(Path(hass.config.config_dir).resolve())
     monkeypatch.setattr(
-        store, "read_active_targets", type(store).read_active_targets.__get__(store)
+        store, "read_native_targets", type(store).read_native_targets.__get__(store)
     )
 
     def seed():

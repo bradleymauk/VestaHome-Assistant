@@ -100,12 +100,7 @@ class NativeRead:
                     if self.connected is not None
                     else {native: native for native in active_for}
                 )
-            if status:
-                state = store.read_status_targets(targets)
-            elif virtual_note:
-                state = store.read_active_virtual_note()
-            else:
-                state = store.read_active_targets(targets)
+            state = store.read_native_targets(targets, status=status)
             if state["state"] == "uninitialized" or (
                 self.connected is not None and _empty_before_handoff(state)
             ):
@@ -135,12 +130,8 @@ class NativeRead:
                         result.update(
                             private=private, author=None if private else author(row, owner)
                         )
-                        if not private and (message := row.get("message")) is not None:
-                            result["publication_type"] = (
-                                "rotation"
-                                if type(message) is dict and message.get("kind") == "rotation"
-                                else "board"
-                            )
+                        if not private:
+                            result["publication_type"] = row["content_kind"]
                     rows.append(result)
             try:
                 result = projection(rows, targets) if projection is not None else (rows, targets)
@@ -159,34 +150,22 @@ class NativeRead:
         self.check()
         return result
 
-    async def _note_schedule_read(self, *, status):
+    async def _note_schedule_read(self, project):
         from .note_playground import STORAGE_KEY
 
         note = self.hass.data.get(STORAGE_KEY)
         if note is None:
             raise NativeScopeChanged("Virtual Note owner is unavailable.")
         visible, epoch = await note.native_schedule_visibility()
-        result = None
-        if visible:
-            result = (
-                await self._status_projection(virtual_note=True)
-                if status
-                else await self.schedules(calendar=True, virtual_note=True)
-            )
+        result = await project(virtual_note=True) if visible else None
         self.check()
         if self.hass.data.get(STORAGE_KEY) is not note or note.visibility_epoch != epoch:
             raise NativeScopeChanged("Virtual Note visibility changed.")
         return visible, (note, epoch), result
 
-    async def note_schedules(self):
-        """Read active virtual Note Boards and Rotations for calendar events."""
-        visible, stamp, result = await self._note_schedule_read(status=False)
-        rows, targets = result if visible else ([], {})
-        return visible, stamp, rows, targets
-
     async def note_schedule_status(self):
         """Keep visibility ownership across both kinds of virtual Note schedule."""
-        visible, stamp, result = await self._note_schedule_read(status=True)
+        visible, stamp, result = await self._note_schedule_read(self._status_projection)
         status = result.get(NOTE_HISTORY_TARGET, _EMPTY_STATUS) if visible else _EMPTY_STATUS
         return visible, stamp, *status
 
@@ -296,10 +275,6 @@ class NativeRead:
             status=True,
         )
 
-    async def next_publication(self, entry_id):
-        due, _, _ = await self.schedule_status(entry_id)
-        return due
-
     async def schedule_status(self, entry_id):
         self.check()
         key = "vestahome_native_schedule_wave"
@@ -359,14 +334,17 @@ class NativeRead:
 
 
 async def calendar_events(hass, entry_id, start, end):
+    """Expand the requested range before releasing worker and visibility ownership."""
     from .native_projection import schedule_occurrences
 
     read = NativeRead(hass)
-    if entry_id == NOTE_HISTORY_TARGET:
-        _, _, rows, targets = await read.note_schedules()
-        return schedule_occurrences(rows, targets, start, end)
-    return await read.schedules(
+    project = partial(
+        read.schedules,
         lambda rows, targets: schedule_occurrences(rows, targets, start, end),
         calendar=True,
         active_for=frozenset({entry_id}),
     )
+    if entry_id == NOTE_HISTORY_TARGET:
+        visible, _, events = await read._note_schedule_read(project)
+        return events if visible else []
+    return await project()

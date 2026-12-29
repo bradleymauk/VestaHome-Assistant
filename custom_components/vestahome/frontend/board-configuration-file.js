@@ -9,7 +9,6 @@ export function showConfigurationError(actions,message=T.importFailed){
 
 export const CONFIGURATION_EXTENSION='.vestahome';
 export const CONFIGURATION_MAX_BYTES=16384;
-export const PLUG_ZAP_PATH='M13 2 10 7h4l-3 5 M8 8l-3 3 M11 11l-3 3 M5 11l-2 2c-2 2 0 5 2 5l3-3 M3 18l-2 2 M8 8l4 4-4 4-4-4Z';
 export function configurationFile(values){
   const fields=['Name','Board ID','Location','Product','Color','API','Endpoint','Enablement Token','Local API Key'];
   for(const name of fields){const value=values[name];if(typeof value!=='string'||!value||/[\x00-\x1f\x7f-\x9f]/.test(value)||value.trim()!==value)throw Error(T.importFailed);}

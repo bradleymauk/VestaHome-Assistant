@@ -763,8 +763,9 @@ each selected contract. `contracts/` contains byte-for-byte LF snapshots, not a
 second specification owner. The pinned WPF AppText source subset additionally
 owns matching command-bar wording/case, generated into shared-labels.js; HA-only
 messages remain local. Normal tests/checks never download or update these inputs.
-The main baseline at d301c14b5067b82d3b9b3b8d6102c1c1ce98d3d9 includes
-the shared Quiet Hours labels and seven-color random Color Field vectors.
+The main baseline at 0b9d976b68cd52f621de8881d9ca119d87030e71 includes
+the shared Quiet Hours labels, seven-color random Color Field vectors,
+Flagship and Note configuration file versions, and Schedule attribution rules.
 The browser and Python tests read expected cells directly from the vectors.
 Every declaration in an imported `Pinned to HA` region must exactly match the
 explicit label allowlist; the offline gate rejects missing or extra declarations.

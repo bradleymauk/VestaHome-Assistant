@@ -214,7 +214,7 @@ class ScheduleStoreTests(unittest.TestCase):
         self.assertEqual([entry["id"] for entry in candidate["entries"]], [target["id"]])
         self.assertEqual(candidate["receipts"], [])
         with patch.object(schedule_rows, "_decode_row", side_effect=AssertionError("full read")):
-            public = self.store.read_status_targets({"synthetic", "paused"})
+            public = self.store.read_native_targets({"synthetic", "paused"}, status=True)
         self.assertEqual(
             {entry["id"]: entry["state"] for entry in public["entries"]},
             {target["id"]: "active", inactive["id"]: "paused"},
@@ -273,7 +273,7 @@ class ScheduleStoreTests(unittest.TestCase):
             write=True,
         )
         with patch.object(schedule_rows, "_decode_row", wraps=schedule_rows._decode_row) as decode:
-            scope = self.store.read_active_virtual_note()
+            scope = self.store.read_active_targets({VIRTUAL_NOTE_PLAYBACK_TARGET_ID})
         self.assertEqual([entry["id"] for entry in scope["entries"]], [selected["id"]])
         self.assertEqual(scope["note_entries"], [row])
         self.assertEqual(decode.call_count, 2)
@@ -283,7 +283,7 @@ class ScheduleStoreTests(unittest.TestCase):
             schedule_rows, "_decode_row", side_effect=AssertionError("list opened a frame")
         ):
             listed = json.loads(dispatch(self.store, '{"op":"list"}', "UTC"))
-            status = self.store.read_status_targets({VIRTUAL_NOTE_PLAYBACK_TARGET_ID})
+            status = self.store.read_native_targets({VIRTUAL_NOTE_PLAYBACK_TARGET_ID}, status=True)
         self.assertEqual([row["id"] for row in status["entries"]], [selected["id"]])
         self.assertEqual([row["state"] for row in status["note_entries"]], ["active", "paused"])
         self.assertTrue(

@@ -5,7 +5,7 @@ import json
 from contextlib import ExitStack
 from dataclasses import replace
 
-from .gateway_approvals import ApprovalError
+from .gateway_approvals import ApprovalError, check_admission
 from .gateway_authorization import GatewayAuthorizationError, PairingAuthority
 from .gateway_exchange import read_document as exchange_document
 from .gateway_identity import CoordinatorIdentity
@@ -59,13 +59,7 @@ class GatewaySessions:
 
     def _check(self, principal=None):
         try:
-            task = asyncio.current_task()
-            if (
-                asyncio.get_running_loop() is not self._loop
-                or self._closed
-                or (task is not None and task.cancelling())
-            ):
-                raise ApprovalError()
+            check_admission(self._loop, closed=self._closed)
             if principal is not None:
                 if type(principal) is not HaPrincipal:
                     raise GatewayAuthorizationError()

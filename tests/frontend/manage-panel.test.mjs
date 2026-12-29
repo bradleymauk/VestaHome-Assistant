@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {ManagePanel,installManageCollection} from '../../custom_components/vestahome/frontend/manage-panel.js';
 import {HistoryPanel} from '../../custom_components/vestahome/frontend/history-panel.js';
-import {SchedulePanel} from '../../custom_components/vestahome/frontend/schedule-panel.js';
+import './library-session.mjs';
+import {ScheduleClient,SchedulePanel} from '../../custom_components/vestahome/frontend/schedule-panel.js';
 import {historyRenderFixture} from './history-render-fixture.mjs';
 import {scheduleRenderFixture} from './schedule-render-fixture.mjs';
 import {withRecordDom} from './record-test-dom.mjs';
@@ -78,19 +79,39 @@ for(const product of ['Flagship','Note'])test(product+' owns one editor across H
   assert.equal(manager.scheduled.noteScheduleScope,null);
 });
 
-test('Note original review opens Schedule while physical Note keeps its own target',async()=>{
-  const {manager}=fixture();manager.button={};
-  manager.workspace={isConnected:true,_hass:{connection:{}},notePlayground:{active:true,canBrowse:true,loadCaptured:()=>()=>true}};
-  manager.scheduled.client={pendingNoteSchedule:{}};
-  await manager.open();
-  assert.equal(manager.active,'scheduled');
-  assert.equal(manager.scheduled.noteScheduleScope,'virtual-boards');
-  manager.retire();
-  manager.workspace.notePlayground.physicalTarget={entry_id:'desk-note'};
-  await manager.open('scheduled');
-  assert.equal(manager.scheduled.noteScheduleScope,'physical-target');
-  assert.equal(manager.scheduled.physicalNoteScheduleEntry,'desk-note');
-});
+for(const product of ['Note','Flagship'])for(const physical of [true,false]){
+  test(product+' '+(physical?'physical':'virtual')+' Manage follows the effective Schedule ledger after restart without dispatch',async()=>{
+    const note=product==='Note',scope=note?(physical?'physical-target':'virtual-boards'):null;
+    const id='00000000-0000-4000-8000-000000000011';
+    for(const ledger of ['none','note','native','connected']){
+      const {manager}=fixture(),held=Promise.withResolvers();
+      const hass={connection:{},user:{id:'manage-'+product+'-'+physical+'-'+ledger,is_admin:true},
+        callWS:()=>assert.fail('Manage dispatched a change')};
+      manager.workspace={isConnected:true,_hass:hass,session:{entryId:'flagship'},
+        notePlayground:{active:note,canBrowse:true,physicalTarget:physical?{entry_id:'desk-note'}:null}};
+      const writer=new ScheduleClient(()=>hass,new Set());
+      const client=manager.scheduled.client=new ScheduleClient(()=>hass,new Set());
+      client.connected=ledger==='connected';
+      manager.scheduled.workDrain=held.promise;
+      const opening=manager.open();
+      const [store,record]={
+        none:[],note:[writer.noteOriginals,{request_id:id,revision:4}],
+        native:[writer.localOriginals,{request_id:id,store_id:id,op:'create',fingerprint:'a'.repeat(64)}],
+        connected:[writer.writer.originals,{connected:true,collection:id,store_id:id,operation:id}],
+      }[ledger];
+      if(store)store.retain(store.key,record);
+      held.resolve();await opening;
+      const pending=ledger==='note'?note&&!physical:ledger!=='none';
+      assert.equal(manager.active,pending?'scheduled':'history',ledger);
+      assert.equal(manager.scheduled.noteScheduleScope,scope);
+      assert.equal(manager.scheduled.physicalNoteScheduleEntry,note&&physical?'desk-note':null);
+      manager.retire();await manager.open('history');assert.equal(manager.active,'history');
+      assert.deepEqual(ScheduleClient.pendingFor(client,scope),pending?record:null);
+      manager.retire();
+      if(store)store.forget(store.key,store.pending);
+    }
+  });
+}
 
 for(const note of [true,false])test('History delayed open rechecks authority and draft before capturing '+(note?'Note':'Flagship'),async()=>{
   for (const change of ['user','draft','target','owner','retire']){
