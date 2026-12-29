@@ -594,6 +594,18 @@ transaction receipts and original lookup. A combined rename and move is one
 metadata operation. An overwrite requires the same privacy flag before and
 after confirmation and preserves the private status of the draft or target.
 
+For Note and Flagship, `rotation-receipt.js` checks the optional Rotation
+projection against the settled references and reviewed scope. Editor Save,
+overwrite, rename, move and delete close the policy read before changing
+navigation. Saved uses the same metadata check for individual moves and
+renames. The Board presenter retains its cursor format and preview lifetime.
+`captureBoardPage` in `library-move-projection.js` guards both presenters'
+page identity, rail and cursors across the read. Only metadata-only edits
+can carry the previous definition to a revised row. A content save into a
+filtered or paged Rotation window, missing proof or changed scope requires a
+read. The committed receipt remains settled. A lost reply goes through the
+owned writer's original lookup. Count-based bulk receipts remain separate.
+
 Both Board presenters publish the current page, category rail and selection
 through the same Saved move session. Each verified receipt advances the
 reviewed row and counts in order. Ownership comes from admitted metadata.
@@ -3865,8 +3877,14 @@ chrome is absent when healthy, but errors and unresolved receipts reveal the
 existing Retry/original-outcome actions. No recovery admission rule changes.
 
 The Library measures its inset from the visible category scrollport, including
-its reserved scrollbar gutter, before the category rows arrive. Saved and
-Deleted Board lists preserve scroll during same-category refreshes and start
+its reserved scrollbar gutter, before the category rows arrive. The layout
+mirrors the gap from splitter to content at the outer edge on all category
+tabs. Only the Saved and Deleted content pane adds matching vertical space.
+The category headings stay aligned across tabs. Library and Settings use
+`expander.js` to render the shared chevron and label, with space inside the
+focus ring. Native details manage their own disclosure state. Mutually
+exclusive sections keep their existing button and selection handlers.
+Saved and Deleted Board lists preserve scroll during same-category refreshes and start
 at the top when the tab or category changes. Keyboard category navigation in
 Rotation lists transfers focus once, before any deferred preview read.
 

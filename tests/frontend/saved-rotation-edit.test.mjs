@@ -7,9 +7,7 @@ import {rotationCategoryCreation} from '../../custom_components/vestahome/fronte
 
 async function fixture(document,product=null){
   const f=await recordTabLoadFixture(document,{saved:true,count:3,product});
-  for(const row of f.state.entries)Object.assign(row,{kind:'rotation',ownership:{
-    owner_group:null,creator_computer:null,lineage:row.id,private:row.private,
-  }});
+  for(const row of f.state.entries)row.kind='rotation';
   await f.admit();await f.view.selectSection('rotations');
   for(const row of f.view.rows.values())row.row.hidden=false;
   f.owner.names={normalize:name=>{if(!name.trim())throw {code:'invalid_library_name'};return name.trim();}};

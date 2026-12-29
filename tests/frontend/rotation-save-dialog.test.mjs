@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {LibraryBoardPresentation} from '../../custom_components/vestahome/frontend/library-board-presentation.js';
 import './library-session.mjs';
 import assert from 'node:assert/strict';
 import {RotationDraftReview} from '../../custom_components/vestahome/frontend/rotation-draft-review.js';
@@ -258,30 +259,68 @@ test('A commit notification before the overwrite receipt cannot release Library 
   assert.equal(editor.committingSaveDialog,null);
 },{match:existing}));
 
-test('An overwrite with a verified archive advances the retained board page without refreshing it',async()=>{
-  const collection=id(1),identity=id(2),archive=id(3),category=id(4),policy_revision='4';
-  const authority={collection,policy_revision},scope={category_id:null,generation:'5',authority};
-  const active={id:identity,revision:'2',name:'Rotation',category_id:category,kind:'rotation',trashed:false,
-    private:false,ownership:{private:false},can_edit:true,available:true};
-  const deleted={...active,id:archive,revision:'1',trashed:true};
-  const result={generation:'6',references:[{id:identity,revision:'2'},{id:archive,revision:'1'}],
-    delta:{format:1,collection,policy_revision,base_generation:'5',generation:'6',entries:[],category_order:null,rotations:[active,deleted]}};
-  const context={categories:{entries:[],generation:'5',collection,policyRevision:policy_revision},
-    args:{identity,name:active.name,category_id:category}};
-  for(const mismatch of [false,true]){
-    const anchor={collection_id:collection,generation:'5',scope:['catalog-items',null,false],identity:id(7)};
-    const boardRows=[{id:id(8)}];
-    const owner={view:'boards',pageScope:scope,categoryPage:{generation:'5'},pageEntries:boardRows,
-      itemPageAnchor:anchor,rotationBlank:{generation:'5'},
-      client:{catalog:true,async ownedPolicy(){return {collection,policy_revision,generation:mismatch?'7':'6'};}}};
-    let rows;const editor={owner,saved:{revision:'2'},rotationsNav:{open:false},navigation:{loaded:true,generation:'5',collection,
-      policyRevision:policy_revision,items:[{...active,revision:'1'}],update(_categories,value){rows=value;}},
-      applyCategoryOrder(){},markDraftClean(){},render(){}};
-    assert.equal(await RotationEditor.prototype.applyRotationSaveReceipt.call(editor,result,context,()=>{}),!mismatch);
+for(const product of ['Flagship','Note'])for(const archive of [false,true])
+test(product+' '+(archive?'overwrite':'create')+' advances both Library windows only for a closed, exact receipt',async()=>{
+  const collection=id(1),identity=id(2),category=id(4),policy_revision='4';
+  const authority={collection,policy_revision},revision=archive?'2':'1';
+  const active={id:identity,revision,name:'Rotation',category_id:category,kind:'rotation',trashed:false,deleted_utc:null,
+    private:true,ownership:{private:true,owner_group:id(9)},can_edit:true,available:true,tags:[],created_utc:'2026-11-01T09:00:00Z'};
+  const previous={...active,revision:'1',name:'Before'};
+  const deleted={...previous,id:id(3),trashed:true,available:false,deleted_utc:'2026-11-02T09:00:00Z'};
+  const args={identity,revision:archive?'1':'0',name:active.name,category_id:category};
+  const context={categories:{entries:[{id:category}],generation:'5',collection,policyRevision:policy_revision},args,archive};
+  for(const mode of ['valid','generation','policy','navigation','cursor','window','selection','reference','revision',
+    'privacy','ownership','category','definition','capability','extra','cancel',...(archive?['missing','archive-owner','archive-id','lifecycle']:[])]){
+    const note=product==='Note',rotations=structuredClone(archive?[active,deleted]:[active]);
+    const result={generation:'6',affected:null,references:rotations.map(({id,revision})=>({id,revision})),
+      delta:{format:1,collection,policy_revision,base_generation:'5',generation:'6',entries:[],category_order:null,rotations}};
+    const scope={category_id:null,generation:'5',authority,trashed:false};
+    const anchor={collection_id:collection,generation:'5',scope:note?['items',null,false,product]:['catalog-items',null,false],identity:id(7)};
+    const boardRows=[{id:id(8)}],rail={generation:'5'};
+    let cancelled=false,reads=0;
+    const client={product,generation:1,catalog:true,async ownedPolicy(){
+      reads++;
+      if(mode==='navigation')editor.sourceNavigationRevision++;
+      if(mode==='cursor'){if(note)owner.boardNavigation.cursor={...anchor};else owner.itemPageAnchor={...anchor};}
+      if(mode==='selection')editor.savedSelect.value='new';
+      if(mode==='cancel')cancelled=true;
+      return {collection,policy_revision:mode==='policy'?'5':'4',generation:mode==='generation'?'7':'6'};
+    }};
+    const owner={view:'boards',pageScope:scope,categoryPage:rail,pageEntries:boardRows,itemPageAnchor:anchor,rotationBlank:{generation:'5'},client};
+    if(note)owner.boardNavigation=Object.assign(Object.create(LibraryBoardPresentation.prototype),{
+      view:'boards',client,reviewPage:{collection,generation:'5',revision:'4',connection:1},categoryProjection:rail,cursor:anchor,
+      cursorStack:[anchor],pageGeneration:'5'});
+    const surface=owner.boardNavigation??owner;
+    let rows,renders=0;
+    const editor={owner,client,saved:{id:identity,revision,category_id:category,private:true},sourceNavigationRevision:0,
+      savedSelect:{value:''},rotationsNav:{open:false},navigation:{loaded:true,generation:'5',collection,policyRevision:policy_revision,
+        categories:context.categories.entries,items:archive?[previous]:[],update(_categories,value){rows=value;}},
+      applyCategoryOrder(){},render(){renders++;}};
+    if(mode==='window')editor.navigation.window={next:{generation:'5'}};
+    if(mode==='reference')result.references[0].id=id(33);
+    if(mode==='revision')result.references[0].revision='12';
+    if(mode==='privacy'){rotations[0].private=false;rotations[0].ownership.private=false;}
+    if(mode==='ownership')rotations[0].ownership.private=false;
+    if(mode==='category')rotations[0].category_id=id(7);
+    if(mode==='definition')rotations[0].definition={};
+    if(mode==='capability')delete rotations[0].available;
+    if(mode==='extra')result.delta.moves={};
+    if(mode==='missing')rotations.pop();
+    if(mode==='archive-owner')rotations[1].ownership={private:true,owner_group:id(17)};
+    if(mode==='archive-id')rotations[1].id=identity;
+    if(mode==='lifecycle')rotations[1].trashed=false;
+    const run=()=>RotationEditor.prototype.applyRotationSaveReceipt.call(editor,result,context,()=>{if(cancelled)throw Error('retired');});
+    const valid=mode==='valid',generation=valid?'6':'5';
+    if(mode==='cancel')await assert.rejects(run,/retired/);
+    else assert.equal(await run(),valid,mode);
+    assert.equal(reads,['valid','generation','policy','navigation','cursor','selection','cancel'].includes(mode)?1:0,mode);
     assert.equal(owner.pageEntries,boardRows);
-    assert.equal(owner.itemPageAnchor.generation,mismatch?'5':'6');
-    assert.equal(owner.categoryPage.generation,mismatch?'5':'6');
-    assert.equal(owner.rotationBlank.generation,mismatch?'5':'6');
-    assert.deepEqual(rows,mismatch?undefined:[active]);
+    assert.equal(surface.pageScope.generation,generation,mode);
+    assert.equal(surface.categoryPage.generation,generation,mode);
+    assert.equal((note?surface.cursor:surface.itemPageAnchor).generation,generation,mode);
+    if(note)assert.equal(surface.cursorStack[0].generation,generation);
+    else assert.equal(owner.rotationBlank.generation,generation);
+    assert.deepEqual(rows,valid?[active]:undefined,mode);
+    assert.equal(renders,valid?1:0);
   }
 });

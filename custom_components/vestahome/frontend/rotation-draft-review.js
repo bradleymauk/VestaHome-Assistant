@@ -167,7 +167,7 @@ export class RotationDraftReview {
             const savedCategory=editor.host.querySelector('[data-rotation-category]');
             savedCategory.replaceChildren?.(...options(categories.entries).map(row=>new Option(row.label,row.id)));
             savedCategory.value=args.category_id;editor.markDraftClean();
-            if(refresh)projected=await editor.applyRotationSaveReceipt(result,{categories,args,prior:metadata?original:null},check);
+            if(refresh)projected=await editor.applyRotationSaveReceipt(result,{categories,args,archive:expectedArchive,prior:metadata?original:null},check);
           }catch{
             // The receipt is verified. Presentation failures can only require a fresh read.
             check();

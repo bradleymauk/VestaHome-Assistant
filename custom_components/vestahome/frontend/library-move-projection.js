@@ -180,6 +180,43 @@ export function rebaseBoardCursors(cursors,base,generation,scope){
   return cursors.map(cursor=>cursor?{...cursor,generation}:null);
 }
 
+const pageCursorKeys=['itemCursor','itemPrevious','itemNext','itemPageAnchor'];
+
+// Capture the actual presentation before a closing policy read. A matching
+// generation alone cannot distinguish two page requests for the same category.
+export function captureBoardPage(panel,base,{gallery,records=false}){
+  const adapter=panel.boardNavigation,surface=adapter??panel;
+  const scope=surface.pageScope,rail=surface.categoryPage,blank=panel.rotationBlank,view=panel.view;
+  if(!scope?.authority||gallery&&view!=='boards'||!gallery&&!records
+    ||Boolean(scope.trashed)!==(view==='deleted')||Boolean(scope.recent)!==records
+    ||!adapter&&Boolean(scope.users_only)!==(view==='saved')
+    ||scope.generation!==base.generation||rail?.generation!==base.generation
+    ||scope.authority.collection!==base.collection||scope.authority.policy_revision!==base.policyRevision
+    ||gallery&&!adapter&&blank&&blank.generation!==base.generation)return null;
+  const read=()=>adapter?adapter.boardCursors():pageCursorKeys.map(key=>panel[key]);
+  const captured=read();
+  const kind=(panel.client.catalog?'catalog-':'')+(scope.users_only?'user-items':'items')+(gallery?'':'-recent');
+  return (generation,entries=rail.entries)=>{
+    if(panel.view!==view||panel.boardNavigation!==adapter||surface.pageScope!==scope||surface.categoryPage!==rail
+      ||gallery&&panel.rotationBlank!==blank)return false;
+    const current=read();
+    if(current.length!==captured.length||current.some((cursor,i)=>cursor!==captured[i]))return false;
+    if(adapter)return adapter.advanceUnchangedBoardWindow(scope.page,rail,generation);
+    const rebased=rebaseBoardCursors(captured,base,generation,[kind,scope.category_id,Boolean(scope.trashed)]);
+    if(!rebased)return false;
+    panel.pageScope={...scope,generation};
+    panel.categoryPage={...rail,entries,generation};
+    for(const [index,cursor] of rebased.entries())if(cursor)panel[pageCursorKeys[index]]=cursor;
+    if(panel.thumbnailScope===scope)panel.thumbnailScope=panel.pageScope;
+    if(gallery){
+      if(blank)panel.rotationBlank={...blank,generation};
+      if(panel.boardFramesPending===scope)panel.boardFramesPending=panel.pageScope;
+      if(panel.boardFrameRead?.scope===scope)panel.boardFrameRead.scope=panel.pageScope;
+    }
+    return true;
+  };
+}
+
 export function projectBoardPeerWindow(previous,categories,generation,delta,{category,savedId,trashed,hasContinuation}){
   if(delta?.renames){
     const entries=trashed?previous:projectBoardRenameWindow(previous,delta.renames);

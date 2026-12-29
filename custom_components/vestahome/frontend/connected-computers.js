@@ -6,7 +6,7 @@ import {validatedField,setFieldError} from './field-validation.js';
 import {authorBadge} from './author-badge.js';
 import {watchRefresh} from './refresh-subscription.js';
 import {ROLE_GUIDE} from './role-guide-data.js';
-import {LIBRARY_EXPANDER_ICON} from './library-icons.js';
+import {expanderHeader} from './expander.js';
 import {computerPicker} from './computer-picker.js';
 
 const ROLES=['User','Owner','Admin'],KINDS=['role','link','replace','approve','revoke','forget'];
@@ -59,10 +59,6 @@ function permissionMark(allowed){
   const mark=element('span',allowed?'✓':'✕');
   mark.className=allowed?'text-success':'text-error';mark.setAttribute('role','img');
   mark.setAttribute('aria-label',allowed?ROLE_GUIDE.allowed:ROLE_GUIDE.denied);return mark;
-}
-function expanderSummary(label){
-  const summary=element('summary');summary.className='settings-expander-summary';
-  summary.innerHTML=LIBRARY_EXPANDER_ICON;summary.append(element('span',label));return summary;
 }
 function renderRolePermissions(matrix,role){
   matrix.replaceChildren();
@@ -337,7 +333,7 @@ export class ConnectedComputers{
       }
       this.host.append(group);
     }
-    const guide=element('details');guide.className='connected-role-guide';guide.append(expanderSummary(T.aboutRoles));
+    const guide=element('details');guide.className='connected-role-guide';guide.append(expanderHeader(T.aboutRoles));
     const picker=element('select'),matrix=element('div');picker.setAttribute('aria-label',T.role);matrix.className='connected-role-matrix';
     for(const role of ROLES){const option=element('option',role);option.value=role;picker.append(option);}
     picker.value=ROLES[0];
@@ -423,7 +419,7 @@ export class ConnectedComputers{
     root.append(linked);
     root.append(computerTable([[T.platform,row.platform??T.platformUnknown],[T.version,row.app_version||T.versionUnavailable]]));
     const technical=element('details');
-    technical.append(expanderSummary(T.technical),computerTable([[T.enrollment,row.client],[T.group,row.group]]));root.append(technical);
+    technical.append(expanderHeader(T.technical),computerTable([[T.enrollment,row.client],[T.group,row.group]]));root.append(technical);
     return root;
   }
 }

@@ -3,13 +3,13 @@ import {discoverAutomations,settingsReply} from './automation-discovery.js';
 import {boardDisplayName,workspaceTargets} from './board-identity.js';
 import {themedTooltip} from './themed-tooltip.js';
 import {savedFeedback} from './dialog-chrome.js';
-import {LIBRARY_EXPANDER_ICON,LIBRARY_COPY_ICON} from './library-icons.js';
+import {LIBRARY_COPY_ICON} from './library-icons.js';
+import {expanderHeader} from './expander.js';
 import {writeCopy} from './editor.js';
 import {installTabNavigation} from './tab-theme.js';
 import {externalLink} from './external-link.js';
 
 const node=(tag,text)=>{const value=document.createElement(tag);if(text!==undefined)value.textContent=text;return value;};
-const expanderSummary=label=>{const summary=node('summary');summary.className='settings-expander-summary';summary.innerHTML=LIBRARY_EXPANDER_ICON;summary.append(node('span',label));return summary;};
 const exact=(value,keys)=>value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).sort().join(',')===[...keys].sort().join(',');
 const preferenceKeys=ACTIVITY_ROWS.map(([key])=>key);
 export const TRIGGER_EXAMPLE='triggers:\n  - trigger: event\n    event_type: vestahome_published\n    event_data:\n      entry_id: YOUR_BOARD_ENTRY_ID';
@@ -57,7 +57,7 @@ export class HomeAssistantSettings{
   }
   buildAutomation(){
     const panel=this.panels.get('automation'),intro=node('p','Use VestaHome events to trigger automations in Home Assistant.');intro.className='ha-settings-subtext';const divider=node('hr');divider.className='settings-section-divider';panel.append(intro,divider);
-    const section=(label,open=false)=>{const details=node('details'),body=node('div');details.open=open;body.className='ha-automation-content';details.append(expanderSummary(label),body);panel.append(details);return body;};
+    const section=(label,open=false)=>{const details=node('details'),body=node('div');details.open=open;body.className='ha-automation-content';details.append(expanderHeader(label),body);panel.append(details);return body;};
     const events=section(T.events);
     for(const [name,description] of AUTOMATION_EVENTS){const group=node('div');group.className='ha-automation-event';group.append(node('code',name),node('p',description));events.append(group);}
     const help=section(T.how);help.append(node('p','Create an automation with an event trigger, then add the desired actions. Filter event data by entry_id to limit it to one board.'));

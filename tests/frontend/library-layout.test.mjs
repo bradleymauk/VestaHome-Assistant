@@ -116,7 +116,6 @@ test('Saved and Deleted pin shared lowercase board wording in a centered collect
   installLibraryLayout(value.root,value.layout,value.sidebar,value.content);const css=value.root.children.at(-1).textContent;
   assert.match(css,/\[data-library-content\]\{display:grid;grid-template-rows:auto minmax\(0,1fr\);overflow:hidden/);
   assert.match(css,/\[data-items\]\{grid-row:2;grid-column:1;margin:0;border:1px solid var\(--divider-color\);border-radius:6px/);
-  assert.match(css,/--record-edge:calc\(8px \+ var\(--library-content-inset,8px\)\);padding-block:var\(--record-edge\);padding-inline-end:var\(--record-edge\)/);
   assert.doesNotMatch(styles,/data-record-rotations\]\)\{margin-block-start:/);
   assert.match(css,/\[data-empty\]\{grid-row:2;grid-column:1;display:grid;place-items:center;text-align:center;color:var\(--vh-text-secondary\);margin:0/);
   assert.match(css,/\[data-empty\]:empty\{display:none\}/);
@@ -190,7 +189,7 @@ test('Busy-control rule outranks the carousel disabled opacity without brighteni
   installLibraryLayout(root,layout,sidebar,content,{preference:{read:()=>170,write(){}}});
   const css=root.children.find(child=>child.textContent?.includes('data-library-busy'))?.textContent;
   assert.match(css,/\.desktop-library\[data-library-view\] button\[data-library-busy\]:disabled\{opacity:1;cursor:progress\}/);
-  assert.match(css,/\.desktop-library \.deleted-section-header:disabled\{opacity:1;cursor:default\}/);
+  assert.match(css,/\.desktop-library \.library-expander:disabled\{opacity:1;cursor:default\}/);
   assert.match(css,/\[data-category-rail\]\[data-category-pending\] \.category-count\{visibility:hidden\}/);
   assert.doesNotMatch(css,/data-library-loading="true"\] button:disabled/);
 }));

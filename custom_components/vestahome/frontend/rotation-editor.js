@@ -1,4 +1,5 @@
 import {RotationDraftReview} from './rotation-draft-review.js';
+import {adoptEditorRotationReceipt} from './rotation-receipt.js';
 import {workspaceTarget} from './board-identity.js';
 import {validateMessage} from './editor.js';
 import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID,readCurrentNote,readNoteSnapshot} from './note-board-settings.js';
@@ -28,7 +29,7 @@ import {MAX_LIBRARY_READ_RETRIES,waitForLibraryRetryDelay} from './library-navig
 import {canEditLocalLibraryDraft,canReadLibraryPresentation,captureBrowserAuthority,libraryReadFailure,libraryWriteBlocked,recordReadCurrent} from './record-read-scope.js';
 import {deleteSavedRotation} from './rotation-lifecycle.js';
 import {libraryMoveFloor,onlyLibraryMovesSince} from './library-move-projection.js';
-import {LIBRARY_EXPANDER_ICON} from './library-icons.js';
+import {libraryExpander} from './expander.js';
 import {boardFeedback} from './board-feedback.js';
 import {CAPTURED_BOARD_SOURCE_ID,ROTATION_BLANK_ID,ROTATION_COLOR_FIELD_ID} from './rotation-blank-source.js';
 const q=(root,selector)=>root.querySelector(selector);
@@ -57,13 +58,6 @@ function acceptRotationOriginal(editor,original){
   return true;
 }
 
-function readBrowseAfterReceipt(editor,check,move){
-  if(!editor.rotationsNav.open)return;
-  const queue=editor.owner.carouselMutations;
-  const deferBackfill=move&&queue?.active?.type==='rotation'&&queue.active.action==='move'&&queue.pending.length>0;
-  return editor.browser.read(check,{reset:false,retainVerified:true,deferBackfill});
-}
-
 // A presentation draft borrowing Library's authenticated writer, source controls and lifecycle.
 // Playback belongs to the server. No draft/permit/message is persisted or replayed.
 export class RotationEditor{
@@ -90,8 +84,9 @@ export class RotationEditor{
     root.addEventListener('close',()=>this.libraryClosed());
     this.savedSelect=document.createElement('select');this.savedSelect.setAttribute('aria-label','Saved rotations');this.savedSelect.size=5;this.savedSelect.onchange=()=>this.selectSaved();this.savedSelect.ondblclick=()=>this.load();
     q(root,'[data-category-rail]').after(this.savedSelect);this.savedSelect.hidden=true;
-    const rail=q(root,'.category-sidebar'),boards=document.createElement('details'),rotations=document.createElement('details'),boardsTitle=document.createElement('summary'),rotationsTitle=document.createElement('summary');
-    for(const [header,text] of [[boardsTitle,'Boards'],[rotationsTitle,'Rotations']]){header.innerHTML=LIBRARY_EXPANDER_ICON;const label=document.createElement('span');label.textContent=text;header.append(label);}boards.append(boardsTitle,...[...rail.children].filter(child=>child!==this.savedSelect));rotations.append(rotationsTitle,this.savedSelect);const divider=document.createElement('hr');divider.className='rotation-navigation-divider';rail.append(boards,divider,rotations);boards.open=true;this.boardsNav=boards;this.rotationsNav=rotations;this.navigationDivider=divider;
+    const rail=q(root,'.category-sidebar'),boards=document.createElement('details'),rotations=document.createElement('details'),boardsTitle=libraryExpander('boards'),rotationsTitle=libraryExpander('rotations');
+    boards.append(boardsTitle,...[...rail.children].filter(child=>child!==this.savedSelect));rotations.append(rotationsTitle,this.savedSelect);
+    rail.append(boards,rotations);boards.open=true;this.boardsNav=boards;this.rotationsNav=rotations;
     const folders=document.createElement('nav');rotationsTitle.after(folders);this.navigation=new RotationNavigation(folders,this.savedSelect,()=>this.categorySelected(),{order:rotationCategoryOrder(owner.workspace)});
     const browser=document.createElement('section');q(root,'.library-content').append(browser);this.browser=new RotationBrowser(this,browser);
     boardsTitle.onclick=event=>{event.preventDefault();this.chooseNavigation(boards.open?'rotations':'boards');};rotationsTitle.onclick=event=>{event.preventDefault();this.chooseNavigation(rotations.open?'boards':'rotations');};
@@ -527,7 +522,6 @@ export class RotationEditor{
     this.owner.tabNavigation?.sync();
     if(this.owner.graphicColors)this.owner.graphicColors.hidden=this.active&&this.owner.graphicColors.style.visibility==='hidden';
     if(this.rotationsNav)this.rotationsNav.hidden=!sections||direct;
-    if(this.navigationDivider)this.navigationDivider.hidden=!sections||direct;
     q(this.owner.library,'.library-detail').hidden=this.active;
     if(this.active)for(const button of this.owner.library.querySelectorAll('footer [data-load],footer [data-delete],footer [data-owned-copy]'))button.hidden=true;
     const refreshing=!!this.refreshPending;
@@ -669,141 +663,15 @@ export class RotationEditor{
       }
     });
   }
-  async applyNoteRotationReceipt(result,items,base,check){
-    const nav=this.navigation,delta=result.delta;
-    if(!delta||!Array.isArray(items)||nav.generation!==base||delta.base_generation!==base
-      ||delta.collection!==nav.collection||delta.policy_revision!==nav.policyRevision
-      ||delta.generation!==result.generation||BigInt(base)+1n!==BigInt(delta.generation)
-      ||delta.category_order!==null||delta.entries?.length!==0
-      ||!Array.isArray(delta.rotations)||delta.rotations.length!==result.references.length)return false;
-    const rows=new Map(nav.items.map(row=>[row.id,row]));
-    const categories=nav.categories;
-    for(const [index,row] of delta.rotations.entries()){
-      const reference=result.references[index];
-      if(row.kind!=='rotation'||row.id!==reference.id||row.revision!==reference.revision
-        ||!categories.some(category=>category.id===row.category_id))return false;
-    }
-    const capturedRows=nav.items,policy=await editorClient(this).ownedPolicy(false,check);check();
-    if(nav.items!==capturedRows||nav.categories!==categories||nav.generation!==base
-      ||policy.collection!==delta.collection||policy.policy_revision!==delta.policy_revision
-      ||policy.generation!==delta.generation)return false;
-    const selected=this.savedSelect.value;
-    for(const row of delta.rotations){
-      const previous=rows.get(row.id);
-      if(previous&&delta.definition_unchanged===true)this.browser?.adoptMetadataChange?.(previous,row,delta);
-      if(row.trashed)rows.delete(row.id);else rows.set(row.id,row);
-    }
-    nav.moveFloors=policy.move_floors;
-    nav.update(categories,sortLibraryRotationRecords([...rows.values()],false),
-      {collection:policy.collection,generation:delta.generation,policyRevision:policy.policy_revision,window:null});
-    if(rows.has(selected))this.savedSelect.value=selected;
-    this.render();
-    await readBrowseAfterReceipt(this,check,delta.definition_unchanged===true);
-    return true;
+  async applyRotationSaveReceipt(result,{categories,args,prior,archive},check){
+    const nav=this.navigation;
+    if(nav.generation!==categories.generation||nav.collection!==categories.collection
+      ||nav.policyRevision!==categories.policyRevision)return false;
+    return adoptEditorRotationReceipt(this,result,prior
+      ?{target:prior,destination:args.category_id,name:args.name}:{args,archive},check);
   }
-  async applyRotationSaveReceipt(result,{categories,args,prior},check){
-    const navigation=this.navigation,base=categories.generation;
-    if(!navigation.loaded||navigation.generation!==base||navigation.collection!==categories.collection
-      ||navigation.policyRevision!==categories.policyRevision)return false;
-    if(prior)return this.applyBrowseRotationDelta(result,prior,args.category_id,check,args.name);
-    if(navigation.window)return false;
-    if(this.note)return this.applyNoteRotationReceipt(result,navigation.items,base,check);
-    const owner=this.owner,delta=result.delta,scope=owner.pageScope,rail=owner.categoryPage;
-    const savedState=this.saved, blank=owner.rotationBlank;
-    const rotationRows=navigation.items, rotationCategories=navigation.categories;
-    if(!delta||owner.view!=='boards'||!scope?.authority||scope.trashed||scope.users_only||scope.recent
-      ||scope.generation!==base||rail?.generation!==base
-      ||blank&&blank.generation!==base
-      ||delta.format!==1||delta.category_order!==null||!Array.isArray(delta.entries)||delta.entries.length!==0
-      ||Object.keys(delta).some(key=>!['format','collection','base_generation','generation','policy_revision','entries','category_order','rotations','definition_unchanged'].includes(key))
-      ||delta.base_generation!==base||delta.generation!==result.generation
-      ||BigInt(result.generation)!==BigInt(base)+1n
-      ||delta.collection!==categories.collection||delta.collection!==scope.authority.collection
-      ||delta.policy_revision!==categories.policyRevision||delta.policy_revision!==scope.authority.policy_revision
-      ||!Array.isArray(delta.rotations)||delta.rotations.length!==result.references.length)return false;
-    const cursorKeys=['itemCursor','itemPrevious','itemNext','itemPageAnchor'];
-    const cursorType=owner.client.catalog?'catalog-items':'items';
-    const cursors=cursorKeys.map(key=>owner[key]);
-    for(const cursor of cursors){
-      if(cursor&&(cursor.collection_id!==delta.collection||cursor.generation!==delta.base_generation
-        ||cursor.scope?.length!==3||cursor.scope[0]!==cursorType
-        ||cursor.scope[1]!==scope.category_id||cursor.scope[2]!==false))return false;
-    }
-    const [saved,archived]=delta.rotations;
-    if(!saved||saved.id!==args.identity||saved.revision!==savedState?.revision||saved.category_id!==args.category_id
-      ||saved.name!==args.name||saved.kind!=='rotation'||saved.trashed!==false||typeof saved.can_edit!=='boolean'
-      ||typeof saved.available!=='boolean'||typeof saved.private!=='boolean'||saved.ownership?.private!==saved.private
-      ||result.references.length===2&&(!archived||archived.kind!=='rotation'||archived.id===saved.id
-        ||archived.id!==result.references[1].id||archived.revision!==result.references[1].revision
-        ||archived.trashed!==true||rotationRows.some(row=>row.id===archived.id)))return false;
-    const policy=await owner.client.ownedPolicy();check();
-    if(owner.view!=='boards'||owner.pageScope!==scope||owner.categoryPage!==rail||owner.rotationBlank!==blank
-      ||this.saved!==savedState||this.navigation!==navigation||navigation.generation!==base
-      ||navigation.items!==rotationRows||navigation.categories!==rotationCategories
-      ||cursorKeys.some((key,index)=>owner[key]!==cursors[index])
-      ||policy.collection!==delta.collection||policy.policy_revision!==delta.policy_revision||policy.generation!==delta.generation)return false;
-    const rows=sortLibraryRotationRecords([...rotationRows.filter(row=>row.id!==saved.id),saved],false);
-    owner.pageScope={...scope,generation:policy.generation};
-    owner.categoryPage={...rail,generation:policy.generation};
-    // A verified rotation-only commit preserves board membership and ordering.
-    // Keep both page boundaries valid for the new Library generation.
-    for(const [index,cursor] of cursors.entries()){
-      if(cursor)owner[cursorKeys[index]]={...cursor,generation:policy.generation};
-    }
-    if(blank)owner.rotationBlank={...blank,generation:policy.generation};
-    navigation.update(categories.entries,rows,{collection:policy.collection,generation:policy.generation,policyRevision:policy.policy_revision});
-    this.applyCategoryOrder(false);
-    this.markDraftClean();this.render();
-    if(this.rotationsNav.open)await this.browser.read(check,{reset:false});
-    return true;
-  }
-  async applyBrowseRotationDelta(result,target,destination,check,name){
-    const owner=this.owner,nav=this.navigation,delta=result.delta,scope=owner.pageScope,rail=owner.categoryPage;
-    const items=nav.items,categories=nav.categories,blank=owner.rotationBlank,deleting=destination===null;
-    // Moves review a compact row and editor Delete holds only its saved identity.
-    // An exact row in this window supplies the unchanged fields for both products.
-    const prior=items?.find(item=>item.id===target.id);
-    if(!prior||prior.revision!==target.revision||target.category_id!==undefined&&target.category_id!==prior.category_id
-      ||!delta||delta.format!==1||delta.category_order!==null||!Array.isArray(delta.entries)||delta.entries.length
-      ||delta.collection!==nav.collection||delta.policy_revision!==nav.policyRevision||delta.base_generation!==nav.generation
-      ||delta.generation!==result.generation||!/^[0-9]+$/.test(delta.generation)||BigInt(delta.generation)!==BigInt(nav.generation)+1n
-      ||result.affected!==null||result.references?.length!==1||!Array.isArray(delta.rotations)||delta.rotations.length!==1
-      ||Object.keys(delta).some(key=>!['format','collection','base_generation','generation','policy_revision','entries','category_order','rotations',...(!deleting?['definition_unchanged']:[])].includes(key)))return false;
-    if(!this.note&&(!scope?.authority||owner.view!=='boards'||scope.trashed||scope.users_only||scope.recent
-      ||scope.generation!==nav.generation||rail?.generation!==nav.generation||blank&&blank.generation!==nav.generation
-      ||scope.authority.collection!==nav.collection||scope.authority.policy_revision!==nav.policyRevision))return false;
-    const [row]=delta.rotations,[reference]=result.references;
-    if(!row||row.kind!=='rotation'||row.id!==prior.id||row.id!==reference.id||row.revision!==reference.revision||!/^[0-9]+$/.test(row.revision)
-      ||BigInt(row.revision)!==BigInt(prior.revision)+1n||row.trashed!==deleting
-      ||row.category_id!==(destination??prior.category_id)||row.name!==(name??prior.name)||row.private!==prior.private
-      ||this.note&&!categories.some(category=>category.id===row.category_id)||Object.hasOwn(row,'definition')
-      ||row.created_utc!==prior.created_utc||JSON.stringify(row.ownership)!==JSON.stringify(prior.ownership)
-      ||JSON.stringify(row.tags)!==JSON.stringify(prior.tags)||typeof row.can_edit!=='boolean'||typeof row.available!=='boolean'
-      ||(deleting?(row.available||typeof row.deleted_utc!=='string'||!Number.isFinite(Date.parse(row.deleted_utc))):
-        (row.deleted_utc!==null||delta.definition_unchanged!==true)))return false;
-    const keys=this.note?[]:['itemCursor','itemPrevious','itemNext','itemPageAnchor'],cursors=keys.map(key=>owner[key]);
-    if(cursors.some(cursor=>cursor&&(cursor.generation!==delta.base_generation||cursor.collection_id!==delta.collection
-      ||cursor.scope?.length!==3||cursor.scope[0]!== (owner.client.catalog?'catalog-items':'items')
-      ||cursor.scope[1]!==scope.category_id||cursor.scope[2]!==false)))return false;
-    const policy=await editorClient(this).ownedPolicy(false,check);check();
-    if(!this.note&&(owner.view!=='boards'||owner.pageScope!==scope||owner.categoryPage!==rail||owner.rotationBlank!==blank)
-      ||this.navigation!==nav||nav.generation!==delta.base_generation||nav.items!==items||nav.categories!==categories||keys.some((key,index)=>owner[key]!==cursors[index])
-      ||policy.collection!==delta.collection||policy.policy_revision!==delta.policy_revision||policy.generation!==delta.generation)return false;
-    const window=advanceRotationWindow(nav.window,delta.generation,[prior],destination);
-    const next=deleting||window?.category&&window.category!==destination?items.filter(item=>item.id!==row.id):items.map(item=>item.id===row.id?row:item);
-    if(!this.note){
-      owner.pageScope={...scope,generation:delta.generation};owner.categoryPage={...rail,generation:delta.generation};
-      for(const [index,cursor] of cursors.entries())if(cursor)owner[keys[index]]={...cursor,generation:delta.generation};
-      if(blank)owner.rotationBlank={...blank,generation:delta.generation};
-    }
-    nav.moveFloors=policy.move_floors;
-    const selected=this.savedSelect.value;
-    this.browser?.adoptMetadataChange?.(prior,row,delta);
-    nav.update(categories,next,{collection:policy.collection,generation:delta.generation,policyRevision:policy.policy_revision,window});
-    if(next.some(item=>item.id===selected))this.savedSelect.value=selected;
-    if(this.note)this.render();
-    await readBrowseAfterReceipt(this,check,!deleting);
-    return true;
+  async applyBrowseRotationDelta(result,target,destination,check){
+    return adoptEditorRotationReceipt(this,result,{target,destination},check);
   }
   async load(){
     if(this.showDeleted||this.owner.working||editorClient(this).unresolved)return;

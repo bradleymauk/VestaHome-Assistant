@@ -52,8 +52,6 @@ export function paintBoardStatuses(host,{isPrivate,synced,pending=false},...afte
     after.every((node,index)=>host.children[states.length+index]===node))return;
   host.replaceChildren(...states.map(boardStatusBadge),...after);
 }
-// Shared WPF Theme.Inputs disclosure: 18-DIP circle and centered 4-by-8 chevron.
-export const LIBRARY_EXPANDER_ICON='<svg class="settings-category-expander-icon" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8.5"/><path d="M7 5l4 4-4 4"/></svg>';
 
 // Symmetric vector geometry avoids font-baseline offsets in carousel buttons.
 export function libraryChevron(direction){

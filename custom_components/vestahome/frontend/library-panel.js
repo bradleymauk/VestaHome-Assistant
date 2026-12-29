@@ -17,7 +17,7 @@ import {beginLibraryTiming,beginLibraryReadyTiming,libraryPaintTiming,measureLib
 import {beginWorkflowTiming} from './workflow-timing.js';
 import {CarouselMutations} from './carousel-mutations.js';
 import {LibraryMoveBenchmark,moveBenchmarkEnabled} from './library-move-benchmark.js';
-import {LibraryMoveProjection,onlyLibraryMovesSince,rebaseBoardCursors,verifiedSavedBoardEdit} from './library-move-projection.js';
+import {LibraryMoveProjection,onlyLibraryMovesSince,captureBoardPage,verifiedSavedBoardEdit} from './library-move-projection.js';
 import {boardCategoryProjection} from './category-delta.js';
 import {RotationEditor} from './rotation-editor.js';
 import {LibraryRecordRotations} from './library-record-rotations.js';
@@ -906,24 +906,17 @@ export class LibraryPanel {
   clearDropMark(){return this.getLibraryDrag().clearDropMark();}
   clearDrag(){return this.getLibraryDrag().clearDrag();}
   captureCategoryDelta(){
-    const scope=this.pageScope,rail=this.categoryPage,blank=this.rotationBlank;
-    if(!this.client.owned||this.view!=='boards'||!scope?.authority||scope.trashed||scope.users_only||scope.recent
-      ||rail?.generation!==scope.generation||rail.next_cursor||blank&&blank.generation!==scope.generation)return null;
-    const keys=['itemCursor','itemPrevious','itemNext','itemPageAnchor'],cursors=keys.map(key=>this[key]);
+    const scope=this.pageScope,rail=this.categoryPage;
+    if(!this.client.owned||this.boardNavigation||!scope?.authority||!rail||rail.next_cursor)return null;
     const {collection,policy_revision:policyRevision}=scope.authority;
-    if(cursors.some(row=>row&&(row.collection_id!==collection||row.generation!==scope.generation
-      ||row.scope?.[0]!== (this.client.catalog?'catalog-items':'items')||row.scope[1]!==scope.category_id||row.scope[2]!==false)))return null;
-    const current=()=>this.view==='boards'&&this.pageScope===scope&&this.categoryPage===rail&&this.rotationBlank===blank
-      &&keys.every((key,index)=>this[key]===cursors[index]);
+    const advance=captureBoardPage(this,{collection,policyRevision,generation:scope.generation},{gallery:true});
+    if(!advance)return null;
     return {scope,rail,collection,policyRevision,generation:scope.generation,
       options:{requestDelta:true,expectedGeneration:scope.generation,expectedCollection:collection,expectedPolicyRevision:policyRevision},
       advance:async(generation,valid,stillCurrent=()=>true,entries=rail.entries)=>{
         const policy=await this.client.ownedPolicy();valid();
-        if(!current()||!stillCurrent()||policy.collection!==collection||policy.policy_revision!==policyRevision||policy.generation!==generation)return false;
-        this.pageScope={...scope,generation};this.categoryPage={...rail,entries,generation};
-        for(const [index,cursor] of cursors.entries())if(cursor)this[keys[index]]={...cursor,generation};
-        if(blank)this.rotationBlank={...blank,generation};
-        return true;
+        return stillCurrent()&&policy.collection===collection&&policy.policy_revision===policyRevision
+          &&policy.generation===generation&&advance(generation,entries);
       }};
   }
   async changeBoardCategory(command,args,valid,scope=this.captureCategoryScope(),verify=null){
@@ -1697,34 +1690,14 @@ export class LibraryPanel {
     this.libraryObservation=task;return task;
   }
   advanceUnchangedBoardPage(base,next,observedPolicy=null){
-    const surface=this.boardNavigation??this,scope=surface.pageScope,rail=surface.categoryPage;
     const gallery=this.view==='boards'&&Boolean(observedPolicy)&&this.galleryReady
       &&(!this.rotation?.active||this.rotation.boardsNav?.open&&!this.rotation.saved);
     const records=['saved','deleted'].includes(this.view);
-    if(!scope?.authority||!gallery&&!records
-      ||Boolean(scope.trashed)!==(this.view==='deleted')||Boolean(scope.recent)!==records
-      ||!this.boardNavigation&&Boolean(scope.users_only)!==(this.view==='saved')
-      ||scope.generation!==base.generation||rail?.generation!==base.generation
-      ||scope.authority.collection!==base.collection||scope.authority.policy_revision!==base.policyRevision
-      ||next.collection!==base.collection||next.policyRevision!==base.policyRevision)return false;
+    if(next.collection!==base.collection||next.policyRevision!==base.policyRevision)return false;
     if(observedPolicy?(observedPolicy.generation!==next.generation||!onlyLibraryMovesSince(observedPolicy,'rotations',base.generation))
       :BigInt(next.generation)!==BigInt(base.generation)+1n)return false;
-    if(this.boardNavigation)return surface.advanceUnchangedBoardWindow(scope.page,rail,next.generation);
-    const keys=['itemCursor','itemPrevious','itemNext','itemPageAnchor'],cursors=keys.map(key=>this[key]);
-    const kind=(this.client.catalog?'catalog-':'')+(scope.users_only?'user-items':'items')+(gallery?'':'-recent');
-    const rebased=rebaseBoardCursors(cursors,base,next.generation,[kind,scope.category_id,scope.trashed]);
-    if(!rebased)return false;
-    // A verified Rotation-only change leaves Board ordering and overlays intact.
-    this.pageScope={...scope,generation:next.generation};
-    this.categoryPage={...rail,generation:next.generation};
-    for(const [index,cursor] of rebased.entries())if(cursor)this[keys[index]]=cursor;
-    if(this.thumbnailScope===scope)this.thumbnailScope=this.pageScope;
-    if(gallery){
-      if(this.rotationBlank?.generation===scope.generation)
-        this.rotationBlank={...this.rotationBlank,generation:next.generation};
-      if(this.boardFramesPending===scope)this.boardFramesPending=this.pageScope;
-      if(this.boardFrameRead?.scope===scope)this.boardFrameRead.scope=this.pageScope;
-    }
+    if(!captureBoardPage(this,base,{gallery,records})?.(next.generation))return false;
+    if(this.boardNavigation)return true;
     this.watchOwnedLibrary();
     return true;
   }

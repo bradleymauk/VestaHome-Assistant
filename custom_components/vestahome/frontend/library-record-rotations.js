@@ -6,11 +6,13 @@ import {RotationCarousel,rotationTimingCaption} from './rotation-components.js';
 import {advanceRotationWindow,appendRotationPage,rotationCategoryOptions} from './rotation-metadata.js';
 import {rotationCategoryOrder} from './rotation-category-order.js';
 import {friendlyDateTime,friendlyDate} from './date-display.js';
-import {trashButton,LIBRARY_EXPANDER_ICON,LIBRARY_EDIT_ICON} from './library-icons.js';
+import {trashButton,LIBRARY_EDIT_ICON} from './library-icons.js';
+import {libraryExpander} from './expander.js';
 import {buttonFamily} from './button-families.js';
 import {categoryDeleteReview} from './category-delete-review.js';
 import {libraryError} from './library-client.js';
-import {libraryMoveFloor,onlyLibraryMovesSince,retainedRotationMovePreview,verifiedMoveRows} from './library-move-projection.js';
+import {libraryMoveFloor,onlyLibraryMovesSince,retainedRotationMovePreview} from './library-move-projection.js';
+import {committedRotationMetadata} from './rotation-receipt.js';
 import {LIBRARY_SELECTION_LIMIT,selectLibraryCategory,selectionBudget} from './library-bulk-actions.js';
 import {captureLibraryListScroll,installCategoryAddOption,matchesProjectionValue,paintProjectionCount,reconcileCategoryRows,retainedProjectionRow,revealLibraryRecord} from './library-layout.js';
 import {rotationCategoryCreation} from './rotation-category-creation.js';
@@ -31,7 +33,7 @@ export class LibraryRecordRotations{
     this.owner=owner;this.workspace=owner.workspace;this.epoch=0;this.navigationRevision=0;this.section='boards';this.category='';this.selection=new Set();this.payloads=new Map();this.rows=new Map();this.order=rotationCategoryOrder(this.workspace);
     const q=selector=>owner.library.querySelector(selector),sidebar=q('[data-library-sidebar]'),content=q('[data-library-content]');
     this.boardRail=q('[data-category-rail]');this.boardHome=this.boardRail.parentElement;this.boardAnchor=this.boardRail.nextSibling;
-    this.nav=document.createElement('nav');this.nav.className='library-record-category-sections';this.nav.dataset.deletedCategories='';this.boardHeader=this.header(UI_LABELS.Boards,'boards');this.boardPanel=document.createElement('div');this.rotationHeader=this.header(ROTATION_LABELS.Rotations,'rotations');this.categories=document.createElement('div');this.categories.className='library-record-rotation-categories';this.nav.append(this.boardHeader,this.boardPanel,this.rotationHeader,this.categories);sidebar.append(this.nav);
+    this.nav=document.createElement('nav');this.nav.className='library-record-category-sections';this.nav.dataset.deletedCategories='';this.boardHeader=this.header('boards');this.boardPanel=document.createElement('div');this.rotationHeader=this.header('rotations');this.categories=document.createElement('div');this.categories.className='library-record-rotation-categories';this.nav.append(this.boardHeader,this.boardPanel,this.rotationHeader,this.categories);sidebar.append(this.nav);
     this.host=document.createElement('section');this.host.dataset.recordRotations='';this.list=document.createElement('div');this.list.className='library-record-rotation-list';this.list.setAttribute('role','listbox');this.list.setAttribute('aria-multiselectable','true');this.list.setAttribute('aria-label',ROTATION_LABELS.DeletedRotationsHeading);this.host.append(this.list);content.append(this.host);
     this.footer=document.createElement('div');this.footer.className='library-record-rotation-actions';this.purge=this.button(ROTATION_LABELS.PurgeRotation,'Destructive');trashButton(this.purge,ROTATION_LABELS.PurgeRotation);this.restore=this.button(ROTATION_LABELS.RestoreRotation,'Primary');this.restore.classList.add('primary');this.restore.textContent=UI_LABELS.RestoreMessage;this.footer.append(this.purge,this.restore);(q('[data-library-footer-actions]')||q('footer')).append(this.footer);this.restore.onclick=()=>this.lifecycle('restore');
     this.purge.onclick=()=>this.lifecycle(this.saved?'delete':'purge');
@@ -43,7 +45,11 @@ export class LibraryRecordRotations{
     this.savedDrag=new LibrarySavedDrag(this);this.savedDrag.install();this.rotationAdd.onclick=()=>this.savedDrag.createCategory('rotations');
   }
   button(text,family='Secondary'){const button=buttonFamily(document.createElement('button'),family);button.type='button';button.textContent=text;return button;}
-  header(text,section){const button=this.button('','Link'),label=document.createElement('span');button.innerHTML=LIBRARY_EXPANDER_ICON;label.textContent=text;button.append(label);button.className='deleted-section-header';button.setAttribute('aria-expanded','false');button.onclick=()=>this.selectSection(this.section===section?(section==='boards'?'rotations':'boards'):section,{waitForPreview:false});return button;}
+  header(section){
+    const button=libraryExpander(section,this.button('','Link'));
+    button.onclick=()=>this.selectSection(this.section===section?(section==='boards'?'rotations':'boards'):section,{waitForPreview:false});
+    return button;
+  }
   get boardProjection(){return this.owner.boardNavigation;}
   get boards(){return this.boardProjection??this.owner;}
   get client(){return this.boards.client;}
@@ -777,16 +783,8 @@ export class LibraryRecordRotations{
   visibleEntries(){const entries=this.filtered();return this.saved&&this.owner.savedMoveBrowsing
     ?entries.filter(entry=>!this.owner.isSavedMoveRow?.('rotations',entry.id)):entries;}
   committedMetadata(prior,destination,base,result,name=prior.name){
-    if(result.references?.length!==1||result.references[0]?.id!==prior.id
-      ||this.scope?.collection!==base.collection||this.scope.policyRevision!==base.policyRevision
-      ||!this.catalog.categories.some(row=>row.id===destination))return null;
-    const moves=verifiedMoveRows(result.delta,'rotations',base.generation,{collection:base.collection,
-      policy_revision:base.policyRevision,generation:result.generation});
-    const moved=moves?.length===1?moves[0]:null;
-    if(result.delta?.definition_unchanged!==true||moved?.id!==prior.id||moved.category_id!==destination
-      ||moved.revision!==result.references?.[0]?.revision||moved.name!==name||moved.created_utc!==prior.created_utc
-      ||moved.private!==prior.private||moved.kind!=='rotation'||moved.can_edit!==true||Object.hasOwn(moved,'definition'))return null;
-    try{return libraryRecordRotationMetadata(moved,false);}catch{return null;}
+    if(this.scope?.collection!==base.collection||this.scope.policyRevision!==base.policyRevision)return null;
+    return committedRotationMetadata(result,base,this.catalog.categories,prior,destination,name);
   }
   applyCommittedMetadata(prior,destination,base,result,name=prior.name){
     if(this.scope?.generation!==base.generation)return false;

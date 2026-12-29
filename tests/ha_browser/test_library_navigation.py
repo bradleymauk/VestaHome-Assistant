@@ -10,6 +10,56 @@ from tests.ha_browser.test_workspace import browser_page as browser_page
 from tests.ha_browser.test_workspace import open_workspace
 
 
+async def test_library_tabs_keep_rail_alignment_and_content_insets(
+    installation, browser_page, hass
+):
+    await seed(hass, "Layout check")
+    workspace = await open_workspace(installation, browser_page)
+    library = await library_dialog(workspace, view="boards")
+    splitter = library.locator("[data-library-splitter]")
+    first_heading = None
+    for tab in ("boards", "rotations", "saved", "deleted"):
+        if tab != "boards":
+            selector = "[data-rotation-tab]" if tab == "rotations" else f'[data-view="{tab}"]'
+            await library.locator(selector).click()
+            await expect(library.locator(selector)).to_have_attribute("aria-selected", "true")
+        await expect(library.locator("[data-refresh-library]")).to_be_enabled()
+        if tab != "boards":
+            heading = library.locator('[data-library-section="boards"]:visible')
+            await expect(heading).to_be_visible()
+            await heading.hover()
+            await heading.focus()
+            top, clearance = await heading.evaluate(
+                """header => {
+                    const box = header.getBoundingClientRect();
+                    const shell = header.closest('[data-library-layout]').getBoundingClientRect();
+                    const icon = header.querySelector('svg').getBoundingClientRect();
+                    return [box.top - shell.top, icon.left - box.left
+                        - parseFloat(getComputedStyle(header).outlineWidth)];
+                }"""
+            )
+            assert clearance > 0
+            if first_heading is None:
+                first_heading = top
+            assert abs(top - first_heading) < 1
+        gaps = await splitter.evaluate(
+            """bar => {
+                const layout = bar.parentElement;
+                const bounds = layout.getBoundingClientRect();
+                const pane = bar.nextElementSibling;
+                const rect = pane.getBoundingClientRect();
+                const left = rect.left + parseFloat(getComputedStyle(pane).paddingLeft);
+                return [left - bar.getBoundingClientRect().right,
+                    bounds.left + layout.clientLeft + layout.clientWidth - rect.right,
+                    rect.top - bounds.top - layout.clientTop,
+                    bounds.top + layout.clientTop + layout.clientHeight - rect.bottom];
+            }"""
+        )
+        assert abs(gaps[0] - gaps[1]) < 1
+        if tab in ("saved", "deleted"):
+            assert max(gaps) - min(gaps) < 1
+
+
 async def test_saved_boards_are_available_in_boards_and_in_saved(installation, browser_page, hass):
     await seed(hass, "Navigation first")
     await seed(hass, "Navigation second")

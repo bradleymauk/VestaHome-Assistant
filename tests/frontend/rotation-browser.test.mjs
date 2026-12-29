@@ -329,12 +329,11 @@ function fixture(count=2,note=false){
 async function backfillFixture(note=false,count=24){
   const value=fixture(count,note),{browser,editor,items}=value,nav=editor.navigation,owner=editor.owner;
   for(const item of items){Object.assign(item,{kind:'rotation',deleted_utc:null,private:false,available:true,tags:[],ownership:{private:false}});item.occurrences=item.definition.entries.map(entry=>({id:entry.id,board:entry.board,private:false,synced:true,last_saver:null}));}
-  nav.selected=id(3);nav.categories=[];
+  nav.selected=id(3);nav.categories=[{id:id(3)},{id:id(4)}];
   if(note){
     editor.note={};
     editor.product='Note';
     editor.render=()=>{};
-    nav.categories=[{id:id(3)},{id:id(4)}];
   }
   nav.update=(_categories,rows,scope)=>{Object.assign(nav,scope,{items:rows});nav.byCategory.set(id(3),rows.filter(row=>row.category_id===id(3)));};
   owner.view='boards';owner.library=recordNode('dialog');owner.library.open=true;owner.workspace.isConnected=true;
@@ -498,7 +497,7 @@ test('A visible peer rotation can be copied without edit permission and a stale 
 test('A verified rotation-only move advances board and rotation scopes and reuses the definition',()=>withRecordDom(async()=>{
   const {browser,editor,items,calls}=fixture(1),nav=editor.navigation,owner=editor.owner,prior=items[0],destination=id(4);
   Object.assign(prior,{kind:'rotation',deleted_utc:null,private:false,available:true,tags:[],ownership:{private:false}});
-  nav.categories=[];nav.update=(_categories,rows,scope)=>Object.assign(nav,scope,{items:rows});
+  nav.categories=[{id:id(3)},{id:id(4)}];nav.update=(_categories,rows,scope)=>Object.assign(nav,scope,{items:rows});
   owner.view='boards';owner.client.catalog=true;
   owner.pageScope={category_id:null,trashed:false,generation:'1',authority:{collection:id(100),policy_revision:'1'}};
   owner.categoryPage={generation:'1'};
@@ -517,7 +516,7 @@ test('A verified rotation-only move advances board and rotation scopes and reuse
 test('A closed rotation-only move proof preserves unrelated occurrence previews without downloading them again',()=>withRecordDom(async()=>{
   const {browser,editor,items,calls,host}=fixture(2),nav=editor.navigation,owner=editor.owner,prior=items[0],destination=id(4);
   for(const item of items){Object.assign(item,{kind:'rotation',deleted_utc:null,private:false,available:true,tags:[],ownership:{private:false}});item.occurrences=item.definition.entries.map(entry=>({id:entry.id,board:entry.board,private:false,synced:true,last_saver:null}));}
-  nav.categories=[];nav.update=(_categories,rows,scope)=>Object.assign(nav,scope,{items:rows});
+  nav.categories=[{id:id(3)},{id:id(4)}];nav.update=(_categories,rows,scope)=>Object.assign(nav,scope,{items:rows});
   owner.view='boards';owner.client.catalog=true;
   owner.pageScope={category_id:null,trashed:false,generation:'1',authority:{collection:id(100),policy_revision:'1'}};owner.categoryPage={generation:'1'};
   await browser.read(()=>{});const retained=host.children[0].children[1],occurrences=browser.records.get(items[1].id).occurrences;
