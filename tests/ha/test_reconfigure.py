@@ -129,7 +129,7 @@ async def test_duplicate_created_during_validation_is_rechecked(hass, entry, pro
     submitted = UPDATED if source == SOURCE_RECONFIGURE else {"api_key": UPDATED["api_key"]}
 
     async def verify(*_args, **kwargs):
-        assert kwargs == ({"product": "Note"} if product == "Note" else {})
+        assert kwargs == {"product": product}
         competing = original | {"origin": endpoint, "api_key": "synthetic-competitor"}
         MockConfigEntry(domain=DOMAIN, data=competing).add_to_hass(hass)
         return NoteMessage.blank() if product == "Note" else LogicalMessage.blank()
@@ -150,7 +150,7 @@ async def test_concurrent_edit_cannot_overwrite_newer_saved_values(hass, entry):
     result = await begin(hass, entry, SOURCE_RECONFIGURE)
     newer = DATA | {"api_key": "synthetic-newer-key"}
 
-    async def verify(*args):
+    async def verify(*args, product):
         hass.config_entries.async_update_entry(entry, data=newer)
         return LogicalMessage.blank()
 
@@ -179,7 +179,7 @@ async def test_caller_cancellation_preserves_saved_connection(hass, entry):
     result = await begin(hass, entry, SOURCE_RECONFIGURE)
     started = asyncio.Event()
 
-    async def verify(*args):
+    async def verify(*args, product):
         started.set()
         await asyncio.Event().wait()
 
@@ -203,7 +203,7 @@ async def test_aborted_form_cannot_settle_a_late_verification(hass, entry, failu
     result = await begin(hass, entry, SOURCE_RECONFIGURE)
     started, finish = asyncio.Event(), asyncio.Event()
 
-    async def verify(*args):
+    async def verify(*args, product):
         started.set()
         await finish.wait()
         if failure is not None:

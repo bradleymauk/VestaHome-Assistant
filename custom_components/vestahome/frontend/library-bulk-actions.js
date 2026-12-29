@@ -41,8 +41,7 @@ export function boardLifecycleBatches(client,{command,check,filters,projection,r
       // chunks must follow the preceding receipt's generation.
       const policy=first?await refreshScope?.(current,valid):undefined;
       const admitted=policy??current,visible=projection();
-      if(!visible||!await verifiedBulkBoardProjection(visible,admitted,filters,remaining,action,valid,policy))
-        verifyBulkBoardTargets(await readBulkBoardSelection(client,admitted,filters,valid,policy,remaining),remaining,action);
+      await verifyBoardSelection(client,visible,admitted,filters,remaining,action,valid,policy);
       return admitted;
     },
     write:(batch,base)=>write(command,boardBatchArguments(batch,base.generation),{
@@ -59,7 +58,7 @@ const counter=value=>typeof value==='string'&&/^(0|[1-9][0-9]{0,18})$/.test(valu
 // The bundled catalog also carries Saved totals outside the user categories.
 export function projectBoardRemovalCounts(categories,byCategory,generation,command,savedId){
   if(!categories?.counts||categories.next_cursor||!Array.isArray(categories.entries))return null;
-  const deleting=command==='delete_selected'||command==='delete',purging=command==='purge_selected';
+  const deleting=command==='delete_selected'||command==='delete',purging=command==='purge_selected'||command==='purge';
   const changes={active:purging?0:deleting?-1:1,deleted:deleting?1:-1};
   const counts={...categories.counts},entries=categories.entries.map(row=>({...row}));
   const total=[...byCategory.values()].reduce((sum,n)=>sum+n,0);
@@ -70,16 +69,42 @@ export function projectBoardRemovalCounts(categories,byCategory,generation,comma
     return true;
   }
   for(const [key,sign] of Object.entries(changes)){
-    if(!sign||key==='deleted'&&command==='delete_selected'&&savedId&&!Object.hasOwn(counts,key))continue;
+    if(!sign||key==='deleted'&&deleting&&savedId&&!Object.hasOwn(counts,key))continue;
     if(!adjust(counts,key,total*sign)||savedId&&!adjust(counts,'saved_'+key,(byCategory.get(savedId)??0)*sign))return null;
     for(const row of entries)if(!adjust(row,key+'_count',(byCategory.get(row.id)??0)*sign))return null;
   }
   return {...categories,entries,counts,generation};
 }
 
+// Single and batch receipts have different wire shapes. Single lifecycle writes
+// always prove exactly one reviewed row, even when Purge returns no reference.
+function projectSingleBoardRemoval({command,args,result,page,categories,rows,product,savedId}){
+  const prior=rows.find(row=>row.id===args?.identity&&row.revision===args?.revision);
+  const delta=result?.delta,deleting=command==='delete',purging=command==='purge';
+  if(!prior||prior.is_original!==false||prior['can_'+command]===false||!counter(prior.revision)
+    ||!delta||delta.format!==1||delta.collection!==page.collection||delta.policy_revision!==page.revision
+    ||delta.base_generation!==page.generation||delta.generation!==result.generation||delta.category_order!==null
+    ||!counter(result.generation)||!counter(page.generation)||BigInt(result.generation)!==BigInt(page.generation)+1n
+    ||categories?.generation!==page.generation||result.affected!==null
+    ||!Array.isArray(delta.entries)||delta.entries.length!==(purging?0:1)||result.references?.length!==delta.entries.length
+    ||Object.keys(delta).some(key=>!['format','collection','base_generation','generation','policy_revision','entries','category_order',...(deleting?['rotations']:[])].includes(key)))return null;
+  if(!purging){
+    const [row]=delta.entries,[reference]=result.references;
+    if(row?.id!==prior.id||row.is_original!==false||row.trashed!==deleting||row.category_id!==prior.category_id
+      ||row.device_type!==undefined&&row.device_type!==product||!counter(row.revision)
+      ||BigInt(row.revision)!==BigInt(prior.revision)+1n||reference?.id!==row.id||reference.revision!==row.revision)return null;
+  }
+  const rail=projectBoardRemovalCounts(categories,new Map([[prior.category_id,1]]),delta.generation,command,savedId);
+  if(!rail)return null;
+  return {rows:rows.filter(row=>row.id!==prior.id),categories:rail,removed:new Set([prior.id])};
+}
+
 // The catalog can prove a single bounded window of a larger selection. For
 // complete windows also require the surviving membership to match the rail.
-export function projectBoardRemovalWindow({command,args,result,page,categories,rows,category,product,savedId,partial=false}){
+export function projectBoardRemovalWindow(input){
+  const {command,args,result,page,categories,rows,category,product,savedId,partial=false}=input;
+  if(['delete','restore','purge'].includes(command))return projectSingleBoardRemoval(input);
+  if(!isBoardRemovalBatch(command))return null;
   const delta=result?.delta,deleting=command==='delete_selected',purging=command==='purge_selected';
   const proof=purging?delta?.removed:delta?.entries;
   const pruned=deleting&&savedId&&delta&&Object.hasOwn(delta,'rotations');
@@ -260,7 +285,14 @@ export async function selectLibraryCategory({
   }
 }
 
-export function verifyBulkBoardTargets(rows,expected,command){
+// Initial consent and every subsequent batch require the same projection proof.
+export async function verifyBoardSelection(client,surface,scope,filters,entries,action,valid,policy){
+  if(surface&&await verifiedBulkBoardProjection(surface,scope,filters,entries,action,valid,policy))return;
+  const rows=await readBulkBoardSelection(client,scope,filters,valid,policy,entries);
+  verifyBulkBoardTargets(rows,entries,action);
+}
+
+function verifyBulkBoardTargets(rows,expected,command){
   const live=new Map(rows.map(row=>[row.id,row]));
   for(const row of expected){const current=live.get(row.id);
     if(!current||current.revision!==row.revision||Boolean(current.is_original)!==Boolean(row.is_original)||row.category_id!==undefined&&current.category_id!==row.category_id)throw libraryError('stale_revision');

@@ -308,6 +308,12 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
                             await lookup(service, operation, actor, key, product, False)
                     if stage == "after_commit":
                         await publish_native_frame(*args, **options)
+                        for change in (
+                            dict(options={"strategy": "column"}),
+                            dict(quiet_override=True),
+                        ):
+                            with self.assertRaisesRegex(LibraryError, "publication_not_confirmed"):
+                                await publish_native_frame(*args, **options, **change)
                     else:
                         with self.assertRaisesRegex(LibraryError, "publication_not_confirmed"):
                             await publish_native_frame(*args, **options)

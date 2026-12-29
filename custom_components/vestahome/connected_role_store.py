@@ -66,6 +66,7 @@ def validate(value):
         "auto_approval",
         "category_permissions",
         "forgotten_computers",
+        "schedule_revocations",
     } != set(initial()):
         raise ApprovalError()
     if type(value["version"]) is not int or value["version"] != 2:
@@ -77,6 +78,13 @@ def validate(value):
     groups, computers = value["groups"], value["computers"]
     if type(groups) is not dict or type(computers) is not dict:
         raise ApprovalError()
+    revocations = value.get("schedule_revocations", {})
+    if type(revocations) is not dict or len(revocations) > 256:
+        raise ApprovalError()
+    for client, stamp in revocations.items():
+        _identity(client)
+        if type(stamp) is not int or not 0 < stamp <= value["revision"]:
+            raise ApprovalError()
     forgotten = value.get("forgotten_computers", {})
     if type(forgotten) is not dict or any(
         client not in computers
@@ -233,32 +241,20 @@ class ConnectedRoleStore:
     ):
         """Commit display metadata without advancing the authority execution fence."""
 
-        def presentation_only(value):
-            authority = json.dumps(
-                {
-                    key: value.get(key)
-                    for key in (
-                        *initial(),
-                        "auto_approval",
-                        "category_permissions",
-                        "forgotten_computers",
-                    )
-                },
-                sort_keys=True,
+        def authority(value):
+            keys = (
+                *initial(),
+                "auto_approval",
+                "category_permissions",
+                "forgotten_computers",
+                "schedule_revocations",
             )
+            return json.dumps({key: value.get(key) for key in keys}, sort_keys=True)
+
+        def presentation_only(value):
+            previous = authority(value)
             mutate(value)
-            if authority != json.dumps(
-                {
-                    key: value.get(key)
-                    for key in (
-                        *initial(),
-                        "auto_approval",
-                        "category_permissions",
-                        "forgotten_computers",
-                    )
-                },
-                sort_keys=True,
-            ):
+            if previous != authority(value):
                 raise ApprovalError()
 
         return self._change(
@@ -279,13 +275,15 @@ class ConnectedRoleStore:
                     raise ApprovalError()
                 initial = connection.execute("SELECT 1 FROM role_state").fetchone() is None
                 if initial:
+                    prior = None
                     if not create or self.marker.exists():
                         raise ApprovalError()
                     rows = ((0, 0, 0), (), (), (), (), (), ())
                     value = self.initial()
                 else:
                     rows = read_role_rows(connection)
-                    value = _copy_document(self._decode_rows(rows))
+                    prior = self._decode_rows(rows)
+                    value = _copy_document(prior)
                 if value["revision"] != expected:
                     raise ApprovalError()
                 prior_platforms = value.get("client_platforms", {}).copy()
@@ -295,6 +293,24 @@ class ConnectedRoleStore:
 
                     discard_rebound_platforms(value, prior_platforms)
                 value["revision"] += 1
+                if prior is not None:
+                    # A revoke and immediate reapproval can both precede the next
+                    # scheduler tick. Keep one durable fence per computer in the
+                    # same commit, independent of transient session availability.
+                    if prior.get("schedule_revocations", {}) != value.get(
+                        "schedule_revocations", {}
+                    ):
+                        raise ApprovalError()
+                    for client, old in prior["computers"].items():
+                        new = value["computers"].get(client)
+                        if old["approved"] and (
+                            new is None
+                            or not new.get("approved")
+                            or new.get("user") != old["user"]
+                            or new.get("token") != old["token"]
+                            or canonical(value, new.get("group")) != canonical(value, old["group"])
+                        ):
+                            value.setdefault("schedule_revocations", {})[client] = value["revision"]
                 self.validate(value)
                 write_role_rows(connection, rows, value)
                 before_commit()

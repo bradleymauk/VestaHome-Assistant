@@ -15,6 +15,9 @@ from custom_components.vestahome.board_settings_host import (
     board_visible,
 )
 from custom_components.vestahome.board_settings_store import BoardSettingsStore
+from custom_components.vestahome.connected_target_presentation import (
+    capture as capture_presentation,
+)
 from custom_components.vestahome.domain.assistant_playground import (
     VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
     assistant_playground_identity,
@@ -219,8 +222,7 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
             )
             self.assertEqual(other["outcome"], "missing")
 
-    async def prepare_hide(self, target, native):
-        await self.start_visibility()
+    async def prepare_scheduled_favorite(self, native):
         manager = self.native_owner.management
         before = await manager.snapshot(lambda: None)
         await manager.dispatch(
@@ -240,7 +242,11 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
             await self.worker(self.schedules.snapshot), id=str(uuid4()), definition=fields
         )
         await self.worker(lambda: self.schedules.mutate(create, NOW, "UTC"))
+        return create
 
+    async def prepare_hide(self, target, native):
+        await self.start_visibility()
+        create = await self.prepare_scheduled_favorite(native)
         hide = dict(target=target, collection=self.collection, operation=str(uuid4()))
         review = await self.send("admin", "native_board_edit_visibility_review", **hide)
         return hide, review, create
@@ -467,7 +473,7 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
         await self.worker(store.initialize_note_target)
         return store
 
-    async def prepare_both_playgrounds_for_rename(self):
+    async def prepare_both_native_playgrounds(self):
         from custom_components.vestahome.domain.history import NOTE_HISTORY_TARGET
 
         await self.setup_edit()
@@ -485,7 +491,7 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
         return flagship
 
     async def test_interrupted_note_rename_reviews_the_proposed_name_before_finish(self):
-        await self.prepare_both_playgrounds_for_rename()
+        await self.prepare_both_native_playgrounds()
         scope = dict(
             collection=self.collection,
             target=VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
@@ -514,11 +520,28 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
         )
 
     async def test_target_names_are_independent_and_exact_after_restart(self):
-        flagship = await self.prepare_both_playgrounds_for_rename()
+        flagship = await self.prepare_both_native_playgrounds()
         reviewed = await self.review(
             profile=self.source | dict(device_type="Note", special_bit="Heart")
         )
         physical_note = (await self.commit(reviewed))["target"]
+        scheduled = await self.prepare_scheduled_favorite("virtual-a")
+        ledger = await self.worker(self.schedules.snapshot)
+        self.assertEqual(ledger["entries"][0]["id"], scheduled["id"])
+        self.library.target_presentation = lambda: capture_presentation(self.hardware)
+        self.library.note_playground.native_area = lambda: self.devices.note_device.area_id
+
+        async def peer_catalog():
+            packet = await self.send("alice", "targets", collection=self.collection, format=2)
+            return {row["id"]: row for row in packet["targets"]}
+
+        expected = await peer_catalog()
+        self.assertEqual(
+            set(expected),
+            {flagship, VIRTUAL_NOTE_PLAYBACK_TARGET_ID, self.profile["board"], physical_note},
+        )
+        self.assertEqual(expected[flagship]["location"], "Office")
+        self.assertEqual(expected[VIRTUAL_NOTE_PLAYBACK_TARGET_ID]["location"], "Living room")
         originals = []
         for target, default, label in (
             (flagship, "Playground Assistant", "Family room"),
@@ -536,6 +559,8 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
                 await self.send("controller", "native_board_edit_name_commit", **commit)
             response = await self.send("admin", "native_board_edit_name_commit", **commit)
             self.assertEqual((response["outcome"], response["name"]), ("committed", label))
+            expected[target]["name"] = label
+            self.assertEqual(await peer_catalog(), expected)
             originals.append((scope, response))
         before = self.hardware.capture()
         self.assertEqual(
@@ -552,8 +577,14 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
         self.assertTrue(
             await self.native_owner.management.observe_external_rooms(before, latest, lambda: None)
         )
+        expected[flagship]["name"] = "Latest virtual-a"
+        expected[VIRTUAL_NOTE_PLAYBACK_TARGET_ID]["name"] = "Latest virtual Note"
+        expected[self.profile["board"]]["name"] = "Latest board-a"
+        expected[physical_note]["name"] = "Latest created-board"
+        self.assertEqual(await peer_catalog(), expected)
         counts = (len(self.entries.writes), len(self.devices.writes))
         await self.reopen_note_visibility()
+        self.library.note_playground.native_area = lambda: self.devices.note_device.area_id
         with patch.object(
             self.native_store, "inspect_rename", wraps=self.native_store.inspect_rename
         ) as inspect:
@@ -568,6 +599,9 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
         self.assertEqual((row.name, row.note_name), ("Latest virtual-a", "Latest virtual Note"))
         self.assertEqual((row.device_id, row.note_device_id), ("native-flagship", "native-note"))
         self.assertEqual((row.area_id, row.note_area_id), ("area-b", "area-a"))
+        self.assertEqual((await self.worker(self.native_store.load)).preferred, "virtual-a")
+        self.assertEqual(await self.worker(self.schedules.snapshot), ledger)
+        self.assertEqual(await peer_catalog(), expected)
 
     async def test_rename_does_not_overwrite_external_name_after_review(self):
         await self.setup_edit()
@@ -682,10 +716,8 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
         self.assertEqual(await self.read_settings(), pending)
 
     async def test_paired_virtual_note_visibility_retains_original_after_show_and_reopen(self):
-        await self.setup_edit()
-        await self.start_note_visibility()
-        physical_native = self.hardware.capture()[0].entry_id
-        self.library.target_presentation = lambda: {physical_native: ("physical", "Living room")}
+        await self.prepare_both_native_playgrounds()
+        self.library.target_presentation = lambda: capture_presentation(self.hardware)
 
         async def note_row():
             catalog = await self.send("admin", "targets", collection=self.collection, format=2)

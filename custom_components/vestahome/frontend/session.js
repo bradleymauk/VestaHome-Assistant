@@ -4,6 +4,30 @@ import {directPublication} from './original-checkpoint.js';
 
 const accessLost=code=>['unauthorized','not_admin','auth_invalid','board_visibility_changed'].includes(code);
 
+// Approval applies to one immutable draft, binding and policy. A synchronous
+// UI callback can retire that review too, even after the dialog has closed.
+export async function dispatchReviewedBoard({draft,frame,options,admitted,prepare,confirm,
+  quietBlocked=false,uncertain=false,changed,beforeDispatch,dispatch}){
+  const {revision,savedBoardSource}=draft;
+  const reviewed=()=>draft.revision===revision&&draft.savedBoardSource===savedBoardSource&&admitted();
+  let permit;
+  if(prepare){
+    changed();
+    if(!reviewed())return false;
+    permit=await prepare({frame,options,source:savedBoardSource,reviewed});
+    if(!permit||!reviewed())return false;
+  }
+  const quiet=permit?.quiet??Boolean(quietBlocked);
+  if(quiet||uncertain){
+    changed();
+    if(!reviewed()||!await confirm?.({kind:'attempt',frame,quiet,uncertain}))return false;
+  }
+  if(!reviewed())return false;
+  beforeDispatch?.();
+  if(!reviewed())return false;
+  return dispatch(permit);
+}
+
 function dispose(unsubscribe) {
   if (!unsubscribe) return;
   try { Promise.resolve(unsubscribe()).catch(() => {}); } catch { /* Already closed. */ }
@@ -129,6 +153,11 @@ export class BoardSession {
     this.busy = false;
     if (!preserveState) this.state = null;
   }
+  retireTarget(){
+    this.disconnect();
+    this.entryId=null;
+    this.authority=null;
+  }
   observationRequest(type) {
     return {type,entry_id:this.entryId,...(this.product==='Note'?{product:'Note'}:{})};
   }
@@ -178,47 +207,35 @@ export class BoardSession {
     if (!this.canSend) return false;
     const {generation,stream,hass,entryId,product,state,quietBlocked}=this;
     const current=()=>generation===this.generation&&stream===this.stream&&this.authority(hass)&&this.connection.connected!==false;
-    const {revision,savedBoardSource} = draft;
+    const {revision}=draft;
     const message = draft.message();
     const options=strategy?{strategy,...(tuning.step_size!==undefined?{step_size:tuning.step_size}:{}),...(tuning.step_interval_ms!==undefined?{step_interval_ms:tuning.step_interval_ms}:{})}:{};
     validateMessage(message, this.values,product);
     const uncertain=state.publish_status==='delivery_uncertain';
-    // Permit preparation may outlive a target, its stream, or an edit. Apply
-    // the same final review to both transports, only until dispatch.
-    const reviewed=()=>current()&&this.ready&&state===this.state&&this.quietBlocked===quietBlocked
-      &&draft.revision===revision&&draft.savedBoardSource===savedBoardSource&&!this.pendingPublication&&reviewCurrent();
+    const admitted=()=>current()&&this.ready&&state===this.state&&this.quietBlocked===quietBlocked
+      &&!this.pendingPublication&&reviewCurrent();
     this.busy = true;
     let dispatched=false;
     try {
-      let permit;
-      if(prepare){
-        this.changed();
-        if(!reviewed())return false;
-        permit=await prepare({frame:message,options,source:savedBoardSource,reviewed});
-        if(!permit||!reviewed())return false;
-      }
-      const quiet=permit?.quiet??Boolean(quietBlocked);
-      if(quiet||uncertain){
-        this.changed();
-        if(!reviewed()||!await confirm?.({kind:'attempt',frame:message,quiet,uncertain}))return false;
-      }
-      if(!reviewed())return false;
-      this.setNotice(state.virtual ? 'Publishing to Playground…' : 'Sending…'); this.changed();
-      if(!reviewed())return false;
-      dispatched=true;
-      if(permit){
-        const result=await permit.execute(current);
-        if(!current()||!result)return false;
-        this.setNotice(result.notice,!result.published);
-        return result.published;
-      }
-      const request={...this.observationRequest('vestahome/send'),message:JSON.stringify(message),
-        ...options,...(quietBlocked?{quiet_override:true}:{})};
-      await directPublication(hass,entryId,product).send(request,current);
-      if(!current())return false;
-      this.quietBlocked=false;
-      this.setNotice(this.state?.virtual ? (draft.revision === revision ? 'Published locally to Playground. No hardware contacted.' : 'Previous draft published locally to Playground. Newer edits remain unsent.') : draft.revision === revision ? 'Acknowledged. Waiting for observed readback.' : 'Previous draft acknowledged. Newer edits remain unsent.');
-      return true;
+      return await dispatchReviewedBoard({draft,frame:message,options,admitted,prepare,confirm,quietBlocked,uncertain,
+        changed:()=>this.changed(),
+        beforeDispatch:()=>{this.setNotice(state.virtual?'Publishing to Playground…':'Sending…');this.changed();},
+        dispatch:async permit=>{
+          dispatched=true;
+          if(permit){
+            const result=await permit.execute(current);
+            if(!current()||!result)return false;
+            this.setNotice(result.notice,!result.published);
+            return result.published;
+          }
+          const request={...this.observationRequest('vestahome/send'),message:JSON.stringify(message),
+            ...options,...(quietBlocked?{quiet_override:true}:{})};
+          await directPublication(hass,entryId,product).send(request,current);
+          if(!current())return false;
+          this.quietBlocked=false;
+          this.setNotice(this.state?.virtual ? (draft.revision === revision ? 'Published locally to Playground. No hardware contacted.' : 'Previous draft published locally to Playground. Newer edits remain unsent.') : draft.revision === revision ? 'Acknowledged. Waiting for observed readback.' : 'Previous draft acknowledged. Newer edits remain unsent.');
+          return true;
+        }});
     } catch(error) {
       if(!current())return false;
       if(!dispatched){this.setNotice('The publication review could not be confirmed.',true);return false;}

@@ -11,6 +11,7 @@ from uuid import uuid4
 from . import attribution_store, schedule_rows
 from .domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
 from .domain.board_settings import BoardSettingsError
+from .domain.connected_scheduling import authorization_lapsed, pause_revoked
 from .domain.history import HistoryError, identity
 from .domain.scheduling import (
     LIMIT,
@@ -23,7 +24,7 @@ from .domain.scheduling import (
     pause_active,
     quiet_policy,
     recurrence_settlement,
-    reservation_time,
+    reservation_transition,
     reserves_instant,
     retain_missed,
     validate_timing,
@@ -921,18 +922,14 @@ class ScheduleStore:
                         or fields["options"] != entry["options"]
                     ):
                         raise ScheduleError("invalid_schedule_edit")
-                    reservation_time(entry, fields["local"], timezone, now)
-                    state = (
-                        "paused" if entry is not None and entry["state"] == "paused" else "active"
-                    )
+                    transition = reservation_transition(entry, fields["local"], timezone, now)
                     if entry is None:
                         identity(request["id"])
                         entry = {"id": request["id"], "series_id": request["id"], "revision": 0}
                         value["entries"].append(entry)
                     entry.update(
-                        fields,
+                        fields | transition,
                         zone=timezone,
-                        state=state,
                         reason="",
                         claim=None,
                         revision=entry["revision"] + 1,
@@ -971,6 +968,40 @@ class ScheduleStore:
             metadata_group=schedule_rows.STATUS_METADATA,
         )
 
+    def pause_revoked_schedules(self, roles, before_commit):
+        """Open definitions only for active rows whose computer lost its grant."""
+        metadata = self.read_entries_metadata().get("entries", [])
+        # A claimed recurring occurrence may still produce an active successor.
+        # Let settlement finish and review again, never rewrite its claim.
+        complete = not any(row["state"] == "claimed" for row in metadata)
+        affected = [
+            row["id"]
+            for row in metadata
+            if row["state"] == "active" and authorization_lapsed(row, roles)
+        ]
+        if not affected:
+            return complete
+
+        def change(value):
+            rows = value["entries"]
+            updated = pause_revoked(rows, roles)
+            if rows == updated:
+                return
+            for row, reviewed in zip(rows, updated, strict=True):
+                if row != reviewed:
+                    reviewed["revision"] += 1
+            value.update(entries=updated, generation=value["generation"] + 1)
+
+        self._run(
+            change,
+            selected=(None, False, None, None, None),
+            candidates=lambda _connection, _schema: affected,
+            write=True,
+            definition_change=True,
+            before_commit=before_commit,
+        )
+        return complete
+
     def pause_targets(self, targets, *, authorize=None, before_commit=None, board_settings=None):
         """Pause all selected targets in a single committed ledger generation."""
 
@@ -992,12 +1023,12 @@ class ScheduleStore:
 
     @staticmethod
     def _resume_row(value, row, expected_revision, now, is_visible, replacement):
-        if row["revision"] != expected_revision or row["state"] != "paused":
+        if row["revision"] != expected_revision:
             raise ScheduleError("stale_schedules")
         if is_visible is None or not is_visible(row["target_id"]):
             raise ScheduleError("target_unavailable")
-        local = reservation_time(row, replacement, row["zone"], now, resume=True)
-        row.update(local=local, state="active", revision=row["revision"] + 1)
+        transition = reservation_transition(row, replacement, row["zone"], now, resume=True)
+        row.update(transition, revision=row["revision"] + 1)
         demand_reservation(row, value["entries"], value.get("note_entries", ()))
 
     @staticmethod

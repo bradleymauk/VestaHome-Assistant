@@ -146,6 +146,30 @@ class ConnectedRoleStoreTests(unittest.TestCase):
             self.store.resolve("desktop", "user", "token")
         self.assertEqual(self.store.read()["groups"][group], "Admin")
 
+    def test_schedule_fence_survives_repair_but_not_rolled_back_revocation(self):
+        self.enroll()
+        value = self.approve()
+        revision = value["revision"]
+        desktop = value["computers"]["desktop"]
+
+        def cancelled():
+            raise ApprovalError()
+
+        with self.assertRaises(ApprovalError):
+            self.store.set_approval(revision, "desktop", False, before_commit=cancelled)
+        self.assertEqual(ConnectedRoleStore(self.path).read(), value)
+        self.store.change(revision, lambda data: data["computers"].pop("desktop"), live)
+        self.store.change(
+            revision + 1, lambda data: data["computers"].update(desktop=desktop), live
+        )
+        reopened = ConnectedRoleStore(self.path).read()
+        self.assertEqual(reopened["schedule_revocations"], {"desktop": revision + 1})
+        with self.assertRaises(ApprovalError):
+            self.store.change_presentation(
+                reopened["revision"], lambda data: data.pop("schedule_revocations"), live
+            )
+        self.assertEqual(ConnectedRoleStore(self.path).read(), reopened)
+
     def test_group_role_is_shared_by_members_without_per_computer_override(self):
         self.enroll()
         self.approve()

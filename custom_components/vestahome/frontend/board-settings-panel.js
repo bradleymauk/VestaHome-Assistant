@@ -9,7 +9,7 @@ import {boardDetailsEditor,validateBoardDetails,setBoardFieldError} from './boar
 import {dialogChrome,syncDialogChrome,savedFeedback,confirmDialogOnEnter} from './dialog-chrome.js';
 import {boardFeedback} from './board-feedback.js';
 import {NativeBoardMetadataSync,changedNativeBoards} from './native-board-metadata-sync.js';
-import {applyWorkspaceTargets,boardIdentity,boardDisplayName,fallbackTarget,visibleConfiguredTargets,workspaceTargets} from './board-identity.js';
+import {applyWorkspaceTargets,boardIdentity,boardDisplayName,fallbackTarget,reconcileEditorTarget,visibleConfiguredTargets,workspaceTargets} from './board-identity.js';
 import {buttonFamily} from './button-families.js';
 import {VIRTUAL_NOTE_DISPLAY_NAME,VIRTUAL_NOTE_STARTUP_ENTRY_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from './note-board-settings.js';
 import {captureBrowserAuthority} from './record-read-scope.js';
@@ -456,33 +456,28 @@ export class BoardSettingsPanel {
   updateMetadata(value){
     if(!Array.isArray(this.workspace.capabilities?.boards))return;
     const workspace=this.workspace,note=workspace.notePlayground;
-    const active=note?.active?(note.physicalTarget?.entry_id??VIRTUAL_NOTE_WORKSPACE_TARGET_ID):workspace.entryId;
+    const previous=workspace.capabilities;
     const capabilities=applyWorkspaceTargets(workspace,value);
-    const selectedNote=value.boards.find(board=>board.entry_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
-    const hiddenVirtualNote=active===VIRTUAL_NOTE_WORKSPACE_TARGET_ID&&selectedNote?.visible===false;
-    if(hiddenVirtualNote)workspace.leaveNotePlayground?.();
-    else note?.observeSettings?.(selectedNote,workspace.noteCurrentWatch);
-    workspace.reconcilePhysicalNote?.();
+    reconcileEditorTarget(workspace,previous,value);
+    const active=note?.active?(note.physicalTarget?.entry_id??VIRTUAL_NOTE_WORKSPACE_TARGET_ID):workspace.entryId;
     workspace.updatePicker?.();
     const targets=visibleConfiguredTargets(capabilities);
     if(workspace.name){
       const selected=workspaceTargets(workspace).find(board=>board.entry_id===active);
       workspace.name.textContent=selected?boardDisplayName(selected,workspace.hass):B.unavailableBoard;
     }
-    const retired=hiddenVirtualNote||active&&active!==VIRTUAL_NOTE_WORKSPACE_TARGET_ID&&!targets.some(board=>board.entry_id===active);
-    if(!workspace.picker||active&&!retired)return;
+    if(!workspace.picker||active)return;
     const first=fallbackTarget(targets,value.preferred_entry_id);
-    const preferVirtualNote=value.preferred_entry_id===VIRTUAL_NOTE_STARTUP_ENTRY_ID
-      &&note?.available&&workspace.selectVisibleVirtualNoteFallback;
+    const virtualAvailable=note?.available&&value.boards.some(row=>row.entry_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID
+      &&row.available&&row.visible!==false);
+    const preferVirtualNote=value.preferred_entry_id===VIRTUAL_NOTE_STARTUP_ENTRY_ID&&virtualAvailable;
     if(first&&!preferVirtualNote){
-      void Promise.resolve(workspace.selectEditorTarget(first.entry_id)).catch(()=>{});
+      void Promise.resolve(workspace.selectEditorTarget(first.entry_id,{fallback:true})).catch(()=>{});
       return;
     }
-    workspace.entryId=null;
-    workspace.session.disconnect({preserveState:true});
     workspace.session.setNotice('No visible board is selected. Manage board visibility in Settings.',true);
     workspace.update();
-    void workspace.selectVisibleVirtualNoteFallback?.(capabilities,first?.entry_id).catch(()=>{});
+    if(virtualAvailable)void workspace.selectVisibleVirtualNoteFallback(capabilities,first?.entry_id).catch(()=>{});
   }
   dirty(){return Boolean(this.snapshot&&(this.q('[data-preferred]').value!==(this.snapshot.preferred_entry_id??'')||this.boardDraftChanged()));}
   boardDraftChanged(){return this.snapshot.boards.some(board=>{const fields=this.fields?.get(board.entry_id);return this.inputs.get(board.entry_id)?.value!==(board.appearance??this.settings.current.finish)||(fields&&((fields.bit?.value||'Heart')!==(board.special_bit||'Heart')||fields.name.value!==boardDisplayName(board)||(fields.area.value||null)!==board.area_id||(!board.virtual&&(fields.polling.checked!==board.polling||fields.origin.value!==(board.origin||'')||(fields.pollInterval&&fields.pollInterval.value!==fields.pollInterval.defaultValue)))));});}

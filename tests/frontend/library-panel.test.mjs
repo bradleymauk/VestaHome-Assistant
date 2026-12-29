@@ -35,20 +35,22 @@ test('The Library original-review control keeps one handler across product switc
     library:surface,
     client:{unresolved:false},
     ownedUi:{reviewCurrent:host=>calls.push(host===surface?'flagship':'incorrect surface')},
-    boardPresentation:{acknowledgeOriginal:()=>calls.push('acknowledge')},
+    boardPresentation:{client:{unresolved:true},acknowledgeOriginal:()=>calls.push('acknowledge')},
   });
   installLibrarySurfaceActions(surface,action=>panel.runSurfaceAction(action));
   const button=surface.querySelector('[data-owned-acknowledge]'),handler=button.onclick;
   await button.onclick();
-  panel.noteLibraryOpener={};
+  panel.noteLibraryOpener={};panel.boardNavigation=panel.boardPresentation;
   await button.onclick();
-  panel.client.unresolved=true;
-  await button.onclick();
-  panel.client.unresolved=false;
-  panel.noteLibraryOpener=null;
+  panel.client.unresolved=true;panel.client.pending={reviewScope:'boards'};
+  await button.onclick(); // Neither pending Board can steal the sibling's action.
+  panel.boardPresentation.client.unresolved=false;
+  panel.client.pending={reviewScope:'boardCategories'};
+  await button.onclick(); // A shared category has its own catalog receipt.
+  panel.noteLibraryOpener=panel.boardNavigation=null;
   await button.onclick();
   assert.strictEqual(button.onclick,handler);
-  assert.deepEqual(calls,['flagship','acknowledge','flagship','flagship']);
+  assert.deepEqual(calls,['flagship','acknowledge','acknowledge','flagship','flagship']);
 });
 
 test('Note Library shows empty compatible tabs and returns to the Flagship read path on close',()=>withRecordDom(async()=>{

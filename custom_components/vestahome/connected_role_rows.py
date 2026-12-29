@@ -39,6 +39,7 @@ _OPTIONS = (
     "auto_approval",
     "category_permissions",
     "forgotten_computers",
+    "schedule_revocations",
 )
 
 

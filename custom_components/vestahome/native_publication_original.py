@@ -1,12 +1,11 @@
 """Direct HA delivery identity, scoped independently of paired computer permits."""
 
 import hashlib
-import json
 from functools import partial
 from uuid import UUID, uuid5
 
 from .domain.library import LibraryError, _identity
-from .publication_originals import VirtualOriginal
+from .publication_originals import VirtualOriginal, command_fingerprint
 
 _NAMESPACE = UUID("c4929248-e17e-4a22-8896-001983c4b9ca")
 
@@ -49,9 +48,7 @@ async def reserve(
 ):
     operation = _identity(operation)
     digest, target = _binding(actor, entry_id, product, virtual)
-    fingerprint = hashlib.sha256(
-        json.dumps([message.to_data(), options, override], sort_keys=True).encode()
-    ).hexdigest()
+    fingerprint = command_fingerprint(target, message, options, quiet_override=override)
     receipt = dict(
         operation=operation,
         permit=operation,

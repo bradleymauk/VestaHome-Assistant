@@ -2,7 +2,6 @@
 
 import asyncio
 import copy
-import hashlib
 import json
 import tempfile
 import unittest
@@ -353,6 +352,15 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
                 clock=lambda: datetime(2026, 12, 1, tzinfo=UTC),
             )
 
+        resume = request | {"op": "resume", "revision": 1}
+        del resume["confirm"]
+        for flag in ("private", "confirmed"):
+            with (
+                self.subTest(flag=flag),
+                self.assertRaisesRegex(ScheduleError, "invalid_schedule_request"),
+            ):
+                await call(resume | {flag: True})
+        self.assertEqual(await note.schedules(), scheduled)
         checks = 0
 
         def check():
@@ -623,7 +631,7 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
                     "expected": 1,
                     "revision": 2,
                     "committed": True,
-                    "fingerprint": hashlib.sha256(proposed.to_json().encode()).hexdigest(),
+                    "fingerprint": "7f1ffc4b0f5401b1ca51feff2a8b52af7289ab5fb7d41472f057cb9dd30d82d3",
                 },
             )
             self.assertEqual((result["frame"], result["revision"]), (frame_with("B").to_data(), 3))
@@ -704,7 +712,9 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
             receipt | {"owner": [ACTOR, collection, "bad"]},
             receipt | {"committed": False, "expected": 1},
             receipt | {"revision": 2},
-            receipt | {"fingerprint": "f" * 64},
+            receipt | {"fingerprint": "bad"},
+            receipt | {"frame_fingerprint": "f" * 64},
+            {key: value for key, value in receipt.items() if key != "frame_fingerprint"},
             receipt | {"owner": [OTHER_ACTOR, collection, operation]},
         )
         for index, damaged in enumerate(invalid):

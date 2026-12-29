@@ -1816,10 +1816,6 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
             ("set_tags", {"tags": ["Sample"]}),
             ("set_privacy", {"private": True}),
             ("set_privacy", {"private": False}),
-            ("delete", {}),
-            ("restore", {}),
-            ("delete", {}),
-            ("purge", {}),
         ):
             with self.subTest(command=command):
                 result = self.execute_with_delta(
@@ -1829,28 +1825,57 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
                     confirmed=True,
                 )
                 entries = result["delta"]["entries"]
-                if command == "purge":
-                    self.assertEqual(entries, [])
-                else:
-                    self.assertEqual(len(entries), 1)
-                    self.assertEqual(entries[0]["id"], identity)
-                    revision = entries[0]["revision"]
+                self.assertEqual(len(entries), 1)
+                self.assertEqual(entries[0]["id"], identity)
+                revision = entries[0]["revision"]
 
-    def test_single_board_purge_requires_confirmation_through_the_flagship_wire_path(self):
-        board = self.create()
-        deleted = self.execute("alice", "delete", self.item_arguments(board))
-        identity, revision = deleted["references"][0]
-        arguments = dict(identity=identity, revision=revision)
-        prepared, generation = self.prepare("alice", "purge", arguments)
-        self.assertTrue(prepared["confirmation_required"])
-        token = prepared["token"]
-        request = dict(command="purge", arguments=arguments, generation=generation, token=token)
-        with self.assertRaisesRegex(LibraryError, "connected_confirmation_required"):
-            self.request("alice", "execute", **request, confirmed=False)
-        self.assertEqual(self.request("alice", "get", identity=identity)["revision"], revision)
-        self.assertIsNone(self.request("alice", "reconcile", token=token))
-        receipt = self.request("alice", "execute", **request, confirmed=True)
-        self.assertEqual(self.request("alice", "reconcile", token=token), receipt)
+    def test_single_board_lifecycle_projects_exact_receipts_and_recovers_without_replay(self):
+        for product in ("Flagship", "Note"):
+            board = self.create_product_board("alice", product, product)
+            scope = {"product": product} if product == "Note" else {}
+            for command in ("delete", "restore", "delete", "purge"):
+                with self.subTest(product=product, command=command):
+                    request = dict(
+                        command=command,
+                        arguments=self.item_arguments(board),
+                        generation=self.generation(),
+                        **scope,
+                    )
+                    prepared = self.request("alice", "prepare", **request)
+                    self.assertEqual(prepared["confirmation_required"], command == "purge")
+                    token = prepared["token"]
+                    request.update(token=token, delta=1)
+                    if command == "purge":
+                        with self.assertRaisesRegex(
+                            LibraryError, "connected_confirmation_required"
+                        ):
+                            self.request("alice", "execute", **request, confirmed=False)
+                        current = self.request("alice", "get", identity=board["id"], **scope)
+                        self.assertEqual(current["revision"], board["revision"])
+                        self.assertIsNone(self.request("alice", "reconcile", token=token, **scope))
+                    receipt = self.request(
+                        "alice", "execute", **request, confirmed=command == "purge"
+                    )
+                    entries = receipt.pop("delta")["entries"]
+                    if command == "purge":
+                        self.assertEqual(entries, [])
+                        self.assertEqual(receipt["references"], [])
+                    else:
+                        self.assertEqual(len(entries), 1)
+                        entry = entries[0]
+                        self.assertEqual(entry["id"], board["id"])
+                        self.assertEqual(entry["device_type"], product)
+                        self.assertEqual(entry["trashed"], command == "delete")
+                        self.assertEqual(receipt["references"], [[entry["id"], entry["revision"]]])
+                        board = entry
+                    self.repository = ConnectedLibraryRepository(
+                        self.repository.database._path, self.text
+                    )
+                    self.repository.validate_startup()
+                    self.assertEqual(
+                        receipt, self.request("alice", "reconcile", token=token, **scope)
+                    )
+                    self.assertEqual(self.generation(), receipt["generation"])
 
     def test_deleter_is_separate_from_saver_and_archive_has_no_explicit_deleter(self):
         original = self.create()

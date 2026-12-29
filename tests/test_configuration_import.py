@@ -255,9 +255,7 @@ class ConfigurationImportTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(registered["options"]["initial_area_id"])
                 self.assertEqual(registered["data"].get("product", "Flagship"), product)
                 self.assertEqual(verify.await_count, 2)
-                self.assertEqual(
-                    verify.await_args.kwargs, {"product": "Note"} if product == "Note" else {}
-                )
+                self.assertEqual(verify.await_args.kwargs, {"product": product})
                 activate.assert_not_awaited()
 
     async def test_verification_cannot_register_replacement_setup_details(self):

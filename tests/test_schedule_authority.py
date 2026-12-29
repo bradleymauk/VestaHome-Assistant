@@ -126,6 +126,12 @@ class ScheduleAuthorityTests(unittest.IsolatedAsyncioTestCase):
             resume = schedules.request(
                 paused, "resume", id=identity, revision=paused["entries"][0]["revision"]
             )
+            for flag in ("private", "confirmed"):
+                with self.subTest(flag=flag):
+                    self.assertEqual(
+                        await submit(resume | {flag: True}), "invalid_schedule_request"
+                    )
+                    self.assertEqual(await self.worker(self.store.snapshot), paused)
             with patch.object(CommitFence, "_check_on_loop", retire):
                 self.assertEqual(await submit(resume), "target_unavailable")
             self.assertEqual(await self.worker(self.store.snapshot), paused)

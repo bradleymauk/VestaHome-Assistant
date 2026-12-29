@@ -120,6 +120,13 @@ class AccessContext:
     def check(self):
         self.verified_roles()
 
+    def reviewed_roles(self):
+        """Use only the captured revision on the loop. The worker rechecks before commit."""
+        roles = self.authority.store.snapshot
+        if roles is None or roles["revision"] != self.revision:
+            raise LibraryError("connected_policy_changed")
+        return roles
+
     def verified_roles(self):
         """Read fresh authority and allow only the matching reply to use its profile data."""
         fresh, roles = self.authority._capture(self.actor, restore_review=self.restore_review)

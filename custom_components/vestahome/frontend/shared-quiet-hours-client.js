@@ -4,9 +4,8 @@ import {SharedSettingsTransport} from './shared-settings-transport.js';
 export const QUIET_TEXT=Object.freeze({
   title:UI_LABELS.QuietHoursHeading,enabled:UI_LABELS.QuietHoursEnabled,
   start:UI_LABELS.QuietHoursStart,end:UI_LABELS.QuietHoursEnd,invalid:UI_LABELS.QuietHoursInvalid,
-  on:'Enabled',off:UI_LABELS.SharedQuietHoursDisabled,help:UI_LABELS.QuietHoursHelp,
-  save:UI_LABELS.Save,confirm:UI_LABELS.SharedQuietHoursConfirm,cancel:UI_LABELS.Cancel,refresh:'refresh',original:'check original result',
-  review:UI_LABELS.SharedQuietHoursReview,reviewHelp:UI_LABELS.SharedQuietHoursReviewHelp,
+  help:UI_LABELS.QuietHoursHelp,
+  save:UI_LABELS.Save,cancel:UI_LABELS.Cancel,refresh:'refresh',original:'check original result',
   readOnly:UI_LABELS.SharedQuietHoursReadOnly,unavailable:'Quiet Hours are unavailable. Check the connection and refresh.',
   admin:'A Home Assistant administrator can manage Quiet Hours.',initialize:'Enable scheduling in Schedule, then refresh Quiet Hours.',
   schedulePending:'Resolve the pending action in Schedule before editing Quiet Hours.',

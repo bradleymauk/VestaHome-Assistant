@@ -12,8 +12,7 @@ from .domain.assistant_playground import (
 from .domain.history import NOTE_HISTORY_TARGET
 from .domain.library import LibraryError
 from .execution_targets import publication_visible
-from .room_catalog import room_catalog
-from .target_roster import capture_roster
+from .target_roster import capture_roster, resolve_physical
 
 
 async def read(host, access, request, admission):
@@ -60,13 +59,8 @@ async def read(host, access, request, admission):
         if product != "Flagship" and format_number != 2:
             continue
         native = roster.native(identity)
-        coordinator = resolve(native)
-        if (
-            coordinator is None
-            or coordinator.closed
-            or getattr(coordinator, "virtual", False)
-            or getattr(coordinator, "product", "Flagship") != product
-        ):
+        coordinator = resolve_physical(resolve, native, product)
+        if coordinator is None:
             continue
         targets.append(
             dict(
@@ -82,7 +76,7 @@ async def read(host, access, request, admission):
                 ),
             )
         )
-        captured.append((native, coordinator))
+        captured.append((native, product, coordinator))
     virtual = roster.virtual
     if virtual is not None:
         targets.append(
@@ -104,23 +98,21 @@ async def read(host, access, request, admission):
         )
     note = getattr(library, "note_playground", None) if format_number == 2 else None
     note_presentation = await note.target_presentation() if note is not None else None
-    note_epoch, area, room = None, None, None
+    note_epoch = None
     if note_presentation is not None:
         identity = VIRTUAL_NOTE_PLAYBACK_TARGET_ID
-        note_epoch, visible, profile = note_presentation
-        area = profile.get("area_id")
-        room = _note_room(library, request["collection"], area)
+        note_epoch, visible, appearance = note_presentation
         targets.append(
             dict(
                 id=identity,
                 name=display_name(snapshot, NOTE_HISTORY_TARGET, ASSISTANT_PLAYGROUND_NOTE_NAME),
                 product="Note",
                 special_bit="Heart",
-                kind="playground",
-                location=room["name"] if room else "",
-                appearance=profile.get("appearance", "Black"),
+                **(
+                    presentation_row(snapshot, NOTE_HISTORY_TARGET, "playground")
+                    | {"appearance": appearance}
+                ),
                 visible=visible,
-                **({"location_icon": room["icon"]} if room and room["icon"] else {}),
             )
         )
     if len(targets) > 256:
@@ -142,15 +134,10 @@ async def read(host, access, request, admission):
         and getattr(library, "note_playground", None) is not note
         or note is not None
         and note_presentation is not None
-        and (
-            note.target_presentation_epoch != note_epoch
-            or getattr(note, "native_area", None) is not None
-            and note.native_area() != area
-            or _note_room(library, request["collection"], area) != room
-        )
+        and note.target_presentation_epoch != note_epoch
         or any(
-            resolve(native) is not coordinator or coordinator.closed
-            for native, coordinator in captured
+            resolve_physical(resolve, native, product) is not coordinator
+            for native, product, coordinator in captured
         )
         or not roster.current(library)
         or presentation is not None
@@ -168,9 +155,3 @@ async def read(host, access, request, admission):
     if format_number == 2 and len(json.dumps(result, ensure_ascii=False).encode()) > 262144:
         raise LibraryError("publication_capacity")
     return result
-
-
-def _note_room(library, collection, area):
-    loader = getattr(library, "connected_board_settings", None)
-    rooms = room_catalog(loader.rooms(), collection)["rooms"] if loader and area else ()
-    return next((row for row in rooms if row["id"] == area), None)

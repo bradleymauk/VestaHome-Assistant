@@ -17,7 +17,7 @@ import {RotationCarousel,rotationTransition,rotationStepper} from './rotation-co
 import {validateRotation} from './rotation-definition.js';
 import {createUuid,readOriginalCheckpoint,requireOriginalCheckpoint,forgetOriginalCheckpoint} from './original-checkpoint.js';
 import {exchangeSchedulePayload,validScheduleId} from './connected-schedule-reader.js';
-import {dialogChrome,savedFeedback,showCapturedReview} from './dialog-chrome.js';
+import {savedFeedback,showCapturedReview} from './dialog-chrome.js';
 import {advanceRotationWindow,readPresentedRotations,rotationCategoryOptions} from './rotation-metadata.js';
 import {sortLibraryRotationRecords} from './library-record-rotation-reader.js';
 import {rotationCategoryOrder} from './rotation-category-order.js';

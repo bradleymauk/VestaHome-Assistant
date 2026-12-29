@@ -86,7 +86,7 @@ export async function readLibraryBoardProjection(client,policy,check,{readPage,r
 }
 // An editor supplies its exact read scope and receipt adopter. Only this
 // boundary turns a reviewed name collision into an overwrite command.
-export async function submitLibraryBoard({client,name,category,message,page,check,write,confirm,reviewExisting}){
+export async function submitLibraryBoard({client,name,category,message,page,check,write,confirm}){
   const {generation:connection,product}=client;
   const authority=captureBrowserAuthority(client.hass);
   const options={expectedGeneration:page?.generation,expectedCollection:page?.collection,
@@ -104,7 +104,6 @@ export async function submitLibraryBoard({client,name,category,message,page,chec
   current();
   if(client.unresolved)throw libraryError('owned_cancelled');
   if(!existing)return write('create',{name,category_id:category,message},options);
-  if(reviewExisting)return reviewExisting(existing,current);
   // Overwrite keeps the exact row's destination and privacy. Only Create
   // uses the category chosen in the form.
   options.review=createBoardOverwriteReview(existing,descriptor=>{
@@ -858,19 +857,17 @@ export class LibraryClient {
     if(!category){require((this.catalog?value.is_original===false:value.is_original===undefined)&&id(value.category_id)&&typeof value.trashed==='boolean'&&value.device_type==='Flagship'&&typeof value.captured_utc==='string'&&(value.deleted_utc===null||typeof value.deleted_utc==='string'));this.validateMessage(value.message);}
   }
   async find(name,check=null,expectedGeneration=null) {
-    if(this.owned){
-      const reply=await this.readRequest({...this.ownedWriter.wireProduct(),op:'find_name',name,include_detail:true},check);
-      check?.();
-      require(object(reply)&&Object.keys(reply).length===2&&count(reply.generation)&&Object.hasOwn(reply,'entry'));
-      if(expectedGeneration!==null&&reply.generation!==expectedGeneration)throw libraryError('stale_page');
-      const entry=reply.entry;
-      if(entry===null)return null;
-      require(object(entry)&&entry.is_original===false&&entry.trashed===false);
-      if(this.product==='Note'){identity(entry);require(id(entry.category_id)&&typeof entry.name==='string');this.validateNoteItem(entry,entry.id);}
-      else this.validateItem(entry);
-      return entry;
-    }
-    const value=await this.transport('request',{op:'find_name',name});if(value!==null)this.validateItem(value);return value;
+    if(!this.owned)throw libraryError('connected_unauthorized');
+    const reply=await this.readRequest({...this.ownedWriter.wireProduct(),op:'find_name',name,include_detail:true},check);
+    check?.();
+    require(object(reply)&&Object.keys(reply).length===2&&count(reply.generation)&&Object.hasOwn(reply,'entry'));
+    if(expectedGeneration!==null&&reply.generation!==expectedGeneration)throw libraryError('stale_page');
+    const entry=reply.entry;
+    if(entry===null)return null;
+    require(object(entry)&&entry.is_original===false&&entry.trashed===false);
+    if(this.product==='Note'){identity(entry);require(id(entry.category_id)&&typeof entry.name==='string');this.validateNoteItem(entry,entry.id);}
+    else this.validateItem(entry);
+    return entry;
   }
   async mutate(command,args,options={}) {
     if(!this.owned)throw libraryError('connected_unauthorized');

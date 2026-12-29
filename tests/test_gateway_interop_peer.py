@@ -5,10 +5,33 @@ import json
 import unittest
 from datetime import UTC, datetime
 from functools import partial
+from unittest.mock import patch
+from uuid import uuid4
 
 from custom_components.vestahome.connected_library_authority import ServerActor
-from tests.gateway_interop_peer import Peer
+from custom_components.vestahome.domain.library import LibraryError
+from custom_components.vestahome.gateway_approvals import ApprovalError
+from custom_components.vestahome.gateway_commit_fence import CommitFence
+from tests import gateway_interop_recurring_rotation
+from tests.gateway_interop_peer import Peer, interop_reply
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
+from tests.test_scheduling import definition, request
+
+
+class InteropDiagnosticTests(unittest.IsolatedAsyncioTestCase):
+    loop_factory = PollingWorkerLoop
+
+    async def test_denial_identifies_only_the_check_and_never_the_private_value(self):
+        class Denied:
+            async def exchange(self, request):
+                try:
+                    raise ValueError(request["private"])
+                except ValueError:
+                    raise LibraryError("connected_unauthorized") from None
+
+        result = await interop_reply(Denied(), {"private": "withheld"})
+        self.assertEqual(result["error"], "unconfirmed")
+        self.assertRegex(result["failure"], r"^connected_unauthorized:exchange:\d+:exchange:\d+$")
 
 
 class InteropPeerTests(unittest.IsolatedAsyncioTestCase):
@@ -18,6 +41,32 @@ class InteropPeerTests(unittest.IsolatedAsyncioTestCase):
         self.peer = Peer()
         self.ready = await self.peer.start()
         self.addAsyncCleanup(self.peer.close)
+
+    async def test_refused_recurring_commit_is_locatable_and_leaves_no_original(self):
+        def decline(_fence):
+            raise ApprovalError()
+
+        fixture = gateway_interop_recurring_rotation.RecurringRotationFixture()
+        self.addAsyncCleanup(fixture.close)
+        setup = await fixture.start(self.peer.fixture.execute, False)
+        scope = dict(version=2, collection=setup["collection"])
+        page = await fixture.exchange(dict(scope, op="schedules"))
+        fields = definition(setup["due"], "daily", setup["target"])
+        fields["message"] = dict(version=1, kind="rotation", definition=setup["definition"])
+        change = request(page, id=str(uuid4()), definition=fields)
+        create = dict(
+            scope, op="schedule_rotation_change", change=change, private=False, confirmed=False
+        )
+        with patch.object(CommitFence, "claim", decline):
+            denied = await interop_reply(fixture, create)
+        self.assertRegex(denied["failure"], r"^connected_unauthorized:commit:\d+:decline:\d+:")
+        lookup = dict(
+            scope, op="schedule_original", operation=change["request_id"], store_id=page["store_id"]
+        )
+        self.assertIsNone(await fixture.exchange(lookup))
+        self.assertIsNone(fixture.worker_denial)
+        self.assertEqual(await fixture.exchange(dict(scope, op="schedules")), page)
+        self.assertEqual(fixture.attempts, 0)
 
     async def test_connected_setup_attaches_actual_role_bound_owner_once_without_granting_resume(
         self,

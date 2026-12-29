@@ -62,6 +62,19 @@ class TargetRoster:
         return MappingProxyType(result)
 
 
+def resolve_physical(resolve, native, product):
+    """Catalog and import must agree that a live physical owner matches its profile."""
+    coordinator = resolve(native)
+    if (
+        coordinator is None
+        or coordinator.closed
+        or getattr(coordinator, "virtual", False)
+        or getattr(coordinator, "product", "Flagship") != product
+    ):
+        return None
+    return coordinator
+
+
 def capture_roster(library, binding, *, coordinator=None, profiles=()):
     """Reserve both Playground identities even when a sibling is hidden or unloaded."""
     if coordinator is None:

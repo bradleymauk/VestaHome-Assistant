@@ -8,7 +8,7 @@ from hashlib import sha256
 from .connected_library_authority import ServerActor
 from .connected_role_store import canonical
 from .domain.assistant_playground import ASSISTANT_PLAYGROUND_NOTE_NAME
-from .domain.connected_scheduling import quiet_from_shared, require
+from .domain.connected_scheduling import authorization_lapsed, quiet_from_shared, require
 from .domain.library import LibraryError
 from .domain.scheduling import ScheduleError, require_reviewed_zone
 from .gateway_approvals import ApprovalError
@@ -65,9 +65,9 @@ def capture_scheduled_actor(authority, roles, entry):
     """Require positive controller approval or the current linked computer at execution."""
     ownership = entry["ownership"]
     client = ownership["authorized_by"]
+    if authorization_lapsed(entry, roles):
+        raise ScheduleError("connected_unauthorized")
     if client is None:
-        if ownership.get("controller_authorized") is not True:
-            raise ScheduleError("connected_unauthorized")
         return authority.capture(ServerActor(None, "ha_scheduler", "ha_scheduler", True))
     computer = roles["computers"].get(client)
     if computer is None or canonical(roles, computer["group"]) != canonical(
@@ -234,6 +234,10 @@ class ConnectedScheduleRequests:
             access.check()
 
         register_check(check)
+        if not original_read:
+            roles = access.reviewed_roles()
+            if roles.get("schedule_revocations"):
+                await owner.pause_revoked_schedules(roles, admission, access.check)
         result = await execute_note_schedule(
             owner,
             virtual_note_schedule_command(request, policy_revision=access.revision),

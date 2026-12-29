@@ -33,6 +33,16 @@ Schedule progress and pending Activity. Release its runtime clock only after
 commit. A veto leaves the previous run active. A lost reply permits only
 original lookup. Physical devices retain the pre-dispatch claim boundary.
 
+Native and paired single-board publication use the same command fingerprint
+in `publication_originals.py`. It binds the target, logical frame, normalized
+transition options and any Saved source, reviewed Note revision or direct
+Quiet Hours override. An omitted optional step and the device default agree.
+An explicit zero delay remains distinct. The permit or revision owner checks
+the actor and operation separately. A changed command cannot adopt the
+previous success. Direct virtual Note also retains a frame checksum to verify
+Current at the settled revision. The browser saves both digests before sending
+and can recover the command even after a newer frame replaces Current.
+
 Browser and native Rotation Stop use the same execution-mode decision.
 An installation with a Library and no shared provisioning still uses native
 physical execution. Recheck that mode under the target gate and at commit.
@@ -479,6 +489,13 @@ original available for explicit review.
 Acknowledgment performs its own authoritative receipt lookup and requires the
 same collection, generation, and policy before releasing a missing original.
 An overtaken policy reply cannot rebind the active recovery collection.
+The Library policy watch owns observation for both products. Each observation
+belongs to one browser authority, client, product and active query. Editing or
+dragging may delay row replacement. It cannot postpone checking visibility.
+Discard protected presentation on revocation and ignore late results from a
+retired view. Advanced and the recovery actions follow the submitting client.
+Only a shared Board category operation can use the catalog client from Note,
+and only under the same actor and collection.
 The fast Board observation read and ordinary paging share category and
 lifecycle admission. Observation also verifies the returned collection and
 policy before adopting recovery state. A scoped retry under the same authority
@@ -2133,6 +2150,19 @@ creating group. Execution requires a currently authorized linked computer
 or the explicit `controller_authorized` marker. A missing computer alone
 grants no rights. Each store commits its scoped row and actor-bound receipt
 together. Original lookup never retries the change.
+
+Both ledgers use the same ownership review for creation, editing, retiming
+and Resume. Only confirmed reauthorization can replace an existing execution
+grant. Revoking, replacing or rebinding an approved computer records the
+latest loss of its grant in the role transaction. Reapproval and restart
+cannot erase that fence. Schedule review and dispatch turn affected active
+occurrences into durable paused rows. Claims and original receipts survive.
+Restoring approval, editing a date or blindly renewing the grant never
+resumes delivery. An authorized editor must explicitly Resume against the
+current grant and revision. An overdue one-off needs a future time and a
+series resumes at its next future occurrence. Quiet Hours approval is checked
+separately against the reviewed definition, including timing. Privacy-only
+changes preserve it.
 
 The Schedule client uses one admission rule for native Flagship and virtual
 Note projections. A projection retains its browser authority, store identity,

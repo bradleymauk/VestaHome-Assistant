@@ -191,6 +191,26 @@ function fixture({warning=false,drop=false,committed=true,failure=null,advance=f
   client.connect(hass());return {client,state,reconnect(){client.connect(hass());}};
 }
 
+for(const product of ['Flagship','Note'])test(product+' warned single Board Delete requires the exact name before dispatch',async()=>{
+  for(const answer of ['accept','decline','stale']){
+    const {client,state}=fixture({warning:true});
+    if(product==='Note')client.product=product;
+    await client.status();
+    const names=[];
+    client.confirmOwnedChange=createOwnedLibraryConsent(client,{
+      sequence:()=>null,
+      boardName:(id,revision)=>id===identity&&revision==='1'&&answer!=='stale'?'Reviewed board':null,
+      confirmDelete:name=>{names.push(name);assert.equal(state.executes,0);return answer==='accept';},
+    });
+    const write=client.mutate('delete',{identity,revision:'1'});
+    if(answer==='accept')await write;
+    else await assert.rejects(write,{code:'owned_cancelled'});
+    assert.deepEqual(names,answer==='stale'?[]:['Reviewed board']);
+    assert.equal(state.executes,answer==='accept'?1:0);
+    assert.equal(client.unresolved,false);
+  }
+});
+
 test('Fenced no-dialog board delete uses transactional execution authority without an extra policy round trip',async()=>{
   const {client,state}=fixture();await client.status();
   await client.mutate('delete',{identity,revision:'1'},
@@ -221,6 +241,12 @@ test('Fenced deletes retain unknown originals after lost replies and authority r
     state.failure=null;assert.equal((await client.reconcile()).status,'committed');
     assert.equal(state.executes,1);assert.equal(state.frames.filter(frame=>frame.op==='prepare').length,1);
   }
+});
+
+test('A disconnected name lookup never submits an unscoped request',async()=>{
+  const {client,state}=fixture();
+  await assert.rejects(client.find('New name'),{code:'connected_unauthorized'});
+  assert.deepEqual(state.frames,[]);
 });
 
 test('Owned creation uses a current policy and translates strict v2 committed metadata',async()=>{

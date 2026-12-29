@@ -10,6 +10,8 @@ import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,readNot
 import {applyWorkspaceTargets} from '../../custom_components/vestahome/frontend/board-identity.js';
 
 const fingerprint=frame=>createHash('sha256').update(JSON.stringify(frame)).digest('hex');
+const directFingerprint=({bits,columns,rows,version},options={})=>
+  fingerprint([VIRTUAL_NOTE_PLAYBACK_TARGET_ID,{bits,columns,rows,version},options,null,1]);
 
 function physicalConnection(frame){
   let callback,sequence;
@@ -103,7 +105,7 @@ test('Inline Note sends only the admitted target and checks the original receipt
     }
     if(command.operation)assert.equal(command.operation,original);
     return {target_id,visible:true,frame:stored,revision,profile,operation:command.operation,
-      receipt:command.operation&&!missing?{expected:1,revision:2,committed:true,fingerprint:fingerprint(stored)}:null};
+      receipt:command.operation&&!missing?{expected:1,revision:2,committed:true,fingerprint:directFingerprint(stored)}:null};
   }};
   const note=new NotePlayground({glyphs:{A:'A','°':'Degree'},logical_values:['Blank','A','Degree','Heart']},()=>hass,()=>{});
   await note.open();
@@ -201,7 +203,7 @@ test('Note Publish Now attaches animation only to the exact confirmed frame',asy
     assert.equal(command.strategy,'column');
     assert.equal(command.step_size,1);
     return {...snapshot,frame:JSON.parse(command.message),revision:returnedRevision,operation:command.operation,
-      receipt:{expected:1,revision:2,committed:true,fingerprint:fingerprint(JSON.parse(command.message))}};
+      receipt:{expected:1,revision:2,committed:true,fingerprint:directFingerprint(JSON.parse(command.message),{step_size:1,strategy:'column'})}};
   }};
   const note=new NotePlayground({glyphs:{A:'A'},logical_values:['Blank','A']},()=>hass,()=>{});
   const options={strategy:'column',step_size:1};
@@ -217,6 +219,41 @@ test('Note Publish Now attaches animation only to the exact confirmed frame',asy
   assert.equal(note.snapshot.revision,3);
   assert.equal(note.visualTransition,null);
   note.close();
+});
+
+test('A direct Note restart requires both the reviewed command and the matching Current frame',async()=>{
+  const frame={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))};
+  let sends=0,receipt,stored=frame;
+  const hass={connection:{},user:{id:'transition-review',is_admin:true},async callWS(command){
+    if(command.type==='vestahome/send'){
+      sends++;
+      stored=JSON.parse(command.message);
+      throw Error('lost reply');
+    }
+    return {target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,visible:true,frame:stored,revision:sends,
+      operation:command.operation,receipt};
+  }};
+  const open=()=>new NotePlayground({glyphs:{},logical_values:['Blank','Heart']},()=>hass,()=>{});
+  const note=open();
+  await note.open();
+  note.draft.replaceCells([...Array(44).fill('Blank'),'Heart']);
+  await note.publish({strategy:'column',step_size:2,step_interval_ms:0});
+  note.close();
+  receipt={expected:0,revision:1,committed:true,fingerprint:fingerprint(stored)};
+  const recovered=open();
+  await recovered.open();
+  assert.equal(recovered.canPublish,false);
+  // Same direct Note vector as the SQLite restart case.
+  receipt.fingerprint='59532929c9361a9c7a7557b67d3a3841e60fe0f30e6b7089f8ea51aa4de9f7b7';
+  const published=stored;
+  stored=frame;
+  await recovered.refresh();
+  assert.equal(recovered.canPublish,false);
+  stored=published;
+  await recovered.refresh();
+  assert.equal(recovered.canPublish,true);
+  assert.equal(recovered.original(),null);
+  assert.equal(sends,1);
 });
 
 test('A transient observation keeps the verified frame, retains the dirty read and pauses writes',async()=>{
@@ -315,7 +352,7 @@ for(const lateReceipt of [false,true])test(`A reviewed missing Note receipt ${la
     commands.push(command);
     if(command.type==='vestahome/send')throw new Error('reply lost');
     return {target_id,visible:true,frame,revision:committed?2:1,operation:command.operation,
-      receipt:committed?{expected:1,revision:2,committed:true,fingerprint:fingerprint(frame)}:null};
+      receipt:committed?{expected:1,revision:2,committed:true,fingerprint:directFingerprint(frame)}:null};
   }};
   const note=new NotePlayground({glyphs:{},logical_values:['Blank']},()=>hass,()=>{});
   await note.open();
@@ -568,6 +605,37 @@ test('An unbound direct physical Note publishes once, reviews Quiet Hours, and n
   assert.equal(note.canSchedule,false);
 });
 
+
+for(const physical of [true,false])for(const change of ['authority','replacement','cancel']){
+  test(`Retired connected Note Quiet Hours review keeps the checkpoint empty, physical=${physical}, change=${change}`,async()=>{
+    const collection='a0000000-0000-0000-0000-000000000002',permit='a0000000-0000-0000-0000-000000000003';
+    const calls=[],held=Promise.withResolvers(),shown=Promise.withResolvers(),frame=new Draft({},'Note').message();
+    const connection=physicalConnection(frame);
+    const hass={connection,user:{id:`held-${physical}-${change}`,is_admin:true},
+      callWS:async()=>({target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,visible:true,frame,revision:1})};
+    let client={generation:1,owned:true,ownedPolicy:async()=>({collection}),async transport(_action,request){
+      calls.push(request.op);
+      return {collection,permit,target:request.target,operation:request.operation,fingerprint:'a'.repeat(64),
+        quiet_blocked:true,state:'prepared',name:'Desk',zone:'UTC'};
+    }};
+    const note=new NotePlayground({glyphs:{A:'A'},logical_values:['Blank','A']},()=>hass,()=>{},()=>client,
+      review=>{shown.resolve(review);return held.promise;},()=>true);
+    if(physical)note.selectTarget({entry_id:'desk',publication_mode:'connected',shared_board:'a0000000-0000-0000-0000-000000000001'});
+    try{
+      await note.open();
+      if(physical)connection.emit(frame);
+      const attempt=note.publish();
+      assert.equal((await shown.promise).quiet,true);
+      if(change==='authority')client.generation++;
+      if(change==='replacement')client={...client};
+      held.resolve(change!=='cancel');
+      assert.equal(await attempt,false);
+      assert.deepEqual(calls,['publish_prepare']);
+      assert.equal(note.original(),null);
+      assert.equal(note.canPublish,true);
+    }finally{note.close();}
+  });
+}
 
 test('Connected Note binds Quiet Hours and uncertainty review to the physical stream, authority and draft',async()=>{
   const target={entry_id:'desk',publication_mode:'connected',shared_board:'a0000000-0000-0000-0000-000000000001'};

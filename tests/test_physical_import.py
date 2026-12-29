@@ -364,6 +364,22 @@ class PhysicalImportTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCas
         self.library.target_presentation = lambda: {
             key: ("physical", "Office", None) for key in self.coordinators
         }
+        for unavailable in (
+            SimpleNamespace(closed=True, product="Note"),
+            SimpleNamespace(closed=False, virtual=True, product="Note"),
+            SimpleNamespace(closed=False, product="Flagship"),
+        ):
+            self.coordinators["created-board"] = unavailable
+            held = await self.send(
+                "alice",
+                "physical_board_import_original",
+                collection=self.collection,
+                operation=reviewed["operation"],
+            )
+            self.assertEqual(held, original | {"status": "held"})
+            catalog = await self.send("alice", "targets", collection=self.collection, format=2)
+            self.assertNotIn(result["target"], {row["id"] for row in catalog["targets"]})
+        self.coordinators["created-board"] = board
         typed_catalog = await self.send("alice", "targets", collection=self.collection, format=2)
         note = next(row for row in typed_catalog["targets"] if row["id"] == result["target"])
         self.assertEqual(note["product"], "Note")
@@ -702,7 +718,8 @@ class PhysicalImportTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCas
         )
         admission = configuration_admission(self.library, access, lambda: None, lambda _check: None)
 
-        async def revoke(_hass, _draft):
+        async def revoke(_hass, _draft, *, product):
+            self.assertEqual(product, "Flagship")
             await self.worker(
                 lambda: self.roles.change(
                     self.roles.read()["revision"],

@@ -609,7 +609,10 @@ class RotationPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncio
         else:
             await self.physical_note()
         connected = self.library.connected_library
-        self.library.target_presentation = lambda: None
+        self.library.target_presentation = lambda: {
+            "synthetic": ("physical", ""),
+            NOTE_HISTORY_TARGET: ("playground", ""),
+        }
         resolve = self.library.connected_rotations.publications.context.resolve
         connected.publications = ConnectedPublication(connected, resolve, clock=lambda: self.now)
         policy = await self.send("alice", "policy")
@@ -1124,10 +1127,20 @@ class RotationPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncio
     async def test_expired_permit_reports_known_no_dispatch_and_never_starts(self):
         ticks = [0]
         self.library.connected_rotations.publications.context.timer = lambda: ticks[0]
-        prepared = await self.prepare_rotation()
-        ticks[0] = 31
+        self.library.connected_rotations.clock = lambda: self.now
+        definition, _, _ = await self.rotation("alice")
+        request = dict(
+            operation=str(uuid4()),
+            target=BOARD,
+            name="Synthetic rotation",
+            definition=to_data(definition),
+        )
+        prepared = await self.api("alice", "rotation_publish_prepare", **request)
+        ticks[0] = 30
+        duplicate = await self.api("alice", "rotation_publish_prepare", **request)
+        self.assertEqual(duplicate, prepared | {"state": "expired"})
         result = await self.execute_rotation(prepared)
-        self.assertEqual(result["state"], "expired")
+        self.assertEqual(result, duplicate)
         self.assertEqual(self.sends, [])
 
     async def test_legacy_single_board_execute_cannot_consume_rotation_permit(self):

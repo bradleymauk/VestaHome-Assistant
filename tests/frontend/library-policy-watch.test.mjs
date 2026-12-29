@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {LibraryPolicyWatch} from '../../custom_components/vestahome/frontend/library-policy-watch.js';
+import {LibraryClient} from '../../custom_components/vestahome/frontend/library-client.js';
+import {LibraryPolicyWatch,watchLibraryWindow,reconcileBoardWindow} from '../../custom_components/vestahome/frontend/library-policy-watch.js';
 import {LibraryPanel} from '../../custom_components/vestahome/frontend/library-panel.js';
 
 test('A retired deferred refresh cannot revoke a newer verified Library context',async()=>{
@@ -103,6 +104,67 @@ test('One hundred reconnect/read-retirement cycles drain without stale revocatio
   }
 }));
 function read(watcher){return watcher.poll(watcher.ticket,watcher.context);}
+
+for(const note of [false,true]){
+  const product=note?'Note':'Flagship';
+  test(product+' validates visibility before deferring a drag or editor, and discards work from the previous group',async()=>{
+    const authority={collection:'a',policy_revision:'1'},scope={authority,generation:'1'};
+    for(const interaction of ['drag','edit']){
+      let changes=0,checks=0,revoked=0,deny=false;
+      const client={product,owned:true,hass:{user:{id:'first'}},generation:1,
+        ownedPolicy:async()=>({...authority,generation:'2'}),
+        async get(){checks++;if(deny)throw {code:'connected_unauthorized'};return {id:'private',trashed:false};}};
+      const rows=[{id:'private'}];
+      const records=note?{client,boardListScope:scope,draft:()=>{},visibleEntries:()=>rows,
+        refreshObserved(){changes++;return true;}}:null;
+      const panel=Object.assign(Object.create(LibraryPanel.prototype),{
+        library:{open:true},epoch:1,librarySession:1,workspace:{isConnected:true},boardNavigation:records,
+        client:note?{}:client,pageScope:scope,pageEntries:rows,refreshOwnedLibrary(){changes++;},
+        invalidateOwnedLibrary(){revoked++;},
+      });
+      if(interaction==='drag')Object.defineProperty(records??panel,'drag',{value:{}});
+      else if(records)records.rename={identity:'private'};
+      else panel.edit={open:true};
+      const watcher=watchLibraryWindow(panel,{records});
+      await read(watcher);
+      assert.equal(checks,1);assert.equal(changes,0);assert.equal(watcher.deferred.validated,true);
+      deny=true;
+      await read(watcher);assert.equal(revoked,1);assert.equal(changes,0);
+      const stale=watchLibraryWindow(panel,{records}),held=Promise.withResolvers();
+      client.ownedPolicy=()=>held.promise;
+      const prior=read(stale);client.hass.user.id='second';
+      held.resolve({...authority,policy_revision:'3'});await prior;
+      assert.equal(revoked,1);assert.equal(changes,0);
+      stale.cancel();
+    }
+  });
+
+  test(product+' commits 73 peer moves and counts without a refill, then refills exactly once for a stale cursor',async()=>{
+    const id=n=>'11111111-1111-4111-8111-'+String(n).padStart(12,'0');
+    const savedId=id(100),dest=id(101),authority={collection:id(102),policy_revision:'1'};
+    const scope={authority,generation:'1',category_id:null},policy={...authority,generation:'74',move_floors:{[note?'notes':'boards']:'1'}};
+    const prior=Array.from({length:73},(_,i)=>({id:id(i),category_id:savedId,revision:'1',ownership:{private:true}}));
+    const client=new LibraryClient(new Set(),note?'Note':null);
+    let reads=0,refills=0;
+    client.readRequest=async request=>{
+      reads++;
+      assert.equal(request.op,'library_peer_delta');assert.equal(request.product,note?'Note':undefined);
+      return {delta:{...authority,format:1,base_generation:'1',generation:'74',entries:[],category_order:null,
+        ...(note?{product:'Note'}:{}),active_counts:{active:'73',saved_active:'0',entries:{[savedId]:'0',[dest]:'73'}},
+        moves:{kind:'boards',rows:prior.map(row=>({id:row.id,category_id:dest,revision:'2'}))}}};
+    };
+    const options={client,scope,policy,check(){},usersOnly:true,category:null,savedId,trashed:false,cursors:[],
+      categories:{generation:'1',counts:{active:'73',saved_active:'73'},entries:[{id:savedId,active_count:'73'},{id:dest,active_count:'0'}]},
+      rows:()=>prior,adopt:({next})=>next,refill:()=>refills++};
+    const result=await reconcileBoardWindow(options);
+    assert.equal(result.entries.length,73);
+    assert.ok(result.entries.every(row=>row.category_id===dest&&row.ownership.private));
+    assert.deepEqual(result.categories.entries.map(entry=>entry.active_count),['0','73']);
+    assert.equal(refills,0);
+    await reconcileBoardWindow({...options,cursors:[{generation:'0',collection_id:authority.collection}]});
+    assert.equal(reads,1);assert.equal(refills,1);
+  });
+}
 
 test('A continuous view keeps its subscription if a drag starts during a policy read',async()=>{
   const authority={collection:'catalog',policy_revision:'1'};

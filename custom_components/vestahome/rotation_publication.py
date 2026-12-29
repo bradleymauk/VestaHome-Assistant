@@ -228,10 +228,8 @@ class RotationPublication:
             or receipt["collection"] != request["collection"]
         ):
             raise LibraryError("connected_unauthorized")
+        self.context.expire_prepared(row, receipt)
         if receipt["state"] != "prepared":
-            return dict(receipt)
-        if self.context.timer() >= row["expires"]:
-            receipt["state"] = row["receipt"]["state"] = "expired"
             return dict(receipt)
         self.context.check(row, admission)
         if (receipt["quiet_blocked"] or receipt["active_run"] is not None) and not request[
@@ -273,8 +271,7 @@ class RotationPublication:
             if row["actor"] == access.actor.digest and receipt["operation"] == request["operation"]:
                 if receipt["fingerprint"] != fingerprint:
                     raise LibraryError("invalid_publication")
-                if receipt["state"] == "prepared" and self.context.timer() >= row["expires"]:
-                    receipt["state"] = row["receipt"]["state"] = "expired"
+                self.context.expire_prepared(row, receipt)
                 return dict(receipt)
         # A durable original, including an archived payload, is never a new start.
         original, archived = await self.owner.call(

@@ -222,4 +222,3 @@ def next_slot(
         if run.definition.entries[index].board_id in available:
             return slot, index
     return None
-    return None

@@ -197,11 +197,12 @@ export class HistoryPanel {
     this.manager?.syncRefresh?.();
   }
   ask(kind,entry=null,focus=null) {
-    if(!this.canInitialize&&kind!=='delete'||this.working||this.client.pending||this.historyRevisionRejected)return;
+    if(this.confirm.open||this.working||this.client.pending||this.historyRevisionRejected)return;
+    if(kind==='delete' ? this.scope?.schema_version!==5||entry&&!this.scope.entries.includes(entry) : !this.canInitialize)return;
     this.retirePreview();
     if(kind==='delete'&&entry){this.selection=new Set([entry.id]);this.anchor=entry.id;this.clear();this.controls();}
     const identities=this.scope?.entries.filter(value=>this.selection?.has(value.id)).map(value=>value.id)??[];
-    if(kind==='delete'&&(!identities.length||!(this.scope?.schema_version===5)))return;
+    if(kind==='delete'&&!identities.length)return;
     let payload=kind==='delete'?historyDeletion(this.scope,identities,createUuid()):null;if(payload&&mixedHistoryScope(this.scope))payload=this.mixedHistory.deletion(this.scope,payload);
     this.confirmAction={kind,payload,scope:this.scope,epoch:this.epoch,current:captureHistoryOwner(this)};this.returnFocus=focus??this.q(kind==='delete'?'[data-delete-selected]':'[data-initialize]');
     if(this.confirmRecords){this.confirmRecords.hidden=kind!=='delete';this.confirmRecords.replaceChildren(...(kind==='delete'?this.scope.entries.filter(row=>identities.includes(row.id)).map(row=>{const item=document.createElement('li');item.textContent=[row.target_name,friendlyDateTime(row.published_utc)].join(' · ');return item;}):[]));}
@@ -362,7 +363,12 @@ export class HistoryPanel {
   key(event,entry,index) {
     if(event.target!==event.currentTarget&&event.target.closest?.('.history-row')!==event.currentTarget||event.defaultPrevented||event.isComposing||event.altKey||this.working||event.target.matches?.('input,textarea,select')||event.target.closest?.('[contenteditable]:not([contenteditable="false"])'))return;
     const entries=this.scope.entries;
-    if(event.key==='Delete'){if(event.repeat||event.ctrlKey||event.metaKey||event.shiftKey)return;event.preventDefault();event.stopPropagation?.();if(!this.selection?.has(entry.id))this.selection=new Set([entry.id]);this.ask('delete',null,event.currentTarget.querySelector?.('[data-history-select]')||event.currentTarget);return;}
+    if(event.key==='Delete'){
+      if(event.repeat||event.ctrlKey||event.metaKey||event.shiftKey)return;
+      event.preventDefault();event.stopPropagation?.();
+      this.ask('delete',this.selection?.has(entry.id)?null:entry,event.currentTarget.querySelector?.('[data-history-select]')||event.currentTarget);
+      return;
+    }
     if(event.key===' '&&event.repeat)return;
     const modifier=Boolean(event.ctrlKey||event.metaKey);
     if(recordSelectAllKey(event)){event.preventDefault();event.stopPropagation?.();this.selection=new Set(entries.map(value=>value.id));this.anchor=entry.id;this.clear();this.controls();return;}

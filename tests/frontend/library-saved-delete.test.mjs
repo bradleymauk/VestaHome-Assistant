@@ -77,6 +77,33 @@ test('Only an in-progress verified delete refresh carries the next batch scope',
   }
 });
 
+test('Single Saved Delete requests a scoped delta and keeps both survivors and rail without a reload',()=>documentRows(async()=>{
+  const {value,entries}=fixture(),policy={collection:'x',policy_revision:'7',generation:'9'};
+  Object.assign(value.client,{owned:true,ownedPolicy:async()=>policy});
+  Object.assign(value.pageScope,{category_id:'saved',trashed:false,authority:policy});
+  const [item,...survivors]=entries;
+  value.selected=item;
+  value.savedId='saved';
+  value.categoryPage={generation:'8',counts:{active:'3',saved_active:'3'},entries:[]};
+  value.drawCategoryRail=()=>{};
+  value.items=value.categories=async()=>assert.fail('Single deletion reloaded the visible projection');
+  const nodes=entries.map(entry=>({dataset:{savedRow:entry.id},remove(){this.removed=true;}}));
+  value.library.querySelector('[data-items]').querySelectorAll=()=>nodes;
+  value.mutation=async(command,args,check,options)=>{
+    assert.equal(command,'delete');
+    assert.deepEqual(args,{identity:item.id,revision:item.revision});
+    assert.deepEqual(options,{requestDelta:true,expectedGeneration:'8',expectedCollection:'x',expectedPolicyRevision:'7'});
+    return {status:'committed',generation:'9',affected:null,references:[{id:item.id,revision:'2'}],delta:{
+      format:1,collection:'x',base_generation:'8',generation:'9',policy_revision:'7',category_order:null,
+      entries:[{...item,revision:'2',trashed:true,device_type:'Flagship'}],
+    }};
+  };
+  await value.changeItem('delete');
+  assert.deepEqual(value.pageEntries,survivors);
+  assert.equal(value.categoryPage.counts.active,'2');
+  assert.equal(nodes[0].removed,true);
+}));
+
 for(const rotations of [null,[{id:'pruned',revision:'3',available:false}]]){
 test(`Verified Saved board delete retains the surviving row, category and scroll without rereading the page (${rotations?'with':'without'} pruned rotations)`,()=>documentRows(async()=>{
   const {value,entries}=fixture(),policy={collection:'x',policy_revision:'7',generation:'9'};

@@ -50,5 +50,20 @@
     "src/VestaHome.Wpf/Resources/Text/AppText.SpecialBit.cs": "31bd49724c5faf41d38fab16f61959c6d9e3de9d8b636263bb20e21bfe181318",
     "src/VestaHome.Wpf/Resources/Text/AppText.cs": "a72888d9f249fde34bdd4a51ee2b5a9404264e4fc513202f74a0b6ffa4a71b68",
     "src/VestaHome.Wpf/Services/Messages/PlaygroundAssetCatalog.cs": "b6d2b6e49fd048aa3001f48b3ccc23cf8bf5457de8aabae679f27cb196ce1d54"
+  },
+  "textResourceRevision": "e2dca28dacff44c1376eb1c75e2384b88971459f",
+  "textResourceOverrides": {
+    "src/VestaHome.Wpf/Resources/Text/AppText.Rotations.cs": "44b56423cb67f8b6d9cf6942c65183646c774026487e1fba12366eacce627e7c",
+    "src/VestaHome.Wpf/Resources/Text/AppText.LibraryActions.cs": "9dbdeecaae67a6aeeb0aba3eaa1887f435f5f35d30540392a153e616dcd50a07",
+    "src/VestaHome.Wpf/Resources/Text/AppText.Refresh.cs": "25207dd3c583924095c9bbe9449d360764c47fb04ad332de307d7f8d5007bf82",
+    "src/VestaHome.Wpf/Resources/Text/AppText.QuietHours.cs": "0605271ba24a65a66ab3336c50b5440a580ed1fdee6962f3c05b624046c837c1",
+    "src/VestaHome.Wpf/Resources/Text/AppText.Authors.cs": "c3a81179b155a1dd04856b1337b2d919f31bfe7badb8e428b058604e47f30736",
+    "src/VestaHome.Wpf/Resources/Text/AppText.SpecialBit.cs": "31bd49724c5faf41d38fab16f61959c6d9e3de9d8b636263bb20e21bfe181318",
+    "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs": "0fb2e4d5d3b6a7f512e4d87491b926a7332143e48a62a512434ed9542b568ede",
+    "src/VestaHome.Wpf/Resources/Text/AppText.cs": "664a7e5c6e92324295d0cf5c9d7d7922b7810208be2bc657b45c920846b514fb",
+    "src/VestaHome.Wpf/Resources/Text/AppText.Playground.cs": "227362cd1f00f7906143a01099273f7ced13b41c6544372b3e277d3dafd5c0e6",
+    "src/VestaHome.Wpf/Resources/Text/AppText.Settings.cs": "22add6b4202648c324f9c1e438501e6cc3ac0134dcd0609ffa08ffd57ddf5e47",
+    "src/VestaHome.Wpf/Resources/Text/AppText.Diagnostics.cs": "1b99e048280fc9f8ff4c25ac5c8567fe1710c368f96f175150032a84cee63086",
+    "src/VestaHome.Wpf/Resources/Text/AppText.About.cs": "9be5a70d24ddd7b37f63c997d2b1de8e9e7b0ef87f7498a74dc20414512825e1"
   }
 }

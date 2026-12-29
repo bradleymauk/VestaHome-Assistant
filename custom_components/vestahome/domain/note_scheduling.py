@@ -3,17 +3,10 @@
 from uuid import uuid4
 
 from .assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
-from .connected_access import Principal, Resource
 from .connected_scheduling import (
-    approved,
-    approved_metadata,
-    can_retime,
-    quiet_approval,
-    schedule_permissions,
     validate_approval_fingerprint,
     validate_definition_id,
     validate_ownership,
-    with_authorizer,
 )
 from .history import identity
 from .message import NoteMessage
@@ -23,8 +16,6 @@ from .scheduling import (
     REPEAT,
     ScheduleError,
     elapsed_reason,
-    instant,
-    is_quiet,
     local_time,
     recurrence_settlement,
     retain_missed,
@@ -33,19 +24,6 @@ from .scheduling import (
 )
 
 FIELDS = {"id", "target_id", "local", "repeat", "zone", "state", "message", "options"}
-
-
-def permissions(row, access):
-    owner = row.get("ownership", {})
-    group = owner.get("group")
-    principal = Principal(None, controller=True) if access is None else access.principal
-    resource = Resource(
-        "Schedule", group if access is None else access.owner(group), owner.get("private", False)
-    )
-    return dict(
-        **schedule_permissions(principal, resource),
-        can_retime=access is not None and can_retime(access, resource),
-    )
 
 
 def board_frame(row):
@@ -57,24 +35,6 @@ def board_frame(row):
     if type(content) is not NoteMessage or row["options"] != {}:
         raise ScheduleError("invalid_note_schedule")
     return content
-
-
-def authorize_timing(row, access, quiet, confirmed, *, resume=False):
-    owner = dict(group=None, creator=None, authorized_by=None, private=False, approval=None)
-    owner.update(row.get("ownership", {}))
-    if access is not None and access.actor.controller and "ownership" not in row:
-        owner = with_authorizer(owner, access)
-    entry = row | {"ownership": owner}
-    owner["approval"] = quiet_approval(access, entry, quiet, confirmed, resume=resume)
-    return entry
-
-
-def quiet_status(row, quiet, *, metadata=False):
-    due = instant(row["local"], row["zone"])
-    return dict(
-        quiet_conflict=due is not None and is_quiet(quiet, due, row["zone"]),
-        quiet_approved=approved_metadata(row) if metadata else approved(row),
-    )
 
 
 def validate(row, *, metadata=False):

@@ -30,6 +30,11 @@ def document(row, *, settings):
     fields = {"owner", "expected", "revision", "committed", "fingerprint"}
     if settings:
         fields.add("kind")
+    else:
+        fields.add("frame_fingerprint")
+        checksum = row.get("frame_fingerprint")
+        if type(checksum) is not str or re.fullmatch(r"[a-f0-9]{64}", checksum) is None:
+            raise ValueError("Invalid publication frame checksum.")
     if (
         set(row) != fields
         or (kind == "visibility") != settings

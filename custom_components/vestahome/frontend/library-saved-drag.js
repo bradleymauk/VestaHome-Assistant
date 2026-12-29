@@ -6,7 +6,7 @@ import {beginSavedMoveTiming,captureSavedMoveCounts} from './library-timing.js';
 import {readRotationCategoryOrder,reorderedRotationCategories,rotationCategoryOrder} from './rotation-category-order.js';
 import {rotationMetadataChange,verifyRotationTargets,writeRotation} from './rotation-commands.js';
 import {projectSavedBoardMove} from './library-move-projection.js';
-import {libraryReadFailure} from './record-read-scope.js';
+import {libraryReadFailure,libraryRecoveryClient} from './record-read-scope.js';
 import {commitLibraryMoves} from './library-move-batch.js';
 
 const TYPE='application/x-vestahome-saved-records';
@@ -21,7 +21,7 @@ export class LibrarySavedDrag{
   get boardRows(){return this.boards.pageEntries;}
   get boardCategories(){return this.boards.categoryPage;}
   get boardFolder(){return this.boardScope?.category_id;}
-  ready(){const r=this.records,o=this.owner,b=r.boardProjection;return r.active()&&r.saved&&!o.working&&!this.client.unresolved&&!o.client.unresolved&&!o.inlineSaved&&!o.inlineCategory&&!r.refreshing&&!r.visibilityPending
+  ready(){const r=this.records,o=this.owner,b=r.boardProjection;return r.active()&&r.saved&&!o.working&&!this.client.unresolved&&!libraryRecoveryClient(o).unresolved&&!o.inlineSaved&&!o.inlineCategory&&!r.refreshing&&!r.visibilityPending
     &&(r.section!=='boards'||!b||Boolean(b.reviewPage)&&b.canEdit(b.epoch)&&!b.rename&&!b.loading&&!b.appending);}
   createCategory(kind){
     const entry=kind==='boards'?this.boardCategories?.entries[0]:this.records.catalog?.categories[0];

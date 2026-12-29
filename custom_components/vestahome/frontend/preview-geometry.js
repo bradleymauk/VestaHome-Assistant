@@ -9,12 +9,6 @@ const columnPitch=faceWidth+(profile.columnPitch-profile.faceWidth)*.9,rowPitch=
 export const flagshipPreviewGeometry=Object.freeze({width:profile.width,height:profile.height,faceWidth,faceHeight,columnPitch,rowPitch,
   firstFaceX:(profile.width-faceWidth-21*columnPitch)/2,firstFaceY:(profile.height-faceHeight-5*rowPitch)/2});
 
-export function previewBitFace(width,height,row,column){
-  const value=flagshipPreviewGeometry,scale=height/value.height;
-  return {x:value.firstFaceX*scale+column*value.columnPitch*scale,y:value.firstFaceY*scale+row*value.rowPitch*scale,
-    width:value.faceWidth*scale,height:value.faceHeight*scale};
-}
-
 // Pointer coordinates are CSS viewport pixels, just like the rendered housing
 // rectangle. Use the fitted face centers/pitches instead of a uniform 22x6 grid;
 // housing margins and inter-bit gaps otherwise select a neighbouring bit.

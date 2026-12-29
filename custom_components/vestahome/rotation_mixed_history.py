@@ -30,7 +30,7 @@ def _normal(owner, resolve_actor):
         return None
 
 
-def _hidden(connection, keys):
+def hidden_keys(connection, keys):
     """Use the indexed, kind-specific selection key in bounded batches."""
     hidden = set()
     for batch in batched(keys, 128, strict=False):
@@ -63,7 +63,7 @@ def _visible_runs(records):
     cursor = records.connection.execute("SELECT id FROM rotation_runs ORDER BY id")
     while batch := cursor.fetchmany(128):
         keys = {identity: history_key("rotation", identity) for (identity,) in batch}
-        hidden = _hidden(records.connection, keys.values())
+        hidden = hidden_keys(records.connection, keys.values())
         visible = [identity for identity, key in keys.items() if key not in hidden]
         if not visible:
             continue
@@ -88,7 +88,7 @@ def _rows(resolve_actor, records, normal, *, maintain_retention=True):
         dict(row, id=history_key("board", row["id"]), identity=row["id"], kind="board")
         for row in (normal["entries"] if normal else ())
     ]
-    hidden = _hidden(records.connection, (row["id"] for row in boards))
+    hidden = hidden_keys(records.connection, (row["id"] for row in boards))
     rows = [row for row in boards if row["id"] not in hidden]
     # SQLite projects only metadata into Python. Never deserialize hundreds of
     # retained logical definitions to render a bounded History list.

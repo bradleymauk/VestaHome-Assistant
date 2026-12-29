@@ -16,6 +16,7 @@ from .physical_import_diagnostics import ImportTrace
 from .physical_import_wire import profile as validate_profile
 from .room_catalog import room_catalog
 from .shared_board_registration_store import register
+from .target_roster import resolve_physical
 
 OPTION = "physical_import_receipts"
 _FLOW_INPUTS = {}
@@ -216,15 +217,9 @@ class PhysicalBoardImport:
             or binding.native.get(target) != entry.entry_id
         ):
             return None
-        coordinator = self.library.connected_library.publications.resolve(entry.entry_id)
-        if (
-            coordinator is None
-            or coordinator.closed
-            or getattr(coordinator, "virtual", False)
-            or getattr(coordinator, "product", "Flagship") != product
-        ):
-            return None
-        return coordinator
+        return resolve_physical(
+            self.library.connected_library.publications.resolve, entry.entry_id, product
+        )
 
     @staticmethod
     def result(request, status, target, profile):

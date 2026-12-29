@@ -5,13 +5,15 @@ import {readFileSync} from 'node:fs';
 import {CurrentVisual,Draft,EDIT_TEXT} from '../../custom_components/vestahome/frontend/editor.js';
 import {applyWorkspaceTargets,boardDisplayName,workspaceTargets} from '../../custom_components/vestahome/frontend/board-identity.js';
 import {RotationTargetPreview} from '../../custom_components/vestahome/frontend/rotation-target-preview.js';
-import {flagshipPreviewGeometry,previewBitFace} from '../../custom_components/vestahome/frontend/preview-geometry.js';
+import {flagshipPreviewGeometry} from '../../custom_components/vestahome/frontend/preview-geometry.js';
+import {previewBitFace} from './preview-face.mjs';
 import {prepareDashboardCard,retireDashboardCard} from '../../custom_components/vestahome/frontend/dashboard-handoff.js';
 import {recordNode,withRecordDom} from './record-test-dom.mjs';
 import {VIRTUAL_NOTE_DISPLAY_NAME,VIRTUAL_NOTE_STARTUP_ENTRY_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from '../../custom_components/vestahome/frontend/note-board-settings.js';
 import {NotePlayground} from '../../custom_components/vestahome/frontend/note-playground.js';
 import {SchedulePanel} from '../../custom_components/vestahome/frontend/schedule-panel.js';
 import {BoardSession} from '../../custom_components/vestahome/frontend/session.js';
+import {BoardSettingsPanel} from '../../custom_components/vestahome/frontend/board-settings-panel.js';
 
 // Exercise production event routing without a DOM package, browser, clipboard or
 // HA server. This supplements, not replaces, the authored actual-browser cases.
@@ -23,6 +25,67 @@ globalThis.window={};
 let Workspace,renderBoard,boardCard;
 try {({renderBoard}=await import('../../custom_components/vestahome/frontend/index.js'));Workspace=registry.get('vestahome-workspace');boardCard=window.customCards.find(card=>card.type==='vestahome-board-card');}
 finally {for(const [name,descriptor] of saved){if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];}}
+
+for(const product of ['Flagship','Note'])for(const virtual of [false,true])test(
+  product+' '+(virtual?'virtual':'physical')+' Hide retires Current before the picker can accept a fallback',async()=>{
+  for(const hold of ['idle','library','save','manage','refresh','loading'])for(const fallback of [false,true]){
+    const isNote=product==='Note',workspace=Object.create(Workspace.prototype),reads=[],streams=[],listeners=new Map();
+    const id=isNote&&virtual?VIRTUAL_NOTE_WORKSPACE_TARGET_ID:'selected',replacement='visible';
+    const board={entry_id:id,product,virtual,available:true,visible:true,name:'Selected',publication_mode:'direct'};
+    const capabilities={glyphs:{A:'A'},logical_values:['A','Blank'],boards:isNote?[]:[board],note_boards:isNote&&!virtual?[board]:[]};
+    const frame=new Draft({},product).message(),reply={target_id:id,revision:1,visible:true,frame};
+    const state={current:frame,read_success:true,stale:false,virtual,publish_status:'idle',readback_status:'idle'};
+    const held=Promise.withResolvers();
+    const hass={user:{is_admin:true,id:'synthetic'},connection:{connected:true,
+      addEventListener:(name,callback)=>listeners.set(name,callback),removeEventListener:name=>listeners.delete(name),
+      subscribeMessage:async(callback,command)=>{streams.push({callback,command});return ()=>{};}},
+      callWS:command=>{reads.push(command.type);return held.promise;}};
+    const note=new NotePlayground(capabilities,()=>hass,()=>workspace.syncEditorTarget());
+    const session=new BoardSession(()=>workspace.syncEditorTarget()),draft=new Draft({});
+    const review={open:true,close(){this.open=false;}};
+    Object.assign(workspace,{isConnected:true,_hass:hass,capabilities,session,notePlayground:note,publicationReview:review,
+      values:note.values,entryId:isNote?null:id,flagshipDraft:isNote?draft:null,draft:isNote?note.draft:draft,
+      picker:{},libraryPanel:{library:{open:hold==='library'},save:{open:hold==='save'},closeNoteLibrary(){}},
+      managePanel:{dialog:{open:hold==='manage'},retire(){}},updatePicker(){this.syncEditorTarget();},
+      stopPreview(){},stopCurrentMotion(){},startCurrentMotion(){},syncBoardHeading(){},applyBoardAppearance(){},
+      update(){this.syncEditorTarget();}});
+    if(isNote){
+      if(!virtual)note.selectTarget(board);
+      note.active=true;
+      if(virtual)note.snapshot={visible:true,bits:frame.bits.flat(),revision:1};
+      else await note.openPhysical();
+    }else await session.connect(hass,id,note.values);
+    const old=streams[0];
+    old?.callback({sequence:1,state});
+    assert.equal(workspace.canCopyLive,true);
+    const refreshing=hold==='refresh'?workspace.currentSession.refresh():null;
+    workspace.loading=hold==='loading';
+    const settings=Object.assign(Object.create(BoardSettingsPanel.prototype),{workspace});
+    settings.updateMetadata({boards:[{...board,visible:false},...(fallback?[{entry_id:replacement,name:'Other',available:true}]:[])]});
+    assert.equal(review.open,false);
+    assert.equal(workspace.canCopyLive,false);
+    assert.equal(session.state,null);
+    assert.equal(note.snapshot,undefined);
+    assert.equal(Boolean(note.active),false);
+    if(!fallback||!['idle','refresh'].includes(hold)){
+      assert.equal(workspace.entryId,null);
+      assert.equal(workspace.picker.value,'');
+    }
+    workspace.libraryPanel.library.open=workspace.libraryPanel.save.open=workspace.managePanel.dialog.open=workspace.loading=false;
+    workspace.syncEditorTarget();workspace.syncEditorTarget();
+    old?.callback({sequence:2,state});
+    held.resolve(isNote&&virtual?reply:state);
+    await refreshing;
+    assert.equal(workspace.entryId,fallback?replacement:null);
+    assert.equal(workspace.canCopyLive,false);
+    assert.equal(streams.filter(item=>item.command.entry_id===replacement).length,fallback?1:0);
+    listeners.get('disconnected')?.();listeners.get('ready')?.();
+    assert.ok(streams.every(item=>item.command.type==='vestahome/subscribe'));
+    assert.equal(streams.filter(item=>item.command.entry_id===id).length,old?1:0);
+    assert.ok(reads.every(type=>['vestahome/refresh','vestahome/current'].includes(type)));
+    assert.equal(workspace.draft,draft);
+  }
+});
 
 test('Picker fallback only selects a verified visible virtual Note and cannot override a new selection',async()=>{
   for(const mode of ['preferred','only-virtual','hidden','retired']){

@@ -24,7 +24,6 @@ public static partial class AppText
     public const string AdvancedEditorEmptyVbml = "Enter VBML or choose a template to preview.";
     public const string LibraryCategoryNameExists = "Category already exists";
     public const string SavedMessagesHeading = "Saved";
-    public const string NoSavedBoards = "no saved boards";
     public const string DeleteSelectedHistoryEntries = "Delete selected History entries";
     public const string PermanentlyDeleteSelectedBoards = "Permanently delete selected boards";
 
@@ -150,7 +149,6 @@ public static partial class AppText
 
     #region WPF only
 
-    public const string DeletedBulkPurgeButton = "delete permanently";
     public const string SavedUseInEditor = "use in editor";
     public const string DeleteSavedSelectionTitle = "Delete saved items?";
     public static string FormatMoveSavedSelectionToDeleted(int count, bool rotations) => rotations
@@ -323,7 +321,6 @@ public static partial class AppText
     public const string AiComposerClipboardFailed = "The clipboard is unavailable. Copy or paste the text manually.";
     public const string AiComposerResponseMissingJson = "The response does not contain a JSON object.";
     public const string AiComposerImportedBoard = "Imported board";
-    public const string SaveMessageNameLabel = "Save current board as";
     public const string SaveCurrentBoardHelp = "Save the current board to the selected category.";
     public const string SaveMessageNameRequired = "Enter a board name of 1–80 characters.";
     public const string ProtectedLibraryBoardName = "This built-in board name is protected, including while deleted";
@@ -336,11 +333,9 @@ public static partial class AppText
     public const string LibraryNewCategoryDrop = AddLibraryCategory;
     public const string LibraryCategoryNameRequired = "Enter a category name of 1–80 characters.";
     public const string LibraryCategoryReorder = "Reorder category";
-    public const string LibraryCategoryKeep = "Keep templates in Saved";
     public const string LibraryCategoryDeleteAll = "Delete all templates";
     public const string AiKeyRequirementsLink = "API key setup requirements";
     public const string AiKeyRequirementsHelp = "Open the selected provider's permission documentation. Model discovery requires Models Read; generation requires Model capabilities Request and selected model access.";
-    public static string FormatLibraryTemplateCount(int count) => count == 1 ? "1 template" : $"{count} templates";
     public static string FormatCategoryDeleteTitle(string? name) => $"Delete category '{name}'?";
     public static string FormatCategoryDeletion(int count) =>
         $"It contains {count} {(count == 1 ? "board" : "boards")}. Boards will be reassigned to {SavedMessagesHeading}.";
@@ -367,7 +362,6 @@ public static partial class AppText
     public const string DeleteHistoryConfirmationTitle = "Delete history?";
     public const string DeleteHistoryConfirmationHelp = "This permanently removes the selected publishes from history";
     public const string DeleteHistoryItem = "Delete history board";
-    public const string NoDeletedItems = "no deleted boards";
     public const string BoardSelectorBusyTooltip = "A board selection change is in progress.";
     public const string BoardSelectorChooseTooltip = "Select a board or the local Playground.";
     public const string BoardSelectorLocalOnlyTooltip = "Only the local Playground is available. Use add board to configure a physical board.";
@@ -410,7 +404,6 @@ public static partial class AppText
     public static string FormatStartupMissedScheduleAlert(int count) => count == 1
         ? "A scheduled publish is in the past and needs your attention."
         : $"{count} scheduled publishes are in the past and need your attention.";
-    public static string FormatMessageSaved(string name) => $"Saved {name}.";
     public static string FormatMessageLoaded(string name) => $"Loaded {name}.";
     public static string FormatSavedMessagesDeleted(int count) => count == 1
         ? "Deleted 1 saved board"

@@ -40,8 +40,6 @@ public static partial class AppText
     public const string PopOutMonitoringDisabled = "Enable monitoring for this board in Boards settings to open its pop-out.";
     public const string BoardNotificationsHelp =
         "Requires global Vestaboard monitoring, global toast notifications, and this Vestaboard's monitoring. Your subscription choice is retained while disabled. Publish confirmations and operation errors use the global toast setting.";
-    public const string BoardFavoriteIndicatorHelp = "Favorite board — used as the startup default.";
-    public const string BoardDefaultIndicator = "Default";
     public const string BoardIdentityPreviewHelp = "Vestaboard identity preview.";
     public const string EditBoard = "edit Vestaboard";
     public const string SaveBoard = "save Vestaboard";

@@ -16,19 +16,7 @@ from .library_pages import PAGE_SIZE
 
 MUTATIONS = {
     command: wire.MUTATIONS[command]
-    for command in (
-        "create",
-        "overwrite",
-        "rename",
-        "move",
-        "edit",
-        "delete",
-        "restore",
-        "delete_selected",
-        "restore_selected",
-        "purge_selected",
-        "reorder_items",
-    )
+    for command in ("create", "overwrite", *wire.BOARD_DELTA_COMMANDS, "reorder_items")
 }
 
 

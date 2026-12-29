@@ -57,9 +57,7 @@ class VestaHomeConfigFlow(BoardSetupFlow, ConfigFlow, domain=DOMAIN):
         self._check_import_unique(profile["endpoint"], profile["name"], profile["board_id"])
         draft = ConnectionDraft(profile["endpoint"], credential["local_api_key"])
         product = profile.get("device_type", "Flagship")
-        await async_verify_connection(
-            self.hass, draft, **({"product": "Note"} if product == "Note" else {})
-        )
+        await async_verify_connection(self.hass, draft, product=product)
         admission()
         self._setup_alive()
         self._check_import_unique(profile["endpoint"], profile["name"], profile["board_id"])
@@ -181,9 +179,7 @@ class VestaHomeConfigFlow(BoardSetupFlow, ConfigFlow, domain=DOMAIN):
                 try:
                     product = original.get(CONF_PRODUCT, "Flagship")
                     try:
-                        await async_verify_connection(
-                            self.hass, draft, **({"product": "Note"} if product == "Note" else {})
-                        )
+                        await async_verify_connection(self.hass, draft, product=product)
                     finally:
                         self._setup_alive()
                 except LocalApiError as error:

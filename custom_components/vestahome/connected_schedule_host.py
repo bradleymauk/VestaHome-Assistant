@@ -15,18 +15,16 @@ from .domain.connected_access import Resource, evaluate
 from .domain.connected_scheduling import (
     QuietHoursConsent,
     project,
-    quiet_approval,
     reauthorize,
     require,
-    resource,
-    with_authorizer,
+    require_change,
+    reviewed_ownership,
 )
 from .domain.library import LibraryError
 from .domain.publication_content import decode
 from .domain.rotations import BoardRotation
 from .domain.scheduling import (
     ScheduleError,
-    can_edit_occurrence,
     definition_content,
     require_reviewed_zone,
 )
@@ -36,7 +34,6 @@ from .execution_targets import (
     review_virtual_note_target,
 )
 from .gateway_approvals import ApprovalError
-from .publication_author import ASSISTANT_ACTOR, assistant_group
 from .target_roster import capture_roster
 
 
@@ -45,12 +42,6 @@ async def _capture_note_schedule_target(library):
         return await capture_virtual_note_target(library, VIRTUAL_NOTE_PLAYBACK_TARGET_ID)
     except LibraryError:
         raise ScheduleError("target_unavailable") from None
-
-
-def _can_retime(access, entry):
-    from .domain.connected_scheduling import can_retime
-
-    return can_edit_occurrence(entry) and can_retime(access, resource(access, entry))
 
 
 @dataclass(repr=False)
@@ -145,6 +136,7 @@ class ConnectedScheduleHost:
         self.library = library
         self.connected = library.connected_library
         self.settings = library.shared_settings
+        self._reviewed_revocations = None
 
     def capture_roster(self, coordinator, profiles=()):
         try:
@@ -168,7 +160,26 @@ class ConnectedScheduleHost:
             raise ScheduleError("target_unavailable")
         return participant.host.current_bindings()
 
-    async def reconcile_rotation_sources(self):
+    async def reconcile_pending(self):
+        def pause_revoked():
+            store = self.connected.authority.store
+            epoch = store.execution_epoch
+            roles = store.snapshot or store.read_authority()
+
+            def check():
+                if epoch != store.execution_epoch or self.library.service.backup_paused:
+                    raise ScheduleError("connected_policy_changed")
+
+            if roles.get("schedule_revocations") and not roles["restore_pending"]:
+                review = (self.store, max(roles["schedule_revocations"].values()))
+                if review != self._reviewed_revocations and self.store.pause_revoked_schedules(
+                    roles, check
+                ):
+                    self._reviewed_revocations = review
+
+        snapshot = self.connected.authority.store.snapshot
+        if snapshot is None or snapshot.get("schedule_revocations"):
+            await self.connected._call(pause_revoked)
         if self.library.connected_rotations is not None:
             from .rotation_schedule_retirement import reconcile
 
@@ -215,7 +226,7 @@ class ConnectedScheduleHost:
         policy = await self.policy(admission)
         value, quiet, timezone = policy.value, policy.quiet, policy.timezone
         register_check(lambda: self.check_roster(policy.roster))
-        await self.reconcile_rotation_sources()
+        await self.reconcile_pending()
         if request["collection"] != value.context[2]:
             raise ScheduleError("connected_library_changed")
         await self.connected._call(
@@ -479,11 +490,8 @@ class ConnectedScheduleHost:
                     payload=payload,
                     profiles=profiles,
                     metadata=metadata or "definition_id" in entry,
+                    timing_edits=timing_edits,
                 )
-                if timing_edits:
-                    can_retime = _can_retime(access, entry)
-                    if row["redacted"] or can_retime:
-                        row["can_retime"] = can_retime
                 if not row["redacted"]:
                     if "board_saver" in entry:
                         row["last_saver"] = saver_display(entry["board_saver"], role_state)
@@ -571,8 +579,9 @@ class ConnectedScheduleHost:
         def authorize(state):
             current()
             row = next((entry for entry in state["entries"] if entry["id"] == request["id"]), None)
-            if row is None or not _can_retime(access, row):
+            if row is None:
                 raise ScheduleError("connected_unauthorized")
+            require_change(access, row, "retime")
             if (row["target_id"] == VIRTUAL_NOTE_PLAYBACK_TARGET_ID) != (target.note is not None):
                 raise ScheduleError("target_unavailable")
             content = decode(row["message"])
@@ -584,8 +593,8 @@ class ConnectedScheduleHost:
             state["quiet"] = quiet
 
         def decorate(entry):
-            entry["ownership"]["approval"] = quiet_approval(
-                access, entry, quiet, request["confirmed"]
+            entry["ownership"] = reviewed_ownership(
+                access, entry, "retime", quiet, request["confirmed"]
             )
 
         command = dict(
@@ -650,7 +659,7 @@ class ConnectedScheduleHost:
             existing = next((r for r in snapshot["entries"] if r["id"] == change["id"]), None)
             if existing is None:
                 raise ScheduleError("schedule_missing")
-            require(access, "EditSchedule", existing)
+            require_change(access, existing, op)
             target = await self._destination(policy, existing["target_id"], register_check)
         elif not deleting:
             fields = change["definition"]
@@ -673,11 +682,11 @@ class ConnectedScheduleHost:
                     entry = current_rows.get(expected["id"])
                     if entry is None or entry["revision"] != expected["revision"]:
                         raise ScheduleError("stale_schedules")
-                    require(access, "CancelSchedule", entry)
+                    require_change(access, entry, op)
                 return
             row = next((entry for entry in state["entries"] if entry["id"] == change["id"]), None)
             if row is not None:
-                require(access, "CancelSchedule" if op == "delete" else "EditSchedule", row)
+                require_change(access, row, op)
             elif op != "create":
                 raise ScheduleError("schedule_missing")
             if op == "delete":
@@ -685,8 +694,6 @@ class ConnectedScheduleHost:
                     raise ScheduleError("connected_confirmation_required")
                 return
             if op == "resume":
-                if private or confirmed or request.get("rotation", False):
-                    raise ScheduleError("invalid_schedule_request")
                 require_reviewed_zone(row, timezone)
                 content = decode(row["message"])
                 target.require_content(content)
@@ -698,11 +705,6 @@ class ConnectedScheduleHost:
             state["quiet"] = quiet
 
         def decorate(entry):
-            if op == "resume":
-                entry["ownership"]["approval"] = quiet_approval(
-                    access, entry, quiet, False, resume=True
-                )
-                return
             if op == "create":
                 from .connected_board_savers import capture_from_library, capture_rotation
 
@@ -721,27 +723,15 @@ class ConnectedScheduleHost:
                 entry["source_generation"] = source_generation
                 if saved := request.get("saved_rotation"):
                     entry["saved_rotation_id"] = saved[0]
-            owner = (
-                row["ownership"]
-                if row is not None
-                else dict(
-                    group=str(assistant_group(settings.context[2]))
-                    if access.actor.controller and private
-                    else access.principal.group,
-                    creator=ASSISTANT_ACTOR
-                    if access.actor.controller and private
-                    else access.actor.client,
-                    authorized_by=access.actor.client,
-                    private=private,
-                    approval=None,
-                )
+            entry["ownership"] = reviewed_ownership(
+                access,
+                entry,
+                op,
+                quiet,
+                confirmed,
+                private=private,
+                rotation_collection=settings.context[2] if request.get("rotation", False) else None,
             )
-            if access.actor.controller and private and not request.get("rotation", False):
-                raise ScheduleError("connected_unauthorized")
-            owner = with_authorizer({**owner, "private": private}, access)
-            # Privacy-only edits preserve the already approved execution definition.
-            entry["ownership"] = owner
-            owner["approval"] = quiet_approval(access, entry, quiet, confirmed)
 
         command = {
             **change,
@@ -803,6 +793,9 @@ class ConnectedScheduleHost:
 
             def capture():
                 authority = self.connected.authority
+                # The worker result can wait behind a revoke and reapproval before
+                # the loop adopts it. Never bless that old review with a newer epoch.
+                role_epoch = authority.store.execution_epoch
                 if access is not None:
                     access.check()
                     captured_access = authority.capture(access.actor)
@@ -814,14 +807,14 @@ class ConnectedScheduleHost:
                 state = self.store.read_snapshot()
                 if state.get("connected", {}).get("collection") != value.context[2]:
                     raise ScheduleError("connected_library_changed")
-                return captured_access, state["connected"]["executor"]
+                return captured_access, state["connected"]["executor"], role_epoch
 
-            captured_access, executor = await self.connected._call(capture)
+            captured_access, executor, role_epoch = await self.connected._call(capture)
             context = ExecutionContext(
                 self,
                 captured_access,
                 policy,
-                self.connected.authority.store.execution_epoch,
+                role_epoch,
                 native,
                 coordinator,
                 executor,

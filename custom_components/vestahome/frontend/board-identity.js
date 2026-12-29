@@ -32,6 +32,41 @@ export function applyWorkspaceTargets(workspace,value){
   return workspace.capabilities;
 }
 
+// A verified roster supersedes Current immediately, even while a dialog owns
+// the picker. Retire the background Flagship stream too when Note is active.
+export function reconcileEditorTarget(workspace,previous,settings){
+  const note=workspace.notePlayground,capabilities=workspace.capabilities;
+  const targets=visibleConfiguredTargets(capabilities);
+  const retained=workspace.entryId;
+  const before=previous?.boards?.find(row=>row.entry_id===retained);
+  const after=targets.find(row=>row.entry_id===retained&&row.product!=='Note');
+  const lostFlagship=retained&&(!after||before&&(before.shared_board!==after.shared_board
+    ||Boolean(before.virtual)!==Boolean(after.virtual)));
+  const virtual=settings?.boards.find(row=>row.entry_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
+  const physical=note?.physicalTarget;
+  const notes=targets.filter(row=>row.product==='Note');
+  note?.retainPhysicalDrafts?.(notes);
+  const lostNote=note?.active&&(physical
+    ?!note.updatePhysicalTarget(notes.find(row=>row.entry_id===physical.entry_id))
+    :settings&&(!virtual?.available||virtual.visible===false));
+  if(lostFlagship||lostNote){
+    workspace.entryId=null;
+    workspace.session?.retireTarget();
+    if(lostNote)workspace.leaveNotePlayground();
+    else if(!note?.active){
+      workspace.publicationReview?.close();
+      workspace.stopPreview?.();
+      workspace.stopCurrentMotion?.();
+      workspace.startCurrentMotion?.();
+    }
+    workspace.update();
+  }
+  if(!lostNote){
+    note?.observeSettings?.(virtual,workspace.noteCurrentWatch);
+    if(physical)workspace.syncNotePlayground();
+  }
+}
+
 export function virtualNoteTarget(workspace,verifiedFallback){
   const note=workspace?.notePlayground;
   if(note?.available===false)return null;

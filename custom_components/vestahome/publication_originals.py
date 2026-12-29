@@ -19,6 +19,22 @@ SCHEMA = (
 _STATES = {"uncertain", "published", "blocked"}
 
 
+def command_fingerprint(
+    target, message, options, *, source_id=None, revision=None, quiet_override=False
+):
+    """Bind a reviewed frame and its effects independently of actor and operation keys."""
+    # A missing optional step and its explicit device default have the same
+    # meaning. Zero delay is a real selection and must survive normalization.
+    effects = {key: value for key, value in (options or {}).items() if value is not None}
+    if quiet_override:
+        effects["quiet_override"] = True
+    command = [target, message.to_data(), effects, source_id]
+    if revision is not None:
+        command.append(revision)
+    encoded = json.dumps(command, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
 @dataclass(frozen=True, slots=True)
 class VirtualOriginal:
     """A native virtual write has no physical claim before its only transaction."""

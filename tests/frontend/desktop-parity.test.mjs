@@ -5,7 +5,7 @@ import {guideKeyColumns,GUIDE_HISTORY_TEXT} from '../../custom_components/vestah
 import {LibraryPanel} from '../../custom_components/vestahome/frontend/library-panel.js';
 import {styles} from '../../custom_components/vestahome/frontend/styles.js';
 import {UI_LABELS} from '../../custom_components/vestahome/frontend/shared-labels.js';
-import {BOARD_LABELS} from '../../custom_components/vestahome/frontend/board-labels.js';
+import {BOARD_LABELS,UI_LABELS as presented} from '../../custom_components/vestahome/frontend/board-labels.js';
 import {BOARD_TEXT} from '../../custom_components/vestahome/frontend/board-management-text.js';
 import {EDIT_TEXT,EDIT_HISTORY_CAPACITY} from '../../custom_components/vestahome/frontend/editor.js';
 import {SchedulePanel} from '../../custom_components/vestahome/frontend/schedule-panel.js';
@@ -151,16 +151,18 @@ test('Workspace header uses the rendered V bit instead of a sidebar menu button'
   assert.doesNotMatch(source,/data-menu|hass-toggle-menu|mdi:menu/);
 });
 
+test('The merged desktop labels preserve every pinned value',()=>{
+  for(const [key,value] of Object.entries(UI_LABELS))assert.equal(presented[key],value,key);
+});
+
 test('Board-only bulk delete actions and confirmations use shared board labels while mixed recovery remains generic',()=>{
   assert.equal(UI_LABELS.DeleteSelectedHistoryEntries,'Delete selected History entries');
   assert.equal(UI_LABELS.PermanentlyDeleteSelectedBoards,'Permanently delete selected boards');
-  assert.equal(UI_LABELS.NoSavedBoards,'no saved boards');
   const root='../../custom_components/vestahome/frontend/';
   const library=['library-panel.js','library-recovery.js'].map(name=>readFileSync(new URL(root+name,import.meta.url),'utf8')).join('\n');
   const history=readFileSync(new URL(root+'history-panel.js',import.meta.url),'utf8');
   const mixed=readFileSync(new URL(root+'template-panel.js',import.meta.url),'utf8');
   assert.match(library,/purge\.title=UI_LABELS.PermanentlyDeleteSelectedBoards/);
-  assert.match(library,/setAttribute\('aria-label',BOARD_LABELS.DeleteManageItemsConfirmationTitle\)/);
   assert.match(history,/trashButton\(this\.q\('\[data-delete-selected\]'\),UI_LABELS.DeleteSelectedHistoryEntries\)/);
   assert.match(history,/kind==='delete'\?\[UI_LABELS.DeleteHistoryConfirmationTitle,UI_LABELS.DeleteHistoryConfirmationHelp/);
   assert.doesNotMatch(library,/Delete selected items|Permanently delete selected items/);

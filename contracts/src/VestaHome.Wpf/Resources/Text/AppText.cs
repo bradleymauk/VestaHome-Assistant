@@ -111,10 +111,7 @@ public static partial class AppText
     public const string ConnectivityStaleTooltip = "Offline. Displaying the last known board state.";
     public const string ConnectivityPlaygroundTooltip = "Local playground. No physical board connection.";
     public const string ConnectivityErrorPrefix = "Connection needs attention. ";
-    public const string ConnectivityErrorLabel = "Connection error";
     public const string Stale = "Stale";
-    public static string FormatBoardNameAndLocation(string name, string location) =>
-        string.IsNullOrWhiteSpace(location) ? name : $"{name} — {location}";
     public static string Version { get; } = typeof(AppText).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
     public const string BoardDraftSource = "Draft preview";
     public const string TrayTooltip = ApplicationName;

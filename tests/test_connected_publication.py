@@ -39,6 +39,39 @@ from tests.test_note_playground import MemoryStore, frame_with
 from tests.test_shared_settings import BOARD, BOARDS, ZONES, initial
 
 
+async def concurrent_review(case, actor, request):
+    """Release two equivalent reviews first, then a conflicting one already in flight."""
+    rendezvous = asyncio.Barrier(3)
+    release = asyncio.Event()
+    capture = case.host.capture_source_saver
+    before = len(case.host.permits)
+
+    async def hold(*args):
+        saver = await capture(*args)
+        await rendezvous.wait()
+        if asyncio.current_task() is changed:
+            await release.wait()
+        return saver
+
+    async def prepare(**changes):
+        return await case.send(actor, "publish_prepare", **(request | changes))
+
+    with patch.object(case.host, "capture_source_saver", hold):
+        async with asyncio.timeout(5):
+            changed = asyncio.create_task(prepare(options={"strategy": "column"}))
+            try:
+                first, second = await asyncio.gather(prepare(), prepare())
+            finally:
+                release.set()
+            with case.assertRaisesRegex(LibraryError, "invalid_publication"):
+                await changed
+    case.assertEqual(first, second)
+    case.assertEqual(first["state"], "prepared")
+    case.assertEqual(len(case.host.permits), before + 1)
+    case.assertEqual(await case.original(second, actor), first)
+    return first
+
+
 class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTestCase):
     loop_factory = PollingWorkerLoop
 
@@ -250,7 +283,7 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
             permit=receipt["permit"],
         )
 
-    def save_physical_source(self, product):
+    def save_publication_source(self, product, note_frame=None):
         if product == "Flagship":
             return self.create_source_for_attribution()
         from custom_components.vestahome.domain._library_names import (
@@ -266,7 +299,7 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
             arguments=dict(
                 name="Saved Note source",
                 category_id=SAVED_CATEGORY_ID,
-                message=NoteMessage.blank().to_data(),
+                message=note_frame or NoteMessage.blank().to_data(),
                 private=False,
             ),
         )
@@ -349,16 +382,17 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         await self.worker(service._history.validate_startup)
         return await self.worker(service._history.list_metadata)
 
-    async def physical_permit(self, target, actor, source=None):
-        return await self.send(
-            actor,
-            "publish_prepare",
+    def physical_request(self, target, source=None):
+        return dict(
             operation=str(uuid4()),
             target=target,
             message=self.message if target == BOARD else encode(NoteMessage.blank()),
             options={},
             **({"source_id": source["id"]} if source else {}),
         )
+
+    async def physical_permit(self, target, actor, source=None):
+        return await self.send(actor, "publish_prepare", **self.physical_request(target, source))
 
     async def test_simultaneous_physical_acknowledgements_both_survive_reopen(self):
         from custom_components.vestahome.board_settings_host import DATA_KEY as SETTINGS_KEY
@@ -384,9 +418,11 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         sources, permits = {}, {}
         for board, native in self.binding.native.items():
             sources[native] = await self.worker(
-                partial(self.save_physical_source, targets[native].product)
+                partial(self.save_publication_source, targets[native].product)
             )
-            permits[native] = await self.physical_permit(board, actors[native], sources[native])
+            permits[native] = await concurrent_review(
+                self, actors[native], self.physical_request(board, sources[native])
+            )
 
         service = self.library.service
         with patch.object(
@@ -433,7 +469,9 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         service = self.library.service
         permits = {}
         for board, native in self.binding.native.items():
-            source = await self.worker(partial(self.save_physical_source, targets[native].product))
+            source = await self.worker(
+                partial(self.save_publication_source, targets[native].product)
+            )
             permits[native] = await self.physical_permit(board, "bob", source)
         await self.worker(partial(leave_one_attribution_slot, service.attribution_store))
         before = await self.worker(service.attribution_store.snapshot)
@@ -467,7 +505,7 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         send = AsyncMock()
         targets = await self.configure_physical_pair(send)
         service = self.library.service
-        source = await self.worker(partial(self.save_physical_source, "Flagship"))
+        source = await self.worker(partial(self.save_publication_source, "Flagship"))
         for attempt, (owner, method, action) in enumerate(
             (
                 (history_repository, "insert_history_entry", None),
@@ -528,7 +566,7 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         bus = targets[native].hass.bus
         history = await self.worker(lambda: self.host.history.repository)
         attribution = self.library.service.attribution_store
-        source = await self.worker(partial(self.save_physical_source, product))
+        source = await self.worker(partial(self.save_publication_source, product))
         stable = await self.physical_permit(board, "bob", source)
         history_type = type(self.host.history)
         retain = history_type.retain_publication_original
@@ -585,6 +623,17 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
             await self.original(lost, "alice")
         self.assertEqual(await self.execute(lost, "bob"), original)
+        fields = dict(
+            operation=lost["operation"],
+            target=board,
+            message=self.message if product == "Flagship" else encode(NoteMessage.blank()),
+            options={},
+            source_id=source["id"],
+        )
+        self.assertEqual(await self.send("bob", "publish_prepare", **fields), original)
+        for change in [dict(options={"strategy": "column"}), dict(source_id=str(uuid4()))]:
+            with self.assertRaisesRegex(LibraryError, "invalid_publication"):
+                await self.send("bob", "publish_prepare", **(fields | change))
         self.assertEqual((await self.original(unknown, "bob"))["state"], "uncertain")
         self.assertEqual(len(settled_rows), 2)
         lost_identity = next(row.identity for row in settled_rows if row != rows[0])
@@ -716,6 +765,95 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         await self.execute(receipt)
         self.assertEqual(len(self.sends), 1)
 
+    async def test_source_race_cannot_exceed_capacity_or_reissue_an_evicted_original(self):
+        source = await self.worker(self.create_source_for_attribution)
+        capture = self.host.capture_source_saver
+        self.uncertain = True
+        unknown = await self.prepare()
+        self.assertEqual((await self.execute(unknown))["state"], "uncertain")
+        self.uncertain = False
+        for _ in range(126):
+            await self.prepare()
+        self.assertEqual(len(self.host.permits), 127)
+        rendezvous = asyncio.Barrier(2)
+
+        async def race(*args):
+            saver = await capture(*args)
+            await rendezvous.wait()
+            return saver
+
+        with patch.object(self.host, "capture_source_saver", race):
+            async with asyncio.timeout(5):
+                results = await asyncio.gather(
+                    *(self.physical_permit(BOARD, "alice", source) for _ in range(2)),
+                    return_exceptions=True,
+                )
+        self.assertCountEqual(
+            [row.code if isinstance(row, LibraryError) else row["state"] for row in results],
+            ["prepared", "publication_capacity"],
+        )
+        self.assertEqual(len(self.host.permits), 128)
+        permit = next(row for row in results if isinstance(row, dict))
+        captured, release = asyncio.Event(), asyncio.Event()
+
+        async def hold(*args):
+            saver = await capture(*args)
+            captured.set()
+            await release.wait()
+            return saver
+
+        # The winner commits and is evicted while its retry awaits attribution.
+        request = self.physical_request(BOARD, source) | {"operation": permit["operation"]}
+        with patch.object(self.host, "capture_source_saver", hold):
+            delayed = asyncio.create_task(self.send("alice", "publish_prepare", **request))
+            await asyncio.wait_for(captured.wait(), 5)
+        try:
+            published = await self.execute(permit)
+            self.assertEqual(published["state"], "published")
+            await self.prepare()
+            self.assertNotIn(permit["permit"], self.host.permits)
+        finally:
+            release.set()
+        self.assertEqual(await delayed, published)
+        self.assertEqual(await self.original(permit), published)
+        self.assertEqual(await self.execute(permit), published)
+        self.assertIn(unknown["permit"], self.host.permits)
+        self.assertEqual((await self.execute(unknown))["state"], "uncertain")
+        self.assertEqual(len(self.sends), 2)
+
+    async def test_cancelled_invalid_or_revoked_review_never_reserves_a_permit(self):
+        source = await self.worker(self.create_source_for_attribution)
+        request = self.physical_request(BOARD, source)
+        capture = self.host.capture_source_saver
+        captured = asyncio.Event()
+
+        async def hold(*args):
+            await capture(*args)
+            captured.set()
+            await asyncio.Event().wait()
+
+        with patch.object(self.host, "capture_source_saver", hold):
+            task = asyncio.create_task(self.send("alice", "publish_prepare", **request))
+            await asyncio.wait_for(captured.wait(), 5)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        with self.assertRaisesRegex(LibraryError, "item_missing|item_gone"):
+            await self.send(
+                "controller", "publish_prepare", **(request | {"source_id": str(uuid4())})
+            )
+
+        async def retire(*args):
+            saver = await capture(*args)
+            self.roles.execution_epoch += 1
+            return saver
+
+        with patch.object(self.host, "capture_source_saver", retire):
+            with self.assertRaisesRegex(LibraryError, "publication_changed"):
+                await self.send("alice", "publish_prepare", **request)
+        self.assertEqual(self.host.permits, {})
+        self.assertEqual(self.sends, [])
+
     async def test_lost_reply_retains_original_without_replaying(self):
         started, release = asyncio.Event(), asyncio.Event()
 
@@ -762,10 +900,16 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         self.assertEqual(len(self.sends), 1)
 
     async def test_actor_bound_original_and_expiry_and_missing_permit(self):
-        receipt = await self.prepare()
+        request = self.physical_request(BOARD)
+        receipt = await self.send("alice", "publish_prepare", **request)
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
             await self.original(receipt, "bob")
-        self.tick = 31
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            await self.send("bob", "publish_prepare", **request)
+        self.tick = 30
+        expired = receipt | {"state": "expired"}
+        self.assertEqual(await self.send("alice", "publish_prepare", **request), expired)
+        self.assertEqual(await self.original(receipt), expired)
         self.assertEqual((await self.execute(receipt))["state"], "expired")
         self.assertIsNone(await self.original(dict(receipt, permit=str(uuid4()))))
         self.assertEqual(self.sends, [])
@@ -830,6 +974,7 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         policy = SharedSettings(json.dumps(value).encode())
         self.library.shared_settings.host.read = lambda _admission: asyncio.sleep(0, result=policy)
         frame = frame_with("A").to_data()
+        source = await self.worker(partial(self.save_publication_source, "Note", frame))
         transition = {
             "strategy": "reverse-column",
             "step_interval_ms": 45,
@@ -841,11 +986,12 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
             target=VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
             note_revision="0",
             message=dict(version=1, kind="board", product="Note", frame=frame),
+            source_id=source["id"],
             options=transition,
         )
         with self.assertRaisesRegex(LibraryError, "quiet_hours_active"):
             await self.send("alice", "publish_prepare", **prepare)
-        receipt = await self.send("admin", "publish_prepare", **prepare)
+        receipt = await concurrent_review(self, "admin", prepare)
         self.assertTrue(receipt["quiet_blocked"])
         blocked = await self.send(
             "admin", "publish_prepare", **(prepare | {"operation": str(uuid4())})
@@ -886,6 +1032,9 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         original = await self.original(receipt, "admin")
         self.assertEqual(original, receipt | {"state": "published"})
         self.assertEqual(await self.execute(receipt, "admin", confirmed=True), original)
+        for change in [dict(options={}), dict(note_revision="1")]:
+            with self.assertRaisesRegex(LibraryError, "invalid_publication"):
+                await self.send("admin", "publish_prepare", **(prepare | change))
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
             await self.original(receipt | {"permit": str(uuid4())}, "admin")
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):

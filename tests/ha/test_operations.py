@@ -115,7 +115,7 @@ async def test_publish_cancels_late_read_and_waits_for_resource_release(loaded):
     sent = asyncio.Event()
     active = peak = 0
 
-    async def read(*args):
+    async def read(*args, product):
         nonlocal active, peak
         active += 1
         peak = max(peak, active)
@@ -301,7 +301,7 @@ async def test_active_readback_cannot_overwrite_a_new_manual_read(loaded):
     started, cancelled, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
     calls = 0
 
-    async def read(*args):
+    async def read(*args, product):
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -341,7 +341,7 @@ async def test_cancellation_before_dispatch_does_not_claim_delivery_uncertainty(
     coordinator, _ = loaded
     started, cancelled, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
-    async def read(*args):
+    async def read(*args, product):
         started.set()
         try:
             await release.wait()
@@ -412,7 +412,7 @@ async def test_superseded_read_error_cannot_change_health_or_start_reauth(hass, 
     coordinator, _ = loaded
     started, cancelled, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
-    async def read(*args):
+    async def read(*args, product):
         started.set()
         try:
             await release.wait()

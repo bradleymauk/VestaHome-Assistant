@@ -11,6 +11,7 @@ from .domain.library import LibraryError
 from .domain.rotation_execution import SlotOutcome
 from .domain.rotation_sources import is_blank_source
 from .domain.rotations import BoardRotation
+from .rotation_mixed_history import hidden_keys
 
 
 def read(records, access, request, resolve_actor):
@@ -27,11 +28,7 @@ def read(records, access, request, resolve_actor):
         or str(run.id) != identity
         or str(run.revision) != str(request["revision"])
         or run.definition.product != request.get("product", "Flagship")
-        or records.connection.execute(
-            "SELECT 1 FROM rotation_history_hidden WHERE id=?",
-            (history_key("rotation", identity),),
-        ).fetchone()
-        is not None
+        or hidden_keys(records.connection, (history_key("rotation", identity),))
     ):
         raise LibraryError("stale_rotation_history")
     published_slots = tuple(slot for slot in run.slots if slot.outcome == SlotOutcome.PUBLISHED)

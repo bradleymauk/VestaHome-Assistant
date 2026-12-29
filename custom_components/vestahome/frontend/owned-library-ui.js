@@ -1,5 +1,5 @@
 import {dialogChrome,confirmDialogOnEnter} from './dialog-chrome.js';
-import {BOARD_LABELS,UI_LABELS,OVERWRITE_PREVIOUS_CONTENTS,permanentBoardDeletePrompt,permanentRotationDeletePrompt} from './board-labels.js';
+import {BOARD_LABELS,UI_LABELS,OVERWRITE_PREVIOUS_CONTENTS,savedBoardDeletePrompt,permanentBoardDeletePrompt,permanentRotationDeletePrompt} from './board-labels.js';
 import {libraryError} from './library-client.js';
 import {ownsPreparedReview} from './owned-library-writer.js';
 
@@ -12,15 +12,19 @@ export function unknownLibraryOriginal(client){
 // destructive purge, a different descriptor or an unknown original outcome.
 export function acceptsPreparedOwnedIntent(client,descriptor,acceptImmediateIntent){
   const accepted=ownsPreparedReview(client,descriptor)
-    &&!['purge','purge_original','purge_selected','rotation_purge','rotation_purge_selected'].includes(descriptor.command);
+    &&!['delete','delete_selected','purge','purge_original','purge_selected','rotation_purge','rotation_purge_selected'].includes(descriptor.command);
   if(accepted)acceptImmediateIntent?.();return accepted;
 }
 
-export function createOwnedLibraryConsent(client,{sequence,boardName,rotationName,confirmPurge}){
+export function createOwnedLibraryConsent(client,{sequence,boardName,rotationName,confirmPurge,confirmDelete}){
   return (descriptor,acceptImmediateIntent)=>{
     const active=sequence();
     if(active?.client===client&&active.confirms(descriptor))return Promise.resolve(true);
     const {command,arguments:args}=descriptor,identity=args.identity??args.review?.original_id;
+    if(command==='delete'){
+      const name=ownsPreparedReview(client,descriptor)&&boardName(identity,args.revision);
+      return name?confirmDelete(name):Promise.resolve(false);
+    }
     if(['rotation_purge','rotation_purge_selected'].includes(command)){
       const names=(args.targets??[{identity}]).map(row=>rotationName(row.identity)??'Selected rotation');
       return confirmPurge(names,'rotation');
@@ -54,9 +58,9 @@ export function installOwnedLibraryWrites(panel){
 
   submit.onclick=()=>{if(dialog.open&&settle)finish(true);};
   q(dialog,'[data-save-confirm]').onclick=()=>submit.click();
-  const show=(summary,before=null,after=null,acknowledge=false,review=null,purgeNames=[],saveFields=null,overwrite=false)=>{
+  const show=(summary,before=null,after=null,acknowledge=false,review=null,purgeNames=[],saveFields=null,overwrite=false,deleting=false)=>{
     finish(false);q(dialog,'[data-summary]').textContent=summary;
-    const purge=purgeNames.length>0,heading=overwrite?BOARD_LABELS.OverwriteExistingBoardHeading:
+    const purge=purgeNames.length>0&&!deleting,heading=deleting?BOARD_LABELS.DeleteSavedMessagesConfirmationTitle:overwrite?BOARD_LABELS.OverwriteExistingBoardHeading:
       purge?BOARD_LABELS.DeleteManageItemsConfirmationTitle:'Review Shared Library change';
     const saving=saveFields!==null;
     dialog.toggleAttribute('data-save-review',saving);
@@ -70,9 +74,9 @@ export function installOwnedLibraryWrites(panel){
       const privacy=document.createElement('label'),check=document.createElement('input'),categoryRow=document.createElement('div');privacy.className='save-review-private';check.type='checkbox';check.checked=saveFields.private===true;check.disabled=true;privacy.append(check,document.createTextNode('Private'));categoryRow.className='save-review-category-row';categoryRow.append(fields.lastElementChild,privacy);fields.append(categoryRow);
     }
     q(dialog,'[data-save-confirm]').hidden=!saving;q(dialog,'[data-save-confirm]').disabled=false;submit.hidden=saving;
-    names.hidden=!purge;names.replaceChildren(...purgeNames.map(name=>{const item=document.createElement('li');item.textContent=name;return item;}));
+    names.hidden=!purgeNames.length;names.replaceChildren(...purgeNames.map(name=>{const item=document.createElement('li');item.textContent=name;return item;}));
     submit.toggleAttribute('data-explicit-review',acknowledge);
-    submit.textContent=overwrite?BOARD_LABELS.Overwrite:purge?'confirm':acknowledge?'acknowledge unknown outcome':'confirm change';submit.disabled=false;
+    submit.textContent=deleting?BOARD_LABELS.DeleteTitleCase:overwrite?BOARD_LABELS.Overwrite:purge?'confirm':acknowledge?'acknowledge unknown outcome':'confirm change';submit.disabled=false;
     for(const [selector,message] of [['[data-before]',before],['[data-after]',after]]){const host=q(dialog,selector);host.hidden=!message;host.replaceChildren();if(message)panel.board(host,message);}
     q(dialog,'[data-before-label]').hidden=!(saving||overwrite)||!before;q(dialog,'[data-after-label]').hidden=!(saving||overwrite)||!after;
     const current=q(dialog,'[data-current-review]');current.replaceChildren();current.hidden=!acknowledge;
@@ -82,13 +86,16 @@ export function installOwnedLibraryWrites(panel){
   const confirmPurge=(labels,kind='board')=>show(kind==='rotation'
     ?permanentRotationDeletePrompt(labels.length)
     :permanentBoardDeletePrompt(labels.length),null,null,false,[],labels);
+  const confirmDelete=name=>show(savedBoardDeletePrompt(1),null,null,false,[],[name],null,false,true);
   const bindClient=(client,options)=>{
-    client.confirmOwnedChange=createOwnedLibraryConsent(client,{...options,sequence:()=>panel.bulkSequence,confirmPurge});
+    client.confirmOwnedChange=createOwnedLibraryConsent(client,{...options,sequence:()=>panel.bulkSequence,confirmPurge,confirmDelete});
   };
   panel.client.nameKey=value=>panel.names.key(value);
   bindClient(panel.client,{
-    boardName:id=>panel.pageEntries?.find(entry=>entry.id===id)?.name
-      ??[panel.target,panel.selected].find(row=>row?.id===id)?.name,
+    boardName:(id,revision)=>{
+      const matches=row=>row?.id===id&&(!revision||row.revision===revision);
+      return (panel.pageEntries?.find(matches)??[panel.target,panel.selected].find(matches))?.name;
+    },
     rotationName:id=>panel.recordRotations?.catalog?.entries.find(row=>row.id===id)?.name,
   });
   const confirmLibraryReview=review=>{

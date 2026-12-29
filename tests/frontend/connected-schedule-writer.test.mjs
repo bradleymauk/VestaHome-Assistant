@@ -71,6 +71,44 @@ test('Virtual Note Rotation Resume requires verified target availability outside
   assert.equal(state.frames[0].change.op,'resume');
   assert.equal(writer.pending,null);
 });
+test('A redacted virtual Note retime keeps the reviewed identity and never requires the Rotation content',async()=>{
+  const {writer,reader,state,change}=fixture(),page=reader.scope.page;
+  Object.assign(page.entries[0],{target_id:VIRTUAL_NOTE_PLAYBACK_TARGET_ID,private:true,redacted:true,
+    can_edit:false,can_retime:true,revision:1});
+  const {local,repeat}=change.definition;
+  const retime={...change,op:'retime',definition:{target_id:id,local,repeat}};
+  await assert.rejects(writer.change(retime));
+  retime.definition.target_id=VIRTUAL_NOTE_PLAYBACK_TARGET_ID;
+  reader.exchange=async frame=>{state.frames.push(frame);return {collection:id,operation_id:operation,outcome:'committed'};};
+  await writer.change(retime);
+  assert.deepEqual(state.frames.map(frame=>frame.op),['schedule_retime','schedule_original']);
+  assert.equal(state.frames[0].target_id,VIRTUAL_NOTE_PLAYBACK_TARGET_ID);
+  assert.equal(Object.hasOwn(state.frames[0],'message'),false);
+  assert.equal(writer.pending,null);
+});
+for(const product of ['Flagship','Note'])for(const op of ['edit','resume'])test(product+' virtual Rotation '+op+' recovers exactly once after restart',async()=>{
+  const {writer,reader,state,change}=fixture(),page=reader.scope.page;
+  const virtual=product==='Note'?VIRTUAL_NOTE_PLAYBACK_TARGET_ID:id;
+  Object.assign(page.entries[0],{target_id:virtual,private:true,content_kind:'rotation',revision:1});
+  Object.assign(change.definition,{target_id:virtual,message:{version:1,kind:'rotation',
+    definition:product==='Note'?{product,version:2}:{version:1}}});
+  if(op==='resume'){
+    page.note_rotation_available=true;page.entries[0].state='paused';
+    delete change.definition;Object.assign(change,{op,revision:1});
+  }
+  state.lost=true;
+  await assert.rejects(writer.change(change));
+  const restarted=new ConnectedScheduleWriter(reader);
+  assert.equal(restarted.pending.operation,operation);
+  await assert.rejects(restarted.change(change),{code:'schedule_action_pending'});
+  await restarted.reconcile();
+  assert.equal(restarted.pending,null);
+  assert.deepEqual(state.frames.map(frame=>frame.op),[op==='resume'?'schedule_change':'schedule_rotation_change','schedule_original']);
+  assert.equal(state.frames[0].private,op==='edit');
+  if(op==='edit')assert.equal(state.frames[0].change.definition.target_id,virtual);
+  else assert.deepEqual(state.frames[0].change,change);
+  assert.equal(state.frames[1].operation,state.frames[0].change.request_id);
+});
 test('Lost response retains metadata only, blocks another dispatch and checks original without replay',async()=>{
   const {writer,state,change,reader}=fixture();state.lost=true;await assert.rejects(writer.change(change));
   assert.deepEqual(Object.keys(writer.pending).sort(),['collection','connected','operation','store_id']);assert.ok(!JSON.stringify(writer.pending).includes('canary'));

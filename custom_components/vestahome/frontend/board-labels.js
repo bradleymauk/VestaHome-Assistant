@@ -55,14 +55,10 @@ export const ROTATION_LABELS=Object.freeze({
   DeleteRotation:SHARED_UI_LABELS.RotationDelete,
   DeleteSavedRotations:'Delete saved rotations?',
   UseInEditor:'use in editor',
-  NoSavedRotations:SHARED_UI_LABELS.NoSavedRotations,
-  NoRotationsInCategory:SHARED_UI_LABELS.NoRotationsInCategory,
   DeletedRotationsHeading:'Deleted rotations',
   UnknownDeletedAuthor:SHARED_UI_LABELS.UnknownAuthor,
   DeletedPreviewDeferred:'Rotation preview loads when scrolled into view.',
   PurgeRotationsHelp:SHARED_UI_LABELS.DeletedRotationsPurgeReview,
-  PreviousRotations:SHARED_UI_LABELS.RotationHistoryPrevious,
-  NextRotations:SHARED_UI_LABELS.RotationHistoryNext,
   CheckOriginal:'check original',
   AddNoteDraft:'add Note draft',
   AddCurrentNote:'add current Note',
@@ -135,7 +131,9 @@ export const BOARD_LABELS=Object.freeze({
   NoDeletedItems:'no deleted boards',
 });
 
-export function savedBoardDeletePrompt(count) { return `Move the ${count} selected saved boards to Deleted?`; }
+export function savedBoardDeletePrompt(count) {
+  return count===1?'Move this saved board to Deleted?':`Move the ${count} selected saved boards to Deleted?`;
+}
 export function rotationCategoryDeleteHelp(rotations,folders,destination){
   const contents=[];
   if(rotations)contents.push(`${rotations} ${rotations===1?'rotation':'rotations'}`);
@@ -145,7 +143,7 @@ export function rotationCategoryDeleteHelp(rotations,folders,destination){
 export function boardCategoryDeleteHelp(count){return `It contains ${count} ${Number(count)===1?'board':'boards'}. Delete all of them, or keep them in Saved.`;}
 
 export const UI_LABELS=Object.freeze({...SHARED_UI_LABELS,...BOARD_LABELS,
-  HistoryLoading:'loading history…',ScheduleLoading:'loading schedule…',LoadingBoards:'loading boards…',LoadingCategories:'loading categories…'});
+  LoadingBoards:'loading boards…',LoadingCategories:'loading categories…'});
 
 export function permanentRotationDeletePrompt(count) {
   return `Delete the ${count} selected rotation${count===1?'':'s'}? This cannot be undone.`;

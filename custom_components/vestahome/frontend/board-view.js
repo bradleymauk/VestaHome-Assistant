@@ -6,7 +6,7 @@ import {styles} from './styles.js';
 import {UI_LABELS} from './board-labels.js';
 import {friendlyDateTime} from './date-display.js';
 import {boardFeedback,historyCaptureWarning} from './board-feedback.js';
-import {boardDisplayName,boardRoom,fallbackTarget,visibleConfiguredTargets} from './board-identity.js';
+import {boardDisplayName,boardRoom,fallbackTarget,reconcileEditorTarget,visibleConfiguredTargets} from './board-identity.js';
 import {scheduleAccentRefresh,cancelAccentRefresh} from './text-theme.js';
 import {NativeRoomRefresh} from './native-room-refresh.js';
 import {observeDashboardContext} from './dashboard-handoff.js';
@@ -80,14 +80,15 @@ export class VestaHomeView extends HTMLElement {
     this.loading = true;
     this.updateLiveBoardAction();
     this.syncWorkspaceError?.();
-    const generation = ++this.loadGeneration;
+    const generation = ++this.loadGeneration,previous=this.capabilities;
     const current=()=>this.isConnected&&generation===this.loadGeneration;
     let reading = true;
     try {
       const capabilities = recoveredCapabilities??await this.startupRecovery.readInitial(this._hass);
-      if (!current()) return;
+      if (!current()||this.capabilities!==previous) return;
       reading = false;
       this.capabilities = capabilities;
+      if(this.picker)reconcileEditorTarget(this,previous);
       this.workspaceFailure=visibleConfiguredTargets(capabilities).length||capabilities.has_hidden_boards?null:(['setup_error','setup_retry','not_configured'].includes(capabilities.setup_status)?capabilities.setup_status:'setup_error');
       this.boardSettings=null;
       this.values = new Set(capabilities.logical_values);
@@ -107,7 +108,7 @@ export class VestaHomeView extends HTMLElement {
       const implicitNote=canOpenVirtualNote&&!this.config?.entry_id&&!query&&sharedNote
         &&await this.startupRecovery.verifyVisibleVirtualNote(this._hass,note.values);
       if(!current())return;
-      if(this._hass.connection!==connection||this._hass.user?.id!==user?.id||this._hass.user?.is_admin!==user?.is_admin
+      if(this.capabilities!==capabilities||this._hass.connection!==connection||this._hass.user?.id!==user?.id||this._hass.user?.is_admin!==user?.is_admin
         ||this.entryId!==beforeNoteStartup||this.notePlayground!==note
         ||new URLSearchParams(location.search).get('entry_id')!==query)return;
       const physical=this.hasAttribute('workspace')&&entry?.product==='Note';

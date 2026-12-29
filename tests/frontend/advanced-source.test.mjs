@@ -4,6 +4,21 @@ import {AdvancedSource,SOURCE_LIMIT} from '../../custom_components/vestahome/fro
 import {AdvancedPanel} from '../../custom_components/vestahome/frontend/advanced-panel.js';
 import {Draft} from '../../custom_components/vestahome/frontend/editor.js';
 
+test('Advanced follows the active product original and shared category owner through recovery',()=>{
+  const catalog={unresolved:true,pending:{reviewScope:'boards'}},records={client:{unresolved:false}};
+  const owner={client:catalog},panel=Object.assign(Object.create(AdvancedPanel.prototype),{owner});
+  assert.equal(panel.recoveryBlocksEditor,true);
+  owner.boardNavigation=records;
+  assert.equal(panel.recoveryBlocksEditor,false);
+  catalog.pending.reviewScope='boardCategories';
+  assert.equal(panel.recoveryBlocksEditor,true);
+  catalog.unresolved=false;
+  records.client.unresolved=true;
+  assert.equal(panel.recoveryBlocksEditor,true);
+  owner.boardNavigation=null;
+  assert.equal(panel.recoveryBlocksEditor,false);
+});
+
 const blank=()=>({version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))});
 const reply=()=>({message:blank(),warning_count:0});
 const held=()=>{let resolve,reject;const promise=new Promise((ok,no)=>{resolve=ok;reject=no;});return {promise,resolve,reject};};

@@ -1,3 +1,4 @@
+import {activeLibraryClient,libraryRecoveryClient} from './record-read-scope.js';
 import {AdvancedSource,SOURCE_LIMIT} from './advanced-source.js';
 import {ADVANCED_LABELS as TEXT,UI_LABELS} from './board-labels.js';
 import {blankLibraryMessage} from './library-layout.js';
@@ -96,7 +97,7 @@ export class AdvancedPanel {
     `;owner.library.append(style);
   }
   supportsPreset(sample){return (sample.product??'Flagship')===this.session.product;}
-  get recoveryBlocksEditor(){return !this.owner.noteLibraryOpener&&Boolean(this.owner.client.unresolved);}
+  get recoveryBlocksEditor(){return Boolean(libraryRecoveryClient(this.owner).unresolved);}
   open(valid=null){
     if(this.active||(!valid&&this.owner.working)||this.recoveryBlocksEditor)return;
     if(this.owner.noteLibraryOpener&&!this.workspace.notePlayground?.canBrowse)return;
@@ -108,7 +109,7 @@ export class AdvancedPanel {
     const note=this.owner.noteLibraryOpener?notePlayground:null;
     this.active=true;
     this.owner.view='advanced';
-    this.capture={draft,revision:draft.revision,load,connection:hass?.connection,user:hass?.user?.id,note,generation:note?.generation};
+    this.capture={client:activeLibraryClient(this.owner),draft,revision:draft.revision,load,connection:hass?.connection,user:hass?.user?.id,note,generation:note?.generation};
     this.session.open(draft.message(),note?'Note':'Flagship');
     this.template.replaceChildren(new Option(TEXT.ChooseTemplate,''));
     for(const sample of OFFICIAL_VBML_SOURCES){
@@ -126,7 +127,7 @@ export class AdvancedPanel {
   history(redo){this.session.history(redo);this.input.value=this.session.source;this.validateNow();this.input.focus();}
   isDraftCurrent(){
     const capture=this.capture,{draft,loadGeneration,_hass:hass,notePlayground}=this.workspace;
-    return Boolean(capture&&capture.draft===draft&&capture.revision===draft.revision&&capture.load===loadGeneration
+    return Boolean(capture&&capture.client===activeLibraryClient(this.owner)&&capture.draft===draft&&capture.revision===draft.revision&&capture.load===loadGeneration
       &&capture.connection===hass?.connection&&capture.user===hass?.user?.id
       &&(!capture.note||capture.note===notePlayground&&capture.generation===notePlayground.generation&&notePlayground.canBrowse));
   }

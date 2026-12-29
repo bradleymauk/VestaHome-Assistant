@@ -1,7 +1,6 @@
 """One-use connected publication permits; never a timer, retry or native-code owner."""
 
 import asyncio
-import hashlib
 import json
 import time
 from datetime import UTC, datetime
@@ -20,6 +19,7 @@ from .gateway_approvals import ApprovalError
 from .library_database import LibraryStorageError
 from .library_wire import counter
 from .publication_author import content_actor
+from .publication_originals import command_fingerprint
 from .transition_options import validate_note_transition, validate_transition
 
 
@@ -97,6 +97,7 @@ class ConnectedPublication:
         self.connected, self.resolve = connected, resolve
         self.clock, self.timer = clock, timer
         self.permits = {}
+        self._reservation_gate = asyncio.Lock()
         self.closed = False
 
     def begin_close(self):
@@ -207,7 +208,16 @@ class ConnectedPublication:
             or row["receipt"]["collection"] != request["collection"]
         ):
             raise LibraryError("connected_unauthorized")
+        if row is not None:
+            self.expire_prepared(row)
         return row
+
+    def expire_prepared(self, row, rotation_receipt=None):
+        """Expire an unused permit and its optional Rotation review together."""
+        if row["receipt"]["state"] == "prepared" and self.timer() >= row["expires"]:
+            row["receipt"]["state"] = "expired"
+        if rotation_receipt is not None and row["receipt"]["state"] == "expired":
+            rotation_receipt["state"] = "expired"
 
     async def request(self, access, request, admission, fence=None, register_check=None):
         if request["op"] == "publish_prepare":
@@ -225,9 +235,6 @@ class ConnectedPublication:
             return result
         receipt = row["receipt"]
         if receipt["state"] != "prepared":
-            return dict(receipt)
-        if self.timer() >= row["expires"]:
-            receipt["state"] = "expired"
             return dict(receipt)
         try:
             if "note_revision" in row:
@@ -452,6 +459,7 @@ class ConnectedPublication:
                 raise LibraryError("shared_settings_unavailable")
         settings, private = library.shared_settings, library.board_provisioning
         settings_epoch = settings.host.execution_epoch
+        role_epoch = self.connected.authority.store.execution_epoch
         value = await settings.host.read(admission)
         durable = "rotation_product" not in request
         product = request.get(
@@ -509,52 +517,16 @@ class ConnectedPublication:
             != "ConfirmationRequired"
         ):
             raise LibraryError("quiet_hours_active")
-        fingerprint = hashlib.sha256(
-            json.dumps(
-                [
-                    target,
-                    json.loads(request["message"].to_json()),
-                    request["options"],
-                    request.get("source_id"),
-                    *([request["note_revision"]] if "note_revision" in request else []),
-                ],
-                sort_keys=True,
-                separators=(",", ":"),
-            ).encode()
-        ).hexdigest()
-        if durable and (original := await self._find_durable(access, request)) is not None:
-            if original["fingerprint"] != fingerprint:
-                raise LibraryError("invalid_publication")
-            return original
-        for row in self.permits.values():
-            if (
-                row["actor"] == access.actor.digest
-                and row["receipt"]["operation"] == request["operation"]
-            ):
-                if (
-                    row["receipt"]["fingerprint"] != fingerprint
-                    or row["receipt"]["collection"] != request["collection"]
-                    or row.get("note_revision") != request.get("note_revision")
-                ):
-                    raise LibraryError("invalid_publication")
-                return dict(row["receipt"])
-        # Only terminal, known outcomes may leave the bounded cache. An old
-        # permit remains unusable after eviction; unknown outcomes stay retained.
-        for permit, previous in list(self.permits.items()):
-            if previous["receipt"]["state"] == "prepared" and self.timer() >= previous["expires"]:
-                previous["receipt"]["state"] = "expired"
-            if len(self.permits) >= 128 and previous["receipt"]["state"] in {
-                "published",
-                "expired",
-                "blocked",
-            }:
-                del self.permits[permit]
-        if len(self.permits) >= 128:
-            raise LibraryError("publication_capacity")
+        fingerprint = command_fingerprint(
+            target,
+            request["message"],
+            request["options"],
+            source_id=request.get("source_id"),
+            revision=request.get("note_revision"),
+        )
         receipt = dict(
             collection=request["collection"],
             operation=request["operation"],
-            permit=str(uuid4()),
             target=target,
             name=target_binding.name,
             zone=zone,
@@ -578,7 +550,7 @@ class ConnectedPublication:
             publisher=content_actor(access.actor),
             settings=settings,
             settings_epoch=settings_epoch,
-            role_epoch=self.connected.authority.store.execution_epoch,
+            role_epoch=role_epoch,
             private=private,
             binding=binding,
             native=native,
@@ -588,12 +560,49 @@ class ConnectedPublication:
             message=request["message"],
             options=request["options"],
             durable=durable,
-            expires=self.timer() + 30,
         )
         if "note_revision" in request:
             row["note_revision"] = request["note_revision"]
         if virtual_revision is not None:
             row["virtual_revision"] = virtual_revision
+        # A competing prepare must not evict a settled permit while this one
+        # awaits its durable read. Source capture and delivery stay independent.
+        async with self._reservation_gate:
+            original = await self._find_durable(access, request) if durable else None
+            return self._reserve(row, original, admission)
+
+    def _reserve(self, row, original, admission):
+        """Compare identity, admit and reserve in one event-loop turn."""
+        receipt = row["receipt"]
+        if original is None:
+            for previous in self.permits.values():
+                if previous["receipt"]["operation"] == receipt["operation"]:
+                    if previous["actor"] != row["actor"]:
+                        raise LibraryError("connected_unauthorized")
+                    self.expire_prepared(previous)
+                    original = previous["receipt"]
+                    break
+        if original is not None:
+            admission()
+            if (
+                original["collection"] != receipt["collection"]
+                or original["fingerprint"] != receipt["fingerprint"]
+            ):
+                raise LibraryError("invalid_publication")
+            return dict(original)
+
+        row["expires"] = self.timer() + 30
         self.check_target(row, admission)
+        if len(self.permits) >= 128:
+            for permit, previous in self.permits.items():
+                self.expire_prepared(previous)
+                if (task := previous.get("task")) is not None and not task.done():
+                    continue
+                if previous["receipt"]["state"] in {"published", "expired", "blocked"}:
+                    del self.permits[permit]
+                    break
+            else:
+                raise LibraryError("publication_capacity")
+        receipt["permit"] = str(uuid4())
         self.permits[receipt["permit"]] = row
         return dict(receipt)

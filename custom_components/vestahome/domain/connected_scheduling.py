@@ -6,7 +6,7 @@ import re
 from enum import Enum, auto
 from itertools import chain
 
-from .connected_access import Resource, evaluate, group_identity
+from .connected_access import Principal, Resource, evaluate, group_identity
 from .scheduling import (
     ScheduleError,
     can_edit_occurrence,
@@ -15,6 +15,7 @@ from .scheduling import (
     instant,
     is_quiet,
     local_time,
+    pause_active,
     zone,
 )
 
@@ -73,13 +74,23 @@ def validate_participants(schedules, collection, settings, authority):
         for name in ("creator", "authorized_by"):
             if owner[name] is not None and owner[name] not in roles["computers"]:
                 raise ScheduleError("connected_schedule_backup_mismatch")
+        if owner.get("authorized_after", 0) > roles.get("schedule_revocations", {}).get(
+            owner["authorized_by"], 0
+        ):
+            raise ScheduleError("connected_schedule_backup_mismatch")
 
 
 def validate_ownership(value):
     if (
         type(value) is not dict
-        or set(value) - {"controller_authorized"}
+        or set(value) - {"controller_authorized", "authorized_after"}
         != {"group", "creator", "authorized_by", "private", "approval"}
+        or "authorized_after" in value
+        and (
+            value["authorized_by"] is None
+            or type(value["authorized_after"]) is not int
+            or not 0 < value["authorized_after"] < 2**63 - 1
+        )
         or "controller_authorized" in value
         and (value["controller_authorized"] is not True or value["authorized_by"] is not None)
         or value["group"] is not None
@@ -122,14 +133,51 @@ def require(access, action, entry):
         raise ScheduleError("connected_unauthorized")
 
 
+def authorization_lapsed(entry, roles):
+    """The original permission cannot revive merely because enrollment returned."""
+    owner = entry.get("ownership")
+    if not owner:
+        return False
+    client = owner["authorized_by"]
+    if client is None:
+        return not owner.get("controller_authorized")
+    return not roles["computers"].get(client, {}).get("approved") or roles.get(
+        "schedule_revocations", {}
+    ).get(client) != owner.get("authorized_after")
+
+
+def pause_revoked(rows, roles):
+    """Preserve claimed and terminal records, including original delivery evidence."""
+    return pause_active(rows, lambda row: authorization_lapsed(row, roles))
+
+
+def _review_grant(owner, access):
+    client = owner["authorized_by"]
+    if client is None:
+        if not owner.get("controller_authorized"):
+            raise ScheduleError("connected_unauthorized")
+        return owner
+    roles = access.reviewed_roles()
+    computer = roles["computers"].get(client)
+    if (
+        not computer
+        or not computer["approved"]
+        or access.owner(computer["group"]) != access.owner(owner["group"])
+    ):
+        raise ScheduleError("connected_unauthorized")
+    stamp = roles.get("schedule_revocations", {}).get(client)
+    return owner | {"authorized_after": stamp} if stamp else owner
+
+
 def with_authorizer(owner, access):
     """Record positive controller approval separately from a missing computer."""
     reviewed = {**owner, "authorized_by": access.actor.client}
+    reviewed.pop("authorized_after", None)
     if access.actor.controller:
         reviewed["controller_authorized"] = True
     else:
         reviewed.pop("controller_authorized", None)
-    return reviewed
+    return _review_grant(reviewed, access)
 
 
 def reauthorize(access, entry, confirmed):
@@ -205,8 +253,7 @@ def approved_metadata(entry):
     return approval is not None and approval["definition"] == entry["approval_fingerprint"]
 
 
-def can_retime(access, schedule):
-    view = evaluate(access.principal, "View", schedule)
+def _can_retime(access, schedule, view):
     if view == "Redacted":
         return access.actor.controller or access.principal.role == "Admin"
     return (
@@ -217,19 +264,106 @@ def can_retime(access, schedule):
     )
 
 
-def schedule_permissions(principal, schedule, *, stored_private=None):
-    """Project Schedule permissions for an authenticated principal and exact resource."""
-    redacted = evaluate(principal, "View", schedule) != "Allowed"
-    return dict(
-        private=schedule.private if stored_private is None else stored_private,
+def _schedule_grants(access, entry):
+    """Resolve authority once. A raw grant never overrides the occurrence lifecycle."""
+    owner = entry.get("ownership", {})
+    if access is None:
+        principal = Principal(None, controller=True)
+        schedule = Resource("Schedule", owner.get("group"), owner.get("private", False))
+    else:
+        principal = access.principal
+        schedule = resource(access, entry) if owner else Resource("Schedule", None)
+    view = evaluate(principal, "View", schedule)
+    redacted = view != "Allowed"
+    return schedule, dict(
+        private=owner.get("private", False),
         redacted=redacted,
         own_group=not redacted and schedule.owner == principal.group,
         can_edit=evaluate(principal, "EditSchedule", schedule) == "Allowed",
         can_cancel=evaluate(principal, "CancelSchedule", schedule) == "Allowed",
+        can_retime=access is not None and _can_retime(access, schedule, view),
     )
 
 
-def quiet_approval(access, entry, quiet, confirmed, *, resume=False):
+def schedule_permissions(access, entry, *, visible=True):
+    """Project the same grants for both ledgers, including native, unowned Note rows."""
+    schedule, grants = _schedule_grants(access, entry)
+    if not visible or not can_edit_occurrence(entry):
+        grants.update(can_edit=False, can_retime=False)
+    return schedule, grants
+
+
+def require_change(access, entry, action):
+    """Check grants before reading the original or evaluating a new transition."""
+    _, grants = _schedule_grants(access, entry)
+    if action in ("delete", "delete_selected"):
+        allowed = grants["can_cancel"]
+    elif action == "retime":
+        allowed = grants["can_retime"]
+    elif action in ("create", "resume", "edit"):
+        allowed = grants["can_edit"]
+    else:
+        raise ScheduleError("invalid_schedule_request")
+    if not allowed:
+        raise ScheduleError("connected_unauthorized")
+
+
+def quiet_status(row, quiet, *, metadata=False):
+    due = instant(row["local"], row["zone"])
+    return dict(
+        quiet_conflict=due is not None and is_quiet(quiet, due, row["zone"]),
+        quiet_approved=approved_metadata(row) if metadata else approved(row),
+    )
+
+
+def reviewed_ownership(
+    access, entry, action, quiet, confirmed, *, private=None, rotation_collection=None
+):
+    """A definition review cannot replace an existing execution grant."""
+    from ..publication_author import ASSISTANT_ACTOR, assistant_group
+
+    if action not in ("create", "edit", "retime", "resume"):
+        raise ScheduleError("invalid_schedule_request")
+    owner = entry.get("ownership")
+    if owner is None:
+        # Only a native controller can bring an unowned virtual Board into
+        # connected policy. A missing computer on an owned row is never a grant.
+        if action != "create" and not access.actor.controller:
+            raise ScheduleError("connected_unauthorized")
+        controller_private = access.actor.controller and private is True
+        if controller_private and rotation_collection is None:
+            raise ScheduleError("connected_unauthorized")
+        owner = with_authorizer(
+            dict(
+                group=str(assistant_group(rotation_collection))
+                if controller_private
+                else access.principal.group,
+                creator=ASSISTANT_ACTOR if controller_private else access.actor.client,
+                private=private is True,
+                approval=None,
+            ),
+            access,
+        )
+    elif action == "resume":
+        owner = _review_grant(owner, access)
+    elif action == "edit" and private is not None:
+        if private and access.actor.controller and rotation_collection is None:
+            raise ScheduleError("connected_unauthorized")
+        owner = owner | {"private": private}
+    if action in {"edit", "retime"} and entry["state"] == "active":
+        # Editing a missed one-off can produce a new active occurrence. A lost
+        # grant still requires a separate Resume even after its clock is fixed.
+        if authorization_lapsed(entry, access.reviewed_roles()):
+            entry["state"] = "paused"
+    # Quiet Hours approval covers the precise execution definition. A change
+    # of clock can invalidate it without changing the computer that may run it.
+    approval = _quiet_approval(
+        access, entry | {"ownership": owner}, quiet, confirmed, resume=action == "resume"
+    )
+    return owner | {"approval": approval}
+
+
+def _quiet_approval(access, entry, quiet, confirmed, *, resume=False):
     if approved(entry):
         return entry["ownership"]["approval"]
     due = instant(entry["local"], entry["zone"])
@@ -277,9 +411,9 @@ def schedule_author(ownership, owner, profiles, *, redacted):
     )
 
 
-def project(access, entry, quiet, *, payload=False, profiles=None, metadata=False):
-    from .scheduling import instant
-
+def project(
+    access, entry, quiet, *, payload=False, profiles=None, metadata=False, timing_edits=False
+):
     row = {
         key: entry[key]
         for key in (
@@ -294,19 +428,15 @@ def project(access, entry, quiet, *, payload=False, profiles=None, metadata=Fals
             "reason",
         )
     }
-    schedule = resource(access, entry)
-    permissions = schedule_permissions(
-        access.principal, schedule, stored_private=entry["ownership"]["private"]
-    )
+    schedule, permissions = schedule_permissions(access, entry)
     redacted = permissions["redacted"]
-    permissions["can_edit"] &= can_edit_occurrence(entry)
-    due = instant(entry["local"], entry["zone"])
+    if not timing_edits or not (redacted or permissions["can_retime"]):
+        del permissions["can_retime"]
     row.update(
         **permissions,
         label="Private scheduled message" if redacted else "Scheduled message",
         **schedule_author(entry["ownership"], schedule.owner, profiles, redacted=redacted),
-        quiet_conflict=due is not None and is_quiet(quiet, due, entry["zone"]),
-        quiet_approved=approved_metadata(entry) if metadata else approved(entry),
+        **quiet_status(entry, quiet, metadata=metadata),
     )
     if redacted:
         row["reason"] = ""

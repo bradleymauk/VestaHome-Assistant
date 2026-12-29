@@ -111,6 +111,8 @@ class NoteClientTests(unittest.IsolatedAsyncioTestCase):
         ):
             self.response = Response(json.dumps([[0] * columns for _ in range(rows)]).encode())
             self.assertIsInstance(await verify(None, self.connection, product=product), frame_type)
+        with self.assertRaises(ValueError):
+            await verify(None, self.connection, product="Array")
         with self.assertRaises(BoardTypeMismatch):
             await verify(None, self.connection, product="Flagship")
         self.assertEqual([call[0] for call in self.calls], ["get"] * 3)

@@ -6,6 +6,7 @@ import json
 import unittest
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -18,6 +19,7 @@ from custom_components.vestahome.gateway_shared_settings import BoardBindings
 from custom_components.vestahome.history_installation import HistoryInstallation
 from custom_components.vestahome.history_repository import HistoryRepository
 from custom_components.vestahome.playground_presentation import AssistantPlaygroundTarget
+from custom_components.vestahome.publication_activity import PublicationActivityDelivery
 from custom_components.vestahome.publication_author import computer_actor
 from tests import test_connected_publication as publication_tests
 from tests.test_connected_library import ConnectedLibraryFixture, live
@@ -337,9 +339,24 @@ class ConnectedPlaygroundPublicationTests(
 
     async def test_normal_owned_publish_commits_virtual_current_and_history_once(self):
         target = await self.virtual()
-        prepared = await self.prepare_virtual()
+        entry = SimpleNamespace(entry_id="native_virtual", domain="vestahome", options={})
+        hass = SimpleNamespace(config_entries=SimpleNamespace(async_get_entry=lambda _: entry))
+        activity = self.library.service.publication_activity = PublicationActivityDelivery(
+            hass, lambda: self.records, self.worker
+        )
+        self.message = json.loads(LogicalMessage(tuple(("A",) * 22 for _ in range(6))).to_json())
+        source = await self.worker(partial(self.create_product_board, "alice", "Saved", "Flagship"))
+        request = dict(
+            operation=str(uuid4()),
+            target=self.descriptor.identity,
+            message=self.message,
+            options={},
+            source_id=source["id"],
+        )
+        prepared = await publication_tests.concurrent_review(self, "alice", request)
         self.assertEqual(target.data, LogicalMessage.blank())
         result = await self.execute(prepared)
+        self.assertEqual(await self.execute(prepared), result)
         self.assertEqual(result["state"], "published")
         self.assertEqual(target.data.bits[0][0], "A")
         current = await self.library.service.async_get_playground()
@@ -352,8 +369,16 @@ class ConnectedPlaygroundPublicationTests(
             partial(self.audit.resolve, metadata.store_id, "publish", rows[0].identity)
         )
         self.assertEqual(actor, computer_actor("alice"))
-        self.assertEqual(await self.execute(prepared), result)
         self.assertEqual(await self.original(prepared), result)
+        await self.host.close()
+        self.library.connected_library.publications = type(self.host)(
+            self.library.connected_library, self.host.resolve
+        )
+        self.assertEqual(await self.original(prepared), result)
+        self.assertEqual(await self.send("alice", "publish_prepare", **request), result)
+        self.assertEqual(await self.execute(prepared), result)
+        events = await self.worker(partial(activity._read, 0))
+        self.assertEqual([event.entry_id for _, event in events], [entry.entry_id])
         self.assertEqual((await self.library.service.async_get_playground()).revision, 1)
         self.assertEqual((await self.library.service.async_history_metadata())[0], metadata)
 
@@ -402,7 +427,7 @@ class ConnectedPlaygroundPublicationTests(
         self.assertEqual((await self.library.service.async_get_playground()).revision, 1)
 
     async def test_virtual_original_survives_loss_after_sql_commit(self):
-        await self.virtual()
+        target = await self.virtual()
         prepared = await self.prepare_virtual()
         with patch.object(HistoryRepository, "_after_commit", side_effect=OSError):
             result = await self.execute(prepared)
@@ -416,6 +441,15 @@ class ConnectedPlaygroundPublicationTests(
         await self.library.service.async_start_history()
         self.assertEqual((await self.original(prepared))["state"], "published")
         self.assertEqual((await self.execute(prepared))["state"], "published")
+        with self.assertRaisesRegex(LibraryError, "invalid_publication"):
+            await self.send(
+                "alice",
+                "publish_prepare",
+                target=self.descriptor.identity,
+                operation=prepared["operation"],
+                message=target.data.to_data(),
+                options={"strategy": "column"},
+            )
         self.assertEqual((await self.library.service.async_get_playground()).revision, 1)
         self.assertEqual(len((await self.library.service.async_history_metadata())[1]), 1)
         self.assertEqual(self.sends, [])
@@ -464,9 +498,37 @@ class ConnectedPlaygroundPublicationTests(
         self.assertEqual(beats, 10)
 
     async def test_standalone_native_virtual_publish_keeps_its_existing_path(self):
+        from types import SimpleNamespace
+
+        from custom_components.vestahome.library_host import DATA_KEY
+        from custom_components.vestahome.native_publication import publish_native_frame
+        from custom_components.vestahome.native_publication_original import lookup
+
         target = await self.virtual()
         self.library.assistant_playground = lambda: None
-        await target.async_publish(LogicalMessage.blank())
+        service = self.library.service
+        hass = SimpleNamespace(data={DATA_KEY: SimpleNamespace(service=service)})
+        entry = SimpleNamespace(entry_id="native_virtual")
+        args = (hass, entry.entry_id, entry, target, LogicalMessage.blank())
+        operation = str(uuid4())
+        fields = dict(
+            product="Flagship",
+            actor="admin",
+            lookup=lambda: (entry, target),
+            authorize=live,
+            operation=operation,
+        )
+        await publish_native_frame(*args, **fields)
+        service._history = HistoryInstallation(self.records._path)
+        await service.async_start_history()
+        self.assertEqual(
+            await lookup(service, operation, "admin", entry.entry_id, "Flagship", True),
+            "published",
+        )
+        await publish_native_frame(*args, **fields)
+        for change in (dict(options={"strategy": "column"}), dict(quiet_override=True)):
+            with self.assertRaisesRegex(LibraryError, "publication_not_confirmed"):
+                await publish_native_frame(*args, **fields, **change)
         self.assertEqual((await self.library.service.async_get_playground()).revision, 1)
         self.assertEqual(len((await self.library.service.async_history_metadata())[1]), 1)
 

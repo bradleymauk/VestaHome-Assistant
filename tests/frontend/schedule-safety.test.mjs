@@ -25,24 +25,29 @@ test('Schedule confirmation cannot acknowledge a replacement original at the sam
   assert.equal(panel.action,null);
 });
 
-for(const rotation of [false,true])test(`Direct physical Note ${rotation?'Rotation':'Board'} Schedule recovers a lost create reply by reading the receipt`,async()=>{
-  const native='direct-note',calls=[];
+for(const product of ['Note','Flagship'])for(const rotation of [false,true])test(`Direct physical ${product} ${rotation?'Rotation':'Board'} Schedule recovers lost create and edit replies by reading each receipt once`,async()=>{
+  const native='direct-board',calls=[];
   const {payload}=response('published');
   const page=JSON.parse(payload);
   let captured;
-  const workspace={isConnected:true,draft:new Draft({A:'A'},'Note'),error:{},update(){},
+  const workspace={isConnected:true,draft:new Draft({A:'A'},product),error:{},update(){},
     readTransition:()=>({strategy:'column'}),_hass:{connection:{connected:true},user:{id:'owner',is_admin:true},
       async callWS(command){
         if(command.type==='vestahome/library')return {connected:false};
         const data=JSON.parse(command.payload);
         calls.push(data.op);
-        if(data.op==='create'){captured=data;throw new Error('reply lost');}
+        if(['create','edit'].includes(data.op)){captured=data;throw new Error('reply lost');}
+        if(data.op==='original')assert.equal(data.request.request_id,captured.request_id);
         if(data.op==='get')return {payload:JSON.stringify({...page,entry:{id:captured.id,...captured.definition}})};
         return {payload:JSON.stringify({...page,operation_id:captured?.request_id,original_outcome:'committed'})};
       }}};
-  const physicalTarget={entry_id:native,product:'Note',publication_mode:'direct'};
-  workspace.capabilities={note_boards:[physicalTarget]};
-  workspace.notePlayground={active:true,canSchedule:true,canBrowse:true,generation:0,physicalTarget};
+  const physicalTarget={entry_id:native,product,publication_mode:'direct'};
+  if(product==='Note'){
+    workspace.capabilities={note_boards:[physicalTarget]};
+    workspace.notePlayground={active:true,canSchedule:true,canBrowse:true,generation:0,physicalTarget};
+  }else{
+    workspace.entryId=native;workspace.capabilities={boards:[physicalTarget]};workspace.session={canSend:true};
+  }
   const client=new ScheduleClient(()=>workspace._hass,new Set(['Blank','A']));
   const panel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,client,scheduledMode:true,
     epoch:0,dialog:{open:false},inlineFields:{local:{value:'2027-01-01T12:00',reportValidity:()=>true},repeat:{value:'weekly'}}});
@@ -50,13 +55,13 @@ for(const rotation of [false,true])test(`Direct physical Note ${rotation?'Rotati
     const entries=[identity,requestId].map((id,index)=>({id,board:CAPTURED_BOARD_SOURCE_ID,
       message:workspace.draft.message(),transition:{strategy:index?'reverse-column':'column'}}));
     const definition={target_id:native,message:{version:1,kind:'rotation',
-      definition:{version:2,product:'Note',frequency_minutes:5,duration_minutes:20,entries}},
+      definition:{...(product==='Note'?{version:2,product}:{version:1}),frequency_minutes:5,duration_minutes:20,entries}},
       options:{},local:'2027-01-01T12:00',repeat:'weekly'};
     await assert.rejects(panel.createCapturedInline(definition,()=>{}));
     assert.equal(captured.definition.message.definition.entries[1].transition.strategy,'reverse-column');
   }else await panel.createInline();
   assert.equal(captured.definition.target_id,native);
-  if(!rotation){
+  if(!rotation&&product==='Note'){
     assert.equal(captured.definition.message.product,'Note');
     assert.equal(captured.definition.message.frame.columns,15);
     assert.equal(captured.definition.options.strategy,'column');
@@ -65,7 +70,15 @@ for(const rotation of [false,true])test(`Direct physical Note ${rotation?'Rotati
   assert.equal(client.pending,null);
   const entry=await client.request({op:'get',store_id:identity,generation:page.generation,id:captured.id});
   assert.deepEqual(entry.message,captured.definition.message);
-  assert.deepEqual(calls,['list','create','original','list','get']);
+  const edit={...captured,op:'edit',request_id:requestId,definition:{...captured.definition,repeat:'daily'}};
+  await assert.rejects(client.change(edit,{page:{...page,entries:[{id:edit.id,state:'active'}]}}));
+  client.disconnect();
+  const restarted=new ScheduleClient(()=>workspace._hass,new Set(['Blank','A']));
+  assert.equal(restarted.pending.request_id,requestId);
+  await restarted.reconcile();
+  assert.equal(restarted.pending,null);
+  assert.equal((await restarted.request({op:'get',store_id:identity,generation:page.generation,id:edit.id})).repeat,'daily');
+  assert.deepEqual(calls,['list','create','original','list','get','edit','original','list','get']);
 });
 
 test('Scheduled Delete uses one existing cancellation review for single and selected rows, including action-button focus',()=>{
@@ -86,7 +99,7 @@ test('Default schedule time uses the scheduler zone, rounds up, and carries midn
 
 test('Inline Schedule submits the selected live board and refuses a target switch during the read',async()=>{
   const calls=[],local={value:'2027-01-01T12:00',reportValidity:()=>true},repeat={value:'weekly'};
-  const workspace={entryId:'selected-board',_hass:{connection:{}},session:{canSend:true},isConnected:true,
+  const workspace={entryId:'selected-board',capabilities:{boards:[{entry_id:'selected-board'}]},_hass:{connection:{}},session:{canSend:true},isConnected:true,
     draft:new Draft({}),readTransition:()=>({strategy:'classic'}),update(){},error:{}};
   const page={state:'ready',store_id:identity,generation:'1'};
   const panel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,scheduledMode:true,epoch:0,dialog:{open:false},
@@ -223,7 +236,7 @@ test('Retired Note inline Schedule reads cannot dispatch after a draft edit or p
 
 test('Rotation inline scheduling shares the verified writer and retires stale authority before creating anything',async()=>{
   for(const mode of ['success','connection','epoch','generation','pending','unavailable','target','failure']){
-    const calls=[],workspace={_hass:{connection:{}},isConnected:true,update(){}},definition={target_id:'board',message:{version:1,kind:'rotation',definition:{entries:[]}},local:'2027-01-01T12:00',repeat:'once',options:{}};
+    const calls=[],workspace={_hass:{connection:{}},capabilities:{boards:[{entry_id:'board'}]},isConnected:true,update(){}},definition={target_id:'board',message:{version:1,kind:'rotation',definition:{entries:[]}},local:'2027-01-01T12:00',repeat:'once',options:{}};
     const panel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,epoch:0,dialog:{open:false},client:{generation:0,pending:null,
       async list(){if(mode==='connection')workspace._hass.connection={};if(mode==='epoch')panel.epoch++;if(mode==='generation')this.generation++;if(mode==='pending')this.pending={request_id:requestId};return {state:mode==='unavailable'?'unavailable':'ready',store_id:identity,generation:'1',connected:false};},
       async change(payload){calls.push(payload);if(mode==='failure'){this.pending=payload;throw Error('lost reply');}return {state:'ready'};}}});

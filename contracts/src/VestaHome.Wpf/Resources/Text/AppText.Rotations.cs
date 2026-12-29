@@ -4,8 +4,6 @@ public static partial class AppText
 {
     #region Pinned to HA
 
-    public const string NoSavedRotations = "no saved rotations";
-    public const string NoRotationsInCategory = "no rotations in this category";
     public const string RotationEdit = "edit rotation";
     public const string RotationOverwriteHeading = "Overwrite existing rotation";
     public const string RotationTab = "Rotations";
@@ -13,8 +11,6 @@ public static partial class AppText
     public const string DeletedRotationsPurgeReview = "Permanently delete the {0} selected rotations? Their saved content cannot be restored. Publication History is retained.";
     public const string RotationDeleteCategory = "remove category";
     public const string RotationLimit = "A rotation supports up to 120 boards and 240 KiB of captured content. Remove boards to continue.";
-    public const string RotationHistoryPrevious = "previous";
-    public const string RotationHistoryNext = "next";
     public const string Rotations = "Rotations";
     public const string AllRotations = "All Rotations";
     public const string UseInLibrary = "use in library";
@@ -77,7 +73,6 @@ public static partial class AppText
     public const string ScheduleRotationConflict = "Missed: another user's rotation is running on this board.";
     public const string ScheduleOccurrenceConflict = "Missed: another schedule used this time.";
     public const string RotationChanged = "The Library or connection changed. Refresh before continuing.";
-    public const string NoDeletedRotations = "no deleted rotations";
     public const string RotationReview = "This change affects another user's rotation. Confirm the reviewed change to continue.";
     public const string RotationHeld = "The original outcome is pending. Check it in the Shared Library before making another change.";
     public const string RotationCategory = "Rotation category";

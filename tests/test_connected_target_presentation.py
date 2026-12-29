@@ -52,6 +52,26 @@ class TargetPresentationTests(unittest.TestCase):
             ("playground", "", None, "White"),
         )
 
+    def test_both_siblings_share_area_admission_and_icon_validation(self):
+        native, entries, devices = native_fixture()
+        entries.entry.data = {CONF_PLAYGROUND: True}
+        devices.note_device = SimpleNamespace(id="note", area_id=None, name_by_user="Desk Note")
+        for device, key in (
+            (devices.device, entries.entry.entry_id),
+            (devices.note_device, NOTE_HISTORY_TARGET),
+        ):
+            with self.subTest(key=key):
+                device.area_id = None
+                self.assertEqual(capture(native)[key][1:3], ("", None))
+                device.area_id = "area-a"
+                self.assertEqual(capture(native, {"area-a": "mdi:desk"})[key][2], "mdi:desk")
+                for invalid in ("", "a\n", "x" * 129, 7):
+                    self.assertIsNone(capture(native, {"area-a": invalid})[key][2])
+                device.area_id = "missing"
+                with self.assertRaisesRegex(LibraryError, "shared_board_registry_changed"):
+                    capture(native)
+                device.area_id = None
+
     def test_missing_assignment_and_invalid_names_fail_without_truncation(self):
         for label in (None, "", "  ", "x" * 257, "x\n", "\ud800"):
             native = SimpleNamespace(

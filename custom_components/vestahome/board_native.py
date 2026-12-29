@@ -298,7 +298,7 @@ class NativeBoards:
             await async_verify_connection(
                 self.hass,
                 ConnectionDraft(new.origin, image["api_key"]),
-                **({"product": "Note"} if old.product == "Note" else {}),
+                product=old.product,
             )
             admission()
             self.check_fence()

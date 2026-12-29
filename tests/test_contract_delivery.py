@@ -54,6 +54,8 @@ class ContractDeliveryTests(unittest.TestCase):
             "textResourceOverrides": lock.get("textResourceOverrides", {})
             | {path: hashlib.sha256(changed).hexdigest()}
         }
+        # Exercise the missing-revision case even after the first label refresh.
+        reviewed.pop("textResourceRevision", None)
         with patch.object(Path, "read_text", return_value=json.dumps(reviewed)):
             with self.assertRaises(ValueError):
                 import_contracts.load_lock()

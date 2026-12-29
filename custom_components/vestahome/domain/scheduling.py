@@ -269,8 +269,8 @@ def resume_local(item, replacement, now):
     return next_occurrence(item, now)
 
 
-def reservation_time(previous, local, timezone, now, *, resume=False, prefix=""):
-    """Select the next civil clock before either storage adapter decorates the row."""
+def reservation_transition(previous, local, timezone, now, *, resume=False, prefix=""):
+    """Resolve clock and lifecycle together before either ledger adds its revision."""
     if resume:
         if previous["state"] != "paused":
             raise ScheduleError("note_schedule_not_paused" if prefix else "stale_schedules")
@@ -284,7 +284,8 @@ def reservation_time(previous, local, timezone, now, *, resume=False, prefix="")
             local = None
     if local is None:
         raise ScheduleError(prefix + "schedule_future_required")
-    return local
+    paused = previous is not None and previous["state"] == "paused" and not resume
+    return dict(local=local, state="paused" if paused else "active")
 
 
 def reserves_instant(row, when):

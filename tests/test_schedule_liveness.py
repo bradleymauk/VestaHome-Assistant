@@ -168,7 +168,7 @@ class ScheduleDiagnosticTests(unittest.IsolatedAsyncioTestCase):
         service = SimpleNamespace(
             _call=call,
             _schedules=SimpleNamespace(read_due=snapshot),
-            connected_schedules=SimpleNamespace(reconcile_rotation_sources=reconcile),
+            connected_schedules=SimpleNamespace(reconcile_pending=reconcile),
         )
         runtime = ScheduleRuntime(service, lambda _: None, lambda: "UTC")
         self.addAsyncCleanup(runtime.close)
@@ -178,7 +178,7 @@ class ScheduleDiagnosticTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             [record.getMessage() for record in logs.records],
             [
-                "Schedule tick failed: stage=rotation_sources type=LibraryStorageError code=library_busy",
-                "Schedule tick recovered: previous_stage=rotation_sources",
+                "Schedule tick failed: stage=pending_schedules type=LibraryStorageError code=library_busy",
+                "Schedule tick recovered: previous_stage=pending_schedules",
             ],
         )

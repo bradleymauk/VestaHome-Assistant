@@ -35,14 +35,30 @@ export function captureBoardView(owner){
     &&currentAuthority(workspace._hass)&&isPresentationAttached(owner,library);
 }
 
+// Product-scoped originals stay with the client that submitted the command.
+// Category writes explicitly use the shared catalog client even from Note.
+export function activeLibraryClient(owner){
+  return owner.boardNavigation?.client??owner.client;
+}
+
+export function libraryRecoveryClient(owner){
+  const active=activeLibraryClient(owner),catalog=owner.client;
+  // An outstanding Board or Rotation never crosses products. Only a shared
+  // category operation can require the catalog lane while Note is visible.
+  if(active!==catalog&&!active.unresolved&&catalog.unresolved
+    &&catalog.pending?.reviewScope==='boardCategories'&&active.actor===catalog.actor
+    &&active.originalCollection===catalog.originalCollection)return catalog;
+  return active;
+}
+
 export function canReadLibraryPresentation(owner){
-  return (!owner.working&&!owner.client.unresolved)||Boolean(owner.canBrowseSavedMove);
+  return !libraryWriteBlocked(owner)||Boolean(owner.canBrowseSavedMove);
 }
 
 // Category selection reads have no mutation slot. An unresolved original still
 // pauses a new bulk selection, while a verified move can keep browsing alive.
 export function canReadLibraryBoardSelection(owner){
-  return !owner.client.unresolved&&canReadLibraryPresentation(owner);
+  return !activeLibraryClient(owner).unresolved&&canReadLibraryPresentation(owner);
 }
 
 // These are UI rules. The action still owns exact target and authority checks.
@@ -55,7 +71,7 @@ export function canEditLocalLibraryDraft(owner,draftReady){
 }
 
 export function libraryWriteBlocked(owner){
-  return Boolean(owner.working||owner.client.unresolved);
+  return Boolean(owner.working||libraryRecoveryClient(owner).unresolved);
 }
 
 export function libraryReadFailure(code){

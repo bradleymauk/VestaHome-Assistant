@@ -11,26 +11,30 @@ def capture(native, icons=None, *, appearance_for=None):
     areas = {row["area_id"]: row["name"] for row in native.areas()}
     boards = native.capture()
     result = {}
-    for row in boards:
-        if row.area_id is not None and row.area_id not in areas:
+
+    def location_of(area_id):
+        if area_id is not None and area_id not in areas:
             raise LibraryError("shared_board_registry_changed")
-        location = "" if row.area_id is None else areas[row.area_id]
+        location = "" if area_id is None else areas[area_id]
         if (
             type(location) is not str
-            or row.area_id is not None
+            or area_id is not None
             and not location.strip()
             or any(unicodedata.category(char) in {"Cc", "Cs"} for char in location)
             or len(location.encode("utf-16-le")) > 512
         ):
             raise LibraryError("shared_board_registry_changed")
-        icon = icons.get(row.area_id) if icons and row.area_id is not None else None
+        icon = icons.get(area_id) if icons and area_id is not None else None
         if (
             type(icon) is not str
             or not 1 <= len(icon.encode("utf-16-le", errors="surrogatepass")) <= 256
             or any(unicodedata.category(char) in {"Cc", "Cs"} for char in icon)
         ):
             icon = None
-        presentation = ("playground" if row.virtual else "physical", location, icon)
+        return location, icon
+
+    for row in boards:
+        presentation = ("playground" if row.virtual else "physical", *location_of(row.area_id))
         appearance = appearance_for(row.entry_id) if appearance_for is not None else None
         appearance = appearance if appearance in ("Black", "White") else None
         name = getattr(row, "name", None)
@@ -40,7 +44,12 @@ def capture(native, icons=None, *, appearance_for=None):
             presentation = (*presentation, appearance)
         result[row.entry_id] = presentation
         if row.virtual and (note_name := getattr(row, "note_name", None)) is not None:
-            result[NOTE_HISTORY_TARGET] = ("playground", "", None, None, note_name)
+            result[NOTE_HISTORY_TARGET] = (
+                "playground",
+                *location_of(row.note_area_id),
+                None,
+                note_name,
+            )
     return result
 
 

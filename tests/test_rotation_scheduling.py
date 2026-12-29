@@ -427,7 +427,7 @@ class RotationSchedulingTests(ConnectedRotationTests):
             [sources[1]["board"]],
         )
         await self.worker(partial(self.execute, "alice", "restore", self.item_arguments(deleted)))
-        await self.library.connected_schedules.reconcile_rotation_sources()
+        await self.library.connected_schedules.reconcile_pending()
         restored = await self.worker(self.store.snapshot)
         self.assertEqual(len(restored["entries"][0]["message"]["definition"]["entries"]), 1)
         self.assertEqual(restored["entries"][0]["reason"], "rotation_minimum")
@@ -484,7 +484,7 @@ class RotationSchedulingTests(ConnectedRotationTests):
             self.execute("alice", "delete", self.item_arguments(item))
 
         await self.worker(seed_and_delete)
-        await self.library.connected_schedules.reconcile_rotation_sources()
+        await self.library.connected_schedules.reconcile_pending()
         state = await self.worker(self.store.snapshot)
         self.assertEqual(len(state["entries"]), 100)
         row = next(row for row in state["entries"] if row["id"] == identity)

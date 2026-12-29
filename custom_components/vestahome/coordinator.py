@@ -130,11 +130,7 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage 
             if self._closing or generation != self._generation:
                 raise asyncio.CancelledError()
             self._read_task = asyncio.create_task(
-                async_verify_connection(
-                    self.hass,
-                    self._draft,
-                    **({"product": "Note"} if self.product == "Note" else {}),
-                ),
+                async_verify_connection(self.hass, self._draft, product=self.product),
                 name="vestahome-read",
             )
             try:

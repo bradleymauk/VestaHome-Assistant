@@ -444,8 +444,8 @@ class ScheduleRuntime:
         try:
             observed = self.clock()
             if connected is not None:
-                _TICK_STAGE.set("rotation_sources")
-                await connected.reconcile_rotation_sources()
+                _TICK_STAGE.set("pending_schedules")
+                await connected.reconcile_pending()
             if not current():
                 return
             _TICK_STAGE.set("schedule_snapshot")

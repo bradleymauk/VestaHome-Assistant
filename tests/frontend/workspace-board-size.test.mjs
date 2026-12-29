@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {styles} from '../../custom_components/vestahome/frontend/styles.js';
-import {flagshipPreviewGeometry,previewBitFace,flagshipPreviewStyles} from '../../custom_components/vestahome/frontend/preview-geometry.js';
+import {flagshipPreviewGeometry,flagshipPreviewStyles} from '../../custom_components/vestahome/frontend/preview-geometry.js';
+import {previewBitFace} from './preview-face.mjs';
 
 const scope=':host([workspace])>main>.panel>.workspace-board';
 const rule=selector=>[...styles.replace(/\/\*[\s\S]*?\*\//g,'').matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([,selectors])=>selectors.trim()===selector)?.[2];

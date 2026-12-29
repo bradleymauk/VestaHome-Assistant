@@ -403,7 +403,7 @@ class NativeAttributionTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(
                 namespace["async_verify_connection"].await_args.kwargs,
-                {"product": "Note"} if product == "Note" else {},
+                {"product": product},
             )
             if change:
                 flow.async_update_reload_and_abort.assert_not_called()

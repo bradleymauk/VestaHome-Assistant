@@ -342,9 +342,7 @@ class BoardSetupFlow:
         self._async_abort_entries_match({CONF_ORIGIN: draft.origin})
         product = details.get(CONF_PRODUCT, "Flagship")
         try:
-            await async_verify_connection(
-                self.hass, draft, **({"product": "Note"} if product == "Note" else {})
-            )
+            await async_verify_connection(self.hass, draft, product=product)
         finally:
             self._setup_alive(details)
         await self.async_set_unique_id(identity_key(details["board_id"]))

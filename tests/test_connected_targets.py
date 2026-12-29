@@ -98,10 +98,17 @@ class ConnectedTargetsTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         self.assertEqual(self.host.permits, {})
 
     async def test_retired_physical_targets_and_missing_virtual_are_omitted(self):
-        self.target.closed = True
         self.library.assistant_playground = lambda: None
-        self.assertEqual((await self.catalog())["targets"], [])
-        self.target.closed = False
+        current = self.target
+        for invalid in (
+            None,
+            SimpleNamespace(closed=True),
+            SimpleNamespace(closed=False, virtual=True),
+            SimpleNamespace(closed=False, product="Note"),
+        ):
+            self.target = invalid
+            self.assertEqual((await self.catalog())["targets"], [])
+        self.target = current
         self.binding = BoardBindings({BOARD: "synthetic"}, frozenset())
         self.assertEqual((await self.catalog())["targets"], [])
 
@@ -165,20 +172,13 @@ class ConnectedTargetsTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         virtual = AssistantPlaygroundTarget(identity, "native_virtual", "Degree")
         self.library.assistant_playground = lambda: virtual
         self.library.note_playground = SimpleNamespace(
-            target_presentation=AsyncMock(return_value=(7, True, {"area_id": "note-area"})),
+            target_presentation=AsyncMock(return_value=(7, True, "White")),
             target_presentation_epoch=7,
-            native_area=lambda: "note-area",
-        )
-        self.library.connected_board_settings = SimpleNamespace(
-            rooms=lambda: {
-                "floors": [],
-                "rooms": [{"id": "note-area", "name": "Desk", "icon": "mdi:desk", "floor": None}],
-            }
         )
         self.library.target_presentation = lambda: {
             "synthetic": ("physical", "Native room", "mdi:sofa", None, "Front hall"),
             "native_virtual": ("playground", "Office", None, "White", "Flagship virtual"),
-            NOTE_HISTORY_TARGET: ("playground", "", None, None, "Note virtual"),
+            NOTE_HISTORY_TARGET: ("playground", "Desk", "mdi:desk", None, "Note virtual"),
         }
         current = await self.catalog(format=2)
         self.assertEqual(current["format"], 2)
@@ -193,7 +193,8 @@ class ConnectedTargetsTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         self.assertEqual(rows[VIRTUAL_NOTE_PLAYBACK_TARGET_ID]["name"], "Note virtual")
         self.assertEqual(rows[VIRTUAL_NOTE_PLAYBACK_TARGET_ID]["location"], "Desk")
         self.assertEqual(rows[VIRTUAL_NOTE_PLAYBACK_TARGET_ID]["location_icon"], "mdi:desk")
-        self.library.note_playground.native_area = lambda: None
+        self.assertEqual(rows[VIRTUAL_NOTE_PLAYBACK_TARGET_ID]["appearance"], "White")
+        self.library.note_playground.target_presentation_epoch += 1
         with self.assertRaisesRegex(LibraryError, "publication_target_unavailable"):
             await self.catalog(format=2)
         self.assertNotIn("location_icon", rows[identity])
@@ -203,6 +204,45 @@ class ConnectedTargetsTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         self.assertEqual(
             {row["name"] for row in legacy["targets"]}, {"Synthetic board", virtual.name}
         )
+        self.assertEqual(self.sends, [])
+
+    async def test_roster_or_authority_change_across_note_read_retires_the_whole_catalog(self):
+        identity = assistant_playground_identity(self.value["coordinator"])
+        virtual = AssistantPlaygroundTarget(identity, "native_virtual", "Heart")
+        self.library.assistant_playground = lambda: virtual
+        rooms = {
+            "synthetic": ("physical", "Office"),
+            "native_virtual": ("playground", "Laundry"),
+            NOTE_HISTORY_TARGET: ("playground", "Study"),
+        }
+        self.library.target_presentation = rooms.copy
+        for change in (*rooms, "product", "replacement", "role"):
+
+            async def retire(change=change):
+                if change in rooms:
+                    rooms[change] = (rooms[change][0], "Different")
+                elif change == "product":
+                    self.target.product = "Note"
+                elif change == "replacement":
+                    self.target = SimpleNamespace(closed=False)
+                else:
+                    state = await self.worker(self.roles.read)
+                    await self.worker(
+                        partial(
+                            self.roles.change,
+                            state["revision"],
+                            lambda value: value["computers"]["alice"].update(approved=False),
+                            live,
+                        )
+                    )
+                return 1, True, "Black"
+
+            self.library.note_playground = SimpleNamespace(
+                target_presentation=retire, target_presentation_epoch=1
+            )
+            with self.subTest(change=change), self.assertRaises(LibraryError):
+                await self.catalog(format=2)
+            self.target.product = "Flagship"
         self.assertEqual(self.sends, [])
 
     async def test_missing_or_changed_native_presentation_never_returns_guessed_metadata(self):

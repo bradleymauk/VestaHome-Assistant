@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from functools import partial
 from uuid import uuid4
 
+from .domain.connected_scheduling import with_authorizer
 from .domain.library import LibraryError
 from .domain.publication_content import decode, product
 from .domain.scheduling import LIMIT, definition, instant, local_time, zone
@@ -150,12 +151,14 @@ async def request(host, captured, admission, fence):
                     state=state,
                     reason="startup_overdue" if missed else "",
                     claim=None,
-                    ownership=dict(
-                        group=access.principal.group,
-                        creator=access.actor.client,
-                        authorized_by=access.actor.client,
-                        private=True,
-                        approval=None,
+                    ownership=with_authorizer(
+                        dict(
+                            group=access.principal.group,
+                            creator=access.actor.client,
+                            private=True,
+                            approval=None,
+                        ),
+                        access,
                     ),
                 )
             )

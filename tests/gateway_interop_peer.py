@@ -629,7 +629,18 @@ async def interop_reply(fixture, request):
     try:
         result = await fixture.exchange(request)
     except LibraryError as error:
-        return {"error": "unconfirmed", "failure": error.code}
+        # The public error deliberately hides whether a role check, a source
+        # review or the commit fence declined. Keep synthetic failures locatable
+        # without printing any arguments, exception messages or private values.
+        denial = getattr(fixture, "worker_denial", None)
+        sites = list(denial[1]) if denial and denial[0] == error.code else []
+        cause = error
+        while cause is not None and len(sites) < 4:
+            frames = traceback.extract_tb(cause.__traceback__)
+            if frames:
+                sites.append(f"{frames[-1].name}:{frames[-1].lineno}")
+            cause = cause.__context__
+        return {"error": "unconfirmed", "failure": ":".join([error.code, *sites])}
     payload = json.dumps({"version": 2, "result": result}, separators=(",", ":"))
     return {"payload": base64.b64encode(payload.encode()).decode("ascii")}
 

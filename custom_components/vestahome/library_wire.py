@@ -13,6 +13,10 @@ from .domain.message import LogicalMessage, MessageFormatError
 from .library_pages import PageCursor
 from .library_receipts import ORDER_IDS, REQUEST_BYTES, OperationToken
 
+BOARD_LIFECYCLE = ("delete", "restore", "purge")
+BOARD_SELECTION = tuple(f"{command}_selected" for command in BOARD_LIFECYCLE)
+BOARD_DELTA_COMMANDS = ("rename", "move", "edit", *BOARD_LIFECYCLE, *BOARD_SELECTION)
+
 MUTATIONS = {
     "set_tags": ({"identity", "revision", "tags"}, set()),
     "create": ({"name", "category_id", "message"}, set()),
@@ -21,12 +25,8 @@ MUTATIONS = {
     "move": ({"identity", "revision", "category_id"}, set()),
     "edit": ({"identity", "revision", "name", "category_id"}, set()),
     "move_to_new_category": ({"identity", "revision", "name"}, set()),
-    "delete": ({"identity", "revision"}, set()),
-    "delete_selected": ({"identities", "generation"}, set()),
-    "restore": ({"identity", "revision"}, set()),
-    "restore_selected": ({"identities", "generation"}, set()),
-    "purge_selected": ({"identities", "generation"}, set()),
-    "purge": ({"identity", "revision"}, set()),
+    **{command: ({"identity", "revision"}, set()) for command in BOARD_LIFECYCLE},
+    **{command: ({"identities", "generation"}, set()) for command in BOARD_SELECTION},
     "add_category": ({"name"}, set()),
     "rename_category": ({"identity", "revision", "name"}, set()),
     "delete_category": ({"identity", "revision", "generation"}, {"disposition"}),
@@ -132,12 +132,7 @@ def connected_mutation(value, read_arguments, *, note=False):
     elif op == "execute":
         required |= {"token", "confirmed"}
         command = value["command"]
-        if (
-            not note
-            or command
-            in ("rename", "move", "edit", "delete_selected", "restore_selected", "purge_selected")
-            or str(command).startswith("rotation_")
-        ):
+        if not note or command in BOARD_DELTA_COMMANDS or str(command).startswith("rotation_"):
             optional.add("delta")
     else:
         optional.add("policy_revision")
@@ -149,7 +144,7 @@ def connected_mutation(value, read_arguments, *, note=False):
     arguments_value = value["arguments"]
     selection_revisions = None
     if (
-        command in ("delete_selected", "restore_selected", "purge_selected")
+        command in BOARD_SELECTION
         and type(arguments_value) is dict
         and "revisions" in arguments_value
     ):
@@ -220,7 +215,7 @@ def _arguments(command, value, mutations, *, frame_reader=LogicalMessage.from_js
     if type(command) is not str or command not in mutations:
         raise LibraryError("invalid_operation")
     fields(value, *mutations[command])
-    if command in ("restore_selected", "purge_selected", "delete_selected") and (
+    if command in BOARD_SELECTION and (
         type(value["identities"]) is not list
         or not 1 <= len(value["identities"]) <= MAX_RECOVERY_SELECTION
     ):

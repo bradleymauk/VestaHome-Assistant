@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {FLAGSHIP_PREVIEW_PROFILE as profile} from '../../custom_components/vestahome/frontend/preview-geometry-profile.js';
-import {flagshipPreviewGeometry as geometry,previewBitFace,previewBitAt,flagshipPreviewStyles} from '../../custom_components/vestahome/frontend/preview-geometry.js';
+import {flagshipPreviewGeometry as geometry,previewBitAt,flagshipPreviewStyles} from '../../custom_components/vestahome/frontend/preview-geometry.js';
+import {previewBitFace} from './preview-face.mjs';
 import {styles} from '../../custom_components/vestahome/frontend/styles.js';
 
 test('HA derives the exact WPF fitted geometry from the authenticated measured profile',()=>{

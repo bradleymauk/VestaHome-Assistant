@@ -469,7 +469,8 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         before = native.capture()
         native.devices.note_device.area_id = "area-b"
         await manager.observe_external_rooms(before, native.capture(), lambda: None)
-        self.assertEqual((await note.target_presentation())[2]["area_id"], "area-b")
+        self.assertEqual((await note.settings_snapshot())["profile"]["area_id"], "area-b")
+        self.assertEqual((await note.target_presentation())[2], "White")
         self.assertEqual(
             (await manager.workspace(lambda: None))["note"]["profile"]["area_id"], "area-b"
         )
@@ -1761,6 +1762,45 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             (await reopened.schedule_original(*operation))["receipt"], scheduled["receipt"]
         )
+
+    async def test_native_note_original_binds_reviewed_transition_after_restart(self):
+        note = await self.reopen()
+        published = []
+        note._activity = lambda kind, **_: published.append(kind)
+        operation = str(uuid4())
+        frame = frame_with("Heart")
+        options = {"strategy": "column", "step_size": 2, "step_interval_ms": 0}
+
+        async def send(owner, **changes):
+            fields = dict(revision=0, frame=frame, transition=options)
+            return await native_virtual_note_publication(
+                owner, "admin", operation, lambda: None, **(fields | changes)
+            )
+
+        committed = await send(note)
+        # Shared direct Note vector with the browser recovery test.
+        self.assertEqual(
+            committed["receipt"]["fingerprint"],
+            "59532929c9361a9c7a7557b67d3a3841e60fe0f30e6b7089f8ea51aa4de9f7b7",
+        )
+        reopened = await self.reopen()
+        reopened._activity = note._activity
+        original = await native_virtual_note_publication(reopened, "admin", operation, lambda: None)
+        self.assertEqual(original, committed)
+        self.assertEqual(await send(reopened, transition=dict(reversed(options.items()))), original)
+        for changed in (
+            dict(transition=options | {"strategy": "reverse-column"}),
+            dict(transition=options | {"step_size": 3}),
+            dict(transition=options | {"step_interval_ms": 1}),
+            dict(transition={}),
+            dict(frame=frame_with("A")),
+            dict(revision=1),
+        ):
+            with self.subTest(changed=tuple(changed)), self.assertRaises(ValueError):
+                await send(reopened, **changed)
+        self.assertEqual(await reopened.read(), (frame, 1))
+        self.assertEqual(len(await self.history_rows()), 1)
+        self.assertEqual(published, ["published"])
 
     async def test_native_note_original_survives_ownership_handoff(self):
         note = await self.reopen()

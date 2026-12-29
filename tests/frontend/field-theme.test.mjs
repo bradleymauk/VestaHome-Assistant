@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {validatedField,setFieldError,fieldValidationStyles} from '../../custom_components/vestahome/frontend/field-validation.js';
 import {boardDetailsEditor,validateBoardDetails,applyBoardDetailsErrors} from '../../custom_components/vestahome/frontend/board-details-editor.js';
-import {TEXT_ROLES,textThemeStyles} from '../../custom_components/vestahome/frontend/text-theme.js';
+import {textThemeStyles} from '../../custom_components/vestahome/frontend/text-theme.js';
 import {styles} from '../../custom_components/vestahome/frontend/styles.js';
 import {BUTTON_FAMILIES,buttonFamily,buttonFamilyStyles} from '../../custom_components/vestahome/frontend/button-families.js';
 import {recordListStyles} from '../../custom_components/vestahome/frontend/record-row.js';
@@ -58,7 +58,8 @@ test('Shared detail validation and native field errors target the right controls
 }));
 
 test('Text roles share semantic names and retain the explicit orange VestaHome title exception',()=>{
-  assert.deepEqual(TEXT_ROLES,['Title','Accent','Primary','Secondary','Error','Success','Warning','Disabled','OnAccent']);
+  for(const role of ['title','accent','primary','secondary','error','success','warning','disabled','on-accent'])
+    assert.ok(textThemeStyles.includes('--vh-text-'+role+':'),role);
   assert.match(textThemeStyles,/--vh-text-error:var\(--vh-error-color\)/);
   assert.match(textThemeStyles,/#settings-vestahome>\.settings-page-header h3\{color:var\(--vh-brand-orange\)/);
   assert.match(textThemeStyles,/\.error,\.text-error\{[^}]*font-weight:700/);

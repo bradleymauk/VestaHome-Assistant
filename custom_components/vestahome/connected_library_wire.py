@@ -742,6 +742,10 @@ def parse(payload):
         if type(value["private"]) is not bool or type(value["confirmed"]) is not bool:
             raise LibraryError("invalid_operation")
         change = schedule_parse(json.dumps(value["change"]), allow_batch=True)
+        # Resume renews an existing grant. Neither privacy nor consent can
+        # be changed by this action, regardless of which ledger holds it.
+        if change["op"] == "resume" and (value["private"] or value["confirmed"]):
+            raise LibraryError("invalid_schedule_request")
         if change["op"] not in {
             "create",
             "edit",

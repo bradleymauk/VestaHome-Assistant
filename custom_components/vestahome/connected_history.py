@@ -6,7 +6,7 @@ from .domain.history import NOTE_HISTORY_TARGET, HistoryError
 from .domain.history_identity import history_key
 from .domain.library import LibraryError
 from .history_wire import project
-from .rotation_mixed_history import history_product, retained_rows
+from .rotation_mixed_history import hidden_keys, history_product, retained_rows
 from .target_roster import capture_roster
 
 
@@ -47,16 +47,6 @@ def _read_captured_history(host, captured, point, resolve_actor):
         service.attribution_store,
         resolve_actor,
         include_saver=request.get("include_saver", False),
-    )
-
-
-def _history_hidden(connection, identity):
-    return (
-        connection.execute(
-            "SELECT 1 FROM rotation_history_hidden WHERE id=?",
-            (history_key("board", identity),),
-        ).fetchone()
-        is not None
     )
 
 
@@ -176,7 +166,7 @@ def read(host, captured, fence, portable):
         if history.transaction(
             lambda records: (
                 records.rotation_schema is not None
-                and _history_hidden(records.connection, request["identity"])
+                and hidden_keys(records.connection, (history_key("board", request["identity"]),))
             )
         ):
             check_collection()

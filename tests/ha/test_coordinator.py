@@ -106,7 +106,7 @@ async def test_manual_requests_are_batched_and_do_not_overlap(hass, loaded):
     coordinator, _ = loaded
     active = peak = calls = 0
 
-    async def read(*args):
+    async def read(*args, product):
         nonlocal active, peak, calls
         active += 1
         peak = max(peak, active)
@@ -136,7 +136,7 @@ async def test_unload_cancels_and_drains_active_read_before_dropping_runtime(has
     coordinator, entry = loaded
     started, released = asyncio.Event(), asyncio.Event()
 
-    async def read(*args):
+    async def read(*args, product):
         started.set()
         try:
             await asyncio.Event().wait()
@@ -168,7 +168,7 @@ async def test_shutdown_rejects_late_response_even_if_reader_swallows_cancellati
     coordinator, _ = loaded
     started, cancelled, finish = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
-    async def read(*args):
+    async def read(*args, product):
         started.set()
         try:
             await asyncio.Event().wait()

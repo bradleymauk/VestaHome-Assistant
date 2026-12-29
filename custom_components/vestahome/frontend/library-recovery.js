@@ -1,6 +1,6 @@
 import {libraryError} from './library-client.js';
 import {settleRecoveredRotationDeletion} from './rotation-lifecycle.js';
-import {selectedBoardRows,boardLifecycleBatches,bulkScope,readBulkBoardSelection,verifyBulkBoardTargets,verifiedBulkBoardProjection,bulkFailureText} from './library-bulk-actions.js';
+import {selectedBoardRows,boardLifecycleBatches,bulkScope,verifyBoardSelection,bulkFailureText} from './library-bulk-actions.js';
 import {UI_LABELS as SHARED_UI_LABELS,BOARD_LABELS,permanentBoardDeletePrompt,savedBoardDeletePrompt} from './board-labels.js';
 const UI_LABELS=Object.freeze({...SHARED_UI_LABELS,...BOARD_LABELS});
 const q=(root,selector)=>root.querySelector(selector);
@@ -11,34 +11,19 @@ function setPurgePresentation(dialog, permanent) {
 // Commands borrow the retained client. Closing UI captures never abandons or replays its original.
 export class LibraryRecovery {
   constructor(api){this.api=api;}
-  retire(){this.api.bulkSequence=null;this.bulkCapture=this.purgeMode=this.purgeTarget=this.confirmGeneration=this.confirmAuthority=this.deletedActionCapture=null;}
-  async ownedCapture(entries,generation,command,valid){
-    const filters={category_id:this.api.pageScope?.category_id??null,trashed:command!=='delete_selected',recent:true,...(command==='delete_selected'?{users_only:true}:{})};
-    const admitted=this.api.pageScope?.authority;
-    if(admitted&&command!=='delete_selected'&&entries.every(row=>!row.is_original)){
-      const scope=await this.currentBoardRecoveryScope({collection:admitted.collection,policyRevision:admitted.policy_revision},valid);
-      const action=command.split('_')[0];
-      const rows=await verifiedBulkBoardProjection(this.api,scope,filters,entries,null,valid,scope)
-        ??await readBulkBoardSelection(this.api.client,scope,filters,valid,scope,entries);
-      verifyBulkBoardTargets(rows,entries,null);
-      const byId=new Map(rows.map(row=>[row.id,row])),permitted=entries.filter(row=>byId.get(row.id)['can_'+action]);
-      if(!permitted.length)throw libraryError('connected_unauthorized');
-      return {scope,filters,entries:permitted};
-    }
-    if(admitted){
-      const scope={collection:admitted.collection,policyRevision:admitted.policy_revision,generation};
-      const rows=await verifiedBulkBoardProjection(this.api,scope,filters,entries,null,valid);
-      if(rows){const byId=new Map(rows.map(row=>[row.id,row])),permitted=entries.filter(row=>byId.get(row.id)['can_'+command.split('_')[0]]);if(!permitted.length)throw libraryError('connected_unauthorized');return {scope,filters,entries:permitted};}
-    }
-    const policy=await this.api.client.ownedPolicy(false,valid);valid();
-    const scope={collection:policy.collection,policyRevision:policy.policy_revision,generation},authority=this.api.pageScope?.authority;
-    if(policy.generation!==generation)throw libraryError('stale_generation');
-    if(authority&&(scope.collection!==authority.collection||scope.policyRevision!==authority.policy_revision))throw libraryError('connected_unauthorized');
-    const rows=await readBulkBoardSelection(this.api.client,scope,filters,valid,scope,entries),action=command.split('_')[0],byId=new Map(rows.map(row=>[row.id,row]));
-    for(const entry of entries){const row=byId.get(entry.id);if(!row||row.revision!==entry.revision)throw libraryError('stale_revision');}
-    const permitted=entries.filter(row=>byId.get(row.id)['can_'+action]);
-    if(!permitted.length)throw libraryError('connected_unauthorized');
-    return {scope,filters,entries:permitted};
+  retire(){this.api.bulkSequence=null;this.retireReview();}
+  // Closing the review can notify after dispatch. Only the session retires a pending batch.
+  retireReview(){this.bulkCapture=this.purgeMode=this.purgeTarget=this.confirmGeneration=this.confirmAuthority=this.deletedActionCapture=null;}
+  async ownedCapture(entries,generation,command,valid,surface=this.api){
+    const filters=surface.boardQuery?.()??{category_id:surface.pageScope?.category_id??null,trashed:command!=='delete_selected',recent:true,...(command==='delete_selected'?{users_only:true}:{})};
+    const admitted=surface.pageScope?.authority;
+    const rebase=admitted&&command!=='delete_selected'&&entries.every(row=>!row.is_original);
+    const live=bulkScope(await surface.client.ownedPolicy(false,valid,'validation-policy'));valid();
+    if(admitted&&(live.collection!==admitted.collection||live.policyRevision!==admitted.policy_revision))
+      throw libraryError('connected_unauthorized');
+    if(!rebase&&live.generation!==generation)throw libraryError('stale_generation');
+    await verifyBoardSelection(surface.client,surface,live,filters,entries,command.split('_')[0],valid,live);
+    return {scope:live,filters};
   }
   async executeOwnedBulk(capture,valid,reviewed=capture.command!=='restore_selected',surface=this.api){
     const api=this.api,command=capture.command;
@@ -99,18 +84,49 @@ export class LibraryRecovery {
       const review=await this.api.client.originalReview(entry.id);valid();if(review.generation!==generation||(entry.revision!==undefined&&review.overlay_revision!==entry.revision))throw libraryError('stale_generation');if(review.target_id!==null)return true;
     }return false;
   }
+  async reviewBoardSelection(command,surface,valid,context={}){
+    const deleting=command==='delete_selected',permanent=command==='purge_selected';
+    const selected=deleting?surface.savedSelection:surface.deletedSelection;
+    const page=surface.pageScope,client=surface.client,connection=client.generation,view=surface.view;
+    const rows=selectedBoardRows(surface.pageEntries,selected,command);
+    if(!rows||!page)throw libraryError(deleting?'invalid_saved_selection':permanent?'invalid_deleted_selection':'invalid_recovery_selection');
+    const entries=Object.freeze(rows.map(entry=>Object.freeze({
+      id:entry.id,name:entry.name,revision:entry.revision,is_original:entry.is_original===true,
+      ...(entry.category_id===undefined?{}:{category_id:entry.category_id}),
+    })));
+    const owned=await this.ownedCapture(entries,page.generation,command,valid,surface);
+    valid();
+    if(client!==surface.client||client.generation!==connection||page!==surface.pageScope||view!==surface.view)
+      throw libraryError('library_session_changed');
+    const generation=owned.scope.generation;
+    const capture=Object.freeze({...context,command,generation,entries,view,connection,
+      scope:Object.freeze(owned.scope),filters:Object.freeze(owned.filters),client,surface});
+    if(!permanent&&!deleting&&!await this.api.hasRestoreConflict(entries,generation,valid)){
+      valid();
+      return this.executeOwnedBulk(capture,valid,false,surface);
+    }
+    valid();
+    const dialog=this.api.purge;
+    this.bulkCapture=capture;
+    this.purgeMode=command.replace('_','-');
+    setPurgePresentation(dialog,permanent);
+    const title=deleting?BOARD_LABELS.DeleteSavedMessagesConfirmationTitle:
+      permanent?BOARD_LABELS.DeleteManageItemsConfirmationTitle:BOARD_LABELS.RestoreSelectedBoardsHeading;
+    dialog.setAttribute('aria-label',title);
+    q(dialog,'h2').textContent=title;
+    q(dialog,'[data-submit]').textContent=deleting?BOARD_LABELS.DeleteTitleCase:permanent?'confirm':UI_LABELS.RestoreMessage;
+    q(dialog,'p').textContent=deleting?savedBoardDeletePrompt(entries.length):
+      permanent?permanentBoardDeletePrompt(entries.length):BOARD_LABELS.RestoreSelectedBoardsHelp;
+    q(dialog,'[data-recovery-items]').replaceChildren(...entries.map(entry=>{
+      const row=document.createElement('li');
+      row.textContent=entry.name+(permanent||deleting?'':entry.is_original?' · bundled original':' · saved board');
+      return row;
+    }));
+    this.api.show(dialog);q(dialog,'[data-close]').focus();
+  }
   openSavedDeletion() {
     if(!this.api.client.owned||this.api.working||this.api.client.unresolved||this.api.view!=='saved'||this.api.inlineSaved)return;
-    return this.api.run(this.api.library,async valid=>{
-      let entries=selectedBoardRows(this.api.pageEntries,this.api.savedSelection,'delete_selected');
-      const generation=this.api.pageScope?.generation;
-      if(!entries)throw libraryError('invalid_saved_selection');
-      const owned=await this.ownedCapture(entries,generation,'delete_selected',valid);entries=owned.entries;
-      this.bulkCapture=Object.freeze({...owned,command:'delete_selected',generation,entries:Object.freeze(entries.map(entry=>Object.freeze({id:entry.id,name:entry.name,revision:entry.revision,is_original:false,...(entry.category_id===undefined?{}:{category_id:entry.category_id})})))});
-      this.purgeMode='delete-selected';setPurgePresentation(this.api.purge, false);this.api.purge.setAttribute('aria-label',BOARD_LABELS.DeleteSavedMessagesConfirmationTitle);q(this.api.purge,'h2').textContent=BOARD_LABELS.DeleteSavedMessagesConfirmationTitle;q(this.api.purge,'[data-submit]').textContent=BOARD_LABELS.DeleteTitleCase;
-      q(this.api.purge,'p').textContent=savedBoardDeletePrompt(entries.length);
-      q(this.api.purge,'[data-recovery-items]').replaceChildren(...entries.map(entry=>{const row=document.createElement('li');row.textContent=entry.name;return row;}));this.api.show(this.api.purge);q(this.api.purge,'[data-close]').focus();
-    });
+    return this.api.run(this.api.library,valid=>this.reviewBoardSelection('delete_selected',this.api,valid));
   }
   deleteBulkSelection() {
     return this.submitBulkSelection('delete_selected');
@@ -137,23 +153,7 @@ export class LibraryRecovery {
   }
   openBulkDeleted(permanent) {
     if(!this.api.client.owned||this.api.working||this.api.client.unresolved||this.api.view!=='deleted')return;
-    return this.api.run(this.api.library,async valid=>{
-      const invalid=permanent?'invalid_deleted_selection':'invalid_recovery_selection';
-      const command=permanent?'purge_selected':'restore_selected';
-      let entries=selectedBoardRows(this.api.pageEntries,this.api.deletedSelection,command);
-      if(!entries)throw libraryError(invalid);
-      const owned=await this.ownedCapture(entries,this.api.pageScope.generation,command,valid);
-      entries=owned.entries;
-      const generation=owned.scope.generation;
-      this.bulkCapture=Object.freeze({...owned,command,generation,entries:Object.freeze(entries.map(entry=>Object.freeze({id:entry.id,name:entry.name,revision:entry.revision,category_id:entry.category_id,is_original:entry.is_original===true})))});
-      if(!permanent&&!await this.api.hasRestoreConflict(entries,generation,valid))return this.executeOwnedBulk(this.bulkCapture,valid);
-      this.purgeMode='restore-selected';setPurgePresentation(this.api.purge, permanent);this.api.purge.setAttribute('aria-label',BOARD_LABELS.RestoreSelectedBoardsHeading);q(this.api.purge,'h2').textContent=BOARD_LABELS.RestoreSelectedBoardsHeading;q(this.api.purge,'[data-submit]').textContent=UI_LABELS.RestoreMessage;
-      q(this.api.purge,'p').textContent=BOARD_LABELS.RestoreSelectedBoardsHelp;
-      if(permanent){this.purgeMode='purge-selected';this.api.purge.setAttribute('aria-label',BOARD_LABELS.DeleteManageItemsConfirmationTitle);q(this.api.purge,'h2').textContent=BOARD_LABELS.DeleteManageItemsConfirmationTitle;q(this.api.purge,'[data-submit]').textContent='confirm';
-        q(this.api.purge,'p').textContent=permanentBoardDeletePrompt(entries.length);}
-      q(this.api.purge,'[data-recovery-items]').replaceChildren(...entries.map(entry=>{const row=document.createElement('li');row.textContent=entry.name+(permanent?'':entry.is_original?' · bundled original':' · saved board');return row;}));
-      this.api.show(this.api.purge);q(this.api.purge,'[data-close]').focus();
-    });
+    return this.api.run(this.api.library,valid=>this.reviewBoardSelection(permanent?'purge_selected':'restore_selected',this.api,valid));
   }
   restoreBulkSelection() {
     return this.submitBulkSelection('restore_selected');
@@ -168,7 +168,18 @@ export class LibraryRecovery {
   }
   submitBulkSelection(command) {
     const capture=this.bulkCapture;
-    if(!this.api.client.owned||capture?.command!==command||this.api.client.unresolved)return;
+    if(capture?.command!==command||!this.api.purge.open)return;
+    const {client,surface}=capture;
+    if(!client?.owned||client.unresolved||client!==surface.client||capture.connection!==client.generation
+      ||capture.view!==surface.view||capture.filters.category_id!==(surface.pageScope?.category_id??null)){
+      this.api.purge.close();
+      return;
+    }
+    if(surface!==this.api){
+      this.bulkCapture=null;
+      this.api.purge.close();
+      return surface.changeSelection(command,capture);
+    }
     return this.api.run(this.api.purge,async valid=>{
       await this.executeOwnedBulk(capture,valid,true);
       this.api.purge.close();
@@ -214,7 +225,7 @@ export class LibraryRecovery {
       const scope=this.api.client.owned&&authority&&!item.is_original?await this.currentBoardRecoveryScope(authority,valid):null;
       if(scope&&scope.generation!==generation)await this.readOrdinaryDeletedBoard(item,valid);
       const expected=scope?.generation??generation,action=this.api.libraryItemCommand(mode,item,expected);
-      const options=this.api.client.owned?{...(action.command==='restore'?{requestDelta:true}:{}),expectedGeneration:expected,
+      const options=this.api.client.owned?{requestDelta:['restore','purge'].includes(action.command),expectedGeneration:expected,
         ...(scope?{expectedCollection:scope.collection,expectedPolicyRevision:scope.policyRevision}:{})}:undefined;
       if(scope&&action.command==='purge'){
         // The named dialog already collected consent. Bind it to this exact
@@ -239,7 +250,7 @@ export class LibraryRecovery {
     const reveal=!queued||this.api.view==='deleted'&&this.api.recordRotations?.section!=='rotations';
     q(this.api.library,'[data-status]').textContent='';if(reveal)this.api.clearSelection();
     try{
-      if(!reveal||capture.command!=='restore'||!capture.prior||!await this.api.applyBoardLifecycleDelta?.([capture.prior],'restore',result,valid)){
+      if(!reveal||!['restore','purge'].includes(capture.command)||!capture.prior||!await this.api.applyBoardLifecycleDelta?.([capture.prior],capture.command,result,valid)){
         if(this.api.view==='advanced')return;
         await this.api.categories(this.api.library,null,valid);await this.api.items(null,valid,0,{reason:recovered?'receipt-recovery':'mutation-fallback'});
       }

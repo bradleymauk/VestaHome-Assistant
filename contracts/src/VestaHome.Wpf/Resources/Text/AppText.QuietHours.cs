@@ -12,14 +12,10 @@ public static partial class AppText
 
     public const string QuietHoursHelp = "An end earlier than the start is the following morning.";
     public const string SharedQuietHoursReadOnly = "Only Admin or Home Assistant can change shared Quiet Hours.";
-    public const string SharedQuietHoursReview = "Review shared Quiet Hours";
-    public const string SharedQuietHoursReviewHelp = "Save this exact weekly policy for connected computers. Existing approved schedules retain their recorded approval. Local standalone Quiet Hours stay unchanged.";
-    public const string SharedQuietHoursConfirm = "save shared Quiet Hours";
     public const string SharedQuietHoursPending = "The outcome is not confirmed. Check the original result before making another change. Nothing will be sent again.";
     public const string SharedQuietHoursMissing = "The original result is unavailable. Nothing has been sent again.";
     public const string SharedQuietHoursSession = "Return to the original connection to check this result.";
     public const string SharedQuietHoursSaved = "Shared Quiet Hours saved.";
-    public const string SharedQuietHoursDisabled = "Disabled";
     public const string SharedQuietHoursConflict = "Quiet Hours conflict";
     public const string SharedQuietHoursConflictApproved = "Quiet Hours conflict · override approved";
     public const string SharedQuietHoursApproved = "Quiet Hours override approved";

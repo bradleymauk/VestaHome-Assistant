@@ -175,6 +175,25 @@ test('Virtual transition hints admit existing bounded options, never malformed o
   f.callbacks[0]({sequence:++sequence,state:{...state(),playground_transition:{strategy:'row'}}});assert.equal(session.ready,false);session.disconnect();
 });
 
+for(const virtual of [false,true])for(const change of ['draft','authority','cancel']){
+  test(`Flagship direct Quiet Hours review checks the same draft and actor before dispatch, virtual=${virtual}, change=${change}`,async()=>{
+    const f=fake(),session=new BoardSession(()=>{}),message=draft(),held=deferred(),shown=deferred();
+    try{
+      await session.connect(f.hass,'board',values);
+      f.callbacks[0]({sequence:1,state:{...state(),virtual}});
+      session.quietBlocked=true;
+      const attempt=session.send(message,null,{}, {confirm:review=>{shown.resolve(review);return held.promise;}});
+      assert.equal((await shown.promise).quiet,true);
+      if(change==='draft')message.type('A');
+      if(change==='authority')f.hass.user.id='replaced';
+      held.resolve(change!=='cancel');
+      assert.equal(await attempt,false);
+      assert.deepEqual(f.commands,[]);
+      assert.equal(session.pendingPublication,undefined);
+    }finally{session.disconnect();}
+  });
+}
+
 test('one send binds a complete snapshot and suppresses duplicates',async()=>{
   const f=fake(), pending=deferred(), session=new BoardSession(()=>{});await session.connect(f.hass,'board',values);
   f.callbacks[0]({sequence:1,state:state()});

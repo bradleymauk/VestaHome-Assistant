@@ -7,7 +7,7 @@ import {recordIdentity,recordTargetBit} from './record-identity.js';
 import {buttonFamily} from './button-families.js';
 import {boardFeedback} from './board-feedback.js';
 import {SCHEDULE_CONFLICT_MESSAGE,UI_LABELS} from './board-labels.js';
-import {BOARD_LABELS,ROTATION_LABELS} from './board-labels.js';
+import {ROTATION_LABELS} from './board-labels.js';
 import {boardStatusBadge,cancelPublishButton,editButton} from './library-icons.js';
 import {chronologicalPage,recordNavigationIndex,recordPageSize,recordSelectAllKey,recordSelection} from './record-navigation.js';
 import {appendRecordListFrame} from './record-row.js';
@@ -15,7 +15,7 @@ import {dialogChrome,savedFeedback,clearSavedFeedback,restoreActionFocus,confirm
 import {friendlyScheduleTime} from './date-display.js';
 import {authorBadge,appendAuthorPreview,ASSISTANT_AUTHOR} from './author-badge.js';
 import {ConnectedScheduleReader,connectedScheduleRow,connectedVirtualNoteCommand,exchangeSchedulePayload,requireScheduleGeneration,validScheduleId,validScheduleLocal,validScheduleRecurrence} from './connected-schedule-reader.js';
-import {ConnectedScheduleWriter,ScheduleOriginalCheckpoint,isNoteRotationSchedule,missedSeriesSnapshot,recoverScheduleChange,scheduleEditMode,settleScheduleChange} from './connected-schedule-writer.js';
+import {ConnectedScheduleWriter,ScheduleOriginalCheckpoint,missedSeriesSnapshot,recoverScheduleChange,scheduleEditMode,settleScheduleChange} from './connected-schedule-writer.js';
 import {SharedQuietHoursClient,QUIET_TEXT as Q} from './shared-quiet-hours-client.js';
 import {reviewScheduleQuietHours} from './quiet-schedule-review.js';
 import {observeQuietly} from './quiet-observation.js';
@@ -65,6 +65,45 @@ function combineNoteSchedules(boardScope,rotationScope){
 }
 const isNoteBoard=message=>message?.kind==='board'&&message.product==='Note';
 const isNoteRotation=message=>message?.kind==='rotation'&&message.definition?.product==='Note';
+
+// Timing-only rows have no readable message. Derive their product from the
+// admitted target, never from a payload read or the currently selected editor.
+function scheduleChoices(workspace,page,definition,physicalEntry){
+  const {target_id:id,message}=definition;
+  if(page.note){
+    const verified=page.targets?.find(row=>row.id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
+    return id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID?noteScheduleTargets(workspace,verified):[];
+  }
+  if(id===VIRTUAL_NOTE_PLAYBACK_TARGET_ID){
+    if(!page.connected||physicalEntry||message&&!isNoteRotation(message))return [];
+    return [sharedScheduleTarget(page,id,workspace)].filter(Boolean);
+  }
+  const native=nativeScheduleBoards(workspace);
+  const origin=page.connected?page.targets?.find(row=>row.id===id):native.find(row=>row.entry_id===id);
+  if(!message&&!origin)return [];
+  const product=message?(isNoteBoard(message)||isNoteRotation(message)?'Note':'Flagship'):origin.product??'Flagship';
+  const choices=[];
+  for(const board of native){
+    if((board.product??'Flagship')!==product||physicalEntry&&board.entry_id!==physicalEntry)continue;
+    if(page.connected){
+      const remote=page.targets?.find(row=>row.id===board.shared_board);
+      if(!remote||(remote.product??'Flagship')!==product||board.publication_mode==='direct')continue;
+      choices.push({...board,...remote});
+    }else if(board.publication_mode!=='connected'&&(product!=='Note'||board.publication_mode==='direct')
+      &&!(board.virtual&&message?.kind==='rotation')){
+      choices.push({...board,id:board.entry_id});
+    }
+  }
+  return choices;
+}
+
+const scheduleBinding=board=>board&&JSON.stringify([board.entry_id,board.shared_board,
+  board.product??'Flagship',Boolean(board.virtual),board.publication_mode]);
+function requireScheduleChoice(workspace,page,definition,physicalEntry,target,reviewed){
+  const current=scheduleChoices(workspace,page,definition,physicalEntry).filter(row=>row.id===target);
+  if(current.length!==1||reviewed.get(target)!==scheduleBinding(current[0]))throw fail('target_unavailable');
+}
+const reviewScheduleChoices=choices=>new Map(choices.map(row=>[row.id,scheduleBinding(row)]));
 const timingFields = () => `<div class="schedule-date-field"><label for="schedule-edit-date">${UI_LABELS.ScheduleDateAndTime}</label><input id="schedule-edit-date" data-local type="datetime-local" required></div><label>${UI_LABELS.Recurrence}${recurrenceSelect}</label>`;
 
 // Main-board and rotation composers share presentation and the same schedule writer.
@@ -79,14 +118,18 @@ export function inlineScheduleControls(mode,action,locale,suggestedDate){
   return {local,repeat,calendar};
 }
 
-export function defaultScheduleLocal(now, timeZone) {
+function scheduleWallTime(now, timeZone) {
   const formatter = new Intl.DateTimeFormat('en-US', {
     timeZone, year:'numeric', month:'2-digit', day:'2-digit',
     hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23',
   });
   const parts = Object.fromEntries(formatter.formatToParts(now).map(({type,value})=>[type,Number(value)]));
+  return Date.UTC(parts.year,parts.month-1,parts.day,parts.hour,parts.minute,parts.second,now.getUTCMilliseconds());
+}
+
+export function defaultScheduleLocal(now, timeZone) {
   // Round the scheduler's wall time, as WPF does, without converting the input back to UTC.
-  const wallTime = Date.UTC(parts.year,parts.month-1,parts.day,parts.hour,parts.minute,parts.second,now.getUTCMilliseconds());
+  const wallTime = scheduleWallTime(now,timeZone);
   const step = 5 * 60 * 1000;
   return new Date(Math.ceil((wallTime + step) / step) * step).toISOString().slice(0,16);
 }
@@ -203,11 +246,11 @@ export class ScheduleClient {
           require(message.version===1&&Object.keys(message).sort().join()==='frame,kind,product,version'
             &&validNoteTransitionOptions(options));
           validateMessage(message.frame,this.values,'Note');
-         }else if(isNoteRotation(message)){
-           require(message.version===1&&Object.keys(message).sort().join()==='definition,kind,version'
-             &&object(options)&&Object.keys(options).length===0);
-           validateRotation(message.definition,this.values,'Note');
-         }else validateMessage(message,this.values);
+        }else if(message?.kind==='rotation'){
+          require(message.version===1&&Object.keys(message).sort().join()==='definition,kind,version'
+            &&object(options)&&Object.keys(options).length===0);
+          validateRotation(message.definition,this.values,isNoteRotation(message)?'Note':'Flagship');
+        }else validateMessage(message,this.values);
         return value.entry;
       }
       if(payload.op==='original'){
@@ -845,6 +888,10 @@ export class SchedulePanel {
       if(action==='edit')return this.editEntry(entry);
       if(action==='resume'){
         if(!canResumeSchedule(scope,entry,scheduleTarget(scope,entry.target_id,this.workspace)))return;
+        // Editing an elapsed one-off only changes its clock. A second, explicit
+        // Resume reviews the saved revision. The server owns final admission.
+        if(entry.repeat==='once'&&entry.local<=new Date(scheduleWallTime(new Date(),entry.zone)).toISOString().slice(0,16))
+          return this.editEntry(entry);
         return this.run(()=>this.changeRow(page,entry.id,'resume',{id:entry.id,revision:entry.revision}));
       }
       return this.ask(action,entry);
@@ -1196,25 +1243,28 @@ export class SchedulePanel {
   }
   async createCapturedInline(definition,valid,connectedTarget=definition.target_id,{note=false,current=()=>true,savedRotation=null,rotationPrivate=false,boardSource=null}={}){
     valid();const page=await this.client.list({note,current});valid();
-    const noteContent=isNoteBoard(definition.message)||isNoteRotation(definition.message);
     if(page.state==='uninitialized'&&!note&&!page.connected)
       throw new Error('Open Schedule and select Enable scheduling before creating a schedule.');
     if(page.state!=='ready')throw fail('schedules_unavailable');
     if(savedRotation&&!page.connected)throw fail('target_unavailable');
-    if(!page.connected&&noteContent&&workspaceTarget(this.workspace,definition.target_id,'Note')?.publication_mode!=='direct')throw fail('target_unavailable');
-    if(note&&(!page.note||!page.targets.some(board=>board.id===definition.target_id)))throw fail('target_unavailable');
+    if(Boolean(page.note)!==note)throw fail('target_unavailable');
+    if(page.connected&&!page.note&&definition.target_id!==connectedTarget)definition={...definition,target_id:connectedTarget};
+    const reviewed=reviewScheduleChoices(scheduleChoices(this.workspace,page,definition));
+    const review=()=>{
+      valid();
+      requireScheduleChoice(this.workspace,page,definition,null,definition.target_id,reviewed);
+    };
+    review();
     let confirmed=false;
     if(page.connected||page.note&&page.collection){
-      if(!page.note&&!isNoteRotationSchedule(definition)&&!page.targets.some(board=>board.id===connectedTarget&&(!noteContent||board.product==='Note')))throw fail('target_unavailable');
-      if(!page.note&&definition.target_id!==connectedTarget)definition={...definition,target_id:connectedTarget};
       const quiet=new SharedQuietHoursClient(()=>this.workspace._hass);
-      confirmed=await reviewScheduleQuietHours(quiet,definition,{valid,review:frozen=>this.reviewQuietSchedule(frozen,page)});
+      confirmed=await reviewScheduleQuietHours(quiet,definition,{valid:review,review:frozen=>this.reviewQuietSchedule(frozen,page)});
       if(confirmed===null)return null;
-      valid();
+      review();
     }
     return this.client.change({op:'create',store_id:page.store_id,generation:page.generation,request_id:scheduleId(),
       id:scheduleId(),definition,...(savedRotation?{savedRotation}:{}),...(page.connected||page.note&&page.collection
-        ?{confirmed,...(rotationPrivate?{rotationPrivate:true}:{}),...(boardSource?{source_id:boardSource}:{})}:{})},{page,current,review:valid});
+        ?{confirmed,...(rotationPrivate?{rotationPrivate:true}:{}),...(boardSource?{source_id:boardSource}:{})}:{})},{page,current,review});
   }
   async createRotationInline(definition,check,feedback,connectedTarget=definition.target_id,savedRotation=null,rotationPrivate=false){
     const workspace=this.workspace;
@@ -1236,7 +1286,14 @@ export class SchedulePanel {
       if(this.dialog.open)this.beginEdit({id:entry.id,timingOnly:true,definition:{target_id:entry.target_id,local:entry.local,repeat:entry.repeat}});
       return;
     }
-    const record=await this.readScheduleCapture(scope,entry.id);if(entry.state==='claimed'||epoch!==this.epoch||this.page!==scope||!this.dialog.open)return;this.beginEdit({id:entry.id,definition:{target_id:record.target_id,message:record.message,options:record.options,local:record.local,repeat:record.repeat}});
+    const rowScope=scheduleRowScope(scope,entry.id);
+    const binding=()=>scheduleBinding(scheduleTarget(rowScope,entry.target_id,this.workspace));
+    const before=binding();
+    const record=await this.readScheduleCapture(scope,entry.id);
+    if(entry.state==='claimed'||epoch!==this.epoch||this.page!==scope||!this.dialog.open)return;
+    if(record.target_id!==entry.target_id||before!==binding())throw fail('target_unavailable');
+    this.beginEdit({id:entry.id,definition:{target_id:record.target_id,message:record.message,
+      options:record.options,local:record.local,repeat:record.repeat}});
   });}
   beginEdit(capture){
     if(this.edit.open)return;
@@ -1246,15 +1303,10 @@ export class SchedulePanel {
     this.capturedPreview.hidden=Boolean(capture.timingOnly);
     if(capture.timingOnly)this.capturedPreview.replaceChildren();
     const renderCapture=target=>{if(capture.timingOnly)return;this.capturedPreview.dataset.specialBit=scheduleTarget(rowScope,target,this.workspace)?.special_bit||'Heart';this.paintContent(this.capturedPreview,capture.definition.message,capture.definition.message.kind==='rotation'?ROTATION_LABELS.RotationSchedulePreview:'Captured schedule board');};renderCapture(capture.definition.target_id);this.edit.querySelector('[data-target]').onchange=event=>renderCapture(event.target.value);
-    this.capture={...capture,scope:this.page,connection:this.workspace._hass.connection,epoch:this.epoch};
-    const root=this.edit,target=root.querySelector('[data-target]'),boards=nativeScheduleBoards(this.workspace);
-    const sameProduct=board=>(board.product==='Note')===isNoteBoard(capture.definition.message);
-    const choices=capture.definition.target_id===VIRTUAL_NOTE_PLAYBACK_TARGET_ID?
-      [sharedScheduleTarget(rowScope,capture.definition.target_id,this.workspace)].filter(Boolean)
-      :rowScope.connected||rowScope.note?(rowScope.targets||[]).filter(row=>!this.physicalNoteScheduleEntry
-        ||row.id===capture.definition.target_id&&row.product==='Note').map(row=>sharedScheduleTarget(rowScope,row.id,this.workspace)).filter(Boolean)
-      :boards.filter(sameProduct).filter(board=>!this.physicalNoteScheduleEntry||board.entry_id===this.physicalNoteScheduleEntry)
-      .map(board=>({...board,id:board.entry_id}));
+    const root=this.edit,target=root.querySelector('[data-target]');
+    const choices=scheduleChoices(this.workspace,rowScope,capture.definition,this.physicalNoteScheduleEntry);
+    this.capture={...capture,scope:this.page,connection:this.workspace._hass.connection,epoch:this.epoch,
+      bindings:reviewScheduleChoices(choices)};
     target.replaceChildren(...choices.map(board=>new Option(boardDisplayName(board,this.workspace.hass),board.id)));
     target.value=capture.definition.target_id;
     this.editBoardPicker?.remove();
@@ -1279,13 +1331,17 @@ export class SchedulePanel {
     const captured=this.capture;if(this.working||this.scheduleWriteBlocked||!captured||captured.connection!==this.workspace._hass.connection||captured.epoch!==this.epoch||captured.scope!==this.page)return;
     const definition={...captured.definition,target_id:this.edit.querySelector('[data-target]').value,local:this.edit.querySelector('[data-local]').value,repeat:this.edit.querySelector('[data-repeat]').value};
     return this.run(async()=>{
-      const valid=()=>require(captured.connection===this.workspace._hass.connection&&captured.epoch===this.epoch
+      const scope=scheduleRowScope(captured.scope,captured.id);
+      const valid=()=>{
+        require(captured.connection===this.workspace._hass.connection&&captured.epoch===this.epoch
         &&captured.scope===this.page&&this.capture===captured&&this.edit.open
         &&definition.target_id===this.edit.querySelector('[data-target]').value
         &&definition.local===this.edit.querySelector('[data-local]').value
         &&definition.repeat===this.edit.querySelector('[data-repeat]').value);
+        requireScheduleChoice(this.workspace,scope,captured.definition,this.physicalNoteScheduleEntry,
+          definition.target_id,captured.bindings);
+      };
       valid();
-      const scope=scheduleRowScope(captured.scope,captured.id);
       let confirmed=false;
       if(scope.connected||scope.note&&scope.collection){
         const quiet=new SharedQuietHoursClient(()=>this.workspace._hass),row=this.page.entries.find(row=>row.id===captured.id);
@@ -1320,11 +1376,12 @@ export class SchedulePanel {
   ask(op,entry=null){
     if(this.working||this.scheduleWriteBlocked&&op!=='acknowledge_original')return;const root=this.confirm;
     if(root.open||op==='delete'&&(!this.page?.entries?.includes(entry)||!canCancelSchedule(scheduleRowScope(this.page,entry.id),entry)))return;
-    const entries=op==='delete_selected'?this.page.entries.filter(row=>this.cancelSelection.has(row.id)&&canCancelSchedule(scheduleRowScope(this.page,row.id),row)):[];
+    const entries=op==='delete'?[entry]:op==='delete_selected'?this.page.entries.filter(row=>this.cancelSelection.has(row.id)&&canCancelSchedule(scheduleRowScope(this.page,row.id),row)):[];
     if(op==='delete_selected'&&entries.length<2)return;
     const original=op==='acknowledge_original'?this.client.pendingOriginal(this.originalUsesNoteScope):null;
     if(op==='acknowledge_original'&&!original)return;
-    this.action={op,entry,revision:entry?.revision,entries,original,scope:this.page,connection:this.workspace._hass.connection,epoch:this.epoch};
+    const cancellation=entries.map(row=>({row,id:row.id,revision:row.revision}));
+    this.action={op,entry,cancellation,original,scope:this.page,connection:this.workspace._hass.connection,epoch:this.epoch};
     if(this.cancelReviewList){this.cancelReviewList.hidden=op!=='delete_selected';this.cancelReviewList.replaceChildren(...entries.map(row=>{const item=document.createElement('li'),target=sharedScheduleTarget(scheduleRowScope(this.page,row.id),row.target_id,this.workspace);item.textContent=[target?.name,friendlyScheduleTime(row.local,undefined,row.zone)].filter(Boolean).join(' · ');return item;}));}
     root.querySelector('[data-title]').textContent=op==='acknowledge_original'?'Acknowledge current schedules?':op==='initialize'?'Enable scheduling?':op==='delete'?UI_LABELS.CancelPublishConfirmationTitle:'Publish this captured board now?';
     root.querySelector('[data-description]').textContent=op==='acknowledge_original'?'Review the current schedule list. Acknowledging clears this browser’s unresolved action. It does not establish whether the earlier action committed, resend it, or restart a local schedule.':op==='initialize'?(this.page?.connected?'Enable shared scheduling only for the reviewed missing or empty ledger. Existing jobs and original receipts will never be reset.':'Create a new private schedule store only if missing. Existing data is not reset.'):op==='delete'?UI_LABELS.CancelSinglePublishConfirmation:'This is a new explicit publication. If an earlier delivery was uncertain, the board may receive a duplicate.';
@@ -1342,8 +1399,10 @@ export class SchedulePanel {
       return this.run(()=>this.reconcileScheduleOriginal(action.scope));
     }
     if(this.scheduleWriteBlocked)return;
-    if(action.op==='delete')return action.entry.revision===action.revision?this.cancelEntries([action.entry]):undefined;
-    if(action.op==='delete_selected')return this.cancelEntries(action.entries);
+    if(action.op==='delete'||action.op==='delete_selected'){
+      if(action.cancellation.some(({row,id,revision})=>row.id!==id||row.revision!==revision))return;
+      return this.cancelEntries(action.cancellation.map(({row})=>row));
+    }
     return this.run(()=>action.op==='initialize'?this.client.request({op:'initialize',confirm:true})
       :this.changeRow(action.scope,action.entry.id,action.op,{id:action.entry.id,confirm:true,
         ...(scheduleRowScope(action.scope,action.entry.id).connected?{confirmed:true}:{}),

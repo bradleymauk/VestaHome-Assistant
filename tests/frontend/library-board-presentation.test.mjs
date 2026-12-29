@@ -1,4 +1,5 @@
 import {createBoardOverwriteReview,LibraryClient,readLibraryBoardEnvelope} from '../../custom_components/vestahome/frontend/library-client.js';
+import {createOwnedLibraryConsent} from '../../custom_components/vestahome/frontend/owned-library-ui.js';
 import {installLibrarySurfaceActions} from '../../custom_components/vestahome/frontend/library-surface-actions.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -385,8 +386,8 @@ for(const scenario of ['verified','lost create','move denied','create denied','s
   }));
 }
 
-for(const scenario of ['complete','lost reply','partially loaded','diagnostic reply','restore','restore lost reply','restore invalid delta','restore policy loss','purge','purge lost reply','delete rotation fallback','short','short denied']){
-  const count=scenario.startsWith('short')?2:73;
+for(const scenario of ['complete','lost reply','partially loaded','diagnostic reply','restore','restore lost reply','restore invalid delta','restore policy loss','purge','purge lost reply','delete rotation fallback','short','short denied','cancel delete','purge cancel','purge stale','delete 64','delete 65','delete 137','delete 137 lost reply']){
+  const count=scenario.startsWith('short')?2:Number(scenario.split(' ')[1])||73;
   test(`Note settles a ${count}-record selection in bounded writes (${scenario})`,()=>withRecordDom(async()=>{
     const restoring=scenario.startsWith('restore'),purging=scenario.startsWith('purge'),fromDeleted=restoring||purging,
       diagnosticReply=scenario==='diagnostic reply',loseReply=scenario.includes('lost reply')||diagnosticReply,
@@ -407,7 +408,31 @@ for(const scenario of ['complete','lost reply','partially loaded','diagnostic re
     if(scenario==='short denied')rows[1].can_delete=false;
     const sent=[], reads=[];let lookups=0,categoryReads=0;
     const packet=result=>({payload:JSON.stringify({version:2,result})});
-    library.client.confirmOwnedChange=()=>true;
+    const panel=library.savedDrag.owner,dialog=panel.purge=recordNode('dialog'),parts=new Map();
+    dialog.querySelector=selector=>{if(!parts.has(selector))parts.set(selector,recordNode());return parts.get(selector);};
+    let shown=0;
+    panel.show=element=>{assert.equal(element,dialog);dialog.open=true;shown++;};
+    dialog.close=()=>{
+      dialog.open=false;
+      queueMicrotask(()=>library.recovery.retireReview());
+    };
+    library.client.confirmOwnedChange=createOwnedLibraryConsent(library.client,{
+      sequence:()=>panel.bulkSequence,
+      boardName:id=>rows.find(row=>row.id===id)?.name,
+      confirmPurge:()=>assert.fail('Do not request consent per chunk'),
+    });
+    async function selectAction(){
+      await root.querySelector('[data-'+command.replace('_','-')+']').onclick();
+      if(restoring||scenario==='short denied'){assert.equal(shown,0);return;}
+      assert.equal(shown,1);assert.equal(prepares,0);assert.equal(sent.length,0);
+      const names=dialog.querySelector('[data-recovery-items]').children.map(row=>row.textContent);
+      assert.deepEqual(names,rows.slice(0,count).map(row=>row.name));
+      assert.ok(Object.isFrozen(panel.bulkCapture.entries[0]));
+      if(scenario.includes('cancel'))dialog.close();
+      if(scenario==='purge stale'){generation++;visible[0]={...visible[0],revision:'2'};}
+      await library.recovery.submitBulkSelection(command);
+      assert.equal(shown,1);
+    }
     library.connect({connection:{connected:true},user:{id:'test'},async callWS(wire){
       if(wire.action==='status')return {state:'ready',error:null,connected:true};
       const request=JSON.parse(wire.payload),model={product:'Note',generation:String(generation),
@@ -428,7 +453,7 @@ for(const scenario of ['complete','lost reply','partially loaded','diagnostic re
       if(request.op==='prepare'){
         prepares++;
         assert.deepEqual(request.arguments.revisions,request.arguments.identities.map(id=>visible.find(row=>row.id===id).revision));
-        return packet({token:{collection_id:collection,sequence:String(generation),nonce},confirmation_required:false});
+        return packet({token:{collection_id:collection,sequence:String(generation),nonce},confirmation_required:purging||scenario.startsWith('delete ')});
       }
       if(request.op==='reconcile'){lookups++;return packet(receipt);}
       assert.equal(request.op,'execute');
@@ -474,7 +499,7 @@ for(const scenario of ['complete','lost reply','partially loaded','diagnostic re
         const diagnostic=panel.bulkDiagnostic;
         assert.equal(diagnostic.root.hidden,false);
         diagnostic.arm.click();
-        await library.changeSelection('delete_selected');
+        await selectAction();
         assert.equal(diagnostic.armed,false);
         assert.match(diagnostic.status.textContent,/Second batch reply discarded/);
       }finally{
@@ -483,7 +508,11 @@ for(const scenario of ['complete','lost reply','partially loaded','diagnostic re
       }
     }else{
       const before=categoryReads,beforeRows=reads.length;
-      await library.changeSelection(command);
+      await selectAction();
+      if(scenario.includes('cancel')||scenario==='purge stale'){
+        assert.equal(prepares,0);assert.equal(sent.length,0);assert.equal(library.client.unresolved,false);
+        return;
+      }
       if(!partial)assert.equal(categoryReads-before,invalidDelta||prunesRotation?2:0);
       if(retained)assert.equal(reads.length,beforeRows);
     }
@@ -501,17 +530,18 @@ for(const scenario of ['complete','lost reply','partially loaded','diagnostic re
       assert.equal(library.client.unresolved,false);
       return;
     }
-    assert.deepEqual(sent.map(batch=>batch.length),count===2?[2]:[64,9]);
-    assert.deepEqual(sent.flat(),rows.slice(0,count).map(row=>row.id));
-    if(!partial)assert.deepEqual(reads.filter(read=>read.include_permissions).map(read=>read.limit),count===2?[64]:[64,64]);
+    const submitted=loseReply?Math.min(128,count):count;
+    assert.deepEqual(sent.map(batch=>batch.length),Array.from({length:Math.ceil(submitted/64)},(_,i)=>Math.min(64,submitted-i*64)));
+    assert.deepEqual(sent.flat(),rows.slice(0,submitted).map(row=>row.id));
+    if(!partial)assert.deepEqual(reads.filter(read=>read.include_permissions).map(read=>read.limit),Array(Math.ceil(count/64)).fill(64));
     assert.equal(library.client.unresolved,loseReply);
     if(loseReply){
-      assert.equal(library.rowBindings.size,9);
+      assert.equal(library.rowBindings.size,count-64);
       await library.change('reconcile');
     }
-    assert.equal(library.rowBindings.size,partial?32:retained);
+    assert.equal(library.rowBindings.size,partial?32:retained+count-submitted);
     if(unaffected)assert.equal(library.rowBindings.get(rows.at(-1).id).row,unaffected);
-    assert.equal(sent.length,count===2?1:2);
+    assert.equal(sent.length,Math.ceil(submitted/64));
     assert.equal(lookups,loseReply?1:0);
   }));
 }
@@ -1238,8 +1268,13 @@ test('Note Library handles stale rows, lost replies and an explicit review of a 
     const args=JSON.parse(request.payload);sent.push(args);
     if(args.op==='policy')return payload({collection,generation:String(generation),policy_revision:'1',group:null,role:null,aliases:{}});
     assert.equal(args.version,2);assert.equal(args.product,'Note');
-    if(args.op==='categories')return payload({product:'Note',policy_revision:'1',generation:String(generation),entries:[],counts:{active:String(+exists&&!deleted?1:0),deleted:String(+exists&&deleted?1:0)}});
-    if(args.op==='items')return payload({product:'Note',policy_revision:'1',generation:String(generation),entries:exists&&args.trashed===deleted?[{id:board,name:'Welcome Home',revision:String(revision),category_id:saved}]:[],next_cursor:null});
+    const counts={active:String(exists&&!deleted?1:0),deleted:String(exists&&deleted?1:0)};
+    const entry=()=>({id:board,name:'Welcome Home',revision:String(revision),category_id:saved,device_type:'Note',
+      trashed:deleted,is_original:false,can_delete:!deleted,can_restore:deleted,can_purge:deleted});
+    if(args.op==='categories')return payload({product:'Note',policy_revision:'1',generation:String(generation),
+      entries:[{id:saved,name:'Saved',active_count:counts.active,deleted_count:counts.deleted}],counts});
+    if(args.op==='items')return payload({product:'Note',policy_revision:'1',generation:String(generation),
+      entries:exists&&args.trashed===deleted?[entry()]:[],next_cursor:null});
     if(args.op==='find_name')return payload({generation:String(generation),entry:null});
     if(args.op==='get'||args.op==='get_boards'){
       const item={id:board,name:'Welcome Home',category_id:saved,device_type:'Note',trashed:deleted,revision:String(revision),message:frame};
@@ -1247,18 +1282,22 @@ test('Note Library handles stale rows, lost replies and an explicit review of a 
       assert.deepEqual(args.identities,[board]);
       return payload({generation:String(generation),entries:[item],remaining_ids:[]});
     }
-    if(args.op==='prepare')return payload({token:{collection_id:collection,sequence:String(generation),nonce},confirmation_required:args.command==='purge_selected'});
+    if(args.op==='prepare')return payload({token:{collection_id:collection,sequence:String(generation),nonce},confirmation_required:args.command==='purge'});
     if(args.op==='reconcile')return payload(receiptMissing?null:outcome);
     assert.equal(args.op,'execute');
-    if(args.command==='purge_selected'){
-      assert.deepEqual(args.arguments.identities,[board]);assert.equal(args.confirmed,true);
-      exists=false;outcome={generation:String(++generation),references:[],affected:1};
-      return payload(outcome);
+    const delta=()=>({format:1,collection,policy_revision:'1',base_generation:String(generation-1),
+      generation:String(generation),category_order:null,entries:exists?[entry()]:[]});
+    if(args.command==='purge'){
+      assert.deepEqual(args.arguments,{identity:board,revision:String(revision)});assert.equal(args.confirmed,true);
+      assert.equal(args.delta,1);
+      exists=false;outcome={generation:String(++generation),references:[],affected:null};
+      return payload({...outcome,delta:delta()});
     }
     if(args.command==='create'){assert.deepEqual(args.arguments.message,frame);exists=true;}
     else{revision++;deleted=args.command==='delete';}
     outcome={generation:String(++generation),references:[[board,String(revision)]],affected:null};
     if(deleted&&loseDelete){loseDelete=false;throw Error('lost reply');}
+    if(args.command==='restore'){assert.equal(args.delta,1);return payload({...outcome,delta:delta()});}
     return payload(outcome);
   }},()=>frame,null,message=>{loaded=message;});
   const find=selector=>root.querySelector(selector);
@@ -1284,7 +1323,11 @@ test('Note Library handles stale rows, lost replies and an explicit review of a 
   assert.equal(rows().length,0);
   await library.refresh('deleted');
   assert.equal(rows()[0].querySelector('[data-deleted-action="restore"]').getAttribute('aria-label'),'restore — Welcome Home');
+  const reads=()=>sent.filter(args=>['items','categories'].includes(args.op)).length;
+  const beforeRestore=reads();
   await rows()[0].querySelector('[data-deleted-action="restore"]').click();
+  assert.equal(reads(),beforeRestore);
+  assert.deepEqual(library.categoryProjection.counts,{active:'1',deleted:'0'});
   await library.refresh('saved');
   assert.equal(rows()[0].querySelector('.record-identity-name').textContent,'Welcome Home');
   loseDelete=true;
@@ -1314,18 +1357,19 @@ test('Note Library handles stale rows, lost replies and an explicit review of a 
     await rows()[0].querySelector('[data-record-list-choice]').click();
     assert.equal(find('[data-purge-selected]').hidden,true);
     await find('[data-purge-selected]').click();
-    assert.equal(sent.filter(args=>args.op==='prepare'&&args.command==='purge_selected').length,0);
+    assert.equal(sent.filter(args=>args.op==='prepare'&&args.command==='purge').length,0);
     const purge=rows()[0].querySelector('[data-deleted-action="purge"]');
     globalThis.confirm=()=>false;
     await purge.click();
-    assert.equal(sent.filter(args=>args.op==='prepare'&&args.command==='purge_selected').length,1);
-    assert.equal(sent.filter(args=>args.op==='execute'&&args.command==='purge_selected').length,0);
+    assert.equal(sent.filter(args=>args.op==='prepare'&&args.command==='purge').length,1);
+    assert.equal(sent.filter(args=>args.op==='execute'&&args.command==='purge').length,0);
     globalThis.confirm=()=>true;
-    const pageReads=sent.filter(args=>args.op==='items').length;
+    const beforePurge=reads();
     await purge.click();
-    assert.equal(sent.filter(args=>args.op==='items').length,pageReads);
+    assert.equal(reads(),beforePurge);
+    assert.deepEqual(library.categoryProjection.counts,{active:'0',deleted:'0'});
     assert.equal(rows().length,0);
-    assert.equal(sent.filter(args=>args.op==='execute'&&args.command==='purge_selected').length,1);
+    assert.equal(sent.filter(args=>args.op==='execute'&&args.command==='purge').length,1);
   }finally{
     if(prior===undefined)delete globalThis.confirm;
     else globalThis.confirm=prior;

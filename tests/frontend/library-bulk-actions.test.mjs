@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {BOARD_LABELS} from '../../custom_components/vestahome/frontend/board-labels.js';
 import {bulkBoardFixture} from './library-bulk-fixture.mjs';
 import {readBulkBoardSelection,VerifiedLibraryBatches} from '../../custom_components/vestahome/frontend/library-bulk-actions.js';
 import {withRecordDom,recordNode} from './record-test-dom.mjs';
@@ -196,10 +197,27 @@ function captureBoardDialog(document,f,view){
   return purge;
 }
 
+for(const changed of ['connection','view','category','permission'])test('Retire a saved selection after changed '+changed,()=>withRecordDom(async document=>{
+  const f=await bulkBoardFixture(73),dialog=captureBoardDialog(document,f,'saved');
+  if(changed==='permission'){
+    f.state.entries[72].can_delete=false;
+    await assert.rejects(f.recovery.openSavedDeletion(),{code:'connected_unauthorized'});
+  }else{
+    await f.recovery.openSavedDeletion();
+    if(changed==='connection')f.client.generation++;
+    if(changed==='view')f.api.view='deleted';
+    if(changed==='category')f.api.pageScope.category_id='new';
+    await f.recovery.deleteBulkSelection();
+  }
+  assert.equal(dialog.open,false);
+  assert.equal(f.state.executes,0);
+}));
+
 test('One immutable 200-board review authorizes the exact sequential batches',()=>withRecordDom(async document=>{
   const f=await bulkBoardFixture(200),purge=captureBoardDialog(document,f,'saved');
   f.client.get=()=>assert.fail('Deletion review is metadata-only');
   await f.recovery.openSavedDeletion();assert.equal(f.state.executes,0);assert.equal(f.recovery.bulkCapture.entries.length,200);assert.equal(purge.querySelector('[data-recovery-items]').children.length,200);
+  assert.equal(purge.getAttribute('aria-label'),BOARD_LABELS.DeleteSavedMessagesConfirmationTitle);
   assert.equal(purge.querySelector('[data-close]').focused,true);
   f.api.pageEntries[0].name='Renamed externally';
   assert.equal(f.recovery.bulkCapture.entries[0].name,f.capture.entries[0].name);
@@ -214,6 +232,7 @@ test('Deleted Board purge reviews only exact saved rows and sends once after con
   f.api.deletedSelection.add(original.id);
   f.client.get=()=>assert.fail('Purge review is metadata-only');
   await f.recovery.openBulkDeleted(true);
+  assert.equal(purge.getAttribute('aria-label'),BOARD_LABELS.DeleteManageItemsConfirmationTitle);
   assert.equal(f.state.executes,0);
   assert.equal(purge.querySelector('[data-close]').focused,true);
   assert.deepEqual(purge.querySelector('[data-recovery-items]').children.map(node=>node.textContent),

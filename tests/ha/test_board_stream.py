@@ -269,7 +269,7 @@ async def test_superseded_late_read_cannot_stream_content_or_timestamp(hass, loa
     observed_at = state(replies)["last_observed_at"]
     started, cancelled, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
-    async def read(*args):
+    async def read(*args, product):
         started.set()
         try:
             await release.wait()

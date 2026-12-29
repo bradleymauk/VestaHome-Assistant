@@ -33,7 +33,7 @@ from tests.test_connected_library import ConnectedLibraryFixture, live
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 from tests.test_note_playground import MemoryStore, frame_with
 from tests.test_scheduling import NOW, definition, request
-from tests.test_shared_settings import BOARD, BOARDS, ZONES, initial
+from tests.test_shared_settings import BOARD, BOARDS, ZONES, initial, profile_state
 
 
 class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTestCase):
@@ -321,7 +321,7 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
             [(1, event)],
         )
 
-    async def check_virtual_flagship_schedule_commit(self, fault, *, committed):
+    async def use_virtual_flagship(self):
         from custom_components.vestahome.domain.assistant_playground import (
             assistant_playground_identity,
         )
@@ -342,15 +342,17 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         self.binding = BoardBindings({}, frozenset())
         self.target = target
         self.library.assistant_playground = lambda: descriptor
+        return descriptor.identity
+
+    async def check_virtual_flagship_schedule_commit(self, fault, *, committed):
+        target = await self.use_virtual_flagship()
         identity = str(uuid4())
         created = await self.send(
             "alice",
             "schedule_change",
             private=False,
             confirmed=False,
-            change=request(
-                self.snapshot, id=identity, definition=definition(target=descriptor.identity)
-            ),
+            change=request(self.snapshot, id=identity, definition=definition(target=target)),
         )
         publish = request(
             created,
@@ -961,10 +963,22 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         host = self.library.shared_settings.host
         before = await host.read(live)
         data = before.document()
-        data["revision"] = str(before.revision + 1)
         data["appearances"].append({"board": other, "appearance": "White"})
         data["appearances"].sort(key=lambda row: row["board"])
-        await host.update(
+        await self.update_targets(before, data)
+        return other
+
+    async def use_physical_note(self):
+        before = await self.library.shared_settings.host.read(live)
+        data = profile_state(before).document()
+        data["boards"][0]["device_type"] = "Note"
+        data["preferred"] = None
+        await self.update_targets(before, data)
+        self.target.product = "Note"
+
+    async def update_targets(self, before, data):
+        data["revision"] = str(before.revision + 1)
+        await self.library.shared_settings.host.update(
             str(uuid4()),
             "admin-a",
             before,
@@ -974,7 +988,6 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
             CommitFence(live),
             live,
         )
-        return other
 
     async def test_hidden_redacted_destination_cannot_receive_an_active_schedule(self):
         other = await self.add_second_target()
@@ -1066,7 +1079,7 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
     async def test_physical_note_admits_create_edit_and_resume_only_for_reviewed_destination(self):
         from custom_components.vestahome.domain.publication_content import encode
 
-        self.target.product = "Note"
+        await self.use_physical_note()
         scheduler = self.library.scheduler
 
         def visible(_):
@@ -1772,7 +1785,7 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
             check()
             self.assertEqual(groups, {entry["id"]: entry["ownership"]["group"]})
 
-    async def check_reopened_approval(self, note, args, store_id):
+    async def check_reopened_approval(self, note, args, store_id, *, actor="controller"):
         reopened = ScheduleStore(self.store.path)
         if note:
             await self.worker(reopened.snapshot)
@@ -1787,7 +1800,7 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         scope = {"product": "Note"} if note else {}
         with patch.object(host, method, wraps=getattr(host, method)) as lookup:
             receipt = await self.send(
-                "controller",
+                actor,
                 "schedule_original",
                 operation=args["operation"],
                 store_id=store_id,
@@ -1797,7 +1810,7 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         self.assertEqual(receipt["operation_id"], args["operation"])
         self.assertEqual(receipt["outcome"], "committed")
 
-    async def test_revoked_creator_is_held_before_claim_and_controller_can_reauthorize_blindly(
+    async def test_revoked_creator_stays_paused_after_blind_controller_reauthorization(
         self,
     ):
         identity = await self.create(private=True)
@@ -1816,7 +1829,7 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         await self.library.scheduler.tick()
         self.assertEqual(self.sends, [])
         state = await self.worker(self.store.snapshot)
-        self.assertEqual(state["entries"][0]["state"], "active")
+        self.assertEqual(state["entries"][0]["state"], "paused")
         await self.send(
             "controller",
             "schedule_reauthorize",
@@ -1826,7 +1839,187 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
             confirmed=True,
         )
         await self.library.scheduler.tick()
-        self.assertEqual(len(self.sends), 1)
+        self.assertEqual(self.sends, [])
+        row = (await self.worker(ScheduleStore(self.store.path).snapshot))["entries"][0]
+        self.assertEqual(row["state"], "paused")
+        self.assertTrue(row["ownership"]["controller_authorized"])
+
+    async def test_reapproval_requires_resume_for_physical_flagship_board(self):
+        await self.check_rapid_reapproval("Flagship", virtual=False)
+
+    async def test_reapproval_requires_resume_for_physical_note_board(self):
+        await self.check_rapid_reapproval("Note", virtual=False)
+
+    async def test_reapproval_requires_resume_for_virtual_flagship_board(self):
+        await self.check_rapid_reapproval("Flagship", virtual=True)
+
+    async def test_reapproval_requires_resume_for_virtual_note_board(self):
+        await self.check_rapid_reapproval("Note", virtual=True)
+
+    async def test_reapproval_requires_resume_for_physical_flagship_rotation(self):
+        await self.check_rapid_reapproval("Flagship", virtual=False, rotation=True)
+
+    async def test_reapproval_requires_resume_for_physical_note_rotation(self):
+        await self.check_rapid_reapproval("Note", virtual=False, rotation=True)
+
+    async def test_reapproval_requires_resume_for_virtual_flagship_rotation(self):
+        await self.check_rapid_reapproval("Flagship", virtual=True, rotation=True)
+
+    async def test_reapproval_requires_resume_for_virtual_note_rotation(self):
+        await self.check_rapid_reapproval("Note", virtual=True, rotation=True)
+
+    async def check_rapid_reapproval(self, product, *, virtual, rotation=False):
+        from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
+        from custom_components.vestahome.domain.publication_content import encode
+
+        note_board_scope = virtual and product == "Note" and not rotation
+        scope = {"product": "Note"} if note_board_scope else {}
+        partition = "note_entries" if note_board_scope else "entries"
+        fields = definition(repeat="daily", target=BOARD)
+        if product == "Note" and virtual:
+            history = await self.worker(lambda: self.store.history.repository)
+            adapter = NoteHistoryStore(history, self.store, execute=self.worker)
+            await self.worker(adapter.initialize_note_target)
+            self.library.note_playground = NotePlayground(adapter)
+            fields.update(
+                target_id=VIRTUAL_NOTE_SCHEDULE_STORE_ID, message=frame_with("A").to_data()
+            )
+        elif virtual:
+            fields["target_id"] = await self.use_virtual_flagship()
+        elif product == "Note":
+            await self.use_physical_note()
+            fields["message"] = encode(frame_with("A"))
+        if rotation:
+            frame = NoteMessage.blank() if product == "Note" else LogicalMessage.blank()
+            fields["message"] = self.scheduled_rotation(frame)
+        identity = str(uuid4())
+        page = await self.send("alice", "schedules", **scope)
+        page = await self.send(
+            "alice",
+            "schedule_rotation_change" if rotation else "schedule_change",
+            change=request(page, id=identity, definition=fields),
+            private=True,
+            confirmed=False,
+            **scope,
+        )
+
+        def cycle_approval():
+            def same_group(value):
+                value["computers"]["admin"]["group"] = value["computers"]["alice"]["group"]
+
+            self.roles.change(self.roles.read()["revision"], same_group, live)
+            revision = self.roles.read()["revision"]
+            self.roles.set_approval(revision, "alice", False, before_commit=live)
+            self.roles.set_approval(revision + 1, "alice", True, before_commit=live)
+            return type(self.roles)(self.roles.path).read()["schedule_revocations"]["alice"]
+
+        stamp = await self.worker(cycle_approval)
+        self.now += timedelta(days=1, minutes=2)
+        paused = await self.send("alice", "schedules", **scope)
+        self.assertEqual(paused["entries"][0]["state"], "paused")
+        self.assertNotEqual(page["generation"], paused["generation"])
+        peer = await self.send("bob", "schedules", **scope)
+        self.assertTrue(peer["entries"][0]["redacted"])
+        self.assertNotIn("message", peer["entries"][0])
+        self.assertNotIn("authorized_after", json.dumps(paused))
+        await self.library.scheduler.tick()
+        self.assertEqual(self.sends, [])
+        change = request(paused, "resume", id=identity, revision=paused["entries"][0]["revision"])
+        before = await self.worker(ScheduleStore(self.store.path).snapshot)
+        for flag in ("private", "confirmed"):
+            with self.subTest(flag=flag):
+                with self.assertRaisesRegex(LibraryError, "invalid_schedule_request"):
+                    await self.send(
+                        "alice",
+                        "schedule_change",
+                        change=change,
+                        private=flag == "private",
+                        confirmed=flag == "confirmed",
+                        **scope,
+                    )
+                # Reopen to catch a committed occurrence or retained receipt behind an error.
+                self.assertEqual(await self.worker(ScheduleStore(self.store.path).snapshot), before)
+                self.assertEqual(self.sends, [])
+        # Two computers from the owning group reviewed the same paused occurrence.
+        # Whichever wins, the losing request must leave no receipt or second mutation.
+        requests = {"alice": change, "admin": change | {"request_id": str(uuid4())}}
+        results = await asyncio.gather(
+            *(
+                self.send(
+                    actor, "schedule_change", change=item, private=False, confirmed=False, **scope
+                )
+                for actor, item in requests.items()
+            ),
+            return_exceptions=True,
+        )
+        outcomes = dict(zip(requests, results, strict=True))
+        winners = [actor for actor, result in outcomes.items() if isinstance(result, dict)]
+        self.assertEqual(len(winners), 1, results)
+        winner = winners[0]
+        loser = next(actor for actor in requests if actor != winner)
+        rejection = outcomes[loser]
+        self.assertIsInstance(rejection, LibraryError)
+        self.assertEqual(rejection.code, "stale_schedules")
+        # Discard both responses. On restart only the winner has an exact original.
+        await self.check_reopened_approval(
+            note_board_scope,
+            {"operation": requests[winner]["request_id"]},
+            page["store_id"],
+            actor=winner,
+        )
+        self.assertIsNone(
+            await self.send(
+                loser,
+                "schedule_original",
+                operation=requests[loser]["request_id"],
+                store_id=page["store_id"],
+                **scope,
+            )
+        )
+        rows = (await self.worker(ScheduleStore(self.store.path).snapshot))[partition]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["local"], "2026-10-21T12:01")
+        self.assertEqual(rows[0]["target_id"], fields["target_id"])
+        self.assertEqual(
+            rows[0]["ownership"], before[partition][0]["ownership"] | {"authorized_after": stamp}
+        )
+        self.assertTrue(rows[0]["ownership"]["private"])
+        after = await self.send("alice", "schedules", **scope)
+        self.assertEqual(int(after["generation"]), int(paused["generation"]) + 1)
+        self.assertEqual(after["entries"][0]["state"], "active")
+        self.assertEqual(self.sends, [])
+
+    async def test_revoke_and_reapprove_between_capture_and_claim_retires_worker_result(self):
+        await self.create()
+        await self.library.scheduler.tick()
+        self.now += timedelta(minutes=1)
+        connected = self.library.connected_library
+        call = connected._call
+        intercepted = False
+
+        async def intercept(method, **kwargs):
+            nonlocal intercepted
+            result = await call(method, **kwargs)
+            if getattr(method, "__name__", "") == "capture" and not intercepted:
+                intercepted = True
+                for approved in (False, True):
+                    await self.worker(
+                        partial(
+                            self.roles.set_approval,
+                            self.roles.snapshot["revision"],
+                            "alice",
+                            approved,
+                            before_commit=live,
+                        )
+                    )
+            return result
+
+        with patch.object(connected, "_call", intercept):
+            await self.library.scheduler.tick()
+        self.assertTrue(intercepted)
+        await self.library.scheduler.tick()
+        self.assertEqual(self.sends, [])
+        self.assertEqual((await self.worker(self.store.snapshot))["entries"][0]["state"], "paused")
 
     async def test_policy_change_after_claim_prevents_dispatch_and_uncertain_never_replays(self):
         await self.create()
@@ -1911,11 +2104,85 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         await self.library.scheduler.tick()
         self.assertEqual(self.sends, [])
 
-    async def test_linked_computers_share_private_schedule_and_replacement_requires_reauthorization(
-        self,
-    ):
-        identity = await self.create(private=True)
-        before = (await self.worker(self.store.snapshot))["entries"][0]["ownership"]
+    async def test_flagship_resume_cannot_reauthorize_a_replacement(self):
+        await self.check_replacement(definition(target=BOARD))
+
+    async def test_physical_note_resume_cannot_reauthorize_a_replacement(self):
+        from custom_components.vestahome.domain.publication_content import encode
+
+        await self.use_physical_note()
+        await self.check_replacement(
+            definition(target=BOARD) | {"message": encode(frame_with("A"))}
+        )
+
+    async def test_virtual_note_resume_cannot_reauthorize_a_replacement(self):
+        history = await self.worker(lambda: self.store.history.repository)
+        adapter = NoteHistoryStore(history, self.store, execute=self.worker)
+        await self.worker(adapter.initialize_note_target)
+        self.library.note_playground = NotePlayground(adapter)
+        await self.check_replacement(
+            definition(target=VIRTUAL_NOTE_SCHEDULE_STORE_ID)
+            | {"message": frame_with("A").to_data()},
+            virtual=True,
+        )
+
+    async def test_flagship_rotation_resume_cannot_reauthorize_a_replacement(self):
+        from custom_components.vestahome.domain.message import LogicalMessage
+
+        await self.check_rotation_replacement(LogicalMessage.blank())
+
+    async def test_note_rotation_resume_cannot_reauthorize_a_replacement(self):
+        from custom_components.vestahome.domain.message import NoteMessage
+
+        await self.use_physical_note()
+        await self.check_rotation_replacement(NoteMessage.blank())
+
+    def scheduled_rotation(self, message):
+        from custom_components.vestahome.domain.publication_content import encode
+        from custom_components.vestahome.domain.rotation_sources import BLANK_SOURCE_ID
+        from custom_components.vestahome.domain.rotations import BoardRotation, RotationEntry
+
+        self.library.connected_rotations.clock = lambda: self.now
+        content = BoardRotation(
+            tuple(RotationEntry(uuid4(), BLANK_SOURCE_ID, message) for _ in range(2))
+        )
+        return encode(content)
+
+    async def check_rotation_replacement(self, message):
+        fields = definition(target=BOARD) | {"message": self.scheduled_rotation(message)}
+        await self.check_replacement(fields, rotation=True)
+
+    async def check_replacement(self, fields, *, virtual=False, rotation=False):
+        scope = {"product": "Note"} if virtual else {}
+        partition = "note_entries" if virtual else "entries"
+        identity = str(uuid4())
+        page = await self.send("alice", "schedules", **scope)
+
+        async def change(actor, action, **kwargs):
+            return await self.send(
+                actor,
+                "schedule_rotation_change"
+                if rotation and action != "resume"
+                else "schedule_change",
+                change=request(page, action, id=identity, **kwargs),
+                private=action != "resume",
+                confirmed=False,
+                **scope,
+            )
+
+        async def reopened_row():
+            return (await self.worker(ScheduleStore(self.store.path).snapshot))[partition][0]
+
+        page = await change("alice", "create", definition=fields)
+        before = (await reopened_row())["ownership"]
+        if virtual:
+            note = self.library.note_playground
+            await note.set_preferences((await note.snapshot())["revision"], visible=False)
+            await note.set_preferences((await note.snapshot())["revision"], visible=True)
+        else:
+            await self.library.scheduler.pause_for_visibility({"synthetic"})
+        page = await self.send("alice", "schedules", **scope)
+        self.assertEqual(page["entries"][0]["state"], "paused")
         for kind in ("link", "replace"):
             review = await self.send(
                 "controller", "computer_review", kind=kind, source="alice", target="bob"
@@ -1928,25 +2195,59 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
                 confirmed=True,
             )
             own = await self.send(
-                "bob", "schedule_get", id=identity, generation=self.snapshot["generation"]
+                "bob",
+                "schedule_rotation_get" if rotation else "schedule_get",
+                id=identity,
+                generation=page["generation"],
+                **scope,
             )
             self.assertFalse(own["entry"]["redacted"])
-        after = (await self.worker(self.store.snapshot))["entries"][0]["ownership"]
-        self.assertEqual(before, after)
+        with self.assertRaisesRegex((LibraryError, ScheduleError), "connected_unauthorized"):
+            await change("bob", "resume", revision=page["entries"][0]["revision"])
+        page = await change("bob", "edit", definition=fields | {"local": "2026-10-19T12:02"})
+        edited = await reopened_row()
+        self.assertEqual(edited["ownership"], before)
+        self.assertEqual(edited["state"], "paused")
+        self.assertEqual(edited["local"], "2026-10-19T12:02")
+        if virtual:
+            review = self.library.connected_library.schedule_requests.review_virtual_note_execution
+            groups, check, _ = await review([edited])
+            check()
+            self.assertEqual(groups, {})
         await self.library.scheduler.tick()
-        self.now += timedelta(minutes=1)
-        await self.library.scheduler.tick()
+        self.now += timedelta(minutes=2)
+        if not virtual:
+            await self.library.scheduler.tick()
         self.assertEqual(self.sends, [])
-        await self.send(
-            "bob",
-            "schedule_reauthorize",
+        approval = dict(
             id=identity,
-            generation=self.snapshot["generation"],
+            generation=page["generation"],
             operation=str(uuid4()),
             confirmed=True,
+            **scope,
         )
+        page = await self.send("bob", "schedule_reauthorize", **approval)
+        await self.check_reopened_approval(virtual, approval, page["store_id"], actor="bob")
+        self.assertEqual((await reopened_row())["ownership"], before | {"authorized_by": "bob"})
+        self.assertEqual((await reopened_row())["state"], "paused")
         await self.library.scheduler.tick()
-        self.assertEqual(len(self.sends), 1)
+        self.assertEqual(self.sends, [])
+        page = await change(
+            "bob", "resume", revision=page["entries"][0]["revision"], local="2026-10-19T12:03"
+        )
+        self.assertEqual((await reopened_row())["state"], "active")
+        self.now += timedelta(minutes=1)
+        if virtual:
+            note = self.library.note_playground
+            await review_due(note, self.now, review_owned=review)
+            snapshot = await note.snapshot()
+            self.assertEqual(snapshot["frame"], fields["message"])
+            await review_due(note, self.now, review_owned=review)
+            self.assertEqual(await note.snapshot(), snapshot)
+        else:
+            await self.library.scheduler.tick()
+            await self.library.scheduler.tick()
+            self.assertEqual(len(self.sends), 1)
 
     async def test_coherent_participants_refuse_omitted_authority_and_orphan_creators(self):
         from custom_components.vestahome.domain.connected_scheduling import validate_participants

@@ -1,5 +1,6 @@
 """Real mixed History stores, retained originals and atomic visibility deletion."""
 
+import asyncio
 import unittest
 from uuid import uuid4
 
@@ -32,6 +33,13 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
     async def test_flagship_physical_history_survives_lost_execution_owner(self):
         await self.check_history_authority(note=False, virtual=False)
 
+    async def reopen_history(self):
+        from custom_components.vestahome.history_installation import HistoryInstallation
+
+        installation = HistoryInstallation(self.store.path)
+        await self.worker(installation.validate_startup)
+        self.library.service._history = installation
+
     async def check_history_authority(self, *, note, virtual):
         from unittest.mock import patch
 
@@ -39,7 +47,6 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
             VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
         )
         from custom_components.vestahome.domain.rotation_json import to_data
-        from custom_components.vestahome.history_installation import HistoryInstallation
         from custom_components.vestahome.note_history_store import NoteHistoryStore
         from tests.test_connected_rotation_host import ConnectedRotationTests
         from tests.test_shared_settings import BOARD
@@ -72,16 +79,11 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
         )
         self.assertTrue((await self.execute_rotation(prepared, "controller"))["first_acknowledged"])
 
-        async def reopen():
-            installation = HistoryInstallation(self.store.path)
-            await self.worker(installation.validate_startup)
-            self.library.service._history = installation
-
         with (
             patch.object(self.library, "connected_rotations", None),
             patch.object(self.library, "assistant_playground", None, create=True),
         ):
-            await reopen()
+            await self.reopen_history()
             self.assertNotIn("rotation_execution", await self.send("controller", "policy"))
             page = await self.api("controller", "rotation_history_mixed")
             (row,) = page["entries"]
@@ -95,6 +97,9 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
                 self.assertEqual(item["author"], "VestaHome Assistant")
                 self.assertEqual(item["source"], source)
             lookup = dict(identity=operation, revision=row["revision"], cursor=0, **product)
+            stale = lookup | {"revision": str(int(row["revision"]) + 1)}
+            with self.assertRaisesRegex(LibraryError, "stale_rotation_history"):
+                await self.api("alice", "rotation_history_get", **stale)
             for actor in ("alice", "controller"):
                 point = await self.api(actor, "rotation_history_get", **lookup)
                 self.assertEqual(point["record"]["target"], target)
@@ -105,12 +110,27 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
                 identities=[row["id"]],
                 confirmed=True,
             )
-            removed = await self.api("controller", "rotation_history_hide", **remove)
-            await reopen()
+            # Concurrent reviews of the same row can only settle one deletion.
+            reviews = (remove, remove | {"operation": str(uuid4())})
+            results = await asyncio.gather(
+                *(self.api("controller", "rotation_history_hide", **args) for args in reviews),
+                return_exceptions=True,
+            )
+            self.assertEqual(sum(isinstance(result, dict) for result in results), 1, results)
+            winner = 0 if isinstance(results[0], dict) else 1
+            removed = results[winner]
+            rejected = results[1 - winner]
+            self.assertIsInstance(rejected, LibraryError)
+            self.assertEqual(rejected.code, "stale_history")
+            await self.reopen_history()
             original = await self.api(
-                "controller", "rotation_history_hide", **remove, original_only=True
+                "controller", "rotation_history_hide", **reviews[winner], original_only=True
             )
             self.assertEqual(original["deletion"], removed["deletion"])
+            with self.assertRaisesRegex(LibraryError, "stale_history"):
+                await self.api(
+                    "controller", "rotation_history_hide", **reviews[1 - winner], original_only=True
+                )
             self.assertEqual((await self.api("alice", "history_list", **product))["entries"], [])
             with self.assertRaisesRegex(LibraryError, "stale_rotation_history"):
                 await self.api("alice", "rotation_history_get", **lookup)
@@ -368,6 +388,7 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
             ):
                 await self.api(role, "rotation_history_hide", identities=identities, **args)
         removed = await self.api("admin", "rotation_history_hide", identities=identities, **args)
+        await self.reopen_history()
         recovered = await self.api(
             "admin", "rotation_history_hide", identities=identities, original_only=True, **args
         )
@@ -517,6 +538,12 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
         connected = await self.api("alice", "history_list")
         self.assertEqual(len(connected["entries"]), 2)
         board = next(row for row in page["entries"] if row["kind"] == "board")
+        point = dict(
+            store_id=connected["store_id"],
+            revision=connected["revision"],
+            identity=prepared["operation"],
+        )
+        self.assertIn("record", await self.api("alice", "history_get", **point))
         hidden = await self.api(
             "controller",
             "rotation_history_hide",
@@ -526,6 +553,18 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
             confirmed=True,
         )
         self.assertEqual([row["kind"] for row in hidden["entries"]], ["rotation"])
+        await self.reopen_history()
+        stale = await self.api("alice", "history_get", **point)
+        self.assertEqual(stale["status"], "stale")
+        self.assertNotIn("record", stale)
+        detail = await self.api(
+            "alice",
+            "rotation_history_get",
+            identity=point["identity"],
+            revision=hidden["entries"][0]["revision"],
+            cursor=0,
+        )
+        self.assertEqual(detail["record"]["id"], point["identity"])
         original = await self.api(
             "controller", "rotation_publish_original", operation=prepared["operation"]
         )

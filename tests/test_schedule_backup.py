@@ -146,7 +146,20 @@ class ScheduleBackupTests(unittest.TestCase):
             creator, authorizer = self.enroll("creator", "authorizer")
             identity = str(uuid4())
             change("create", creator, "2026-10-19T12:03", identity)
-            change("edit", authorizer, "2026-10-19T12:04", identity)
+            # Only confirmed reauthorization makes the second computer a backup dependency.
+            self.runner.run(
+                playground.change_schedule(
+                    revision,
+                    "reauthorize",
+                    NOW,
+                    row_id=identity,
+                    operation=(authorizer.actor.digest.hex(), str(uuid4())),
+                    access=authorizer,
+                    confirmed=True,
+                    quiet=default_quiet(),
+                )
+            )
+            revision += 1
         if controller:
             actor = ServerActor(None, "ha_admin", "ha_browser", True)
             change(

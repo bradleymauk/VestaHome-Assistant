@@ -151,14 +151,12 @@ export class OwnedLibraryWriter {
       reserved=freeze({...prepared.token});this.require(reserved.collection_id===policy.collection&&id(reserved.nonce)&&count(reserved.sequence)&&reserved.sequence!=='0');
     }
     const warning=!direct&&prepared.confirmation_required;
-    const note=this.client.product==='Note';
-    const noteBatch=note&&['delete_selected','restore_selected','purge_selected'].includes(command);
     const expectation=freeze(receiptExpectation(policy.generation,command,args,expectedArchive));
     this.require(validExpectation(expectation));
     const pending={owned:true,descriptor,reserved,policy,generation,request,phase:'prepared',outcome:null,receiptExpectation:expectation,reviewScope:reviewScope(command)};this.client.pending=pending;
     let immediateIntent=false;
     try{
-      if(!direct&&(review||warning||noteBatch&&command!=='restore_selected')){
+      if(!direct&&(review||warning)){
         // Only the current synchronous prepared-intent owner can mark this handoff.
         // A dialog or delayed callback retains the additional client policy read.
         let accepting=true,decision;

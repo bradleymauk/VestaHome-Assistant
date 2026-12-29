@@ -23,6 +23,121 @@ const action=(row,kind)=>row.querySelector(`[data-schedule-action="${kind}"]`);
 const deferred=()=>{let resolve;return {promise:new Promise(yes=>{resolve=yes;}),resolve};};
 const blankFrame=(rows,columns)=>({version:1,rows,columns,bits:Array.from({length:rows},()=>Array(columns).fill('Blank'))});
 
+test('Resume on an expired one-off opens Edit and only a fresh review dispatches',()=>fixture(async({panel,adopt,host,writes})=>{
+  const edits=[],requests=[];
+  panel.editEntry=entry=>edits.push(entry.id);
+  panel.changeRow=(_page,id,op,fields)=>requests.push({id,op,fields});
+  panel.run=callback=>callback();
+  const id=panel.page.entries[0].id;
+  const resume=()=>action(host.children[panel.page.entries.findIndex(entry=>entry.id===id)],'resume').onclick();
+  adopt(page=>Object.assign(page.entries[0],{state:'paused',repeat:'once',local:'2001-01-01T01:00'}));
+  await resume();
+  assert.deepEqual(edits,[id]);assert.deepEqual(requests,[]);
+  adopt(page=>Object.assign(page.entries.find(row=>row.id===id),{local:'2099-01-01T01:00',revision:2}));
+  assert.deepEqual(requests,[]);assert.deepEqual(writes,[]);
+  await resume();
+  assert.deepEqual(requests,[{id,op:'resume',fields:{id,revision:2}}]);
+}));
+
+function prepareEditor(panel){
+  const fields=new Map();
+  panel.edit.querySelector=selector=>{
+    if(!fields.has(selector)){
+      const node=document.createElement(selector==='[data-target]'?'select':'input');
+      fields.set(selector,node);panel.edit.append(node);
+    }
+    return fields.get(selector);
+  };
+  panel.editCalendar={sync(){},button:document.createElement('button')};
+  panel.edit.show=()=>{panel.edit.open=true;};
+  panel.edit.close=()=>{panel.edit.open=false;};
+  panel.paintContent=()=>{};
+  return panel.edit.querySelector('[data-target]');
+}
+
+function editScenario(f,product,rotation,connected,{virtual=false,timingOnly=false}={}){
+  const {panel}=f,page=panel.page,entry=page.entries[0],note=product==='Note';
+  const make=(id,p=product)=>({entry_id:'native-'+id,shared_board:connected?id:undefined,name:id,product:p,
+    publication_mode:connected?'connected':'direct',virtual:id==='original'&&virtual});
+  const original=make('original'),other=make('other'),opposite=make('opposite',note?'Flagship':'Note');
+  const boards=[original,other,opposite];
+  const ledgerId=board=>connected?board.shared_board:board.entry_id;
+  const special=note&&virtual;
+  const target=special?(rotation?VIRTUAL_NOTE_PLAYBACK_TARGET_ID:VIRTUAL_NOTE_WORKSPACE_TARGET_ID):ledgerId(original);
+  Object.assign(page,{connected,note:special&&!rotation,targets:boards.map(board=>({id:ledgerId(board),name:board.name,product:board.product}))});
+  if(special&&!rotation)page.targets=[{id:target,name:'Playground Assistant Note',product:'Note'}];
+  const row=Object.assign(entry,{target_id:target,content_kind:rotation?'rotation':'board',can_retime:timingOnly,
+    private:timingOnly,redacted:timingOnly,can_edit:!timingOnly,own_group:!timingOnly});
+  const workspace=panel.workspace;
+  workspace.capabilities.boards=boards.filter(board=>board.product!=='Note');
+  workspace.capabilities.note_boards=boards.filter(board=>board.product==='Note'&&!(special&&board.virtual));
+  if(special)workspace.boardSettings={boards:[{entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,product:'Note',visible:true,available:true,virtual:true,name:'Virtual'}]};
+  panel.client.connected=connected;
+  if(note&&!virtual)panel.physicalNoteScheduleEntry=original.entry_id;
+  const frame=note?blankFrame(3,15):blankFrame(6,22);
+  const message=rotation?{kind:'rotation',version:1,definition:note?{product,version:2}:{version:1}}
+    :note&&!virtual?{kind:'board',product,version:1,frame}:frame;
+  const quiet={enabled:false,time_zone:'UTC',days:Array.from({length:7},(_,day)=>({day,enabled:false,start_minute:0,end_minute:0}))};
+  workspace._hass.callWS=async wire=>{
+    const {op}=JSON.parse(wire.payload);
+    const result=op==='policy'?{collection:page.collection,policy_revision:'1',role:null,group:null}
+      :{collection:page.collection,revision:'1',quiet_hours:quiet};
+    return {payload:JSON.stringify({version:2,result})};
+  };
+  panel.client.request=async request=>{f.reads.push(request);return {...row,message,options:{}};};
+  panel.client.change=async(request,{review})=>{review();f.writes.push(request);return null;};
+  return {row,original,other,target,ledgerId,picker:prepareEditor(panel)};
+}
+
+for(const product of ['Flagship','Note'])for(const rotation of [false,true])for(const connected of [false,true]){
+  const label=[product,rotation?'Rotation':'Board',connected?'shared':'native'].join(' ');
+  for(const virtual of [false,true])test(label+(virtual?' virtual':' physical')+' edit respects product and reviewed scope',()=>fixture(async f=>{
+    const {panel}=f,{row,picker,target,ledgerId,other}=editScenario(f,product,rotation,connected,{virtual});
+    await panel.editEntry(row);
+    const permitted=!(virtual&&!connected&&rotation);
+    const expected=product==='Note'?(permitted?[target]:[]):[...(permitted?[target]:[]),ledgerId(other)];
+    assert.deepEqual(picker.options.map(option=>option.value),expected);
+    assert.equal(picker.value,target);
+    if(product==='Flagship'&&permitted)picker.value=ledgerId(other);
+    await panel.save();
+    assert.equal(f.writes.length,permitted?1:0);
+    if(permitted){
+      assert.equal(f.writes[0].op,'edit');
+      assert.equal(f.writes[0].definition.target_id,picker.value);
+    }
+  }));
+  for(const state of ['hidden','replaced'])test(label+' refuses '+state+' selection on Save',()=>fixture(async f=>{
+    const {panel}=f,{row,original}=editScenario(f,product,rotation,connected);
+    await panel.editEntry(row);
+    assert.ok(panel.edit.open);
+    if(state==='hidden')original.visible=false;
+    else original.shared_board='replacement';
+    await panel.save();
+    assert.deepEqual(f.writes,[]);
+  }));
+  if(connected)test(label+' timing-only edit does not read contents or expose cross-product choices',()=>fixture(async f=>{
+    const {panel}=f,{row,picker,target}=editScenario(f,product,rotation,connected,{timingOnly:true});
+    await panel.editEntry(row);
+    assert.deepEqual(f.reads,[]);
+    assert.deepEqual(picker.options.map(option=>option.value),product==='Note'?[target]:[target,'other']);
+    await panel.save();
+    assert.equal(f.writes[0].op,'retime');
+    assert.deepEqual(Object.keys(f.writes[0].definition).sort(),['local','repeat','target_id']);
+  }));
+}
+
+test('A held physical Note Rotation read cannot open an editor for a replacement binding',()=>fixture(async f=>{
+  const {panel}=f,{row,original}=editScenario(f,'Note',true,true);
+  const wait=deferred();
+  panel.client.request=()=>wait.promise;
+  const reading=panel.editEntry(row);
+  original.shared_board='replacement';
+  wait.resolve({...row,message:{kind:'rotation',definition:{product:'Note'}}});
+  await reading;
+  assert.equal(panel.edit.open,false);
+  assert.deepEqual(f.writes,[]);
+}));
+
 test('Only missed one-offs are reschedulable across native Note, native general and shared Schedule rows',()=>fixture(async f=>{
   const [first,second]=f.page.entries;
   const client=new ScheduleClient(()=>f.panel.workspace._hass,f.panel.workspace.values);
@@ -87,7 +202,7 @@ for(const scenario of ['authority loss','one generation advance','repeated gener
 }));
 
 for(const changed of ['unrelated','content','timing','no-proof'])test('Virtual Note draft across '+changed+' Schedule update',()=>fixture(async f=>{
-  const {panel}=f,hass=panel.workspace._hass,fields=new Map(),submitted=[];
+  const {panel}=f,hass=panel.workspace._hass,submitted=[];
   const {id}=panel.page.entries[0],otherId=panel.page.entries[1].id;
   const frame=blankFrame(3,15),local='2035-01-01T12:00',fingerprint='a'.repeat(64);
   let revision=3,note={id,target:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,product:'Note',local,repeat:'once',state:'active',zone:'UTC',
@@ -115,15 +230,9 @@ for(const changed of ['unrelated','content','timing','no-proof'])test('Virtual N
   panel.noteMode=true;panel.noteScheduleScope='virtual-boards';
   await panel.refresh();
   const original=panel.page;
-  panel.edit.querySelector=selector=>{
-    if(!fields.has(selector))fields.set(selector,{});
-    return fields.get(selector);
-  };
-  panel.edit.close=()=>{panel.edit.open=false;};
-  const draft=panel.capture={id,scope:original,connection:hass.connection,epoch:panel.epoch,
-    definition:{target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,message:(await panel.readScheduleCapture(original,id)).message}};
-  panel.edit.open=true;
-  panel.edit.querySelector('[data-target]').value=VIRTUAL_NOTE_WORKSPACE_TARGET_ID;
+  prepareEditor(panel);
+  panel.beginEdit({id,definition:{target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,message:(await panel.readScheduleCapture(original,id)).message}});
+  const draft=panel.capture;
   panel.edit.querySelector('[data-local]').value='2035-01-02T12:00';
   panel.edit.querySelector('[data-repeat]').value='weekly';
   revision=4;
@@ -296,13 +405,13 @@ test('Rapid Ctrl-click while a preview read is pending keeps selection and paint
 
 test('Schedule edit marks the current row action only after a verified response',()=>fixture(async f=>{
   const {panel,host}=f,id=panel.page.entries[0].id;
-  const definition={target_id:'target-a',local:'2027-01-01T12:00',repeat:'daily'};
+  const definition={target_id:'target-a',local:'2027-01-01T12:00',repeat:'daily',message:blankFrame(6,22)};
+  panel.workspace.capabilities.boards=[{entry_id:'target-a',name:'Synthetic board'}];
   panel.page.connected=false;
   let adopted;
   panel.adopt=page=>{adopted=page;};
-  panel.capture={id,definition,connection:panel.workspace._hass.connection,epoch:panel.epoch,scope:panel.page};
-  panel.edit.open=true;
-  panel.edit.querySelector=selector=>({value:definition[{'[data-target]':'target_id','[data-local]':'local','[data-repeat]':'repeat'}[selector]]});
+  prepareEditor(panel);
+  panel.beginEdit({id,definition});
   const response=deferred();
   panel.client.change=async request=>{f.writes.push(request);return response.promise;};
   const save=panel.save();
@@ -319,9 +428,15 @@ test('Schedule edit marks the current row action only after a verified response'
 }));
 
 test('Four cancellation settlement preserves survivor preview, action focus and scroll through foreground cleanup',()=>fixture(async f=>{
-  await f.select();const rows=[...f.host.children],button=action(rows.at(-1),'edit'),preview=f.host.querySelector('.schedule-inline-preview'),before=f.stats();
+  await f.select();const rows=[...f.host.children],button=action(rows.at(-1),'edit'),preview=f.host.querySelector('.schedule-inline-preview');
+  f.panel.cancelSelection=new Set(f.panel.page.entries.slice(0,4).map(row=>row.id));
+  f.panel.ask('delete_selected');
+  f.panel.page.entries[2].revision++;
+  await f.panel.confirmChoice();assert.equal(f.writes.length,0);
+  f.panel.ask('delete_selected');
+  const before=f.stats();
   f.root.activeElement=button;f.host.scrollTop=235;f.host.scrollLeft=19;
-  await f.panel.cancelEntries(f.panel.page.entries.slice(0,4));
+  await f.panel.confirmChoice();await f.panel.confirmChoice();
   assert.equal(f.host.children.length,28);assert.equal(f.stats().created,before.created);assert.equal(f.stats().paints,before.paints);
   assert.ok(f.host.children.every((row,index)=>row===rows[index+4]));assert.equal(f.host.querySelector('.schedule-inline-preview'),preview);
   assert.equal(f.root.activeElement,button);assert.equal(f.host.scrollTop,235);assert.equal(f.host.scrollLeft,19);
@@ -450,7 +565,9 @@ for(const product of ['Flagship','Note'])test(product+' Schedule interleaves kin
   await choice(host.children[0]).onclick({ctrlKey:true});
   await choice(host.children[1]).onclick({shiftKey:true});
   assert.deepEqual([...panel.cancelSelection],expected.slice(0,2).map(row=>row.id));
-  await panel.cancelEntries(panel.page.entries.filter(row=>panel.cancelSelection.has(row.id)));
+  panel.ask('delete_selected');assert.equal(panel.confirm.open,true);
+  panel.confirm.close();await panel.confirmChoice();assert.equal(f.writes.length,0);
+  panel.ask('delete_selected');await panel.confirmChoice();await panel.confirmChoice();
   assert.equal(f.writes.length,1);
   assert.equal(f.writes[0].generation,wire.generation);
   assert.deepEqual(f.writes[0].entries,expected.slice(0,2).map(({id,revision})=>({id,revision})));

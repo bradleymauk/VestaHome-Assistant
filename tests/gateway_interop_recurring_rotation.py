@@ -1,14 +1,38 @@
 """Retain an interrupted run and a missed occurrence across explicit Resume."""
 
+import traceback
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from custom_components.vestahome.connected_rotation_host import ConnectedRotationHost
+from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.rotation_json import to_data
 from tests.gateway_interop_virtual_schedule import VirtualScheduleFixture
 
 
 class RecurringRotationFixture(VirtualScheduleFixture):
+    async def exchange(self, request):
+        # The stdio peer serializes requests. Never carry evidence to the next one.
+        self.worker_denial = None
+        return await super().exchange(request)
+
+    async def worker(self, call):
+        try:
+            return await super().worker(call)
+        except LibraryError as error:
+            # The service intentionally replaces worker exceptions with codes.
+            # Keep only source locations in this disposable peer, never the exception.
+            sites = []
+            cause = error
+            while cause is not None and len(sites) < 3:
+                if cause.__traceback__ is None:
+                    break
+                site = traceback.extract_tb(cause.__traceback__)[-1]
+                sites.append(f"{site.name}:{site.lineno}")
+                cause = cause.__context__
+            self.worker_denial = (error.code, sites)
+            raise
+
     async def start(self, execute, note):
         setup = await super().start(execute, note)
         self.target_id = setup["target"]
@@ -16,6 +40,8 @@ class RecurringRotationFixture(VirtualScheduleFixture):
 
     async def interrupt_first_run(self, identity):
         runtime = self.library.scheduler
+        state = await self.worker(runtime.store.snapshot)
+        assert next(row for row in state["entries"] if row["id"] == identity)["state"] == "active"
         await runtime.tick()
         self.now = self.due
         await runtime.tick()

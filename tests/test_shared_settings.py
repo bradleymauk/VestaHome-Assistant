@@ -14,10 +14,12 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from custom_components.vestahome.board_provisioning_host import BoardProvisioningHost
+from custom_components.vestahome.domain import shared_settings
 from custom_components.vestahome.domain.shared_settings import (
     SharedSettings,
-    SharedSettingsCache,
     SharedSettingsError,
+    actor,
+    identity,
 )
 from custom_components.vestahome.gateway_commit_fence import CommitFence
 from custom_components.vestahome.shared_settings_host import SharedSettingsHost
@@ -101,7 +103,64 @@ class Permit:
         self.valid = False
 
 
+class SharedSettingsCache:
+    """Model a receiving client for wire-contract tests, outside the HA package."""
+
+    def __init__(self, context, is_current):
+        if type(context) is not tuple or len(context) != 3 or not callable(is_current):
+            raise SharedSettingsError()
+        self.context = (actor(context[0]), actor(context[1]), identity(context[2]))
+        self.is_current = is_current
+        self.current = None
+        self.offline = True
+
+    def disconnect(self):
+        self.offline = True
+
+    def _current(self):
+        try:
+            return self.is_current() is True
+        except Exception:
+            # A failing host predicate cannot preserve write admission or leak details.
+            return False
+
+    def refresh(self, raw):
+        self.disconnect()
+        if not self._current():
+            raise SharedSettingsError("shared_settings_offline")
+        proposed = SharedSettings(raw)
+        if (
+            proposed.context != self.context
+            or self.current is not None
+            and (
+                proposed.document()["version"] < self.current.document()["version"]
+                or proposed.revision < self.current.revision
+                or proposed.revision == self.current.revision
+                and proposed != self.current
+            )
+            or not self._current()
+        ):
+            raise SharedSettingsError("stale_shared_settings")
+        self.current, self.offline = proposed, False
+
+    def validate_update(self, proposed, available, zones):
+        if self.offline or not self._current() or self.current is None:
+            self.disconnect()
+            raise SharedSettingsError("shared_settings_offline")
+        self.current.validate_update(proposed, available, zones)
+        if not self._current():
+            self.disconnect()
+            raise SharedSettingsError("shared_settings_offline")
+
+    def resolve_preferred(self, available):
+        preferred = None if self.current is None else self.current.document()["preferred"]
+        return preferred if preferred in available else None
+
+
 class DomainTests(unittest.TestCase):
+    def test_receiving_client_cache_is_not_an_assistant_domain_owner(self):
+        self.assertFalse(hasattr(shared_settings, "SharedSettingsCache"))
+
     def test_profile_cache_refuses_fork_and_later_version_one_downgrade(self):
         before = profile_state()
         cache = SharedSettingsCache(before.context, lambda: True)

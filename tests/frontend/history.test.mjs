@@ -417,6 +417,26 @@ test('History confirmation defaults to Cancel and freezes the exact selection wi
   value.confirm.close();assert.equal(value.confirm.open,false);assert.equal(value.client.pending,null);
 }));
 
+test('History keyboard and row actions preserve the reviewed selection until dismissal',()=>{
+  const {value}=panel(),target=historyNode();
+  value.selection=new Set([identity,third]);value.scope=scope;
+  value.confirm=historyNode('dialog');value.confirm.querySelector=()=>historyNode();
+  const pressDelete=row=>value.key({key:'Delete',target,currentTarget:target,preventDefault(){}},row,entries.indexOf(row));
+  value.client.pending={};
+  pressDelete(entries[1]);
+  assert.deepEqual([...value.selection],[identity,third]);assert.equal(value.confirm.open,false);
+  value.client.pending=null;
+  pressDelete(entry);
+  const reviewed=value.confirmAction;
+  assert.deepEqual(reviewed.payload.identities,[identity,third]);
+  pressDelete(entries[1]);value.ask('delete',entries[1]);
+  assert.equal(value.confirmAction,reviewed);assert.deepEqual([...value.selection],[identity,third]);
+  value.confirm.close();
+  pressDelete(entries[1]);
+  assert.deepEqual(value.confirmAction.payload.identities,[second]);
+  assert.equal(value.anchor,second);
+});
+
 test('History single and bulk confirmation invoke deletion once with no second confirmation stage',()=>{
   for(const ids of [[identity],[identity,third]])for(const mode of ['confirm','cancel','scope','epoch','connection','client','closed']){
     const {value}=panel(),calls=[];value.client.generation=1;value.selection=new Set(ids);value.scope=scope;

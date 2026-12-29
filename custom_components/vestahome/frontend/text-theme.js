@@ -50,7 +50,6 @@ export function cancelAccentRefresh(host){
   if(pending.has(host))host.ownerDocument.defaultView.cancelAnimationFrame(pending.get(host));
   pending.delete(host);applied.delete(host);
 }
-export const TEXT_ROLES=Object.freeze(['Title','Accent','Primary','Secondary','Error','Success','Warning','Disabled','OnAccent']);
 export const textThemeStyles=`
   :host{--vh-accent-color:var(--primary-color,${defaultAccent});--vh-border-subtle:color-mix(in srgb,var(--vh-accent-color) 28%,var(--card-background-color,#1c2023));--divider-color:var(--vh-border-subtle);--vh-brand-orange:#f59e0b;--vh-error-color:#f04747;--vh-success-color:#22c55e;--vh-warning-color:#f59e0b;
     --vh-text-title:var(--vh-accent-color);--vh-text-accent:var(--vh-accent-color);--vh-text-primary:#f6f1e8;--vh-text-secondary:#a8a29a;

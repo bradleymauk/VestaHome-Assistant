@@ -698,10 +698,13 @@ The shared dialog helper delegates to the existing click action once. It
 consumes Enter while the designated action is disabled and leaves composition,
 editable controls, nested dialogs and modified keys with their own handlers.
 Multiple-choice and original-outcome review dialogs require an explicit choice.
-History has one confirmation for single or selected deletion, with no second
-footer stage. Scheduled Delete reuses the existing single/selected cancellation
-review and keeps claimed, unauthorized, pending and editor guards. Authorization,
-snapshot/receipt checks and original-only recovery are unchanged.
+History opens one confirmation for a row or the selection. Keyboard Delete
+and row actions check eligibility before changing selection. Neither can
+replace an open review or change its selection during recovery.
+Schedule captures the identity and revision of every row under review.
+If any row changes or leaves its eligible scope before confirmation, the
+entire cancellation is withheld. Existing authorization, editor, claim and
+original-only recovery checks still apply.
 
 Dashboard headers show the shared native room icon/name at the upper right on
 the board-name row. They reuse public board/HA area metadata and the same No room

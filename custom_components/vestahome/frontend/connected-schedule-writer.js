@@ -41,8 +41,15 @@ export async function recoverScheduleChange({current,lookup,verified,acknowledge
   return missing(reply);
 }
 
-export const isNoteRotationSchedule=definition=>definition?.target_id===VIRTUAL_NOTE_PLAYBACK_TARGET_ID
-  &&definition.message?.kind==='rotation'&&definition.message.definition?.product==='Note';
+// The virtual Note Rotation is outside the general target roster. A private
+// retime has no definition to inspect and must keep the exact reviewed target.
+function admittedDestination(page,row,{op,definition}){
+  const virtual=definition?.target_id===VIRTUAL_NOTE_PLAYBACK_TARGET_ID;
+  if(op==='retime'&&(virtual||row.target_id===VIRTUAL_NOTE_PLAYBACK_TARGET_ID))
+    return virtual&&row.target_id===definition.target_id&&!definition.message;
+  return virtual?definition.message?.kind==='rotation'&&definition.message.definition?.product==='Note'
+    :page.targets?.some(target=>target.id===definition?.target_id);
+}
 
 // Browser recovery is tied to the current administrator and retains only the
 // product's original-outcome proof inputs. Neither slot stores a definition.
@@ -116,7 +123,7 @@ export class ConnectedScheduleWriter{
       row.target_id===VIRTUAL_NOTE_PLAYBACK_TARGET_ID
         ? row.content_kind==='rotation'&&scope.page.note_rotation_available===true
         : scope.page.targets?.some(target=>target.id===row.target_id)));
-    else if(change.op!=='delete'&&!batch)require(isNoteRotationSchedule(change.definition)||scope.page.targets?.some(target=>target.id===change.definition?.target_id));
+    else if(change.op!=='delete'&&!batch)require(admittedDestination(scope.page,row,change));
     this.busy=true;
     const key=this.originals.key;
     try{
