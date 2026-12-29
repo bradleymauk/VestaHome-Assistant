@@ -159,10 +159,8 @@ class ScheduleRuntime:
             targets.update(mapping[native] for native in identities if native in mapping)
             state = await self.call(self.store.read_active_targets, frozenset(targets))
             for row in state.get("entries", ()):
-                context = await connected.execution(row, policy=policy)
-                if context is None:
-                    raise ScheduleError("target_unavailable")
-                proofs[row["id"]] = (row["revision"], context)
+                authorize_pause = await connected.pause_authorization(row, policy)
+                proofs[row["id"]] = (row["revision"], authorize_pause)
 
         fence = CommitFence(admit) if admit is not None else None
 
@@ -183,7 +181,7 @@ class ScheduleRuntime:
             proof = proofs.get(row["id"])
             if proof is None or proof[0] != row["revision"]:
                 raise ScheduleError("stale_schedules")
-            proof[1].authorize(state, row)
+            proof[1](state, row)
 
         try:
             await self.call(

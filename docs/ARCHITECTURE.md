@@ -212,6 +212,11 @@ Native manual publications reserve the same target as the due scanner and
 apply the same occurrence rules to both ledgers. The virtual Note Board
 adapter commits Current, History, the next occurrence and the actor's receipt
 in one publication transaction. Physical delivery still claims before I/O.
+Hide blocks delivery before pausing affected schedules. The pause verifies
+the same binding, product, visibility epoch, actor and occurrence revision
+without requiring delivery to remain enabled. The Schedule writer receives
+only an authorization check. Showing the board still requires explicit
+Resume for each paused schedule.
 Batch cancellation stays within a single ledger and generation. A native
 batch requires the administrator commit fence. Provisioned batches require
 the connected policy for every reviewed occurrence.

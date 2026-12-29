@@ -1106,6 +1106,25 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         self.assertEqual(await self.worker(ScheduleStore(self.store.path).snapshot), saved)
         self.assertEqual(self.sends, [])
 
+    async def test_hide_can_pause_private_work_while_delivery_is_already_blocked(self):
+        identity = await self.create(private=True)
+        scheduler = self.library.scheduler
+        scheduler.target_visible = lambda _: False
+        active = await self.worker(self.store.snapshot)
+        entry = active["entries"][0]
+        self.assertIsNone(await self.library.connected_schedules.execution(entry))
+        self.target.virtual = True
+        with self.assertRaisesRegex(ScheduleError, "target_unavailable"):
+            await scheduler.pause_for_visibility({"synthetic"})
+        self.assertEqual(await self.worker(self.store.snapshot), active)
+        self.target.virtual = False
+        await scheduler.pause_for_visibility({"synthetic"})
+        paused = await self.worker(self.store.snapshot)
+        row = paused["entries"][0]
+        self.assertEqual((row["id"], row["state"]), (identity, "paused"))
+        self.assertEqual(row["ownership"], entry["ownership"])
+        self.assertEqual(self.sends, [])
+
     async def test_physical_note_admits_create_edit_and_resume_only_for_reviewed_destination(self):
         from custom_components.vestahome.domain.publication_content import encode
 
@@ -1131,7 +1150,9 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         await self.check_destination_retired(
             "alice", "schedule_change", change=edit, private=True, confirmed=False
         )
+        scheduler.target_visible = lambda _: False
         await scheduler.pause_for_visibility({"synthetic"})
+        scheduler.target_visible = visible
         state = await self.worker(self.store.snapshot)
         self.assertEqual(state["entries"][0]["state"], "paused")
         resume = request(state, "resume", id=identity, revision=state["entries"][0]["revision"])

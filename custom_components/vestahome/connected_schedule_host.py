@@ -30,6 +30,7 @@ from .domain.scheduling import (
 )
 from .execution_targets import (
     ScheduleDestination,
+    capture_schedule_binding,
     capture_virtual_note_target,
     review_schedule_destination,
 )
@@ -752,45 +753,32 @@ class ConnectedScheduleHost:
             )
         )
 
+    async def pause_authorization(self, entry, policy):
+        """Return only the worker check for Hide, never an execution grant."""
+        try:
+            policy.demand_current()
+            target = await capture_schedule_binding(
+                self.library, entry["target_id"], roster=policy.roster
+            )
+            target.check_binding()
+            context = await self._review_actor(entry, policy, target, None)
+            context.check()
+            target.check_binding()
+            self.check_roster(policy.roster)
+            return context.authorize
+        except Exception:
+            raise ScheduleError("target_unavailable") from None
+
     async def execution(self, entry, *, access=None, policy=None, reviewed_note=None):
         """Capture approved creator authority before a claim; revoked work stays held."""
         try:
             if policy is None:
                 policy = await self.policy(lambda: None)
             policy.demand_current()
-            value = policy.value
             destination = await review_schedule_destination(
                 self.library, entry["target_id"], roster=policy.roster, reviewed_note=reviewed_note
             )
-            destination.require_content(decode(entry["message"]))
-
-            def capture():
-                authority = self.connected.authority
-                # The worker result can wait behind a revoke and reapproval before
-                # the loop adopts it. Never bless that old review with a newer epoch.
-                role_epoch = authority.store.execution_epoch
-                if access is not None:
-                    access.check()
-                    captured_access = authority.capture(access.actor)
-                    require(captured_access, "EditSchedule", entry)
-                else:
-                    captured_access = capture_scheduled_actor(
-                        authority, authority.store.read(), entry
-                    )
-                state = self.store.read_snapshot()
-                if state.get("connected", {}).get("collection") != value.context[2]:
-                    raise ScheduleError("connected_library_changed")
-                return captured_access, state["connected"]["executor"], role_epoch
-
-            captured_access, executor, role_epoch = await self.connected._call(capture)
-            context = ExecutionContext(
-                self,
-                captured_access,
-                policy,
-                role_epoch,
-                destination,
-                executor,
-            )
+            context = await self._review_actor(entry, policy, destination, access)
             context.check_target()
             return context
         except Exception:
@@ -798,3 +786,24 @@ class ConnectedScheduleHost:
             if access is not None:
                 raise ScheduleError("target_unavailable") from None
             return None
+
+    async def _review_actor(self, entry, policy, destination, access):
+        destination.require_content(decode(entry["message"]))
+
+        def capture():
+            authority = self.connected.authority
+            # Capture the epoch before a queued revoke and reapproval can replace it.
+            role_epoch = authority.store.execution_epoch
+            if access is not None:
+                access.check()
+                captured_access = authority.capture(access.actor)
+                require(captured_access, "EditSchedule", entry)
+            else:
+                captured_access = capture_scheduled_actor(authority, authority.store.read(), entry)
+            state = self.store.read_snapshot()
+            if state.get("connected", {}).get("collection") != policy.value.context[2]:
+                raise ScheduleError("connected_library_changed")
+            return captured_access, state["connected"]["executor"], role_epoch
+
+        captured_access, executor, role_epoch = await self.connected._call(capture)
+        return ExecutionContext(self, captured_access, policy, role_epoch, destination, executor)

@@ -144,6 +144,12 @@ class ScheduleDestination:
 
     def check(self):
         """Loop-only. A Hide followed by Show also retires the original review."""
+        self.check_binding()
+        if self.note is None and not publication_visible(self.library, self.native):
+            raise ScheduleError("target_unavailable")
+
+    def check_binding(self):
+        """Hide can pause its own target after closing delivery to it."""
         if self.library.scheduler is not self.scheduler or self.scheduler.closed:
             raise ScheduleError("target_unavailable")
         if self.note is not None:
@@ -151,10 +157,12 @@ class ScheduleDestination:
                 self.note.check(self.library, None)
             except LibraryError:
                 raise ScheduleError("target_unavailable") from None
-        elif resolve_coordinator(
-            self.scheduler.resolve, self.native, self.product, virtual=self.virtual
-        ) is not self.coordinator or not target_visibility_is_current(
-            self.library, self.native, self.visibility
+        elif (
+            resolve_coordinator(
+                self.scheduler.resolve, self.native, self.product, virtual=self.virtual
+            )
+            is not self.coordinator
+            or publication_visibility_stamp(self.library, self.native) != self.visibility
         ):
             raise ScheduleError("target_unavailable")
 
@@ -170,6 +178,15 @@ class ScheduleDestination:
 
 async def review_schedule_destination(library, identity, *, roster=None, reviewed_note=None):
     """Resolve the connected identity or a native entry before dispatch to the worker."""
+    target = await capture_schedule_binding(
+        library, identity, roster=roster, reviewed_note=reviewed_note
+    )
+    target.check()
+    return target
+
+
+async def capture_schedule_binding(library, identity, *, roster=None, reviewed_note=None):
+    """Capture target identity without granting publication or Resume."""
     scheduler = library.scheduler
     if scheduler is None or scheduler.closed:
         raise ScheduleError("target_unavailable")
@@ -208,7 +225,6 @@ async def review_schedule_destination(library, identity, *, roster=None, reviewe
             )
     except LibraryError:
         raise ScheduleError("target_unavailable") from None
-    target.check()
     return target
 
 
