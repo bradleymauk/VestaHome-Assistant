@@ -2116,6 +2116,9 @@ export class LibraryPanel {
     }finally{if(this.viewTransition===transition)delete this.library.dataset.librarySwitching;}
   }
   async navigateLibraryItems(valid,scope=this.pageScope){
+    // A direct Rotation opens without a catalog. Admit the first catalog
+    // destination before asking for its policy, just as on ordinary open.
+    if(!this.client.owned)await this.admitted(valid);
     let prepared=null;
     const rotationBoardPicker=this.rotation?.active&&this.boardGalleryVisible;
     const rotationRecords=this.recordRotations?.active?.()&&this.recordRotations.section==='rotations';

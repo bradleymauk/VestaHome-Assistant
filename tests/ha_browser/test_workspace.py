@@ -367,7 +367,8 @@ async def verify_schedule_review(page, workspace, current):
     # Opening the embedded Note journal initializes the installation ledger.
     await expect(scheduling.locator('[data-rows][data-list-state="empty"]')).to_be_visible()
     await expect(scheduling.locator("[data-initialize]")).not_to_be_visible()
-    await page.keyboard.press("Escape")
+    await dismiss_tooltip(workspace, page)
+    await manage.get_by_role("tab", name="Schedule", exact=True).press("Escape")
     await expect(manage).not_to_be_visible()
     await workspace.locator(".publish-group [data-schedule]").click()
     timing = workspace.locator(".publish-group")

@@ -81,7 +81,7 @@ test('A successful gallery undo requests focus on the restored visible item or t
   }
 });
 
-test('Opening Library starts on Graphics like the WPF Library command and resets the session undo stack',()=>{
+test('Opening Library resets undo and direct Rotation defers catalog admission until navigation',async()=>{
   const previous=globalThis.Option,controls=new Map(),{value}=fixture();
   globalThis.Option=class {constructor(text,value){this.text=text;this.value=value;}};
   try{
@@ -95,9 +95,15 @@ test('Opening Library starts on Graphics like the WPF Library command and resets
     const activations=[];
     value.clients=new Map(['Flagship','Note'].map(product=>[product,{product}]));
     value.rotation={directRotation:true,open:()=>activations.push(value.client.product)};
-    for(const product of value.clients.keys()){
+    for(const [product,client] of value.clients){
       value.workspace.draft={product};
       value.openLibrary();
+      const reads=[];
+      client.statusWhenIdle=async()=>{reads.push('status');client.owned=true;return {state:'ready'};};
+      value.items=async()=>{assert.equal(value.client,client);reads.push('page');};
+      await value.navigateLibraryItems(()=>{});
+      await value.navigateLibraryItems(()=>{});
+      assert.deepEqual(reads,['status','page','page']);
     }
     assert.deepEqual(activations,['Flagship','Note']);
   }finally{if(previous===undefined)delete globalThis.Option;else globalThis.Option=previous;}
