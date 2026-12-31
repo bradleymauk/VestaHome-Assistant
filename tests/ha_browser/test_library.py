@@ -17,13 +17,20 @@ from tests.ha_browser.test_workspace import browser_page as browser_page
 from tests.ha_browser.test_workspace import open_workspace
 
 
-async def library_dialog(workspace, view="saved"):
+async def library_dialog(workspace, view="saved", *, direct=True):
     await workspace.locator("[data-library]").click()
     dialog = workspace.locator("[data-permanent-library]")
     await expect(dialog).to_be_visible()
     await expect(dialog.locator("[data-refresh-library]")).to_be_enabled()
-    await expect(dialog.locator('[data-view="boards"]')).to_be_enabled()
-    await expect(dialog.locator('[data-view="boards"]')).to_have_attribute("aria-pressed", "true")
+    boards = dialog.locator('[data-view="boards"]')
+    await expect(boards).to_be_enabled()
+    if direct:
+        # Direct physical boards open their Rotation draft before catalog navigation.
+        await expect(dialog.locator("[data-rotation-tab]")).to_have_attribute(
+            "aria-selected", "true"
+        )
+        await boards.click()
+    await expect(boards).to_have_attribute("aria-pressed", "true")
     # Saved content is part of Boards; retained callers use the same live surface.
     if view == "saved":
         await select_category(dialog, "Saved")
@@ -47,8 +54,7 @@ async def save_dialog(workspace):
 async def reopen_library(workspace, library):
     """Use the visible entry point; healthy screens have no Refresh action."""
     await library.locator("[data-close]").click()
-    await workspace.locator("[data-library]").click()
-    await expect(library).to_be_visible()
+    await library_dialog(workspace, view="boards")
 
 
 def item_action(library, action):

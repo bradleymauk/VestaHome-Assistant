@@ -364,9 +364,8 @@ async def verify_schedule_review(page, workspace, current):
     manage = workspace.locator(".manage-panel")
     await manage.get_by_role("tab", name="Schedule", exact=True).click()
     scheduling = workspace.locator(".schedule-panel")
-    await scheduling.locator("[data-initialize]").click()
-    confirm = workspace.locator(".schedule-confirm")
-    await confirm.locator("[data-confirm]").click()
+    # Opening the embedded Note journal initializes the installation ledger.
+    await expect(scheduling.locator('[data-rows][data-list-state="empty"]')).to_be_visible()
     await expect(scheduling.locator("[data-initialize]")).not_to_be_visible()
     await page.keyboard.press("Escape")
     await expect(manage).not_to_be_visible()
@@ -643,9 +642,18 @@ async def test_settings_categories_diagnostics_about_share_library_and_preserve_
         data = settings.get_by_role("tabpanel", name="Data", exact=True)
         await expect(data.get_by_role("heading", name="Attribution capacity")).to_be_visible()
         await expect(data.get_by_role("rowheader", name="Total")).to_be_visible()
-        await expect(data.get_by_role("button", name="refresh", exact=True)).to_be_enabled()
-        await expect(data.locator("[data-diagnostics-captured]")).to_contain_text("Snapshot at")
+        storage = settings.locator("[data-storage-toolbar]")
+        refresh = storage.get_by_role("button", name="refresh", exact=True)
+        captured = storage.get_by_role("status")
+        await expect(refresh).to_be_enabled()
+        await expect(captured).to_contain_text("Snapshot at")
+        await settings.get_by_role("tab", name="Schema", exact=True).click()
+        schema = settings.get_by_role("tabpanel", name="Schema", exact=True)
+        await expect(schema.get_by_role("rowheader", name="Library", exact=True)).to_be_visible()
+        await expect(refresh).to_be_enabled()
+        await expect(captured).to_contain_text("Snapshot at")
         await settings.get_by_role("tab", name="Library", exact=True).click()
+        await expect(storage).to_be_hidden()
         await expect(settings.locator("[data-diagnostics-rows]")).to_contain_text("Library")
         await expect(settings.locator("[data-diagnostics-refresh]")).to_be_enabled()
         await expect(settings.locator("[data-diagnostics-status]")).to_be_empty()
@@ -716,7 +724,7 @@ async def test_accessible_status_and_focus_recovery(installation, browser_page, 
     # Exercise the actual connection-loss callback without stopping the owner's
     # HA, closing its sockets, changing credentials or publishing any content.
     await workspace.evaluate("element => element.session.onLost()")
-    await expect(health).to_contain_text("Unavailable")
+    await expect(health).to_have_text("Reconnecting · last observed board")
     await expect(notice).to_contain_text("Connection lost")
     await expect(workspace.locator("[data-send]")).to_be_disabled()
     reconnect = workspace.get_by_role("alertdialog", name="Reconnecting to VestaHome")
@@ -788,10 +796,14 @@ async def test_target_change_retains_draft_and_keyboard_owner(
         assert await hass.config_entries.async_setup(second.entry_id)
     try:
         workspace = await open_workspace(installation, browser_page, width)
+        _, _, _, original = installation
+        cells = workspace.locator("[data-draft] .cell")
+        blank = await cells.all_text_contents()
         await workspace.locator("[data-input]").focus()
         page, _ = browser_page
         await page.keyboard.type("draft")
-        draft = await workspace.locator("[data-draft] .cell").all_text_contents()
+        draft = await cells.all_text_contents()
+        assert draft != blank
         picker = workspace.get_by_role("combobox", name="Board", exact=True)
         with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
             await picker.click()
@@ -802,7 +814,16 @@ async def test_target_change_retains_draft_and_keyboard_owner(
             await expect(workspace.locator("[data-send]")).to_be_enabled()
             await expect(picker).to_be_focused()
             await expect(workspace.locator("main [data-notice]")).not_to_be_visible()
-            assert await workspace.locator("[data-draft] .cell").all_text_contents() == draft
+            # Each board owns its draft. Switching back restores the original edits.
+            await expect(cells).to_have_text(blank)
+            await picker.press("Enter")
+            await workspace.locator(f'.board-target-options [data-area-value="{original}"]').press(
+                "Enter"
+            )
+            await expect(picker).to_contain_text("Synthetic room")
+            await expect(workspace.locator("[data-send]")).to_be_enabled()
+            await expect(picker).to_be_focused()
+            await expect(cells).to_have_text(draft)
             publish.assert_not_awaited()
     finally:
         assert await hass.config_entries.async_unload(second.entry_id)

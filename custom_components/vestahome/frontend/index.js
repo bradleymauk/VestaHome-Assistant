@@ -244,7 +244,8 @@ class VestaHomeWorkspace extends VestaHomeView {
       this.applyBoardAppearance();
       this.syncBoardHeading();
       const read=this.selectedBoard.connect();
-      this.input?.focus();
+      // The popover already returned focus to its trigger for keyboard navigation.
+      if(!this.boardPicker?.contains(this.shadowRoot.activeElement))this.input?.focus();
       return read;
     });
   }

@@ -18,7 +18,7 @@ async def test_library_tabs_keep_rail_alignment_and_content_insets(
     # Direct physical composition intentionally hides the two section headers.
     await seed(hass, "Layout check")
     workspace = await open_virtual_workspace(browser_page, virtual_entry)
-    library = await library_dialog(workspace, view="boards")
+    library = await library_dialog(workspace, view="boards", direct=False)
     splitter = library.locator("[data-library-splitter]")
     first_heading = None
     for tab in ("boards", "rotations", "saved", "deleted"):

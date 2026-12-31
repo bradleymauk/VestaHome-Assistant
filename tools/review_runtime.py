@@ -294,6 +294,26 @@ class ReviewRuntime:
             return {"payload": await self.service.async_history_request(command["payload"])}
         if kind == "vestahome/schedules":
             payload = NativeSchedulePayload(command["payload"])
+            if payload.target_journal is not None:
+                from custom_components.vestahome.note_history_store import open_installed_note
+                from custom_components.vestahome.note_schedule_request import execute_note_schedule
+                from custom_components.vestahome.schedule_wire import encode
+
+                # Opening the installation-wide list also reads the embedded
+                # Playground journal. It shares the disposable publication store.
+                if self.shared_targets or payload.value.get("op") not in ("list", "get"):
+                    raise ValueError("Only native Note schedule reads are available in review.")
+                if getattr(self.library, "note_playground", None) is None:
+                    self.library.note_playground = await open_installed_note(self.service)
+                page = await execute_note_schedule(
+                    self.library.note_playground,
+                    payload.value,
+                    "UTC",
+                    lambda: None,
+                    actor_id="synthetic-user",
+                    scheduler=self.scheduler,
+                )
+                return {"payload": encode(page)}
             request = payload.schedule
             if request["op"] == "publish_now":
                 result = await self.scheduler.manual(payload)
