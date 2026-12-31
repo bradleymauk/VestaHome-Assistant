@@ -55,15 +55,15 @@ async def native_carrier(hass, playground, monkeypatch):
         cancel_execute=False,
     )
 
-    async def request(_actor, payload, check):
+    original_request = owner.connected_library.request
+
+    async def request(actor, payload, check):
         check()
         data = json.loads(payload)
         op = data["op"]
         state.calls.append(op)
         if op == "binding":
-            result = dict(collection=str(uuid4()))
-        elif op == "targets":
-            result = dict(targets=[dict(id=target)])
+            return await original_request(actor, payload, check)
         elif op in {"get", "rotation_get"}:
             result = dict(
                 name="Synthetic saved",
@@ -97,7 +97,7 @@ async def native_carrier(hass, playground, monkeypatch):
         # Background Library work still binds refresh listeners to the real repository
         # and authority store while these service calls use the synthetic transport.
         changes.setattr(owner.connected_library, "request", request)
-        target = bind_native_playground(owner, playground, changes)
+        bind_native_playground(owner, playground, changes)
         yield state
 
 

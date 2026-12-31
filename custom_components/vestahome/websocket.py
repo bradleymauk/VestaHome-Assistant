@@ -13,7 +13,7 @@ from .domain.history import NOTE_HISTORY_TARGET, HistoryError, identity
 from .domain.library import LibraryError
 from .domain.message import LogicalMessage, MessageFormatError, NoteMessage
 from .domain.presentation import workspace_metadata
-from .errors import LocalApiError
+from .errors import LocalApiError, OperationBusy
 from .frontend_targets import shared_execution_required, workspace_routes
 from .library_websocket import _RequestLease
 from .playground_presentation import board_display_name
@@ -376,8 +376,6 @@ async def _board_request(hass, connection, msg, *, writing):
         fields = fields | {"message", *_OPTIONS, "revision" if embedded else "quiet_override"}
     if (
         msg.keys() - fields
-        or type(entry_id) is not str
-        or not 1 <= len(entry_id) <= 128
         or product not in ("Flagship", "Note")
         or (embedded and product != "Note")
         or type(msg.get("quiet_override", False)) is not bool
@@ -413,8 +411,11 @@ async def _board_request(hass, connection, msg, *, writing):
     # Current may overlap a publication, but never another request in its slot.
     key = ("vestahome_board", entry_id, operation is None)
     unavailable = "note_unavailable" if embedded else "board_unavailable"
-    if coordinator is None or key in connection.subscriptions:
+    if coordinator is None:
         connection.send_error(msg["id"], unavailable, "The selected board is unavailable.")
+        return
+    if key in connection.subscriptions:
+        connection.send_error(msg["id"], OperationBusy.code, "A board request is in progress.")
         return
     user = connection.user
     actor = getattr(user, "id", None)

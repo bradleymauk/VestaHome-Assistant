@@ -232,7 +232,7 @@ async def test_full_setup_creates_one_verified_named_entry_with_initial_preferen
     verify.assert_awaited_once()
 
 
-async def test_activation_requires_key_backup_and_read_without_repeating_enablement(hass):
+async def test_activation_retries_verification_without_repeating_enablement(hass):
     from custom_components.vestahome.domain.configuration import ConnectionDraft
 
     with (
@@ -253,13 +253,16 @@ async def test_activation_requires_key_backup_and_read_without_repeating_enablem
             },
         )
         assert result["step_id"] == "activated"
+        assert result["description_placeholders"]["generated_key"] == "new-synthetic-key"
         assert not hass.config_entries.async_entries(DOMAIN)
         result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {"confirm": True}
+            result["flow_id"], {"action": "verify"}
         )
         assert result["errors"] == {"base": "cannot_connect"}
+        assert result["description_placeholders"]["generated_key"] == "new-synthetic-key"
+        assert not hass.config_entries.async_entries(DOMAIN)
         result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {"confirm": True}
+            result["flow_id"], {"action": "verify"}
         )
         await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY

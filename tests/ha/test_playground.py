@@ -16,7 +16,9 @@ from custom_components.vestahome.const import CONF_PLAYGROUND, PLAYGROUND_UNIQUE
 from custom_components.vestahome.domain.assistant_playground import assistant_playground_identity
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.errors import OperationBusy
+from custom_components.vestahome.gateway_shared_settings import BoardBindings
 from custom_components.vestahome.library_host import DATA_KEY
+from custom_components.vestahome.playground_presentation import AssistantPlaygroundTarget
 from custom_components.vestahome.websocket import (
     CAPABILITIES_COMMAND,
     REFRESH_COMMAND,
@@ -29,17 +31,33 @@ from tests.ha.ws_helpers import connection
 
 
 def bind_native_playground(library, entry, changes):
-    """Give synthetic discovery the same installation identity as the real target roster."""
+    """Use one synthetic installation for native target review and calendar discovery."""
     settings = library.shared_settings
     if settings is None:
-        # These unpaired HA hosts have no shared settings participant. Supply
-        # only its installation context and keep the real roster checks active.
-        store = SimpleNamespace(context=(uuid4().hex,))
-        settings = SimpleNamespace(host=SimpleNamespace(store=store))
+        # Keep the real collection, actor, coordinator and execution checks. The
+        # unpaired test installation has no physical profiles or settings file.
+        context = (uuid4().hex, uuid4().hex, library.service._startup_collection)
+
+        async def read(admission):
+            admission()
+            return SimpleNamespace(
+                context=context, document=lambda: dict(coordinator=context[0], boards=[])
+            )
+
+        host = SimpleNamespace(
+            store=SimpleNamespace(context=context),
+            read=read,
+            closed=False,
+            paused=False,
+            execution_epoch=0,
+        )
+        settings = SimpleNamespace(host=host)
         changes.setattr(library, "shared_settings", settings)
     identity = assistant_playground_identity(settings.host.store.context[0])
-    virtual = SimpleNamespace(identity=identity, native=entry.entry_id)
-    binding = SimpleNamespace(available=(), native={})
+    virtual = AssistantPlaygroundTarget(identity, entry.entry_id, "Heart")
+    binding = BoardBindings({}, frozenset())
+    provisioning = SimpleNamespace(host=SimpleNamespace(current_bindings=lambda: binding))
+    changes.setattr(library, "board_provisioning", provisioning)
     changes.setattr(library, "connected_schedules", SimpleNamespace(bindings=lambda: binding))
     changes.setattr(library, "assistant_playground", lambda: virtual, raising=False)
     return identity
