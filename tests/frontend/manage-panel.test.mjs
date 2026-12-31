@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {SelectedBoardSession} from '../../custom_components/vestahome/frontend/session.js';
+import {VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from '../../custom_components/vestahome/frontend/note-board-settings.js';
 import {ManagePanel,installManageCollection} from '../../custom_components/vestahome/frontend/manage-panel.js';
 import {HistoryPanel} from '../../custom_components/vestahome/frontend/history-panel.js';
 import './library-session.mjs';
-import {ScheduleClient,SchedulePanel} from '../../custom_components/vestahome/frontend/schedule-panel.js';
+import {scheduleRecovery,ScheduleClient,SchedulePanel} from '../../custom_components/vestahome/frontend/schedule-panel.js';
 import {historyRenderFixture} from './history-render-fixture.mjs';
 import {scheduleRenderFixture} from './schedule-render-fixture.mjs';
 import {withRecordDom} from './record-test-dom.mjs';
@@ -42,6 +44,7 @@ test('Manage retains footer handlers outside its collection',()=>withRecordDom(d
 
 function fixture(){
   const manager=Object.create(ManagePanel.prototype),events=[],tabs=['scheduled','history'].map(name=>({dataset:{manageTab:name},setAttribute(key,value){this[key]=value;}}));
+  manager.workspace=selectedWorkspace(false,{connection:{}});
   manager.heading={textContent:''};
   manager.dialog={open:false,querySelectorAll:()=>tabs,querySelector:()=>tabs[0],showModal(){this.open=true;events.push('window');},close(){this.open=false;}};
   for(const name of ['scheduled','history'])manager[name]={
@@ -52,20 +55,29 @@ function fixture(){
   return {manager,events,tabs};
 }
 
+function selectedWorkspace(note,hass,physical=false){
+  const target={entry_id:note?(physical?'desk-note':VIRTUAL_NOTE_WORKSPACE_TARGET_ID):'flagship',product:note?'Note':'Flagship',virtual:!physical};
+  const workspace={isConnected:true,_hass:{...hass,user:{is_admin:true,...hass.user}},draft:{},entryId:target.entry_id,values:new Set(),
+    notePlayground:{canBrowse:true},session:{entryId:target.entry_id}};
+  workspace.selectedBoard=new SelectedBoardSession(workspace);
+  workspace.selectedBoard.bound=target;
+  return workspace;
+}
+
 for(const product of ['Flagship','Note'])test(product+' owns one editor across History and Schedule, including teardown',async()=>{
   const {manager,events,tabs}=fixture(),trigger=manager.button={};
   const note=product==='Note';
-  manager.workspace={isConnected:true,_hass:{connection:{}},draft:{},values:new Set(),notePlayground:{active:note,canBrowse:true,values:new Set()}};
+  manager.workspace=selectedWorkspace(note,{connection:{}});
   manager.scheduled.client={};
   await manager.open();
   const editor=manager.history.editor;
   assert.equal(editor.trigger,trigger);
   assert.equal(editor.product,product);
   assert.equal(editor.draft,manager.workspace.draft);
-  assert.equal(editor.values,note?manager.workspace.notePlayground.values:manager.workspace.values);
+  assert.equal(editor.values,manager.workspace.values);
   assert.equal(editor.current(),true);
-  assert.equal(manager.scheduled.noteMode,note?trigger:null);
-  assert.equal(manager.scheduled.noteScheduleScope,note?'virtual-boards':null);
+  assert.equal(manager.scheduled.scheduleScope,editor.scheduleScope);
+  assert.equal(editor.scheduleScope.journal,note?'virtual-board':'installation');
   assert.equal(tabs[0].hidden,undefined);
   await manager.open('scheduled');
   assert.equal(manager.history.editor,editor);
@@ -75,20 +87,18 @@ for(const product of ['Flagship','Note'])test(product+' owns one editor across H
   assert.deepEqual(events,['window','refresh history','close history','refresh scheduled']);
   manager.retire();
   assert.equal(manager.history.editor,null);
-  assert.equal(manager.scheduled.noteMode,null);
-  assert.equal(manager.scheduled.noteScheduleScope,null);
+  assert.equal(manager.scheduled.scheduleScope,null);
 });
 
 for(const product of ['Note','Flagship'])for(const physical of [true,false]){
   test(product+' '+(physical?'physical':'virtual')+' Manage follows the effective Schedule ledger after restart without dispatch',async()=>{
-    const note=product==='Note',scope=note?(physical?'physical-target':'virtual-boards'):null;
+    const note=product==='Note',journal=note&&!physical?'virtual-board':'installation';
     const id='00000000-0000-4000-8000-000000000011';
     for(const ledger of ['none','note','native','connected']){
       const {manager}=fixture(),held=Promise.withResolvers();
       const hass={connection:{},user:{id:'manage-'+product+'-'+physical+'-'+ledger,is_admin:true},
         callWS:()=>assert.fail('Manage dispatched a change')};
-      manager.workspace={isConnected:true,_hass:hass,session:{entryId:'flagship'},
-        notePlayground:{active:note,canBrowse:true,physicalTarget:physical?{entry_id:'desk-note'}:null}};
+      manager.workspace=selectedWorkspace(note,hass,physical);
       const writer=new ScheduleClient(()=>hass,new Set());
       const client=manager.scheduled.client=new ScheduleClient(()=>hass,new Set());
       client.connected=ledger==='connected';
@@ -101,12 +111,14 @@ for(const product of ['Note','Flagship'])for(const physical of [true,false]){
       }[ledger];
       if(store)store.retain(store.key,record);
       held.resolve();await opening;
-      const pending=ledger==='note'?note&&!physical:ledger!=='none';
+      const pending=ledger!=='none';
       assert.equal(manager.active,pending?'scheduled':'history',ledger);
-      assert.equal(manager.scheduled.noteScheduleScope,scope);
-      assert.equal(manager.scheduled.physicalNoteScheduleEntry,note&&physical?'desk-note':null);
+      const scope=manager.scheduled.scheduleScope;
+      assert.ok(Object.isFrozen(scope));
+      assert.equal(scope.journal,journal);
+      assert.equal(scope.entry,manager.workspace.entryId);
       manager.retire();await manager.open('history');assert.equal(manager.active,'history');
-      assert.deepEqual(ScheduleClient.pendingFor(client,scope),pending?record:null);
+      assert.deepEqual(scheduleRecovery(client)?.original??null,pending?record:null);
       manager.retire();
       if(store)store.forget(store.key,store.pending);
     }
@@ -117,16 +129,13 @@ for(const note of [true,false])test('History delayed open rechecks authority and
   for (const change of ['user','draft','target','owner','retire']){
     const {manager}=fixture(),held=Promise.withResolvers();
     manager.history.workDrain=held.promise;
-    manager.workspace={draft:{},isConnected:true,_hass:{connection:{},user:{id:'first'}},session:{generation:1},notePlayground:{active:note,canBrowse:true,generation:1}};
+    manager.workspace=selectedWorkspace(note,{connection:{},user:{id:'first'}});
     manager.scheduled.client={};
     const opening=manager.open();
     if(change==='user')manager.workspace._hass.user={id:'second'};
     else if(change==='draft')manager.workspace.draft={};
-    else if(change==='target')manager.workspace[note?'notePlayground':'session'].generation++;
-    else if(change==='owner'){
-      const key=note?'notePlayground':'session';
-      manager.workspace[key]={...manager.workspace[key]};
-    }
+    else if(change==='target')manager.workspace.selectedBoard.generation++;
+    else if(change==='owner')manager.workspace.selectedBoard=new SelectedBoardSession(manager.workspace);
     else manager.retire();
     held.resolve();await opening;
     assert.equal(manager.dialog.open,false);

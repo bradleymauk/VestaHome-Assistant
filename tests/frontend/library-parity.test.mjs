@@ -89,5 +89,16 @@ test('Opening Library starts on Graphics like the WPF Library command and resets
     value.library.querySelector=selector=>{if(!controls.has(selector))controls.set(selector,{replaceChildren(){},focus(){this.focused=true;}});return controls.get(selector);};
     value.show=()=>{};value.run=()=>{};
     value.openLibrary();assert.equal(value.view,'boards');assert.equal(value.librarySession,5);assert.deepEqual(value.undo,[]);assert.equal(value.selected,null);assert.equal(controls.get('[data-view="boards"]').focused,true);
+    value.library.open=false;value.library.dataset={};
+    value.run=()=>assert.fail('Direct Rotation must not open a catalog page first');
+    value.switchLibraryView=()=>assert.fail('Direct Rotation must not open a record page first');
+    const activations=[];
+    value.clients=new Map(['Flagship','Note'].map(product=>[product,{product}]));
+    value.rotation={directRotation:true,open:()=>activations.push(value.client.product)};
+    for(const product of value.clients.keys()){
+      value.workspace.draft={product};
+      value.openLibrary();
+    }
+    assert.deepEqual(activations,['Flagship','Note']);
   }finally{if(previous===undefined)delete globalThis.Option;else globalThis.Option=previous;}
 });

@@ -127,6 +127,9 @@ class HistoryInstallation:
     def list_metadata(self):
         return self.repository.list_metadata()
 
+    def read_projection(self, point=None, *, visible_only=False):
+        return self.repository.read_projection(point, visible_only=visible_only)
+
     def get_playground(self):
         """A wholly fresh installation has blank Current before its first write."""
         from .virtual_board_current import blank_flagship, read_flagship

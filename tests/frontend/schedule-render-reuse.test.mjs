@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withRecordDom} from './record-test-dom.mjs';
 import {scheduleRenderFixture} from './schedule-render-fixture.mjs';
-import {ScheduleClient} from '../../custom_components/vestahome/frontend/schedule-panel.js';
-import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from '../../custom_components/vestahome/frontend/note-board-settings.js';
+import {captureScheduleScope,combineSchedules,ScheduleClient} from '../../custom_components/vestahome/frontend/schedule-panel.js';
+import {noteBoardIdentity,VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from '../../custom_components/vestahome/frontend/note-board-settings.js';
 
 const fixture=action=>withRecordDom(async document=>{
   const f=scheduleRenderFixture(document);
@@ -80,16 +80,17 @@ function editScenario(f,product,rotation,connected,{virtual=false,timingOnly=fal
   const ledgerId=board=>connected?board.shared_board:board.entry_id;
   const special=note&&virtual;
   const target=special?(rotation?VIRTUAL_NOTE_PLAYBACK_TARGET_ID:VIRTUAL_NOTE_WORKSPACE_TARGET_ID):ledgerId(original);
+  if(!connected)delete page.collection;
   Object.assign(page,{connected,note:special&&!rotation,targets:boards.map(board=>({id:ledgerId(board),name:board.name,product:board.product}))});
+  if(special&&rotation&&connected)page.note_rotation_available=true;
   if(special&&!rotation)page.targets=[{id:target,name:'Playground Assistant Note',product:'Note'}];
   const row=Object.assign(entry,{target_id:target,content_kind:rotation?'rotation':'board',can_retime:timingOnly,
     private:timingOnly,redacted:timingOnly,can_edit:!timingOnly,own_group:!timingOnly});
   const workspace=panel.workspace;
-  workspace.capabilities.boards=boards.filter(board=>board.product!=='Note');
-  workspace.capabilities.note_boards=boards.filter(board=>board.product==='Note'&&!(special&&board.virtual));
+  workspace.capabilities.boards=boards.filter(board=>!(special&&board.product==='Note'&&board.virtual));
   if(special)workspace.boardSettings={boards:[{entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,product:'Note',visible:true,available:true,virtual:true,name:'Virtual'}]};
   panel.client.connected=connected;
-  if(note&&!virtual)panel.physicalNoteScheduleEntry=original.entry_id;
+  if(note&&!virtual)panel.scheduleScope=captureScheduleScope(original);
   const frame=note?blankFrame(3,15):blankFrame(6,22);
   const message=rotation?{kind:'rotation',version:1,definition:note?{product,version:2}:{version:1}}
     :note&&!virtual?{kind:'board',product,version:1,frame}:frame;
@@ -121,6 +122,7 @@ for(const product of ['Flagship','Note'])for(const rotation of [false,true])for(
     assert.equal(f.writes.length,permitted?1:0);
     if(permitted){
       assert.equal(f.writes[0].op,'edit');
+      assert.equal(Object.hasOwn(f.writes[0],'confirmed'),connected);
       assert.equal(f.writes[0].definition.target_id,picker.value);
     }
   }));
@@ -130,9 +132,7 @@ for(const product of ['Flagship','Note'])for(const rotation of [false,true])for(
     workspace._hass.user={is_admin:true,id:'operator'};
     f.adopt();
     const {row,original,other,picker,ledgerId}=editScenario(f,product,rotation,connected);
-    const session={entryId:original.entry_id,state};
-    if(product==='Note')workspace.notePlayground={physicalSession:session};
-    else workspace.session=session;
+    workspace.session={entryId:original.entry_id,state};
     await panel.editEntry(row);
     assert.ok(panel.edit.open);
     state.readback_status='pending';
@@ -168,6 +168,34 @@ for(const product of ['Flagship','Note'])for(const rotation of [false,true])for(
     assert.deepEqual(Object.keys(f.writes[0].definition).sort(),['local','repeat','target_id']);
   }));
 }
+
+test('First virtual Rotation creation uses the visible reviewed target without an existing edit grant',()=>fixture(async f=>{
+  const {panel}=f,{target}=editScenario(f,'Note',true,true,{virtual:true});
+  panel.page.entries=[];
+  panel.page.note_rotation_available=false;
+  const message={kind:'rotation',version:1,definition:{product:'Note',version:2}};
+  await panel.createCapturedInline({target_id:target,message,local:'2027-01-01T12:00',repeat:'once',options:{}},()=>{});
+  assert.deepEqual(f.writes.map(change=>[change.op,change.definition.target_id]),[['create',target]]);
+}));
+
+test('Visible Playground metadata cannot grant a Rotation edit, but a verified physical alternative remains usable',()=>fixture(async f=>{
+  const {panel}=f,{row,picker,other,ledgerId}=editScenario(f,'Note',true,true,{virtual:true});
+  panel.page.note_rotation_available=false;
+  await panel.editEntry(row);
+  assert.deepEqual(picker.options.map(option=>option.value),[ledgerId(other)]);
+  picker.value=ledgerId(other);
+  await panel.save();
+  assert.deepEqual(f.writes.map(change=>change.definition.target_id),[ledgerId(other)]);
+}));
+
+test('A virtual Rotation edit loses its destination when availability disappears before Save',()=>fixture(async f=>{
+  const {panel}=f,{row}=editScenario(f,'Note',true,true,{virtual:true});
+  await panel.editEntry(row);
+  delete panel.page.note_rotation_available;
+  await panel.save();
+  assert.deepEqual(f.writes,[]);
+  assert.equal(panel.edit.open,true);
+}));
 
 test('Authorized physical Note Rotation can move to Playground, with visibility rechecked at Save',()=>fixture(async f=>{
   const {panel}=f,{row,picker}=editScenario(f,'Note',true,true);
@@ -284,7 +312,8 @@ for(const changed of ['unrelated','content','timing','no-proof'])test('Virtual N
     assert.equal(request.op,'list');return {payload:JSON.stringify(reply)};
   };
   panel.client=new ScheduleClient(()=>hass,new Set(['Blank']));
-  panel.noteMode=true;panel.noteScheduleScope='virtual-boards';
+  panel.workspace.notePlayground={available:true};
+  panel.scheduleScope=captureScheduleScope(noteBoardIdentity());
   await panel.refresh();
   const original=panel.page;
   prepareEditor(panel);
@@ -464,7 +493,7 @@ test('Schedule edit marks the current row action only after a verified response'
   const {panel,host}=f,id=panel.page.entries[0].id;
   const definition={target_id:'target-a',local:'2027-01-01T12:00',repeat:'daily',message:blankFrame(6,22)};
   panel.workspace.capabilities.boards=[{entry_id:'target-a',name:'Synthetic board'}];
-  panel.page.connected=false;
+  panel.page.connected=panel.client.connected=false;delete panel.page.collection;
   let adopted;
   panel.adopt=page=>{adopted=page;};
   prepareEditor(panel);
@@ -581,8 +610,7 @@ test('A revised selected schedule refills its preview independently of later obs
 }));
 
 test('A revised selected Note schedule uses the same automatic preview refill',()=>fixture(async f=>{
-  f.panel.noteMode=true;
-  f.panel.noteScheduleScope='virtual-boards';
+  f.panel.scheduleScope=captureScheduleScope(noteBoardIdentity());
   const entry={...f.page.entries[0],target_id:'note-target'};
   const notePage={note:true,state:'ready',generation:1,store_id:'note-target',
     entries:[entry],targets:[{id:'note-target',name:'Note'}]};
@@ -607,8 +635,8 @@ test('A revised selected Note schedule uses the same automatic preview refill',(
 for(const product of ['Flagship','Note'])test(product+' Schedule interleaves kinds by local due time and cancels only the selected rows',()=>fixture(async f=>{
   const {panel,host}=f;
   if(product==='Note'){
-    panel.noteMode=true;panel.noteScheduleScope='physical-target';panel.physicalNoteScheduleEntry='physical';
-    panel.workspace.capabilities.note_boards=[{entry_id:'physical',product:'Note',shared_board:'target-a'}];
+    panel.scheduleScope=captureScheduleScope({product:'Note',entry_id:'physical'});
+    panel.workspace.capabilities.boards=[{entry_id:'physical',product:'Note',shared_board:'target-a'}];
   }
   const entries=panel.page.entries.slice(0,4).map((row,i)=>Object.freeze({...row,target_id:'target-a',
     local:'2027-01-01T'+['11:00','09:00','10:00','12:00'][i],content_kind:i<2?'board':'rotation',
@@ -631,17 +659,22 @@ for(const product of ['Flagship','Note'])test(product+' Schedule interleaves kin
   assert.deepEqual(host.children.map(row=>row.dataset.identity),expected.slice(2).map(row=>row.id));
 }));
 
-test('Note Manage shows Boards and Rotations together and cancels through their reviewed scope',()=>fixture(async f=>{
+for(const product of ['Note','Flagship'])test(product+' Manage combines all authorized targets, preserves private placeholders and cancels through the reviewed journal',()=>fixture(async f=>{
   const shared=structuredClone(f.panel.page),rotation=shared.entries[0];
   rotation.target_id=VIRTUAL_NOTE_PLAYBACK_TARGET_ID;rotation.content_kind='rotation';
   const board={...shared.entries[1],target_id:'note-target',content_kind:'board'};
-  const boardScope={note:true,state:'ready',generation:1,store_id:'note-target',entries:[board],targets:[{id:'note-target',name:'Note'}]};
-  f.panel.noteMode=true;
-  f.panel.noteScheduleScope='virtual-boards';
-  f.panel.client.list=async({note})=>note?boardScope:{...shared,entries:shared.entries.filter(row=>!f.writes.some(change=>change.id===row.id))};
+  const timing={...shared.entries[2],redacted:true,private:true,can_edit:false,can_cancel:false};
+  const other=shared.entries[3];
+  shared.entries=[rotation,timing,other];
+  const boardScope={note:true,state:'ready',collection:shared.collection,policy_revision:shared.policy_revision,
+    generation:1,store_id:'note-target',entries:[board],targets:[{id:'note-target',name:'Note'}]};
+  f.panel.workspace.notePlayground={available:true};
+  f.panel.scheduleScope=captureScheduleScope(product==='Note'?noteBoardIdentity():{entry_id:'flagship',product});
+  f.panel.client.list=async({includeVirtual})=>{assert.equal(includeVirtual,true);return combineSchedules(boardScope,{...shared,entries:shared.entries.filter(row=>!f.writes.some(change=>change.id===row.id))});};
   await f.panel.refresh();
-  assert.deepEqual(f.panel.page.entries,[rotation,board]);
-  assert.equal(f.host.children.length,2);
+  assert.deepEqual(f.panel.page.entries,[rotation,board,timing,other]);
+  assert.equal(f.host.children.length,4);
+  assert.equal(action(f.host.children[2],'delete').disabled,true);
   assert.equal(f.panel.dialog.querySelector('.note-schedule-kind'),null);
   await f.panel.cancelEntries([shared.entries[1]]);
   await f.panel.cancelEntries([rotation,board]);
@@ -651,7 +684,74 @@ test('Note Manage shows Boards and Rotations together and cancels through their 
   assert.equal(f.writes[0].id,rotation.id);
   assert.equal(f.writes[0].store_id,shared.store_id);
   assert.equal(f.writes[0].confirmed,true);
-  assert.equal(f.host.children.length,1);
+  assert.equal(f.host.children.length,3);
+}));
+
+for(const product of ['Flagship','Note'])test(product+' Manage keeps its initial native Schedule observation valid while its own transport is busy',()=>fixture(async({panel})=>{
+  const hass=panel.workspace._hass,store=crypto.randomUUID();
+  panel.workspace.isConnected=true;
+  panel.workspace.notePlayground={available:true};
+  hass.user={id:'native-observation',is_admin:true};
+  let reads=0;
+  hass.callWS=async wire=>{
+    if(wire.action==='status')return {shared_execution:false};
+    const request=JSON.parse(wire.payload);
+    assert.equal(request.op,'list');
+    const result=request.product==='Note'
+      ?{revision:4,entries:[],visible:true,target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID}
+      :{state:'ready',store_id:store,generation:String(++reads),entries:[],
+        quiet:{enabled:false,periods:Array.from({length:7},()=>({enabled:false,start:'22:00',end:'07:00'}))}};
+    return {payload:JSON.stringify(result)};
+  };
+  panel.client=new ScheduleClient(()=>hass,new Set(['Blank']));
+  panel.scheduleScope=captureScheduleScope(product==='Note'?noteBoardIdentity():{product,entry_id:'native'});
+  await panel.refresh();
+  assert.equal(panel.page.generation,'1');
+  panel.client.busy=true;
+  assert.equal(panel.observe(),undefined);
+  panel.client.busy=false;
+  await panel.observe();
+  assert.equal(panel.readFailed,false);
+  assert.equal(panel.page.generation,'2');
+  assert.equal(reads,2);
+}));
+
+for(const product of ['Flagship','Note'])test(product+' restarted mixed Schedule checks only the reviewed journal and keeps the other original',()=>fixture(async({panel})=>{
+  const boardId=crypto.randomUUID(),localId=crypto.randomUUID(),store=crypto.randomUUID(),calls=[];
+  const hass=panel.workspace._hass;
+  let statusReads=0;
+  panel.workspace.notePlayground={available:true};
+  hass.user={id:'mixed-restart'+product,is_admin:true};
+  hass.callWS=async wire=>{
+    if(wire.action==='status'){statusReads++;return {shared_execution:false};}
+    const request=JSON.parse(wire.payload),board=request.product==='Note';
+    calls.push([request.op,board?request.operation:request.request?.request_id]);
+    assert.ok(['list','original'].includes(request.op),'Recovery cannot resend');
+    const result=board?{revision:4,receipt:null,entries:[],visible:true,target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID}
+      :{state:'ready',store_id:store,generation:'7',operation_id:localId,original_outcome:'committed',entries:[],
+        quiet:{enabled:false,periods:Array.from({length:7},()=>({enabled:false,start:'22:00',end:'07:00'}))}};
+    return {payload:JSON.stringify(result)};
+  };
+  const first=new ScheduleClient(()=>hass,new Set(['Blank']));
+  first.noteOriginals.retain(first.noteOriginals.key,{request_id:boardId,revision:4});
+  first.localOriginals.retain(first.localOriginals.key,{op:'quiet',request_id:localId,store_id:store,fingerprint:'a'.repeat(64)});
+  panel.client=new ScheduleClient(()=>hass,new Set(['Blank']));
+  panel.scheduleScope=captureScheduleScope(product==='Note'?noteBoardIdentity():{product,entry_id:'native'});
+  await panel.refresh();
+  assert.equal(statusReads,1);
+  assert.equal(panel.schedulePending.request_id,boardId);
+  await panel.run(()=>panel.reconcileScheduleOriginal());
+  assert.equal(panel.page.originalMissing,boardId);
+  assert.equal(panel.q('[data-review-original]').hidden,false);
+  panel.ask('acknowledge_original');
+  assert.equal(panel.confirm.open,true);
+  await panel.confirmChoice();
+  assert.equal(panel.page.originalMissing,undefined);
+  assert.equal(panel.schedulePending.request_id,localId);
+  assert.equal(panel.q('[data-review-original]').hidden,true);
+  await panel.run(()=>panel.reconcileScheduleOriginal());
+  assert.equal(panel.schedulePending,null);
+  assert.deepEqual(calls.filter(([op])=>op!=='list'),[['original',boardId],['original',boardId],['original',localId]]);
 }));
 
 test('Reordering rows rebinds keyboard indices without changing selected identity',()=>fixture(async f=>{

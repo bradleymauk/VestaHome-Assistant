@@ -7,7 +7,6 @@ import hashlib
 import json
 import sqlite3
 from collections import deque
-from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import fields, replace
 from threading import Lock
@@ -134,13 +133,11 @@ class ConnectedLibraryRepository(CatalogRepository):
             return ("library", "note_library")
         return ("note_library",) if records.product_scope == "Note" else ("library",)
 
-    @contextmanager
-    def note_scope(self):
-        scope = _product_scope.set("Note")
-        try:
-            yield
-        finally:
-            _product_scope.reset(scope)
+    def board_scope(self, product):
+        """Bind the same namespace for reads, mutations and their original receipts."""
+        if product not in ("Flagship", "Note"):
+            raise LibraryError("invalid_product")
+        return _product_scope.set(product)
 
     def create_fresh(self):
         """Explicit fresh-file operation only; never used as a startup fallback."""
@@ -541,30 +538,6 @@ class ConnectedLibraryRepository(CatalogRepository):
                     if command == "purge"
                     else catalog.linked(arguments["identity"], metadata_only=True) is None
                 )
-            elif include_category_delta and command == "delete_category":
-                single_board = arguments["disposition"] == "keep" and not any(
-                    catalog.get(asset.identity).category_id == arguments["identity"]
-                    or (
-                        (replacement := catalog.get(asset.identity).replacement_id) is not None
-                        and catalog.connection.execute(
-                            "SELECT 1 FROM items WHERE id=? AND category_id=? AND trashed=0",
-                            (replacement, arguments["identity"]),
-                        ).fetchone()
-                        is not None
-                    )
-                    for asset in catalog.catalog.assets
-                )
-                if single_board and catalog.records.products:
-                    # The receipt covers both products. A product-scoped baseline
-                    # cannot prove the mixed affected count.
-                    single_board = (
-                        catalog.connection.execute(
-                            "SELECT 1 FROM main.items WHERE category_id=? AND trashed=0 "
-                            "AND device_type<>? LIMIT 1",
-                            (arguments["identity"], catalog.records.product_scope),
-                        ).fetchone()
-                        is None
-                    )
             # Renaming a replacement can remove its link and restore the bundled
             # original. Capture isolation before mutation so those side effects
             # cannot be mistaken for a single-record peer change afterward.
@@ -734,7 +707,7 @@ class ConnectedLibraryRepository(CatalogRepository):
                         outcome,
                         command,
                         arguments,
-                        single_board,
+                        commands.category_members,
                         commands.rotation_category_counts,
                     )
             return outcome
@@ -823,13 +796,12 @@ class ConnectedLibraryRepository(CatalogRepository):
                     return self._query(catalog, access, request)
             return self._query(catalog, access, request)
 
-        if request.get("product") == "Note":
-            scope = getattr(self, "note_scope", None)
-            if not callable(scope):
-                raise LibraryError("unsupported_connected_library")
-            with scope():
-                return self._transaction(read, access=access)
-        return self._transaction(read, access=access)
+        product = request.get("product", _product_scope.get())
+        # Cross-product tag queries use explicit main tables and their own visibility predicate.
+        if product == "All" and request["op"].startswith("metadata_"):
+            return self._transaction(read, access=access)
+        with self.board_scope(product):
+            return self._transaction(read, access=access)
 
     def _board_details(
         self, catalog, access, identities, generation, encode=None, *, metadata_only=False
@@ -1091,7 +1063,7 @@ class ConnectedLibraryRepository(CatalogRepository):
         if request.get("rotation_sources"):
             from .rotation_queries import blank_source_projection
 
-            blank = blank_source_projection(catalog)
+            blank = blank_source_projection(catalog, product=catalog.records.product_scope)
             if blank["generation"] != result["generation"]:
                 raise LibraryError("stale_generation")
             result["rotation_blank"] = blank

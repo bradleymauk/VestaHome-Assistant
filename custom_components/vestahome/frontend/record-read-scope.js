@@ -21,14 +21,14 @@ export function isPresentationAttached(owner,dialog){
 // Board reads can outlive a tab or expander without losing transport authority.
 // Only the view that requested them may adopt their rows or preview.
 export function captureBoardView(owner){
-  const {workspace,library,view,librarySession,viewTransition,boardNavigation}=owner;
+  const {workspace,library,view,librarySession,viewTransition,client}=owner;
   const section=owner.recordRotations?.section;
   const navigationRevision=owner.recordRotations?.navigationRevision;
   const rotationActive=owner.rotation?.active;
   const rotationSection=owner.rotation?.rotationsNav?.open;
   const currentAuthority=captureBrowserAuthority(workspace._hass);
   return ()=>workspace===owner.workspace&&library===owner.library&&view===owner.view
-    &&librarySession===owner.librarySession&&viewTransition===owner.viewTransition&&boardNavigation===owner.boardNavigation
+    &&librarySession===owner.librarySession&&viewTransition===owner.viewTransition&&client===owner.client
     &&section===owner.recordRotations?.section&&navigationRevision===owner.recordRotations?.navigationRevision
     &&rotationActive===owner.rotation?.active
     &&rotationSection===owner.rotation?.rotationsNav?.open
@@ -38,11 +38,11 @@ export function captureBoardView(owner){
 // Product-scoped originals stay with the client that submitted the command.
 // Category writes explicitly use the shared catalog client even from Note.
 export function activeLibraryClient(owner){
-  return owner.boardNavigation?.client??owner.client;
+  return owner.capture?.client??owner.client;
 }
 
 export function libraryRecoveryClient(owner){
-  const active=activeLibraryClient(owner),catalog=owner.client;
+  const active=activeLibraryClient(owner),catalog=owner.catalogClient??owner.client;
   // An outstanding Board or Rotation never crosses products. Only a shared
   // category operation can require the catalog lane while Note is visible.
   if(active!==catalog&&!active.unresolved&&catalog.unresolved

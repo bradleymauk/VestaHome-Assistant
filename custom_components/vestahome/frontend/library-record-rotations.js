@@ -50,11 +50,9 @@ export class LibraryRecordRotations{
     button.onclick=()=>this.selectSection(this.section===section?(section==='boards'?'rotations':'boards'):section,{waitForPreview:false});
     return button;
   }
-  get boardProjection(){return this.owner.boardNavigation;}
-  get boards(){return this.boardProjection??this.owner;}
-  get client(){return this.boards.client;}
+  get client(){return this.owner.client;}
   get view(){return this.owner.view;}
-  get pageScope(){return this.boards.pageScope;}
+  get pageScope(){return this.owner.pageScope;}
   get saved(){return (this.view??this.owner.view)==='saved';}
   active(){return (this.client??this.owner.client).owned&&(this.saved||(this.view??this.owner.view)==='deleted')&&this.owner.library.open&&this.workspace.isConnected;}
   resetNavigation(){const resetScroll=captureLibraryListScroll(this.list,false);this.navigationRevision++;this.section='boards';this.category='';this.pendingCategory=null;this.clear();resetScroll();}
@@ -138,7 +136,7 @@ export class LibraryRecordRotations{
       owner.recordSelectionReads?.retire();
       owner.cancelLibraryHover?.();
       this.navigationRevision++;
-      (this.boardProjection??owner).clearSelection();
+      owner.clearSelection();
       this.selection.clear();this.anchor=null;this.section=section;this.sync();
       if(valid)return section==='boards'?this.refreshRecordBoards(valid):this.openCatalog({waitForPreview:false});
       const boards=this.pageScope,rotations=this.scope;
@@ -146,9 +144,8 @@ export class LibraryRecordRotations{
         ||boards.authority.collection!==rotations.collection||boards.authority.policy_revision!==rotations.policyRevision);
       if(section==='rotations'&&(!rotations||differentScope))
         return this.openCatalog({waitForPreview});
-      if(section==='boards'&&(this.boardProjection||differentScope))
-        return this.boardProjection?this.refreshRecordBoards()
-          :owner.run(owner.library,check=>this.refreshRecordBoards(check),{readOnly:true});
+      if(section==='boards'&&differentScope)
+        return owner.run(owner.library,check=>this.refreshRecordBoards(check),{readOnly:true});
       if(section==='rotations'){if(!this.payloads.size)return this.loadWindow(0,LIBRARY_RECORD_INITIAL_PREVIEW_COUNT);this.scroll();}
     };
     if(owner.working){
@@ -162,15 +159,12 @@ export class LibraryRecordRotations{
     return navigate();
   }
   refreshRecordBoards(valid){
-    const projection=this.boardProjection;
-    return projection?projection.refresh(this.view,projection.category):this.owner.navigateLibraryItems(valid);
+    return this.owner.navigateLibraryItems(valid);
   }
   refreshRecordProjection(valid,recovered){
     if(this.section==='rotations'&&this.pageScope?.authority)
       return this.openCatalog({waitForPreview:false});
-    if(!this.boardProjection)
-      return this.owner.items(null,valid,0,{reason:recovered?'receipt-recovery':'mutation-fallback'});
-    return this.refreshRecordBoards(valid);
+    return this.owner.items(null,valid,0,{reason:recovered?'receipt-recovery':'mutation-fallback'});
   }
   openCatalog({waitForPreview=true,refill=false}={}){
     const owner=this.owner,epoch=this.epoch,view=this.view??owner.view,client=this.client??owner.client,generation=client.generation;
@@ -754,7 +748,6 @@ export class LibraryRecordRotations{
           await sequence.run(captured,admitted);
           if(owner.bulkSequence===sequence)owner.bulkSequence=null;
         }finally{
-          this.boardProjection?.recoveryControls();
         }
       }catch(error){
         if(!queued&&epoch===owner.epoch&&session===owner.librarySession&&view===(this.view??owner.view)&&category===this.category&&this.active()&&error.code!=='owned_cancelled'){
@@ -890,7 +883,7 @@ export class LibraryRecordRotations{
     for(const [command,button]of [[remove,this.purge],['restore',this.restore]]){const count=this.selectedFor(command).length;button.disabled=actionBusy||!count||count>LIBRARY_SELECTION_LIMIT;}
     if(rotations){const bundled=this.owner.library.querySelector('[data-restore-bundled]');if(bundled)bundled.hidden=true;}
     const view=this.view??this.owner.view,layout=active?view+':'+this.section:view;
-    if(this.layoutMode!==layout){this.layoutMode=layout;this.owner.libraryLayout?.view(view,{showCategories:Boolean(this.boardProjection)||undefined});}
+    if(this.layoutMode!==layout){this.layoutMode=layout;this.owner.libraryLayout?.view(view);}
     if(this.pendingWindow!=null)this.scheduleWindow();
   }
 }

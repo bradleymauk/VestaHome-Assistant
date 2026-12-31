@@ -1,4 +1,4 @@
-import {libraryError,readLibraryBoardPage,walkLibraryBoardPages} from './library-client.js';
+import {hasBoardLifecyclePermissions,libraryError,readLibraryBoardPage,walkLibraryBoardPages} from './library-client.js';
 import {beginLibraryTiming} from './library-timing.js';
 import {captureLibraryBoardViewport} from './library-layout.js';
 import {libraryReadFailure} from './record-read-scope.js';
@@ -76,12 +76,16 @@ export function projectBoardRemovalCounts(categories,byCategory,generation,comma
   return {...categories,entries,counts,generation};
 }
 
+// Sparse display rows may omit permissions. Only post-commit projection can
+// use them: dispatch still requires verifyBoardSelection and a live allow.
+const permitsProjection=(row,permission)=>!Object.hasOwn(row,permission)||row[permission]===true;
+
 // Single and batch receipts have different wire shapes. Single lifecycle writes
 // always prove exactly one reviewed row, even when Purge returns no reference.
 function projectSingleBoardRemoval({command,args,result,page,categories,rows,product,savedId}){
   const prior=rows.find(row=>row.id===args?.identity&&row.revision===args?.revision);
   const delta=result?.delta,deleting=command==='delete',purging=command==='purge';
-  if(!prior||prior.is_original!==false||prior['can_'+command]===false||!counter(prior.revision)
+  if(!prior||prior.is_original!==false||!permitsProjection(prior,'can_'+command)||!counter(prior.revision)
     ||!delta||delta.format!==1||delta.collection!==page.collection||delta.policy_revision!==page.revision
     ||delta.base_generation!==page.generation||delta.generation!==result.generation||delta.category_order!==null
     ||!counter(result.generation)||!counter(page.generation)||BigInt(result.generation)!==BigInt(page.generation)+1n
@@ -107,8 +111,9 @@ export function projectBoardRemovalWindow(input){
   if(!isBoardRemovalBatch(command))return null;
   const delta=result?.delta,deleting=command==='delete_selected',purging=command==='purge_selected';
   const proof=purging?delta?.removed:delta?.entries;
-  const pruned=deleting&&savedId&&delta&&Object.hasOwn(delta,'rotations');
-  if(pruned&&(!Array.isArray(delta.rotations)||!delta.rotations.length||delta.rotations.length>32))return null;
+  const pruned=deleting&&delta&&Object.hasOwn(delta,'rotations');
+  if(pruned&&(!Array.isArray(delta.rotations)||!delta.rotations.length||delta.rotations.length>32
+    ||delta.rotations.some(row=>!row?.id||!counter(row.revision))))return null;
   if(!delta||!Array.isArray(args?.identities)||!Array.isArray(args.revisions)||args.revisions.length!==args.identities.length
     ||!counter(result.generation)||!counter(page.generation)||result.status!=='committed'
     ||BigInt(result.generation)!==BigInt(page.generation)+1n||result.references?.length!==0
@@ -126,7 +131,7 @@ export function projectBoardRemovalWindow(input){
   for(const entry of proof){
     if(purging&&(!Array.isArray(entry)||entry.length!==2))return null;
     const id=purging?entry[0]:entry?.id,revision=purging?entry[1]:entry?.revision,prior=visible.get(id);
-    if(!prior||!selected.has(id)||prior.revision!==selected.get(id)||(prior[permission]!==true&&(!savedId||prior[permission]!==undefined))||prior.is_original!==false
+    if(!prior||!selected.has(id)||prior.revision!==selected.get(id)||!permitsProjection(prior,permission)||prior.is_original!==false
       ||!counter(prior.revision)||!counter(revision)||BigInt(revision)!==BigInt(prior.revision)+(purging?0n:1n))return null;
     if(!purging){
       if(!validLifecycleEntry(entry,prior,deleting,product)||positions.has(entry.position))return null;
@@ -234,7 +239,6 @@ export async function readBulkBoardSelection(client,scope,filters,check,policy,t
   },page=>{
     for(const row of page.entries){
       if(entries.length>=LIBRARY_SELECTION_LIMIT)throw libraryError('bulk_selection_limit');
-      for(const action of ['delete','restore','purge'])if(typeof row['can_'+action]!=='boolean')throw libraryError('invalid_library_response');
       entries.push(row);
       missing?.delete(row.id);
     }
@@ -315,7 +319,7 @@ export async function verifiedBulkBoardProjection(api,scope,filters,expected,com
     ||context.category_id!==filters.category_id||context.trashed!==filters.trashed
     ||Boolean(context.recent)!==Boolean(filters.recent)||Boolean(context.users_only)!==Boolean(filters.users_only))return null;
   const rows=new Map(page.map(row=>[row.id,row]));
-  if(rows.size!==page.length||expected.some(row=>!rows.has(row.id)||rows.get(row.id).is_original!==false||['delete','restore','purge'].some(action=>typeof rows.get(row.id)['can_'+action]!=='boolean')))return null;
+  if(rows.size!==page.length||expected.some(row=>!rows.has(row.id)||rows.get(row.id).is_original!==false||!hasBoardLifecyclePermissions(rows.get(row.id))))return null;
   const policy=livePolicy??bulkScope(await api.client.ownedPolicy(false,check,'validation-policy'));check();
   if(!sameAuthority(policy,scope))throw libraryError('connected_unauthorized');
   if(policy.generation!==scope.generation)throw libraryError('stale_generation');

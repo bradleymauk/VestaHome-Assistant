@@ -208,14 +208,14 @@ class LibraryRecords:
     def name_namespace(self):
         return ()
 
-    def existing_name_keys(self, keys):
+    def existing_name_keys(self, keys, product):
         """Probe a bounded candidate block inside the caller's transaction."""
         lookup = _name_probe_keys(keys)
         rows = self.connection.execute(
-            "SELECT DISTINCT name_key FROM items WHERE trashed=0 AND device_type='Flagship' AND name_key IN ("
+            "SELECT DISTINCT name_key FROM items WHERE trashed=0 AND device_type=? AND name_key IN ("
             + ",".join("?" for _ in lookup)
             + ")",
-            tuple(lookup),
+            (product, *lookup),
         ).fetchall()
         return frozenset(lookup[row[0]] for row in rows)
 
@@ -364,29 +364,25 @@ class LibraryRecords:
             "SELECT count(*) FROM items WHERE category_id=? AND trashed=0", (identity,)
         ).fetchone()[0]
 
-    def retire_members(self, category, disposition, timestamp):
-        if disposition in {"keep", "delete"}:
-            for (identity,) in self.connection.execute(
-                "SELECT id FROM items WHERE id=? AND category_id=? AND trashed=0",
-                (str(BLANK_SOURCE_ID), category.id),
-            ):
-                mutable_board_identity(identity)
+    def retire_members(self, category, disposition, timestamp, saved):
+        if str(BLANK_SOURCE_ID) in saved:
+            raise LibraryError("protected_name")
         if disposition == "keep":
-            self.connection.execute(
+            changed = self.connection.execute(
                 "UPDATE main.items SET category_id=?,revision=revision+1 WHERE category_id=? AND trashed=0",
                 (SAVED_CATEGORY_ID, category.id),
             )
-        elif disposition == "delete":
+        else:
             from .rotation_records import remove_source
 
-            for (identity,) in self.connection.execute(
-                "SELECT id FROM items WHERE category_id=? AND trashed=0", (category.id,)
-            ).fetchall():
+            for identity in saved:
                 remove_source(self, identity)
-            self.connection.execute(
+            changed = self.connection.execute(
                 "UPDATE main.items SET trashed=1,revision=revision+1,deleted_utc=?,deleted_category_name=? WHERE category_id=? AND trashed=0",
                 (timestamp, category.name, category.id),
             )
+        if changed.rowcount != len(saved):
+            raise LibraryError("stale_generation")
 
     def deactivate_category(self, category):
         position = self.connection.execute(
@@ -431,17 +427,3 @@ class LibraryRecords:
         if row is None:
             raise LibraryError("invalid_order")
         return -row[0], row[1]
-
-    def reorder_items(self, order):
-        for identity in order:
-            mutable_board_identity(identity)
-        highest = self.connection.execute(
-            "UPDATE collection SET next_order=next_order+? WHERE singleton=1 RETURNING next_order",
-            (len(order),),
-        ).fetchone()[0]
-        for index, identity in enumerate(order):
-            self.connection.execute(
-                "UPDATE main.items SET rank=?,revision=revision+1 WHERE id=?",
-                (highest - index, identity),
-            )
-        self.changed = True

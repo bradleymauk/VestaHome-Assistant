@@ -50,6 +50,7 @@ def settle_publication(
     events = dict(activity)
     activity_queued = False
     schedule_settled = False
+    misses = ()
     replaced = None
 
     def attach(connection):
@@ -61,7 +62,7 @@ def settle_publication(
             rotation.attach(connection, history._path)
 
     def commit(connection, state):
-        nonlocal activity_queued, schedule_settled, replaced
+        nonlocal activity_queued, schedule_settled, misses, replaced
         current = write_current(connection, state) if write_current is not None else None
         if replacement is not None:
             replaced = replacement.settle(connection)
@@ -102,7 +103,7 @@ def settle_publication(
             if write_current is None:
                 result = run
         if settle_schedule:
-            schedule.settle(connection, rotation=run if rotation is not None else None)
+            misses = schedule.settle(connection, rotation=run if rotation is not None else None)
             schedule_settled = True
         return result
 
@@ -111,6 +112,8 @@ def settle_publication(
         # can prevent the target gate from retiring the predecessor's clock.
         if replacement is not None:
             replacement.committed = replaced
+        if misses and schedule.on_missed is not None:
+            schedule.on_missed(misses)
         scope = refresh_scope() if callable(refresh_scope) else refresh_scope
         if not activity_queued and not schedule_settled:
             return scope

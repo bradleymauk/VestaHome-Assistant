@@ -105,7 +105,7 @@ for(const mode of ['first-page','closing-policy'])test('Retired rotation History
   reader.request=async request=>{
     if(request.op==='policy'){policies++;if(mode==='closing-policy'&&policies===2)await first.wait();return {collection:f.page.collection,policy_revision:'1'};}
     if(mode==='first-page')await first.wait();
-    return {record:{id:row.identity,revision:row.revision,name:'Retained run'},definition:{version:1,frequency_minutes:5,duration_minutes:10,entries:[entry]},cursor:0,next_cursor:null,total:1,slots:[{slot:0,at_utc:'2026-11-20T12:00:00Z'}]};
+    return {record:{id:row.identity,target:row.target_id,revision:row.revision,name:'Retained run'},definition:{version:1,frequency_minutes:5,duration_minutes:10,entries:[entry]},cursor:0,next_cursor:null,total:1,slots:[{slot:0,at_utc:'2026-11-20T12:00:00Z'}]};
   };
   try{const pending=f.panel.select(row);await first.entered;key(f,0,'ArrowDown');first.release();await pending;assert.equal(f.panel.preview.record.id,f.page.entries[1].id);assert.equal(f.panel.selected.id,f.page.entries[1].id);assert.equal(f.panel.q('[data-preview]').className.includes('rotation-history-preview'),false);assert.equal(f.panel.q('[data-notice]').textContent,'');if(mode==='first-page')assert.equal(policies,1);assert.equal(f.writes.length,0);}finally{f.cleanup();}
 }));
@@ -127,7 +127,7 @@ test('Closing and reopening History coalesces the new preview without letting th
 test('Authorized rotation History renders only its current selection and disposes its carousel on clearing',()=>withRecordDom(async document=>{
   const f=historyRenderFixture(document,2),row=f.page.entries[0];Object.assign(row,{kind:'rotation',revision:'3'});f.panel.workspace.capabilities={display:f.panel.metadata.display};
   const reader=f.panel.mixedHistory=new MixedHistory(f.panel),message={version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))};
-  reader.request=async request=>request.op==='policy'?{collection:f.page.collection,policy_revision:'1'}:{record:{id:row.identity,revision:row.revision,name:'Run'},definition:{version:1,frequency_minutes:5,duration_minutes:10,entries:[{id:f.page.store_id,board:f.page.collection,message,transition:null}]},cursor:0,next_cursor:null,total:1,slots:[{slot:0,at_utc:'2026-11-20T12:00:00Z'}]};
+  reader.request=async request=>request.op==='policy'?{collection:f.page.collection,policy_revision:'1'}:{record:{id:row.identity,target:row.target_id,revision:row.revision,name:'Run'},definition:{version:1,frequency_minutes:5,duration_minutes:10,entries:[{id:f.page.store_id,board:f.page.collection,message,transition:null}]},cursor:0,next_cursor:null,total:1,slots:[{slot:0,at_utc:'2026-11-20T12:00:00Z'}]};
   try{await f.panel.select(row);assert.equal(f.panel.selected,row);assert.equal(f.panel.q('[data-detail]').hidden,false);assert.equal(f.panel.q('[data-notice]').textContent,'');const carousel=f.panel.historyCarousel;assert.ok(carousel);f.panel.clear();assert.equal(carousel.disposed,true);assert.equal(f.panel.historyCarousel,null);assert.equal(f.panel.q('[data-detail]').hidden,true);}finally{f.cleanup();}
 }));
 

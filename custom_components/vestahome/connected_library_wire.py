@@ -298,7 +298,10 @@ def parse(payload):
         required = {"version", "op", "collection"}
         if op == "history_get":
             required |= {"store_id", "revision", "identity"}
-        wire.fields(value, required, {"include_saver", "product"})
+        optional = {"include_saver"}
+        if op == "history_get":
+            optional.add("product")
+        wire.fields(value, required, optional)
         if "product" in value:
             if value["product"] not in ("Flagship", "Note"):
                 raise LibraryError("invalid_operation")
@@ -343,9 +346,12 @@ def parse(payload):
         }
         and "product" in value
     ):
-        if value.pop("product") != "Note":
+        from .schedule_wire import target_journal_for
+
+        if (journal := target_journal_for(value)) is None:
             raise LibraryError("invalid_operation")
-        result["product"] = "Note"
+        del value["product"]
+        result["target_journal"] = journal
     if op in {"prepare", "execute", "direct"}:
         return wire.connected_mutation(
             value,
@@ -795,22 +801,19 @@ def parse(payload):
                 "include_permissions",
                 "include_categories",
                 "observation",
+                "preview_count",
+                "rotation_sources",
             }
         if not note_board:
             optional |= {"presentation", "users_only"}
-            if items:
-                optional |= {
-                    "preview_count",
-                    "rotation_sources",
-                }
         wire.fields(value, {"version", "op"} | product_field, optional)
         include_originals = value.get("include_originals", False)
         if type(include_originals) is not bool or (
             include_originals and (value.get("trashed", False) or value.get("recent", False))
         ):
             raise LibraryError("invalid_page")
-        if include_originals:
-            result["include_originals"] = True
+        if note_board:
+            result["users_only"] = not include_originals
         limit = value.get("limit", 32)
         if type(limit) is not int or not 1 <= limit <= PAGE_SIZE:
             raise LibraryError("invalid_page")
@@ -838,11 +841,8 @@ def parse(payload):
                 raise LibraryError("invalid_page")
             result[key] = part
         result["cursor"] = BoardPageScope.from_request(result).parse_cursor(value.get("cursor"))
-        if note_board and items:
-            if result["include_categories"] and result["cursor"] is not None:
-                raise LibraryError("invalid_page")
-            if not result["include_categories"]:
-                result.pop("include_categories", None)
+        if items and note_board and result["include_categories"] and result["cursor"] is not None:
+            raise LibraryError("invalid_page")
         if items and "observation" in value:
             observation = value["observation"]
             wire.fields(observation, {"collection", "policy_revision"})
@@ -852,8 +852,8 @@ def parse(payload):
                 collection=_identity(observation["collection"]),
                 policy_revision=wire.counter(observation["policy_revision"]),
             )
-        if items and not note_board:
-            presentation = result["presentation"]
+        if items:
+            presentation = note_board or result["presentation"]
             if "preview_count" in value:
                 preview_count = value["preview_count"]
                 if (
@@ -873,9 +873,7 @@ def parse(payload):
                 ):
                     raise LibraryError("invalid_page")
                 result["rotation_sources"] = True
-            if result["include_permissions"] and not presentation:
-                raise LibraryError("invalid_page")
-            if result["include_categories"] and not presentation:
+            if not presentation and (result["include_permissions"] or result["include_categories"]):
                 raise LibraryError("invalid_page")
     else:
         raise LibraryError("invalid_operation")
@@ -918,19 +916,15 @@ def verified_rejection(error, requested, token=None, *, command=None, bound_prep
 def dispatch(repository, authority, actor, payload, fence, attribution=None):
     request = parse(payload)
     op = request.pop("op")
-    if request.get("product") == "Note" and op in {
-        "prepare",
-        "execute",
-        "reconcile",
-        "direct",
-        "reconcile_direct",
-    }:
-        scope = getattr(repository, "note_scope", None)
-        if not callable(scope):
+    if op in {"prepare", "execute", "reconcile", "direct", "reconcile_direct"}:
+        product = request.pop("product", "Flagship")
+        if scope := getattr(repository, "board_scope", None):
+            with scope(product):
+                return _dispatch_request(
+                    repository, authority, actor, op, request, fence, attribution
+                )
+        if product != "Flagship":
             raise LibraryError("unsupported_connected_library")
-        request.pop("product")
-        with scope():
-            return _dispatch_request(repository, authority, actor, op, request, fence, attribution)
     return _dispatch_request(repository, authority, actor, op, request, fence, attribution)
 
 
@@ -1036,15 +1030,9 @@ def _dispatch_request(repository, authority, actor, op, request, fence, attribut
     else:
         from .library_read_timing import query
 
-        product_board_read = request.get("product") == "Note" and op in {
-            "categories",
-            "items",
-            "get",
-            "get_boards",
-            "find_name",
-            "library_peer_delta",
-        }
-        if product_board_read and not callable(getattr(repository, "note_scope", None)):
+        if request.get("product") == "Note" and not callable(
+            getattr(repository, "board_scope", None)
+        ):
             raise LibraryError("unsupported_connected_library")
         read_request = request | {"op": op}
         if op == "get_boards":
@@ -1081,7 +1069,7 @@ def _dispatch_request(repository, authority, actor, op, request, fence, attribut
                 access.check()
                 return encode(op, {"status": "stale"})
             if (
-                not product_board_read
+                request.get("product") != "Note"
                 or op not in {"items", "categories"}
                 or error.code != "stale_page"
             ):
@@ -1130,11 +1118,7 @@ def _dispatch_request(repository, authority, actor, op, request, fence, attribut
                 (attribution.snapshot() or ()) if attribution is not None else (),
                 request["collection"],
             )
-    elif (
-        op == "library_peer_delta"
-        and request.get("product") != "Note"
-        and result["delta"] is not None
-    ):
+    elif op == "library_peer_delta" and result["delta"] is not None:
         from .connected_customization import decorate
 
         decorate(result["delta"], access.verified_roles())

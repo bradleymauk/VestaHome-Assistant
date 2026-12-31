@@ -26,7 +26,7 @@ category key. Startup alone may recover a hot Library journal.
 
 The current candidate starts from a new data directory and fresh pairing.
 Library schema 24 (optimized) holds saved content, source retirements, template
-state and receipts, and owned merge outcomes. Publication schema 16 (optimized)
+state and receipts, and owned merge outcomes. Publication schema 17
 in `publication.sqlite3` holds
 virtual Current, History, Schedule, Rotation execution, publication originals,
 pending Activity, target preferences, startup selection and Board Settings originals.
@@ -64,6 +64,10 @@ Browser and native Rotation Stop use the same execution-mode decision.
 An installation with a Library and no shared provisioning still uses native
 physical execution. Recheck that mode under the target gate and at commit.
 If shared authority becomes required, refuse the old native operation.
+Due work, Publish Now, direct Rotation execution and native status use the
+same Schedule owner. When shared execution is required but no executor is
+available, neither board product may fall back to a local provider. Check
+again at dispatch without blocking settlement of a prior claim.
 
 Schedule shares one short scan across due rows and Rotation clocks. Delivery
 reserves the exact target through settlement. A later timer pass can serve a
@@ -152,6 +156,48 @@ binding can return a hidden Note revision. Both that reply and native hidden
 Note reads substitute a blank frame and omit the profile. Exact original
 review can settle a receipt without restoring content or dispatching a send.
 
+History reads metadata, actor evidence and the typed envelope marker in
+one bounded query. The digest preserves sequence order for metadata and
+ID order for actor and product evidence. Only a detail request loads the
+frame. The virtual snapshot target still selects its own decoder.
+
+TargetRoster describes each coordinator or revisioned snapshot once. The
+catalog, Schedule, History, native actions and Rotation execution use that
+identity with the visibility and permission required for their own operation.
+The reserved calendar identity remains readable while its store is unloaded.
+Execution requires the current store and epoch, even if the ID still matches.
+Native Saved Board and Rotation actions resolve the selected entry through
+the same target review as publication preparation. This review binds the
+actor, collection, settings, product, visibility and coordinator or store.
+It neither projects sibling rooms nor reserves a publication permit. Stop
+keeps the reviewed identity under its own Rotation gate. Catalog reads
+still require the full presentation for the requested format.
+
+The browser decodes both wire collections at the roster boundary. Startup,
+reconnect, Settings, favorites and dashboard discovery consume that view.
+Rotation keeps its explicit destination. It can borrow the selected Current
+stream only for the same target. An alternate virtual snapshot requires its
+own playback identity. Inline Schedule follows the reviewed selection until
+submission. A later selection cannot redirect an admitted operation.
+
+In the browser the selected stream supplies physical Current for either
+board size. The workspace and dashboard use the same health, stale read
+and History capture feedback. Renderers may choose the typed board layout.
+The revisioned virtual snapshot remains a separate transport.
+
+For virtual Rotation schedules the shared page must explicitly permit an
+existing target before edit, retime or Resume. Picker and command validation
+consume the same decision. First creation uses the reviewed target and
+typed definition because an empty page has no existing edit grant.
+
+Only the request that claims a prepared permit can start delivery. Concurrent
+and repeated Execute requests read retained evidence under the same live
+collection check as an explicit original lookup. Board publication can
+resolve an uncertain cached result from its durable receipt. Rotation keeps
+the actor-bound receipt separate from the group-visible run summary. Both
+paths verify the current Library on the worker before handing back retained
+results. A changed collection does not erase the original or retry delivery.
+
 Paired History captures portable target mappings on the HA event loop and
 rejects a changed binding before returning a list or exact frame. The worker
 uses the same product decision as mixed History for both reads. Board and
@@ -190,8 +236,15 @@ the existing reservation with History. Activity and follow-up actions run
 after the confirmed commit. If completion cannot be confirmed, original lookup
 reads the exact outcome without sending again.
 
-Both physical editors in direct and connected mode use `BoardSession` for
-one selected Current stream, manual refresh and pre-dispatch admission.
+The HA workspace has one `SelectedBoardSession`. Startup, picker changes,
+roster reconciliation, Settings reconnect and recovery use that selection.
+It binds the draft and retires the previous observation before switching.
+Both physical products and virtual Flagship share the workspace's one
+`BoardSession` stream. Virtual Note uses revision invalidation and a typed
+snapshot read for that same selection. Only one transport observes Current
+at a time. The Note adapter projects typed frames and delivery-specific
+readback without owning a second stream or draft cache. Copy Live, manual
+refresh and pre-dispatch admission read the selected session.
 The connected adapter prepares a permit and retains the original. The
 direct adapter uses the native publication command. Neither editor forces
 a fresh provider read on acknowledgement. Opening observes cached status without
@@ -211,6 +264,13 @@ and settlement of existing work remain independent.
 
 Fresh Schedule stores are created directly with keyed definition, occurrence, and original rows,
 plus indexes for due candidates and Rotation source retirement.
+Publication schema 17 records the journal scope explicitly on each occurrence.
+One index on journal scope, state and local time serves both journals.
+The ordered row manifest covers that scope as well as the target and
+definition. The executor journal fences each occurrence and durable claim.
+The target journal fences its Current revision and actor-bound originals.
+Neither query membership nor receipt retention is inferred from frame size.
+Use a fresh installation for this schema.
 The scheduler clock governs mutation admission for both products. Missed
 occurrences retain their actual reason through durable readback and Activity.
 Redacted projections omit the reason. Independent missed entries can be
@@ -219,8 +279,13 @@ cannot be edited, retimed or resumed. Automatic handoff carries only a
 `missed_snapshot` flag for this distinction and assigns a separate local
 series reference. Manual publication retains its own admission.
 The HA browser and paired clients use one connected Schedule request owner for
-collection checks and conditional list responses. Its product adapters share the
-Quiet Hours review and keep original lookup independent of live Quiet Hours.
+collection checks, reviewed edits, authority and conditional list responses.
+Both journals enter `ConnectedScheduleHost`, including target requests made
+before executor handoff. Original lookup remains independent of Quiet Hours.
+The native and connected writers call the same occurrence editor to admit
+and apply edits, Resume, cancellation and retiming. The target transaction
+adapter retains the Current revision fence and the executor adapter retains
+the physical claim and per-occurrence revision.
 Native browser requests verify the administrator, scheduler lifetime,
 capability and execution mode at entry, before mutation and before returning
 content. After provisioning, only an exact native Note receipt bound to the
@@ -288,6 +353,20 @@ The browser submits bulk delete, restore and purge through the retained Library
 writer. Each batch binds the reviewed generation and exact row revisions.
 Admission rejects stale selections before reserving a receipt. A lost reply
 uses original lookup without resubmitting the batch.
+
+The browser's Library panel owns one open session, category rail, policy
+subscription and selection for both frame sizes. Opening Library or Save
+binds the draft's client. Each client retains its own pending Board and
+Rotation receipts. A shared category change keeps the catalog receipt.
+Changing views retires the previous read before it can paint. Page cursors
+and batch continuations retain the collection, product and policy evidence
+required by the originating query.
+
+Transition previews belong to the selected board session. Only verified
+Current for that selection can seed the animation. An eligible draft with
+no verified Current uses a local blank frame of its own size. Losing the
+selection retires the preview. Stop remains available during playback.
+
 The Saved Board editor binds its metadata read and confirmation to the visible
 row revision, collection generation, and current authority. A name and
 category edit updates metadata and its original receipt in one transaction,
@@ -309,8 +388,10 @@ boundaries. Metadata and exact reads construct the existing response from the
 same tag rows used by filters. Edits only write changed rows.
 Connected Board category and item reads enter one query planner and catalog
 pager for both products. The catalog pager selects the indexed user-row query
-when the request omits catalog assets. Note's user-row cursor scope and stored
-product predicate are preserved alongside the existing visibility rules. Category
+when the request omits catalog assets. The connected cursor scope always
+contains query kind, category, deletion state and explicit product. The kind
+distinguishes user-only, originals-inclusive and recent ordering independently
+of product. Reject a mismatched scope before reading more rows. Category
 counts ride the same verified generation as their item window, and frame
 previews remain bounded and permission-checked separately.
 Rotation execution uses indexed status and UTC start-time columns generated
@@ -521,6 +602,19 @@ captured identity and revision before showing the frames and rechecks the Save
 submission before returning to the writer. Only frame parsing varies by product. Ownership
 transfer retains the archive's previous owner and uses the existing
 revision-bound, product-scoped receipt and recovery path.
+The installed Library always uses the connected repository. Both status and
+retry require a ready, error-free v2 service before the browser can issue a
+Library request. A fresh installation can still use native board execution
+before enrollment. The separate shared_execution flag controls execution
+only. Lost replies remain attached to their original writer during denial
+or disconnect.
+
+Both products use the same Board page validation, selection and hover reads.
+Saved and Deleted append bounded metadata on scroll or keyboard navigation.
+Boards retains its carousel windows. The server projects previews and the
+typed Rotation blank from the observed page transaction for either product.
+The browser checks that evidence before displaying frames.
+
 Browser Library recovery holds one confirmation against the captured original.
 Library and Category Settings use the same retained v2 writer for mutation
 and outcome lookup. The browser sends the frozen reviewed request once and
@@ -656,7 +750,7 @@ generation in the receipt check, the list, and the user's review. Physical and v
 Note publication also recheck the original after confirmation and settle a late
 verified receipt before allowing dismissal based on Current. The Schedule tables
 in History own occurrences and actor-bound originals in a shared receipt sequence.
-Publication schema 16 (optimized) creates separate Schedule definition, occurrence, and original
+Publication schema 17 creates separate Schedule definition, occurrence, and original
 tables. Occurrences can share immutable frame or Rotation content and options
 across repeat rules and time zones. Claims update the occurrence and
 delete leaves the definition available until its last occurrence is removed.
@@ -689,7 +783,7 @@ evict its oldest member in order. Virtual Note rechecks the same scoped
 selection against Current and the observed Schedule revision before committing.
 Backup and integrity review still validate every definition and original.
 
-Fresh setup creates publication schema 16 (optimized) directly. Virtual Flagship and Note frames use
+Fresh setup creates publication schema 17 directly. Virtual Flagship and Note frames use
 one product-keyed Current table. Board Settings in the same database stores
 appearance and visibility in one target relation for physical Flagship, physical Note,
 virtual Flagship, and virtual Note. The virtual Note target row binds the History and
@@ -907,8 +1001,9 @@ check remains required. Block maps are discarded immediately; no receipt or
 authority cache survives an admission. Library names use str.translate with the
 exact frozen ordinal table, never locale/Unicode uppercasing.
 
-NativeRead shares only overlapping next-publication projections with identical
-captured scope. HA owns the background task; failed/completed waves retire, and
+NativeRead shares overlapping next-publication projections across physical
+and virtual boards with the same captured scope. HA owns the background task.
+Failed or completed waves retire, and
 every waiter checks current scope after completion. A cancelled waiter cannot
 cancel shared work. A wave seals its requested targets after one loop turn,
 before worker submission. A late new target starts fresh work; a single-board
@@ -991,12 +1086,13 @@ redesign remains reverted. No schema or mutation-authority change is introduced.
 
 NativeRead owns native Schedule and status reads. It captures the Library,
 Schedule store, connected owners, bindings, and virtual provider on the loop.
-Calendar and next-publication observations select active SQL occurrences
-for the exact targets before expanding times. Virtual Note checks visibility
-through Current and selects its Board and Rotation occurrences in the same
-Schedule read. The retained Library worker checks connected authority around
-the projection. The loop then rechecks ownership, bindings, and the Note
-visibility epoch. Cancellation retains admission until the worker completes.
+Calendar and next-publication observations select SQL occurrences for the
+exact targets before expanding times. A shared read projects Board and
+Rotation occurrences from both journals. Native entries use Board Settings
+visibility and the embedded Playground uses its Current visibility epoch.
+The retained Library worker checks connected authority around the projection.
+The loop then rechecks ownership, bindings and the captured visibility stamp.
+Cancellation retains admission until the worker completes.
 
 Direct Note and Flagship metadata edits use `rotation_rename` for a new name
 with an optional destination and `rotation_move` for a destination alone.
@@ -2323,6 +2419,15 @@ and Current contracts. [Board Settings](BOARD_SETTINGS.md#paired-virtual-boards)
 describes shared metadata and visibility. Both products load their display frame
 through a separate authorized read on the same paired connection.
 
+On the native browser routes, `websocket._board_request` owns the connection
+lease, user and computer grant for Current, original lookup and explicit send.
+`native_publication.native_request` captures and rechecks the selected owner
+for all three and for trusted script sends and original lookups. Scripts retain
+their origin and physical-only restrictions. Virtual Note uses its revisioned
+snapshot and original journal. Hidden snapshot responses retain the receipt
+with a blank frame and no profile. Configured entries use their coordinator
+and native journal. Original reads never enter publication dispatch.
+
 For Flagship and physical Note, HA resolves the admitted target's coordinator.
 Explicit `target_current` refreshes it. Passive `target_observed` returns its
 retained successful display without a provider refresh. Display invalidation
@@ -2346,6 +2451,11 @@ Its selector may temporarily hold a native entry identity before first execution
 that identity is never sent as a portable publication/schedule target. Explicit
 Publish/Schedule activates targets, refreshes metadata and requires the same native
 entry to resolve uniquely to an admitted portable target before proceeding.
+The format-1 activation catalog cannot prove membership for every product.
+Rotation review therefore checks the selected descriptor and reads
+`target_observed` for either product, including the reserved virtual Note
+target. Acknowledgment compares that same evidence again, including the
+snapshot revision when present, without refreshing hardware.
 Uncertain original operations do not trigger fresh activation or dispatch.
 The scheduler fences new passes and drains its current pass before an atomic ledger
 ownership conversion; no definitions are copied and no second timer is created.
@@ -2912,7 +3022,7 @@ mixed retention preserve execution originals and unknown claims.
 Refresh performs idempotent visibility retention, with exact snapshot digests
 for confirmed deletion. Run points return at most 16 acknowledged occurrences,
 bound to the run revision and offset; repeated sources retain distinct slot IDs.
-Publication schema 16 (optimized) stores Rotation claims and outcomes in rows keyed
+Publication schema 17 stores Rotation claims and outcomes in rows keyed
 by run and slot. History reads the first published slot through a partial index.
 The admitted run records its delivery source, physical or Playground, in both
 the SQLite header and the original fingerprint. History never infers it from
@@ -3220,8 +3330,11 @@ no Cloud API or installed/macOS evidence is introduced here.
 
 The existing approved-computer v2 Library carrier now admits `history_list` and
 `history_get`, governed by the parent's `spec/connected-publication-v2.md`.
-Both use `schema_version` 5 and `capture_schema_version` 4 with a single
-`product` at the envelope level. A Board point repeats the exact list row,
+Both use `schema_version` 5 and `capture_schema_version` 4. Each list reads
+one authorized timeline of at most 30 summaries in one retention pass.
+The product is required on each summary and moves to the envelope on
+Board point reads. Deletion reviews retain their product scope.
+A Board point repeats the remaining fields of the exact list row,
 including `kind`, nullable `rotation_revision`, `target` and publisher fields,
 and adds the frame. An expired point returns only the reviewed scope and status.
 The browser's HA-only mixed projection retains native target keys.
@@ -3257,7 +3370,11 @@ Native Board edit and physical import share configuration admission, room
 capture, receipt lookup and option persistence. Each namespace admits at
 most 256 operation records across entries. Lookup checks every row, binds
 the original to the actor and collection, and checks the entry and receipt
-again after asynchronous work. Each operation validates its own evidence.
+again after asynchronous work. Native edits, visibility, rename and import
+use the same reviewed Library check at the write boundary and before
+returning a result. If the Library changes after commit, the original stays
+in its owning store for lookup without repeating the change. Each operation
+validates its own evidence.
 Import still requires a controller. A settings receipt alone cannot certify
 that native application finished.
 
@@ -3292,9 +3409,14 @@ binding/native coordinator, Quiet Hours, backup and shutdown gate final provider
 admission. Cancellation/lost replies retain outcomes; unknown delivery never gets
 an automatic replacement send. The bounded cache evicts only known terminal
 outcomes and rejects capacity when evidence is uncertain.
-The connected browser and WPF use the same permit and original lookup for
-virtual Note and Flagship. The browser verifies Current separately from the
-publication receipt, so a newer frame cannot change the original outcome.
+The browser's selected session binds one `BoardPublication` to the target.
+Physical targets use the roster's publication mode. Virtual targets use the
+installation's shared execution flag. Connected execution requires a verified
+target, even with a working native stream. A missing binding cannot downgrade
+the operation to direct delivery. Both sizes share permit preparation and
+original receipt validation. Virtual Note additionally supplies its snapshot
+revision. The browser verifies Current separately from the publication receipt,
+so a newer frame cannot change the original outcome.
 Standalone HA publication uses the native target lifecycle fence. Virtual Note
 keeps HA-admin authentication and an actor-bound revision receipt. When shared
 execution takes ownership, the native endpoint can still recover that original.
@@ -3542,13 +3664,13 @@ The Local API setup verifier reads the declared Flagship or Note geometry using
 the same private HA session. Read-only verification has no registration or
 publication side effects. Physical Note registration and shared profile
 admission remain separate from this verification step.
-In direct HA mode, a visible physical Note can publish now or use the native
+In direct HA mode, a visible physical board can publish now or use the native
 Schedule ledger with its config-entry ID. The same browser administrator,
 target, visibility, Quiet Hours, and delivery checks used by the native
 publication path apply. Captured Note schedules keep their typed frame and
 validated transition options. A Schedule recovery request reads the retained
-operation outcome without replaying the action. In shared execution mode, the
-Note needs a verified portable binding and uses the shared command and receipt
+operation outcome without replaying the action. In shared execution mode, each
+physical board needs a verified portable binding and uses the shared command and receipt
 paths. The workspace explains a missing binding next to its publication controls.
 `shared_settings_store.py` explicitly creates only a fresh private participant,
 atomically commits complete revision-CAS settings and actor-bound original receipts,
@@ -3756,9 +3878,11 @@ preview slot so a held frame reply cannot block category or row reads.
 Both gallery products use the bounded Board frame request and exact
 point backfill. A retired window cannot request or publish backfill.
 Gallery category navigation paints verified metadata and counts before issuing
-frame requests. A Rotation Board observation includes the immutable blank
-source and excluded catalog identity in the same authorized transaction as the
-counts and rows. A scoped fallback keeps Board frames out of navigation.
+frame requests. The Rotation picker admits the immutable blank source with
+the counts and rows. Flagship reads catalog exclusions with its observation.
+Note excludes Color Field in the query and creates the blank locally with
+the product, generation and policy revision used to validate the page.
+A scoped fallback keeps Board frames out of navigation.
 An applicable Board move or rename delta advances the Rotation source window
 and its unchanged blank record together. Referenced draft sources still pass
 their own visibility checks before the projection is published.
@@ -4911,7 +5035,7 @@ Native History mutations use the same commit fence as connected History.
 Deletion rechecks the administrator before SQLite commit, and
 initialization rechecks before reserving a new store. Read-only original
 lookup leaves the commit permit unused.
-Fresh publication schema 16 (optimized) includes bounded deletion receipts
+Fresh publication schema 17 includes bounded deletion receipts
 and integrity checks. Unsupported History stores remain untouched. There is
 no History upgrade command. HISTORY_DESIGN.md owns the format,
 uncertain-reply rules and installed acceptance limits.

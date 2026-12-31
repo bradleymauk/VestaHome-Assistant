@@ -1,23 +1,42 @@
 """Disposable shared Library authority for desktop acceptance cases."""
 
+import json
+from types import SimpleNamespace
 from uuid import uuid4
 
+from custom_components.vestahome.connected_library_host import ConnectedLibraryHost
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
 from custom_components.vestahome.domain.rotation_json import to_data
 from custom_components.vestahome.domain.rotation_sources import BLANK_SOURCE_ID
 from custom_components.vestahome.domain.rotations import BoardRotation, RotationEntry
 from custom_components.vestahome.domain.saved_rotation import ROOT_ID
+from custom_components.vestahome.library_installation import packaged_catalog
+from tests.test_connected_library import live
 from tests.test_private_library_permissions import PrivateLibraryPermissionsTests
 
 
 class LibraryAcceptanceFixture(PrivateLibraryPermissionsTests):
+    catalog_text = staticmethod(packaged_catalog)
+
     async def start(self, execute, note):
         self.worker = execute
         self.actor = "alice"
         self.product = "Note" if note else "Flagship"
         await execute(self.setUp)
+        # Exercise real policy decoration and management dispatch on this actor's store.
+        service = SimpleNamespace(
+            _scheduled=self._scheduled, _gateway_fences=set(), attribution_store=None
+        )
+        library = SimpleNamespace(service=service, _stop_task=None, connected_rotations=None)
+        self.host = ConnectedLibraryHost(library, self.repository, self.authority)
+        library.connected_library = self.host
         return await execute(self.seed)
+
+    async def _scheduled(self, call, *, read=False, ready=None):
+        if ready is not None:
+            ready()
+        return await self.worker(call)
 
     def seed(self):
         frame = NoteMessage.blank().to_data() if self.product == "Note" else self.message
@@ -43,13 +62,8 @@ class LibraryAcceptanceFixture(PrivateLibraryPermissionsTests):
         return dict(collection=self.request("alice", "policy")["collection"], **ids)
 
     async def exchange(self, request):
-        operation = request.pop("op")
-        request.pop("version")
-        result = await self.worker(lambda: self.request(self.actor, operation, **request))
-        if operation == "policy" and callable(getattr(self.repository, "note_scope", None)):
-            # The HA host advertises this capability after raw Library dispatch.
-            result["note_library_version"] = 1
-        return result
+        response = await self.host.request(self.actors[self.actor], json.dumps(request), live)
+        return json.loads(response)["result"]
 
     async def close(self):
         await self.worker(self.doCleanups)

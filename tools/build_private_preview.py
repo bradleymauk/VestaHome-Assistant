@@ -35,6 +35,7 @@ MODULES = (
     "editor.js",
     "transition-catalog.js",
     "session.js",
+    "board-publication.js",
     "styles.js",
     "shared-labels.js",
     "board-editor-colors.js",

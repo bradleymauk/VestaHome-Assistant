@@ -12,7 +12,6 @@ from uuid import UUID, uuid4
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import (
     LogicalMessage,
-    MessageFormatError,
     NoteMessage,
 )
 from custom_components.vestahome.domain.publication import PublishStatus
@@ -81,6 +80,7 @@ class PhysicalPublicationEventTests(unittest.IsolatedAsyncioTestCase):
             "unknown_field",
             "quiet",
             "shared_unavailable",
+            "shared_ready",
             "send",
         ):
             with self.subTest(mode=mode):
@@ -88,11 +88,17 @@ class PhysicalPublicationEventTests(unittest.IsolatedAsyncioTestCase):
                 self.hass.data.clear()
                 target = self.coordinator()
                 loaded = object()
-                entry = NS(runtime_data=target, state=loaded)
+                entry = NS(
+                    entry_id="physical",
+                    domain=adapter_tests.DOMAIN,
+                    runtime_data=target,
+                    state=loaded,
+                )
                 self.hass.config_entries = NS(async_get_entry=lambda _, entry=entry: entry)
                 errors, results = [], []
                 connection = NS(
                     user=NS(is_admin=True, id="PRIVATE-USER"),
+                    subscriptions={},
                     send_error=lambda *args, errors=errors: errors.append(args),
                     send_result=lambda *args, results=results: results.append(args),
                 )
@@ -112,27 +118,11 @@ class PhysicalPublicationEventTests(unittest.IsolatedAsyncioTestCase):
                     if mode == "send"
                     else None,
                     scheduler=NS(publication_guard=policy),
-                    connected_rotations=None,
+                    connected_rotations=NS() if mode == "shared_ready" else None,
+                    connected_library=NS() if mode == "shared_ready" else None,
                     connected_required=mode == "shared_unavailable",
                 )
-                options = {"strategy", "step_interval_ms", "step_size"}
-                adapter = adapter_tests.production_body(
-                    adapter_tests.ROOT / "websocket.py",
-                    "websocket_send",
-                    dict(
-                        __package__="custom_components.vestahome",
-                        asyncio=asyncio,
-                        LibraryError=LibraryError,
-                        LocalApiError=LocalApiError,
-                        LogicalMessage=LogicalMessage,
-                        MessageFormatError=MessageFormatError,
-                        ConfigEntryState=NS(LOADED=loaded),
-                        _OPTIONS=options,
-                        _FIELDS={"id", "type", "entry_id", "message", "quiet_override", *options},
-                        _request_board=lambda *_args, entry=entry, target=target: (entry, target),
-                        _loaded_board=lambda *_args, entry=entry, target=target: (entry, target),
-                    ),
-                )
+                adapter = adapter_tests.native_socket(loaded).websocket_send
                 message = dict(
                     id=1,
                     type="vestahome/send",
@@ -164,7 +154,7 @@ class PhysicalPublicationEventTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([kind for kind, _ in self.events], [expected] if expected else [])
                 self.assertEqual(bool(results), mode == "send")
                 self.assertEqual(bool(errors), mode != "send")
-                if mode == "shared_unavailable":
+                if mode in {"shared_unavailable", "shared_ready"}:
                     self.assertEqual(errors[0][1], "connected_policy_required")
 
     async def test_definite_provider_rejection_has_one_failed_event(self):

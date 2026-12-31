@@ -1,7 +1,6 @@
 """HA-only admin/lifecycle adapter; no alternative provider or automatic retry."""
 
 import asyncio
-from contextlib import nullcontext
 
 import probatio
 from homeassistant.components import websocket_api
@@ -48,8 +47,7 @@ def setup_schedules(hass, owner):
             prepare_shared_settings=prepare_settings,
             target_visible=lambda identity: board_visible(hass, identity),
             target_visibility_stamp=lambda identity: board_visibility_stamp(hass, identity),
-            virtual_note_host=owner,
-            direct_note_allowed=lambda: not shared_execution_required(owner),
+            owner=owner,
         )
         from .native_rotation_host import NativeRotationHost
 
@@ -134,9 +132,9 @@ async def websocket_schedules(hass, connection, msg):
         try:
             payload = NativeSchedulePayload(msg["payload"])
             request = payload.value
-            is_note = request.get("product") == "Note"
+            journal = payload.target_journal
             op = request.get("op")
-            rotation = not is_note and op in (
+            rotation = journal is None and op in (
                 "rotation_start",
                 "rotation_start_original",
                 "rotation_active",
@@ -145,7 +143,7 @@ async def websocket_schedules(hass, connection, msg):
                 "rotation_original",
                 "rotation_acknowledge",
             )
-            if not is_note and not rotation:
+            if journal is None and not rotation:
                 request = payload.schedule
             computer_check = execution_guard(
                 hass, connection, "publishing" if rotation or op == "publish_now" else "scheduling"
@@ -158,14 +156,17 @@ async def websocket_schedules(hass, connection, msg):
                     hass.data.get(DATA_KEY) is not owner
                     or owner.scheduler is not scheduler
                     or scheduler.closed
-                    or (is_note and (note is None or owner.note_playground is not note))
+                    or (journal is not None and (note is None or owner.note_playground is not note))
                 ):
                     raise ScheduleError("schedules_unavailable")
                 computer_check()
                 # Only an actor-bound native Note receipt survives provisioning.
                 if (
-                    (is_note and "collection" in request)
-                    or (shared_execution_required(owner) and not (is_note and op == "original"))
+                    (journal is not None and "collection" in request)
+                    or (
+                        shared_execution_required(owner)
+                        and not (journal is not None and op == "original")
+                    )
                     or (rotation and scheduler.native_rotations is None)
                 ):
                     raise ScheduleError("connected_policy_required")
@@ -177,21 +178,7 @@ async def websocket_schedules(hass, connection, msg):
                 authority()
 
             admission()
-            if is_note:
-                async with (
-                    scheduler.manual_virtual_note() if op == "publish_now" else nullcontext()
-                ):
-                    result = encode(
-                        await execute_note_schedule(
-                            note,
-                            request,
-                            hass.config.time_zone,
-                            admission,
-                            actor_id=getattr(user, "id", None),
-                            clock=lambda: scheduler.clock(),
-                        )
-                    )
-            elif rotation and op not in ("rotation_original", "rotation_acknowledge"):
+            if rotation and op not in ("rotation_original", "rotation_acknowledge"):
                 result = await native_rotation_publication(
                     scheduler.native_rotations, request, user, admission, authority
                 )
@@ -231,7 +218,9 @@ async def websocket_schedules(hass, connection, msg):
             else:
                 destination = None
                 if op in ("create", "edit", "resume"):
-                    if op == "resume":
+                    if journal is not None:
+                        target_id = journal
+                    elif op == "resume":
                         state = await scheduler.call(
                             scheduler.store.read_snapshot, entry=request["id"]
                         )
@@ -249,12 +238,15 @@ async def websocket_schedules(hass, connection, msg):
                         fields = request["definition"]
                         frame = definition_content(fields)
                         target_id = fields["target_id"]
-                    destination = await review_schedule_write(owner, target_id)
-                    destination.require_content(frame)
-                    target = _loaded_board(hass, target_id)
-                    if target is None or target[1] is not destination.coordinator:
-                        raise ScheduleError("target_unavailable")
-                if op in ("create", "edit"):
+                    destination = await review_schedule_write(
+                        owner, target_id, target_bound=journal is not None
+                    )
+                    if journal is None:
+                        destination.require_content(frame)
+                        target = _loaded_board(hass, target_id)
+                        if target is None or target[1] is not destination.coordinator:
+                            raise ScheduleError("target_unavailable")
+                if journal is None and op in ("create", "edit"):
                     if type(frame) is BoardRotation:
                         from .native_rotation_host import validate_native_rotation
 
@@ -278,11 +270,24 @@ async def websocket_schedules(hass, connection, msg):
                     admission()
                     if destination is not None:
                         destination.check_schedule_write()
-                        loaded = _loaded_board(hass, target_id)
-                        if loaded is None or loaded[0] is not target[0]:
-                            raise ScheduleError("target_unavailable")
+                        if journal is None:
+                            loaded = _loaded_board(hass, target_id)
+                            if loaded is None or loaded[0] is not target[0]:
+                                raise ScheduleError("target_unavailable")
 
-                if request["op"] == "publish_now":
+                if journal is not None:
+                    # The target commits under Current's existing loop admission fence.
+                    result = encode(
+                        await execute_note_schedule(
+                            note,
+                            request,
+                            hass.config.time_zone,
+                            direct_admission,
+                            actor_id=getattr(user, "id", None),
+                            scheduler=scheduler,
+                        )
+                    )
+                elif request["op"] == "publish_now":
                     result = await scheduler.manual(
                         payload, admission=direct_admission, publisher=ASSISTANT_ACTOR
                     )

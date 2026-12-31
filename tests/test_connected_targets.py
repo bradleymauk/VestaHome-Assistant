@@ -67,6 +67,7 @@ class ConnectedTargetsTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         identity = assistant_playground_identity(self.value["coordinator"])
         virtual = AssistantPlaygroundTarget(identity, "shared_entry", "Heart")
         self.library.assistant_playground = lambda: virtual
+        self.library.note_playground = SimpleNamespace()
         self.binding = BoardBindings({BOARD: "retired"}, frozenset())
         roster = capture_roster(self.library, self.binding)
         self.assertEqual(roster.portable("shared_entry"), identity)
@@ -77,13 +78,53 @@ class ConnectedTargetsTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         with self.assertRaises(LibraryError):
             roster.native(BOARD)
         for product in ("Note", "Flagship"):
-            self.assertEqual(roster.historical(product, None)["retired"], BOARD)
-        self.assertNotIn("shared_entry", roster.historical("Note", None))
+            self.assertEqual(roster.historical(product)["retired"], BOARD)
+        self.assertNotIn("shared_entry", roster.historical("Note"))
+        self.assertEqual(roster.historical("Note")[NOTE_HISTORY_TARGET], NOTE_HISTORY_TARGET)
+        self.library.note_playground = None
+        self.assertFalse(roster.current(self.library, include_store=True))
+        self.assertTrue(roster.current(self.library))
         self.library.assistant_playground = lambda: None
         self.assertFalse(roster.current(self.library))
         fresh = capture_roster(self.library, self.binding)
-        self.assertNotIn(identity, fresh.available)
-        self.assertEqual(fresh.historical("Flagship", None)[identity], identity)
+        self.assertNotIn(identity, fresh.targets)
+        self.assertNotIn(VIRTUAL_NOTE_PLAYBACK_TARGET_ID, fresh.targets)
+        self.assertEqual(fresh.portable(NOTE_HISTORY_TARGET), VIRTUAL_NOTE_PLAYBACK_TARGET_ID)
+        self.assertEqual(fresh.native(VIRTUAL_NOTE_PLAYBACK_TARGET_ID), NOTE_HISTORY_TARGET)
+        with self.assertRaises(LibraryError):
+            fresh.target(VIRTUAL_NOTE_PLAYBACK_TARGET_ID)
+        self.assertNotIn(NOTE_HISTORY_TARGET, fresh.historical("Note"))
+        self.assertEqual(fresh.historical("Flagship")[identity], identity)
+
+    async def test_capture_matches_profile_and_retires_replaced_targets_for_every_purpose(self):
+        from custom_components.vestahome.execution_targets import TargetPurpose, capture_target
+
+        for product, other in (("Note", "Flagship"), ("Flagship", "Note")):
+            self.value["boards"][0]["device_type"] = product
+            for purpose in TargetPurpose:
+                with self.subTest(product=product, purpose=purpose):
+                    self.target = SimpleNamespace(closed=False, product=product)
+                    args = self.library, BOARD, self.host.resolve
+                    options = dict(
+                        purpose=purpose,
+                        document=self.value,
+                        provisioning=self.library.board_provisioning,
+                    )
+                    target = await capture_target(*args, product=product, **options)
+                    self.assertIs(target.coordinator, self.target)
+                    self.assertEqual(target.native, "synthetic")
+                    with self.assertRaisesRegex(LibraryError, "publication_target_unavailable"):
+                        await capture_target(*args, product=other, **options)
+                    self.target = SimpleNamespace(closed=False, product=product)
+                    with self.assertRaises(LibraryError):
+                        if purpose is TargetPurpose.SETTINGS:
+                            target.check_edit(self.library, self.host.resolve)
+                        elif purpose is TargetPurpose.CURRENT:
+                            target.check_current_binding(self.library, self.host.resolve)
+                        else:
+                            target.check_execution(self.library, self.host.resolve, "changed")
+        self.assertEqual(self.sends, [])
+        self.assertEqual(self.host.permits, {})
 
     async def test_reserved_and_ambiguous_mappings_fail_before_any_disclosure(self):
         for native in (

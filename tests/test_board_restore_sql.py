@@ -68,6 +68,42 @@ class BoardRestoreSqlTests(ConnectedLibraryFixture, unittest.TestCase):
                 self.assertEqual(current.get(field), board.get(field))
         self.repository.validate_startup()
 
+    def test_both_products_probe_only_their_own_restore_names(self):
+        for product, other in (("Flagship", "Note"), ("Note", "Flagship")):
+            scope = {"product": "Note"} if product == "Note" else {}
+            name = f"{product} collision"
+            board = self.create_product_board("alice", name, product)
+
+            def change(command, arguments, scope=scope):
+                fields = dict(
+                    command=command, arguments=arguments, generation=self.generation(), **scope
+                )
+                token = self.request("alice", "prepare", **fields)["token"]
+                return self.request(
+                    "alice", "execute", **fields, token=token, confirmed=True, delta=1
+                )
+
+            change("delete", self.item_arguments(board))
+            self.create_product_board("alice", name, product)
+            self.create_product_board("alice", f"{name} (restored 1)", product)
+            expected = f"{name} (restored 2)"
+            peer = self.create_product_board("alice", expected, other)
+            with patch.object(
+                ConnectedRecords,
+                "existing_name_keys",
+                autospec=True,
+                side_effect=ConnectedRecords.existing_name_keys,
+            ) as probes:
+                receipt = change(
+                    "restore_selected", dict(identities=[board["id"]], generation=self.generation())
+                )
+            self.assertEqual([call.args[2] for call in probes.call_args_list], [product])
+            self.assertEqual(receipt["delta"]["entries"][0]["name"], expected)
+            current = self.request("alice", "get", identity=board["id"], **scope)
+            self.assertEqual(current["name"], expected)
+            with self.assertRaisesRegex(LibraryError, "item_missing"):
+                self.request("alice", "get", identity=peer["id"], **scope)
+
     def test_late_collision_failure_rolls_back_free_name_then_recovers_same_original(self):
         boards = [self.deleted("Free first"), self.deleted("Collision later")]
         self.create(name="Collision later")
@@ -141,12 +177,12 @@ class BoardRestoreSqlTests(ConnectedLibraryFixture, unittest.TestCase):
         original = ConnectedRecords.existing_name_keys
         calls = 0
 
-        def probe(records, keys):
+        def probe(records, keys, product):
             nonlocal calls
             calls += 1
             if calls == 2:
                 raise LibraryError("synthetic_failure")
-            return original(records, keys)
+            return original(records, keys, product)
 
         with patch.object(ConnectedRecords, "existing_name_keys", probe):
             with self.assertRaisesRegex(LibraryError, "synthetic_failure"):

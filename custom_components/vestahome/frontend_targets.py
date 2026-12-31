@@ -7,6 +7,8 @@ from .target_roster import capture_roster
 
 def shared_execution_required(owner):
     """A required or loaded shared collection cannot fall back to native writes."""
+    if getattr(getattr(owner, "service", None), "connected_schedules", None) is not None:
+        return True
     library = getattr(owner, "connected_library", None)
     if getattr(owner, "native_execution_unprovisioned", False) and library is not None:
         policy = library.authority.store.snapshot

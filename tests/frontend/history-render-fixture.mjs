@@ -1,13 +1,23 @@
 // Production History owner and renderer; only DOM and transport are synthetic.
 import {HistoryPanel} from '../../custom_components/vestahome/frontend/history-panel.js';
-import {ManagePanel} from '../../custom_components/vestahome/frontend/manage-panel.js';
+import {ManagePanel,captureManageEditor} from '../../custom_components/vestahome/frontend/manage-panel.js';
 import {managedRecordFixture,recordId as historyRenderId} from './managed-record-fixture.mjs';
 export {historyRenderId};
+
+export function beginHistoryEditor(history,button){
+  const manager={history,workspace:history.workspace,scheduled:{},button};
+  const {workspace}=history,note=workspace.notePlayground?.active?workspace.notePlayground:null;
+  const product=note?'Note':'Flagship';
+  workspace.entryId='reviewed-'+product;
+  workspace.selectedBoard={activeAdapter:note,generation:1,stream:note?null:workspace.session,
+    target:{entry_id:workspace.entryId,product,virtual:!!note}};
+  ManagePanel.prototype.beginEditor.call(manager,captureManageEditor(manager));
+}
 
 export function bindHistoryEditor(panel,product,button){
   const {workspace}=panel;
   const note=workspace.notePlayground=product==='Note'?{active:true,canBrowse:true,generation:1,values:workspace.values}:null;
-  ManagePanel.prototype.beginEditor.call({history:panel,scheduled:{},workspace,button},note);
+  beginHistoryEditor(panel,button);
   return note;
 }
 

@@ -13,15 +13,80 @@ export function reconcileImportedRoom(actions,area,changed,incoming){
 
 export const setupCredentialValid=value=>typeof value==='string'&&value.trim().length<=512&&/^[\x21-\x7e]+$/.test(value.trim());
 
-// Backup only the explicitly entered transient key. Never read a stored credential.
+// Backup only the entered or newly issued transient key. Never read a stored credential.
 function keyBackupActions(actions,key,token,help){
   const commands=document.createElement('div'),copy=document.createElement('button'),download=document.createElement('button');commands.className='board-setup-key-actions';
   for(const [button,label,path]of [[copy,T.copyKey,'M8 8h12v12H8z M4 16H2V2h14v2'],[download,T.downloadKey,'M3 3h15l3 3v15H3z M7 3v6h10V3 M7 21v-8h10v8']]){button.type='button';button.title=label;button.setAttribute('aria-label',label);button.innerHTML=`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;commands.append(button);}
-  const current=()=>actions.dialog?.open&&key.value&&key.isConnected!==false&&!actions.busy;
+  const current=()=>actions.dialog?.open&&actions.key===key&&key.value&&key.isConnected!==false&&!actions.busy;
   copy.onclick=async()=>{if(copy.disabled||!current())return;const captured=key.value.trim();try{await navigator.clipboard.writeText(captured);if(current()&&key.value.trim()===captured)help.textContent=T.keyCopied;}catch{if(current())help.textContent=T.keyCopyFailed;}};
   download.onclick=()=>{if(download.disabled||!current())return;let url;try{const text=configurationFile({...actions.configurationMetadata(),'Enablement Token':token.value.trim(),'Local API Key':key.value.trim()});url=URL.createObjectURL(new Blob([text],{type:'text/plain'}));const link=document.createElement('a');link.href=url;link.download='vestaboard.vestahome';link.click();}catch{if(current())help.textContent=T.keySaveFailed;}finally{if(url)URL.revokeObjectURL(url);}};
-  const sync=()=>{for(const [button,available]of [[copy,setupCredentialValid(key.value)],[download,setupCredentialValid(token.value)&&setupCredentialValid(key.value)]]){button.disabled=actions.busy||!available;button.dataset.setupUnavailable=String(!available);button.title=available?button.getAttribute?.('aria-label')||button['aria-label']:button===copy?T.keyCopyUnavailable:T.keyBackupUnavailable;}};
+  const sync=()=>{for(const [button,available]of [[copy,key.readOnly?Boolean(key.value):setupCredentialValid(key.value)],[download,setupCredentialValid(token.value)&&setupCredentialValid(key.value)]]){button.disabled=actions.busy||!available;button.dataset.setupUnavailable=String(!available);button.title=available?button.getAttribute?.('aria-label')||button['aria-label']:button===copy?T.keyCopyUnavailable:T.keyBackupUnavailable;}};
   return {commands,sync};
+}
+
+// Creation, import and the native enablement reply share the same credential
+// surface. The native flow remains the only owner of activation and validation.
+function authenticationFields(actions,auth,activated=false){
+  const existing=document.createElement('input'),token=document.createElement('input'),key=document.createElement('input');
+  const modeLabel=document.createElement('label'),modeText=document.createElement('span');
+  const tokenLabel=document.createElement('label'),keyLabel=document.createElement('label');
+  const identity=document.createElement('div'),endpoint=document.createElement('p');
+  const warning=document.createElement('p'),help=document.createElement('p');
+  auth.className='board-setup-auth';identity.className='board-setup-identity';endpoint.className=help.className='muted';
+  existing.type='checkbox';existing.checked=!activated&&actions.setupExisting===true;existing.disabled=activated;
+  modeLabel.className='board-setup-check';modeText.textContent=T.existingKey;modeLabel.append(existing,modeText);
+  for(const [control,label] of [[token,T.token],[key,T.key]]){
+    control.type='password';control.autocomplete=activated?'off':'new-password';control.maxLength=512;
+    control.title=T.credentialHelp;control.setAttribute('aria-label',label);control.setAttribute('aria-description',T.credentialHelp);
+    control.readOnly=control.disabled=activated;
+  }
+  tokenLabel.className='board-setup-token-field';tokenLabel.textContent=T.token;tokenLabel.append(token);
+  if(!activated){
+    const request=document.createElement('a');
+    request.dataset.setupTokenRequest='';request.title=T.requestToken;request.setAttribute('aria-label',T.requestToken);
+    request.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3h7v7 M21 3 10 14 M10 5H3v16h16v-7"/></svg>';
+    request.href=T.tokenRequestUrl;request.target='_blank';request.rel='noopener noreferrer';tokenLabel.append(request);
+  }
+  const backup=keyBackupActions(actions,key,token,help),keyRow=document.createElement('span');
+  keyLabel.className='board-setup-key-field';keyLabel.textContent=T.key;
+  keyRow.className='board-setup-credential-row';keyRow.append(key,backup.commands);keyLabel.append(keyRow);
+  warning.className='muted board-setup-backup-warning';warning.dataset.setupBackupWarning='';
+  warning.textContent=T.keyBackupWarning;warning.hidden=!activated;
+  auth.append(identity,endpoint,modeLabel,tokenLabel,keyLabel,warning,help);
+  actions.secretFields=[token,key];
+  return {existing,token,key,modeLabel,keyLabel,identity,endpoint,backup,warning,help};
+}
+
+function activatedFields(actions,info,product,{title,content,form,auth,save,back,submit}){
+  const {generated_key:generated,generated_token:issuedToken,configuration_name:name,configuration_endpoint:origin,
+    configuration_board_id:boardId,configuration_location:location,configuration_color:appearance,configuration_bit:bit}=info??{};
+  if(typeof generated!=='string'||!generated||generated.length>4096||/[^\x21-\x7e]/.test(generated)
+    ||!setupCredentialValid(issuedToken))throw new Error(T.setupFailed);
+  const {key,token,identity,endpoint,backup,modeLabel}=authenticationFields(actions,auth,true);
+  actions.setupStage=content.dataset.setupStage='authentication';title.textContent=T.authentication;
+  identity.append(actions.panel.thumbnail(appearance,{name,product}));endpoint.textContent=origin;
+  modeLabel.title=T.activationHelp;
+  token.value=issuedToken;key.value=generated;actions.key=key;
+  const metadata={'Name':name,'Board ID':boardId,'Location':location,'Product':product,
+    'Color':appearance,'Bit':bit||'Heart','API':'Local','Endpoint':origin};
+  actions.configurationMetadata=()=>metadata;
+  form.append(auth);actions.setupFocus=save;
+  save.textContent=T.verify;save.title=T.activateHelp;
+  actions.syncSetup=()=>{
+    backup.sync();
+    save.disabled=back.disabled=actions.busy;
+  };
+  actions.syncSetup();
+  // The native flow already holds the returned credential. Verification and
+  // Back acknowledge that exact flow without resubmitting either secret.
+  const advance=leave=>{
+    if(actions.busy||actions.key!==key||!actions.dialog?.open)return;
+    if(leave){actions.setupStage='details';actions.setupExisting=true;}
+    return submit({action:leave?'back':'verify'});
+  };
+  save.onclick=()=>advance(false);back.onclick=()=>advance(true);
+  form.onsubmit=event=>{event.preventDefault();return advance(false);};
+  return true;
 }
 
 function noteTypeThumbnail(actions){
@@ -54,21 +119,11 @@ export function boardSetupFields(actions,result,{title,content,footer,cancel,sub
   actions.dialog.dataset.setupForm='';
   const form=document.createElement('form'),back=document.createElement('button'),save=document.createElement('button');
   back.type=save.type='button';back.textContent=T.back;save.className='primary';footer.insertBefore(back,cancel);footer.append(save);content.append(form);
-  const field=(labelText,input)=>{const label=document.createElement('label');label.className='setting-name';if(input.type==='checkbox'){const text=document.createElement('span');text.textContent=labelText;label.className='board-setup-check setting-name';label.append(input,text);}else{label.textContent=labelText;label.append(input);}form.append(label);return label;};
-  if(result.step_id==='activated'){
-    actions.setupExisting=true;
-    title.textContent=T.authentication;const key=document.createElement('input'),help=document.createElement('p'),commands=document.createElement('div'),copy=document.createElement('button'),download=document.createElement('button'),confirm=document.createElement('input');
-    const generated=result.description_placeholders?.generated_key;
-    if(typeof generated!=='string'||!generated||generated.length>4096||/[^\x21-\x7e]/.test(generated))throw new Error(T.setupFailed);
-    key.type='password';key.readOnly=true;key.value=generated;key.autocomplete='off';key.title=T.credentialHelp;actions.key=key;field(T.newKey,key);help.textContent=T.keyBackupWarning;help.title=T.activationHelp;form.append(help);
-    copy.type=download.type='button';copy.textContent=T.copyKey;download.textContent=T.downloadKey;
-    copy.onclick=async()=>{try{await navigator.clipboard.writeText(key.value);}catch{help.textContent=T.keyExportFailed;}};
-    download.onclick=()=>{let url;try{const info=result.description_placeholders;const text=configurationFile({'Name':info.configuration_name,'Board ID':info.configuration_board_id,'Location':info.configuration_location,'Product':product,'Color':info.configuration_color,'Bit':info.configuration_bit||'Heart','API':'Local','Endpoint':info.configuration_endpoint,'Enablement Token':info.generated_token,'Local API Key':key.value});url=URL.createObjectURL(new Blob([text],{type:'text/plain'}));const link=document.createElement('a');link.href=url;link.download='vestaboard.vestahome';link.click();}catch{help.textContent=T.keyExportFailed;}finally{if(url)URL.revokeObjectURL(url);}};
-    commands.className='board-setup-key-actions';commands.append(copy,download);form.append(commands);confirm.type='checkbox';confirm.checked=false;field(T.keyBackedUp,confirm);save.textContent=T.verify;save.disabled=back.disabled=true;confirm.onchange=()=>{save.disabled=back.disabled=!confirm.checked;save.dataset.setupUnavailable=back.dataset.setupUnavailable=String(!confirm.checked);};save.dataset.setupUnavailable=back.dataset.setupUnavailable='true';
-    save.onclick=()=>{if(confirm.checked)submit({confirm:true});};back.onclick=()=>{if(confirm.checked){actions.setupStage='details';actions.setupExisting=true;submit({action:'back',confirm:true});}};return true;
-  }
+  const auth=document.createElement('div');
+  if(result.step_id==='activated')
+    return activatedFields(actions,result.description_placeholders,product,{title,content,form,auth,save,back,submit});
   const defaults=Object.fromEntries((Array.isArray(result.data_schema)?result.data_schema:[]).map(row=>[row.name,row.default]));
-  const options=document.createElement('div'),local=document.createElement('button'),cloud=document.createElement('button'),details=document.createElement('div'),auth=document.createElement('div');options.className='board-setup-options';local.type=cloud.type='button';local.textContent=T.localApi;cloud.textContent=T.cloudApi;const localHelp=document.createElement('small'),cloudHelp=document.createElement('small');localHelp.setAttribute('aria-hidden','true');cloudHelp.textContent=T.unsupported;local.append(localHelp);cloud.append(cloudHelp);cloud.disabled=true;cloud.dataset.setupUnavailable='true';options.append(local,cloud);content.append(options);
+  const options=document.createElement('div'),local=document.createElement('button'),cloud=document.createElement('button'),details=document.createElement('div');options.className='board-setup-options';local.type=cloud.type='button';local.textContent=T.localApi;cloud.textContent=T.cloudApi;const localHelp=document.createElement('small'),cloudHelp=document.createElement('small');localHelp.setAttribute('aria-hidden','true');cloudHelp.textContent=T.unsupported;local.append(localHelp);cloud.append(cloudHelp);cloud.disabled=true;cloud.dataset.setupUnavailable='true';options.append(local,cloud);content.append(options);
   const input=(type,value='')=>{const node=document.createElement('input');node.type=type;node.value=value;return node;};
   const boardId=input('text',(defaults.board_id||'').toUpperCase()),origin=input('text',defaults.origin||''),name=input('text',defaults.name||`Vestaboard ${product}`),appearance=input('hidden',defaults.appearance||'Black'),area=document.createElement('select'),polling=input('checkbox');
   const specialBit=input('hidden',defaults.special_bit||'Heart');
@@ -106,18 +161,14 @@ export function boardSetupFields(actions,result,{title,content,footer,cancel,sub
   // Keep the name and address out of the credential form, including on Back.
   // Hidden password inputs can make Firefox treat a board name as a login.
   const authentication=document.createElement('form');
-  auth.className='board-setup-auth';details.append(editor);form.append(details);authentication.append(auth);
+  details.append(editor);form.append(details);authentication.append(auth);
   const imported=result.description_placeholders?.import_ready==='true',locationField=[...editor.children].find(node=>node.dataset.boardField==='location'),importLocation=document.createElement('div');
   importLocation.className='board-details-fields';
   if(imported&&defaults.area_reviewed!==true&&!defaults.area_id){const name=result.description_placeholders.import_location||'',matches=(actions.panel.snapshot?.areas||[]).filter(row=>row.name.trim().toLowerCase()===name.trim().toLowerCase());area.value=matches.length===1?matches[0].area_id:defaults.area_id||'';}
   let importRoomChosen=defaults.area_reviewed===true;const locationMissing=()=>imported&&!area.value&&!importRoomChosen;
-  const existing=input('checkbox'),token=input('password'),key=input('password'),modeLabel=document.createElement('label'),tokenLabel=document.createElement('label'),keyLabel=document.createElement('label'),help=document.createElement('p'),request=document.createElement('a');
-  existing.checked=actions.setupExisting===true;token.autocomplete=key.autocomplete='new-password';token.maxLength=key.maxLength=512;modeLabel.className='board-setup-check';const modeText=document.createElement('span');modeText.textContent=T.existingKey;modeLabel.append(existing,modeText);tokenLabel.textContent=T.token;tokenLabel.append(token,request);keyLabel.textContent=T.key;keyLabel.append(key);help.textContent=T.activationHelp;request.dataset.setupTokenRequest='';request.title=T.requestToken;request.setAttribute('aria-label',T.requestToken);request.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3h7v7 M21 3 10 14 M10 5H3v16h16v-7"/></svg>';request.href=T.tokenRequestUrl;request.target='_blank';request.rel='noopener noreferrer';const identity=document.createElement('div'),endpoint=document.createElement('p');identity.className='board-setup-identity';endpoint.className='muted';auth.append(identity,endpoint,modeLabel,tokenLabel,keyLabel,help);
-  token.setAttribute('aria-label',T.token);key.setAttribute('aria-label',T.key);const backup=keyBackupActions(actions,key,token,help);keyLabel.className='board-setup-key-field';const keyRow=document.createElement('span');keyRow.className='board-setup-credential-row';keyRow.append(key,backup.commands);keyLabel.append(keyRow);tokenLabel.className='board-setup-token-field';
-  for(const control of [token,key]){control.title=T.credentialHelp;control.setAttribute('aria-description',T.credentialHelp);}
-  const warning=document.createElement('p');warning.className='muted board-setup-backup-warning';warning.dataset.setupBackupWarning='';warning.textContent=T.keyBackupWarning;warning.hidden=true;auth.insertBefore(warning,help);help.className='muted';help.textContent='';
+  const {existing,token,key,modeLabel,keyLabel,identity,endpoint,backup,warning,help}=authenticationFields(actions,auth);
   const sync=()=>{backup.sync();warning.hidden=!(existing.checked&&setupCredentialValid(token.value)&&setupCredentialValid(key.value));const unavailable=actions.setupStage==='authentication'&&(locationMissing()||!setupCredentialValid(token.value)||(existing.checked&&!setupCredentialValid(key.value)));save.disabled=unavailable;save.dataset.setupUnavailable=String(unavailable);save.title=T.activateHelp;};
-  actions.secretFields=[token,key];actions.syncSetup=sync;const mode=()=>{actions.setupExisting=existing.checked;key.value='';keyLabel.hidden=!existing.checked;help.textContent='';modeLabel.title=existing.checked?T.storageHelp:T.activationHelp;token.required=true;key.required=existing.checked;save.textContent=existing.checked?T.verify:T.enable;actions.key=existing.checked?key:token;sync();};existing.onchange=mode;token.oninput=key.oninput=()=>{help.textContent='';sync();};mode();
+  actions.syncSetup=sync;const mode=()=>{actions.setupExisting=existing.checked;key.value='';keyLabel.hidden=!existing.checked;help.textContent='';modeLabel.title=existing.checked?T.storageHelp:T.activationHelp;token.required=true;key.required=existing.checked;save.textContent=existing.checked?T.verify:T.enable;actions.key=existing.checked?key:token;sync();};existing.onchange=mode;token.oninput=key.oninput=()=>{help.textContent='';sync();};mode();
   // The native Note schema omits special_bit. Hiding its control alone still
   // sends an unsupported field to HA before the flow handler can run.
   const draft=()=>({board_id:boardId.value.trim(),origin:origin.value,name:name.value,appearance:appearance.value,...(isNote?{}:{special_bit:specialBit.value}),area_id:area.value,polling:polling.checked,...(imported?{area_reviewed:importRoomChosen}:{})});

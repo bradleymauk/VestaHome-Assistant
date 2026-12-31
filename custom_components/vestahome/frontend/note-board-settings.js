@@ -1,4 +1,5 @@
 import {NOTE_COLUMNS,NOTE_ROWS,validateMessage,validNoteTransitionOptions} from './editor.js';
+import {watchRefresh} from './refresh-subscription.js';
 import {captureBrowserAuthority} from './record-read-scope.js';
 
 export const VIRTUAL_NOTE_WORKSPACE_TARGET_ID = 'urn:vestahome:assistant-playground:note:v1';
@@ -45,6 +46,43 @@ export function readCurrentNote(hass, operation, {fresh=false}={}) {
   }).finally(retire);
   if(shared)currentReads.set(connection,owner);
   return owner.work;
+}
+
+export async function readVerifiedSnapshot(hass,values,options){
+  if(hass?.user?.is_admin!==true||!hass.connection||hass.connection.connected===false)return null;
+  const snapshot=readNoteSnapshot(await readCurrentNote(hass,undefined,options),values);
+  return snapshot?.visible===false?{visible:false,revision:snapshot.revision}:snapshot;
+}
+
+// The selected editor also owns direct originals and reviewed readback.
+// Passive consumers own only a visible frame and the lifetime of this binding.
+export function observeSnapshot(view,{current=()=>true,accept,blocked=()=>false,changed=()=>{},read,invalidated,closed}){
+  const authority=captureBrowserAuthority(view._hass);
+  let pending,stopped=false,dirty=false;
+  const active=()=>!stopped&&view.isConnected!==false&&authority(view._hass)&&current();
+  const watcher=watchRefresh(view,{scope:'note_current',retryDelay:250,
+    blocked:()=>!active()||Boolean(pending)||blocked(),
+    invalidated:()=>{dirty=true;invalidated?.();},
+    closed:()=>{pending=null;if(closed)closed();else{accept(null);changed();}},
+    read:read??refresh});
+  async function refresh(){
+    if(pending||!active()||view._hass?.user?.is_admin!==true||view._hass.connection?.connected===false)return false;
+    const ticket=pending={};dirty=false;
+    changed();
+    try{
+      const snapshot=await readVerifiedSnapshot(view._hass,view.values??new Set(view.capabilities.logical_values));
+      if(!active()||pending!==ticket||dirty)return false;
+      accept(snapshot?.visible?snapshot:null);
+      return true;
+    }catch{
+      if(active()&&pending===ticket&&!dirty)accept(null);
+      return false;
+    }finally{
+      if(pending===ticket){pending=null;if(active())changed();watcher.poke();}
+    }
+  }
+  return {...watcher,refresh,get pending(){return dirty||Boolean(pending);},
+    stop(){stopped=true;pending=null;watcher.stop();}};
 }
 
 // Session snapshots expose validated cells. Editors, previews and durable

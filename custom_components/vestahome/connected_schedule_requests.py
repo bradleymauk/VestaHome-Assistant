@@ -7,11 +7,9 @@ from hashlib import sha256
 
 from .connected_library_authority import ServerActor
 from .connected_role_store import canonical
-from .domain.assistant_playground import ASSISTANT_PLAYGROUND_NOTE_NAME
 from .domain.connected_scheduling import authorization_lapsed, quiet_from_shared, require
 from .domain.library import LibraryError
 from .domain.scheduling import ScheduleError, require_reviewed_zone
-from .gateway_approvals import ApprovalError
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -41,7 +39,7 @@ class SchedulePolicyReview:
             raise ScheduleError("connected_policy_changed")
 
 
-async def capture_schedule_policy(library, connected, settings, admission, collection=None):
+async def capture_schedule_policy(library, connected, settings, admission):
     admission()
     epoch = settings.host.execution_epoch
     value = await settings.host.read(admission)
@@ -50,8 +48,6 @@ async def capture_schedule_policy(library, connected, settings, admission, colle
         library, connected, settings, epoch, value, quiet_from_shared(hours), hours["time_zone"]
     )
     reviewed.demand_current()
-    if collection is not None and value.context[2] != collection:
-        raise ScheduleError("connected_policy_changed")
     return reviewed
 
 
@@ -94,15 +90,16 @@ class ConnectedScheduleRequests:
     async def request(self, access, request, admission, fence, register_check):
         if request["op"] == "schedule_privacy_review":
             return await self._privacy_review(access, request, admission)
-        if request.get("product") == "Note":
-            result = await self._request_virtual_note(
-                access, request, admission, fence, register_check
-            )
-        else:
-            scheduler = self.library.connected_schedules
-            if scheduler is None:
+        scheduler = self.library.connected_schedules
+        if scheduler is None:
+            # A target journal can be provisioned before the executor handoff.
+            # It still enters the same host and cannot initialize an executor.
+            if "target_journal" not in request:
                 raise LibraryError("schedules_unavailable")
-            result = await scheduler.request(access, request, admission, fence, register_check)
+            from .connected_schedule_host import ConnectedScheduleHost
+
+            scheduler = ConnectedScheduleHost(self.library)
+        result = await scheduler.request(access, request, admission, fence, register_check)
         return _snapshot_response(request, result)
 
     async def _privacy_review(self, access, request, admission):
@@ -171,113 +168,7 @@ class ConnectedScheduleRequests:
             affected=affected,
         )
 
-    async def _request_virtual_note(self, access, request, admission, fence, register_check):
-        from .connected_board_savers import capture_from_library
-        from .domain.message import NoteMessage
-        from .note_schedule_request import (
-            connected_note_snapshot,
-            execute_note_schedule,
-            virtual_note_schedule_command,
-        )
-
-        owner = getattr(self.library, "note_playground", None)
-        scheduler = self.library.scheduler
-        if owner is None or scheduler is None or scheduler.closed:
-            raise LibraryError("schedules_unavailable")
-        collection = request["collection"]
-        verify = partial(
-            self.connected.repository.require_collection, access, collection, error=ScheduleError
-        )
-        await self.connected._call(verify)
-        change = request["op"] in ("schedule_change", "schedule_retime", "schedule_reauthorize")
-        original_read = request["op"] == "schedule_original"
-        if original_read:
-            review, quiet, timezone = None, None, scheduler.timezone()
-        else:
-            review = await self._read_note_schedule_policy(collection, admission)
-            quiet, timezone = review.quiet, review.timezone
-
-        saver = None
-        source_read = None
-        if (source := request.get("source_id")) is not None:
-            frame = NoteMessage.from_data(request["change"]["definition"]["message"])
-            source_read = partial(
-                capture_from_library, self.connected.repository, access, source, frame
-            )
-            saver = await self.connected._call(source_read, read=True)
-
-        def check():
-            if (
-                getattr(self.library, "note_playground", None) is not owner
-                or self.library.scheduler is not scheduler
-                or scheduler.closed
-            ):
-                raise LibraryError("connected_policy_changed")
-            if review is not None:
-                review.demand_current()
-            if change and self.library.service.backup_paused:
-                raise LibraryError("library_busy")
-
-        def commit():
-            access.check()
-            if source_read is not None and source_read() != saver:
-                raise LibraryError("publication_changed")
-            try:
-                fence.claim()
-            except ApprovalError:
-                raise LibraryError("connected_unauthorized") from None
-            access.check()
-
-        register_check(check)
-        if not original_read:
-            roles = access.reviewed_roles()
-            if roles.get("schedule_revocations"):
-                await owner.pause_revoked_schedules(roles, admission, access.check)
-        result = await execute_note_schedule(
-            owner,
-            virtual_note_schedule_command(request, policy_revision=access.revision),
-            timezone,
-            admission,
-            actor_id=f"paired-schedule:{collection}:{access.actor.digest.hex()}",
-            clock=lambda: scheduler.clock(),
-            before_commit=commit if change else None,
-            access=access,
-            private=request.get("private"),
-            confirmed=request.get("confirmed", False),
-            quiet=quiet,
-            board_saver=saver,
-            saved_board_id=request.get("source_id") if saver is not None else None,
-        )
-
-        target_name = getattr(owner, "display_name", ASSISTANT_PLAYGROUND_NOTE_NAME)
-
-        def project():
-            roles = access.verified_roles()
-            snapshot = connected_note_snapshot(
-                result, request["op"], access, roles, target_name=target_name
-            )
-            verify()
-            return snapshot
-
-        response = await self.connected._call(project)
-        admission()
-        if original_read:
-            return (
-                None
-                if response is None
-                else response
-                | {
-                    "collection": collection,
-                    "policy_revision": str(access.revision),
-                }
-            )
-        return response | {
-            "collection": collection,
-            "time_zone": timezone,
-            "policy_revision": str(access.revision),
-        }
-
-    async def _read_note_schedule_policy(self, collection, admission):
+    async def target_policy(self, admission):
         settings = self.library.shared_settings
         if settings is None:
             loader = getattr(self.library, "connected_board_settings", None)
@@ -286,15 +177,13 @@ class ConnectedScheduleRequests:
             settings = self.library.shared_settings
         if settings is None:
             raise ScheduleError("quiet_hours_unavailable")
-        return await capture_schedule_policy(
-            self.library, self.connected, settings, admission, collection
-        )
+        return await capture_schedule_policy(self.library, self.connected, settings, admission)
 
     async def review_virtual_note_execution(self, rows):
         """Reuse connected enrollment and group ownership before delivering an occurrence."""
         authority = self.connected.authority
         roles = authority.store
-        policy = await self._read_note_schedule_policy(None, lambda: None)
+        policy = await self.target_policy(lambda: None)
 
         def review():
             epoch = roles.execution_epoch

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {HistoryClient,HistoryPanel,historySelection,historyDeletion,historyCaptureWarning} from '../../custom_components/vestahome/frontend/history-panel.js';
 import {Draft} from '../../custom_components/vestahome/frontend/editor.js';
-import {ManagePanel} from '../../custom_components/vestahome/frontend/manage-panel.js';
+import {beginHistoryEditor} from './history-render-fixture.mjs';
 import {historyCapturedTime,capturedTime} from '../../custom_components/vestahome/frontend/library-client.js';
 import {recordNode} from './record-test-dom.mjs';
 import {loseCommittedHistoryReply} from './history-reply-loss.mjs';
@@ -114,7 +114,7 @@ function panel() {
   const value=Object.assign(Object.create(HistoryPanel.prototype),{epoch:1,working:false,scope:{store_id:store,revision:'1',entries:[entry]},selected:entry,metadata:{display:{}},workspace:{isConnected:true,draft,values,session:{generation:1},stopPreview:()=>events.push('stop'),edit:fn=>{events.push('edit');fn();},input:{focus:()=>events.push('focus')}},client:{get:async()=>({...entry,message})},renderer:()=>events.push('preview')});
   value.dialog={open:true,close(){this.open=false;events.push('close');}};
   value.manager={refreshFocus:()=>value.q('active-tab')};
-  ManagePanel.prototype.beginEditor.call({history:value,scheduled:{},workspace:value.workspace},null);
+  beginHistoryEditor(value);
   value.q=key=>{if(!nodes.has(key))nodes.set(key,Object.assign(historyNode(),{hidden:false}));return nodes.get(key);};value.controls=()=>{};
   return {value,events,draft};
 }
@@ -171,7 +171,7 @@ for(const product of ['Flagship','Note']){
       const {value,events}=panel(),workspace=value.workspace;
       const draft=workspace.draft=new Draft({A:'A'},product);
       const note=workspace.notePlayground=product==='Note'?{active:true,canBrowse:true,values,generation:1}:null;
-      ManagePanel.prototype.beginEditor.call({history:value,scheduled:{},workspace},note);
+      beginHistoryEditor(value);
       const selected={...entry,product,source:'physical'};
       value.scope.entries=[selected];
       const frame=note?{version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('A'))}:message;
@@ -184,7 +184,7 @@ for(const product of ['Flagship','Note']){
       const action=value.load();
       await started.promise;
       if(outcome==='draft replaced')workspace.draft=new Draft({A:'A'},product);
-      if(outcome==='target changed'){if(note)note.generation++;else workspace.session.generation++;}
+      if(outcome==='target changed')workspace.selectedBoard.generation++;
       if(outcome==='load'&&note)workspace.session.generation++;
       held.resolve({...selected,message:frame});
       await action;
@@ -506,8 +506,7 @@ test('A held Flagship History preview becomes read-only after switching to Note'
   const read=value.select(entry);
   await started.promise;
   const note=value.workspace.notePlayground={active:true,canBrowse:true};
-  const manager={history:value,scheduled:{},workspace:value.workspace};
-  ManagePanel.prototype.beginEditor.call(manager,note);
+  beginHistoryEditor(value);
   held.resolve();
   await read;
   assert.ok(value.preview);
@@ -515,7 +514,7 @@ test('A held Flagship History preview becomes read-only after switching to Note'
   await value.load();
   assert.equal(value.workspace.draft.revision,0);
   note.active=false;
-  ManagePanel.prototype.beginEditor.call(manager,null);
+  beginHistoryEditor(value);
   value.controls();
   assert.equal(value.q('[data-load]').disabled,false);
 }));

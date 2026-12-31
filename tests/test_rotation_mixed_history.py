@@ -87,7 +87,7 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
             self.assertNotIn("rotation_execution", await self.send("controller", "policy"))
             page = await self.api("controller", "rotation_history_mixed")
             (row,) = page["entries"]
-            paired = await self.api("alice", "history_list", **product)
+            paired = await self.api("alice", "history_list")
             (peer,) = paired["entries"]
             source = "playground" if virtual else "physical"
             self.assertEqual(row["identity"], operation)
@@ -131,7 +131,7 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
                 await self.api(
                     "controller", "rotation_history_hide", **reviews[1 - winner], original_only=True
                 )
-            self.assertEqual((await self.api("alice", "history_list", **product))["entries"], [])
+            self.assertEqual((await self.api("alice", "history_list"))["entries"], [])
             with self.assertRaisesRegex(LibraryError, "stale_rotation_history"):
                 await self.api("alice", "rotation_history_get", **lookup)
         self.assertEqual(len(self.sends), int(not virtual))
@@ -363,7 +363,10 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
         self.assertEqual(len(all_rows["entries"]), 3)
         reviewed = await self.api("controller", "rotation_history_mixed", product="Note")
         self.assertEqual({row["kind"] for row in reviewed["entries"]}, {"board", "rotation"})
-        admitted = await self.api("alice", "history_list", product="Note")
+        admitted = await self.api("alice", "history_list")
+        self.assertCountEqual(
+            [row["product"] for row in admitted["entries"]], ["Flagship", "Note", "Note"]
+        )
         identities = [row["id"] for row in reviewed["entries"]]
         wrong = next(row["id"] for row in all_rows["entries"] if row["id"] not in identities)
         args = dict(
@@ -401,7 +404,9 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
             store_id=admitted["store_id"],
             revision=admitted["revision"],
             identity=next(
-                row["id"] for row in admitted["entries"] if row.get("kind") != "rotation"
+                row["id"]
+                for row in admitted["entries"]
+                if row["product"] == "Note" and row["kind"] == "board"
             ),
         )
         self.assertEqual(point["status"], "stale")

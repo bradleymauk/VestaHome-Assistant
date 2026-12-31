@@ -32,6 +32,30 @@ class NativeScopeChanged(ValueError):
     """A read's captured owners retired; its result must never be reused."""
 
 
+def visibility_stamp(hass, entry_id):
+    """Native entries and the embedded Playground expose different change signals."""
+    if entry_id == NOTE_HISTORY_TARGET:
+        from .note_playground import STORAGE_KEY
+
+        owner = hass.data.get(STORAGE_KEY)
+        return (owner, owner.visibility_epoch) if owner is not None else None
+    from .board_settings_host import board_visibility_stamp
+
+    return board_visibility_stamp(hass, entry_id)
+
+
+def visible_now(hass, entry_id, data):
+    """None means that the stored visibility observation has expired."""
+    if entry_id == NOTE_HISTORY_TARGET:
+        stamp = visibility_stamp(hass, entry_id)
+        if stamp is None or stamp != data.get("visibility_stamp"):
+            return None
+        return data.get("visible")
+    from .board_settings_host import board_visible
+
+    return board_visible(hass, entry_id)
+
+
 class _ScheduleWave:
     def __init__(self, scope, virtual, entry_id):
         self.scope, self.virtual = scope, virtual
@@ -76,9 +100,7 @@ class NativeRead:
         ):
             raise NativeScopeChanged("Native metadata ownership changed.")
 
-    async def schedules(
-        self, projection=None, *, calendar=False, virtual_note=False, active_for=(), status=False
-    ):
+    async def schedules(self, projection=None, *, calendar=False, active_for=(), status=False):
         self.check()
 
         def project():
@@ -91,15 +113,17 @@ class NativeRead:
                     ServerActor(None, ASSISTANT_ACTOR, ASSISTANT_ACTOR, True)
                 )
             store = self.schedule_store
-            targets = self.roster.available if self.roster is not None else {}
-            if virtual_note:
-                targets = {VIRTUAL_NOTE_PLAYBACK_TARGET_ID: NOTE_HISTORY_TARGET}
-            else:
-                targets = (
-                    {key: native for key, native in targets.items() if native in active_for}
-                    if self.connected is not None
-                    else {native: native for native in active_for}
+            targets = {}
+            for native in active_for:
+                identity = (
+                    self.roster.portable(native)
+                    if self.roster is not None
+                    else VIRTUAL_NOTE_PLAYBACK_TARGET_ID
+                    if native == NOTE_HISTORY_TARGET
+                    else native
                 )
+                if identity is not None:
+                    targets[identity] = native
             state = store.read_native_targets(targets, status=status)
             if state["state"] == "uninitialized" or (
                 self.connected is not None and _empty_before_handoff(state)
@@ -116,7 +140,7 @@ class NativeRead:
                     raise LibraryError("native_metadata_unavailable")
                 author = self._schedule_author(access, state) if calendar else None
                 rows = []
-                entries = state["entries"] + (state.get("note_entries", []) if virtual_note else [])
+                entries = state["entries"] + state.get("note_entries", [])
                 for row in entries:
                     owner = row.get("ownership", {})
                     private = owner.get("private", False)
@@ -150,24 +174,28 @@ class NativeRead:
         self.check()
         return result
 
-    async def _note_schedule_read(self, project):
-        from .note_playground import STORAGE_KEY
-
-        note = self.hass.data.get(STORAGE_KEY)
-        if note is None:
-            raise NativeScopeChanged("Virtual Note owner is unavailable.")
-        visible, epoch = await note.native_schedule_visibility()
-        result = await project(virtual_note=True) if visible else None
+    async def _visible_projection(self, entry_id, project):
         self.check()
-        if self.hass.data.get(STORAGE_KEY) is not note or note.visibility_epoch != epoch:
-            raise NativeScopeChanged("Virtual Note visibility changed.")
-        return visible, (note, epoch), result
+        stamp = visibility_stamp(self.hass, entry_id)
+        if entry_id == NOTE_HISTORY_TARGET:
+            if stamp is None:
+                raise NativeScopeChanged("Virtual board owner is unavailable.")
+            owner = stamp[0]
+            visible, epoch = await owner.native_schedule_visibility()
+            stamp = (owner, epoch)
+        else:
+            visible = visible_now(self.hass, entry_id, {})
+        result = await project() if visible else None
+        self.check()
+        if visibility_stamp(self.hass, entry_id) != stamp:
+            raise NativeScopeChanged("Board visibility changed.")
+        return visible, stamp, result
 
-    async def note_schedule_status(self):
-        """Keep visibility ownership across both kinds of virtual Note schedule."""
-        visible, stamp, result = await self._note_schedule_read(self._status_projection)
-        status = result.get(NOTE_HISTORY_TARGET, _EMPTY_STATUS) if visible else _EMPTY_STATUS
-        return visible, stamp, *status
+    async def board_schedule_status(self, entry_id):
+        visible, stamp, status = await self._visible_projection(
+            entry_id, partial(self.schedule_status, entry_id)
+        )
+        return visible, stamp, *(status if visible else _EMPTY_STATUS)
 
     def _schedule_author(self, access, state):
         from .connected_role_store import canonical
@@ -211,12 +239,7 @@ class NativeRead:
         if self.connected is not None:
             return self.rotations
         scheduler = getattr(self.owner, "scheduler", None)
-        if (
-            scheduler is None
-            or scheduler.closed
-            or scheduler.connected is not None
-            or not scheduler.direct_note_allowed()
-        ):
+        if scheduler is None or scheduler.closed or not scheduler.direct_execution_allowed:
             return None
         return getattr(scheduler, "native_rotations", None)
 
@@ -264,14 +287,13 @@ class NativeRead:
             return None
         return "uncertain" if str(state) == "uncertain" else "running"
 
-    async def _status_projection(self, *, active_for=(), virtual_note=False):
+    async def _status_projection(self, *, active_for):
         from .native_projection import schedule_statuses
 
         now = datetime.now(UTC)
         return await self.schedules(
             lambda rows, targets: schedule_statuses(rows, targets, now),
             active_for=active_for,
-            virtual_note=virtual_note,
             status=True,
         )
 
@@ -344,7 +366,5 @@ async def calendar_events(hass, entry_id, start, end):
         calendar=True,
         active_for=frozenset({entry_id}),
     )
-    if entry_id == NOTE_HISTORY_TARGET:
-        visible, _, events = await read._note_schedule_read(project)
-        return events if visible else []
-    return await project()
+    visible, _, events = await read._visible_projection(entry_id, project)
+    return events if visible else []

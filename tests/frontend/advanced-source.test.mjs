@@ -2,20 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {AdvancedSource,SOURCE_LIMIT} from '../../custom_components/vestahome/frontend/advanced-source.js';
 import {AdvancedPanel} from '../../custom_components/vestahome/frontend/advanced-panel.js';
+import {captureEditorSession} from '../../custom_components/vestahome/frontend/session.js';
 import {Draft} from '../../custom_components/vestahome/frontend/editor.js';
 
 test('Advanced follows the active product original and shared category owner through recovery',()=>{
   const catalog={unresolved:true,pending:{reviewScope:'boards'}},records={client:{unresolved:false}};
   const owner={client:catalog},panel=Object.assign(Object.create(AdvancedPanel.prototype),{owner});
   assert.equal(panel.recoveryBlocksEditor,true);
-  owner.boardNavigation=records;
+  owner.catalogClient=catalog;owner.client=records.client;
   assert.equal(panel.recoveryBlocksEditor,false);
   catalog.pending.reviewScope='boardCategories';
   assert.equal(panel.recoveryBlocksEditor,true);
   catalog.unresolved=false;
   records.client.unresolved=true;
   assert.equal(panel.recoveryBlocksEditor,true);
-  owner.boardNavigation=null;
+  owner.client=catalog;
   assert.equal(panel.recoveryBlocksEditor,false);
 });
 
@@ -82,7 +83,7 @@ test('Template data stays in the Advanced session and a stale preview cannot bec
 });
 
 test('Note Advanced applies a typed Template frame through the draft undo path and retires on a product switch',async()=>{
-  const note={generation:1,canBrowse:true},connection={connected:true};
+  const selectedBoard={generation:1,canBrowse:true},connection={connected:true};
   const draft=new Draft({},'Note'),values=new Set(['Blank','A','Heart']);
   const message=draft.message();message.bits[0][1]='Heart';
   const requests=[];
@@ -98,11 +99,11 @@ test('Note Advanced applies a typed Template frame through the draft undo path a
   assert.equal(draft.message().bits[0][1],'Blank');
 
   let closed=0;
-  const workspace={draft,values,notePlayground:note,_hass:{connection,user:{id:'local'}},loadGeneration:1,
+  const workspace={draft,values,selectedBoard,_hass:{connection,user:{id:'local'}},loadGeneration:1,
     stopPreview(){},edit(operation){operation();},input:{focus(){}}};
   const panel=Object.assign(Object.create(AdvancedPanel.prototype),{
     workspace,active:true,session:source,use:{},
-    capture:{draft,note,generation:1,revision:draft.revision,load:1,connection,user:'local'},
+    capture:{current:captureEditorSession(workspace).current,revision:draft.revision,load:1},
     owner:{library:{close(){closed++;}}},
     sync(){this.use.disabled=!this.isDraftCurrent()||!this.session.valid;}
   });

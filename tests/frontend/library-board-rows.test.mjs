@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withRecordDom,recordNode} from './record-test-dom.mjs';
 import {LibraryPanel} from '../../custom_components/vestahome/frontend/library-panel.js';
-import {LibraryBoardPresentation} from '../../custom_components/vestahome/frontend/library-board-presentation.js';
+import {thumbnailFixture} from './thumbnail-render-fixture.mjs';
 import {adoptLibraryBoardRecords} from '../../custom_components/vestahome/frontend/library-board-rows.js';
 import {LibraryMoveProjection,projectBoardPeerWindow,projectSavedBoardMove} from '../../custom_components/vestahome/frontend/library-move-projection.js';
 
@@ -58,29 +58,19 @@ for(const view of ['saved','deleted'])test(view+' row projection retains control
   assert.notEqual(adopt(item,{}).row,reattached.row);
 }));
 
-for(const view of ['saved','deleted'])test('Note '+view+' reuses the record binding and its handlers see the latest metadata',()=>withRecordDom(()=>{
-  const owner=Object.create(LibraryBoardPresentation.prototype),selected=[];
-  Object.assign(owner,{view,client:{},categoryNames:new Map(),rowBindings:new Map(),hoverRows:new WeakMap(),
-    selectRow:(record,epoch)=>selected.push([record,epoch])});
-  const original={id:'one',revision:'1',name:'Before',author:'Synthetic',category_name:'Saved'};
-  const host=recordNode('div');
-  owner.find=()=>host;
-  owner.selected=new Set([original.id]);
-  owner.epoch=1;
-  owner.reconcileBoardRows([original],null,false);
-  const binding=owner.rowBindings.get(original.id),row=binding.row;
-  const controls=row.querySelectorAll('button'),handlers=controls.map(control=>control.onclick);
+for(const view of ['saved','deleted'])test(view+' reused row handlers select the latest metadata',()=>withRecordDom(async document=>{
+  const {value:owner}=thumbnailFixture(document);
+  Object.assign(owner,{view,pageEntries:owner.pageEntries.slice(0,1)});
+  const selected=[];
+  owner.selectRecordItem=entry=>selected.push(entry);
+  await owner.renderItems(()=>{});
+  const original=owner.pageEntries[0],binding=owner.boardListRows.get(original.id);
   const revised={...original,revision:'2',name:'After',category_name:'Changed'};
-  owner.epoch=2;
-  owner.reconcileBoardRows([revised],owner.rowBindings,true);
-  assert.equal(host.children[0],row);
-  assert.equal(binding.button.getAttribute('aria-pressed'),'true');
-  assert.equal(owner.rowBindings.get(original.id),binding);
-  assert.deepEqual(row.querySelectorAll('button'),controls);
-  assert.deepEqual(controls.map(control=>control.onclick),handlers);
-  binding.button.onclick({});
-  assert.deepEqual(selected,[[revised,2]]);
-  assert.equal(row.querySelector('[data-board-category-name]').textContent,'Changed');
+  owner.pageEntries=[revised];
+  await owner.renderItems(()=>{});
+  assert.equal(owner.boardListRows.get(original.id).button,binding.button);
+  await binding.button.onclick({});
+  assert.deepEqual(selected,[revised]);
 }));
 
 test('Common Advanced and rotation-root labels consume authenticated WPF declarations',()=>{
@@ -91,35 +81,31 @@ test('Common Advanced and rotation-root labels consume authenticated WPF declara
   assert.equal(ROTATION_LABELS.DefaultCategory,'Saved');
 });
 
-test('A Note move receipt keeps the existing Saved row and action controls in All categories',()=>withRecordDom(()=>{
-  const owner=Object.create(LibraryBoardPresentation.prototype);
-  const host=recordNode('div'),empty=recordNode('div');
-  const page={generation:'1',collection:'library',revision:'1',connection:1};
-  Object.assign(owner,{view:'saved',category:'',epoch:1,client:{generation:1},reviewPage:page,categoryNames:new Map([['new','Destination']]),
-    categoryProjection:{generation:'1',entries:[{id:'old',active_count:'1'},{id:'new',name:'Destination',active_count:'0'}]},
-    rowBindings:new Map(),hoverRows:new WeakMap(),selected:new Set(['one']),completePage:true,
-    find:selector=>selector==='[data-items]'?host:selector==='[data-empty]'?empty:null,
-    renderCategories:()=>{},updateSelectionActions:()=>{}});
-  const original={id:'one',revision:'1',name:'Synthetic',category_id:'old'};
-  owner.reconcileBoardRows([original],null,false);
-  const row=host.children[0];
-  const controls=row.querySelectorAll('button');
-  const journal=new LibraryMoveProjection('boards');journal.record(original,'new','2');
-  const settle=(row,destination,generation)=>owner.publishSavedMoveWindow(projectSavedBoardMove(owner,
-    {generation:owner.reviewPage.generation,collection:page.collection,policyRevision:page.revision},
-    {generation,references:[{id:row.id,revision:generation}]},journal,row,destination));
-  settle(original,'new','2');
-  assert.equal(owner.rowBindings.get(original.id).row,row);
+test('A move retains the same Saved controls and an incomplete filtered window cannot claim to be empty',()=>withRecordDom(async document=>{
+  const {value:owner,list}=thumbnailFixture(document);
+  const original=owner.pageEntries[0];
+  Object.assign(owner,{view:'saved',pageEntries:[original],savedSelection:new Set([original.id]),
+    categoryPage:{generation:'1',entries:[{id:'from',active_count:'1'},{id:'to',name:'Destination',active_count:'0'}]}});
+  await owner.renderItems(()=>{});
+  const row=owner.boardListRows.get(original.id).row,controls=row.querySelectorAll('button');
+  const journal=new LibraryMoveProjection('boards');
+  const move=async(entry,destination,generation)=>{
+    const {authority,generation:base}=owner.pageScope;
+    journal.record(entry,destination,generation);
+    const projection=projectSavedBoardMove(owner,
+      {generation:base,collection:authority.collection,policyRevision:authority.policy_revision},
+      {generation,references:[{id:entry.id,revision:generation}]},journal,entry,destination);
+    await owner.publishSavedMoveWindow(projection,()=>{});
+  };
+  await move(original,'to','2');
+  assert.equal(owner.boardListRows.get(original.id).row,row);
   assert.deepEqual(row.querySelectorAll('button'),controls);
-  assert.equal(row.parentElement,host);
+  assert.equal(row.parentElement,list);
   assert.equal(row.querySelector('[data-board-category-name]').textContent,'Destination');
-  assert.equal(owner.reviewPage.generation,'2');
-  assert.equal(empty.textContent,'');
-  owner.category='new';
-  owner.completePage=false;
-  const moved=owner.rowBindings.get(original.id).record;
-  journal.record(moved,'old','3');
-  settle(moved,'old','3');
-  assert.equal(owner.rowBindings.size,0);
-  assert.equal(empty.textContent,'','An incomplete window cannot prove that the category is empty');
+  assert.equal(owner.pageScope.generation,'2');
+  owner.pageScope.category_id='to';
+  owner.itemNext={identity:original.id};
+  await move(owner.pageEntries[0],'from','3');
+  assert.equal(owner.boardListRows.size,0);
+  assert.equal(owner.library.querySelector('[data-empty]').textContent,'Updating Library…');
 }));

@@ -764,10 +764,43 @@ class ScheduleRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(json.loads(receipt)["original_outcome"])
         self.assertEqual(len(self.sends), 1)
 
-    async def test_direct_physical_note_schedule_fences_shared_policy_and_wrong_product(self):
-        self.runtime.direct_note_allowed = lambda: False
-        frame = encode_content(NoteMessage.blank())
+    async def test_shared_required_without_executor_refuses_due_and_manual_for_each_product(self):
+        owner = self.runtime.owner = SimpleNamespace(connected_required=True)
         for product in ("Note", "Flagship"):
+            self.target.product = product
+            state = await self.worker(self.store.snapshot)
+            body = definition()
+            if product == "Note":
+                body["message"] = encode_content(NoteMessage.blank())
+            payload = request(state, id=str(uuid4()), definition=body)
+            await self.worker(lambda payload=payload: self.store.mutate(payload, NOW, "UTC"))
+            self.now = NOW + timedelta(minutes=1)
+            await self.runtime.tick()
+            reopened = ScheduleStore(self.store.path)
+            await self.worker(reopened.initialize)
+            state = await self.worker(reopened.snapshot)
+            entry = next(row for row in state["entries"] if row["id"] == payload["id"])
+            self.assertEqual((entry["state"], entry["reason"]), ("missed", "target_unavailable"))
+            run = request(
+                state,
+                "publish_now",
+                id=entry["id"],
+                revision=entry["revision"],
+                override_quiet=False,
+                confirm=True,
+            )
+            for required in (True, False):
+                owner.connected_required = required
+                outcome = json.loads(await self.runtime.manual(json.dumps(run)))
+                self.assertEqual(outcome["publication_outcome"], "target_unavailable")
+            owner.connected_required = True
+            self.assertEqual(self.sends, [])
+
+    async def test_direct_schedule_rejects_wrong_frame_even_when_execution_is_allowed(self):
+        for product, frame in (
+            ("Flagship", encode_content(NoteMessage.blank())),
+            ("Note", definition()["message"]),
+        ):
             self.target.product = product
             state = await self.worker(self.store.snapshot)
             payload = request(state, id=str(uuid4()), definition=definition() | {"message": frame})
@@ -881,7 +914,7 @@ class ScheduleRuntimeTests(unittest.IsolatedAsyncioTestCase):
             admission()
             published.set()
 
-        self.runtime.virtual_note_host = SimpleNamespace(
+        self.runtime.owner = SimpleNamespace(
             note_playground=SimpleNamespace(review_scheduled_frame=review),
             connected_library=None,
         )

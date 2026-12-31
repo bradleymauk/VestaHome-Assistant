@@ -1,6 +1,7 @@
+import {noteBoardIdentity} from '../../custom_components/vestahome/frontend/note-board-settings.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {SchedulePanel} from '../../custom_components/vestahome/frontend/schedule-panel.js';
+import {captureScheduleScope,SchedulePanel} from '../../custom_components/vestahome/frontend/schedule-panel.js';
 import {recordNode} from './record-test-dom.mjs';
 
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
@@ -146,11 +147,11 @@ test('Queued Schedule actions cannot dispatch after connection retirement',async
 test('Note Schedule observation shares one read lifetime across Boards and Rotations',async()=>{
   const {panel,action}=fixture(),held=deferred();
   panel.connectedWatch.stop=()=>{};
-  panel.noteMode=true;
-  panel.noteScheduleScope='virtual-boards';
+  panel.scheduleScope=captureScheduleScope(noteBoardIdentity());
   panel.client.pendingNoteSchedule=null;
   const reads=[];
-  panel.client.list=({note})=>{reads.push(note);return note?held.promise:{state:'ready',entries:[]};};
+  panel.workspace.notePlayground={available:true};
+  panel.client.list=({includeVirtual})=>{reads.push(includeVirtual);return held.promise;};
   const page={note:true,state:'ready',store_id:'note',generation:3,entries:[],targets:[]};
   panel.adopt(page);
   const observation=panel.observe();
@@ -159,7 +160,7 @@ test('Note Schedule observation shares one read lifetime across Boards and Rotat
   held.resolve({...page,generation:4});
   await observation;
   assert.equal(panel.page.generation,4);
-  assert.deepEqual(reads,[true,false]);
+  assert.deepEqual(reads,[true]);
   panel.client.pendingNoteSchedule={request_id:'held-original'};
   panel.client.list=()=>assert.fail('An original lookup requires its own action');
   assert.equal(await panel.observe(),undefined);
@@ -168,8 +169,7 @@ test('Note Schedule observation shares one read lifetime across Boards and Rotat
 
 test('Note Schedule cancellation submits the reviewed selection through one Note mutation',async()=>{
   const {panel}=fixture(),calls=[];
-  panel.noteMode=true;
-  panel.noteScheduleScope='virtual-boards';
+  panel.scheduleScope=captureScheduleScope(noteBoardIdentity());
   const entries=[{id:'first',state:'active'},{id:'second',state:'paused'}];
   panel.page={note:true,state:'ready',store_id:'note',generation:1,entries};
   panel.client.pendingNoteSchedule=null;

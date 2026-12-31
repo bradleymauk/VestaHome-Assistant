@@ -1,10 +1,8 @@
 """Last content save attribution, independent of ownership and publication."""
 
-from contextlib import nullcontext
-
 from .attribution_store import valid_actor
 from .domain.library import LibraryError, _identity
-from .domain.message import NoteMessage
+from .domain.publication_content import product
 from .domain.rotation_sources import is_blank_source
 from .domain.saved_rotation import _timestamp
 from .library_database import LibraryStorageError
@@ -81,10 +79,7 @@ def capture_rotation(catalog, access, rotation):
 
 def capture_from_library(repository, access, identity, message):
     """Resolve a saved frame under the same typed Library, privacy and actor rules."""
-    note = type(message) is NoteMessage
-    if note and not hasattr(repository, "note_scope"):
-        raise LibraryError("unsupported_connected_library")
-    with repository.note_scope() if note else nullcontext():
+    with repository.board_scope(product(message)):
         return repository._transaction(
             lambda catalog: capture(
                 catalog, access, identity, message, require_public=access.actor.controller

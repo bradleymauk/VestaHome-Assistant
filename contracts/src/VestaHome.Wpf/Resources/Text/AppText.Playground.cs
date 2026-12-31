@@ -267,7 +267,7 @@ public static partial class AppText
         Windows.Settings.AiModelConfiguration.RecommendedResponseTokens);
     public const string AiComposerOutputLimit = "Generation reached its response token limit before completing a board. Try a simpler request or another model.";
     public const string AiComposerIncompleteResponse = "The provider stopped before completing a board. No partial board was applied.";
-#if LOCAL_SIMULATION
+#if DEBUG
     public const string AiDebugHeading = "Debug request / response — includes prompt content";
     public const string AiDebugCopy = "copy request and response";
 #endif

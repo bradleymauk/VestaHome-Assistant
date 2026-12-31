@@ -8,19 +8,19 @@ from .domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
 from .domain.connected_scheduling import signature, validate_definition_id
 from .domain.scheduling import LIMIT, ScheduleError, definition_payload
 from .schedule_schema import (
-    NOTE_OCCURRENCE,
-    NOTE_ORIGINAL,
-    ORDINARY_OCCURRENCE,
-    ORDINARY_ORIGINAL,
+    EXECUTOR_OCCURRENCE,
+    EXECUTOR_ORIGINAL,
+    TARGET_OCCURRENCE,
+    TARGET_ORIGINAL,
     occurrence_fields,
     original_fields,
 )
 
 _STORAGE_KEYS = {
-    "entries": ("schedule_occurrences", ORDINARY_OCCURRENCE),
-    "receipts": ("schedule_originals", ORDINARY_ORIGINAL),
-    "note_entries": ("schedule_occurrences", NOTE_OCCURRENCE),
-    "note_receipts": ("schedule_originals", NOTE_ORIGINAL),
+    "entries": ("schedule_occurrences", EXECUTOR_OCCURRENCE),
+    "receipts": ("schedule_originals", EXECUTOR_ORIGINAL),
+    "note_entries": ("schedule_occurrences", TARGET_OCCURRENCE),
+    "note_receipts": ("schedule_originals", TARGET_ORIGINAL),
 }
 GROUPS = tuple(_STORAGE_KEYS)
 STATUS_METADATA = "status_metadata"
@@ -178,7 +178,7 @@ def read_rows(
             if _key(kind, row) != key:
                 raise ScheduleError("invalid_schedule_store")
             metadata[kind].append(row)
-        headers.append((table, key, index, digest, fields))
+        headers.append((kind, key, index, digest, fields))
     if manifest != _manifest(headers, encode):
         raise ScheduleError("invalid_schedule_store")
     wants_note = selected is not None and (
@@ -189,22 +189,21 @@ def read_rows(
     return metadata, ordinary_found
 
 
-def due_occurrences(connection, schema, *, before, virtual_note=False):
+def due_occurrences(connection, schema, *, before, scope):
     # Claimed occurrences need interruption settlement even if the clock moved back.
-    scope = NOTE_OCCURRENCE if virtual_note else ORDINARY_OCCURRENCE
     return connection.execute(
         f"""SELECT id,digest,definition_id FROM {schema}.schedule_occurrences
-                WHERE {scope} AND occurrence_state='claimed'
+                WHERE journal_scope=?1 AND occurrence_state='claimed'
                 UNION ALL
                 SELECT id,digest,definition_id FROM {schema}.schedule_occurrences
-                WHERE {scope} AND occurrence_state='active'
-                  AND local_time<=?""",  # noqa: S608 -- caller admits schema
-        (before,),
+                WHERE journal_scope=?1 AND occurrence_state='active'
+                  AND local_time<=?2""",  # noqa: S608 -- caller admits schema
+        (scope, before),
     ).fetchall()
 
 
 def due_ids(connection, schema, *, before):
-    return [row[0] for row in due_occurrences(connection, schema, before=before)]
+    return [row[0] for row in due_occurrences(connection, schema, before=before, scope="executor")]
 
 
 def privacy_review_ids(connection, schema, *, groups, kind, source):
@@ -234,7 +233,7 @@ def rotation_source_ids(connection, schema):
         row[0]
         for row in connection.execute(
             f"""SELECT id FROM {schema}.schedule_occurrences
-              WHERE {ORDINARY_OCCURRENCE} AND content_kind='rotation'
+              WHERE {EXECUTOR_OCCURRENCE} AND content_kind='rotation'
               AND occurrence_state IN ('active','missed')""",  # noqa: S608 -- caller admits schema
         )
     ]
@@ -245,7 +244,7 @@ def note_reservation_ids(connection, schema, *, target):
         row[0]
         for row in connection.execute(
             f"""SELECT id FROM {schema}.schedule_occurrences
-              WHERE {ORDINARY_OCCURRENCE} AND occurrence_state IN ('active','claimed')
+              WHERE {EXECUTOR_OCCURRENCE} AND occurrence_state IN ('active','claimed')
               AND target_id=?""",  # noqa: S608 -- caller admits schema
             (target,),
         )
@@ -258,7 +257,7 @@ def note_board_ids_for_rotation_claim(connection, schema, *, occurrence):
         row[0]
         for row in connection.execute(
             f"""SELECT id FROM {schema}.schedule_occurrences
-                WHERE {NOTE_OCCURRENCE} AND EXISTS (
+                WHERE {TARGET_OCCURRENCE} AND EXISTS (
                     SELECT 1 FROM {schema}.schedule_occurrences
                     WHERE id=? AND target_id=? AND content_kind='rotation'
                 )""",  # noqa: S608 -- caller admits schema and predicate is fixed
@@ -312,13 +311,13 @@ def _read_records(
         definition = "CASE WHEN o.selected THEN d.payload END"
     occurrences = connection.execute(
         f"""WITH classified AS (
-            SELECT *, ({NOTE_OCCURRENCE}) AS virtual_board FROM {schema}.schedule_occurrences
+            SELECT *, ({TARGET_OCCURRENCE}) AS target_bound FROM {schema}.schedule_occurrences
         ), selected_rows AS (
-            SELECT *, (? OR ((? OR id=?) AND virtual_board=?
+            SELECT *, (? OR ((? OR id=?) AND target_bound=?
                 AND (? IS NULL OR target_id=?))
                 OR id IN (SELECT value FROM json_each(?))) AS selected
             FROM classified ORDER BY position,id LIMIT ?)
-            SELECT o.virtual_board,o.id,o.position,CASE WHEN o.selected THEN o.payload END,o.digest,
+            SELECT o.target_bound,o.id,o.position,CASE WHEN o.selected THEN o.payload END,o.digest,
                 length(CAST(o.payload AS BLOB))+d.payload_size,{definition},
                 o.target_id,o.local_time,o.occurrence_state,o.content_kind,o.definition_id,
                 d.payload_size
@@ -337,8 +336,8 @@ def _read_records(
             *definition_args,
         ),
     )
-    for virtual_board, key, index, payload, digest, length, body, *typed in occurrences:
-        kind = "note_entries" if virtual_board else "entries"
+    for target_bound, key, index, payload, digest, length, body, *typed in occurrences:
+        kind = "note_entries" if target_bound else "entries"
         yield kind, key, index, payload, digest, length, tuple(typed), body
 
     if metadata_group == STATUS_METADATA and original is not None:
@@ -349,19 +348,14 @@ def _read_records(
         ).fetchone()[0]
         all_receipts = count >= RECEIPT_LIMIT
     originals = connection.execute(
-        f"""WITH classified AS (
-                SELECT *, CASE WHEN {NOTE_ORIGINAL} THEN 1 WHEN {ORDINARY_ORIGINAL} THEN 0 END
-                    AS virtual_board FROM {schema}.schedule_originals
-            ) SELECT virtual_board,id,position,
-                CASE WHEN ? OR ((? OR id=?) AND virtual_board=?)
+        f"""SELECT target_id IS NOT NULL,id,position,
+                CASE WHEN ? OR ((? OR id=?) AND (target_id IS NOT NULL)=?)
                 THEN payload END,digest,length(CAST(payload AS BLOB)),target_id,operation_id,actor
-            FROM classified ORDER BY position,id LIMIT ?""",  # noqa: S608 -- fixed schema
+            FROM {schema}.schedule_originals ORDER BY position,id LIMIT ?""",  # noqa: S608 -- fixed schema
         (complete, all_receipts, original, receipt_kind == "note_receipts", MAXIMUM_ROWS + 1),
     )
-    for virtual_board, key, index, payload, digest, length, *typed in originals:
-        if virtual_board is None:
-            raise ScheduleError("invalid_schedule_store")
-        kind = "note_receipts" if virtual_board else "receipts"
+    for target_bound, key, index, payload, digest, length, *typed in originals:
+        kind = "note_receipts" if target_bound else "receipts"
         yield kind, key, index, payload, digest, length, tuple(typed), None
 
 
@@ -467,7 +461,14 @@ def _definition_id(fields, definition):
 def _write_row(connection, schema, kind, key, index, payload, digest, fields, definition):
     table, scope = _STORAGE_KEYS[kind]
     columns = (
-        ("target_id", "local_time", "occurrence_state", "content_kind", "definition_id")
+        (
+            "journal_scope",
+            "target_id",
+            "local_time",
+            "occurrence_state",
+            "content_kind",
+            "definition_id",
+        )
         if table == "schedule_occurrences"
         else ("target_id", "operation_id", "actor")
     )
@@ -482,6 +483,7 @@ def _write_row(connection, schema, kind, key, index, payload, digest, fields, de
             (definition_id,),
         ).fetchone() != (definition, definition_size):
             raise ScheduleError("invalid_schedule_store")
+        fields.insert(0, "target" if kind == "note_entries" else "executor")
         fields.append(definition_id)
     placeholders = ",".join("?" for _ in range(len(columns) + 4))
     projection = ",".join(f"{column}=excluded.{column}" for column in columns)
@@ -543,28 +545,43 @@ def write_reviewed_rows(connection, schema, value, encode, reviewed, *, position
                     )
 
 
-def write_settlement(connection, schema, value, encode, reviewed, *, retain_missed):
+def new_misses(rows, previous=()):
+    """Keep only new missed occurrences, including elapsed recurring clocks."""
+    existing = {row["id"] for row in previous if row["state"] == "missed"}
+    return {
+        row["id"]: row["reason"]
+        for row in rows
+        if row["state"] == "missed" and row["id"] not in existing
+    }
+
+
+def write_settlement(connection, schema, value, encode, reviewed, *, retain_missed, misses):
     """Apply the admitted occurrence and receipt changes and enforce retention."""
     write_reviewed_rows(connection, schema, value, encode, reviewed)
 
     connection.execute(
-        f"""DELETE FROM {schema}.schedule_originals WHERE {ORDINARY_ORIGINAL} AND id IN
-            (SELECT id FROM {schema}.schedule_originals WHERE {ORDINARY_ORIGINAL}
+        f"""DELETE FROM {schema}.schedule_originals WHERE {EXECUTOR_ORIGINAL} AND id IN
+            (SELECT id FROM {schema}.schedule_originals WHERE {EXECUTOR_ORIGINAL}
              ORDER BY position DESC,id DESC LIMIT -1 OFFSET ?)""",  # noqa: S608 -- fixed original predicate
         (RECEIPT_LIMIT,),
     )
     if retain_missed:
-        connection.execute(
-            f"""DELETE FROM {schema}.schedule_occurrences WHERE {ORDINARY_OCCURRENCE} AND id IN
-                (SELECT id FROM {schema}.schedule_occurrences WHERE {ORDINARY_OCCURRENCE}
+        # This point write includes only the admitted occurrence and its elapsed
+        # clocks. Later writes in the same transaction can evict earlier misses.
+        misses.update(new_misses(value["entries"]))
+        removed = connection.execute(
+            f"""DELETE FROM {schema}.schedule_occurrences WHERE {EXECUTOR_OCCURRENCE} AND id IN
+                (SELECT id FROM {schema}.schedule_occurrences WHERE {EXECUTOR_OCCURRENCE}
                  AND occurrence_state IN ('missed','uncertain')
-                 ORDER BY local_time DESC,id DESC LIMIT -1 OFFSET ?)""",  # noqa: S608 -- fixed target predicate
+                 ORDER BY local_time DESC,id DESC LIMIT -1 OFFSET ?) RETURNING id""",  # noqa: S608 -- fixed target predicate
             (LIMIT,),
         )
+        for (identity,) in removed:
+            misses.pop(identity, None)
     counts = dict(
         connection.execute(
             f"""SELECT occurrence_state,count(*) FROM {schema}.schedule_occurrences
-                WHERE {ORDINARY_OCCURRENCE} GROUP BY occurrence_state"""  # noqa: S608 -- fixed target predicate
+                WHERE {EXECUTOR_OCCURRENCE} GROUP BY occurrence_state"""  # noqa: S608 -- fixed target predicate
         )
     )
     if (
@@ -591,7 +608,7 @@ def _manifest_state(connection, schema, value, encode):
         size += length
         if len(headers) >= MAXIMUM_ROWS or size > MAXIMUM_BYTES:
             raise ScheduleError("invalid_schedule_store")
-        headers.append((_STORAGE_KEYS[kind][0], key, index, digest, fields))
+        headers.append((kind, key, index, digest, fields))
     return {key: field for key, field in value.items() if key not in GROUPS} | {
         "row_manifest": _manifest(headers, encode),
     }

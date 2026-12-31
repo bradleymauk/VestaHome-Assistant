@@ -6,7 +6,6 @@ import {recordTabLoadFixture} from './record-tab-load-fixture.mjs';
 import {withRecordDom,recordNode} from './record-test-dom.mjs';
 import {rotationCategoryOrder} from '../../custom_components/vestahome/frontend/rotation-category-order.js';
 import {rotationCategoryCreation} from '../../custom_components/vestahome/frontend/rotation-category-creation.js';
-import {LibraryCategoryRail} from '../../custom_components/vestahome/frontend/library-category-rail.js';
 import {LibraryClient} from '../../custom_components/vestahome/frontend/library-client.js';
 import {LibraryNames} from '../../custom_components/vestahome/frontend/library-names.js';
 import {libraryError} from '../../custom_components/vestahome/frontend/library-client.js';
@@ -62,7 +61,7 @@ async function fixture(document,kind='rotations',count=3,sourceCategory=null,pro
 // Preserve the actual Board renderers and gesture owner. Seed the already
 // admitted bounded window, as if the user had selected all three pages.
 async function openSavedBoards(f){
-  const {owner,client,view,boardRail,state}=f;
+  const {owner,state}=f;
   const host=owner.library;
   for(const key of ['empty','detail','ownedAcknowledge','reconcile','retryLibrary','load','deleteSelected',
     'restoreSelected','purgeSelected','carouselPosition']){
@@ -73,34 +72,13 @@ async function openSavedBoards(f){
   owner.savedId=f.root;
   const rows=f.entries.map(row=>({...row,captured_utc:row.created_utc,category_name:state.categories.find(cat=>cat.id===row.category_id).name,
     ownership:{private:true,owner_group:null,creator_computer:null,lineage:row.id}}));
-  if(client.product==='Note'){
-    const panel=owner.getBoardPresentation();
-    const rail=new LibraryCategoryRail({host:boardRail});
-    owner.client=new LibraryClient(new Set());
-    owner.boardNavigation=panel;owner.noteLibraryOpener=host;
-    panel.bindTypedRecords(host,client,{},owner.savedId,rail,owner.names);
-    panel.savedDrag=view.savedDrag;
-    rail.activate(panel.railSource);
-    const {authority,generation}=owner.pageScope;
-    Object.assign(panel,{view:'saved',category:'',completePage:true,categoryProjection:owner.categoryPage,
-      reviewPage:{generation,collection:authority.collection,revision:authority.policy_revision,connection:client.generation},
-      pageGeneration:generation,draft:()=>owner.editorDraft,selected:new Set()});
-    panel.renderCategories(panel.categoryProjection);
-    panel.publishBoardRows(null,rows,{sameView:false});
-    owner.pageScope=owner.categoryPage=null;
-    owner.pageEntries=[];
-  }else{
-    owner.pageEntries=rows;
-    owner.pageScope.users_only=true;
-    owner.pageScope.recent=true;
-    owner.pageScope.trashed=false;
-    await owner.renderItems(()=>{});
-  }
-  f.entries=view.boards.pageEntries;
+  owner.pageEntries=rows;
+  Object.assign(owner.pageScope,{users_only:true,recent:true,trashed:false});
+  await owner.renderItems(()=>{});
+  f.entries=owner.pageEntries;
   assert.equal(f.entries.length,state.entries.length);
   assert.equal(host.querySelectorAll('[data-saved-row]').length,state.entries.length);
-  assert.equal(view.boards,client.product==='Note'?owner.boardPresentation:owner);
-  for(const row of f.entries)view.boards.savedSelection.add(row.id);
+  for(const row of f.entries)owner.savedSelection.add(row.id);
 }
 
 function adoptBoardCounts(f,generation){
@@ -394,8 +372,8 @@ test(`73 Saved ${product??'Flagship'} ${kind} writes from ${source} settle ${hel
   if(kind==='rotations'){
     for(const name of ['render','renderCategories','sync','settleSavedMoveSourceRotation','projectSettledSavedRotation','applyCommittedMetadata'])observe(f.view,name);
   }else{
-    observe(f.view.boards,'publishSavedMoveWindow');
-    observe(f.view.boards,'refillBoardWindow');
+    observe(f.owner,'publishSavedMoveWindow');
+    observe(f.owner,'refillBoardWindow');
   }
   const generation=String(f.state.generation);
   const publish=f.owner.publishSavedMoveCounts;
@@ -465,7 +443,7 @@ test(`73 Saved ${product??'Flagship'} ${kind} writes from ${source} settle ${hel
   }
   assert.equal(counts.length,73);
   if(kind==='boards'){
-    const presenter=f.view.boards;
+    const presenter=f.owner;
     const requests=f.state.requests.slice(requestStart);
     const metadata=requests.filter(row=>row.op==='get_boards');
     assert.deepEqual(metadata.map(row=>row.identities.length),[16,16,16,16,9]);
@@ -1117,12 +1095,31 @@ test('Saved drag rejects cross-expander and external drop payloads',()=>withReco
   f.drag.clear();assert.equal(f.drag.source,null);
 }));
 
-for(const kind of ['boards','rotations'])for(const cancelled of [false,true])test(`Saved ${kind}: drop-to-create ${cancelled?'cancels without writes':'creates once then moves the frozen selection'}`,()=>withRecordDom(async document=>{
-  const f=await fixture(document,kind);f.select(f.entries);const source=f.drag.capture(kind,f.entries[0]);
+for(const [kind,product] of [['boards',null],['boards','Note'],['rotations',null],['rotations','Note']])
+for(const cancelled of [false,true])test(`Saved ${product??'Flagship'} ${kind}: drop-to-create ${cancelled?'cancels without writes':'creates once then moves the frozen selection'}`,()=>withRecordDom(async document=>{
+  const f=await fixture(document,kind,3,null,product);
+  if(product==='Note'){
+    const catalog=f.owner.catalogClient=new LibraryClient(new Set(['Blank']));
+    catalog.connect(f.client.hass);
+    catalog.get=f.client.get;
+    await catalog.status();
+  }
+  f.select(f.entries);
+  const source=f.drag.capture(kind,f.entries[0]);
   rotationCategoryCreation(f.owner.rotation).name=async()=>cancelled?null:'New drag destination';
   await f.drag.drop(source,{create:true});
-  assert.equal(f.state.executions,cancelled?0:4);assert.equal(f.client.unresolved,false);
-  if(!cancelled){const created=f.state.categories.find(row=>row.name==='New drag destination');assert.ok(created);assert.equal(f.state.entries.every(row=>row.category_id===created.id),true);}
+  assert.equal(f.state.executions,cancelled?0:4);
+  assert.equal(f.client.unresolved,false);
+  if(cancelled)return;
+  const created=f.state.categories.find(row=>row.name==='New drag destination');
+  assert.ok(created);
+  assert.equal(f.state.entries.every(row=>row.category_id===created.id),true);
+  if(kind==='boards'){
+    const writes=f.state.requests.filter(row=>row.op==='direct'||row.op==='execute');
+    assert.deepEqual(writes.map(row=>row.command),['add_category','move','move','move']);
+    assert.equal(writes[0].product,undefined);
+    assert.ok(writes.slice(1).every(row=>row.product===(product??undefined)));
+  }
 }));
 
 for(const kind of ['boards','rotations'])test(`Saved ${kind}: a mixed-category drag leaves already-correct records untouched`,()=>withRecordDom(async document=>{

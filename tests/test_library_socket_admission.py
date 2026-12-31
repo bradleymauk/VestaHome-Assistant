@@ -32,7 +32,14 @@ class LibrarySocketAdmissionTests(IsolatedAsyncioTestCase):
                 "library_unavailable",
             },
         )
-        for name in ("_RequestLease", "_RequestGroup", "_code", "_error", "websocket_library"):
+        for name in (
+            "_RequestLease",
+            "_RequestGroup",
+            "_code",
+            "_error",
+            "_status",
+            "websocket_library",
+        ):
             production_body(path, name, namespace)
         return namespace["websocket_library"]
 
@@ -138,6 +145,28 @@ class LibrarySocketAdmissionTests(IsolatedAsyncioTestCase):
         self.assertEqual(errors[1][:2], (3, "connected_unauthorized"))
         owner.async_start.assert_not_awaited()
         owner.service.async_request.assert_not_awaited()
+
+        policy = dict(revision=1, restore_pending=False, computers=[], groups=[])
+        owner.error = None
+        owner.native_execution_unprovisioned = True
+        owner.connected_library = SimpleNamespace(
+            authority=SimpleNamespace(store=SimpleNamespace(snapshot=policy))
+        )
+        for action in ("status", "retry"):
+            await run(hass, connection, dict(id=4, type="vestahome/library", action=action))
+            self.assertEqual(
+                results[-1],
+                (
+                    4,
+                    dict(
+                        state="ready",
+                        error=None,
+                        catalog=True,
+                        connected=True,
+                        shared_execution=False,
+                    ),
+                ),
+            )
 
     async def test_storage_diagnostics_drops_results_after_admin_revocation(self):
         run = self.adapter()

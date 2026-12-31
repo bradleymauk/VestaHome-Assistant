@@ -157,7 +157,7 @@ test('Saved local flap preferences reach both preview consumers and use authenti
   const source=readFileSync(new URL('../../custom_components/vestahome/frontend/index.js',import.meta.url),'utf8');
   const live=readFileSync(new URL('../../custom_components/vestahome/frontend/board-view.js',import.meta.url),'utf8');
   assert.match(live,/useFlaps:this.animationEnabled!==false/);
-  assert.match(source,/options,this.animationSpeed\?\?4,this.animationEnabled!==false/);
+  assert.match(source,/this\.readTransition\(\),this\.animationSpeed\?\?4,this\.animationEnabled!==false/);
   assert.doesNotMatch(source,/previewPlayback\(/);
 });
 

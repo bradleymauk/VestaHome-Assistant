@@ -5,10 +5,14 @@ import unittest
 from unittest.mock import patch
 
 from custom_components.vestahome import connected_library_wire as wire
+from custom_components.vestahome.connected_library_repository import ConnectedLibraryRepository
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
+from custom_components.vestahome.domain.connected_access import COLOR_FIELD
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import NoteMessage
-from tests.test_connected_library import ConnectedLibraryFixture
+from custom_components.vestahome.library_catalog_records import CatalogRecords
+from custom_components.vestahome.library_database import LibraryStorageError
+from tests.test_connected_library import CANDLE, ConnectedLibraryFixture
 
 
 class ConnectedCategoryPageTests(ConnectedLibraryFixture, unittest.TestCase):
@@ -65,9 +69,7 @@ class ConnectedCategoryPageTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertEqual(nonempty.exception.code, "category_not_empty")
         args = delete | {"disposition": "keep"}
         prepared, generation = self.prepare("controller", "delete_category", args)
-        receipt = self.request(
-            "controller",
-            "execute",
+        request = dict(
             command="delete_category",
             arguments=args,
             generation=generation,
@@ -75,14 +77,88 @@ class ConnectedCategoryPageTests(ConnectedLibraryFixture, unittest.TestCase):
             confirmed=True,
             delta=1,
         )
+        with (
+            patch.object(
+                CatalogRecords, "get", autospec=True, side_effect=CatalogRecords.get
+            ) as reads,
+            patch.object(
+                CatalogRecords,
+                "category_members",
+                autospec=True,
+                side_effect=CatalogRecords.category_members,
+            ) as membership,
+        ):
+            receipt = self.request("controller", "execute", **request)
+        self.assertEqual([call.args[1] for call in reads.call_args_list], [COLOR_FIELD])
+        self.assertEqual(membership.call_count, 1)
         self.assertNotIn("delta", receipt)
         self.assertEqual(receipt["affected"], 2)
-        self.assertEqual(self.request("controller", "reconcile", token=prepared["token"]), receipt)
+        self.repository = ConnectedLibraryRepository(self.repository.database._path, self.text)
+        self.repository.validate_startup()
+        with patch.object(CatalogRecords, "category_members", side_effect=AssertionError):
+            self.assertEqual(
+                self.request("controller", "reconcile", token=prepared["token"]), receipt
+            )
+            self.assertEqual(self.request("controller", "execute", **request), receipt)
         self.assertEqual(self.generation(), receipt["generation"])
         for identity, product in ((flagship, {}), (note, {"product": "Note"})):
             board = self.request("controller", "get", identity=identity, **product)
             self.assertEqual(board["category_id"], SAVED_CATEGORY_ID)
             self.assertFalse(board["trashed"])
+
+    def test_linked_replacement_invalidates_delta_and_rolls_back_with_its_original(self):
+        category, revision = self.execute("controller", "add_category", {"name": "Linked"})[
+            "references"
+        ][0]
+
+        def removal():
+            generation = self.generation()
+            arguments = dict(
+                identity=category, revision=revision, generation=generation, disposition="keep"
+            )
+            command = dict(command="delete_category", generation=generation, arguments=arguments)
+            token = self.request("controller", "prepare", **command)["token"]
+            return dict(command, token=token, confirmed=True, delta=1)
+
+        stale = removal()
+        review = self.request("controller", "review_original", identity=CANDLE)
+        replacement = self.execute(
+            "controller",
+            "replace_original",
+            dict(review=review, message=self.message),
+            confirmed=True,
+        )["references"][0]
+        self.execute(
+            "controller",
+            "move",
+            dict(identity=replacement[0], revision=replacement[1], category_id=category),
+        )
+        with self.assertRaisesRegex(LibraryError, "stale_generation"):
+            self.request("controller", "execute", **stale)
+        self.assertIsNone(self.request("controller", "reconcile", token=stale["token"]))
+        original = self.request("controller", "get", identity=CANDLE)
+        self.assertNotEqual(original["category_id"], category)
+        request = removal()
+        path = self.repository.database._path
+        before = path.read_bytes()
+        with (
+            patch.object(self.repository, "_before_commit", side_effect=OSError),
+            self.assertRaises(LibraryStorageError),
+        ):
+            self.request("controller", "execute", **request)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertIsNone(self.request("controller", "reconcile", token=request["token"]))
+        receipt = self.request("controller", "execute", **request)
+        self.assertNotIn("delta", receipt)
+        self.assertEqual(receipt["affected"], 1)
+        self.repository = ConnectedLibraryRepository(path, self.text)
+        self.repository.validate_startup()
+        changed = self.request("controller", "get", identity=CANDLE)
+        self.assertEqual(int(changed["revision"]), int(original["revision"]) + 1)
+        self.assertEqual(changed["category_id"], original["category_id"])
+        saved = self.request("controller", "get", identity=replacement[0])
+        self.assertEqual(saved["category_id"], SAVED_CATEGORY_ID)
+        self.assertEqual(saved["catalog_asset_id"], CANDLE)
 
     def test_note_observation_shares_the_board_snapshot_and_preserves_authority(self):
         self.create(name="Flagship excluded from Note counts")
@@ -103,7 +179,13 @@ class ConnectedCategoryPageTests(ConnectedLibraryFixture, unittest.TestCase):
         ][0][0]
         policy = self.request("controller", "policy")
         observation = {key: policy[key] for key in ("collection", "policy_revision")}
-        options = dict(product="Note", include_categories=True, observation=observation)
+        options = dict(
+            product="Note",
+            include_categories=True,
+            observation=observation,
+            rotation_sources=True,
+            preview_count=1,
+        )
         original = self.repository._transaction
         with patch.object(self.repository, "_transaction", wraps=original) as transaction:
             page = self.request("controller", "items", **options)
@@ -113,6 +195,22 @@ class ConnectedCategoryPageTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertEqual(page["generation"], page["category_page"]["generation"])
         self.assertEqual([row["id"] for row in page["entries"]], [identity])
         self.assertEqual(page["category_page"]["counts"]["active"], "1")
+        blank = page["rotation_blank"]
+        self.assertEqual(blank["generation"], page["generation"])
+        self.assertEqual(blank["message"], NoteMessage.blank().to_data())
+        self.assertIsNone(blank["excluded_source"])
+        self.assertEqual([row["id"] for row in page["previews"]], [identity])
+        self.assertEqual(page["previews"][0]["device_type"], "Note")
+        for invalid in (
+            {"preview_count": 5},
+            {"preview_count": True},
+            {"rotation_sources": False},
+            {"include_categories": False},
+            {"trashed": True},
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(LibraryError) as failure:
+                self.request("controller", "items", **(options | invalid))
+            self.assertEqual(failure.exception.code, "invalid_page")
         self.assertNotIn("deleted_originals", page)
         for product, saved_count in (({}, "2"), ({"product": "Note"}, "1")):
             with self.subTest(product=product):
@@ -259,30 +357,30 @@ class ConnectedCategoryPageTests(ConnectedLibraryFixture, unittest.TestCase):
     def test_category_supplement_is_bounded_and_continues_with_existing_cursor(self):
         for index in range(65):
             self.execute("alice", "add_category", {"name": f"Folder {index:02d}"})
-        first = self.page(users_only=True)["category_page"]
-        self.assertEqual(len(first["entries"]), 64)
-        self.assertIsNotNone(first["next_cursor"])
-        second = self.request(
-            "alice",
-            "categories",
-            presentation=True,
-            users_only=True,
-            cursor=first["next_cursor"],
-            limit=32,
-        )
-        self.assertEqual(second["generation"], first["generation"])
-        self.assertFalse(
-            {row["id"] for row in first["entries"]} & {row["id"] for row in second["entries"]}
-        )
-        self.assertIsNone(second["next_cursor"])
-
         policy = self.request("controller", "policy")
         observation = {key: policy[key] for key in ("collection", "policy_revision")}
-        combined = self.page("controller", users_only=True, observation=observation)[
-            "category_page"
-        ]
-        self.assertEqual(combined["entries"], first["entries"] + second["entries"])
-        self.assertIsNone(combined["next_cursor"])
+        products = ({"presentation": True, "users_only": True}, {"product": "Note"})
+        for product in products:
+            with self.subTest(product=product):
+                items = dict(include_categories=True, **product)
+                first = self.request("alice", "items", **items)["category_page"]
+                self.assertEqual(len(first["entries"]), 64)
+                self.assertIsNotNone(first["next_cursor"])
+                second = self.request(
+                    "alice", "categories", cursor=first["next_cursor"], limit=32, **product
+                )
+                self.assertEqual(second["generation"], first["generation"])
+                self.assertTrue(second["entries"])
+                self.assertFalse(
+                    {row["id"] for row in first["entries"]}
+                    & {row["id"] for row in second["entries"]}
+                )
+                self.assertIsNone(second["next_cursor"])
+                combined = self.request("controller", "items", observation=observation, **items)[
+                    "category_page"
+                ]
+                self.assertEqual(combined["entries"], first["entries"] + second["entries"])
+                self.assertIsNone(combined["next_cursor"])
 
         from dataclasses import replace
 
@@ -294,7 +392,7 @@ class ConnectedCategoryPageTests(ConnectedLibraryFixture, unittest.TestCase):
             page = read_categories(catalog, **options)
             return replace(page, generation=page.generation + 1) if options["cursor"] else page
 
-        for product in ({"presentation": True, "users_only": True}, {"product": "Note"}):
+        for product in products:
             with (
                 self.subTest(product=product),
                 patch.object(library_catalog_pages, "categories", side_effect=changed),
@@ -375,9 +473,46 @@ class ReleaseRotationSourceCounts(ConnectedLibraryFixture, unittest.TestCase):
 
         return packaged_catalog()
 
-    def test_saved_rails_are_the_authorized_source_totals_before_color_field_loads(self):
-        from custom_components.vestahome.domain.connected_access import COLOR_FIELD
+    def test_board_and_supplement_cursors_are_bound_to_the_same_product_and_query(self):
+        from custom_components.vestahome import connected_library_product_reads
 
+        self.execute("alice", "add_category", {"name": "Third category"})
+        for product in ("Flagship", "Note"):
+            for index in range(2):
+                self.create_product_board("alice", f"{product} {index}", product)
+
+        # Force a continuation without filling a whole rail with test categories.
+        with patch.object(connected_library_product_reads, "PAGE_SIZE", 1):
+            for users_only in (False, True):
+                prefix = "catalog-user-" if users_only else "catalog-"
+                queries = {
+                    "Flagship": dict(presentation=True, users_only=users_only),
+                    "Note": dict(product="Note", include_originals=not users_only),
+                }
+                for product, query in queries.items():
+                    other = next(value for key, value in queries.items() if key != product)
+                    page = self.request("alice", "items", limit=1, include_categories=True, **query)
+                    for op, first in (("items", page), ("categories", page["category_page"])):
+                        with self.subTest(product=product, op=op, users_only=users_only):
+                            cursor = first["next_cursor"]
+                            expected = [prefix + op, None, False, product]
+                            self.assertEqual(cursor["scope"], expected)
+                            follow = dict(limit=1, cursor=cursor)
+                            second = self.request("alice", op, **follow, **query)
+                            self.assertNotEqual(
+                                first["entries"][0]["id"], second["entries"][0]["id"]
+                            )
+                            if op == "items":
+                                self.assertEqual(second["previous_cursor"]["scope"], expected)
+                            with self.assertRaisesRegex(LibraryError, "invalid_page_cursor"):
+                                self.request("alice", op, **follow, **other)
+                            for legacy in (expected[:-1], [op, *expected[1:]]):
+                                with self.assertRaisesRegex(LibraryError, "invalid_page_cursor"):
+                                    self.request(
+                                        "alice", op, cursor=cursor | {"scope": legacy}, **query
+                                    )
+
+    def test_saved_rails_are_the_authorized_source_totals_before_color_field_loads(self):
         self.create("bob", "Peer private", private=True)
         for product in ("Flagship", "Note"):
             for index in range(2):

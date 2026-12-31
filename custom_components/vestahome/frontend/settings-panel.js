@@ -90,6 +90,7 @@ export class SettingsPanel {
             <button type="button" data-diagnostics-tab="activity">${D.activityTab}</button>
             <button type="button" data-diagnostics-tab="library">${D.library}</button>
             <button type="button" data-diagnostics-tab="data" hidden>${D.dataTab}</button>
+            <button type="button" data-diagnostics-tab="schema" hidden>${D.schemaTab}</button>
           </div>
           <div class="settings-diagnostics-content">
             <div data-diagnostics-panel="connection" hidden>
@@ -105,8 +106,8 @@ export class SettingsPanel {
               <div class="diagnostics-toolbar"><button type="button" data-diagnostics-refresh>${UI_LABELS.DiagnosticsRefresh}</button></div>
               <dl data-diagnostics-rows class="settings-details"></dl><p data-diagnostics-status role="status"></p>
             </div>
+            <div class="diagnostics-toolbar" data-storage-toolbar hidden><p data-diagnostics-captured role="status"></p><button type="button" data-diagnostics-data-refresh>${UI_LABELS.DiagnosticsRefresh}</button></div>
             <div data-diagnostics-panel="data" hidden>
-              <div class="diagnostics-toolbar"><p data-diagnostics-captured role="status"></p><button type="button" data-diagnostics-data-refresh>${UI_LABELS.DiagnosticsRefresh}</button></div>
               <div class="diagnostics-capacity"><h4>${D.attributionCapacity}</h4><p>${D.attributionHelp}</p>
                 <div class="diagnostics-capacity-counts"><p data-diagnostics-capacity></p><p data-diagnostics-remaining></p></div>
                 <meter data-diagnostics-meter aria-label="${D.attributionCapacity}" hidden></meter>
@@ -115,6 +116,9 @@ export class SettingsPanel {
                 <section><h4>${D.diskUsage}</h4><table class="diagnostics-table"><tbody data-diagnostics-stores></tbody><tfoot data-diagnostics-total></tfoot></table></section>
                 <section><h4>${D.libraryRecords}</h4><table class="diagnostics-table"><thead><tr><th scope="col">${D.recordType}</th><th scope="col">${D.activeRecords}</th><th scope="col">${D.recoverableRecords}</th></tr></thead><tbody data-diagnostics-records></tbody></table></section>
               </div>
+            </div>
+            <div data-diagnostics-panel="schema" hidden>
+              <table class="diagnostics-table"><thead><tr><th scope="col">${D.database}</th><th scope="col">${D.schemaVersion}</th></tr></thead><tbody data-diagnostics-schema></tbody></table>
             </div>
           </div>
         </section>

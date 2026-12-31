@@ -8,6 +8,7 @@ from .domain.library import LibraryError, _identity
 from .domain.shared_board_configuration import SharedBoardConfiguration
 from .native_board_configuration import (
     NativeBoardConfiguration,
+    NativeSettingsFence,
     configuration_admission,
     digest,
     native_healthy,
@@ -200,20 +201,21 @@ class NativeBoardEdit(NativeBoardConfiguration):
 
     async def request(self, access, request, admission, fence, register_check):
         admission = configuration_admission(self.library, access, admission, register_check)
+        fence = NativeSettingsFence(self.library.connected_library, access, request, fence)
         if request["op"].startswith(("native_board_edit_visibility_", "native_board_edit_name_")):
             from .connected_board_target_edit import request_target_edit
 
             return await request_target_edit(
                 self, access, request, admission, fence, register_check
             )
-        shared, rooms = await self.state(access, request, admission)
+        shared, rooms = await self.state(fence, admission)
         found = self.find(access, request)
         if found is not None and request["op"] != "native_board_edit_original":
             fingerprint = digest([request["revision"], request["profile"], request["room"]])
             if found[1]["fingerprint"] != fingerprint:
                 raise LibraryError("shared_settings_operation_mismatch")
         if found is not None or request["op"] == "native_board_edit_original":
-            result = await self.original(access, request, admission, register_check, found)
+            result = await self.original(fence, request, admission, register_check, found)
             return ready_delivery(self.native, result, register_check)
         if not await native_healthy(self.native, admission):
             raise LibraryError("native_board_edit_recovery_required")
@@ -226,8 +228,7 @@ class NativeBoardEdit(NativeBoardConfiguration):
             raise LibraryError("shared_settings_operation_mismatch")
         reviewed = self.review(access, request, shared, rooms)
         if request["op"] == "native_board_edit_review":
-            await self.library.connected_library._call(access.check)
-            admission()
+            await fence.verify(admission)
             if (
                 self.review(
                     access,
@@ -250,12 +251,20 @@ class NativeBoardEdit(NativeBoardConfiguration):
                     access, request, shared, reviewed, admission, fence, register_check
                 )
 
-        return await self.library.board_configuration.run_owned(exclusive)
+        held = await self.library.board_configuration.run_owned(exclusive)
+        if held is not None:
+            await fence.verify(admission)
+            return held
+        # A failed delivery proof cannot downgrade a completed native receipt.
+        result = await self.original(
+            fence, request, admission, register_check, self.find(access, request)
+        )
+        return ready_delivery(self.native, result, register_check)
 
     async def commit(self, access, request, shared, reviewed, admission, fence, register_check):
         library, loader = self.library, self.library.connected_board_settings
         host, settings = library.connected_library, library.shared_settings
-        current, rooms = await self.state(access, request, admission)
+        current, rooms = await self.state(fence, admission)
         if current != shared or self.review(access, request, current, rooms) != reviewed:
             raise LibraryError("shared_board_registry_changed")
         target = library.board_provisioning.host.current_bindings().native[
@@ -279,8 +288,7 @@ class NativeBoardEdit(NativeBoardConfiguration):
                 ),
                 admission,
             )
-        await host._call(access.check)
-        admission()
+        await fence.verify(admission)
         if (
             tuple(self.native.capture()) != before
             or self.review(
@@ -327,9 +335,7 @@ class NativeBoardEdit(NativeBoardConfiguration):
         self.save_receipt(entry, receipt, hold=True)
         try:
             if receipt["native_only"]:
-                from .connected_settings_policy import SettingsFence
-
-                await host._call(SettingsFence(access, fence).claim)
+                await host._call(fence.claim)
                 admission()
             else:
                 await loader.change(
@@ -367,8 +373,7 @@ class NativeBoardEdit(NativeBoardConfiguration):
 
                 async def authorized(call):
                     result = await execute(call)
-                    await host._call(access.check)
-                    admission()
+                    await fence.verify(admission)
                     return result
 
                 transaction.execute = authorized
@@ -391,19 +396,11 @@ class NativeBoardEdit(NativeBoardConfiguration):
                 raise LibraryError("native_board_edit_unavailable")
             expected[0] = tuple(self.native.capture())
             stage[0] = "ready"
-            await host._call(access.check)
-            admission()
+            await fence.verify(admission)
             self.save_receipt(entry, receipt | dict(status="ready"))
             changes = getattr(library, "refresh_changes", None)
             if changes is not None:
                 changes.notify(("boards", "library"))
-            return ready_delivery(
-                self.native,
-                await self.original(
-                    access, request, admission, register_check, self.find(access, request)
-                ),
-                register_check,
-            )
         except Exception:
             self.save_receipt(entry, receipt, hold=True)
             return dict(

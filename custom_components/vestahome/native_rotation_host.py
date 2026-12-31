@@ -62,7 +62,7 @@ class NativeRotationHost:
 
     def transaction(self, operation, *, write, before_commit=None):
         def admit():
-            if self.scheduler.connected is not None or not self.scheduler.direct_note_allowed():
+            if not self.scheduler.direct_execution_allowed:
                 raise ScheduleError("connected_policy_required")
 
         return self._rotation_transaction(operation, write, admit, before_commit)
@@ -109,11 +109,12 @@ class NativeRotationHost:
         return assistant_group(f"native-rotation:{self.scheduler.service._startup_collection}")
 
     def check(self, identity, target, stamp, authority):
+        # Preserve the caller's refusal when the shared owner took over mid-operation.
+        authority()
         scheduler = self.scheduler
         if (
             scheduler.closed
-            or scheduler.connected is not None
-            or not scheduler.direct_note_allowed()
+            or not scheduler.direct_execution_allowed
             or getattr(scheduler.service, "backup_paused", False)
             or target is None
             or getattr(target, "closed", False)
@@ -124,7 +125,6 @@ class NativeRotationHost:
             or scheduler.target_visibility_stamp(identity) != stamp
         ):
             raise ScheduleError("target_unavailable")
-        authority()
 
     async def start_scheduled(self, captured, definition, *, admission, scheduled, authority):
         result = await self._start(

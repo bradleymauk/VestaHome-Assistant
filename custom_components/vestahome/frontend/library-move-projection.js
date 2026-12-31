@@ -176,36 +176,51 @@ function projectBoardMovePresentation(previous,categories,category,savedId,gener
 // anchors. A stale cursor invalidates the entire retained set, including Back.
 export function rebaseBoardCursors(cursors,base,generation,scope){
   if(cursors.some(cursor=>cursor&&(cursor.generation!==base.generation||cursor.collection_id!==base.collection
-    ||scope&&(cursor.scope?.length!==scope.length||scope.some((part,index)=>part!==cursor.scope[index])))))return null;
+    ||!sameBoardCursor(cursor,scope))))return null;
   return cursors.map(cursor=>cursor?{...cursor,generation}:null);
 }
 
 const pageCursorKeys=['itemCursor','itemPrevious','itemNext','itemPageAnchor'];
 
+// Normalize the wire defaults once. Every connected cursor identifies a
+// product, even when the request omits it.
+export function boardPageQuery({product,catalog},{include_originals,users_only,recent,category_id,trashed}){
+  const note=product==='Note';
+  const usersOnly=note?!include_originals:users_only===true;
+  const prefix=usersOnly?'catalog-user-':'catalog-';
+  return {note,usersOnly,catalog:note?!usersOnly:catalog,cursor(items){
+    const kind=items?(recent?'items-recent':'items'):'categories';
+    return [prefix+kind,items?category_id??null:null,items&&Boolean(trashed),
+      product??'Flagship'];
+  }};
+}
+
+export const boardCursorScope=(client,options)=>boardPageQuery(client,options).cursor(true);
+
+export function sameBoardCursor(cursor,expected){
+  return Array.isArray(cursor.scope)&&cursor.scope.length===expected.length&&expected.every((value,i)=>value===cursor.scope[i]);
+}
+
 // Capture the actual presentation before a closing policy read. A matching
 // generation alone cannot distinguish two page requests for the same category.
 export function captureBoardPage(panel,base,{gallery,records=false,complete=false}){
-  const typed=typeof panel.boardCursors==='function';
-  const adapter=typed?panel:panel.boardNavigation,surface=adapter??panel;
-  const scope=surface.pageScope,rail=surface.categoryPage,blank=panel.rotationBlank,view=panel.view;
+  const {client,pageScope:scope,categoryPage:rail,rotationBlank:blank,view}=panel;
   if(!scope?.authority||gallery&&view!=='boards'||!gallery&&!records
     ||Boolean(scope.trashed)!==(view==='deleted')||Boolean(scope.recent)!==records
-    ||!adapter&&Boolean(scope.users_only)!==(view==='saved')
+    ||Boolean(scope.users_only)!==(view==='saved')
     ||scope.generation!==base.generation||rail?.generation!==base.generation
     ||scope.authority.collection!==base.collection||scope.authority.policy_revision!==base.policyRevision
-    ||gallery&&!adapter&&blank&&blank.generation!==base.generation)return null;
-  const read=()=>adapter?adapter.boardCursors():pageCursorKeys.map(key=>panel[key]);
+    ||gallery&&blank&&blank.generation!==base.generation)return null;
+  const read=()=>pageCursorKeys.map(key=>panel[key]);
   const captured=read();
-  if(complete&&(captured.some(Boolean)||adapter&&!adapter.completePage))return null;
-  const kind=(panel.client.catalog?'catalog-':'')+(scope.users_only?'user-items':'items')+(gallery?'':'-recent');
+  if(complete&&captured.some(Boolean))return null;
+  const cursorScope=boardCursorScope(client,scope);
   return (generation,entries=rail.entries)=>{
-    if(panel.view!==view||(!typed&&panel.boardNavigation!==adapter)||surface.pageScope!==scope||surface.categoryPage!==rail
+    if(panel.view!==view||panel.client!==client||panel.pageScope!==scope||panel.categoryPage!==rail
       ||gallery&&panel.rotationBlank!==blank)return false;
     const current=read();
     if(current.length!==captured.length||current.some((cursor,i)=>cursor!==captured[i]))return false;
-    if(typed)return adapter.advanceBoardCursors(scope.page,generation);
-    if(adapter)return adapter.advanceUnchangedBoardWindow(scope.page,rail,generation);
-    const rebased=rebaseBoardCursors(captured,base,generation,[kind,scope.category_id,Boolean(scope.trashed)]);
+    const rebased=rebaseBoardCursors(captured,base,generation,cursorScope);
     if(!rebased)return false;
     panel.pageScope={...scope,generation};
     panel.categoryPage={...rail,entries,generation};

@@ -76,7 +76,6 @@ class NativeNoteRotationTests(unittest.IsolatedAsyncioTestCase):
         self.action_slots = []
         self.uncertain = False
         self.visible = True
-        self.shared = False
         self.now = datetime(2026, 12, 6, 12, tzinfo=UTC)
         self.elapsed = 0
 
@@ -106,7 +105,7 @@ class NativeNoteRotationTests(unittest.IsolatedAsyncioTestCase):
             lambda: "UTC",
             clock=lambda: self.now,
             target_visible=lambda _: self.visible,
-            direct_note_allowed=lambda: not self.shared,
+            owner=self.library,
         )
         self.native = self.scheduler.native_rotations = NativeRotationHost(
             self.scheduler,
@@ -182,7 +181,7 @@ class NativeNoteRotationTests(unittest.IsolatedAsyncioTestCase):
 
         async def change_authority(call):
             result = await original(call)
-            self.shared = True
+            self.library.connected_required = True
             return result
 
         with patch.object(self.service, "_read", change_authority):
@@ -382,7 +381,7 @@ class NativeNoteRotationTests(unittest.IsolatedAsyncioTestCase):
                     lambda: None,
                     confirmed=False,
                 )
-            self.shared = True
+            self.library.connected_required = True
         self.assertEqual(self.sent, [])
 
     async def test_native_transaction_refuses_any_other_repository_before_sql(self):
@@ -456,7 +455,7 @@ class NativeNoteRotationTests(unittest.IsolatedAsyncioTestCase):
         await self.scheduler.tick()
         self.now += timedelta(minutes=1)
         await self.scheduler.tick()
-        self.shared = True
+        self.library.connected_required = True
         self.now += timedelta(minutes=5)
         self.elapsed = 5 * 600_000_000
         await self.scheduler.tick()
@@ -467,7 +466,7 @@ class NativeNoteRotationTests(unittest.IsolatedAsyncioTestCase):
 
         async def retire_after_delivery(*args, **kwargs):
             await publish(*args, **kwargs)
-            self.shared = True
+            self.library.connected_required = True
 
         self.target._async_publish_captured = retire_after_delivery
         change, _ = await self.create()
@@ -798,10 +797,12 @@ class NativeNoteRotationTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(library, "connected_library", None):
                 with self.assertRaisesRegex(LibraryError, "connected_policy_required"):
                     await execute(hass, call)
+            with self.assertRaisesRegex(ScheduleError, "target_unavailable"):
+                await self.native.active(entry.entry_id, lambda: None)
+            library.native_execution_unprovisioned = True
             self.assertEqual(
                 (await self.native.active(entry.entry_id, lambda: None))["operation"], operation
             )
-            library.native_execution_unprovisioned = True
             self.assertEqual((await execute(hass, call))["outcome"], "stopped")
             await self.native.runtime.close()
             self.service._schedules = ScheduleStore(self.store.path)

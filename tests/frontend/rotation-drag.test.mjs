@@ -3,7 +3,6 @@ import './library-session.mjs';
 import assert from 'node:assert/strict';
 import {RotationEditor} from '../../custom_components/vestahome/frontend/rotation-editor.js';
 import {RotationTargetPreview} from '../../custom_components/vestahome/frontend/rotation-target-preview.js';
-import {LibraryBoardPresentation} from '../../custom_components/vestahome/frontend/library-board-presentation.js';
 import {CAPTURED_BOARD_SOURCE_ID} from '../../custom_components/vestahome/frontend/rotation-blank-source.js';
 
 const id='00000000-0000-4000-8000-000000000001';
@@ -13,24 +12,20 @@ const frame=(product,value)=>{
 };
 
 function fixture(product){
-  const note=product==='Note',requests=[],button={setAttribute(){}},library={open:true,querySelectorAll:()=>[]};
+  const requests=[],button={setAttribute(){}},library={open:true,querySelectorAll:()=>[]};
   const board={id,revision:'7',category_id:'saved',can_move:false};
   const item={...board,device_type:product,trashed:false,name:'Private source',
     message:frame(product,'B'),ownership:{private:true},last_saver:{name:'Alice'}};
   const workspace={isConnected:true,values:new Set(['A','B','Blank']),_hass:{user:{id:'alice',is_admin:true},connection:{connected:true}}};
   const client={product,generation:1,hass:workspace._hass,async get(...args){requests.push(args);return item;}};
-  const pageScope={generation:'8',connection:1},binding={record:board,item};
-  const presentation=Object.assign(Object.create(LibraryBoardPresentation.prototype),{
-    view:'boards',client,host:{hidden:false},reviewPage:pageScope,selected:new Set([id]),
-    rowBindings:new Map([[id,binding]]),visibleEntries:()=>[board],
-  });
+  const pageScope={generation:'8',connection:1};
   const owner={working:false,library,workspace,client,view:'boards',galleryReady:true,pageScope,thumbnailScope:pageScope,
     selected:{...item,message:frame(product,'A')},pageEntries:[board],thumbnailPayloads:new Map([[id,item]]),
-    noteLibraryOpener:note,boardPresentation:presentation,run:(_,action)=>action(()=>{})};
+    run:(_,action)=>action(()=>{})};
   const editor=Object.assign(Object.create(RotationEditor.prototype),{active:true,boardsNav:{open:true},
     host:{hidden:false,querySelector:()=>button},owner,entries:[],render(){},target:{value:'scheduled-target'},
     layout:{draftTiming:{frequency:5,duration:20},setAddSourceMode(){},clearDrag(){}},carousel:{host:{querySelectorAll:()=>[]}}});
-  return {editor,owner,client,workspace,requests,board,item,binding,button,row:{dataset:{item:id}}};
+  return {editor,owner,client,workspace,requests,board,item,button,row:{dataset:{item:id}}};
 }
 
 test('Rotation source dragging owns a copy before the Library move gesture can clear it',()=>{
@@ -48,11 +43,11 @@ test('Rotation source dragging owns a copy before the Library move gesture can c
 
 for(const product of ['Flagship','Note']){
   test(product+' appends the exact reviewed frame, name and private saver together through inline Schedule',async()=>{
-    const {editor,owner,workspace,requests,board,item,binding,row,button}=fixture(product);
-    binding.item=null;owner.thumbnailPayloads.clear();
+    const {editor,owner,workspace,requests,board,item,row,button}=fixture(product);
+    owner.thumbnailPayloads.clear();
     editor.syncSourceActions();assert.equal(button.disabled,true);
     assert.equal(editor.canDragSource(row),false);await editor.add(id);assert.equal(requests.length,0);
-    binding.item=item;owner.thumbnailPayloads.set(id,item);
+    owner.thumbnailPayloads.set(id,item);
     editor.syncSourceActions();assert.equal(button.disabled,false);
     assert.equal(editor.canDragSource(row),true);
     await editor.add();await editor.add(id);
@@ -67,8 +62,8 @@ for(const product of ['Flagship','Note']){
     editor.scheduleMode=true;editor.layout.scheduleTiming={local:{value:'2027-01-01T12:00',reportValidity:()=>true},repeat:{value:'once'}};
     editor.activateTarget=async()=>editor.target.value;
     const target={entry_id:'native',shared_board:editor.target.value,product,publication_mode:'connected'};
-    Object.assign(workspace,{entryId:target.entry_id,session:{entryId:target.entry_id,canSchedule:true},
-      capabilities:{boards:[target]},notePlayground:{physicalTarget:target,scheduleReady:true}});
+    Object.assign(workspace,{entryId:target.entry_id,session:{entryId:target.entry_id},selectedBoard:{readiness:{ready:true}},
+      capabilities:{boards:[target]}});
     editor.targetPreview=Object.assign(Object.create(RotationTargetPreview.prototype),{editor});
     let scheduled;
     workspace.schedulePanel={createRotationInline(payload,check,_control,_target,_source,privacy){check();scheduled={payload,privacy};}};
@@ -86,8 +81,8 @@ for(const product of ['Flagship','Note']){
       if(change==='delete')result.trashed=true;
       if(change==='category')result.category_id='moved';
       if(change==='product')result.device_type=product==='Note'?'Flagship':'Note';
-      if(change==='selection'){owner.selected=null;owner.boardPresentation.selected.clear();}
-      if(change==='page'){owner.pageScope=null;owner.boardPresentation.reviewPage=null;}
+      if(change==='selection')owner.selected=null;
+      if(change==='page')owner.pageScope=null;
       if(change==='role')workspace._hass.user.is_admin=false;
       if(change==='generation')client.generation++;
       if(change==='navigation')editor.sourceNavigationRevision=2;
@@ -104,9 +99,9 @@ test('Add Current uses selected physical Note B through a held read and never fa
     const {editor,owner,workspace,button}=fixture('Note'),read=Promise.withResolvers(),painted=[];
     const target=entry_id=>({entry_id,name:entry_id,publication_mode:'direct',product:'Note',virtual:false,visible:true});
     const a=target('a'),b=target('b');
-    workspace.capabilities={note_boards:[a,b]};
-    workspace.notePlayground={physicalTarget:a,isDirectPhysical:true,available:true,scheduleReady:false,targetOriginal:()=>null,
-      draft:{message:()=>frame('Note','A')},snapshot:{visible:true,bits:frame('Note','A').bits.flat()}};
+    workspace.entryId=a.entry_id;workspace.capabilities={boards:[a,b]};
+    workspace.selectedBoard={bound:a,generation:1};
+    workspace.draft={message:()=>frame('Note','A')};
     workspace._hass.callWS=()=>assert.fail('An alternate observation cannot poll Current');
     let observe;
     Object.assign(workspace._hass.connection,{addEventListener(){},removeEventListener(){},
@@ -125,7 +120,7 @@ test('Add Current uses selected physical Note B through a held read and never fa
     assert.equal(editor.canScheduleTarget,false);assert.equal(editor.canPublishNativeTarget,false);
     read.resolve({read_success:change!=='unavailable',stale:change==='stale',current:frame('Note','B'),
       publish_status:'idle',readback_status:change==='readback'?'pending':'idle'});await pending;
-    if(change==='stream')workspace.notePlayground.generation=2;
+    if(change==='stream')workspace.selectedBoard.generation=2;
     if(change==='hide')b.visible=false;
     if(change==='reselection')editor.targetSelectionRevision++;
     if(change==='authority')workspace._hass.user.id='bob';

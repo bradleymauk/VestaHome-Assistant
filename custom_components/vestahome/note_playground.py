@@ -17,24 +17,19 @@ from .domain.assistant_playground import (
 from .domain.board_settings import identity as area_identity
 from .domain.connected_scheduling import (
     pause_revoked,
-    quiet_status,
-    reauthorize,
     require_change,
-    reviewed_ownership,
     schedule_permissions,
 )
 from .domain.history import NOTE_HISTORY_TARGET, HistoryRecord, HistorySummary
 from .domain.library import LibraryError
 from .domain.message import NoteMessage, validate_board_frame
 from .domain.publication_content import encode as encode_publication
+from .domain.schedule_editor import edit_occurrences
 from .domain.scheduling import (
     ScheduleError,
     definition_payload,
-    demand_reservation,
     pause_active,
     require_dispatchable,
-    require_reviewed_zone,
-    reservation_transition,
 )
 from .gateway_approvals import ApprovalError
 from .gateway_commit_fence import CommitFence
@@ -183,12 +178,10 @@ class NotePlayground:
                 preferences.get("profile", {}).get("appearance", "Black"),
             )
 
-    async def schedules(self, access=None, quiet=None):
+    async def schedules(self, *, snapshot=None):
         async with self._lock:
             _, _, preferences, rows, _, revision = await self._load_schedule_read(metadata=True)
-            return self._schedule_snapshot(
-                revision, rows, preferences, access, quiet, metadata=True
-            )
+            return (snapshot or self._schedule_snapshot)(revision, rows, preferences)
 
     async def pause_revoked_schedules(self, roles, admission, before_commit):
         """A request can arrive before the next dispatch review. Preserve its revision fence."""
@@ -238,7 +231,13 @@ class NotePlayground:
             else None
         )
 
-    async def schedule_preview(self, revision, row_id, access=None, quiet=None):
+    async def schedule_witness(self, row_id):
+        """Keep a Resume review scoped to its one occurrence under the target lock."""
+        async with self._lock:
+            _, _, _, rows, _, _ = await self._load_schedule_read(entry=row_id)
+            return [item for item in rows if item["id"] == row_id]
+
+    async def schedule_preview(self, revision, row_id, *, snapshot=None):
         """Read one permitted frame at the exact reviewed Schedule revision."""
         async with self._lock:
             _, _, preferences, rows, _, current = await self._load_schedule_read(entry=row_id)
@@ -247,15 +246,12 @@ class NotePlayground:
             row = next((item for item in rows if item["id"] == row_id), None)
             if row is None:
                 raise ScheduleError("invalid_note_schedule")
-            _, permissions = schedule_permissions(access, row)
+            if snapshot is not None:
+                return snapshot(current, [row], preferences)
+            _, permissions = schedule_permissions(None, row)
             if permissions["redacted"]:
                 raise ScheduleError("connected_unauthorized")
-            metadata = (
-                self._schedule_snapshot(current, [row], preferences, access, quiet)
-                if access is not None
-                else {}
-            )
-            return metadata | {
+            return {
                 "revision": current,
                 "row_id": row_id,
                 "target_id": TARGET_ID,
@@ -278,13 +274,13 @@ class NotePlayground:
         operation=None,
         before_commit=None,
         access=None,
-        private=None,
-        quiet=None,
+        authorize=None,
+        snapshot=None,
         confirmed=False,
-        board_saver=None,
-        saved_board_id=None,
+        decorate=None,
     ):
         """Admit a typed edit under the same serialization as visibility and publication."""
+        snapshot = snapshot or self._schedule_snapshot
         async with self._lock:
             (
                 frame,
@@ -311,9 +307,7 @@ class NotePlayground:
                         or receipt["committed_revision"] != revision + 1
                     ):
                         raise ScheduleError("schedule_operation_reused")
-                    result = self._schedule_snapshot(
-                        schedule_revision, rows, preferences, access, quiet
-                    )
+                    result = snapshot(schedule_revision, rows, preferences, access)
                     return result | {"receipt": self._schedule_receipt(receipt)}
             if revision != schedule_revision:
                 raise ScheduleError("stale_schedules")
@@ -324,33 +318,7 @@ class NotePlayground:
                 raise ScheduleError("note_schedule_hidden")
             candidate = None
             published = ()
-            if action == "create":
-                if (
-                    type(proposed) is not NoteMessage
-                    or row_id is not None
-                    and any(row["id"] == row_id for row in rows)
-                ):
-                    raise ScheduleError("invalid_note_schedule")
-                row = note_scheduling.validate(
-                    {
-                        "id": row_id or str(uuid4()),
-                        **reservation_transition(None, local, timezone, now, prefix="note_"),
-                        "repeat": repeat,
-                        "zone": timezone,
-                        "target_id": VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
-                        "message": encode_publication(proposed),
-                        "options": {},
-                    },
-                )
-                if access is None and private:
-                    raise ScheduleError("connected_unauthorized")
-                if board_saver is not None:
-                    row["board_saver"] = list(board_saver)
-                    if saved_board_id is not None:
-                        row["saved_board_id"] = saved_board_id
-                    note_scheduling.validate(row)
-                candidate, updated = row, rows
-            elif action == "publish_now":
+            if action == "publish_now":
                 if access is not None or not confirmed or operation is None or admission is None:
                     raise ScheduleError("blocked")
                 row = next((item for item in rows if item["id"] == row_id), None)
@@ -364,51 +332,55 @@ class NotePlayground:
                 frame, updated, published = note_scheduling.settle(
                     rows, frame, now, [(row, None, None)]
                 )
-            elif action == "delete_selected":
-                if not row_ids or not row_ids.issubset({row["id"] for row in rows}):
-                    raise ScheduleError("invalid_note_schedule")
-                for row in rows:
-                    if row["id"] in row_ids:
-                        require_change(access, row, action)
-                updated = [row for row in rows if row["id"] not in row_ids]
-            elif action == "reauthorize":
-                row = next((item for item in rows if item["id"] == row_id), None)
-                if row is None:
-                    raise ScheduleError("schedule_missing")
-                approved = reauthorize(access, row, confirmed)
-                updated = [item | {"ownership": approved} if item is row else item for item in rows]
             else:
-                row = next((item for item in rows if item["id"] == row_id), None)
-                if row is None or action not in ("resume", "delete", "edit", "retime"):
-                    raise ScheduleError("invalid_note_schedule")
-                require_change(access, row, action)
-                updated = [item for item in rows if item is not row]
-                if action == "resume":
-                    if access is not None:
-                        require_reviewed_zone(row, timezone)
-                    candidate = row | reservation_transition(
-                        row, local, timezone, now, resume=True, prefix="note_"
-                    )
-                elif action in ("edit", "retime"):
-                    transition = reservation_transition(row, local, timezone, now, prefix="note_")
-                    if proposed is not None and encode_publication(proposed) != row["message"]:
-                        raise ScheduleError("invalid_schedule_edit")
-                    edited = row | transition | {"repeat": repeat, "zone": timezone}
-                    if row["state"] == "missed":
-                        del edited["series"], edited["reason"]
-                    note_scheduling.validate(edited)
-                    candidate = edited
-            if candidate is not None:
+                if action == "create":
+                    if type(proposed) is not NoteMessage:
+                        raise ScheduleError("invalid_note_schedule")
+                    if row_id is None:
+                        row_id = str(uuid4())
                 if access is not None:
-                    candidate["ownership"] = reviewed_ownership(
-                        access, candidate, action, quiet, confirmed, private=private
-                    )
-                demand_reservation(candidate, updated, prefix="note_")
-                updated = (
-                    [*updated, candidate]
-                    if action == "create"
-                    else [candidate if item["id"] == candidate["id"] else item for item in rows]
+                    if authorize is None or decorate is None:
+                        raise ScheduleError("connected_policy_required")
+                    authorize(rows)
+                elif action in ("retime", "reauthorize"):
+                    raise ScheduleError("invalid_schedule_request")
+                else:
+                    for selected in rows:
+                        if selected["id"] == row_id or selected["id"] in (row_ids or ()):
+                            require_change(None, selected, action)
+
+                fields = dict(
+                    target_id=VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
+                    local=local,
+                    repeat=repeat,
+                    options={},
                 )
+                if proposed is not None:
+                    fields["message"] = encode_publication(proposed)
+                parent = max(1, revision)
+                command = dict(
+                    op=action,
+                    id=row_id,
+                    local=local,
+                    revision=parent,
+                    entries=[dict(id=key, revision=parent) for key in row_ids or ()],
+                    confirm=True,
+                )
+                updated, candidate = edit_occurrences(
+                    rows,
+                    command,
+                    now,
+                    timezone,
+                    fields=fields,
+                    visible=lambda target: (
+                        preferences["visible"] and target == VIRTUAL_NOTE_PLAYBACK_TARGET_ID
+                    ),
+                    decorate=decorate,
+                    parent_revision=parent,
+                    prefix="note_",
+                )
+                if candidate is not None:
+                    note_scheduling.validate(candidate)
             settled = None
             schedule_revision += 1
             if operation is not None:
@@ -437,7 +409,7 @@ class NotePlayground:
                 require_clear_rotation=bool(published),
                 activity_source="schedule" if published else None,
             )
-            result = self._schedule_snapshot(schedule_revision, updated, preferences, access, quiet)
+            result = snapshot(schedule_revision, updated, preferences, access)
             if published:
                 self._notify_publication("published", source="schedule")
                 result["publication_outcome"] = "published"
@@ -498,64 +470,37 @@ class NotePlayground:
                 )
                 for _ in published:
                     self._notify_publication("published", source="schedule")
-                previous_misses = {row["id"] for row in rows if row["state"] == "missed"}
-                for row in updated:
-                    if row["state"] == "missed" and row["id"] not in previous_misses:
-                        self.activity("schedule_skipped", source="schedule", reason=row["reason"])
 
             yield rows, evidence, commit
 
-    def _schedule_snapshot(
-        self, revision, rows, preferences, access, quiet=None, *, metadata=False
-    ):
+    def _schedule_snapshot(self, revision, rows, preferences, access=None):
         entries = []
         for row in rows:
             _, permissions = schedule_permissions(access, row, visible=preferences["visible"])
-            fields = (
-                "id",
-                "local",
-                "repeat",
-                "zone",
-                "state",
-                "series",
-            )
-            if not permissions["redacted"]:
-                fields += ("reason",)
-                if access is not None:
-                    # Only the connected projection consumes these internal references.
-                    fields += ("ownership", "board_saver")
-            summary = {"target": TARGET_ID, "product": "Note"} | {
-                key: row[key] for key in fields if key in row
+            summary = {
+                key: row[key]
+                for key in ("id", "local", "repeat", "zone", "state", "series")
+                if key in row
             }
             if not permissions["redacted"]:
-                definition_id = (
-                    row["definition_id"]
-                    if metadata or "definition_id" in row
-                    else hashlib.sha256(
-                        definition_payload(
-                            {key: row[key] for key in ("message", "options")}
-                        ).encode()
-                    ).hexdigest()
-                )
-                summary["frame_fingerprint"] = self._schedule_frame_fingerprint(
-                    row["id"], definition_id
-                )
-            if quiet is not None:
-                summary.update(
-                    quiet_status(row, quiet, metadata=metadata or "definition_id" in row)
-                )
-            entries.append(summary | permissions)
-        return {
-            "target_id": TARGET_ID,
-            "visible": preferences["visible"],
-            "revision": revision,
-            "entries": entries,
-        }
+                if "reason" in row:
+                    summary["reason"] = row["reason"]
+                summary["frame_fingerprint"] = self.schedule_frame_fingerprint(row)
+            entries.append(dict(target=TARGET_ID, product="Note", **summary, **permissions))
+        return dict(
+            target_id=TARGET_ID, visible=preferences["visible"], revision=revision, entries=entries
+        )
 
     @staticmethod
-    def _schedule_frame_fingerprint(row_id, definition_id):
+    def schedule_frame_fingerprint(row):
         """Prove equal captured content without exposing its durable identity."""
-        canonical = json.dumps((row_id, definition_id), separators=(",", ":")).encode()
+        definition_id = (
+            row.get("definition_id")
+            or hashlib.sha256(
+                definition_payload({key: row[key] for key in ("message", "options")}).encode()
+            ).hexdigest()
+        )
+        canonical = json.dumps((row["id"], definition_id), separators=(",", ":")).encode()
         return hmac.digest(_SCHEDULE_FRAME_KEY, canonical, "sha256").hex()
 
     async def set_preferences(

@@ -1,5 +1,6 @@
 """Native calendar reads over actual disposable connected SQL and role owners."""
 
+import asyncio
 import json
 import unittest
 from contextlib import closing
@@ -178,7 +179,10 @@ class ConnectedCalendarReadTests(ConnectedLibraryFixture, unittest.IsolatedAsync
             confirmed=False,
         )
         before = self.store.path.read_bytes()
-        hass = NS(data={"vestahome_library": self.library, STORAGE_KEY: note})
+        hass = NS(
+            data={"vestahome_library": self.library, STORAGE_KEY: note},
+            async_create_background_task=lambda coroutine, _name: asyncio.create_task(coroutine),
+        )
         end = start + timedelta(days=1)
         with (
             patch.object(self.store, "snapshot", side_effect=AssertionError("full Schedule read")),
@@ -188,7 +192,7 @@ class ConnectedCalendarReadTests(ConnectedLibraryFixture, unittest.IsolatedAsync
             ),
         ):
             self.assertEqual(
-                (await NativeRead(hass).note_schedule_status())[2:],
+                (await NativeRead(hass).board_schedule_status(NOTE_HISTORY_TARGET))[2:],
                 (start + timedelta(hours=11), False, None),
             )
             rows = await calendar_events(hass, NOTE_HISTORY_TARGET, start, end)
@@ -203,9 +207,12 @@ class ConnectedCalendarReadTests(ConnectedLibraryFixture, unittest.IsolatedAsync
         self.assertEqual(self.store.path.read_bytes(), before)
         await note.set_preferences((await note.snapshot())["revision"], visible=False)
         self.assertEqual(await calendar_events(hass, NOTE_HISTORY_TARGET, start, end), [])
-        self.assertFalse((await NativeRead(hass).note_schedule_status())[0])
+        self.assertFalse((await NativeRead(hass).board_schedule_status(NOTE_HISTORY_TARGET))[0])
         await note.set_preferences((await note.snapshot())["revision"], visible=True)
-        self.assertEqual((await NativeRead(hass).note_schedule_status())[2:], (None, True, None))
+        self.assertEqual(
+            (await NativeRead(hass).board_schedule_status(NOTE_HISTORY_TARGET))[2:],
+            (None, True, None),
+        )
         self.assertEqual(self.sends, [])
 
     async def verify_calendar_privacy_and_attribution(self):

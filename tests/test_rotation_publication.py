@@ -296,6 +296,7 @@ class RotationPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncio
         receipt = await self.execute_rotation(prepared)
         self.assertTrue(receipt["first_acknowledged"])
         self.assertEqual(receipt["rotation_name"], "Private title")
+        await self.check_publication_readback("alice", receipt, rotation=True)
         row = (await self.api("bob", "history_list"))["entries"][0]
         self.assertEqual(row["kind"], "rotation")
         detail = await self.api(
@@ -833,7 +834,9 @@ class RotationPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncio
         )
         self.assertEqual(self.sends, [])
         with patch.object(records, "_after_commit", side_effect=OSError("lost worker reply")):
-            self.assertTrue((await self.execute_rotation(prepared))["first_acknowledged"])
+            receipt = await self.execute_rotation(prepared)
+            self.assertTrue(receipt["first_acknowledged"])
+        await self.check_publication_readback("alice", receipt, rotation=True)
         self.assertEqual(self.sends, [NoteMessage.blank()])
         ticks[0] = 5 * TICKS_PER_MINUTE
         self.uncertain = True

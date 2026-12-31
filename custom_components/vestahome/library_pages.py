@@ -67,6 +67,15 @@ class LibraryPage:
     previous_cursor: PageCursor | None = None
 
 
+def board_page_scope(
+    product, users_only, *, categories=False, category_id=None, trashed=False, recent=False
+):
+    """Bind wire and SQL anchors to the same logical query, independent of query plan."""
+    prefix = "catalog-user-" if users_only else "catalog-"
+    kind = "categories" if categories else "items-recent" if recent else "items"
+    return (prefix + kind, category_id, trashed, product)
+
+
 def check_page_cursor(cursor, collection, generation, scope, *, categories=False):
     """Admit Board cursors before either the user or combined SQL query."""
     if cursor is None:
@@ -83,6 +92,21 @@ def check_page_cursor(cursor, collection, generation, scope, *, categories=False
     _identity(cursor.identity)
     if cursor.generation != generation:
         raise LibraryError("stale_page")
+
+
+def page_window(rows, collection, generation, scope, limit, cursor, *, backwards, categories=False):
+    """Both SQL plans put identity first and the seek position in column five."""
+    selected = rows[:limit]
+    if backwards:
+        selected.reverse()
+    continuation = previous = None
+    if selected and (cursor is not None if backwards else len(rows) > limit):
+        last = selected[-1]
+        continuation = PageCursor(collection, generation, scope, last[4], last[0])
+    if not categories and selected and (len(rows) > limit if backwards else cursor is not None):
+        first = selected[0]
+        previous = PageCursor(collection, generation, scope, first[4], first[0])
+    return selected, continuation, previous
 
 
 def item_page_tail(cursor, limit, *, backwards):
@@ -113,6 +137,7 @@ def board_visibility(visibility=None, *, product=None):
 def page(
     records,
     *,
+    users_only,
     categories=False,
     category_id=None,
     trashed=False,
@@ -123,7 +148,6 @@ def page(
     backwards=False,
     recent=False,
     visibility=None,
-    product=None,
 ):
     if type(recent) is not bool or (recent and categories):
         raise LibraryError("invalid_page")
@@ -138,14 +162,15 @@ def page(
     if category_id is not None:
         category_id = _identity(category_id)
         records.category_state(category_id)
-    scope = (
-        "categories" if categories else "items-recent" if recent else "items",
-        category_id,
-        trashed,
+    scope = board_page_scope(
+        records.product_scope,
+        users_only,
+        categories=categories,
+        category_id=category_id,
+        trashed=trashed,
+        recent=recent,
     )
-    if product is not None:
-        scope = (*scope, product)
-    condition, visibility_parameters = board_visibility(visibility, product=product)
+    condition, visibility_parameters = board_visibility(visibility, product=records.product_scope)
     collection = records.connection.execute(
         "SELECT collection_id FROM collection WHERE singleton=1"
     ).fetchone()[0]
@@ -190,9 +215,16 @@ def page(
         sql += tail
         parameters.extend(tail_parameters)
     rows = records.connection.execute(sql, parameters).fetchall()
-    selected = rows[:limit]
-    if backwards:
-        selected.reverse()
+    selected, continuation, previous = page_window(
+        rows,
+        collection,
+        records.generation,
+        scope,
+        limit,
+        cursor,
+        backwards=backwards,
+        categories=categories,
+    )
     entries = []
     try:
         for row in selected:
@@ -230,14 +262,6 @@ def page(
             )
     except ValueError, TypeError:
         raise LibraryStorageError("invalid_library_store") from None
-    continuation = None
-    previous = None
-    if selected and (cursor is not None if backwards else len(rows) > limit):
-        last = selected[-1]
-        continuation = PageCursor(collection, records.generation, scope, last[4], last[0])
-    if not categories and selected and (len(rows) > limit if backwards else cursor is not None):
-        first = selected[0]
-        previous = PageCursor(collection, records.generation, scope, first[4], first[0])
     counts = None
     if include_counts:
         # Covering lifecycle/category indexes; never read or decode payloads.

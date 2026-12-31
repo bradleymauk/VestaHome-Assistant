@@ -22,12 +22,12 @@ with measure("calendar_import"):
     from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
     from .activity import note_activity_entry
-    from .board_settings_host import board_visibility_stamp, board_visible, listen_board_visibility
+    from .board_settings_host import listen_board_visibility
     from .const import DOMAIN
     from .domain.history import NOTE_HISTORY_TARGET
-    from .native_read import calendar_events
+    from .native_read import calendar_events, visibility_stamp, visible_now
     from .native_status import device_info, note_device_info, owner
-    from .note_playground import STORAGE_KEY, VISIBILITY_SIGNAL
+    from .note_playground import VISIBILITY_SIGNAL
     from .playground_presentation import board_display_name
 
 
@@ -89,7 +89,7 @@ class BoardScheduleCalendar(CoordinatorEntity, CalendarEntity):
         registry = er.async_get(self._hass)
         entry = registry.async_get(self.entity_id)
         data = self.coordinator.data or {}
-        if entry is not None and (not self._note or self._note_visibility_known(data)):
+        if entry is not None and self._visible() is not None:
             changes = {}
             visible = self._visible()
             if not visible and entry.hidden_by is None:
@@ -110,17 +110,13 @@ class BoardScheduleCalendar(CoordinatorEntity, CalendarEntity):
             if self._visible() and data.get("visibility_stamp") != self._visibility_stamp():
                 self._hass.async_create_task(self.coordinator.async_request_refresh())
 
-    def _note_visibility_known(self, data):
-        stamp = self._visibility_stamp()
-        return stamp is not None and data.get("visibility_stamp") == stamp and "visible" in data
-
     def _schedule_status(self):
         data = self.coordinator.data or {}
         if (
             getattr(self.entry, "runtime_data", None) is not self.board
             or self.board.closed
             or not self.coordinator.last_update_success
-            or (self._note and not self._note_visibility_known(data))
+            or self._visible() is None
         ):
             return "unavailable"
         if not self._visible():
@@ -152,13 +148,7 @@ class BoardScheduleCalendar(CoordinatorEntity, CalendarEntity):
         return {"schedule_status": self._schedule_status()}
 
     def _visible(self):
-        if self._note:
-            data = self.coordinator.data or {}
-            return (
-                data.get("visible", False)
-                and data.get("visibility_stamp") == self._visibility_stamp()
-            )
-        return board_visible(self._hass, self.entry.entry_id)
+        return visible_now(self._hass, self._target_id, self.coordinator.data or {})
 
     @property
     def available(self):
@@ -183,10 +173,7 @@ class BoardScheduleCalendar(CoordinatorEntity, CalendarEntity):
         )
 
     def _visibility_stamp(self):
-        if self._note:
-            note = self._hass.data.get(STORAGE_KEY)
-            return (note, note.visibility_epoch) if note is not None else None
-        return board_visibility_stamp(self._hass, self.entry.entry_id)
+        return visibility_stamp(self._hass, self._target_id)
 
     async def async_get_events(self, hass, start_date, end_date):
         try:
@@ -216,7 +203,7 @@ class BoardScheduleCalendar(CoordinatorEntity, CalendarEntity):
                 for row in events
             ]
         except Exception:
-            if self._note and not self._visible():
+            if not self._visible():
                 return []
             raise HomeAssistantError(
                 translation_domain=DOMAIN,

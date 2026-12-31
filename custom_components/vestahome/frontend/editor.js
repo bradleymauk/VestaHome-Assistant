@@ -267,6 +267,13 @@ function expandBoardPaletteRuns(packed, count, invalid) {
   return indices;
 }
 
+// Both native and revisioned boards build their draft from the same frame alphabet.
+export function editorGlyphs({glyphs,logical_values},product){
+  if(product!=='Note')return glyphs;
+  const supported=Object.entries(glyphs).filter(([,value])=>value!=='Degree'&&logical_values.includes(value));
+  return {...Object.fromEntries(supported),'♥':'Heart'};
+}
+
 export class Draft {
   constructor(glyphs, product='Flagship') {
     if(product!=='Note'&&product!=='Flagship')throw new Error('Invalid board product.');
@@ -401,9 +408,12 @@ export class Draft {
     this.anchor=this.caret;
   }
   erase(backward = false) {
-    if(this.exhausted)return;
-    if(this.indices().length>1) {this.fill('Blank');return;}
-    this.fill('Blank');this.advance(backward);
+    // Past the end the logical caret is one beyond the last visible bit.
+    // Capture that state for Undo before reopening the bit for replacement.
+    if(this.exhausted&&!backward)return;
+    this.fill('Blank');
+    if(this.exhausted){this.select(this.caret);return;}
+    if(this.indices().length===1)this.advance(backward);
   }
   clear() {
     if(this.cells.some(value=>value!=='Blank')){this.remember();this.cells.fill('Blank');this.revision++;}

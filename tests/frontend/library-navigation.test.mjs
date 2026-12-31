@@ -108,6 +108,20 @@ for(const product of [null,'Note'])test(`${product??'Flagship'} category rails a
   }
 });
 
+for(const product of [null,'Note'])test(`${product??'Flagship'} category paging bounds advancing cursors at the same last page`,async()=>{
+  for(const total of [128,129]){
+    let calls=0;
+    const client={product,page:async()=>{
+      const identity=String(++calls);
+      return {generation:'3',entries:[{id:identity}],next_cursor:calls<total?{identity}:null};
+    }};
+    const result=readLibraryCategories(client,{},()=>{});
+    if(total===128)assert.equal((await result).entries.length,total);
+    else await assert.rejects(result,{code:'stale_page'});
+    assert.equal(calls,128);
+  }
+});
+
 test('Category paging checks collection and its request budget before following a cursor',async()=>{
   const first={generation:'9',entries:[{id:'first'}],next_cursor:{collection_id:'current',identity:'first'}};
   const read=()=>assert.fail('The unadmitted continuation must not be requested');
@@ -115,18 +129,6 @@ test('Category paging checks collection and its request budget before following 
   await assert.rejects(readCategoryPages(read,()=>{},first,1,'current'),{code:'stale_page'});
 });
 
-test('Navigation port performs one bounded page read and rejects late session or scope replacement',async()=>{
-  for(const mode of ['current','session','scope']){
-    const scope={generation:'9',category_id:null},entry={id:'next'},row={dataset:{item:'next'},isConnected:true},events=[];let reads=0;
-    const fields=new Map([['[data-category]',{value:''}],['[data-next]',{isConnected:true}],['[data-item]',row],['[data-items]',{}]]);
-    const api={working:false,unresolved:false,dragging:false,connected:true,view:'saved',epoch:1,session:2,pageScope:scope,entries:[],itemNext:{cursor:'next'},modalOpen:false,
-      surface:{open:true,querySelector:key=>fields.get(key),querySelectorAll:()=>[row]},
-      items:async(cursor,valid,offset,options)=>{reads++;assert.deepEqual(cursor,{cursor:'next'});assert.equal(offset,0);assert.equal(options.expectedGeneration,'9');valid();api.pageScope={...scope};api.entries=[entry];api.itemNext=null;},
-      run:async operation=>{await operation(()=>{});if(mode==='session')api.session++;if(mode==='scope')api.pageScope={...api.pageScope};},
-      selectLibraryItem:item=>events.push(item.id)};
-    await new LibraryNavigation(api).navigateLibraryPage(1,{selectionOffset:0});assert.equal(reads,1);assert.deepEqual(events,mode==='current'?['next']:[],mode);
-  }
-});
 
 test('Saved uses the normal Library request owner and clears the previous category',async()=>{
   const category={value:'old-category'},status={textContent:'old-status'},calls=[];

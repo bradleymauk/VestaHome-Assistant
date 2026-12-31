@@ -42,17 +42,17 @@ for(const product of ['Note','Flagship']){
   test(product+' policy reads cannot adopt a replaced window or authority',async()=>{
     const held=Promise.withResolvers(),events=[];
     const authority={collection:'a',policy_revision:'1'};
-    const window=()=>product==='Note'?{collection:'a',revision:'1',generation:'7'}:{authority,generation:'7'};
+    const window=()=>({authority,generation:'7',product});
     let scope=window(),hooks;
     const watcher=new LibraryPolicyWatch({
       subscribe:options=>{hooks=options;return {stop(){}};},blocked:()=>false,current:()=>true,
       read:()=>held.promise,changed:()=>events.push('changed'),revoked:event=>events.push(event.reason)
     });
-    const start=()=>watcher.start(product==='Note'?{window:()=>scope}:{scope});
+    const start=()=>watcher.start({scope});
     start();
     const reading=hooks.read();
     scope=window();
-    if(product==='Flagship')start();
+    start();
     held.resolve({collection:'b',policy_revision:'2',generation:'8'});
     await reading;
     assert.deepEqual(events,[]);
@@ -70,19 +70,16 @@ for(const product of ['Note','Flagship'])test(product+' verifies the same Save a
     client:{hass},capture,openButton:{},saveButton:{},save:{querySelector:key=>controls[key]},
     overwrite:{querySelector:()=>({})},names:{normalize:value=>value},
   });
-  if(product==='Note'){
-    panel.noteLibraryOpener={};
-    capture.records=panel.boardPresentation={epoch:5,client:{hass}};
-    capture.epoch=5;
-  }
+  panel.clients=new Map([[product,panel.client]]);
+  capture.client=panel.client;
   panel.syncSaveAvailability();assert.equal(submit.disabled,false);
   hass.connection.connected=false;
   panel.syncSaveAvailability();
   assert.ok(submit.disabled&&panel.openButton.disabled&&panel.saveButton.disabled);
   hass.connection.connected=true;
-  (capture.records??panel).client.unresolved=true;
+  (capture.client??panel.client).unresolved=true;
   panel.syncSaveAvailability();assert.equal(submit.disabled,true);
-  (capture.records??panel).client.unresolved=false;
+  (capture.client??panel.client).unresolved=false;
   panel.workspace.draft={revision:3};
   panel.syncSaveAvailability();assert.equal(submit.disabled,true);
   panel.workspace.draft=draft;draft.revision++;

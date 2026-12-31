@@ -66,18 +66,21 @@ export function selectionPicker(select,{groups,label,empty=false,renderItem=null
     button.onclick=()=>{if(disposed||select.disabled||trigger.disabled||button.disabled)return;select.value=item.id;sync();close(true);select.dispatchEvent(new Event('input',{bubbles:true}));select.dispatchEvent(new Event('change',{bubbles:true}));};
     choices.push(button);parent.append(button);
   };
+  const divider=parent=>{
+    const line=document.createElement('div');line.className='area-action-divider';line.setAttribute('role','presentation');parent.append(line);
+  };
   if(empty)add(options,{id:'',name:T.noArea,icon:'mdi:map-marker-off-outline'},true);
   for(const group of groups){
+    if(group.dividerBefore)divider(options);
     const section=document.createElement('div');if(group.name){const heading=document.createElement('div'),text=document.createElement('span');section.setAttribute('role','group');section.setAttribute('aria-label',group.name);heading.className='area-floor';heading.dataset.floorHeading=group.id||'';text.textContent=group.name;if(group.icon)heading.append(icon(group.icon));heading.append(text);section.append(heading);}for(const item of group.areas)add(section,item);options.append(section);
   }
   if(action){
-    const divider=document.createElement('div'),footer=document.createElement('div'),button=document.createElement('button');
-    divider.className='area-action-divider';divider.setAttribute('role','presentation');
+    const footer=document.createElement('div'),button=document.createElement('button');
     footer.className='area-action-footer';footer.setAttribute('role','presentation');
     button.type='button';button.className='area-footer-action';button.textContent=action.label;
     button.setAttribute('role','option');button.setAttribute('aria-label',action.accessibleLabel);
     button.onclick=()=>{if(disposed||select.disabled||trigger.disabled)return;close(true);action.run();};
-    choices.push(button);footer.append(button);popup.append(divider,footer);
+    choices.push(button);footer.append(button);divider(popup);popup.append(footer);
   }
   const place=()=>{
     // The bounded category list reserves the divider, action and popup borders.

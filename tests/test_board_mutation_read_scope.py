@@ -1,7 +1,7 @@
 """Per-target pre-write reuse retires on SQL changes, rollback and exceptions."""
 
 import unittest
-from contextlib import closing, contextmanager, nullcontext
+from contextlib import closing, contextmanager
 from unittest.mock import patch
 
 from custom_components.vestahome.connected_library_records import ConnectedRecords
@@ -31,7 +31,7 @@ class BoardMutationReadScopeTests(ConnectedLibraryFixture, unittest.TestCase):
             # A faulty writer that skips the scoped view must still hit the SQL product fence.
             access = self.authority.capture(self.actors["alice"])
             with (
-                self.repository.note_scope() if other else nullcontext(),
+                self.repository.board_scope(other.get("product", "Flagship")),
                 self.assertRaisesRegex(LibraryError, "invalid_operation"),
             ):
                 self.repository._transaction(

@@ -412,7 +412,15 @@ def schedule_author(ownership, owner, profiles, *, redacted):
 
 
 def project(
-    access, entry, quiet, *, payload=False, profiles=None, metadata=False, timing_edits=False
+    access,
+    entry,
+    quiet,
+    *,
+    payload=False,
+    profiles=None,
+    metadata=False,
+    timing_edits=False,
+    visible=True,
 ):
     row = {
         key: entry[key]
@@ -428,14 +436,14 @@ def project(
             "reason",
         )
     }
-    schedule, permissions = schedule_permissions(access, entry)
+    schedule, permissions = schedule_permissions(access, entry, visible=visible)
     redacted = permissions["redacted"]
     if not timing_edits or not (redacted or permissions["can_retime"]):
         del permissions["can_retime"]
     row.update(
         **permissions,
         label="Private scheduled message" if redacted else "Scheduled message",
-        **schedule_author(entry["ownership"], schedule.owner, profiles, redacted=redacted),
+        **schedule_author(entry.get("ownership", {}), schedule.owner, profiles, redacted=redacted),
         **quiet_status(entry, quiet, metadata=metadata),
     )
     if redacted:

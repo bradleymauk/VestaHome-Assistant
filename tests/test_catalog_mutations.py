@@ -162,7 +162,9 @@ class CatalogMutationTests(CatalogMutationFixture, unittest.TestCase):
                             self.act(
                                 path,
                                 lambda commands, identity=identity, item=item, step=step: (
-                                    commands.rename(identity, item.revision, step["name"])
+                                    commands.edit_saved_metadata(
+                                        identity, item.revision, name=step["name"]
+                                    )
                                 ),
                             )
                         else:
@@ -252,7 +254,7 @@ class CatalogMutationTests(CatalogMutationFixture, unittest.TestCase):
                             CANDLE, state.revision, catalog.records.generation
                         )
                     elif method == "rename":
-                        commands.rename(first.id, first.revision, "Detached")
+                        commands.edit_saved_metadata(first.id, first.revision, name="Detached")
                     else:
                         commands.purge(first.id, first.revision)
 
@@ -273,17 +275,27 @@ class CatalogMutationTests(CatalogMutationFixture, unittest.TestCase):
         )
         self.assertTrue(backup.trashed)
         renamed = self.act(
-            path, lambda commands: commands.rename(second.id, second.revision, "CANDLE")
+            path,
+            lambda commands: commands.edit_saved_metadata(
+                second.id, second.revision, name="CANDLE"
+            ),
         )
-        moved = self.act(
-            path, lambda commands: commands.move(renamed.id, renamed.revision, SAVED_CATEGORY_ID)
-        )
+
+        def move(item):
+            return self.act(
+                path,
+                lambda commands: commands.edit_saved_metadata(
+                    item.id, item.revision, category_id=SAVED_CATEGORY_ID
+                ),
+            )
+
+        moved = move(renamed)
         review = self.transact(
             path, lambda catalog: self.commands(catalog).review_original(CANDLE), write=False
         )
         self.assertEqual((review.target_id, review.message), (moved.id, board("Red")))
         before = path.read_bytes()
-        self.act(path, lambda commands: commands.move(moved.id, moved.revision, SAVED_CATEGORY_ID))
+        move(moved)
         self.assertEqual(path.read_bytes(), before)
 
     def test_bad_clock_and_original_identity_allocation_never_leave_new_records(self):
@@ -310,7 +322,7 @@ class CatalogMutationTests(CatalogMutationFixture, unittest.TestCase):
                 "write_item_metadata",
                 side_effect=RuntimeError("synthetic user write"),
             ):
-                self.commands(catalog).rename(item.id, item.revision, "Detached")
+                self.commands(catalog).edit_saved_metadata(item.id, item.revision, name="Detached")
 
         with self.assertRaisesRegex(RuntimeError, "synthetic"):
             self.transact(path, fail)

@@ -29,7 +29,7 @@ export class RotationCategories{
     dismissRowEditOnOutsidePointer(editor.owner.library,{row:()=>this.inline.category?.element,blocked:()=>this.blocked(),cancel:()=>this.cancel(false)});
   }
   active(){return this.editor.active&&this.editor.rotationsNav.open&&this.editor.owner.library.open&&this.editor.owner.workspace.isConnected;}
-  blocked(){return !this.active()||this.editor.owner.working||(this.editor.client??this.editor.owner.client).unresolved;}
+  blocked(){return !this.active()||this.editor.owner.working||this.editor.owner.client.unresolved;}
   clearDrops(){delete this.add.dataset.rotationDrop;for(const row of this.editor.navigation.host.querySelectorAll('[data-rotation-drop]'))delete row.dataset.rotationDrop;}
   dropSource(event,readPayload=false){const browser=this.editor.browser,drag=browser?.drag;if((this.blocked()&&!browser?.canQueue?.(browser.records.get(drag?.id),'move'))||this.editor.showDeleted||!drag||drag.epoch!==this.editor.epoch||drag.scope!==this.editor.scope||drag.collection&&drag.collection!==this.editor.navigation.collection||!Array.from(event.dataTransfer?.types||[]).includes('text/vestahome-rotation'))return null;if(readPayload&&event.dataTransfer.getData('text/vestahome-rotation')!==drag.scope+':'+drag.id)return null;return drag;}
   dropTarget(event,readPayload=false){const drag=this.dropSource(event,readPayload),row=event.target.closest('[data-rotation-category-id]');if(!drag||!row)return null;const category=this.editor.navigation.categories.find(value=>value.id===row.dataset.rotationCategoryId);return category&&category.id!==drag.category_id?{category,row}:null;}
@@ -53,7 +53,7 @@ export class RotationCategories{
     const {command,args,scope=nav}=change,baseline=owner.captureCategoryDelta?.();
     const useDelta=baseline&&nav.loaded&&!nav.window&&[nav,scope].every(source=>source.generation===baseline.generation
       &&source.collection===baseline.collection&&source.policyRevision===baseline.policyRevision);
-    const result=await writeRotation(editor.client??owner.client,nav,check,change,useDelta?{requestDelta:true}:{});
+    const result=await writeRotation(owner.client,nav,check,change,useDelta?{requestDelta:true}:{});
     check();
     return {result,apply:async()=>{
       if(!useDelta)return false;
@@ -88,14 +88,14 @@ export class RotationCategories{
     return this.editor.run(check=>this.moveCurrent(drag,category,check));
   }
   async moveCurrent(drag,category,check,expectedCollection=drag.collection){
-      const policy=await (this.editor.client??this.editor.owner.client).ownedPolicy();check();if(expectedCollection&&policy.collection!==expectedCollection)throw new Error('Rotation Library changed.');
+      const policy=await this.editor.owner.client.ownedPolicy();check();if(expectedCollection&&policy.collection!==expectedCollection)throw new Error('Rotation Library changed.');
       const {category:target,source}=await readRotationCategoryReview(this.editor.request.bind(this.editor),policy,category,check,drag.id);
       if(source.revision!==drag.revision||!this.editor.rotationsNav.open||drag.epoch!==this.editor.epoch)throw new Error('Rotation Library changed.');
       if(source.category_id===target.id)return;
       if(source.trashed!==false||source.can_edit!==true)throw new Error('Rotation Library changed.');
       const change=rotationMetadataChange(source,source.name,target.id);
       const scope={collection:policy.collection,generation:policy.generation,policyRevision:policy.policy_revision};
-      const result=await writeRotation(this.editor.client??this.editor.owner.client,scope,check,change,{requestDelta:true});
+      const result=await writeRotation(this.editor.owner.client,scope,check,change,{requestDelta:true});
       check();if(result.status==='committed'){
         const reference=result.references?.find(row=>row.id===source.id);
         if(reference&&this.editor.saved?.id===source.id&&this.editor.saved.revision===source.revision)this.editor.saved={...this.editor.saved,revision:reference.revision,category_id:target.id};
@@ -107,7 +107,7 @@ export class RotationCategories{
     if(this.blocked()||!category.parent||!this.editor.navigation.categories.includes(category))return;
     const target={...category};this.cancel(false);
     await this.editor.run(async check=>{
-      const policy=await (this.editor.client??this.editor.owner.client).ownedPolicy();check();
+      const policy=await this.editor.owner.client.ownedPolicy();check();
       const options=await reviewRotationCategoryRemoval(
         this.editor.request.bind(this.editor),policy,target,this.editor.navigation,check,
         (title,help)=>this.editor.draftReview.decision(title,help,[[UI_LABELS.Cancel,'cancel'],[ROTATION_LABELS.RemoveRotationCategory,'remove','Primary']]));

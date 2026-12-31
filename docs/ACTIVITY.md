@@ -119,8 +119,12 @@ connection to lose or restore.
 Rotation lifecycle notifications follow admitted/settled run evidence. Reopening
 a retained original does not emit another start or replay a publication. Member
 publications are a separate preference, off by default. Schedule missed/skipped
-notifications follow the schedule outcome commit, with a closed reason where a
-native board target is still available. No target/device association is invented
+notifications follow newly committed missed occurrences, including a Rotation
+displaced in a winning Note Board transaction. Each miss targets its own device.
+The Schedule preference controls Activity recording independently of the device
+trigger. A busy or blocked attempt can emit a publication-blocked event while
+the occurrence remains active. A retry, rollback or original lookup never
+creates a skip. No target/device association is invented
 for a removed board. Activity callbacks cannot change runtime settlement.
 
 ## Preferences and recovery

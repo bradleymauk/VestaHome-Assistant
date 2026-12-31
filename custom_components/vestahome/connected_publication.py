@@ -15,6 +15,7 @@ from .domain.message import LogicalMessage, MessageFormatError, NoteMessage
 from .domain.publication_content import decode
 from .domain.scheduling import is_quiet
 from .errors import InvalidTransition
+from .execution_targets import TargetPurpose, capture_target
 from .gateway_approvals import ApprovalError
 from .library_database import LibraryStorageError
 from .library_wire import counter
@@ -109,15 +110,12 @@ class ConnectedPublication:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
 
-    def check(self, row, admission):
+    def _check_review(self, row, admission):
         admission()
         library = self.connected.library
-        from .execution_targets import VirtualNoteExecutionTarget
-
         if (
             self.closed
             or library.connected_library is not self.connected
-            or self.timer() >= row["expires"]
             or library._stop_task is not None
             or library.service.backup_paused
             or library.shared_settings is not row["settings"]
@@ -125,50 +123,35 @@ class ConnectedPublication:
             or row["settings"].host.paused
             or row["settings"].host.execution_epoch != row["settings_epoch"]
             or self.connected.authority.store.execution_epoch != row["role_epoch"]
-            or is_quiet(row["quiet"], self.clock(), row["receipt"]["zone"])
+        ):
+            raise LibraryError("publication_changed")
+        row["target_binding"].check_execution(library, self.resolve, "publication_changed")
+
+    def check(self, row, admission):
+        self._check_review(row, admission)
+        if self.timer() >= row["expires"] or (
+            is_quiet(row["quiet"], self.clock(), row["receipt"]["zone"])
             != row["receipt"]["quiet_blocked"]
         ):
             raise LibraryError("publication_changed")
-        target = row["target_binding"]
-        if isinstance(target, VirtualNoteExecutionTarget):
-            target.check(library, self.resolve)
-        else:
-            self._check_native(row, library)
 
     def check_target(self, row, admission):
-        from .execution_targets import VirtualNoteExecutionTarget
-
         self.check(row, admission)
         target = row["target_binding"]
-        if not isinstance(target, VirtualNoteExecutionTarget):
-            target.check(self.connected.library, self.resolve)
-        if (
-            "virtual_revision" in row
-            and row["coordinator"].current_revision != row["virtual_revision"]
-        ):
+        target.check(self.connected.library, self.resolve)
+        if "virtual_revision" in row and target.publication_revision != row["virtual_revision"]:
             raise LibraryError("publication_changed")
 
-    def _check_native(self, row, library):
-        from .execution_targets import native_target_is_current
-
-        if not native_target_is_current(
-            library,
-            self.resolve,
-            provisioning=row["private"],
-            binding=row["binding"],
-            native=row["native"],
-            coordinator=row["coordinator"],
-            visibility_stamp=row["visibility_stamp"],
-        ):
-            raise LibraryError("publication_changed")
-
-    async def _check_collection(self, access, evidence, *, read=False):
+    async def check_collection(
+        self, access, evidence, *, read=False, mismatch="connected_policy_changed"
+    ):
+        """Bind a Board or Rotation request to the admitted Library on its worker."""
         await self.connected._call(
             partial(
                 self.connected.repository.require_collection,
                 access,
                 evidence["collection"],
-                mismatch="connected_policy_changed",
+                mismatch=mismatch,
             ),
             read=read,
         )
@@ -177,7 +160,7 @@ class ConnectedPublication:
         """Claim the same reviewed operation exactly once before either adapter writes."""
         self.check_target(row, admission)
         receipt = row["receipt"]
-        await self._check_collection(access, receipt)
+        await self.check_collection(access, receipt)
         try:
             self.check_target(row, admission)
             if receipt["state"] != "prepared":
@@ -234,35 +217,37 @@ class ConnectedPublication:
         if request["op"] == "publish_prepare":
             return await self.prepare(access, request, admission)
         row = self._operation_permit(access, request)
-        if row is None or request["op"] == "publish_original":
-            result = (
-                await self.read_original(access, request)
-                if row is None or (row["durable"] and row["receipt"]["state"] == "uncertain")
-                else dict(row["receipt"])
-            )
-            # A discarded role can still own a stored original. Delivery requires live authority.
-            await self._check_collection(access, request, read=True)
-            admission()
-            return result
-        receipt = row["receipt"]
-        if receipt["state"] != "prepared":
-            return dict(receipt)
-        try:
-            if "note_revision" in row:
-                if fence is None or register_check is None:
+        if (
+            request["op"] == "publish_execute"
+            and row is not None
+            and row["receipt"]["state"] == "prepared"
+        ):
+            try:
+                if "note_revision" in row and (fence is None or register_check is None):
                     raise LibraryError("connected_unauthorized")
-            if not await self.claim_execution(row, access, admission, request["confirmed"]):
-                return dict(receipt)
-        except LibraryError:
-            if receipt["state"] == "prepared":
-                receipt["state"] = "blocked"
-            return dict(receipt)
-        if "note_revision" in row:
-            register_check(lambda: self.check_target(row, lambda: None))
-        # No await between consuming the permit and retaining its only publisher.
-        # A cancelled/lost request can read the original but cannot dispatch again.
-        await self.run_execution(row, self.publish(row, admission, fence=fence))
-        return dict(receipt)
+                claimed = await self.claim_execution(row, access, admission, request["confirmed"])
+            except LibraryError:
+                if row["receipt"]["state"] == "prepared":
+                    row["receipt"]["state"] = "blocked"
+                    return dict(row["receipt"])
+                claimed = False
+            if claimed:
+                if "note_revision" in row:
+                    register_check(lambda: self.check_target(row, lambda: None))
+                # Retain the sole publisher before yielding. A first uncertain reply
+                # stays uncertain until a separate request reads the durable result.
+                await self.run_execution(row, self.publish(row, admission, fence=fence))
+                return dict(row["receipt"])
+
+        # A repeat Execute is a read, including when another caller won the claim.
+        result = (
+            await self.read_original(access, request)
+            if row is None or (row["durable"] and row["receipt"]["state"] == "uncertain")
+            else dict(row["receipt"])
+        )
+        await self.check_collection(access, request, read=True)
+        admission()
+        return result
 
     @property
     def history(self):
@@ -452,7 +437,7 @@ class ConnectedPublication:
                 VIRTUAL_NOTE_PLAYBACK_TARGET_ID, send, scope, check, virtual=True
             )
 
-    async def prepare(self, access, request, admission):
+    async def _review_target(self, access, request, product, admission, *, native_id=False):
         library = self.connected.library
         await self.connected._call(access.check)
         access.require_publication(scheduled=False)
@@ -460,49 +445,62 @@ class ConnectedPublication:
             loader = getattr(library, "connected_board_settings", None)
             if loader is None or await loader.load_existing() is None:
                 raise LibraryError("shared_settings_unavailable")
-        settings, private = library.shared_settings, library.board_provisioning
+        settings = library.shared_settings
         settings_epoch = settings.host.execution_epoch
         role_epoch = self.connected.authority.store.execution_epoch
+        provisioning = library.board_provisioning
         value = await settings.host.read(admission)
+        if value.context[2] != request["collection"]:
+            raise LibraryError("publication_target_unavailable")
+        await self.check_collection(access, request)
+        target = request["target"]
+        document = value.document()
+        target_binding = await capture_target(
+            library,
+            target,
+            self.resolve,
+            purpose=TargetPurpose.PUBLICATION,
+            product=product,
+            document=document,
+            provisioning=provisioning,
+            native_id=native_id,
+        )
+        return document, dict(
+            target_binding=target_binding,
+            settings=settings,
+            settings_epoch=settings_epoch,
+            role_epoch=role_epoch,
+        )
+
+    async def native_target(self, actor, admission, collection, native, product):
+        """Review one destination without a catalog read or a publication claim."""
+        admission()
+        library = self.connected.library
+        schedules = library.connected_schedules
+        access = await self.connected._call(partial(self.connected.authority.capture, actor))
+        request = dict(collection=collection, target=native)
+        _, review = await self._review_target(access, request, product, admission, native_id=True)
+        target = review["target_binding"]
+
+        def current():
+            self._check_review(review, admission)
+            target.check(library, self.resolve)
+            if library.connected_schedules is not schedules:
+                raise LibraryError("publication_target_unavailable")
+
+        current()
+        return target, current
+
+    async def prepare(self, access, request, admission):
         durable = "rotation_product" not in request
         product = request.get(
             "rotation_product",
             "Note" if type(request["message"]) is NoteMessage else "Flagship",
         )
-        virtual_note = product == "Note" and request["target"] == VIRTUAL_NOTE_PLAYBACK_TARGET_ID
-        if value.context[2] != request["collection"] or (
-            not virtual_note and (private is None or self.resolve is None)
-        ):
-            raise LibraryError("publication_target_unavailable")
-        await self._check_collection(access, request)
-        binding = None if virtual_note else private.host.current_bindings()
+        document, review = await self._review_target(access, request, product, admission)
+        target_binding = review["target_binding"]
         target = request["target"]
-        document = value.document()
-        from .execution_targets import (
-            capture,
-            capture_virtual_note_target,
-            publication_visibility_stamp,
-            publication_visible,
-        )
-
-        target_binding = (
-            await capture_virtual_note_target(library, target)
-            if virtual_note
-            else capture(library, document, binding, target, self.resolve, product=product)
-        )
-        native, coordinator = target_binding.native, target_binding.coordinator
-        from .playground_presentation import AssistantPlaygroundTarget
-
-        virtual_revision = (
-            coordinator.current_revision
-            if durable
-            and not virtual_note
-            and isinstance(target_binding.descriptor, AssistantPlaygroundTarget)
-            else None
-        )
-        if not virtual_note and not publication_visible(library, native):
-            raise LibraryError("publication_target_unavailable")
-        visibility_stamp = None if virtual_note else publication_visibility_stamp(library, native)
+        virtual_revision = target_binding.publication_revision if durable else None
         quiet = quiet_from_shared(document["quiet_hours"])
         zone = document["quiet_hours"]["time_zone"]
         blocked = is_quiet(quiet, self.clock(), zone)
@@ -540,21 +538,14 @@ class ConnectedPublication:
             else None
         )
         row = dict(
-            target_binding=target_binding,
+            **review,
             receipt=receipt,
             saver=saver,
             required_source=source if access.actor.controller else None,
             actor=access.actor.digest,
             access=access,
             publisher=content_actor(access.actor),
-            settings=settings,
-            settings_epoch=settings_epoch,
-            role_epoch=role_epoch,
-            private=private,
-            binding=binding,
-            native=native,
-            visibility_stamp=visibility_stamp,
-            coordinator=coordinator,
+            coordinator=target_binding.coordinator,
             quiet=quiet,
             message=request["message"],
             options=request["options"],
@@ -568,6 +559,9 @@ class ConnectedPublication:
         # awaits its durable read. Source capture and delivery stay independent.
         async with self._reservation_gate:
             original = await self._find_durable(access, request) if durable else None
+            if durable:
+                # The History read may have outlived the Library reviewed above.
+                await self.check_collection(access, request, read=True)
             return self._reserve(row, original, admission)
 
     def _reserve(self, row, original, admission):

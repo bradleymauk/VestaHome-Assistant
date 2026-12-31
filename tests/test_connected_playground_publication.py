@@ -455,7 +455,7 @@ class ConnectedPlaygroundPublicationTests(
         prepared = await publication_tests.concurrent_review(self, "alice", request)
         self.assertEqual(target.data, LogicalMessage.blank())
         result = await self.execute(prepared)
-        self.assertEqual(await self.execute(prepared), result)
+        await self.check_publication_readback("alice", result)
         self.assertEqual(result["state"], "published")
         self.assertEqual(target.data.bits[0][0], "A")
         current = await self.library.service.async_get_playground()
@@ -468,7 +468,6 @@ class ConnectedPlaygroundPublicationTests(
             partial(self.audit.resolve, metadata.store_id, "publish", rows[0].identity)
         )
         self.assertEqual(actor, computer_actor("alice"))
-        self.assertEqual(await self.original(prepared), result)
         await self.host.close()
         self.library.connected_library.publications = type(self.host)(
             self.library.connected_library, self.host.resolve
@@ -600,7 +599,7 @@ class ConnectedPlaygroundPublicationTests(
         from types import SimpleNamespace
 
         from custom_components.vestahome.library_host import DATA_KEY
-        from custom_components.vestahome.native_publication import publish_native_frame
+        from custom_components.vestahome.native_publication import native_request
         from custom_components.vestahome.native_publication_original import lookup
 
         target = await self.virtual()
@@ -614,20 +613,20 @@ class ConnectedPlaygroundPublicationTests(
             product="Flagship",
             actor="admin",
             lookup=lambda: (entry, target),
-            authorize=live,
+            authorize=lambda _execution: live(),
             operation=operation,
         )
-        await publish_native_frame(*args, **fields)
+        await native_request(*args, **fields)
         service._history = HistoryInstallation(self.records._path)
         await service.async_start_history()
         self.assertEqual(
             await lookup(service, operation, "admin", entry.entry_id, "Flagship", True),
             "published",
         )
-        await publish_native_frame(*args, **fields)
+        await native_request(*args, **fields)
         for change in (dict(options={"strategy": "column"}), dict(quiet_override=True)):
             with self.assertRaisesRegex(LibraryError, "publication_not_confirmed"):
-                await publish_native_frame(*args, **fields, **change)
+                await native_request(*args, **fields, **change)
         self.assertEqual((await self.library.service.async_get_playground()).revision, 1)
         self.assertEqual(len((await self.library.service.async_history_metadata())[1]), 1)
 

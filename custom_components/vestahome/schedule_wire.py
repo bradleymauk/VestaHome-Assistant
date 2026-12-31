@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from functools import cached_property, partial
 
 from .domain.history import identity
-from .domain.scheduling import LIMIT, REPEAT, ScheduleError, local_time
+from .domain.scheduling import LIMIT, ScheduleError, local_time
 from .schedule_schema import occurrence_kind
 from .schedule_store import encode, pairs
 
@@ -13,11 +13,22 @@ MUTATIONS = ("create", "edit", "delete", "delete_selected", "quiet", "publish_no
 NATIVE_SCHEDULE_MAX_BYTES = 256 * 1024
 
 
+def target_journal_for(value):
+    """Only the embedded board's wire format selects a target-owned journal."""
+    from .domain.assistant_playground import VIRTUAL_NOTE_SCHEDULE_STORE_ID
+
+    return VIRTUAL_NOTE_SCHEDULE_STORE_ID if value.get("product") == "Note" else None
+
+
 class NativeSchedulePayload:
     """One bounded decode for routing, direct admission and the retained worker."""
 
     def __init__(self, payload):
         self.value = decode_request(payload, NATIVE_SCHEDULE_MAX_BYTES)
+
+    @property
+    def target_journal(self):
+        return target_journal_for(self.value)
 
     @cached_property
     def schedule(self):
@@ -61,8 +72,6 @@ def validate_request(
     allow_batch=False,
     allow_original=False,
     native_original=False,
-    allow_retime=False,
-    allow_reauthorize=False,
 ):
     try:
         if type(request) is not dict:
@@ -89,24 +98,6 @@ def validate_request(
         elif op == "original" and allow_original:
             expected = {"op", "store_id", "operation"}
             identity(request["operation"])
-        elif op == "reauthorize" and allow_reauthorize:
-            expected = {"op", "store_id", "generation", "request_id", "id"}
-            identity(request["request_id"])
-        elif op == "retime" and allow_retime:
-            expected = {
-                "op",
-                "store_id",
-                "generation",
-                "request_id",
-                "id",
-                "revision",
-                "local",
-                "repeat",
-            }
-            identity(request["request_id"])
-            local_time(request["local"])
-            if request["repeat"] not in REPEAT:
-                raise ValueError()
         elif op == "delete_selected":
             if not allow_batch:
                 raise ValueError()
@@ -164,7 +155,7 @@ def validate_request(
                 raise ValueError()
         if "id" in request:
             identity(request["id"])
-        if op in ("publish_now", "resume", "retime") and (
+        if op in ("publish_now", "resume") and (
             type(request["revision"]) is not int or not 1 <= request["revision"] < 2**63
         ):
             raise ValueError()

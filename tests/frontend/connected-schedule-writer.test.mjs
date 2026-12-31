@@ -58,13 +58,43 @@ test('One schedule write uses captured scope, confirms receipt and sends no init
   const {writer,state,change}=fixture();await writer.change(change);assert.equal(writer.pending,null);
   assert.deepEqual(state.frames.map(frame=>frame.op),['schedule_change','schedule_original']);assert.equal(state.frames[0].private,false);assert.equal(state.frames[0].confirmed,false);
 });
-test('Virtual Note Rotation Resume requires verified target availability outside the Board picker',async()=>{
+for(const op of ['edit','retime','resume'])test('Virtual Rotation '+op+' requires positive availability through dispatch',async()=>{
+  const {writer,reader,state,change}=fixture(),page=reader.scope.page,target_id=VIRTUAL_NOTE_PLAYBACK_TARGET_ID;
+  Object.assign(page.entries[0],{target_id,state:'paused',revision:1,
+    can_retime:op==='retime',can_edit:op!=='retime',redacted:op==='retime'});
+  if(op!=='retime')page.entries[0].content_kind='rotation';
+  Object.assign(change,{op,revision:1});
+  if(op==='resume')delete change.definition;
+  else{
+    change.definition.target_id=target_id;
+    if(op==='retime')delete change.definition.message;
+    else change.definition.message={kind:'rotation',definition:{product:'Note'}};
+  }
+  for(const grant of [undefined,false,true]){
+    page.note_rotation_available=grant;
+    let checks=0;
+    reader.check=async()=>{checks++;page.note_rotation_available=false;};
+    await assert.rejects(writer.change(change),{code:'invalid_schedule_response'});
+    assert.equal(checks,grant?1:0);
+    assert.deepEqual(state.frames,[]);
+    assert.equal(writer.pending,null);
+  }
+});
+
+test('First virtual Rotation creation has no existing row to grant edit availability',async()=>{
+  const {writer,reader,state,change}=fixture();
+  reader.scope.page.entries=[];
+  reader.scope.page.note_rotation_available=false;
+  change.op='create';
+  Object.assign(change.definition,{target_id:VIRTUAL_NOTE_PLAYBACK_TARGET_ID,message:{kind:'rotation',definition:{product:'Note'}}});
+  await writer.change(change);
+  assert.deepEqual(state.frames.map(frame=>frame.op),['schedule_rotation_change','schedule_original']);
+});
+
+test('Verified virtual Note Rotation Resume uses the original schedule outside the Board picker',async()=>{
   const {writer,reader,state,change}=fixture(),page=reader.scope.page;
   Object.assign(page.entries[0],{target_id:VIRTUAL_NOTE_PLAYBACK_TARGET_ID,content_kind:'rotation',state:'paused',revision:1});
   const {definition:_definition,...intent}=change,resume={...intent,op:'resume',revision:1};
-  page.note_rotation_available=false;
-  await assert.rejects(writer.change(resume));
-  assert.equal(state.frames.length,0);
   page.note_rotation_available=true;
   await writer.change(resume);
   assert.deepEqual(state.frames.map(frame=>frame.op),['schedule_change','schedule_original']);
@@ -77,6 +107,7 @@ test('A redacted virtual Note retime keeps the reviewed identity and never requi
     can_edit:false,can_retime:true,revision:1});
   const {local,repeat}=change.definition;
   const retime={...change,op:'retime',definition:{target_id:id,local,repeat}};
+  page.note_rotation_available=true;
   await assert.rejects(writer.change(retime));
   retime.definition.target_id=VIRTUAL_NOTE_PLAYBACK_TARGET_ID;
   reader.exchange=async frame=>{state.frames.push(frame);return {collection:id,operation_id:operation,outcome:'committed'};};
@@ -92,8 +123,9 @@ for(const product of ['Flagship','Note'])for(const op of ['edit','resume'])test(
   Object.assign(page.entries[0],{target_id:virtual,private:true,content_kind:'rotation',revision:1});
   Object.assign(change.definition,{target_id:virtual,message:{version:1,kind:'rotation',
     definition:product==='Note'?{product,version:2}:{version:1}}});
+  if(product==='Note')page.note_rotation_available=true;
   if(op==='resume'){
-    page.note_rotation_available=true;page.entries[0].state='paused';
+    page.entries[0].state='paused';
     delete change.definition;Object.assign(change,{op,revision:1});
   }
   state.lost=true;
@@ -101,7 +133,7 @@ for(const product of ['Flagship','Note'])for(const op of ['edit','resume'])test(
   const restarted=new ConnectedScheduleWriter(reader);
   assert.equal(restarted.pending.operation,operation);
   await assert.rejects(restarted.change(change),{code:'schedule_action_pending'});
-  await restarted.reconcile();
+  await restarted.recover();
   assert.equal(restarted.pending,null);
   assert.deepEqual(state.frames.map(frame=>frame.op),[op==='resume'?'schedule_change':'schedule_rotation_change','schedule_original']);
   assert.equal(state.frames[0].private,op==='edit');
@@ -113,8 +145,8 @@ test('Lost response retains metadata only, blocks another dispatch and checks or
   const {writer,state,change,reader}=fixture();state.lost=true;await assert.rejects(writer.change(change));
   assert.deepEqual(Object.keys(writer.pending).sort(),['collection','connected','operation','store_id']);assert.ok(!JSON.stringify(writer.pending).includes('canary'));
   await assert.rejects(writer.change(change),{code:'schedule_action_pending'});reader.scope=null;reader.epoch++;
-  state.missing=true;await assert.rejects(writer.reconcile(),{code:'schedule_action_pending'});assert.ok(writer.pending);
-  state.missing=false;await writer.reconcile();assert.equal(writer.pending,null);assert.equal(state.frames.filter(frame=>frame.op==='schedule_change').length,1);
+  state.missing=true;await assert.rejects(writer.recover(),{code:'schedule_action_pending'});assert.ok(writer.pending);
+  state.missing=false;await writer.recover();assert.equal(writer.pending,null);assert.equal(state.frames.filter(frame=>frame.op==='schedule_change').length,1);
 });
 test('Private peer cancellation never fetches content and still requires explicit confirmation',async()=>{
   const {writer,reader,state,change}=fixture();reader.scope.page.entries[0]={id,redacted:true,can_edit:false,can_cancel:true,state:'active'};
@@ -142,8 +174,8 @@ test('Connected cancellation batches dispatch once, verify the original receipt 
 test('Only explicit review of an unchanged current list can acknowledge a missing receipt',async()=>{
   const {writer,state,change,reader}=fixture();state.lost=true;state.missing=true;await assert.rejects(writer.change(change));
   const reviewed={...reader.scope.page,policy_revision:'1'};reader.list=async()=>({...reviewed,generation:'2'});
-  await assert.rejects(writer.acknowledge(reviewed));assert.ok(writer.pending);
-  reader.list=async()=>reviewed;await writer.acknowledge(reviewed);assert.equal(writer.pending,null);
+  await assert.rejects(writer.recover(reviewed));assert.ok(writer.pending);
+  reader.list=async()=>reviewed;await writer.recover(reviewed);assert.equal(writer.pending,null);
   assert.equal(state.frames.filter(frame=>frame.op==='schedule_change').length,1);
 });
 test('Schedule acknowledgment checks again for the receipt and cannot clear a moved review',async()=>{
@@ -152,8 +184,8 @@ test('Schedule acknowledgment checks again for the receipt and cannot clear a mo
     await assert.rejects(writer.change(change));
     const reviewed=reader.scope.page;const exchange=reader.exchange;
     reader.exchange=async frame=>{const value=await exchange(frame);reader.scope.page={...reviewed,generation:'2'};return value;};
-    if(committed)assert.equal((await writer.acknowledge(reviewed)).generation,'2');
-    else await assert.rejects(writer.acknowledge(reviewed));
+    if(committed)assert.equal((await writer.recover(reviewed)).generation,'2');
+    else await assert.rejects(writer.recover(reviewed));
     assert.equal(writer.pending===null,committed);
     assert.deepEqual(state.frames.map(frame=>frame.op),['schedule_change','schedule_original']);
   }
@@ -211,7 +243,7 @@ test('A refreshed browser recovers the same administrator schedule original with
     hass.user={is_admin:true,id:'first'};
     const reloaded=new ConnectedScheduleWriter(reader);
     assert.equal(reloaded.pending.operation,operation);
-    await reloaded.reconcile();
+    await reloaded.recover();
     assert.deepEqual(state.frames.map(frame=>frame.op),['schedule_change','schedule_original']);
     assert.equal(saved.size,0);
   }finally{

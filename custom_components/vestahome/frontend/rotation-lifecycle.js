@@ -66,7 +66,7 @@ function settleRotationDeletion(editor,rows,result){
 }
 
 export async function deleteSavedRotation(editor,row,scope,check){
-  const client=editor.client??editor.owner.client;
+  const client=editor.owner.client;
   const result=await writeRotationLifecycle(client,'delete',[row],scope,check,{single:true});
   check();
   return settleRotationDeletion(editor,[row],result)?result:null;

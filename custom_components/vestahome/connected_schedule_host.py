@@ -37,13 +37,6 @@ from .gateway_approvals import ApprovalError
 from .target_roster import capture_roster
 
 
-async def _capture_note_schedule_target(library):
-    try:
-        return await capture_virtual_note_target(library, VIRTUAL_NOTE_PLAYBACK_TARGET_ID)
-    except LibraryError:
-        raise ScheduleError("target_unavailable") from None
-
-
 @dataclass(repr=False)
 class ExecutionContext:
     host: object
@@ -198,20 +191,47 @@ class ConnectedScheduleHost:
         return replace(review, roster=roster)
 
     async def request(self, access, request, admission, fence, register_check):
-        if request["op"] == "schedule_original":
-            return await self._read_original(access, request, admission)
-        policy = await self.policy(admission)
-        value, quiet, timezone = policy.value, policy.quiet, policy.timezone
-        register_check(lambda: self.check_roster(policy.roster))
-        await self.reconcile_pending()
-        if request["collection"] != value.context[2]:
-            raise ScheduleError("connected_library_changed")
+        from .note_schedule_request import TargetScheduleJournal
+
+        # The wire's target-scoped carrier has a distinct generation and actor
+        # namespace. It does not choose an alternative command controller.
+        owner = self.library.connected_schedules
+        journal = TargetScheduleJournal.capture(self, access, request, admission)
         verify = partial(
             self.connected.repository.require_collection,
             access,
             request["collection"],
             error=ScheduleError,
         )
+        store = self.store
+
+        def lifetime():
+            if self.library.connected_schedules is not owner or self.store is not store:
+                raise ScheduleError("connected_policy_changed")
+            if journal is not None:
+                journal.check()
+
+        if request["op"] == "schedule_original":
+            admission()
+            lifetime()
+            await self.connected._call(verify)
+            result = await self._read_original(access, request, journal)
+            await self.connected._call(verify)
+            admission()
+            lifetime()
+            return result
+        if journal is None:
+            policy = await self.policy(admission)
+            register_check(lambda: self.check_roster(policy.roster))
+            await self.reconcile_pending()
+        else:
+            policy = await self.connected.schedule_requests.target_policy(admission)
+            roles = access.reviewed_roles()
+            if roles.get("schedule_revocations"):
+                await journal.owner.pause_revoked_schedules(roles, admission, access.check)
+        value, quiet, timezone = policy.value, policy.quiet, policy.timezone
+        if request["collection"] != value.context[2]:
+            raise ScheduleError("connected_library_changed")
         await self.connected._call(verify)
         op = request["op"]
         typed_rotation = op in {"schedule_rotation_change", "schedule_rotation_get"}
@@ -220,25 +240,37 @@ class ConnectedScheduleHost:
                 raise ScheduleError("target_unavailable")
             op = op.replace("schedule_rotation_", "schedule_")
             request = {**request, "op": op, "rotation": True}
-        store = self.store
 
         def check_owner():
-            if self.library.connected_schedules is not self or self.store is not store:
-                raise ScheduleError("connected_policy_changed")
+            lifetime()
             policy.demand_current()
-            if self.bindings() is not policy.roster.binding:
+            if journal is not None:
+                if self.library.service.backup_paused:
+                    raise LibraryError("library_busy")
+            elif self.bindings() is not policy.roster.binding:
                 raise ScheduleError("target_unavailable")
 
+        if journal is not None:
+            register_check(check_owner)
+
         def current():
-            # Native HA callbacks are checked on the loop by CommitFence.
-            access.check()
+            # Target journals plan under their loop lock and recheck the actor
+            # on the worker at commit. Executor planning already runs there.
+            if journal is not None:
+                access.reviewed_roles()
+            else:
+                access.check()
             check_owner()
 
         claimed = False
         denial = "connected_unauthorized"
 
         async def destination(identity):
-            target = await review_schedule_write(self.library, identity, roster=policy.roster)
+            if journal is not None and identity != VIRTUAL_NOTE_PLAYBACK_TARGET_ID:
+                raise ScheduleError("target_unavailable")
+            target = await review_schedule_write(
+                self.library, identity, roster=policy.roster, target_bound=journal is not None
+            )
 
             def recheck():
                 nonlocal denial
@@ -257,13 +289,17 @@ class ConnectedScheduleHost:
 
         def commit():
             nonlocal claimed
-            current()
+            access.check()
+            check_owner()
+            if journal is not None:
+                journal.verify_source()
             try:
                 fence.claim()
             except ApprovalError:
                 raise ScheduleError(denial) from None
             claimed = True
-            current()
+            access.check()
+            check_owner()
 
         if op == "schedule_initialize":
             if not access.actor.controller or request["confirmed"] is not True:
@@ -311,11 +347,22 @@ class ConnectedScheduleHost:
             selected = request["id"] if op == "schedule_get" else None
             if op == "schedule_change" and request["change"]["op"] in {"publish_now", "resume"}:
                 selected = request["change"]["id"]
-            state = await self.connected._call(
-                store.read_entries_metadata
-                if op == "schedules"
-                else partial(store.read_snapshot, entry=selected)
-            )
+            if journal is not None:
+                state = await journal.read(request, policy)
+            else:
+                state = await self.connected._call(
+                    store.read_entries_metadata
+                    if op == "schedules"
+                    else partial(store.read_snapshot, entry=selected)
+                )
+            if journal is not None and op in ("schedules", "schedule_get"):
+                admission()
+                check_owner()
+                response = await journal.project(state, op, timezone)
+                await self.connected._call(verify)
+                admission()
+                check_owner()
+                return response
             if op == "schedules" and "connected" not in state:
                 existing = state.get("has_existing_data", False)
                 await self.connected._call(verify)
@@ -349,19 +396,29 @@ class ConnectedScheduleHost:
                     generation=str(state["generation"]),
                 )
             if op == "schedule_retime":
-                state = await self.retime(access, request, policy, current, commit, destination)
+                state = await self.retime(
+                    access, request, policy, current, commit, destination, journal
+                )
             elif op == "schedule_reauthorize":
-                state = await self.reauthorize(access, request, current, commit, state, timezone)
+                state = await self.reauthorize(
+                    access, request, current, commit, state, timezone, journal
+                )
             elif op == "schedule_change":
                 if request["change"]["op"] == "publish_now":
-                    state = await self.manual(access, request, policy, admission, state)
+                    state = await self.manual(access, request, policy, admission, state, journal)
                 else:
                     state = await self.change(
-                        access, request, policy, current, commit, destination, state
+                        access, request, policy, current, commit, destination, state, journal
                     )
             elif op != "schedules":
                 raise ScheduleError("invalid_schedule_request")
         admission()
+        if journal is not None:
+            response = await journal.project(state, op, timezone)
+            await self.connected._call(verify)
+            admission()
+            check_owner()
+            return response
         if op == "schedule_change" and request["change"]["op"] == "delete_selected":
             await self.connected._call(verify)
             admission()
@@ -390,7 +447,7 @@ class ConnectedScheduleHost:
             for row in entries
         )
         note_rotation_available = can_edit_note and await self.note_rotation_available(
-            register_check
+            policy.roster, register_check
         )
         await self.connected._call(verify)
         admission()
@@ -407,30 +464,27 @@ class ConnectedScheduleHost:
             entries=entries,
         )
 
-    async def note_rotation_available(self, register_check):
+    async def note_rotation_available(self, roster, register_check):
         if self.library.connected_rotations is None:
             return False
         try:
-            target = await _capture_note_schedule_target(self.library)
-        except ScheduleError as error:
-            if error.code != "target_unavailable":
+            target = await capture_virtual_note_target(
+                self.library, VIRTUAL_NOTE_PLAYBACK_TARGET_ID, roster=roster
+            )
+        except LibraryError as error:
+            if error.code != "publication_target_unavailable":
                 raise
             return False
         register_check(lambda: target.check(self.library, None))
         return True
 
-    async def _read_original(self, access, request, admission):
+    async def _read_original(self, access, request, journal):
+        if journal is not None:
+            return await journal.original(request)
         collection = request["collection"]
         store = self.store
 
         def read():
-            verify = partial(
-                self.connected.repository.require_collection,
-                access,
-                collection,
-                error=ScheduleError,
-            )
-            verify()
             state = store.read_snapshot(original=request["operation"])
             if state.get("connected", {}).get("collection") != collection:
                 raise ScheduleError("connected_policy_required")
@@ -441,62 +495,44 @@ class ConnectedScheduleHost:
             )
             if receipt is not None and receipt.get("actor") != access.actor.digest.hex():
                 raise ScheduleError("connected_unauthorized")
-            verify()
             return receipt
 
-        admission()
         receipt = await self.connected._call(read)
-        admission()
-        if self.library.connected_schedules is not self or self.store is not store:
-            raise ScheduleError("connected_policy_changed")
         if receipt is None:
             return None
         return dict(collection=collection, operation_id=receipt["id"], outcome=receipt["outcome"])
 
     def targets(self, policy):
         """Portable selectable identities; native bindings and endpoints stay local."""
-        from .connected_target_presentation import display_name
+        from .connected_target_presentation import portable_row
 
-        document = policy.value.document()
-        profiles = document.get("boards", document.get("appearances", []))
         roster = policy.roster
         self.check_roster(roster)
-        virtual = roster.virtual
         visible = self.library.scheduler.target_visible
         presentation = getattr(self.library, "target_presentation", None)
         snapshot = presentation() if presentation is not None else None
         result = [
-            dict(
-                id=profile["board"],
-                name=display_name(
-                    snapshot, roster.native(profile["board"]), profile.get("name", "Shared board")
-                ),
-                special_bit=profile.get("special_bit", "Heart"),
-                **({"product": "Note"} if profile.get("device_type") == "Note" else {}),
-            )
-            for profile in profiles
-            if profile["board"] in roster.binding.available
-            and visible(roster.native(profile["board"]))
-            and roster.coordinator(profile["board"], self.library.scheduler.resolve) is not None
+            portable_row(snapshot, target)
+            for target in roster.targets.values()
+            if target.store is None
+            and target.product is not None
+            and visible(target.native)
+            and target.coordinator(self.library.scheduler.resolve) is not None
         ]
-        if (
-            virtual is not None
-            and visible(virtual.native)
-            and roster.coordinator(virtual.identity, self.library.scheduler.resolve) is not None
-        ):
-            result.append(
-                dict(
-                    id=virtual.identity,
-                    name=display_name(snapshot, virtual.native, virtual.name),
-                    special_bit=virtual.special_bit,
-                )
-            )
         if len(result) > 256:
             raise ScheduleError("target_unavailable")
         return result
 
     async def project(
-        self, access, entries, quiet, *, payload=False, timing_edits=False, metadata=False
+        self,
+        access,
+        entries,
+        quiet,
+        *,
+        payload=False,
+        timing_edits=False,
+        metadata=False,
+        visible=True,
     ):
         def read():
             from .connected_board_savers import saver_display
@@ -513,6 +549,7 @@ class ConnectedScheduleHost:
                     profiles=profiles,
                     metadata=metadata or "definition_id" in entry,
                     timing_edits=timing_edits,
+                    visible=visible,
                 )
                 if not row["redacted"]:
                     if "board_saver" in entry:
@@ -533,7 +570,26 @@ class ConnectedScheduleHost:
 
         return await self.connected._call(read)
 
-    async def reauthorize(self, access, request, current, commit, snapshot, timezone):
+    async def _mutate(
+        self, journal, command, timezone, authorize, decorate, commit, *, visible=None
+    ):
+        now = self.library.scheduler.clock()
+        if journal is not None:
+            return await journal.mutate(command, now, timezone, authorize, decorate, commit)
+        return await self.connected._call(
+            partial(
+                self.store.mutate,
+                command,
+                now,
+                timezone,
+                authorize=authorize,
+                decorate=decorate,
+                before_commit=commit,
+                is_visible=visible,
+            )
+        )
+
+    async def reauthorize(self, access, request, current, commit, snapshot, timezone, journal):
         command = dict(
             op="reauthorize",
             id=request["id"],
@@ -552,19 +608,12 @@ class ConnectedScheduleHost:
         def decorate(entry):
             entry["ownership"] = reauthorize(access, entry, request["confirmed"])
 
-        return await self.connected._call(
-            partial(
-                self.store.mutate,
-                command,
-                self.library.scheduler.clock(),
-                timezone,
-                authorize=authorize,
-                decorate=decorate,
-                before_commit=commit,
-            )
-        )
+        return await self._mutate(journal, command, timezone, authorize, decorate, commit)
 
-    async def manual(self, access, request, policy, admission, state):
+    async def manual(self, access, request, policy, admission, state, journal):
+        if journal is not None:
+            # Only native administrators can publish target-bound occurrences manually.
+            raise ScheduleError("invalid_schedule_request")
         change = request["change"]
         entry = next((row for row in state["entries"] if row["id"] == change["id"]), None)
         if entry is None:
@@ -590,7 +639,7 @@ class ConnectedScheduleHost:
         )
         return state
 
-    async def retime(self, access, request, policy, current, commit, destination):
+    async def retime(self, access, request, policy, current, commit, destination, journal):
         quiet, timezone = policy.quiet, policy.timezone
         if request["policy_revision"] != access.revision or not (
             access.actor.controller or access.principal.role == "Admin"
@@ -608,9 +657,9 @@ class ConnectedScheduleHost:
                 raise ScheduleError("target_unavailable")
             content = decode(row["message"])
             target.require_content(content)
-            if row["reason"] in {"rotation_empty", "rotation_minimum", "rotation_source"}:
+            if row.get("reason") in {"rotation_empty", "rotation_minimum", "rotation_source"}:
                 raise ScheduleError(row["reason"])
-            if not row["ownership"]["private"]:
+            if not row.get("ownership", {}).get("private"):
                 self._review_rotation(access, content, False, row)
             state["quiet"] = quiet
 
@@ -631,17 +680,7 @@ class ConnectedScheduleHost:
             confirmed=request["confirmed"],
             timing={key: request[key] for key in ("target_id", "local", "repeat")},
         )
-        return await self.connected._call(
-            partial(
-                self.store.mutate,
-                command,
-                self.library.scheduler.clock(),
-                timezone,
-                authorize=authorize,
-                decorate=decorate,
-                before_commit=commit,
-            )
-        )
+        return await self._mutate(journal, command, timezone, authorize, decorate, commit)
 
     def _review_rotation(self, access, content, private, row, saved=None):
         """Admit captured content on the retained worker, never from a client privacy hint."""
@@ -665,9 +704,10 @@ class ConnectedScheduleHost:
         except LibraryError as error:
             raise ScheduleError(error.code) from None
 
-    async def change(self, access, request, policy, current, commit, destination, snapshot):
+    async def change(
+        self, access, request, policy, current, commit, destination, snapshot, journal
+    ):
         settings, quiet, timezone = policy.value, policy.quiet, policy.timezone
-        store = self.store
         change = request["change"]
         op = change["op"]
         if op not in {"create", "edit", "delete", "delete_selected", "resume"}:
@@ -685,11 +725,13 @@ class ConnectedScheduleHost:
             target = await destination(existing["target_id"])
         elif not deleting:
             fields = change["definition"]
-            rotation = definition_content(fields)
+            rotation = definition_content(fields, note_board=journal is not None)
             if (type(rotation) is BoardRotation) != request.get("rotation", False):
                 raise ScheduleError("invalid_schedule_request")
             target = await destination(fields["target_id"])
             target.require_content(rotation)
+            if journal is not None and (source := request.get("source_id")):
+                await journal.source(source, rotation)
 
         def authorize(state):
             nonlocal row, source_generation
@@ -702,6 +744,8 @@ class ConnectedScheduleHost:
                 current_rows = {entry["id"]: entry for entry in state["entries"]}
                 for expected in change["entries"]:
                     entry = current_rows.get(expected["id"])
+                    if entry is None and journal is not None:
+                        raise ScheduleError("invalid_note_schedule")
                     if entry is None or entry["revision"] != expected["revision"]:
                         raise ScheduleError("stale_schedules")
                     require_change(access, entry, op)
@@ -719,7 +763,9 @@ class ConnectedScheduleHost:
                 require_reviewed_zone(row, timezone)
                 content = decode(row["message"])
                 target.require_content(content)
-                self._review_rotation(access, content, row["ownership"]["private"], row)
+                self._review_rotation(
+                    access, content, row.get("ownership", {}).get("private", False), row
+                )
                 return
             source_generation = self._review_rotation(
                 access, rotation, private, row, request.get("saved_rotation")
@@ -736,11 +782,18 @@ class ConnectedScheduleHost:
                 if request.get("rotation", False):
                     entry.update(self.connected.repository._transaction(savers, access=access))
                 elif source := request.get("source_id"):
-                    saver = capture_from_library(
-                        self.connected.repository, access, source, rotation
+                    saver = (
+                        journal.saver
+                        if journal is not None
+                        else capture_from_library(
+                            self.connected.repository, access, source, rotation
+                        )
                     )
                     if saver is not None:
-                        entry.update(board_saver=saver, saved_board_id=source)
+                        entry.update(
+                            board_saver=list(saver) if journal is not None else saver,
+                            saved_board_id=source,
+                        )
             if request.get("rotation", False) and "source_generation" not in entry:
                 entry["source_generation"] = source_generation
                 if saved := request.get("saved_rotation"):
@@ -766,17 +819,14 @@ class ConnectedScheduleHost:
         if "saved_rotation" in request:
             command["saved_rotation"] = request["saved_rotation"]
 
-        return await self.connected._call(
-            partial(
-                store.mutate,
-                command,
-                self.library.scheduler.clock(),
-                timezone,
-                authorize=authorize,
-                decorate=decorate,
-                before_commit=commit,
-                is_visible=target.matches if op == "resume" else None,
-            )
+        return await self._mutate(
+            journal,
+            command,
+            timezone,
+            authorize,
+            decorate,
+            commit,
+            visible=target.matches if op == "resume" else None,
         )
 
     async def pause_authorization(self, entry, policy):

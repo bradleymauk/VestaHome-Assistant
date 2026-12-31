@@ -27,7 +27,7 @@ export class RotationDraftRefresh{
     return Boolean(capture.saved||editor.entries.length||editor.cleanDraft&&JSON.parse(editor.cleanDraft).entries.length);
   }
   async validate(capture,policy,check){
-    const editor=this.editor,client=editor.client??editor.owner.client;
+    const editor=this.editor,client=editor.owner.client;
     const current=()=>this.current(capture,check);
     current();
     // The dirty baseline can still contain an occurrence removed from the

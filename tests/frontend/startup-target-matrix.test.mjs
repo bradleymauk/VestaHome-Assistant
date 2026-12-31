@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {BoardSession} from '../../custom_components/vestahome/frontend/session.js';
-import {NotePlayground} from '../../custom_components/vestahome/frontend/note-playground.js';
+import {SelectedBoardSession,BoardSession} from '../../custom_components/vestahome/frontend/session.js';
+import {EditorDrafts} from '../../custom_components/vestahome/frontend/reconnect-draft.js';
+import {WorkspaceStartupRecovery} from '../../custom_components/vestahome/frontend/workspace-startup-recovery.js';
+import {applyWorkspaceTargets,workspaceTargets} from '../../custom_components/vestahome/frontend/board-identity.js';
 import {VIRTUAL_NOTE_STARTUP_ENTRY_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from '../../custom_components/vestahome/frontend/note-board-settings.js';
 
 const HTMLElementBefore=globalThis.HTMLElement;
@@ -9,18 +11,35 @@ globalThis.HTMLElement??=class {};
 const {VestaHomeView}=await import('../../custom_components/vestahome/frontend/board-view.js');
 if(HTMLElementBefore===undefined)delete globalThis.HTMLElement;
 
-test('Implicit workspace selection prefers a physical Note over a virtual Flagship without overriding explicit targets',()=>{
+test('Discovery and reviewed Settings give every native target to one picker and startup resolver',async()=>{
   const view=Object.create(VestaHomeView.prototype);
   const playground={entry_id:'playground',virtual:true},note={entry_id:'desk',product:'Note',virtual:false};
-  const roster={boards:[playground],note_boards:[note]};
-  view.hasAttribute=name=>name==='workspace';
+  const raw={boards:[playground],note_boards:[note],preferred_entry_id:'desk'};
+  const roster=view.capabilities=await new WorkspaceStartupRecovery(view).readInitial({async callWS({type}){
+    assert.equal(type,'vestahome/capabilities');return raw;
+  }});
+  assert.deepEqual(roster,{boards:[playground,note],preferred_entry_id:'desk'});
+  assert.deepEqual(workspaceTargets(view),[playground,note]);
   assert.equal(view.resolveStartupTarget(roster),note);
   assert.equal(view.resolveStartupTarget(roster,'playground'),playground);
   assert.equal(view.resolveStartupTarget(roster,'unknown'),undefined);
-  note.visible=false;
-  assert.equal(view.resolveStartupTarget(roster),playground);
-  note.visible=true;view.hasAttribute=()=>false;
-  assert.equal(view.resolveStartupTarget(roster),playground);
+  const settings={boards:[{...note,available:true},{...playground,available:true}],preferred_entry_id:'desk'};
+  assert.deepEqual(applyWorkspaceTargets(view,settings),{boards:[note,playground],preferred_entry_id:'desk'});
+  settings.boards[0].visible=false;
+  applyWorkspaceTargets(view,settings);
+  assert.deepEqual(workspaceTargets(view),[playground]);
+  assert.equal(view.resolveStartupTarget(view.capabilities,'desk'),undefined);
+  assert.deepEqual(view.resolveStartupTarget(view.capabilities),playground);
+});
+
+test('Discovery refuses conflicting, oversized or malformed native rosters before selection',async()=>{
+  const startup=new WorkspaceStartupRecovery({});
+  const boards=[{entry_id:'one'}];
+  for(const note_boards of [{},[{entry_id:'one',product:'Note'}],[{entry_id:'other'}],
+    [{entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,product:'Note'}],
+    Array.from({length:256},(_,i)=>({entry_id:String(i),product:'Note'}))]){
+    await assert.rejects(startup.readInitial({async callWS(){return {boards,note_boards};}}));
+  }
 });
 
 test('HA workspace opens virtual Note only for a visible shared startup preference',async()=>{
@@ -46,9 +65,8 @@ test('HA workspace opens virtual Note only for a visible shared startup preferen
       view.build=view.update=view.updateLiveBoardAction=view.applyBoardAppearance=view.startCurrentMotion=view.settingsLinkHandler=view.syncBoardHeading=()=>{};
       view.nativeRoomRefresh={refresh:async()=>{}};view.initialRoomSetup={check(){}};
       view.metadataWatch={resume(){}};
-      view.openNotePlayground=async()=>{view.notePlayground.active=true;selected.push('virtual Note');};
-      view.connectStartupBoard=async entry=>selected.push(entry.entry_id);
-      await view.load({boards:[{entry_id:'playground',virtual:true}],note_boards:[],preferred_entry_id:preferred,logical_values:['Blank']});
+      view.connectStartupBoard=async entry=>selected.push(entry.entry_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID?'virtual Note':entry.entry_id);
+      await view.load({boards:[{entry_id:'playground',virtual:true}],preferred_entry_id:preferred,logical_values:['Blank']});
       assert.deepEqual(selected,[expected]);
       assert.deepEqual(requests,preferred===VIRTUAL_NOTE_STARTUP_ENTRY_ID?[VIRTUAL_NOTE_WORKSPACE_TARGET_ID]:[]);
     }
@@ -60,8 +78,8 @@ test('HA workspace opens virtual Note only for a visible shared startup preferen
 
 for(const product of ['Flagship','Note'])test(`${product} startup preference and return ignore the retired stream`,async()=>{
   const first={entry_id:'startup',product},alternate={entry_id:'alternate',product};
-  const capabilities={preferred_entry_id:first.entry_id,boards:product==='Flagship'?[first,alternate]:[],
-    note_boards:product==='Note'?[first,alternate]:[],has_hidden_boards:true};
+  const capabilities={preferred_entry_id:first.entry_id,boards:[first,alternate],
+    has_hidden_boards:true};
   const resolve=VestaHomeView.prototype.resolveStartupTarget.bind({hasAttribute:name=>name==='workspace'});
   assert.equal(resolve(capabilities,capabilities.preferred_entry_id),first);
   assert.equal(resolve(capabilities,'hidden'),undefined);
@@ -102,20 +120,23 @@ test('Physical Note workspace reopens its favorite while the previous Current re
       return ()=>{};
     }};
   const hass={connection,user:{id:'synthetic',is_admin:true}};
-  const editor=new NotePlayground({glyphs:{},logical_values:['Blank','A','B','C']},()=>hass,()=>{});
+  const capabilities={glyphs:{},logical_values:['Blank','A','B','C']};
+  const workspace={capabilities,values:new Set(capabilities.logical_values),_hass:hass,update(){},editorDrafts:new EditorDrafts(()=>hass),
+    session:new BoardSession(()=>selection.observe())};
+  const selection=new SelectedBoardSession(workspace);
   const frame=letter=>({publish_status:'idle',readback_status:'idle',read_success:true,stale:false,current:{version:1,rows:3,columns:15,
     bits:Array.from({length:3},()=>Array(15).fill(letter))}});
-  const open=id=>{editor.selectTarget({entry_id:id,appearance:'Black'});return editor.open();};
+  const open=id=>{selection.bind({entry_id:id,product:'Note',appearance:'Black'});return selection.connect();};
   const initial=open('startup');
-  editor.close();
+  selection.release();
   const alternate=open('alternate');requests[1].resolve(frame('B'));assert.equal(await alternate,true);
-  assert.equal(editor.visibleSnapshot.bits[0],'B');
-  editor.close();
+  assert.equal(selection.currentFrame.bits[0][0],'B');
+  selection.release();
   const reopened=open('startup');
   requests[0].resolve(frame('A'));assert.equal(await initial,false);
-  assert.equal(editor.visibleSnapshot,null);
+  assert.equal(selection.currentFrame,null);
   requests[2].resolve(frame('C'));assert.equal(await reopened,true);
-  assert.equal(editor.visibleSnapshot.bits[0],'C');
+  assert.equal(selection.currentFrame.bits[0][0],'C');
   assert.deepEqual(requests.map(value=>value.request.entry_id),['startup','alternate','startup']);
-  editor.close();
+  selection.release();
 });

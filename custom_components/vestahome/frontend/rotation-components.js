@@ -120,7 +120,7 @@ export function rotationTransition(host,onChange,content=choice=>{const span=doc
   wireTransitionTuning([size,delay],change);syncTransitionTuning(control.strategy,size,delay);
   return {
     show(value,boardProduct){
-      product=boardProduct;control.setProduct(product);control.set(value?.strategy??'');
+      product=boardProduct;control.setProduct(product,value?.strategy??'');
       size.value=value?.step_size??1;delay.value=value?.step_interval_ms??0;
       syncTransitionTuning(control.strategy,size,delay,false,product);
     },

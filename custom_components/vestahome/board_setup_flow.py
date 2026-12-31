@@ -295,11 +295,10 @@ class BoardSetupFlow:
         errors = {}
         if user_input is not None:
             if user_input.get("action") == "back":
-                if user_input.get("confirm") is True:
-                    self._generated = None
-                    self._generated_token = None
-                    return self._setup_form()
-            elif user_input.get("confirm") is True:
+                self._generated = None
+                self._generated_token = None
+                return self._setup_form()
+            if user_input.get("action") == "verify":
                 try:
                     return await self._async_finish_setup(draft)
                 except LocalApiError as error:
@@ -308,8 +307,7 @@ class BoardSetupFlow:
             step_id="activated",
             data_schema=probatio.Schema(
                 {
-                    probatio.Optional("confirm", default=False): bool,
-                    probatio.Optional("action", default="verify"): probatio.In(["verify", "back"]),
+                    probatio.Required("action", default="verify"): probatio.In(["verify", "back"]),
                 }
             ),
             description_placeholders={

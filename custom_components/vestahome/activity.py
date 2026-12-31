@@ -1,5 +1,6 @@
 """Metadata-only device Activity; never an authority, send or recovery owner."""
 
+import asyncio
 import hashlib
 import json
 import re
@@ -73,6 +74,7 @@ REASONS = {
     "rotation_empty": "rotation empty",
     "rotation_minimum": "too few rotation members",
     "rotation_source": "rotation source unavailable",
+    "failed": "publication failed",
     "interrupted": "interrupted",
 }
 
@@ -363,4 +365,23 @@ def publication_source():
 def emit_target(target, kind, **kwargs):
     owner = getattr(target, "publication_events", None)
     if owner is not None:
-        emit(owner.hass, owner.entry_id, kind, **kwargs)
+        owner.notify(kind, **kwargs)
+
+
+def schedule_misses(notify):
+    """Return a worker callback bound to this occurrence's loop and device."""
+    loop = asyncio.get_running_loop()
+
+    def report(reasons):
+        for reason in reasons:
+            notify("schedule_skipped", source="schedule", reason=reason)
+
+    def committed(reasons):
+        if reasons:
+            try:
+                loop.call_soon_threadsafe(report, reasons)
+            except RuntimeError:
+                # A retired HA loop cannot accept events. Never replay on reload.
+                pass
+
+    return committed

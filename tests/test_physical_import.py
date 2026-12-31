@@ -110,7 +110,7 @@ class PhysicalImportFixture(ConnectedLibraryFixture):
             self.assertIsNone(data)
             self.assertNotIn("synthetic-source-key", json.dumps(context))
             supplied = take_flow(self.hardware.hass, context["vestahome_import_permit"])
-            supplied.admission()
+            await supplied.verify(supplied.admission)
             data = supplied.payload
             self.creations.append(data)
             profile = data["profile"]
@@ -193,8 +193,76 @@ class PhysicalImportFixture(ConnectedLibraryFixture):
                 else dict(local_api_key=credential, enablement_token=None),
             )
 
+    async def reject_replaced_collection(self, owner, method, request, *, at=None):
+        """Replace only the Library while the actual native operation is suspended."""
+        repository = self.library.connected_library.repository
+        other = await self.worker(
+            lambda: self.create_repository(self.directory / f"{uuid4()}.sqlite3", self.text)
+        )
+        entered, release = asyncio.Event(), asyncio.Event()
+        original = getattr(owner, method)
+
+        async def held(*args, **kwargs):
+            if at is None or at(*args):
+                entered.set()
+                await release.wait()
+            return await original(*args, **kwargs)
+
+        with patch.object(owner, method, held):
+            pending = asyncio.create_task(request())
+            pending.add_done_callback(lambda _: entered.set())
+            try:
+                await asyncio.wait_for(entered.wait(), 5)
+                if pending.done():
+                    await pending
+                    self.fail("The native request never reached the suspended operation.")
+                with patch.object(repository, "database", other.database):
+                    release.set()
+                    with self.assertRaisesRegex(LibraryError, "connected_library_changed"):
+                        await pending
+            finally:
+                release.set()
+                await asyncio.gather(pending, return_exceptions=True)
+
 
 class PhysicalImportTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCase):
+    async def test_creation_rechecks_library_after_native_verification(self):
+        await self.setup_import()
+        self.forbid_collection_policy()
+        reviewed = await self.review()
+        await self.reject_replaced_collection(
+            self.entries.flow, "async_init", lambda: self.commit(reviewed)
+        )
+        self.assertEqual(self.creations, [])
+        self.assertEqual(self.entries.writes, [])
+        self.assertEqual(self.entries.reloads, [])
+
+    async def test_note_import_original_requires_same_library_after_health_read(self):
+        await self.setup_import()
+        self.forbid_collection_policy()
+        reviewed = await self.review(
+            profile=self.source | dict(device_type="Note", special_bit="Heart")
+        )
+        result = await self.commit(reviewed)
+        self.assertEqual(result["status"], "ready")
+        writes = list(self.entries.writes)
+
+        async def original():
+            return await self.send(
+                "alice",
+                "physical_board_import_original",
+                collection=self.collection,
+                operation=reviewed["operation"],
+            )
+
+        management = self.hardware.hass.data[DATA_KEY].management
+        for request in (original, lambda: self.commit(reviewed)):
+            await self.reject_replaced_collection(management, "snapshot", request)
+            self.assertEqual(await original(), result)
+        self.assertEqual(self.entries.writes, writes)
+        self.assertEqual(self.entries.reloads, ["created-board"])
+        self.assertEqual(len(self.creations), 1)
+
     async def test_flagship_peer_replacement_retires_held_current_and_original(self):
         from custom_components.vestahome.domain.message import LogicalMessage
 
@@ -331,7 +399,7 @@ class PhysicalImportTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCas
         replacement.async_request_refresh.assert_not_awaited()
 
     async def test_note_import_recovers_typed_original_without_flagship_execution(self):
-        from custom_components.vestahome.execution_targets import capture
+        from custom_components.vestahome.execution_targets import TargetPurpose, capture_target
 
         await self.setup_import()
         profile = self.source | dict(device_type="Note", special_bit="Heart")
@@ -351,9 +419,16 @@ class PhysicalImportTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCas
         self.assertEqual(row["device_type"], "Note")
         catalog = await self.send("alice", "targets", collection=self.collection)
         self.assertNotIn(result["target"], {row["id"] for row in catalog["targets"]})
-        binding = self.library.board_provisioning.host.current_bindings()
         with self.assertRaises(LibraryError):
-            capture(self.library, snapshot, binding, result["target"], self.coordinators.get)
+            await capture_target(
+                self.library,
+                result["target"],
+                self.coordinators.get,
+                purpose=TargetPurpose.PUBLICATION,
+                product="Flagship",
+                document=snapshot,
+                provisioning=self.library.board_provisioning,
+            )
 
         from custom_components.vestahome.domain.message import NoteMessage
 
@@ -682,7 +757,10 @@ class PhysicalImportTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCas
             credential=dict(local_api_key="synthetic-source-key", enablement_token=None),
             receipt={"public": "receipt"},
         )
-        flow.context = dict(vestahome_import_permit=reserve_flow(flow.hass, lambda: None, payload))
+        binding = AsyncMock()
+        flow.context = dict(
+            vestahome_import_permit=reserve_flow(flow.hass, lambda: None, payload, verify=binding)
+        )
         registry = SimpleNamespace(async_get_area=lambda key: key if key == "area-b" else None)
         with patch.dict(
             sys.modules,
@@ -694,6 +772,7 @@ class PhysicalImportTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCas
         ):
             result = await body(flow, None)
         self.assertEqual(result["type"], "create_entry")
+        binding.assert_awaited_once()
         self.assertTrue(result["options"][PENDING])
         self.assertEqual(result["options"]["initial_area_id"], "area-b")
         self.assertEqual(result["data"]["api_key"], "synthetic-source-key")
@@ -741,7 +820,9 @@ class PhysicalImportTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCas
             credential=dict(local_api_key="synthetic-source-key", enablement_token=None),
             receipt={"public": "receipt"},
         )
-        flow.context = dict(vestahome_import_permit=reserve_flow(flow.hass, admission, payload))
+        flow.context = dict(
+            vestahome_import_permit=reserve_flow(flow.hass, admission, payload, verify=AsyncMock())
+        )
         registry = SimpleNamespace(async_get_area=lambda key: key if key == "area-b" else None)
         with (
             patch.dict(

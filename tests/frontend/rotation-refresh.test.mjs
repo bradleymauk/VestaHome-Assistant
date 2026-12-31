@@ -5,6 +5,7 @@ import {refreshFixture,withRefreshClock,refreshId,observe} from './rotation-refr
 import {LibraryClient,libraryError} from '../../custom_components/vestahome/frontend/library-client.js';
 import {RotationComposerLayout} from '../../custom_components/vestahome/frontend/rotation-composer-layout.js';
 import {RotationEditor} from '../../custom_components/vestahome/frontend/rotation-editor.js';
+import {RotationTargetPreview} from '../../custom_components/vestahome/frontend/rotation-target-preview.js';
 import {readPresentedRotations} from '../../custom_components/vestahome/frontend/rotation-metadata.js';
 
 const run=action=>withRecordDom(()=>withRefreshClock(action));
@@ -17,7 +18,7 @@ test('Rotation editor deletion retains its captured scope and resets only on com
       let resets=0,refreshes=0,writes=0;
       const editor={saved:target,savedSelect:{value:target.id},navigation:{...scope},
         run:action=>action(()=>{}),resetDraft(){resets++;},async refreshSources(){refreshes++;},
-        client:{product,async mutate(command,args,options){
+        owner:{client:{product,async mutate(command,args,options){
           writes++;
           assert.equal(command,'rotation_delete');
           assert.deepEqual(args,{identity:target.id,revision:target.revision});
@@ -25,7 +26,7 @@ test('Rotation editor deletion retains its captured scope and resets only on com
             [scope.collection,scope.generation,scope.policyRevision]);
           options.checkCurrent();
           return {status};
-        }},
+        }}},
       };
       await RotationEditor.prototype.delete.call(editor);
       const committed=status==='committed';
@@ -157,8 +158,8 @@ test('Repeating an active tab retains expanders, selection and draft without rea
     assert.equal(editor.rotationsNav.open,true);assert.equal(editor.boardsNav.open,false);
     assert.equal(editor.draftSnapshot(),snapshot);
     editor.active=false;
-    for(const boardNavigation of [null,{}]){
-      panel.boardNavigation=boardNavigation;
+    for(const product of ['Flagship','Note']){
+      panel.client.product=product;
       for(const tab of [boards,saved,advanced]){
         panel.view=tab.dataset.view;panel.tabNavigation.sync();await tab.onclick();
         assert.equal(tab.getAttribute('aria-selected'),'true');
@@ -333,7 +334,10 @@ test('A cold Boards tab retains its count and thumbnail during incoming Rotation
   editor.entries=[];editor.saved=null;editor.markDraftClean();
   panel.view='saved';state.includeBoard=true;
   const paints=[],draw=panel.drawItems.bind(panel);
-  panel.drawItems=(check,scope,previews,metadataOnly)=>{paints.push(previews);return draw(check,scope,previews,metadataOnly);};
+  panel.drawItems=(check,scope,previews,metadataOnly)=>{
+    panel.boardFramesPending=metadataOnly?panel.pageScope:null;
+    paints.push(previews);return draw(check,scope,previews,metadataOnly);
+  };
   let pointPreview;
   panel.fillBoardFrames=()=>pointPreview=panel.client.get(source);
   let remoteMoves=0;
@@ -347,7 +351,7 @@ test('A cold Boards tab retains its count and thumbnail during incoming Rotation
     assert.equal(remoteMoves,1);
     assert.equal(panel.pageEntries[0].id,source);
     assert.equal(panel.categoryPage.counts.active,'1');
-    assert.equal(paints[0],undefined);
+    assert.equal(paints[0],undefined,'A cold gallery must not reuse thumbnails from the preceding view');
     assert.equal(panel.galleryReady,true);
     const preview=await pointPreview;
     assert.equal(preview.id,source);
@@ -439,7 +443,7 @@ test('Opening Rotation restores editor navigation even while native target metad
 
 test('A fresh native target stays browseable and only explicit execution activation resolves its portable identity',()=>run(async()=>{
   const {panel,editor,state}=await refreshFixture({active:false});state.boards=[{entry_id:'native-playground',name:'Playground'}];
-  await editor.open();editor.target.value='native-playground';
+  await editor.open();await editor.targetRead;editor.target.value='native-playground';
   assert.equal(editor.targetPreview.native().entry_id,'native-playground');
   await editor.discoverPending(()=>{});
   assert.ok(state.requests.every(row=>!['targets_activate','rotation_publish_pending'].includes(row.op)));
@@ -448,6 +452,49 @@ test('A fresh native target stays browseable and only explicit execution activat
   assert.equal(editor.target.value,refreshId(200));assert.equal(state.requests.filter(row=>row.op==='targets_activate').length,1);
   assert.ok(state.requests.every(row=>!['rotation_publish_prepare','rotation_publish_execute'].includes(row.op)));panel.policyWatch?.cancel();
 }));
+
+for(const product of ['Flagship','Note'])for(const scenario of ['fresh','bound','replaced','wrong evidence','switch during read','lost activation reply'])test(
+  product+' Rotation activation verifies one selected binding — '+scenario,()=>run(async()=>{
+    const changed=scenario==='replaced';
+    const collection=refreshId(100),id=refreshId(200),note=product==='Note',calls=[];
+    const board={entry_id:'desk',name:'Desk',publication_mode:'connected',product,...(changed?{shared_board:refreshId(201)}:scenario==='bound'?{shared_board:id}:{})};
+    const peer={entry_id:'peer',product:note?'Flagship':'Note',name:'Fresh peer'};
+    const roster=row=>({boards:[note?peer:row],note_boards:[note?row:peer]});
+    const workspace={values:new Set(['Blank']),capabilities:{boards:[board]},_hass:{async callWS(request){
+      calls.push(request.type);
+      if(request.type==='vestahome/capabilities')return roster({...board,shared_board:id});
+      assert.fail('Shared activation must use target_observed');
+    }}};
+    const target=recordNode('select'),label=recordNode('label');label.append(target);
+    const editor=Object.assign(Object.create(RotationEditor.prototype),{target,scheduleMode:true,
+      owner:{workspace,client:{product},pageScope:{authority:{collection}}},
+      async request(op,args){
+        calls.push(op);
+        if(op==='targets_activate'){
+          if(scenario==='lost activation reply')throw Error('lost activation');
+          return {format:1,collection,targets:[]};
+        }
+        assert.equal(op,'target_observed');assert.equal(args.target,id);
+        if(scenario==='switch during read')workspace.capabilities.boards.find(row=>row.entry_id==='desk').shared_board=refreshId(202);
+        const rows=note?3:6,columns=note?15:22;
+        return {format:1,collection,target:scenario==='wrong evidence'?refreshId(201):id,
+          message:{version:1,rows,columns,bits:Array.from({length:rows},()=>Array(columns).fill('Blank'))}};
+      }});
+    editor.targetPreview=new RotationTargetPreview(editor);
+    editor.targetPreview.populate(board.shared_board??board.entry_id);
+    assert.deepEqual(calls,[]);
+    if(scenario==='lost activation reply'){
+      await assert.rejects(editor.activateTarget(()=>{}),/lost activation/);
+      assert.deepEqual(calls,['targets_activate']);
+      assert.equal(target.value,board.entry_id);
+      return;
+    }
+    if(!['fresh','bound'].includes(scenario))await assert.rejects(editor.activateTarget(()=>{}),{code:'library_session_changed'});
+    else assert.equal(await editor.activateTarget(()=>{}),id);
+    assert.equal(workspace.capabilities.boards.find(row=>row.entry_id==='peer'),peer);
+    assert.equal(target.value,changed?board.shared_board:id);
+    assert.deepEqual(calls,['targets_activate','vestahome/capabilities',...(changed?[]:['target_observed'])]);
+  }));
 
 test('Execution activation refuses a target changed while metadata was awaiting',()=>run(async()=>{
   const {panel,editor,state}=await refreshFixture({active:false});await editor.open();editor.target.value=refreshId(200);
@@ -781,8 +828,11 @@ test('A complete Saved Board page applies a verified peer delta and falls back w
   panel.view='deleted';
   const deleted={...panel.pageEntries[0],trashed:true};
   panel.pageEntries=[deleted];
-  panel.itemNext={collection_id:state.collection,generation:base};
-  const archived=await panel.preparePeerBoardUpdate({...scope,users_only:false,trashed:true},policy,()=>{},null);
+  const archiveScope={...scope,users_only:false,trashed:true,recent:true};
+  panel.itemNext={collection_id:state.collection,generation:base,scope:['catalog-items-recent',null,true,'Note']};
+  assert.equal(await panel.preparePeerBoardUpdate(archiveScope,policy,()=>{},null),null);
+  panel.itemNext.scope=['catalog-items-recent',null,true,'Flagship'];
+  const archived=await panel.preparePeerBoardUpdate(archiveScope,policy,()=>{},null);
   assert.deepEqual(archived.page.entries,[deleted]);
   assert.equal(archived.page.next_cursor.generation,policy.generation);
   assert.equal(archived.categories.generation,policy.generation);

@@ -30,11 +30,11 @@ class ConnectedHistoryTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         envelope = {key: value for key, value in page.items() if key != "entries"}
         self.assertEqual(envelope["schema_version"], 5)
         self.assertEqual(envelope["capture_schema_version"], 4)
-        self.assertEqual(envelope["product"], product)
-        entry = page["entries"][0]
+        self.assertNotIn("product", envelope)
+        entry = next(row for row in page["entries"] if row["product"] == product).copy()
+        envelope["product"] = entry.pop("product")
         self.assertEqual(entry["kind"], "board")
         self.assertIsNone(entry["rotation_revision"])
-        self.assertNotIn("product", entry)
         self.assertNotIn("target_id", entry)
         self.assertEqual(
             point, envelope | {"record": entry | {"message": point["record"]["message"]}}
@@ -159,11 +159,20 @@ class ConnectedHistoryTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         finally:
             PUBLICATION_ACTOR.reset(actor)
 
-        page = await self.send(product="Note")
-        self.assertEqual(len(page["entries"]), 1)
-        row = page["entries"][0]
+        from custom_components.vestahome import connected_history
+
+        with patch.object(
+            connected_history, "retained_rows", wraps=connected_history.retained_rows
+        ) as retain:
+            page = await self.send()
+        retain.assert_called_once()
+        self.assertCountEqual(
+            [(row["id"], row["product"]) for row in page["entries"]],
+            [(record.summary.identity, "Note"), (self.identity, "Flagship")],
+        )
+        row = next(row for row in page["entries"] if row["product"] == "Note")
         self.assertEqual(
-            (row["id"], row["target"], page["product"], row["source"]),
+            (row["id"], row["target"], row["product"], row["source"]),
             (record.summary.identity, self.portable, "Note", "physical"),
         )
         self.assertEqual((row["author"], row["author_accent"]), ("Alice", "#3B82F6"))
@@ -177,7 +186,7 @@ class ConnectedHistoryTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         )
         self.assertEqual(point["record"]["message"], NoteMessage.blank().to_data())
         self.assert_capture("Note", page, point)
-        self.assertEqual([row["id"] for row in (await self.send())["entries"]], [self.identity])
+        self.assertEqual(await self.send(), page)
 
     async def test_history_role_reads_do_not_grow_with_publishers_or_rows(self):
         with patch.object(self.roles, "read_authority", wraps=self.roles.read_authority) as reads:
@@ -264,28 +273,25 @@ class ConnectedHistoryTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
 
     async def test_history_rejects_rebound_target_on_either_product_before_return(self):
         loop = asyncio.get_running_loop()
-        original = self.history.list_metadata
+        original = self.history.read_projection
         bindings = BoardBindings({self.portable: "native_secret"}, frozenset())
 
         def on_loop():
             self.assertIs(asyncio.get_running_loop(), loop)
             return bindings
 
-        def replace_binding():
+        def replace_binding(*args, **kwargs):
             nonlocal bindings
-            result = original()
+            result = original(*args, **kwargs)
             bindings = BoardBindings({str(uuid4()): "native_secret"}, frozenset())
             return result
 
         self.library.board_provisioning.host.current_bindings = on_loop
-        for product in ("Flagship", "Note"):
-            with (
-                self.subTest(product=product),
-                patch.object(self.history, "list_metadata", replace_binding),
-                # The common retention transaction rejects the changed map at its commit fence.
-                self.assertRaisesRegex(LibraryError, "connected_unauthorized"),
-            ):
-                await self.send(product=product)
+        with (
+            patch.object(self.history, "read_projection", replace_binding),
+            self.assertRaisesRegex(LibraryError, "connected_unauthorized"),
+        ):
+            await self.send()
 
     async def test_missing_native_mapping_preserves_history_without_private_id(self):
         self.library.board_provisioning = None
@@ -324,14 +330,14 @@ class ConnectedHistoryTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
             if not active:
                 raise LibraryError("connected_unauthorized")
 
-        original = self.history.list_metadata
+        original = self.history.read_projection
 
-        def lose_access():
+        def lose_access(*args, **kwargs):
             nonlocal active
-            result = original()
+            result = original(*args, **kwargs)
             active = False
             return result
 
-        with patch.object(self.history, "list_metadata", lose_access):
+        with patch.object(self.history, "read_projection", lose_access):
             with self.assertRaises(LibraryError):
                 await self.send(admission=admission)

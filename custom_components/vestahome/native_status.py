@@ -24,9 +24,9 @@ with measure("native_status_import"):
     )
     from homeassistant.util.dt import as_local
 
-    from .board_settings_host import board_visibility_stamp
     from .const import CONF_PLAYGROUND, CONF_PRODUCT, DOMAIN
-    from .native_read import NativeRead, NativeScopeChanged
+    from .domain.history import NOTE_HISTORY_TARGET
+    from .native_read import NativeRead, NativeScopeChanged, visibility_stamp
 
 KEY = "vestahome_native_status"
 
@@ -127,40 +127,21 @@ class NativeStatus(DataUpdateCoordinator[StatusProjection]):
         for attempt in range(2):
             try:
                 read = NativeRead(self.hass)
-                if self.note:
-                    from .domain.history import NOTE_HISTORY_TARGET
-
-                    (
-                        visible,
-                        stamp,
-                        next_due,
-                        all_paused,
-                        current_start,
-                    ) = await read.note_schedule_status()
-                    rotation = await read.rotation_status(NOTE_HISTORY_TARGET) if visible else None
-                    note, epoch = stamp
-                    return (
-                        {
-                            "next_publication": next_due,
-                            "all_paused": all_paused,
-                            "current_start": current_start,
-                            "visibility_stamp": stamp,
-                            "visible": visible,
-                            "rotation": rotation,
-                        }
-                        if self.current() and note.visibility_epoch == epoch
-                        else {}
-                    )
-                if read.roster is not None and read.roster.portable(self.entry.entry_id) is None:
+                identity = NOTE_HISTORY_TARGET if self.note else self.entry.entry_id
+                if read.roster is not None and read.roster.portable(identity) is None:
                     return {}
-                stamp = board_visibility_stamp(self.hass, self.entry.entry_id)
-                next_due, all_paused, current_start = await read.schedule_status(
-                    self.entry.entry_id
-                )
-                rotation = await read.rotation_status(self.entry.entry_id)
-                if not self.current():
+                (
+                    visible,
+                    stamp,
+                    next_due,
+                    all_paused,
+                    current_start,
+                ) = await read.board_schedule_status(identity)
+                rotation = await read.rotation_status(identity) if visible else None
+                if not self.current() or visibility_stamp(self.hass, identity) != stamp:
                     return {}
                 return {
+                    "visible": visible,
                     "next_publication": next_due,
                     "all_paused": all_paused,
                     "current_start": current_start,

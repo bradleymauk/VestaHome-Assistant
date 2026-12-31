@@ -1,23 +1,42 @@
 import {BOARD_TEXT as T} from './board-management-text.js';
 import {selectionPicker} from './area-picker.js';
-import {noteBoardIdentity,validBoardName,VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from './note-board-settings.js';
+import {draftBinding,reconcileEditorDrafts} from './reconnect-draft.js';
+import {noteBoardIdentity,validBoardName,VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_STARTUP_ENTRY_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from './note-board-settings.js';
 
-export function visibleConfiguredTargets(capabilities,{includeNotes=true}={}){
-  const boards=Array.isArray(capabilities?.boards)?capabilities.boards.filter(board=>board?.visible!==false):[];
-  if(!includeNotes)return boards;
-  const seen=new Set(boards.map(board=>board.entry_id));
-  const notes=Array.isArray(capabilities?.note_boards)?capabilities.note_boards:[];
-  return [...boards,...notes.filter(board=>{
-    if(board?.product!=='Note'||board.visible===false||typeof board.entry_id!=='string'||!board.entry_id||seen.has(board.entry_id)||board.entry_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID)return false;
-    seen.add(board.entry_id);return true;
-  })];
+// Only the wire has two native collections. Reject an ambiguous identity before
+// any consumer can bind it. The snapshot-only Playground is verified separately.
+export async function readBoardCapabilities(hass){
+  const {boards,note_boards:notes=[],...metadata}=await hass.callWS({type:'vestahome/capabilities'});
+  if(!Array.isArray(boards)||!Array.isArray(notes)||boards.length+notes.length>256)
+    throw new Error('Invalid board roster.');
+  const seen=new Set(),targets=[];
+  for(const [rows,product] of [[boards,'Flagship'],[notes,'Note']])for(const row of rows){
+    const id=row?.entry_id;
+    if(typeof id!=='string'||!id||seen.has(id)||id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID
+      ||(row.product??'Flagship')!==product||product==='Note'&&row.virtual)
+      throw new Error('Invalid board identity.');
+    seen.add(id);
+    if(row.visible!==false)targets.push(row);
+  }
+  return {...metadata,boards:targets};
+}
+
+export function visibleConfiguredTargets(capabilities,verified){
+  const rows=capabilities?.boards?.filter(board=>board.visible!==false&&board.entry_id!==VIRTUAL_NOTE_WORKSPACE_TARGET_ID)??[];
+  if(verified&&verified.visible!==false&&verified.available!==false)rows.push(verified);
+  return rows;
 }
 
 // Caller already filtered eligibility. Explicit deep links stay strict and
 // virtual Note still needs its separate visibility read before selection.
-export function fallbackTarget(targets,preferred,retained){
-  return targets.find(board=>board.entry_id===preferred)
-    ||targets.find(board=>board.entry_id===retained)||targets.find(board=>!board.virtual)||targets[0];
+export function fallbackTarget(targets,preferred){
+  const id=preferred===VIRTUAL_NOTE_STARTUP_ENTRY_ID?VIRTUAL_NOTE_WORKSPACE_TARGET_ID:preferred;
+  return targets.find(board=>board.entry_id===id)||targets.find(board=>!board.virtual)||targets[0];
+}
+
+export function verifiedFallbackTarget(workspace,capabilities,snapshot){
+  const targets=snapshot?.visible?workspaceTargets(workspace,snapshot):visibleConfiguredTargets(capabilities);
+  return fallbackTarget(targets,capabilities.preferred_entry_id);
 }
 
 // The reviewed Settings rows carry current routing even after an initially hidden
@@ -26,68 +45,68 @@ export function applyWorkspaceTargets(workspace,value){
   const rows=value.boards.filter(row=>row.available&&row.visible!==false&&row.entry_id!==VIRTUAL_NOTE_WORKSPACE_TARGET_ID)
     .map(row=>Object.fromEntries(['entry_id','name','product','virtual','appearance','area_id','special_bit','shared_board','publication_mode']
       .filter(key=>Object.hasOwn(row,key)).map(key=>[key,row[key]])));
-  workspace.boardSettings=value;
-  workspace.capabilities={...workspace.capabilities,preferred_entry_id:value.preferred_entry_id,
-    boards:rows.filter(row=>row.product!=='Note'),note_boards:rows.filter(row=>row.product==='Note')};
+  // Retiring a hidden selection releases its frame. Retain only reviewed
+  // target metadata so the picker cannot resurrect an older Settings row.
+  const saved=value.boards.find(row=>row.entry_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
+  const virtual=saved&&snapshotTarget(workspace,saved);
+  workspace.boardSettings=saved&&saved!==virtual?{...value,boards:value.boards.map(row=>row===saved?virtual:row)}:value;
+  workspace.capabilities={...workspace.capabilities,preferred_entry_id:value.preferred_entry_id,boards:rows};
   return workspace.capabilities;
 }
 
-// A verified roster supersedes Current immediately, even while a dialog owns
-// the picker. Retire the background Flagship stream too when Note is active.
+// Reconcile the selected binding and every retained draft with one roster.
+// A changed display name does not authorize a changed delivery identity.
 export function reconcileEditorTarget(workspace,previous,settings){
-  const note=workspace.notePlayground,capabilities=workspace.capabilities;
-  const targets=visibleConfiguredTargets(capabilities);
-  const retained=workspace.entryId;
-  const before=previous?.boards?.find(row=>row.entry_id===retained);
-  const after=targets.find(row=>row.entry_id===retained&&row.product!=='Note');
-  const lostFlagship=retained&&(!after||before&&(before.shared_board!==after.shared_board
-    ||Boolean(before.virtual)!==Boolean(after.virtual)));
-  const virtual=settings?.boards.find(row=>row.entry_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
-  const physical=note?.physicalTarget;
-  const notes=targets.filter(row=>row.product==='Note');
-  note?.retainPhysicalDrafts?.(notes);
-  const lostNote=note?.active&&(physical
-    ?!note.updatePhysicalTarget(notes.find(row=>row.entry_id===physical.entry_id))
-    :settings&&(!virtual?.available||virtual.visible===false));
-  if(lostFlagship||lostNote){
-    workspace.entryId=null;
-    workspace.session?.retireTarget();
-    if(lostNote)workspace.leaveNotePlayground();
-    else if(!note?.active){
-      workspace.publicationReview?.close();
-      workspace.stopPreview?.();
-      workspace.stopCurrentMotion?.();
-      workspace.startCurrentMotion?.();
-    }
+  const selection=workspace.selectedBoard,capabilities=workspace.capabilities;
+  const targets=workspaceTargets(workspace);
+  const virtual=workspace.boardSettings?.boards.find(row=>row.entry_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
+  if(settings||capabilities.boards.length||capabilities.setup_status==='ready'||capabilities.has_hidden_boards)
+    reconcileEditorDrafts(workspace,targets);
+  const retained=selection?.bound??visibleConfiguredTargets(previous).find(row=>row.entry_id===workspace.entryId);
+  const current=targets.find(row=>row.entry_id===workspace.entryId);
+  if(workspace.entryId&&(!current||retained&&draftBinding(retained)!==draftBinding(current))){
+    workspace.retireSelectedBoard();
     workspace.update();
+    return targets;
   }
-  if(!lostNote){
-    note?.observeSettings?.(virtual,workspace.noteCurrentWatch);
-    if(physical)workspace.syncNotePlayground();
-  }
-}
-
-export function virtualNoteTarget(workspace,verifiedFallback){
-  const note=workspace?.notePlayground;
-  if(note?.available===false)return null;
-  const saved=workspace?.boardSettings?.boards?.find(row=>row.entry_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
-  const current=note?.physicalTarget?null:note?.snapshot;
-  if(saved&&(!current||!(current.revision>saved.target_revision)))return saved.visible===false||saved.available===false?null:saved;
-  if(current?.visible===false)return null;
-  if(current?.visible===true)return noteBoardIdentity(current);
-  return verifiedFallback?noteBoardIdentity(verifiedFallback):null;
-}
-
-export function workspaceTargets(workspace){
-  const targets=visibleConfiguredTargets(workspace.capabilities);
-  const virtual=virtualNoteTarget(workspace);
-  if(virtual)targets.push(virtual);
+  if(selection?.bound&&current)selection.updateTarget(current);
+  selection?.activeAdapter?.observeSettings(virtual,selection.watch);
+  if(selection?.bound)workspace.update();
   return targets;
 }
 
+function snapshotTarget(workspace,saved,verified){
+  const snapshot=workspace?.notePlayground?.snapshot;
+  const current=verified?.revision>(snapshot?.revision??-1)?verified:snapshot;
+  if(saved&&!(current?.revision>saved.target_revision))return saved;
+  if(current?.visible!==undefined)return {...saved,...noteBoardIdentity(current),visible:current.visible,target_revision:current.revision};
+  return null;
+}
+
+export function virtualNoteTarget(workspace,verifiedFallback,{current}={}){
+  if(workspace?.notePlayground?.available===false)return null;
+  // Schedule revisions describe a separate journal. A Schedule target
+  // supplies a fallback identity only and never competes with Current.
+  const target=snapshotTarget(workspace,workspace?.boardSettings?.boards?.find(row=>row.entry_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID),current);
+  return target?.available===false||target?.visible===false?null:target??(verifiedFallback?noteBoardIdentity(verifiedFallback):null);
+}
+
+export function workspaceTargets(workspace,current){
+  return visibleConfiguredTargets(workspace.capabilities,virtualNoteTarget(workspace,null,{current}));
+}
+
 export function workspaceTarget(workspace,entry,product){
-  const matches=workspaceTargets(workspace).filter(row=>row.entry_id===entry&&(row.product??'Flagship')===product);
-  return matches.length===1?matches[0]:null;
+  const matches=workspaceTargets(workspace).filter(row=>row.entry_id===entry);
+  return matches.length===1&&(!product||(matches[0].product??'Flagship')===product)?matches[0]:null;
+}
+
+// A retained adapter can outlive a selection. Only the selected entry in the
+// current roster can supply actions, including while a new stream is opening.
+export function selectedWorkspaceTarget(workspace){
+  const {entryId,selectedBoard,notePlayground}=workspace;
+  if(!entryId||selectedBoard?.bound&&selectedBoard.bound.entry_id!==entryId)return null;
+  if(entryId===VIRTUAL_NOTE_WORKSPACE_TARGET_ID&&(!notePlayground?.canBrowse||notePlayground.snapshot?.visible!==true))return null;
+  return workspaceTarget(workspace,entryId,selectedBoard?.bound?.product);
 }
 
 // Both Playgrounds share a config entry. Bind presentation to the device identifier.
@@ -128,7 +147,11 @@ export function boardIdentity(board,hass){
   root.append(brand,body,details);return root;
 }
 export function installBoardTargetPicker(select,hass,{rows,label,action=null,pickerClass='board-target-picker',optionsClass='board-target-options'}){
-  const picker=selectionPicker(select,{groups:[{areas:rows}],label,action,
+  // Group presentation only. The original roster still determines fallback and favorite selection.
+  const physical=[],virtual=[];
+  for(const row of rows)(row.virtual===true?virtual:physical).push(row);
+  const groups=[{areas:physical},{areas:virtual,dividerBefore:physical.length>0}].filter(group=>group.areas.length);
+  const picker=selectionPicker(select,{groups,label,action,
     renderItem:row=>row.entry_id?boardIdentity(row,hass):Object.assign(document.createElement('span'),{textContent:row.name})});
   picker.classList.add(pickerClass);
   if(optionsClass)picker.querySelector('.area-options').classList.add(optionsClass);
@@ -138,6 +161,7 @@ export const boardIdentityStyles=`
   .board-identity{display:flex;align-items:center;gap:12px;min-width:0;flex:1;text-align:start;}
   .board-identity-bit{display:grid;place-items:center;box-sizing:border-box;flex:none;width:40px;height:40px;border:1px solid var(--vh-accent-color);border-radius:3px;background:var(--vh-bit-surface,linear-gradient(#303233 49%,#252728 49%));color:var(--vh-text-primary);font:500 26px/1 ui-monospace,monospace;}
   .board-identity-bit[data-finish="White"]{background:var(--vh-bit-white-surface,linear-gradient(#f7f6f0 49%,#ecebe5 49%));color:#202326;}
+  .area-picker .board-identity-bit[data-virtual="true"]+span>strong,
   .board-identity-bit[data-virtual="true"]{color:var(--vh-virtual-identity-color,#18bcf2);}
   .board-identity>span:not(.board-identity-details):not(.board-identity-bit){display:grid;gap:4px;min-width:0;flex:1;}
   .board-identity strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;}

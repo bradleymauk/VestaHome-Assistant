@@ -36,8 +36,9 @@ function fixture() {
   const first=Array.from({length:32},(_,index)=>({id:String(index)})),last=[{id:'32'},{id:'33'}],after={anchor:'after-31'},before={anchor:'before-32'};
   const library={open:true,querySelector:q,querySelectorAll:()=>[]};
   Object.assign(value,{library,view:'boards',galleryReady:true,galleryOffset:28,pageEntries:first,pageScope:{generation:'7',category_id:null,trashed:false},categoryPage:{generation:'7'},categoryUsersOnly:false,itemNext:after,itemPrevious:null,
-    workspace:{isConnected:true,shadowRoot:{activeElement:q('[data-carousel-next]')}},client:{catalog:false,unresolved:false,page:async(op,args)=>{events.push({op,args});return {generation:'7',entries:args.backwards?first:last,next_cursor:args.backwards?after:null,previous_cursor:args.backwards?null:before};}}});
-  value.run=async(_dialog,operation)=>operation(()=>{});value.cancelLibraryHover=value.drawCategoryRail=value.clearSelection=()=>{};
+    workspace:{isConnected:true,shadowRoot:{activeElement:q('[data-carousel-next]')}},client:{owned:true,ownedPolicy:async()=>({collection:'library',policy_revision:'1',generation:'7'}),catalog:false,unresolved:false,page:async(op,args)=>{events.push({op,args});return {generation:'7',entries:args.backwards?first:last,next_cursor:args.backwards?after:null,previous_cursor:args.backwards?null:before};}}});
+  value.run=async(_dialog,operation)=>operation(()=>{});value.buttons=value.cancelLibraryHover=value.drawCategoryRail=value.clearSelection=()=>{};
+  value.client.boardDetails=async entries=>entries.map(entry=>({...entry,trashed:false}));value.waitForLibraryPageRetry=async()=>{};
   value.drawItems=async()=>{value.galleryReady=true;events.push({window:value.galleryOffset,identities:value.pageEntries.slice(value.galleryOffset,value.galleryOffset+4).map(entry=>entry.id)});};
   navigationRoot(library);return {value,events,nodes,q,first,last,after,before};
 }

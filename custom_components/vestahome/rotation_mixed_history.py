@@ -20,7 +20,6 @@ def _normal(owner, resolve_actor):
     try:
         return project(
             service._history_owner(),
-            {"op": "list"},
             service.attribution_store,
             resolve_actor,
         )
@@ -83,13 +82,19 @@ _RUN_METADATA = """
 """
 
 
+def visible_boards(connection, boards):
+    """Apply board tombstones on the transaction responsible for visibility."""
+    keyed = [(history_key("board", identity), row) for identity, row in boards]
+    hidden = hidden_keys(connection, (key for key, _ in keyed))
+    return [(key, row) for key, row in keyed if key not in hidden]
+
+
 def _rows(resolve_actor, records, normal, *, maintain_retention=True):
-    boards = [
-        dict(row, id=history_key("board", row["id"]), identity=row["id"], kind="board")
-        for row in (normal["entries"] if normal else ())
+    boards = ((row["id"], row) for row in (normal["entries"] if normal else ()))
+    rows = [
+        dict(row, id=key, identity=row["id"], kind="board")
+        for key, row in visible_boards(records.connection, boards)
     ]
-    hidden = hidden_keys(records.connection, (row["id"] for row in boards))
-    rows = [row for row in boards if row["id"] not in hidden]
     # SQLite projects only metadata into Python. Never deserialize hundreds of
     # retained logical definitions to render a bounded History list.
     for item in _visible_runs(records):

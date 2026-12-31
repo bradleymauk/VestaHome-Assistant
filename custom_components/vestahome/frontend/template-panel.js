@@ -92,7 +92,7 @@ export class TemplatePanel {
   openBundled(){
     const owner=this.owner;if(owner.working||owner.client.unresolved||owner.view!=='deleted')return;
     return owner.run(owner.library,async valid=>{
-      const snapshot=owner.client.catalog?await owner.client.deletedOriginals():{generation:owner.pageScope.generation,entries:[]};valid();
+      const snapshot=(owner.client.mutableCatalog??owner.client.catalog)?await owner.client.deletedOriginals():{generation:owner.pageScope.generation,entries:[]};valid();
       const state=await this.client.status();valid();
       // A final Library probe holds its generation constant across the template
       // read. Execute independently fences both captured generations again.

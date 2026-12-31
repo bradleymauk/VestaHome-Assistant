@@ -36,7 +36,6 @@ from custom_components.vestahome.errors import (
     LocalApiError,
     OperationBusy,
 )
-from custom_components.vestahome.frontend_targets import shared_execution_required
 from custom_components.vestahome.history_capture import PublishHistory
 from custom_components.vestahome.library_host import DATA_KEY as LIBRARY_KEY
 from custom_components.vestahome.note_playground import NotePlayground
@@ -45,6 +44,7 @@ from custom_components.vestahome.publication_scope import ROTATION_SLOT
 from custom_components.vestahome.publish_action_service import publish_from_action
 from custom_components.vestahome.publish_action_settings import PublishActionError, baseline
 from custom_components.vestahome.publish_actions_host import KEY
+from tests.native_socket_fixture import native_socket
 from tests.test_animation_player import SocketFreeTestLoop
 from tests.test_connected_playground_publication import presentation_type
 from tests.test_note_playground import MemoryStore, publish_frame
@@ -253,7 +253,7 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_native_physical_claim_survives_loss_at_each_delivery_boundary(self):
         from custom_components.vestahome.history_installation import HistoryInstallation
-        from custom_components.vestahome.native_publication import publish_native_frame
+        from custom_components.vestahome.native_publication import native_request
         from custom_components.vestahome.native_publication_original import lookup
 
         for product, codec in (("Flagship", LogicalMessage), ("Note", NoteMessage)):
@@ -279,13 +279,13 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
                         actor="admin",
                         operation=operation,
                         lookup=lambda entry=entry, target=target: (entry, target),
-                        authorize=lambda: None,
+                        authorize=lambda _execution: None,
                     )
                     args = (self.hass, entry.entry_id, entry, target, codec.blank())
                     if stage == "before":
                         target._closing = True
                         with self.assertRaises(asyncio.CancelledError):
-                            await publish_native_frame(*args, **options)
+                            await native_request(*args, **options)
                         target._closing = False
                     elif stage == "after_ack":
                         with (
@@ -294,12 +294,12 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
                             ),
                             self.assertRaises(DeliveryUncertain),
                         ):
-                            await publish_native_frame(*args, **options)
+                            await native_request(*args, **options)
                     elif stage == "provider":
                         with self.assertRaises(DeliveryUncertain):
-                            await publish_native_frame(*args, **options)
+                            await native_request(*args, **options)
                     else:
-                        await publish_native_frame(*args, **options)
+                        await native_request(*args, **options)
                     await self.drain(target)
                     service._history = HistoryInstallation(database)
                     state = await lookup(service, operation, "admin", "physical", product, False)
@@ -311,22 +311,22 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
                         with self.assertRaisesRegex(LibraryError, "unauthorized"):
                             await lookup(service, operation, actor, key, product, False)
                     if stage == "after_commit":
-                        await publish_native_frame(*args, **options)
+                        await native_request(*args, **options)
                         for change in (
                             dict(options={"strategy": "column"}),
                             dict(quiet_override=True),
                         ):
                             with self.assertRaisesRegex(LibraryError, "publication_not_confirmed"):
-                                await publish_native_frame(*args, **options, **change)
+                                await native_request(*args, **options, **change)
                     else:
                         with self.assertRaisesRegex(LibraryError, "publication_not_confirmed"):
-                            await publish_native_frame(*args, **options)
+                            await native_request(*args, **options)
                     self.assertEqual(len(calls), int(stage != "before"))
                     _, rows = await service.async_history_metadata()
                     self.assertEqual(len(rows), int(stage == "after_commit"))
 
     async def test_native_publication_applies_quiet_hours_before_either_adapter(self):
-        from custom_components.vestahome.native_publication import publish_native_frame
+        from custom_components.vestahome.native_publication import native_request
 
         service = await native_store(self)
         for product, codec in (("Flagship", LogicalMessage), ("Note", NoteMessage)):
@@ -361,20 +361,18 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
                     fields = dict(
                         product=product,
                         lookup=lambda entry=entry, target=target: (entry, target),
-                        authorize=lambda: None,
+                        authorize=lambda _execution: None,
                         actor="admin",
                         operation=str(uuid4()),
                     )
                     with self.assertRaisesRegex(LibraryError, "quiet_hours"):
-                        await publish_native_frame(
-                            hass, entry.entry_id, entry, target, frame, **fields
-                        )
+                        await native_request(hass, entry.entry_id, entry, target, frame, **fields)
                     self.assertEqual(sends, [])
                     with patch(
                         "custom_components.vestahome.library_service._playground_owner",
                         return_value=(None, object()),
                     ):
-                        await publish_native_frame(
+                        await native_request(
                             hass,
                             entry.entry_id,
                             entry,
@@ -390,7 +388,7 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
         routed = NS(product="Note", closed=False, atomic_schedule_settlement=True)
         entry = NS(entry_id="physical", domain=DOMAIN, state=state.LOADED, runtime_data=routed)
         user = NS(id="admin", is_admin=True)
-        connection = NS(user=user, send_result=Mock(), send_error=Mock())
+        connection = NS(user=user, subscriptions={}, send_result=Mock(), send_error=Mock())
         sends = []
         owner = NS(
             connected_rotations=None, connected_required=False, service=await native_store(self)
@@ -414,26 +412,8 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
             auth=NS(async_get_refresh_token=lambda _: NS(token_type="normal")),
             config_entries=NS(async_get_entry=lambda key: entry if key == entry.entry_id else None),
         )
-        path = ROOT / "websocket.py"
-        options = ("strategy", "step_interval_ms", "step_size")
-        namespace = dict(
-            __package__="custom_components.vestahome",
-            asyncio=asyncio,
-            DOMAIN=DOMAIN,
-            ConfigEntryState=state,
-            LogicalMessage=LogicalMessage,
-            NoteMessage=NoteMessage,
-            NOTE_HISTORY_TARGET=NOTE_HISTORY_TARGET,
-            MessageFormatError=MessageFormatError,
-            LibraryError=LibraryError,
-            LocalApiError=LocalApiError,
-            shared_execution_required=shared_execution_required,
-            _OPTIONS=options,
-            _FIELDS={"type", "id", "entry_id", "message", "quiet_override", *options},
-        )
-        production_body(path, "_loaded_board", namespace)
-        production_body(path, "_request_board", namespace)
-        send = production_body(path, "websocket_send", namespace)
+        socket = native_socket(state.LOADED)
+        send = socket.websocket_send
         frame = NoteMessage.blank()
         request = {
             "id": 1,
@@ -452,6 +432,23 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
             1, {"publish_status": "acknowledged", "operation": request["operation"]}
         )
         self.assertEqual(sends, [(frame, {"strategy": "reverse-column"})])
+
+        await socket.websocket_get(
+            hass,
+            connection,
+            {
+                "id": 2,
+                "type": "vestahome/current",
+                "operation": request["operation"],
+                "entry_id": entry.entry_id,
+                "product": "Note",
+            },
+        )
+        self.assertEqual(
+            connection.send_result.call_args.args[1]["operation"], request["operation"]
+        )
+        self.assertIn("state", connection.send_result.call_args.args[1])
+        self.assertEqual(connection.subscriptions, {})
 
         async def retire(identity, *, override):
             guard = await policy(identity, override=override)
@@ -476,23 +473,13 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
             publish_status=PublishStatus.IDLE,
             readback_status=ReadbackStatus.IDLE,
         )
-        connection = NS(user=NS(is_admin=True), send_result=Mock(), send_error=Mock())
-        namespace = dict(
-            __package__="custom_components.vestahome",
-            asyncio=asyncio,
-            json=json,
-            NOTE_HISTORY_TARGET=NOTE_HISTORY_TARGET,
-            _loaded_board=lambda _hass, key: (entry, owner) if key == entry.entry_id else None,
+        connection = NS(
+            user=NS(is_admin=True), subscriptions={}, send_result=Mock(), send_error=Mock()
         )
-        for name in (
-            "_snapshot",
-            "_request_board",
-            "_can_observe_board",
-            "_board_read_stamp",
-            "websocket_get",
-            "websocket_refresh",
-        ):
-            production_body(ROOT / "websocket.py", name, namespace)
+        namespace = vars(native_socket())
+        namespace["_loaded_board"] = lambda _hass, key: (
+            (entry, owner) if key == entry.entry_id else None
+        )
         request = {"id": 1, "entry_id": entry.entry_id}
         await namespace["websocket_get"](self.hass, connection, request)
         connection.send_error.assert_called_once()
@@ -688,7 +675,7 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
             await publish_from_action(self.hass, self.host, call)
 
     async def test_trusted_script_accepts_note_frame_for_exact_note_target(self):
-        from custom_components.vestahome.domain.message import MessageFormatError, NoteMessage
+        from custom_components.vestahome.domain.message import NoteMessage
 
         frames = []
 
@@ -722,37 +709,49 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
         from custom_components.vestahome.domain.message import NoteMessage
         from custom_components.vestahome.library_host import DATA_KEY
 
-        visible = True
         sends = []
+        transaction = NS(hiding=set(), visibility_generation={})
+        self.hass.data["vestahome_board_settings"] = NS(
+            state=NS(is_visible=lambda _key: True),
+            management=NS(transaction=transaction),
+        )
 
-        async def publication_guard(*_args, **_options):
-            nonlocal visible
-            visible = False
+        async def publication_guard(identity, **_options):
+            transaction.hiding.add(identity)
+            transaction.visibility_generation[identity] += 1
+            if show_again:
+                transaction.hiding.clear()
             return lambda: None
 
         async def publish(frame, **_options):
             sends.append(frame)
 
-        board = NS(product="Note", virtual=False, async_publish=publish)
+        board = NS(virtual=False, async_publish=publish)
         entry = NS(entry_id="physical")
         self.hass.data[DATA_KEY] = NS(scheduler=NS(publication_guard=publication_guard))
         root = context()
         self.host.dispatcher.remember(root)
-        call = NS(
-            context=context(root.id),
-            data=dict(
-                entry_id="physical", message=NoteMessage.blank().to_json(), operation=str(uuid4())
-            ),
-        )
         module = NS(_loaded_board=lambda *_: (entry, board))
-        with (
-            patch.dict(sys.modules, {"custom_components.vestahome.websocket": module}),
-            patch(
-                "custom_components.vestahome.board_settings_host.board_visible", lambda *_: visible
-            ),
-            self.assertRaisesRegex(LibraryError, "target_unavailable"),
-        ):
-            await publish_from_action(self.hass, self.host, call)
+        with patch.dict(sys.modules, {"custom_components.vestahome.websocket": module}):
+            for product, codec in (("Flagship", LogicalMessage), ("Note", NoteMessage)):
+                for show_again in (True, False):
+                    board.product = product
+                    transaction.hiding.clear()
+                    transaction.visibility_generation[entry.entry_id] = 0
+                    call = NS(
+                        context=context(root.id),
+                        data=dict(
+                            entry_id="physical",
+                            message=codec.blank().to_json(),
+                            operation=str(uuid4()),
+                        ),
+                    )
+                    with (
+                        self.subTest(product=product, show_again=show_again),
+                        self.assertRaisesRegex(LibraryError, "target_unavailable"),
+                    ):
+                        await publish_from_action(self.hass, self.host, call)
+                    self.assertEqual(transaction.visibility_generation[entry.entry_id], 1)
         self.assertEqual(sends, [])
 
     async def test_rotation_member_metadata_reaches_the_normal_ack_hook(self, before_confirm=None):
@@ -777,9 +776,8 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
         checks = []
         binding = NS(
             coordinator=owner,
-            native="physical",
             check_target=lambda host, *, slot: checks.append((host, slot)),
-            target_binding=None,
+            target_binding=NS(native="physical"),
             access=object(),
             scheduled=False,
             initial_admission=None,

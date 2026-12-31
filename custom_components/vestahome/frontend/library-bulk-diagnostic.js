@@ -17,7 +17,7 @@ export class LibraryBulkDiagnostic{
       this.status.textContent='Armed for one reviewed Codex test selection. Use the normal bulk action.';
     };
     this.status=document.createElement('p');this.status.setAttribute('role','status');this.root.append(this.arm,this.status);panel.library.append(this.root);
-    this.receivers=new Map([panel.client,panel.boardPresentation?.client].filter(Boolean)
+    this.receivers=new Map([...panel.clients?.values()??[panel.client]]
       .map(client=>[client,descriptor=>this.discard(client,descriptor)]));
     this.attach();
   }
@@ -27,7 +27,7 @@ export class LibraryBulkDiagnostic{
     for(const [client,receive] of this.receivers)
       if(client.discardBulkReply===receive)client.discardBulkReply=null;
   }
-  client(){return this.panel.noteLibraryOpener?this.panel.boardPresentation.client:this.panel.client;}
+  client(){return this.panel.client;}
   currentSequence(client){
     const sequence=this.panel.bulkSequence;
     return sequence&&(!sequence.client||sequence.client===client)?sequence:null;
@@ -52,7 +52,7 @@ export class LibraryBulkDiagnostic{
     this.root.hidden=!bulkDiagnosticEnabled(this.panel)||!this.panel.library.open;
     this.attach();
     const client=this.client(),sequence=this.currentSequence(client);
-    this.arm.disabled=Boolean(this.panel.working||this.panel.boardPresentation?.changing||client.unresolved||
+    this.arm.disabled=Boolean(this.panel.working||client.unresolved||
       sequence&&!sequence.finished&&!sequence.stopped);
     if(this.sequence?.finished&&this.armed){this.armed=false;this.status.textContent='Selection completed before a second batch; diagnostic disarmed.';}
   }

@@ -1,23 +1,23 @@
 import { Draft,CELL_COUNT,CurrentVisual } from './editor.js';
 import {dialogChrome,savedFeedback,restoreActionFocus} from './dialog-chrome.js';
-import {BoardSession,captureCurrentAdmission} from './session.js';
+import {BoardSession,captureCurrentAdmission,retainedCurrentFrame} from './session.js';
 import {WorkspaceStartupRecovery,requestedStartupBoard,startupDenied} from './workspace-startup-recovery.js';
 import {styles} from './styles.js';
 import {UI_LABELS} from './board-labels.js';
 import {friendlyDateTime} from './date-display.js';
 import {boardFeedback,historyCaptureWarning} from './board-feedback.js';
-import {boardDisplayName,boardRoom,fallbackTarget,reconcileEditorTarget,visibleConfiguredTargets} from './board-identity.js';
+import {boardDisplayName,boardRoom,fallbackTarget,reconcileEditorTarget,verifiedFallbackTarget,visibleConfiguredTargets} from './board-identity.js';
 import {scheduleAccentRefresh,cancelAccentRefresh} from './text-theme.js';
 import {NativeRoomRefresh} from './native-room-refresh.js';
 import {observeDashboardContext} from './dashboard-handoff.js';
 import {watchRefresh} from './refresh-subscription.js';
 import {renderBoard,syncCurrentLabel} from './board-renderer.js';
-import {VIRTUAL_NOTE_STARTUP_ENTRY_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from './note-board-settings.js';
+import {noteBoardIdentity,VIRTUAL_NOTE_STARTUP_ENTRY_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from './note-board-settings.js';
 import {captureBrowserAuthority} from './record-read-scope.js';
 import {reportWorkspaceReadFailure} from './library-timing.js';
 const STATUS = { idle:'', sending:'Sending…', acknowledged:'Acknowledged · not proof of delivery', delivery_uncertain:'Delivery uncertain · refresh before deciding to send again', failed:'Send failed', cancelled_before_dispatch:'Cancelled before dispatch' };
 const READBACK = { pending:'Checking observed board…', matched:'Observed board matches', different:'Observed board differs from sent snapshot', failed:'Readback failed · last observed content retained', superseded:'Previous readback superseded', idle:'' };
-export function physicalOutcome(state){
+function physicalOutcome(state){
   return state&&(READBACK[state.readback_status]||STATUS[state.publish_status]);
 }
 export const COPY_LIVE_HELP=`${UI_LABELS.CopyLiveHelp}. Nothing is published. Available after a board is read or published locally; stop any running preview first.`;
@@ -34,7 +34,7 @@ export class VestaHomeView extends HTMLElement {
     this.attachShadow({mode:'open'});
     this.shadowRoot.innerHTML = `<style>${styles}</style><main><h1>VestaHome Assistant</h1><p data-loading>${UI_LABELS.LoadingBoards}</p><button data-retry>Reconnect</button></main>`;
     this.shadowRoot.querySelector('[data-retry]').onclick = () => this.load();
-    this.session = new BoardSession(() => this.update());
+    this.session = new BoardSession(() => this.selectedBoard?this.selectedBoard.observe():this.update());
     this.loadGeneration = 0;
     this.settingsLinkHandler=()=>{
       openSettingsLink(this,globalThis.location,globalThis.history);
@@ -50,6 +50,7 @@ export class VestaHomeView extends HTMLElement {
       // A remounted panel may recover an edit via the scoped handoff. A
       // replacement browser authority cannot inherit an in-place edit.
       this.draft=null;
+      if(previous)this.retireEditorDrafts?.();
       this.preview?.replaceChildren?.();
       this.current?.replaceChildren?.();
       this.loadGeneration++;this.loading=false;this.session.disconnect();this.capabilities=null;
@@ -66,7 +67,7 @@ export class VestaHomeView extends HTMLElement {
   connectedCallback() { scheduleAccentRefresh(this);globalThis.addEventListener?.('hashchange',this.settingsLinkHandler);globalThis.addEventListener?.('location-changed',this.settingsLinkHandler);this.startCurrentMotion();if (this._hass) this.load();this.settingsLinkHandler(); }
   retireConnectionViews(){
     this.errorOverlay?.retireWorkflow?.('superseded');
-    this.leaveNotePlayground?.(true);
+    this.retireSelectedBoard?.(true);
     this.startupRecovery?.stop();this.liveFavorite?.disconnect();this.metadataWatch?.stop();this.metadataWatch=null;
     this.nativeRoomRefresh?.disconnect();this.settingsPanel?.disconnect();
     this.managePanel?.retire();
@@ -88,45 +89,27 @@ export class VestaHomeView extends HTMLElement {
       if (!current()||this.capabilities!==previous) return;
       reading = false;
       this.capabilities = capabilities;
-      if(this.picker)reconcileEditorTarget(this,previous);
+      if(this.picker||this.selectedBoard)reconcileEditorTarget(this,previous);
       this.workspaceFailure=visibleConfiguredTargets(capabilities).length||capabilities.has_hidden_boards?null:(['setup_error','setup_retry','not_configured'].includes(capabilities.setup_status)?capabilities.setup_status:'setup_error');
       this.boardSettings=null;
       this.values = new Set(capabilities.logical_values);
       this.draft ||= new Draft(capabilities.glyphs);
       this.build();
-      this.restoreReconnectDraft?.();
       this.startCurrentMotion();
       const query=new URLSearchParams(location.search).get('entry_id');
-      const requested=requestedStartupBoard(this.config?.entry_id,this.hasAttribute('workspace')?query:null,
-        this.notePlayground?.physicalTarget?.entry_id||this.entryId,capabilities.preferred_entry_id);
-      const sharedNote=requested===VIRTUAL_NOTE_STARTUP_ENTRY_ID;
-      const entry=this.resolveStartupTarget(capabilities,sharedNote?null:requested);
+      const requested=requestedStartupBoard(this,capabilities,query);
       const note=this.notePlayground;
-      const noteLink=!this.config?.entry_id&&query===VIRTUAL_NOTE_WORKSPACE_TARGET_ID&&!this.noteLinkHandled;
-      const canOpenVirtualNote=this.hasAttribute('workspace')&&note?.available&&!note.active;
-      const beforeNoteStartup=this.entryId,connection=this._hass.connection,user=this._hass.user;
-      const implicitNote=canOpenVirtualNote&&!this.config?.entry_id&&!query&&sharedNote
-        &&await this.startupRecovery.verifyVisibleVirtualNote(this._hass,note.values);
-      if(!current())return;
-      if(this.capabilities!==capabilities||this._hass.connection!==connection||this._hass.user?.id!==user?.id||this._hass.user?.is_admin!==user?.is_admin
-        ||this.entryId!==beforeNoteStartup||this.notePlayground!==note
+      const retained=this.entryId,authority=captureBrowserAuthority(this._hass);
+      const snapshot=requested===VIRTUAL_NOTE_STARTUP_ENTRY_ID&&this.hasAttribute('workspace')&&note?.available
+        ?await this.startupRecovery.readVirtualNote(this._hass,note.values):null;
+      if(!current()||this.capabilities!==capabilities||!authority(this._hass)||this.entryId!==retained||this.notePlayground!==note
         ||new URLSearchParams(location.search).get('entry_id')!==query)return;
-      const physical=this.hasAttribute('workspace')&&entry?.product==='Note';
-      if (entry&&!physical) {
-        this.entryId = entry.entry_id;
-        this.applyBoardAppearance();
-        this.syncEditorTarget?.();
-        this.syncBoardHeading();
-      }
-      if(canOpenVirtualNote&&note.available&&!note.active&&(noteLink||implicitNote)){
-        if(noteLink)this.noteLinkHandled=true;
-        await this.openNotePlayground?.();
-      }
-      if(!current())return;
-      if(!(this.hasAttribute('workspace')&&this.notePlayground?.active)){
-        if(physical)await this.openNotePlayground?.(entry);
-        else if(entry)await this.connectStartupBoard(entry);
-        else { this.session.disconnect({preserveState:true}); this.session.setNotice(capabilities.has_hidden_boards?'No visible board is selected. Manage board visibility in Settings.':'No selected board is loaded. Check integration settings, then Reconnect.',true); }
+      const selected=this.resolveStartupTarget(capabilities,requested,snapshot);
+      if(query===VIRTUAL_NOTE_WORKSPACE_TARGET_ID&&selected?.entry_id===query)this.noteLinkHandled=true;
+      if(selected)await this.connectStartupBoard(selected);
+      else{
+        this.session.disconnect({preserveState:true});
+        this.session.setNotice(capabilities.has_hidden_boards?'No visible board is selected. Manage board visibility in Settings.':'No selected board is loaded. Check integration settings, then Reconnect.',true);
       }
       if(!current())return;
       this.update();
@@ -149,23 +132,26 @@ export class VestaHomeView extends HTMLElement {
       }
     } finally { if (current()) { this.loading=false; this.update();this.syncWorkspaceError?.();this.startupRecovery.start(); } }
   }
-  resolveStartupTarget(capabilities,requested){
-    const targets=visibleConfiguredTargets(capabilities,{includeNotes:this.hasAttribute('workspace')});
+  resolveStartupTarget(capabilities,requested,snapshot){
+    if(requested===VIRTUAL_NOTE_WORKSPACE_TARGET_ID&&this.hasAttribute('workspace')&&this.notePlayground?.available)
+      return noteBoardIdentity();
+    if(requested===VIRTUAL_NOTE_STARTUP_ENTRY_ID)return verifiedFallbackTarget(this,capabilities,snapshot);
+    const targets=visibleConfiguredTargets(capabilities);
     return requested?targets.find(board=>board.entry_id===requested):fallbackTarget(targets);
   }
   connectStartupBoard(entry){
-    return this.session.connect(this._hass,entry.entry_id,this.values,{retry:Boolean(this.syncWorkspaceError)});
+    this.entryId=entry.entry_id;
+    this.applyBoardAppearance();
+    this.syncBoardHeading();
+    return this.session.connect(this._hass,entry.entry_id,this.values,{product:entry.product??'Flagship',retry:Boolean(this.syncWorkspaceError)});
   }
   async adoptStartupBoard(capabilities,entry,valid){
     if(!valid())return;
-    if(this.hasAttribute('workspace')&&entry.product==='Note'){
-      await this.load(capabilities);
-      return;
-    }
-    Object.assign(this.capabilities,capabilities);this.values=new Set(capabilities.logical_values);this.workspaceFailure=null;this.entryId=entry.entry_id;
-    this.restoreReconnectDraft?.();
-    this.applyBoardAppearance();this.updatePicker?.();this.syncBoardHeading();
-    await this.session.connect(this._hass,entry.entry_id,this.values);
+    Object.assign(this.capabilities,capabilities);
+    this.values=new Set(capabilities.logical_values);
+    this.workspaceFailure=null;
+    this.updatePicker?.();
+    await this.connectStartupBoard(entry);
     if(!valid())return;
     this.update();this.syncWorkspaceError?.();this.nativeRoomRefresh?.refresh();
   }
@@ -220,17 +206,30 @@ export class VestaHomeView extends HTMLElement {
     this.setAttribute('special-bit',this.specialBit);
     this.stopPreview?.();this.stopCurrentMotion();this.setAttribute('finish',appearance);this.startCurrentMotion();
   }
-  update(state=this.session.state) {
+  update(state=this.session.state,paintFrame=null) {
     if (!this.current || !this.capabilities) return;
     this.liveFavorite?.sync();
     const virtual=state?.virtual===true;
-    if(this.isConnected)this.currentVisual.accept(state?state.current.bits.flat():Array(CELL_COUNT).fill('Blank'),{context:`${this.session.generation}:${this.session.stream}:${this.entryId}:${this.getAttribute('finish')}:${virtual}:${this.specialBit}:${JSON.stringify(this.capabilities.display)}`,animate:virtual&&this.session.ready&&state.read_success&&!state.stale&&!this.motionQuery?.matches,order:this.capabilities.preview_order,finish:this.getAttribute('finish'),options:state?.playground_transition,speed:this.animationSpeed??4,useFlaps:this.animationEnabled!==false});
-    setText(this.health,!state||!this.session.ready ? 'Unavailable · last known content may be stale' : state.stale ? 'Last read failed · stale' : virtual ? '' : `Last read: ${state.last_observed_at ? friendlyDateTime(state.last_observed_at) : 'unknown'}`);
+    const frame=this.selectedBoard?this.selectedBoard.currentFrame:state?.current;
+    // A card can supply a typed renderer. The admitted stream still owns
+    // retained content, read health, publication and History feedback.
+    if(paintFrame)paintFrame(state);
+    else if(this.isConnected)this.currentVisual.accept(frame?frame.bits.flat():Array(this.draft?.cellCount??CELL_COUNT).fill('Blank'),{
+      product:this.draft?.product??'Flagship',
+      context:`${this.session.generation}:${this.session.stream}:${this.entryId}:${this.getAttribute('finish')}:${virtual}:${this.specialBit}:${JSON.stringify(this.capabilities.display)}`,
+      animate:virtual&&this.session.ready&&state.read_success&&!state.stale&&!this.motionQuery?.matches,
+      order:this.capabilities.preview_order,finish:this.getAttribute('finish'),options:state?.playground_transition,
+      speed:this.animationSpeed??4,useFlaps:this.animationEnabled!==false,
+    });
+    setText(this.health,!state?'Unavailable · last known content may be stale':!this.session.ready?'Reconnecting · last observed board':
+      state.stale?'Last read failed · stale':virtual?'':`Last read: ${state.last_observed_at ? friendlyDateTime(state.last_observed_at) : 'unknown'}`);
     const outcome = state && (virtual ? ({sending:'Publishing to Playground…',acknowledged:'Published locally to Playground · no hardware contacted',failed:'Playground publication failed · refresh before retrying'}[state.publish_status]||'') : physicalOutcome(state));
     const historyWarning=historyCaptureWarning(state?.history_status);
     const stateFailed=['failed','delivery_uncertain'].includes(state?.publish_status)||state?.readback_status==='failed';
-    const notice=[this.session.noticeIsError?this.session.notice:stateFailed?outcome:'',historyWarning.trim()].filter(Boolean).join(' ');
-    const failure=Boolean(notice);
+    const acknowledged=state&&!virtual&&state.publish_status==='acknowledged'&&state.readback_status==='failed';
+    const feedback=this.session.noticeIsError?this.session.notice:stateFailed?outcome:state&&!virtual?this.session.notice:'';
+    const notice=[acknowledged?STATUS.acknowledged:'',feedback,historyWarning.trim()].filter(Boolean).join(' ');
+    const failure=Boolean(this.session.noticeIsError||stateFailed||historyWarning);
     boardFeedback(this.notice,notice,failure?'error':'idle');this.notice.classList.add('notice');
     this.updateLiveBoardAction();
     if(this.copyLiveButton)this.setDisabled(this.copyLiveButton,!this.canCopyLive);
@@ -238,13 +237,12 @@ export class VestaHomeView extends HTMLElement {
   paintCurrentVisual(cells) {
     this.paintBoard(this.current,cells,this.capabilities.display,-1,[],this.currentBoardLabel);
   }
-  get currentSession(){return this.notePlayground?.active?this.notePlayground:this.session;}
+  get currentSession(){return this.selectedBoard??this.session;}
   async refreshCurrent(){
     const owner=this.currentSession;
     if(this.refresh.disabled||owner.busy||this.loading||this._hass?.connection?.connected===false)return;
     const wasFocused=this.shadowRoot.activeElement===this.refresh;
     if(!owner.ready){
-      if(owner.physicalTarget)return owner.openPhysical();
       const generation=this.loadGeneration+1;
       await this.load();
       if(this.isConnected&&generation===this.loadGeneration&&owner===this.currentSession)
@@ -283,12 +281,12 @@ export class VestaHomeView extends HTMLElement {
     control.disabled = disabled;
     if (disabled && wasFocused) this.shadowRoot.querySelector(recovery)?.focus();
   }
-  get canCopyLive() {
-    if(this.player?.active)return false;
-    if(this.notePlayground?.active)return this.notePlayground.canCopy;
-    const state=this.session.state;
-    return Boolean(state&&(state.read_success||state.last_observed_at));
+  get copySource(){
+    if(this.player?.active)return null;
+    if(this.selectedBoard)return this.selectedBoard.currentFrame;
+    return retainedCurrentFrame(this.session);
   }
+  get canCopyLive(){return Boolean(this.copySource);}
   startCurrentMotion() {if(!this.current||this.motionQuery)return;this.motionQuery=window.matchMedia('(prefers-reduced-motion: reduce)');this.motionChanged=()=>this.update();this.motionQuery.addEventListener('change',this.motionChanged);}
   stopCurrentMotion() {this.currentVisual?.settle();this.currentVisual?.reset();if(this.motionQuery)this.motionQuery.removeEventListener('change',this.motionChanged);this.motionQuery=null;this.motionChanged=null;if(this.current){this.current.dataset.animating='false';this.current.setAttribute('aria-busy','false');}}
 }

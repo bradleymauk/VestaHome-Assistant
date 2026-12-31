@@ -10,8 +10,8 @@ function fixture(catalog=true) {
   const library={open:true,querySelector:key=>{if(key==='[data-category]')return select;if(!nodes.has(key))nodes.set(key,{style:{},replaceChildren(){}});return nodes.get(key);},querySelectorAll:()=>tabs};
   const category=()=>({id:'category',name:'Birthday',revision:'1',category_id:null});
   const item={id:'user',name:'Saved board',revision:'1',category_id:'category',...(catalog?{is_original:false}:{})};
-  const value=Object.assign(Object.create(LibraryPanel.prototype),{workspace:{isConnected:true},library,view:'saved',savedId:'saved',categoryUsersOnly:false,categoryPage:{generation:'9'},client:{catalog,
-    async deletedOriginals(){calls.push({op:'deleted_originals',options:{}});return {generation:'9',entries:[]};},
+  const value=Object.assign(Object.create(LibraryPanel.prototype),{workspace:{isConnected:true},library,view:'saved',savedId:'saved',categoryUsersOnly:false,categoryPage:{generation:'9'},client:{owned:true,ownedPolicy:async()=>({collection:'library',policy_revision:'1',generation:'9'}),catalog,
+    async boardDetails(entries){return entries.map(entry=>({...entry,trashed:false,hidden:false,purged:false}));},
     async page(op,options){calls.push({op,options});const users=options.users_only===true,active=users?'1':'31';return op==='page_items'?{generation:'9',entries:options.trashed?[]:[...(catalog&&!users?[{...item,id:'original',is_original:true}]:[]),item],next_cursor:null}:{generation:'9',entries:[{...category(),active_count:active,deleted_count:'0'}],next_cursor:null,counts:{active,deleted:'0',saved_active:'0',saved_deleted:'0'}};}}});
   value.drawCategoryRail=()=>{};value.clearSelection=()=>{value.selected=null;};value.drawItems=async()=>{};value.mutation=()=>assert.fail('Read-only projection');
   navigationRoot(library);return {value,calls,library};
@@ -39,11 +39,10 @@ test('Changing Library tabs removes an invisible category filter before the Dele
 
 test('Returning from Rotations rebuilds a Color Field-only Boards carousel',async()=>{
   const {value,library}=fixture();value.view='boards';value.galleryRotationActive=true;value.rotation={active:false};
-  library.querySelector('[data-category]').value='color-only';let reads=0,selections=0;
+  library.querySelector('[data-category]').value='color-only';let reads=0;
   value.run=async(_root,operation)=>operation(()=>{});
   value.items=async()=>{reads++;assert.equal(library.querySelector('[data-category]').value,'color-only');value.galleryRotationActive=false;};
-  value.selectInitialLibraryItem=async()=>{selections++;};
-  await value.switchLibraryView('boards');assert.equal(reads,1);assert.equal(selections,0);
+  await value.switchLibraryView('boards');assert.equal(reads,1);
   await value.switchLibraryView('boards');assert.equal(reads,1);
 });
 
@@ -51,7 +50,8 @@ test('A held tab read cannot own layout after a newer view starts',async()=>{
   const {value,library}=fixture();
   const reads=new Map(),resets=[],layouts=[],railStages=[];
   value.view='boards';
-  value.boardNavigation={refresh:view=>new Promise(resolve=>reads.set(view,resolve))};
+  value.run=(_dialog,operation)=>operation(()=>{});
+  value.navigateLibraryItems=()=>new Promise(resolve=>reads.set(value.view,resolve));
   value.recordRotations={resetNavigation:()=>resets.push(value.view),active:()=>false};
   value.libraryLayout={view:view=>layouts.push(view)};
   value.categoryRail={beginView:view=>railStages.push(view)};
@@ -74,8 +74,8 @@ test('The Library presents the active product title on every opening',()=>{
   Object.assign(value,{libraryProductTitle:{},epoch:0,cancelLibraryHover(){},closeLibraryContext(){},closeInlineCategory(){},closeInlineSaved(){},buttons(){},
     getDialogLifecycle(){return {present:dialog=>{assert.equal(dialog,library);shown.push(this.libraryProductTitle.textContent);}};}});
   library.querySelectorAll=()=>[];
-  for(const opener of [null,{},null]){
-    value.noteLibraryOpener=opener;
+  for(const product of [null,'Note',null]){
+    value.client={product};
     value.show(library);
   }
   assert.deepEqual(shown,['Flagship','Note','Flagship']);
@@ -94,30 +94,26 @@ for(const view of ['saved','deleted'])test(`${view} publishes its verified categ
   assert.deepEqual(events,['rail','rows']);
 });
 
-test('Note Save continues only for the original tab intent',async()=>{
+for(const product of ['Note','Flagship'])test(product+' Save opens directly and rejects a replaced editor before category admission',async()=>{
   const {value,library}=fixture();
-  const reads=[],opened=[];
-  const source={connect(){},refresh:view=>new Promise(resolve=>reads.push({view,resolve}))};
-  Object.assign(value,{boardPresentation:source,beginLibrarySession(){this.librarySession=(this.librarySession??0)+1;},
-    rotation:{},show(){library.open=true;},presentSave:()=>opened.push(value.view)});
-  const query=library.querySelector;
-  library.querySelector=selector=>selector.startsWith('[data-view=')?{focus(){}}:query(selector);
-  const trigger={};
   library.open=false;
-  value.workspace.notePlayground={active:true,canBrowse:true,loadCaptured:()=>()=>false};
-  const pending=value.openLibrary(trigger,{});
-  const deleted=value.switchLibraryView('deleted'),revisited=value.switchLibraryView('saved');
-  assert.deepEqual(reads.map(read=>read.view),['saved','deleted','saved']);
-  reads[1].resolve();reads[2].resolve();
-  await Promise.all([deleted,revisited]);
-  reads[0].resolve();
-  await pending;
-  assert.deepEqual(opened,[]);
-  library.open=false;
-  const current=value.openLibrary(trigger,{});
-  reads[3].resolve();
-  await current;
-  assert.deepEqual(opened,['saved']);
+  const calls=[],pending=Promise.withResolvers();
+  const client={owned:true,hass:{},product,connect(){}};
+  const draft={product,revision:1,message:()=>({bits:[product]})};
+  Object.assign(value.workspace,{draft,stopPreview(){},selectedBoard:{canBrowse:true}});
+  Object.assign(value,{client:{hass:{}},clients:new Map([[product,client]]),save:{open:false},
+    run:(_dialog,action)=>action(()=>{}),presentSave(capture){this.capture=capture;calls.push('present');return true;},
+    admitted:(_check,current)=>{assert.equal(current,client);return pending.promise;},
+    categories:async()=>calls.push('categories'),
+    openLibrary:()=>assert.fail('Editor Save must not enter Library browsing')});
+  const saving=value.openSave();
+  assert.deepEqual(calls,['present']);
+  value.workspace.draft={...draft};
+  pending.resolve();
+  await assert.rejects(saving,{code:'library_session_changed'});
+  assert.deepEqual(calls,['present']);
+  await value.openSave();
+  assert.deepEqual(calls,['present','present','categories']);
 });
 
 test('Changing Library tabs clears previous operation status before reading the next view',async()=>{
@@ -144,10 +140,10 @@ test('Blocked, invalid or same-tab navigation preserves pending operation feedba
 test('Navigation retains previous pixels but invalidates targets while loading; failure removes stale rows',async()=>{
   for(const mode of ['success','failed']){
     const {value,library}=fixture();let release;const gate=new Promise(resolve=>release=resolve),items=library.querySelector('[data-items]'),old={id:'previous-row'},layout=[];
-    items.children=[old];items.replaceChildren=function(...children){this.children=children;};value.pageEntries=[old];value.pageScope={generation:'8'};value.galleryReady=true;
+    items.children=[old];items.replaceChildren=function(...children){this.children=children;};value.pageEntries=[old];value.pageScope={authority:{collection:'library',policy_revision:'1'},generation:'8'};value.galleryReady=true;
     value.libraryLayout={view:view=>layout.push(view)};value.client.page=async()=>{await gate;if(mode==='failed')throw Object.assign(new Error('synthetic'),{code:'library_unavailable'});return {generation:'9',entries:[],next_cursor:null};};
     value.categoryPage={generation:'9'};value.categoryUsersOnly=true;value.drawItems=async()=>items.replaceChildren({id:'new-row'});
-    const loading=value.items(null,()=>{});assert.deepEqual(items.children,[old]);assert.equal(value.pageScope,null);assert.equal(value.pageEntries.length,0);assert.equal(value.galleryReady,false);assert.equal(library.dataset.libraryLoading,'true');assert.deepEqual(layout,[]);
+    const loading=value.items(null,()=>{});await Promise.resolve();assert.deepEqual(items.children,[old]);assert.equal(value.pageScope,null);assert.equal(value.pageEntries.length,0);assert.equal(value.galleryReady,false);assert.equal(library.dataset.libraryLoading,'true');assert.deepEqual(layout,[]);
     release();if(mode==='failed'){await assert.rejects(loading,{code:'library_unavailable'});assert.deepEqual(items.children,[]);assert.equal(value.pageScope,null);}else{await loading;assert.deepEqual(items.children,[{id:'new-row'}]);assert.deepEqual(layout,['saved']);}
     assert.equal(library.dataset.libraryLoading,'false');assert.equal(library.attributes['aria-busy'],undefined);
   }

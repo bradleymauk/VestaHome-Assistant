@@ -170,7 +170,6 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
             owner.validate_startup()
             page = project(
                 owner,
-                {"op": "list"},
                 AttributionStore(directory / attribution.path.name),
                 lambda actor: dict(name="Publisher" if actor == ACTOR else "Saver", accent=None),
                 include_saver=True,
@@ -223,20 +222,32 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         )
         original = dict(**key, op="original", operation=operation)
 
-        async def call(request, actor="admin", **kwargs):
+        scheduler = ScheduleRuntime(
+            SimpleNamespace(), lambda _: None, lambda: "UTC", clock=lambda: now
+        )
+
+        async def call(request, actor="admin"):
             return await execute_note_schedule(
-                note, request, "UTC", lambda: None, actor_id=actor, clock=lambda: now, **kwargs
+                note, request, "UTC", lambda: None, actor_id=actor, scheduler=scheduler
             )
 
-        def revoke():
-            raise ScheduleError("blocked")
-
-        with self.assertRaisesRegex(ScheduleError, "invalid_schedule_request"):
-            await call(change, access=object())
+        scheduler.service.connected_schedules = object()
+        with self.assertRaisesRegex(ScheduleError, "connected_policy_required"):
+            await call(change)
+        scheduler.service.connected_schedules = None
         with self.assertRaisesRegex(ScheduleError, "stale_schedules"):
             await call(change | {"revision": revision + 1})
-        with self.assertRaisesRegex(ScheduleError, "blocked"):
-            await call(change, before_commit=revoke)
+        scheduler.native_rotations = SimpleNamespace(target_key=lambda key: ("rotation", key))
+        reserved = scheduler.native_rotations.target_key(VIRTUAL_NOTE_SCHEDULE_STORE_ID)
+        scheduler._reserved.add(reserved)
+        with self.assertRaisesRegex(ScheduleError, "schedule_running"):
+            await call(change)
+        scheduler._reserved.remove(reserved)
+        with (
+            patch.object(self.history, "_before_commit", side_effect=ScheduleError("blocked")),
+            self.assertRaisesRegex(ScheduleError, "blocked"),
+        ):
+            await call(change)
         note = await self.reopen()
         self.assertEqual(await note.schedules(), scheduled)
         self.assertEqual(await self.history_rows(), [])
@@ -266,7 +277,9 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
             timezone="UTC",
             proposed=frame_with("A"),
             operation=(ACTOR, operation),
-            board_saver=(computer_actor("saving-computer"), "2026-12-01T12:00:00Z"),
+            decorate=lambda row: row.update(
+                board_saver=[computer_actor("saving-computer"), "2026-12-01T12:00:00Z"]
+            ),
         )
         before.data["schedules"][0]["ownership"] = dict(
             group=str(uuid4()),
@@ -828,7 +841,7 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
             timezone="UTC",
             proposed=frame_with("A"),
             operation=operation,
-            board_saver=(OTHER_ACTOR, "2026-12-01T12:00:00Z"),
+            decorate=lambda row: row.update(board_saver=[OTHER_ACTOR, "2026-12-01T12:00:00Z"]),
         )
         ledger = ScheduleStore(self.path)
         state = await self.execute(ledger.initialize)
@@ -1254,12 +1267,15 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         captured = SimpleNamespace(
             access=access, request={"collection": collection, "op": "history_list"}
         )
-        targets = {capture.summary.target_id: capture.summary.target_id}
+        targets = {"Note": {capture.summary.target_id: capture.summary.target_id}, "Flagship": {}}
         fence = SimpleNamespace(claim=lambda: None)
         result = json.loads(computer_history(host, captured, fence, targets))["result"]
         self.assertEqual(result["schema_version"], 5)
         self.assertEqual(result["capture_schema_version"], 4)
-        self.assertEqual([row["id"] for row in result["entries"]], [flagship.summary.identity])
+        self.assertCountEqual(
+            [(row["id"], row["product"]) for row in result["entries"]],
+            [(flagship.summary.identity, "Flagship"), (capture.summary.identity, "Note")],
+        )
         captured.request.update(
             op="history_get",
             store_id=state.store_id,
@@ -1282,12 +1298,12 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         note_list = {
             "version": 2,
             "op": "history_list",
-            "product": "Note",
             "collection": collection,
         }
         captured.request = parse(json.dumps(note_list))
         for change in (
             {"op": "note_history_list"},
+            {"product": "Note"},
             {"product": "Unknown"},
             {"include_saver": "true"},
         ):
@@ -1295,9 +1311,8 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
                 parse(json.dumps(note_list | change))
         captured.request = parse(json.dumps(note_list | {"include_saver": True}))
         page = json.loads(computer_history(host, captured, fence, targets))["result"]
-        self.assertEqual(page["product"], "Note")
-        self.assertEqual([entry["id"] for entry in page["entries"]], [capture.summary.identity])
-        self.assertNotIn("message", page["entries"][0])
+        self.assertNotIn("product", page)
+        self.assertTrue(all("message" not in entry for entry in page["entries"]))
         captured.request = parse(
             json.dumps(
                 {
@@ -1869,7 +1884,7 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
             lambda _identity: None,
             lambda: "UTC",
             clock=lambda: now,
-            virtual_note_host=SimpleNamespace(note_playground=installed, connected_library=None),
+            owner=SimpleNamespace(note_playground=installed, connected_library=None),
         )
         self.addAsyncCleanup(scheduler.close)
         persist = installed._store.async_save_with_history

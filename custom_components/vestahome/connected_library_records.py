@@ -341,18 +341,18 @@ class ConnectedRecords(LibraryRecords):
     def name_namespace(self):
         return tuple(self.owner_scope(self.name_owner))
 
-    def existing_name_keys(self, keys):
+    def existing_name_keys(self, keys, product):
         """Use the same alias-aware target namespace as scalar name admission."""
         lookup = _name_probe_keys(keys)
         scope = self.owner_scope(self.name_owner)
         rows = self.connection.execute(
             "SELECT DISTINCT i.name_key FROM items i JOIN item_ownership o ON o.id=i.id "
-            "WHERE i.device_type='Flagship' AND i.trashed=0 AND i.name_key IN ("
+            "WHERE i.device_type=? AND i.trashed=0 AND i.name_key IN ("
             + ",".join("?" for _ in lookup)
             + ") AND ("
             + " OR ".join("o.owner_group IS ?" for _ in scope)
             + ")",
-            (*lookup, *scope),
+            (product, *lookup, *scope),
         ).fetchall()
         return frozenset(lookup[row[0]] for row in rows)
 

@@ -8,7 +8,6 @@ import ast
 import asyncio
 import json
 import unittest
-from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -52,7 +51,6 @@ class ScheduleAuthorityTests(unittest.IsolatedAsyncioTestCase):
             __name__="custom_components.vestahome.schedule_websocket",
             __package__="custom_components.vestahome",
             asyncio=asyncio,
-            nullcontext=nullcontext,
             ScheduleError=ScheduleError,
             decode=decode,
             definition_content=definition_content,
@@ -166,6 +164,8 @@ class ScheduleAuthorityTests(unittest.IsolatedAsyncioTestCase):
             for change in ("provision", "revoke", "unload"):
                 with self.subTest(stage=stage, change=change), TemporaryDirectory() as root:
                     await self.check_note_authority(FileStore(Path(root) / "note"), stage, change)
+        with TemporaryDirectory() as root:
+            await self.check_note_authority(FileStore(Path(root) / "note"), "commit", "visibility")
 
     async def check_note_authority(self, store, stage, change):
         now = datetime(2026, 12, 1, tzinfo=UTC)
@@ -213,6 +213,18 @@ class ScheduleAuthorityTests(unittest.IsolatedAsyncioTestCase):
             )
         )
 
+        if change == "visibility":
+            del request["confirm"]
+            request.update(
+                op="edit",
+                definition=dict(
+                    target_id=VIRTUAL_NOTE_SCHEDULE_STORE_ID,
+                    message=NoteMessage.blank().to_data(),
+                    options={},
+                    local="2026-12-02T09:00",
+                    repeat="once",
+                ),
+            )
         if stage.startswith("publish_"):
             stage = stage.removeprefix("publish_")
             request.update(op="publish_now", revision=1, override_quiet=False)
@@ -241,6 +253,9 @@ class ScheduleAuthorityTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(entered.wait(), 2)
                 if change == "provision":
                     owner.connected_required = True
+                elif change == "visibility":
+                    # A Hide and Show while the worker waits retires the reviewed target.
+                    note.visibility_epoch += 1
                 elif change == "revoke":
                     user.is_admin = False
                 else:

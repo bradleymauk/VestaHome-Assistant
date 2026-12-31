@@ -50,7 +50,7 @@ test('The existing dashboard card paints and retires only the admitted Note fram
     assert.equal(card.config.entry_id,VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
     card.hass=hass;
     assert.equal(card.name.textContent,VIRTUAL_NOTE_DISPLAY_NAME);
-    const editor=Object.assign(Object.create(VestaHomeCardEditor.prototype),{boards:[],status:{},render(){}});
+    const editor=Object.assign(Object.create(VestaHomeCardEditor.prototype),{_hass:hass,capabilities:{boards:[]},boards:[],status:{},render(){}});
     editor.showNoteChoice({...reply,name:'Before'});
     editor.showNoteChoice({...reply,name:'After'});
     assert.equal(editor.boards[0].name,'After');
@@ -151,7 +151,7 @@ test('Dashboard actions use the same visible, authorized target for either strea
       const hass={connection:{connected:true},user:{id:'owner',is_admin:true}};
       const card=Object.assign(Object.create(VestaHomeCard.prototype),{
         _hass:hass,isConnected:true,config:{entry_id:board.entry_id},entryId:board.entry_id,cardProduct:product,
-        capabilities:{boards:product==='Flagship'?[board]:[],note_boards:product==='Note'?[board]:[],display:{}},
+        capabilities:{boards:[board],display:{}},
         current:recordNode(),name:recordNode(),cardRoom:recordNode(),health:recordNode(),notice:recordNode(),
         refresh:recordNode(),compose:recordNode(),getAttribute(){},currentVisual:{accept(){}},session,
         updateLiveBoardAction(){this.refresh.disabled=false;},
@@ -159,12 +159,14 @@ test('Dashboard actions use the same visible, authorized target for either strea
       card.update();
       assert.equal(card.compose.hidden,true);
       assert.equal(card.refresh.disabled,false);
-      session.state={current:{bits:Array.from({length:product==='Note'?3:6},()=>Array(product==='Note'?15:22).fill('Blank'))}};
+      session.state={history_status:'failed',current:{bits:Array.from({length:product==='Note'?3:6},()=>Array(product==='Note'?15:22).fill('Blank'))}};
       session.ready=true;card.update();
+      assert.match(card.notice.textContent,/History save was not confirmed/);
       assert.equal(card.compose.hidden,false);
       assert.equal(card.compose.href,'/vestahome?entry_id=selected');
       session.entryId='other';card.update();
       assert.equal(card.compose.hidden,true);
+      assert.equal(card.notice.textContent,'');
       session.entryId=board.entry_id;session.ready=false;card.update();
       assert.equal(card.compose.hidden,true);
       assert.equal(card.refresh.disabled,false);
@@ -213,7 +215,7 @@ test('The picker, live stream, Refresh and Compose follow the same exact physica
 
     const card=Object.assign(Object.create(VestaHomeCard.prototype),{
       _hass:hass,isConnected:true,config:{entry_id:target.entry_id},loadGeneration:1,
-      values:new Set(['Blank','A']),capabilities:caps(),stopCurrentMotion(){},updateLiveBoardAction(){},
+      values:new Set(['Blank','A']),capabilities:{boards:[other,target],display:{A:'A'}},stopCurrentMotion(){},updateLiveBoardAction(){},
       current:recordNode(),name:recordNode(),cardRoom:recordNode(),health:recordNode(),notice:recordNode(),
       refresh:recordNode(),compose:recordNode(),applyBoardAppearance(){},
     });
@@ -269,29 +271,27 @@ test('The workspace Compose deep link opens the physical Note even when another 
   const {VestaHomeCard}=await import('../../custom_components/vestahome/frontend/dashboard-card.js');
   const base=Object.getPrototypeOf(VestaHomeCard.prototype);
   const physical={entry_id:'desk-note',product:'Note'},flagship={entry_id:'another-board'};
-  const capabilities={boards:[flagship],note_boards:[physical],has_hidden_boards:true,logical_values:[],glyphs:{}};
-  const opened=[],connected=[];
+  const capabilities={boards:[flagship,physical],has_hidden_boards:true,logical_values:[],glyphs:{}};
+  const connected=[];
   const workspace={
     _hass:{},isConnected:true,loadGeneration:0,draft:{},
     hasAttribute:name=>name==='workspace',
     startupRecovery:{stop(){},start(){}},updateLiveBoardAction(){},build(){},startCurrentMotion(){},
     resolveStartupTarget:base.resolveStartupTarget,
-    openNotePlayground:target=>opened.push(target),connectStartupBoard:target=>connected.push(target),
+    connectStartupBoard:target=>connected.push(target),
     update(){},settingsLinkHandler(){},syncBoardHeading(){},applyBoardAppearance(){},
     nativeRoomRefresh:{refresh:async()=>{}},initialRoomSetup:{check(){}},metadataWatch:{resume(){}},
   };
   await base.load.call(workspace,capabilities);
-  assert.deepEqual(opened,[physical]);
-  assert.deepEqual(connected,[]);
+  assert.deepEqual(connected,[physical]);
   globalThis.location.search='';
   const preferred={entry_id:'preferred-note',product:'Note'};
   for(const has_hidden_boards of [false,true]){
-    opened.length=0;
+    connected.length=0;
     await base.load.call(workspace,{
-      ...capabilities,note_boards:[physical,preferred],preferred_entry_id:preferred.entry_id,has_hidden_boards,
+      ...capabilities,boards:[flagship,physical,preferred],preferred_entry_id:preferred.entry_id,has_hidden_boards,
     });
-    assert.deepEqual(opened,[preferred]);
-    assert.deepEqual(connected,[]);
+    assert.deepEqual(connected,[preferred]);
   }
 });
 

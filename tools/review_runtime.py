@@ -304,48 +304,43 @@ class ReviewRuntime:
                 if request["op"] == "quiet":
                     self.scheduler.invalidate()
             return {"payload": result}
-        if kind == "vestahome/send":
+        original = kind == "vestahome/current" and "operation" in command
+        if kind == "vestahome/send" or original:
             options = {
                 key: command[key]
                 for key in ("strategy", "step_size", "step_interval_ms")
                 if key in command
             }
-            from custom_components.vestahome.native_publication import publish_native_frame
+            from custom_components.vestahome.native_publication import native_request
 
             validate_transition(**options)
+            entry = SimpleNamespace(entry_id=command["entry_id"])
             target = SimpleNamespace(
                 virtual=True, atomic_schedule_settlement=True, async_publish=self.async_publish
             )
-            await publish_native_frame(
+            state = await native_request(
                 SimpleNamespace(data={DATA_KEY: SimpleNamespace(service=self.service)}),
-                command["entry_id"],
-                self,
+                entry.entry_id,
+                entry,
                 target,
-                LogicalMessage.from_json(command.get("message")),
+                None if original else LogicalMessage.from_json(command.get("message")),
                 product="Flagship",
-                lookup=lambda: (self, target),
-                authorize=lambda: None,
+                lookup=lambda: (entry, target),
+                authorize=lambda _execution: None,
                 actor="synthetic-user",
                 operation=command["operation"],
                 options=options,
+                browser=True,
             )
+            if original:
+                return dict(
+                    state=state, operation=command["operation"], entry_id=command["entry_id"]
+                )
             return {
                 "publish_status": "acknowledged",
                 "virtual": True,
                 "operation": command["operation"],
             }
-        if kind == "vestahome/current" and "operation" in command:
-            from custom_components.vestahome.native_publication_original import lookup
-
-            state = await lookup(
-                self.service,
-                command["operation"],
-                "synthetic-user",
-                command["entry_id"],
-                "Flagship",
-                True,
-            )
-            return dict(state=state, operation=command["operation"], entry_id=command["entry_id"])
         return await self.current()
 
     def close(self):

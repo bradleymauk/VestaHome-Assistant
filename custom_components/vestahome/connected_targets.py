@@ -3,16 +3,11 @@
 import json
 from functools import partial
 
-from .connected_target_presentation import display_name
+from .connected_target_presentation import portable_row
 from .connected_target_presentation import row as presentation_row
-from .domain.assistant_playground import (
-    ASSISTANT_PLAYGROUND_NOTE_NAME,
-    VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
-)
-from .domain.history import NOTE_HISTORY_TARGET
 from .domain.library import LibraryError
 from .execution_targets import publication_visible
-from .target_roster import capture_roster, resolve_coordinator
+from .target_roster import capture_roster
 
 
 async def read(host, access, request, admission):
@@ -49,70 +44,28 @@ async def read(host, access, request, admission):
     targets, captured = [], []
     physical = {row["board"]: row for row in value.document().get("boards", ())}
     roster = capture_roster(library, binding, coordinator=value.context[0], profiles=physical)
-    for identity in sorted(binding.available):
-        profile = physical.get(identity)
-        if profile is None:
+    store_review = None
+    for target in roster.targets.values():
+        if target.product is None or format_number == 1 and target.product != "Flagship":
             continue
-        product = profile["device_type"]
-        if product != "Flagship" and format_number != 2:
-            continue
-        native = roster.native(identity)
-        coordinator = resolve_coordinator(resolve, native, product)
-        if coordinator is None:
-            continue
-        targets.append(
-            dict(
-                id=identity,
-                name=display_name(snapshot, native, profile["name"]),
-                special_bit=profile["special_bit"],
-                **({"product": "Note"} if product == "Note" else {}),
-                **(presentation_row(snapshot, native, "physical") if snapshot is not None else {}),
-                **(
-                    {"visible": False}
-                    if format_number == 2 and not publication_visible(library, native)
-                    else {}
-                ),
-            )
-        )
-        captured.append((native, product, coordinator))
-    virtual = roster.virtual
-    if virtual is not None:
-        targets.append(
-            dict(
-                id=virtual.identity,
-                name=display_name(snapshot, virtual.native, virtual.name),
-                special_bit=virtual.special_bit,
-                **(
-                    presentation_row(snapshot, virtual.native, "playground")
-                    if snapshot is not None
-                    else {}
-                ),
-                **(
-                    {"visible": False}
-                    if format_number == 2 and not publication_visible(library, virtual.native)
-                    else {}
-                ),
-            )
-        )
-    note = getattr(library, "note_playground", None) if format_number == 2 else None
-    note_presentation = await note.target_presentation() if note is not None else None
-    note_epoch = None
-    if note_presentation is not None:
-        identity = VIRTUAL_NOTE_PLAYBACK_TARGET_ID
-        note_epoch, visible, appearance = note_presentation
-        targets.append(
-            dict(
-                id=identity,
-                name=display_name(snapshot, NOTE_HISTORY_TARGET, ASSISTANT_PLAYGROUND_NOTE_NAME),
-                product="Note",
-                special_bit="Heart",
-                **(
-                    presentation_row(snapshot, NOTE_HISTORY_TARGET, "playground")
-                    | {"appearance": appearance}
-                ),
-                visible=visible,
-            )
-        )
+        if not target.virtual:
+            coordinator = target.coordinator(resolve)
+            if coordinator is None:
+                continue
+            captured.append((target, coordinator))
+        row = portable_row(snapshot, target)
+        if format_number == 2:
+            if target.store is not None:
+                review = await target.store.target_presentation()
+                if review is None:
+                    continue
+                revision, row["visible"], row["appearance"] = review
+                store_review = target.store, revision
+            elif not publication_visible(library, target.native):
+                row["visible"] = False
+            kind = "playground" if target.virtual else "physical"
+            row = presentation_row(snapshot, target.native, kind) | row
+        targets.append(row)
     if len(targets) > 256:
         raise LibraryError("publication_capacity")
     await host._call(verify)
@@ -128,16 +81,10 @@ async def read(host, access, request, admission):
         or library.board_provisioning is not participant
         or participant.host.current_bindings() is not binding
         or host.publications.resolve is not resolve
-        or format_number == 2
-        and getattr(library, "note_playground", None) is not note
-        or note is not None
-        and note_presentation is not None
-        and note.target_presentation_epoch != note_epoch
-        or any(
-            resolve_coordinator(resolve, native, product) is not coordinator
-            for native, product, coordinator in captured
-        )
-        or not roster.current(library)
+        or store_review is not None
+        and store_review[0].target_presentation_epoch != store_review[1]
+        or any(target.coordinator(resolve) is not owner for target, owner in captured)
+        or not roster.current(library, include_store=format_number == 2)
         or presentation is not None
         and (
             getattr(library, "target_presentation", None) is not presentation

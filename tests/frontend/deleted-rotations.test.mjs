@@ -300,13 +300,10 @@ test('A retired held window cannot clear, invalidate or unlock a newly admitted 
 test('Note Saved and Deleted use shared Rotation rows and typed previews on cold expansion',()=>withRecordDom(async document=>{
   const {owner,view,state,client,collection}=await deletedFixture(document,2);
   client.product='Note';
-  owner.client={owned:true,generation:1,
-    ownedPolicy:async()=>assert.fail('A Note Rotation must not use the Flagship connection'),
-    transport:async()=>assert.fail('A Note Rotation must not use the Flagship connection')};
-  Object.assign(owner,{noteLibraryOpener:{},view:'saved'});
-  Object.assign(owner.getBoardPresentation(),{client,
-    reviewPage:null,clearSelection(){}});
-  owner.boardNavigation=owner.boardPresentation;
+  owner.catalogClient={owned:true,generation:1,
+    ownedPolicy:async()=>assert.fail('A Note Rotation must not use the catalog connection'),
+    transport:async()=>assert.fail('A Note Rotation must not use the catalog connection')};
+  assert.equal(owner.client,client);
   for(const [index,row] of state.entries.entries()){
     row.trashed=index===1;
     if(!row.trashed)row.deleted_utc=null;

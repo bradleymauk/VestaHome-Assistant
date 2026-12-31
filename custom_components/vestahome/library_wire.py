@@ -63,25 +63,17 @@ def token(value):
     )
 
 
-def _cursor(value, scopes, *, product=None):
+def parse_page_cursor(value, expected_scope):
     if value is None:
         return None
     fields(value, {"collection_id", "generation", "scope", "position", "identity"})
     scope = value["scope"]
-    if (
-        type(scope) is not list
-        or len(scope) != (4 if product is not None else 3)
-        or (product is not None and scope[3] != product)
-        or scope[0] not in scopes
-        or type(scope[2]) is not bool
-    ):
+    if type(scope) is not list or tuple(scope) != expected_scope or type(scope[2]) is not bool:
         raise LibraryError("invalid_page_cursor")
-    if scope[1] is not None:
-        _identity(scope[1])
     return PageCursor(
         _identity(value["collection_id"]),
         counter(value["generation"]),
-        tuple(scope),
+        expected_scope,
         counter(value["position"]),
         _identity(value["identity"]),
     )

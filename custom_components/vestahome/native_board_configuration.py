@@ -4,8 +4,8 @@ import asyncio
 import hashlib
 import json
 import re
-from functools import partial
 
+from .connected_settings_policy import SettingsFence
 from .domain.board_settings import BoardSettingsError
 from .domain.library import LibraryError, _identity
 from .room_catalog import room_catalog
@@ -43,6 +43,24 @@ def configuration_admission(library, access, admission, register_check):
         authority_current()
 
     return current
+
+
+class NativeSettingsFence(SettingsFence):
+    """Check the reviewed Library on the worker at claim and after asynchronous work."""
+
+    def __init__(self, host, access, request, fence):
+        super().__init__(access, fence)
+        self.host = host
+        self.collection = request["collection"]
+
+    def check_access(self):
+        return self.host.repository.require_collection(self.access, self.collection)
+
+    async def verify(self, admission):
+        admission()
+        collection = await self.host._call(self.check_access)
+        admission()
+        return collection
 
 
 def native_owner(native, admission):
@@ -146,9 +164,9 @@ class NativeBoardConfiguration:
     def __init__(self, library, native):
         self.library, self.native = library, native
 
-    async def state(self, access, request, admission):
+    async def state(self, fence, admission):
         library = self.library
-        host, loader = library.connected_library, library.connected_board_settings
+        host, loader = fence.host, library.connected_board_settings
 
         def current():
             admission()
@@ -161,13 +179,7 @@ class NativeBoardConfiguration:
             ):
                 raise LibraryError(self.unavailable)
 
-        current()
-        await host._call(access.check)
-        current()
-        collection = await host._call(
-            partial(host.repository.require_collection, access, request["collection"])
-        )
-        current()
+        collection = await fence.verify(current)
         if library.shared_settings is None:
             if await loader.load_existing() is None:
                 raise LibraryError("shared_settings_unavailable")
@@ -224,16 +236,16 @@ class NativeBoardConfiguration:
             raise LibraryError(self.limit)
         return found
 
-    async def original(self, access, request, admission, register_check, found):
+    async def original(self, fence, request, admission, register_check, found):
         # The SQL/journal and health proofs may yield to another HA client.
         # Compare the entry identity and the exact evidence again before delivery.
         admission()
         proof = digest(found[1]) if found else None
-        result = await self.resolve_original(access, request, admission, register_check, found)
-        admission()
-        await self.library.connected_library._call(access.check)
-        admission()
-        current = self.find(access, request)
+        result = await self.resolve_original(
+            fence.access, request, admission, register_check, found
+        )
+        await fence.verify(admission)
+        current = self.find(fence.access, request)
         if (found is None) != (current is None) or (
             found and (current[0] is not found[0] or digest(current[1]) != proof)
         ):

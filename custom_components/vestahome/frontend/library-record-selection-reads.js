@@ -111,7 +111,7 @@ export class LibraryBoardPreviewOwner{
   }
 }
 
-// Record-list selection and closing proof for the Flagship catalog.
+// Saved and Deleted lists share one selection and closing proof.
 export class LibraryRecordSelectionReads{
   constructor(panel,{detail,trashed,previewOwner=new LibraryBoardPreviewOwner()}){
     this.panel=panel;this.detail=detail;this.trashed=trashed;
@@ -122,7 +122,7 @@ export class LibraryRecordSelectionReads{
   eligible(){
     const p=this.panel;
     return !p.client.unresolved&&(!p.working&&!p.carouselMutations?.active||p.canNavigateRecordsDuringSavedMove)
-      &&p.workspace.isConnected&&p.library.open&&['saved','deleted'].includes(p.view)&&p.pageScope;
+      &&p.workspace.isConnected&&p.library.open&&['saved','deleted'].includes(p.view)&&p.pageScope?.authority;
   }
   retire(){this.previews.retire();delete this.panel.library.dataset.recordSelectionPending;}
   select(entry,event={}){
@@ -154,7 +154,7 @@ export class LibraryRecordSelectionReads{
         &&next.authority.policy_revision===read.scope.authority.policy_revision
         &&p.visibleBoardMoveEntries().some(row=>matchesLibraryBoardRecord(remaining,row)));
     });
-    const retain=Boolean(read.scope.authority)&&selected.identities.length===1&&selected.identities[0]===entry.id
+    const retain=selected.identities.length===1&&selected.identities[0]===entry.id
       &&matchesLibraryBoardRecord(entry,p.selected,{trashed:!saved});
     p[key]=new Set(selected.identities);p[anchor]=selected.anchor;
     if(!retain)p.selected=null;
@@ -173,8 +173,8 @@ export class LibraryRecordSelectionReads{
   queuePreview(read,current,recover=true){
     const p=this.panel;
     return this.previews.select({
-      previewProduct:read.scope.authority&&read.selected.identities.length===1
-        &&!p.boardListRows?.get(read.selected.identities[0])?.item?.message?'Flagship':null,
+      previewProduct:read.selected.identities.length===1
+        &&!p.boardListRows?.get(read.selected.identities[0])?.item?.message?(p.client.product??'Flagship'):null,
       current,
       read:check=>this.readSelected(read,check),
       publish:({point,binding})=>{
@@ -192,28 +192,20 @@ export class LibraryRecordSelectionReads{
     if(read.selected.identities.length===1){
       const entry=p.pageEntries.find(row=>row.id===read.selected.identities[0]);
       if(!entry)throw libraryError('stale_revision');
-      binding=read.scope.authority?p.boardListRows?.get(entry.id):null;
+      binding=p.boardListRows?.get(entry.id);
       const readPoint=async()=>{
         const item=await readVerifiedLibraryBoard(p.client,entry,check,{preview:true},this.detail);
         if(this.trashed(item)!==(read.view==='deleted')||(read.view==='saved'&&item.is_original===true))throw libraryError('stale_revision');
         return item;
       };
-      if(authority){
-        point=await readLibraryBoardPresentationPreview(p.client,entry,check,{
-          authority,generation,cached:read.view==='saved'&&binding?.item?.is_original===true?null:binding?.item,
-          scope:{trashed:read.view==='deleted'},readPoint,
-        });
-        return {point,binding};
-      }
-      point=await readPoint();
+      point=await readLibraryBoardPresentationPreview(p.client,entry,check,{
+        authority,generation,cached:read.view==='saved'&&binding?.item?.is_original===true?null:binding?.item,
+        scope:{trashed:read.view==='deleted'},readPoint,
+      });
+    }else{
+      const proof=await openLibraryPresentation(p.client,check,authority);
+      if(!previewPolicyAllowsProgress(proof,generation))throw libraryError('stale_generation');
     }
-    const proof=authority
-      ?await openLibraryPresentation(p.client,check,authority)
-      :await p.client.page('page_items',{category_id:read.scope.category_id,trashed:read.view==='deleted',
-        ...(read.view==='saved'&&p.client.catalog?{users_only:true}:{}),limit:1},check);
-    check();
-    if(authority?!previewPolicyAllowsProgress(proof,generation,{freshPoint:Boolean(point)}):proof.generation!==generation)
-      throw libraryError('stale_generation');
     return {point,binding};
   }
   async failed(error,read,recover){
@@ -222,22 +214,19 @@ export class LibraryRecordSelectionReads{
     if(error.code==='connected_unauthorized')p.invalidateOwnedLibrary?.();
     if(p.canNavigateRecordsDuringSavedMove&&boardPreviewNeedsMetadata(error.code))return;
     if(recover&&boardPreviewNeedsMetadata(error.code)){
-      if(read.scope.authority){
-        const identity=read.selected.identities[0],saved=read.view==='saved';
-        const selection=()=>saved?p.savedSelection:p.deletedSelection;
-        const viewing=captureBoardView(p);
-        const current=recordReadCurrent(p,p.library,()=>viewing()&&p.view===read.view
-          &&p.pageScope?.category_id===read.scope.category_id&&selection()?.size===1&&selection().has(identity));
-        await p.refreshOwnedLibrary({epoch:p.epoch,session:p.librarySession,scope:read.scope});
-        const scope=p.pageScope;
-        if(!current()||scope===read.scope||!p.pageEntries.some(row=>row.id===identity))return;
-        const fresh={...read,scope};
-        p.library.dataset.recordSelectionPending='true';
-        // The failed read must drain before the replacement starts in this same queue.
-        void this.queuePreview(fresh,()=>current()&&p.pageScope===scope&&this.eligible(),false);
-        return;
-      }
-      return p.run(p.library,valid=>p.items(null,valid),{readOnly:true});
+      const identity=read.selected.identities[0],saved=read.view==='saved';
+      const selection=()=>saved?p.savedSelection:p.deletedSelection;
+      const viewing=captureBoardView(p);
+      const current=recordReadCurrent(p,p.library,()=>viewing()&&p.view===read.view
+        &&p.pageScope?.category_id===read.scope.category_id&&selection()?.size===1&&selection().has(identity));
+      await p.refreshOwnedLibrary({epoch:p.epoch,session:p.librarySession,scope:read.scope});
+      const scope=p.pageScope;
+      if(!current()||scope===read.scope||!p.pageEntries.some(row=>row.id===identity))return;
+      const fresh={...read,scope};
+      p.library.dataset.recordSelectionPending='true';
+      // The failed read must drain before the replacement starts in this same queue.
+      void this.queuePreview(fresh,()=>current()&&p.pageScope===scope&&this.eligible(),false);
+      return;
     }
     return p.run(p.library,()=>{throw error;},{readOnly:true});
   }

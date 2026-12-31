@@ -89,8 +89,6 @@ test('The Note Rotation diagnostic drops only the second confirmed batch and rec
   const originalLocation=Object.getOwnPropertyDescriptor(globalThis,'location');
   Object.defineProperty(globalThis,'location',{configurable:true,value:{search:'?vestahome_timing=1&vestahome_bulk_diagnostic=1'}});
   owner.purge=recordNode('dialog');
-  owner.noteLibraryOpener=true;
-  owner.boardPresentation={client};
   const diagnostic=new LibraryBulkDiagnostic(owner);
   const warn=console.warn,expectedWarnings=[];
   console.warn=(message,stage,kind,...rest)=>{
@@ -123,7 +121,7 @@ test('The Note Rotation diagnostic drops only the second confirmed batch and rec
     const original=await client.reconcile();
     assert.equal(original.status,'committed');
     assert.match(owner.library.querySelector('[data-error]').textContent,/64 of 73/);
-    await owner.getLibraryRecovery().confirmRecovered(owner.library,original,()=>{},owner.boardPresentation);
+    await owner.confirmRecovered(owner.library,original,()=>{});
     assert.equal(owner.library.querySelector('[data-error]').textContent,'');
     assert.equal(owner.bulkSequence,null);
     assert.equal(state.requests.filter(request=>request.op==='reconcile').length,1);

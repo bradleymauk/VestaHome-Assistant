@@ -1,6 +1,7 @@
 """Coordinate Board Settings, Current, History and Schedule for virtual Note."""
 
 import asyncio
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
@@ -27,6 +28,7 @@ class DueNoteOccurrences:
     rotation_reservations: frozenset[tuple[str, int, datetime]]
     displaced: tuple[tuple[dict, object | None], ...] = ()
     settled_at: datetime | None = None
+    on_missed: Callable[[tuple[str, ...]], None] | None = None
 
     def demand_reservations(self, entries, observed):
         """Reject stale winners after either side of a collision changed."""
@@ -191,9 +193,7 @@ class NoteHistoryStore:
 
         def load(connection, state):
             self._schedule_ledger.read_identity_in_transaction(connection)
-            candidates = self._schedule_ledger.read_virtual_note_due_in_transaction(
-                connection, before
-            )
+            candidates = self._schedule_ledger.read_target_due_in_transaction(connection, before)
             if not candidates and not review_active:
                 return None, None, None
             payload, ledger, data = self._read(
@@ -246,7 +246,6 @@ class NoteHistoryStore:
                 ledger = self._schedule_ledger.read_target_in_transaction(
                     connection,
                     VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
-                    content_kind="board",
                     entry=entry,
                     original=original,
                     metadata=metadata,
@@ -334,8 +333,10 @@ class NoteHistoryStore:
         ):
             raise HistoryError("stale_note_history_state")
 
+        misses = ()
+
         def settle_schedule(connection, state):
-            nonlocal scopes
+            nonlocal scopes, misses
             check_reservations = dispatch_due is not None and bool(dispatch_due.occurrences)
             previous, ledger, _ = self._read(
                 connection,
@@ -349,7 +350,7 @@ class NoteHistoryStore:
             if edit is not None and ledger["note_entries"] != previous_rows:
                 raise HistoryError("stale_note_history_state")
             try:
-                paused = self._schedule_ledger.apply_virtual_note_change(
+                changed, misses = self._schedule_ledger.apply_virtual_note_change(
                     connection,
                     ledger,
                     data["schedules"],
@@ -363,7 +364,7 @@ class NoteHistoryStore:
                 if error.code == "stale_note_history_state":
                     raise HistoryError("stale_note_history_state") from None
                 raise
-            if paused:
+            if changed:
                 scopes += ("schedules",)
             if startup_clear is not None:
                 store, previous_intent, intent = startup_clear
@@ -397,6 +398,11 @@ class NoteHistoryStore:
                 previous=NoteMessage.from_data(previous_data["frame"]),
             )
 
+        def refresh():
+            if misses and dispatch_due.on_missed is not None:
+                dispatch_due.on_missed(misses)
+            return scopes
+
         save = partial(
             settle_publication,
             self._repository,
@@ -404,7 +410,7 @@ class NoteHistoryStore:
             captures=captures,
             prepare=self._prepare,
             before_commit=before_commit,
-            refresh_scope=lambda: scopes,
+            refresh_scope=refresh,
             rotation=rotation,
             replacement=replacement,
             activity=activity,
@@ -456,7 +462,6 @@ class NoteHistoryStore:
             return self._schedule_ledger.read_target_in_transaction(
                 connection,
                 VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
-                content_kind="board",
                 include_originals=include_originals,
                 reservations_for=VIRTUAL_NOTE_PLAYBACK_TARGET_ID if rotations else None,
             )

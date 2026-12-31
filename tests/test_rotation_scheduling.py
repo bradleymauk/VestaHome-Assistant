@@ -4,7 +4,7 @@ import json
 import unittest
 from datetime import timedelta
 from functools import partial
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 from uuid import uuid4
 
 from custom_components.vestahome.domain.library import LibraryError
@@ -575,7 +575,15 @@ class RotationSchedulingTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioT
         await self.library.scheduler.tick()
         self.assertEqual(len(self.sends), 1)
         self.now = collision_due
+        self.target.publication_events = Mock()
         await self.library.scheduler.tick()
+        self.assertCountEqual(
+            self.target.publication_events.notify.call_args_list,
+            [
+                call("schedule_skipped", source="schedule", reason="schedule_conflict"),
+                call("rotation_started", source="rotation"),
+            ],
+        )
         rows = (await self.worker(self.store.snapshot))["entries"]
         missed = next(row for row in rows if row["state"] == "missed")
         self.assertEqual(missed["reason"], "schedule_conflict")

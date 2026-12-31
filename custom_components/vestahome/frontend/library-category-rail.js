@@ -4,10 +4,12 @@ import {catalogCategoryName} from './catalog-display-text.js';
 
 export function readLibraryCategories(client,options,valid,prepared=null,expectedCollection) {
   const read=cursor=>client.page('page_categories',{limit:32,cursor,...options},valid);
-  return readCategoryPages(read,valid,prepared,client.product==='Note'?128:Infinity,expectedCollection);
+  return readCategoryPages(read,valid,prepared,undefined,expectedCollection);
 }
 
-export async function readCategoryPages(read,valid,prepared=null,maxPages=Infinity,expectedCollection) {
+// Bound a single rail or dropdown load, including its embedded first page.
+// Distinct cursors alone cannot stop an endlessly advancing continuation.
+export async function readCategoryPages(read,valid,prepared=null,maxPages=128,expectedCollection) {
   const entries=[];
   let first=null,collection=expectedCollection,pages=0;
   await walkLibraryBoardPages(async cursor=>{
@@ -41,15 +43,11 @@ export class LibraryCategoryRail {
     this.host=api.host;
     this.binding=0;
   }
-  activate(api) {
-    this.clear(this.api);
-    this.api=api;
-    this.binding++;
-  }
   clear(api) {
     if(this.api!==api)return;
     this.host.replaceChildren();
-    this.view=this.verifiedPage=this.projection=null;
+    this.view=this.verifiedPage=null;
+    this.binding++;
     this.setPendingView(null);
     if(api)api.ready=false;
   }
@@ -64,12 +62,6 @@ export class LibraryCategoryRail {
     if(view)this.host.dataset.categoryPending='';
     else delete this.host.dataset.categoryPending;
   }
-  retire(api) {
-    if(this.api!==api)return;
-    this.clear(api);
-    this.api=null;
-    this.binding++;
-  }
   read(api,client,options,valid,prepared=null,expectedCollection) {
     const binding=this.binding;
     const check=()=>{
@@ -78,13 +70,6 @@ export class LibraryCategoryRail {
     };
     check();
     return readLibraryCategories(client,options,check,prepared,expectedCollection);
-  }
-  publish(api,page,view,key) {
-    if(this.api!==api)return false;
-    const name=page.entries.find(row=>row.id===key)?.name;
-    this.projection={page,view,key,name};
-    this.draw(true);
-    return true;
   }
   paintActiveCounts({active,saved_active,entries}){
     const api=this.api;
@@ -97,15 +82,14 @@ export class LibraryCategoryRail {
   draw(ready=false,activeCounts=null,pending=false) {
     const api=this.api,host=this.host;
     if(!api)return;
-    const projection=this.projection,page=projection?.page??api.page,view=projection?.view??api.view;
+    const {page,view}=api;
     if(this.pendingView&&(!ready||this.pendingView!==view))return;
     api.closeEditor();api.ready=ready;
     if(!page){this.clear(api);return;}
     // Retain row identity through selection/count refresh so the browser can
     // deliver a native double-click and restore focus to the same category.
     const retained=new Map([...host.querySelectorAll('[data-category-id]')].map(button=>[button.dataset.categoryId,button])),containers=[];
-    const select=api.selector,selected=projection?{id:projection.key,name:projection.name}:
-      {id:select.value,name:select.selectedOptions[0]?.textContent};
+    const select=api.selector,selected={id:select.value,name:select.selectedOptions[0]?.textContent};
     const rows=libraryCategoryRows(page,selected,api.savedId,view==='deleted');
     const retainCounts=pending&&this.view===view&&this.verifiedPage===page;
     // A filtered tab transition is not a reorder. Animating its returning rows
@@ -118,7 +102,7 @@ export class LibraryCategoryRail {
       if(name.textContent!==row.name)name.textContent=row.name;
       paintProjectionCount(button,count,row.name,total);
       count.className='category-count';if(!retained.has(row.id))button.append(name,count);button.disabled=(api.working||!ready)&&api.selectingRow!==button;
-      const current=()=>!this.pendingView&&this.api===api&&(projection?this.projection===projection:api.page===page&&api.view===view)
+      const current=()=>!this.pendingView&&this.api===api&&api.page===page&&api.view===view
         &&button.isConnected!==false&&!button.disabled&&host.contains(button);
       button.onclick=event=>{if(current())return api.select(row,button,event);};button.ondblclick=()=>{if(current())return api.doubleClick(button);};const container=retained.has(row.id)?button.parentElement:document.createElement('div');container.className='category-row';if(!retained.has(row.id))container.append(button);containers.push(container);
     }

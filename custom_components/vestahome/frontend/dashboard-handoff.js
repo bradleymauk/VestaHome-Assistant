@@ -1,15 +1,9 @@
 import {dialogChrome} from './dialog-chrome.js';
-import {boardIdentity,visibleConfiguredTargets} from './board-identity.js';
-import {VIRTUAL_NOTE_WORKSPACE_TARGET_ID,noteBoardIdentity,readCurrentNote,readNoteSnapshot} from './note-board-settings.js';
+import {boardIdentity,readBoardCapabilities,selectedWorkspaceTarget,visibleConfiguredTargets} from './board-identity.js';
+import {VIRTUAL_NOTE_WORKSPACE_TARGET_ID,noteBoardIdentity,readVerifiedSnapshot} from './note-board-settings.js';
 
-export function dashboardTargets(capabilities,hass){
-  return visibleConfiguredTargets(capabilities,{includeNotes:hass?.user?.is_admin===true});
-}
-
-export async function readDashboardNote(hass,values) {
-  if(hass?.user?.is_admin!==true||!hass.connection||hass.connection.connected===false)return null;
-  const note=readNoteSnapshot(await readCurrentNote(hass),values);
-  return note?.visible===true?note:null;
+export function dashboardTargets(capabilities,hass,snapshot){
+  return hass?.user?.is_admin===true?visibleConfiguredTargets(capabilities,snapshot?.visible?noteBoardIdentity(snapshot):null):[];
 }
 
 export const DASHBOARD_RESOURCE='/vestahome-static/index.js';
@@ -65,11 +59,11 @@ export async function dashboardCardStub(hass){
   if(!intent)adoptDashboardHint(hass);
   const current=intent;if(!current)return {};
   try{
-    const capabilities=await Promise.race([hass.callWS({type:'vestahome/capabilities'}),current.retired]);
+    const capabilities=await Promise.race([readBoardCapabilities(hass),current.retired]);
     if(current!==intent||!sameContext(current,hass))return {};
-    const available=current.entryId===VIRTUAL_NOTE_WORKSPACE_TARGET_ID
-      ? await Promise.race([readDashboardNote(hass,new Set(capabilities.logical_values)),current.retired])
-      : dashboardTargets(capabilities,hass).some(board=>board.entry_id===current.entryId);
+    const snapshot=current.entryId===VIRTUAL_NOTE_WORKSPACE_TARGET_ID
+      ? await Promise.race([readVerifiedSnapshot(hass,new Set(capabilities.logical_values)),current.retired]):null;
+    const available=dashboardTargets(capabilities,hass,snapshot).some(board=>board.entry_id===current.entryId);
     if(current!==intent||!sameContext(current,hass))return {};
     if(!available){clearIntent();return {};}
     return {entry_id:current.entryId};
@@ -94,17 +88,8 @@ export function openDashboardRoute(context,host=globalThis.window){
 
 export class DashboardHandoff{
   constructor(workspace){this.workspace=workspace;this.button=workspace.shadowRoot.querySelector('[data-add-dashboard]');if(this.button)this.button.onclick=()=>this.open();this.sync();}
-  get board(){
-    const w=this.workspace,note=w.notePlayground;
-    if(note?.active){
-      if(!note.canBrowse||note.snapshot?.visible!==true)return null;
-      return note.physicalTarget
-        ?dashboardTargets(w.capabilities,w.hass).find(board=>board.entry_id===note.physicalTarget.entry_id&&board.product==='Note')
-        :noteBoardIdentity(note.snapshot);
-    }
-    return w.capabilities?.boards?.find(board=>board.entry_id===w.entryId);
-  }
-  get busy(){const w=this.workspace;return w.loading||(w.notePlayground?.active?w.notePlayground.publishing:w.session?.busy);}
+  get board(){return selectedWorkspaceTarget(this.workspace);}
+  get busy(){return this.workspace.editorSelectionPaused;}
   get available(){const w=this.workspace;return Boolean(w.isConnected&&!this.busy&&w.hass?.connection&&w.hass.connection.connected!==false&&w.hass.user?.is_admin===true&&w.hass.user.id&&this.board);}
   sync(){
     observeDashboardContext(this.workspace.hass);

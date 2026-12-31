@@ -1,6 +1,7 @@
 """Trusted HA execution adapters behind one portable connected-target interface."""
 
 from dataclasses import dataclass, field
+from enum import Enum, auto
 
 from .domain.assistant_playground import (
     ASSISTANT_PLAYGROUND_NOTE_NAME,
@@ -10,7 +11,7 @@ from .domain.history import NOTE_HISTORY_TARGET
 from .domain.library import LibraryError
 from .domain.publication import PublishStatus, ReadbackStatus
 from .domain.scheduling import ScheduleError
-from .target_roster import capture_roster, resolve_coordinator
+from .target_roster import capture_roster, resolve_coordinator, store_target
 
 
 def publication_visible(library, native):
@@ -31,20 +32,11 @@ def target_visibility_is_current(library, native, stamp):
     )
 
 
-def native_target_is_current(
-    library, resolve, *, provisioning, binding, native, coordinator, visibility_stamp
-):
-    """Revalidate the reviewed native binding before publication or a rotation slot."""
-    return (
-        library.board_provisioning is provisioning
-        and provisioning.host.current_bindings() is binding
-        and library.board_configuration.pending is None
-        and not library.board_configuration.backup_held
-        and resolve is not None
-        and resolve(native) is coordinator
-        and not coordinator.closed
-        and target_visibility_is_current(library, native, visibility_stamp)
-    )
+class TargetPurpose(Enum):
+    CURRENT = auto()
+    PUBLICATION = auto()
+    ROTATION = auto()
+    SETTINGS = auto()
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -54,8 +46,39 @@ class ExecutionTarget:
     name: str
     coordinator: object
     product: str
+    provisioning: object
+    binding: object
+    visibility_stamp: object
     provider: object = None
     descriptor: object = None
+
+    @property
+    def publication_revision(self):
+        # The native Playground owns its revision. A store-backed virtual
+        # target instead supplies the revision reviewed in the command.
+        return self.coordinator.current_revision if self.provider is not None else None
+
+    def check_execution(self, library, resolve, changed):
+        """Also called on workers. Never invoke a live descriptor here."""
+        if (
+            library.board_provisioning is not self.provisioning
+            or self.provisioning.host.current_bindings() is not self.binding
+            or library.board_configuration.pending is not None
+            or library.board_configuration.backup_held
+            or resolve is None
+            or resolve(self.native) is not self.coordinator
+            or self.coordinator.closed
+            or not target_visibility_is_current(library, self.native, self.visibility_stamp)
+        ):
+            raise LibraryError(changed)
+
+    def check_edit(self, library, resolve):
+        if (
+            library.board_provisioning is not self.provisioning
+            or self.provisioning.host.current_bindings() is not self.binding
+        ):
+            raise LibraryError("publication_target_unavailable")
+        self.check(library, resolve)
 
     def check(self, library, resolve):
         """Loop-side preflight; native proof/providers are never called on a worker."""
@@ -72,11 +95,17 @@ class ExecutionTarget:
         ):
             raise LibraryError("publication_target_unavailable")
 
-    def check_current_binding(self, library, resolve, binding):
+    def check_current_binding(self, library, resolve):
         """An unrelated binding may change during a read. Writes keep their full fence."""
         self.check(library, resolve)
-        roster = capture_roster(library, binding)
-        if roster.native(self.identity) != self.native:
+        if (
+            library.board_provisioning is not self.provisioning
+            or not target_visibility_is_current(library, self.native, self.visibility_stamp)
+            or capture_roster(library, self.provisioning.host.current_bindings()).native(
+                self.identity
+            )
+            != self.native
+        ):
             raise LibraryError("publication_target_unavailable")
 
 
@@ -96,13 +125,24 @@ class VirtualNoteExecutionTarget:
     def coordinator(self):
         return self.owner
 
-    def check(self, library, _resolve):
-        if getattr(library, "note_playground", None) is not self.owner or self.epoch != (
+    publication_revision = None
+
+    def check_edit(self, library, _resolve):
+        # An edit can advance its own visibility epoch. Keep its owner pinned.
+        if getattr(library, "note_playground", None) is not self.owner:
+            raise LibraryError("publication_target_unavailable")
+
+    def check(self, library, resolve):
+        self.check_edit(library, resolve)
+        if self.epoch != (
             self.owner.target_presentation_epoch
             if self.presentation
             else self.owner.visibility_epoch
         ):
             raise LibraryError("publication_target_unavailable")
+
+    def check_execution(self, library, resolve, changed):
+        self.check(library, resolve)
 
     async def check_visible(self, library, *, refresh=None):
         self.check(library, None)
@@ -113,18 +153,19 @@ class VirtualNoteExecutionTarget:
         return snapshot
 
 
-def review_virtual_note_target(library, identity, *, presentation=False):
-    owner = getattr(library, "note_playground", None)
-    if identity != VIRTUAL_NOTE_PLAYBACK_TARGET_ID or owner is None:
+def review_virtual_note_target(library, identity, *, presentation=False, roster=None):
+    target = roster.target(identity) if roster is not None else store_target(library)
+    if target is None or target.identity != identity or target.store is None:
         raise LibraryError("publication_target_unavailable")
+    owner = target.store
     epoch = owner.target_presentation_epoch if presentation else owner.visibility_epoch
     return VirtualNoteExecutionTarget(
         owner, epoch, presentation, getattr(owner, "display_name", ASSISTANT_PLAYGROUND_NOTE_NAME)
     )
 
 
-async def capture_virtual_note_target(library, identity):
-    target = review_virtual_note_target(library, identity)
+async def capture_virtual_note_target(library, identity, *, roster=None):
+    target = review_virtual_note_target(library, identity, roster=roster)
     await target.check_visible(library)
     return target
 
@@ -191,25 +232,30 @@ class ScheduleDestination:
         return self.identity == identity
 
 
-async def review_schedule_write(library, identity, *, roster=None):
+async def review_schedule_write(library, identity, *, roster=None, target_bound=False):
     """Admit new timing or Resume on a native or connected destination."""
-    target = await capture_schedule_binding(library, identity, roster=roster)
+    target = await capture_schedule_binding(
+        library, identity, roster=roster, target_bound=target_bound
+    )
     target.check_schedule_write()
     return target
 
 
-async def capture_schedule_binding(library, identity, *, roster=None, reviewed_note=None):
+async def capture_schedule_binding(
+    library, identity, *, roster=None, reviewed_note=None, target_bound=False
+):
     """Capture target identity without granting publication or Resume."""
     scheduler = library.scheduler
     if scheduler is None or scheduler.closed:
         raise ScheduleError("target_unavailable")
     try:
-        if roster is not None and identity == VIRTUAL_NOTE_PLAYBACK_TARGET_ID:
+        descriptor = roster.target(identity) if roster is not None else None
+        if target_bound or descriptor is not None and descriptor.store is not None:
             if reviewed_note is None:
-                note = await capture_virtual_note_target(library, identity)
+                note = await capture_virtual_note_target(library, identity, roster=roster)
             else:
                 # Collision settlement already holds the Note visibility lock.
-                note = review_virtual_note_target(library, identity)
+                note = review_virtual_note_target(library, identity, roster=roster)
                 if note.owner is not reviewed_note:
                     raise ScheduleError("target_unavailable")
             target = ScheduleDestination(
@@ -218,10 +264,10 @@ async def capture_schedule_binding(library, identity, *, roster=None, reviewed_n
         else:
             if reviewed_note is not None:
                 raise ScheduleError("target_unavailable")
-            native = roster.native(identity) if roster is not None else identity
+            native = descriptor.native if descriptor is not None else identity
             coordinator = (
-                roster.coordinator(identity, scheduler.resolve)
-                if roster is not None
+                descriptor.coordinator(scheduler.resolve)
+                if descriptor is not None
                 else scheduler.resolve(native)
             )
             if coordinator is None:
@@ -241,46 +287,84 @@ async def capture_schedule_binding(library, identity, *, roster=None, reviewed_n
     return target
 
 
-def capture(
-    library, document, binding, identity, resolve, *, require_profile=True, product="Flagship"
+async def capture_target(
+    library,
+    identity,
+    resolve,
+    *,
+    purpose,
+    product=None,
+    document=None,
+    read_document=None,
+    provisioning=None,
+    native_id=False,
 ):
-    """Resolve exact identities, refusing physical/virtual binding collisions.
+    """Resolve one reviewed binding. Historical identities never grant execution.
 
-    Direct rotation execution retains its existing appearance-only binding
-    admission. Ordinary publication still requires complete physical profiles;
-    the virtual adapter never supplies fake hardware profile fields.
+    Settings must be able to show a hidden target. Current needs its own
+    redacted original read. Only publication and Rotation require delivery
+    visibility up front. Rotation permits an appearance-only profile.
     """
+    executing = purpose in (TargetPurpose.PUBLICATION, TargetPurpose.ROTATION)
+    if not isinstance(purpose, TargetPurpose) or (executing and product is None):
+        raise LibraryError("publication_target_unavailable")
+    if not native_id and identity == VIRTUAL_NOTE_PLAYBACK_TARGET_ID:
+        if product not in (None, "Note"):
+            raise LibraryError("publication_target_unavailable")
+        if executing:
+            return await capture_virtual_note_target(library, identity)
+        return review_virtual_note_target(
+            library, identity, presentation=purpose is TargetPurpose.CURRENT
+        )
+
+    if read_document is not None:
+        document = await read_document()
+    participant = library.board_provisioning
+    if executing and participant is not provisioning:
+        raise LibraryError("publication_target_unavailable")
+    if participant is None or resolve is None:
+        raise LibraryError(
+            "rotation_execution_unavailable"
+            if purpose is TargetPurpose.ROTATION
+            else "publication_target_unavailable"
+        )
+    binding = participant.host.current_bindings()
     physical = {
         row["board"]: row for row in document.get("boards", document.get("appearances", ()))
     }
     roster = capture_roster(
         library, binding, coordinator=document.get("coordinator"), profiles=physical
     )
-    virtual = roster.virtual
-    if product == "Flagship" and virtual is not None and identity == virtual.identity:
-        coordinator = resolve_coordinator(resolve, virtual.native, product, virtual=True)
-        if coordinator is None:
+    if native_id:
+        identity = roster.portable(identity)
+    descriptor = roster.target(identity)
+    if descriptor.store is not None:
+        if not executing or product != descriptor.product:
             raise LibraryError("publication_target_unavailable")
-        target = ExecutionTarget(
-            identity, virtual.native, virtual.name, coordinator, product, roster.provider, virtual
-        )
-    else:
-        profile = physical.get(identity)
-        if (
-            virtual is not None
-            and identity == virtual.identity
-            or profile is not None
-            and profile.get("device_type", "Flagship") != product
-            or require_profile
-            and (profile is None or "boards" not in document)
-        ):
-            raise LibraryError("publication_target_unavailable")
-        native = roster.native(identity)
-        coordinator = resolve_coordinator(resolve, native, product)
-        if coordinator is None:
-            raise LibraryError("publication_target_unavailable")
-        target = ExecutionTarget(
-            identity, native, (profile or {}).get("name", "Shared board"), coordinator, product
-        )
+        return await capture_virtual_note_target(library, identity, roster=roster)
+    if (
+        not descriptor.virtual
+        and purpose is not TargetPurpose.ROTATION
+        and (descriptor.product is None or "boards" not in document)
+    ):
+        raise LibraryError("publication_target_unavailable")
+    native = descriptor.native
+    coordinator = descriptor.coordinator(resolve, product)
+    if coordinator is None or executing and not publication_visible(library, native):
+        raise LibraryError("publication_target_unavailable")
+    target = ExecutionTarget(
+        identity,
+        native,
+        descriptor.name,
+        coordinator,
+        descriptor.product or product,
+        participant,
+        binding,
+        publication_visibility_stamp(library, native)
+        if purpose is not TargetPurpose.SETTINGS
+        else None,
+        roster.provider if descriptor.virtual else None,
+        roster.virtual if descriptor.virtual else None,
+    )
     target.check(library, resolve)
     return target

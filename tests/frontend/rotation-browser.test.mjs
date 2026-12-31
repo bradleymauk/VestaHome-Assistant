@@ -3,6 +3,7 @@ import './library-session.mjs';
 import assert from 'node:assert/strict';
 import {RotationBrowser,ROTATION_BROWSER_PAGE_SIZE} from '../../custom_components/vestahome/frontend/rotation-browser.js';
 import {RotationEditor} from '../../custom_components/vestahome/frontend/rotation-editor.js';
+import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID} from '../../custom_components/vestahome/frontend/note-board-settings.js';
 import {RotationTargetPreview} from '../../custom_components/vestahome/frontend/rotation-target-preview.js';
 import {recordRow} from '../../custom_components/vestahome/frontend/record-row.js';
 import {recordNode,withRecordDom} from './record-test-dom.mjs';
@@ -22,7 +23,6 @@ test('Closing a Rotation menu restores focus only for the original current row',
 for(const product of ['Note','Flagship'])test(`Direct ${product} Rotation recovers the exact lost start reply without resending`,()=>withRecordDom(async()=>{
   const host=recordNode(),status=recordNode();status.dataset.rotationStatus='';host.append(status);
   const target={entry_id:'direct-'+product,name:product,product,publication_mode:'direct',shared_board:id(408)};
-  const note={physicalTarget:target,isDirectPhysical:true,scheduleReady:true};
   const calls=[];
   const hass={user:{id:'rotation-owner',is_admin:true},connection:{connected:true},async callWS(wire){
     const payload=JSON.parse(wire.payload);calls.push(payload);
@@ -30,8 +30,8 @@ for(const product of ['Note','Flagship'])test(`Direct ${product} Rotation recove
     return {payload:JSON.stringify({target_id:target.entry_id,original:{operation:payload.operation,state:'active'}})};
   }};
   const editor=Object.assign(Object.create(RotationEditor.prototype),{
-    owner:{noteLibraryOpener:product==='Note',boardPresentation:{},workspace:{_hass:hass,notePlayground:note,
-      entryId:target.entry_id,capabilities:{boards:[target]},session:{entryId:target.entry_id,canSchedule:true}}},
+    owner:{client:{product},workspace:{_hass:hass,
+      entryId:target.entry_id,capabilities:{boards:[target]},session:{entryId:target.entry_id},selectedBoard:{readiness:{ready:true}}}},
     host,target:{value:target.entry_id},entries:[{},{}],definition:()=>({entries:[{},{}]}),
     run:work=>work(()=>{}),sync(){},
   });
@@ -50,7 +50,7 @@ for(const product of ['Note','Flagship'])test(`Direct ${product} Rotation recove
 
 for(const product of ['Note','Flagship'])test(`Direct ${product} missing original reviews fresh Current twice and never resends`,()=>withRecordDom(async()=>{
   const status=recordNode(),host=recordNode();status.dataset.rotationStatus='';host.append(status);
-  const target={entry_id:'missing-'+product,name:product,publication_mode:'direct'},operation=id(401),calls=[];
+  const target={entry_id:'missing-'+product,name:product,product,publication_mode:'direct'},operation=id(401),calls=[];
   const [rows,columns]=product==='Note'?[3,15]:[6,22];
   const frame={version:1,rows,columns,bits:Array.from({length:rows},()=>Array(columns).fill('Blank'))};
   let changed=true,reads=0;
@@ -65,8 +65,8 @@ for(const product of ['Note','Flagship'])test(`Direct ${product} missing origina
     return {payload:JSON.stringify({target_id:target.entry_id,original:null})};
   }};
   const editor=Object.assign(Object.create(RotationEditor.prototype),{
-    owner:{noteLibraryOpener:product==='Note',boardPresentation:{},workspace:{_hass:hass,entryId:target.entry_id,
-      notePlayground:{physicalTarget:target,isDirectPhysical:true},capabilities:{boards:[target]},values:new Set(['Blank','Heart'])}},
+    owner:{client:{product},workspace:{_hass:hass,entryId:target.entry_id,
+      capabilities:{boards:[target]},values:new Set(['Blank','Heart'])}},
     target:{value:target.entry_id},host,run:work=>work(()=>{}),sync(){},reviewPublication:async value=>{
       assert.deepEqual(value.current,frame);return true;
     },
@@ -80,7 +80,7 @@ for(const product of ['Note','Flagship'])test(`Direct ${product} missing origina
 
 test('Direct Note Stop uses the exact reviewed run and only reads after a lost reply',()=>withRecordDom(async()=>{
   const host=recordNode(),status=recordNode();status.dataset.rotationStatus='';host.append(status);
-  const target={entry_id:'direct-note',name:'Note',publication_mode:'direct'};
+  const target={entry_id:'direct-note',name:'Note',product:'Note',publication_mode:'direct'};
   const operation=id(400),calls=[];
   const hass={user:{id:'stop-owner',is_admin:true},connection:{connected:true},async callWS(wire){
     const payload=JSON.parse(wire.payload);calls.push(payload);
@@ -89,7 +89,7 @@ test('Direct Note Stop uses the exact reviewed run and only reads after a lost r
     return {payload:JSON.stringify({target_id:target.entry_id,original})};
   }};
   const editor=Object.assign(Object.create(RotationEditor.prototype),{
-    owner:{noteLibraryOpener:true,workspace:{_hass:hass,notePlayground:{physicalTarget:target,isDirectPhysical:true}}},
+    owner:{client:{product:'Note'},workspace:{_hass:hass,entryId:target.entry_id,capabilities:{boards:[target]}}},
     host,run:work=>work(()=>{}),sync(){},
   });
   await assert.rejects(editor.stopNativeRotation(),{code:'disconnected'});
@@ -105,18 +105,18 @@ test('Note Rotation admits the selected compatible target and retires a held rep
   const first={entry_id:'note-one',product:'Note',name:'One',publication_mode:'direct'};
   const second={entry_id:'note-two',product:'Note',name:'Two',publication_mode:'direct'};
   const differentMode={entry_id:'note-connected',product:'Note',name:'Connected',publication_mode:'connected',shared_board:id(9)};
-  const physicalTarget=first,calls=[];
+  const calls=[];
   let release;
   const hass={user:{id:'rotation-owner',is_admin:true},connection:{connected:true},callWS(wire){
     calls.push(JSON.parse(wire.payload));return new Promise(resolve=>release=resolve);
   }};
   const editor=Object.assign(Object.create(RotationEditor.prototype),{
-    owner:{noteLibraryOpener:true,workspace:{_hass:hass,capabilities:{note_boards:[first,second,differentMode]},
-      notePlayground:{physicalTarget,isDirectPhysical:true,canPublish:true,available:true}}},
+    owner:{client:{product:'Note'},workspace:{_hass:hass,entryId:first.entry_id,capabilities:{boards:[first,second,differentMode]},
+      notePlayground:{available:true}}},
     target:{value:second.entry_id},
   });
   editor.targetPreview=Object.assign(Object.create(RotationTargetPreview.prototype),{editor});
-  assert.deepEqual(editor.targetPreview.noteChoices(),[first,second]);
+  assert.deepEqual(editor.targetPreview.choices(),[first,second]);
   const captured=editor.nativeRotationRequest(()=>{});
   const reading=captured.request({op:'rotation_active'});
   assert.equal(calls[0].target_id,second.entry_id);
@@ -199,9 +199,8 @@ for(const retire of ['none','original','connection','product'])test(`Note Rotati
   owner.workspace.isConnected=true;
   owner.client.owned=true;
   owner.client.unresolved=true;
-  const note={owned:true,generation:3,unresolved:false};
-  editor.note={changing:false};
-  editor.actionScope={client:note,working:false};
+  const previous=owner.client;
+  const note=owner.client={owned:true,generation:3,unresolved:false,product:'Note'};
   const queue=owner.carouselMutations=new CarouselMutations(()=>browser.sync());
   owner.getCarouselMutations=()=>queue;
   let release;
@@ -209,7 +208,7 @@ for(const retire of ['none','original','connection','product'])test(`Note Rotati
   const [first,second]=items.map(item=>browser.records.get(item.id));
   assert.equal(browser.enqueue(first,'move',()=>{executions.push(first.id);return held;}),true);
   assert.equal(queue.active.client,note);
-  assert.equal(owner.admitsCarouselGesture(owner.client),false);
+  assert.equal(owner.admitsCarouselGesture(previous),false);
   note.pending={phase:'executing',descriptor:{arguments:{identity:first.id}}};
   note.unresolved=true;
   assert.equal(browser.enqueue(second,'delete',()=>{executions.push(second.id);return true;}),true);
@@ -217,7 +216,7 @@ for(const retire of ['none','original','connection','product'])test(`Note Rotati
   note.unresolved=retire==='original';
   note.pending=note.unresolved?{phase:'unknown',descriptor:{arguments:{identity:first.id}}}:null;
   if(retire==='connection')note.generation++;
-  if(retire==='product')editor.actionScope={client:owner.client,working:false};
+  if(retire==='product')owner.client=previous;
   release(true);
   await queue.task;
   assert.deepEqual(executions,retire==='none'?[first.id,second.id]:[first.id]);
@@ -258,19 +257,22 @@ test('Browse leaves original recovery and its announcement to the Library overla
   assert.ok(host.querySelectorAll('[data-rotation-publication]').every(button=>button.disabled));
 }));
 
-test('Rotation publication review leaves the overlay warning until acknowledgment completes',()=>withRecordDom(async()=>{
-  const {editor,items}=fixture(1),status=recordNode('p'),requests=[];
+for(const snapshot of [false,true])test((snapshot?'Snapshot':'Coordinator')+' Rotation review requires the same Current until acknowledgment',()=>withRecordDom(async()=>{
+  const target=snapshot?VIRTUAL_NOTE_PLAYBACK_TARGET_ID:id(72);
+  let revision=1;
+  const {editor,items}=fixture(1,snapshot),status=recordNode('p'),requests=[];
+  editor.product=snapshot?'Note':'Flagship';
   editor.host=recordNode();editor.notice=recordNode();
   status.dataset.rotationStatus='';status.textContent='Publication is not confirmed.';
   editor.notice.append(status);
-  editor.pending={operation:id(71),collection:id(100),target:id(72)};
+  editor.pending={operation:id(71),collection:id(100),target};
   let board=items[0].definition.entries[0].message;
   editor.owner.workspace.values.add('A');
   editor.request=async(op,args)=>{
     requests.push([op,args]);
-    if(op==='target_observed')return {format:1,collection:id(100),target:id(72),message:structuredClone(board)};
-    if(op==='rotation_publish_acknowledge')return {archived:false,publisher:null,acknowledged_slots:0,state:'acknowledged',revision:'5',collection:id(100),target:id(72),operation:id(71)};
-    return {archived:false,publisher:null,acknowledged_slots:0,state:'uncertain',revision:'4',collection:id(100),target:id(72),operation:id(71)};
+    if(op==='target_observed')return {format:1,collection:id(100),target,message:structuredClone(board),...(snapshot?{note:{revision}}:{})};
+    if(op==='rotation_publish_acknowledge')return {archived:false,publisher:null,acknowledged_slots:0,state:'acknowledged',revision:'5',collection:id(100),target,operation:id(71)};
+    return {archived:false,publisher:null,acknowledged_slots:0,state:'uncertain',revision:'4',collection:id(100),target,operation:id(71)};
   };
   editor.sync=()=>{};
   editor.reviewPublication=async()=>false;
@@ -278,7 +280,7 @@ test('Rotation publication review leaves the overlay warning until acknowledgmen
   assert.equal(editor.pending.operation,id(71));
   assert.equal(status.textContent,'Publication is not confirmed.');
   editor.reviewPublication=async()=>{
-    board=structuredClone(board);board.bits[0][0]='A';return true;
+    if(snapshot)revision++;else{board=structuredClone(board);board.bits[0][0]='A';}return true;
   };
   await RotationEditor.prototype.acknowledge.call(editor);
   assert.equal(editor.pending.operation,id(71));
@@ -291,9 +293,9 @@ test('Rotation publication review leaves the overlay warning until acknowledgmen
   assert.equal(status.textContent,'');
   assert.deepEqual(requests,[
     ['rotation_publish_original',{operation:id(71)}],
-    ['target_observed',{target:id(72)}],
+    ['target_observed',{target}],
     ['rotation_publish_original',{operation:id(71)}],
-    ['target_observed',{target:id(72)}],
+    ['target_observed',{target}],
     ['rotation_publish_acknowledge',{operation:id(71),revision:'4',confirmed:true}],
   ]);
 }));
@@ -331,7 +333,7 @@ async function backfillFixture(note=false,count=24){
   for(const item of items){Object.assign(item,{kind:'rotation',deleted_utc:null,private:false,available:true,tags:[],ownership:{private:false}});item.occurrences=item.definition.entries.map(entry=>({id:entry.id,board:entry.board,private:false,synced:true,last_saver:null}));}
   nav.selected=id(3);nav.categories=[{id:id(3)},{id:id(4)}];
   if(note){
-    editor.note={};
+    editor.owner.client.product='Note';
     editor.product='Note';
     editor.render=()=>{};
   }

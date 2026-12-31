@@ -1,7 +1,7 @@
 {
   "version": 1,
   "source_repository": "https://github.com/bradleymauk/VestaHome.git",
-  "revision": "d2a27abbf867fbc53c91d5651ac595b251c56e4f",
+  "revision": "60e5c2ecb49344cae066e1d3f5ab542ddbdc8078",
   "files": {
     "spec/owned-merge-metadata-v2.json": "e3da1a10792fc32f114d6f394444e83f09465b5d5d9a54d985670520cc1c98ac",
     "spec/test-vectors/owned-merge-names-v1.json": "83e62bb514fcb2de4b17b45872e367e88837d958a34fc9572c6103e270f0535d",

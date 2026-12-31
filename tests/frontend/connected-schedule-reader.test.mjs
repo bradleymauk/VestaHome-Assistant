@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {ScheduleClient,connectedScheduleOwnership,filterConnectedNoteSchedules} from '../../custom_components/vestahome/frontend/schedule-panel.js';
+import {ScheduleClient,connectedScheduleOwnership} from '../../custom_components/vestahome/frontend/schedule-panel.js';
 import {ConnectedScheduleReader,connectedScheduleRow} from '../../custom_components/vestahome/frontend/connected-schedule-reader.js';
 import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID} from '../../custom_components/vestahome/frontend/note-board-settings.js';
 
@@ -158,17 +158,6 @@ for(const redact of [false,true])test(redact
   if(redact)await assert.rejects(preview,{code:'connected_schedules_unavailable'});
   else assert.deepEqual((await preview).message,message());
   assert.equal(state.frames.filter(frame=>frame.op==='schedule_get').length,1);
-});
-
-test('Note Manage Rotation projection retains authorized timing placeholders and excludes other schedules',()=>{
-  const note={...row(),target_id:VIRTUAL_NOTE_PLAYBACK_TARGET_ID,content_kind:'rotation'};
-  const timing={...row(true),target_id:VIRTUAL_NOTE_PLAYBACK_TARGET_ID};
-  const page={state:'ready',connected:true,entries:[row(),note,timing],targets:[{id:collection}],generation:'1'};
-  const projected=filterConnectedNoteSchedules(page);
-  assert.deepEqual(projected.entries,[note,timing]);
-  assert.deepEqual(projected.targets,[]);
-  assert.equal(projected.generation,page.generation);
-  assert.deepEqual(filterConnectedNoteSchedules({...page,connected:false}).entries,[]);
 });
 
 for(const op of ['schedules','schedule_get'])test('Retired Schedule '+op+' cannot verify or replace the current scope',async()=>{

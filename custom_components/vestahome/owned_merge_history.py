@@ -43,44 +43,21 @@ def captured_target_name(label):
     return name
 
 
-def restore_captured_target_names(connection, summaries):
-    """Recover names from the exact import origin for previously imported rows."""
-    missing = {
-        summary.identity
-        for summary in summaries
-        if summary.source == "unknown" and summary.target_name == "Unknown board"
-    }
-    if not missing:
-        return summaries
-    placeholders = ",".join("?" for _ in missing)
-    names = dict(
-        connection.execute(
-            "SELECT canonical,name FROM owned_merge_origins "
-            f"WHERE kind='history' AND canonical IN ({placeholders})",
-            tuple(missing),
-        )
-    )
+def captured_details(merge, summaries, actors):
+    """Reuse verified origins. An explicitly unknown importer outranks inferred attribution."""
+    _, origins, _ = merge
+    retained = {row.identity for row in summaries}
+    names = {}
+    for _, kind, _, canonical, name, author in origins:
+        if kind == "history" and canonical in retained:
+            names[canonical] = name
+            actors.setdefault(canonical, author)
     return tuple(
-        replace(summary, target_name=captured_target_name(names[summary.identity]))
-        if summary.identity in missing and summary.identity in names
-        else summary
-        for summary in summaries
+        replace(row, target_name=captured_target_name(names[row.identity]))
+        if row.source == "unknown" and row.target_name == "Unknown board" and row.identity in names
+        else row
+        for row in summaries
     )
-
-
-def authors(repository):
-    def read(connection, _state):
-        from .history_repository import note_history_authors
-
-        recorded = dict(
-            connection.execute(
-                "SELECT canonical,author FROM owned_merge_origins WHERE kind='history'"
-            )
-        )
-        recorded.update(note_history_authors(connection))
-        return recorded
-
-    return repository._run(read)
 
 
 def _read_origin(connection, access, request):
@@ -116,15 +93,6 @@ def execute(host, access, request, before_commit):
     from .history_repository import insert_history_entry
 
     write = request["op"] in {"merge_apply", "merge_resolve"}
-
-    try:
-        owner = host.library.service._history_owner()
-        repository = getattr(owner, "repository", owner)
-        repository.list_metadata()
-    except HistoryError:
-        if request["op"] == "merge_original":
-            return None
-        raise LibraryError("history_unavailable") from None
 
     def operation(connection, state):
         if not write:
@@ -179,8 +147,11 @@ def execute(host, access, request, before_commit):
         access.check()
         before_commit()
 
-    return repository._run(
-        operation,
-        write=write,
-        before_commit=commit if write else None,
-    )
+    try:
+        owner = host.library.service._history_owner()
+        repository = getattr(owner, "repository", owner)
+        return repository._run(operation, write=write, before_commit=commit if write else None)
+    except HistoryError:
+        if request["op"] == "merge_original":
+            return None
+        raise LibraryError("history_unavailable") from None

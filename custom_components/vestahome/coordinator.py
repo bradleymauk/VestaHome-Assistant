@@ -234,7 +234,7 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage 
             )
         scheduler = getattr(self._library_owner, "scheduler", None)
         native = getattr(scheduler, "native_rotations", None)
-        if native is not None and scheduler.direct_note_allowed():
+        if native is not None:
             return await native.publish_single(
                 self._action_target,
                 self,

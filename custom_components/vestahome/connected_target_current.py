@@ -2,15 +2,9 @@
 
 from functools import partial
 
-from .domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
 from .domain.library import LibraryError
 from .domain.message import LogicalMessage, NoteMessage
-from .execution_targets import (
-    capture,
-    publication_visibility_stamp,
-    review_virtual_note_target,
-    target_visibility_is_current,
-)
+from .execution_targets import TargetPurpose, VirtualNoteExecutionTarget, capture_target
 
 
 async def read(host, access, request, admission, register_check):
@@ -37,12 +31,10 @@ async def read(host, access, request, admission, register_check):
         admitted()
 
     await check()
-    identity = request["target"]
     refresh = request["op"] == "target_current" and "operation" not in request
+    target, binding = await _capture_current(host, request, admitted, refresh=refresh)
     observation = None
-    if identity == VIRTUAL_NOTE_PLAYBACK_TARGET_ID:
-        target = review_virtual_note_target(library, identity, presentation=True)
-        binding = partial(target.check, library, None)
+    if isinstance(target, VirtualNoteExecutionTarget):
         recovering = "operation" in request and await host.publications.has_recovery_binding(
             access, request
         )
@@ -52,7 +44,6 @@ async def read(host, access, request, admission, register_check):
         if refresh:
             observation = target.owner.observation
     else:
-        target, binding = await _coordinator(host, request, admitted, refresh=refresh)
         frame, metadata = target.coordinator.data, {}
 
     # Both virtual transports can advance while the closing binding read is on
@@ -109,17 +100,25 @@ async def _note_frame(target, recovering, binding):
     return NoteMessage.from_data(snapshot["frame"]), {"note": note}
 
 
-async def _coordinator(host, request, admission, *, refresh):
+async def _capture_current(host, request, admission, *, refresh):
     library = host.library
-    if library.shared_settings is None:
-        loader = getattr(library, "connected_board_settings", None)
-        if loader is None or await loader.load_existing() is None:
-            raise LibraryError("shared_settings_unavailable")
-    settings, participant = library.shared_settings, library.board_provisioning
-    resolve = host.publications.resolve
-    if participant is None or resolve is None:
-        raise LibraryError("publication_target_unavailable")
     identity = request["target"]
+    resolve = host.publications.resolve
+    settings = epoch = profile = None
+
+    async def initial_document():
+        nonlocal settings, epoch, profile
+        if library.shared_settings is None:
+            loader = getattr(library, "connected_board_settings", None)
+            if loader is None or await loader.load_existing() is None:
+                raise LibraryError("shared_settings_unavailable")
+        settings = library.shared_settings
+        epoch = settings.host.execution_epoch
+        participant = library.board_provisioning
+        document, profile = await read_profile()
+        if library.board_provisioning is not participant:
+            raise LibraryError("publication_target_unavailable")
+        return document
 
     async def read_profile():
         value = await settings.host.read(admission)
@@ -129,25 +128,22 @@ async def _coordinator(host, request, admission, *, refresh):
         row = next((b for b in document.get("boards", ()) if b["board"] == identity), None)
         return document, row
 
-    epoch = settings.host.execution_epoch
-    document, profile = await read_profile()
-    binding = participant.host.current_bindings()
-    product = profile["device_type"] if profile is not None else "Flagship"
-    target = capture(library, document, binding, identity, resolve, product=product)
-    stamp = publication_visibility_stamp(library, target.native)
+    target = await capture_target(
+        library, identity, resolve, purpose=TargetPurpose.CURRENT, read_document=initial_document
+    )
+    if isinstance(target, VirtualNoteExecutionTarget):
+        return target, partial(target.check, library, resolve)
 
     def check_binding():
         if (
             library.shared_settings is not settings
-            or library.board_provisioning is not participant
             or settings.host.closed
             or settings.host.paused
             or settings.host.execution_epoch != epoch
             or host.publications.resolve is not resolve
-            or not target_visibility_is_current(library, target.native, stamp)
         ):
             raise LibraryError("publication_target_unavailable")
-        target.check_current_binding(library, resolve, participant.host.current_bindings())
+        target.check_current_binding(library, resolve)
 
     check_binding()
     if refresh:

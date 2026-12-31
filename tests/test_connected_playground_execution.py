@@ -165,6 +165,7 @@ class ConnectedPlaygroundExecutionTests(ConnectedLibraryFixture, unittest.Isolat
             confirmed=False,
         )
         self.assertEqual(result["state"], "running")
+        await self.check_publication_readback("alice", result, rotation=True)
         self.assertEqual((await self.library.service.async_get_playground()).revision, 1)
         ticks[0] = 5 * TICKS_PER_MINUTE
         await rotations.tick()

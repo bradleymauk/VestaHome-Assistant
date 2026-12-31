@@ -14,10 +14,10 @@ STATE = (
     "digest TEXT NOT NULL CHECK(length(digest)=64)) STRICT"
 )
 
-NOTE_OCCURRENCE = f"target_id='{VIRTUAL_NOTE_PLAYBACK_TARGET_ID}' AND content_kind='board'"
-ORDINARY_OCCURRENCE = f"NOT ({NOTE_OCCURRENCE})"
-ORDINARY_ORIGINAL = "target_id IS NULL"
-NOTE_ORIGINAL = f"target_id='{VIRTUAL_NOTE_PLAYBACK_TARGET_ID}'"
+TARGET_OCCURRENCE = "journal_scope='target'"
+EXECUTOR_OCCURRENCE = "journal_scope='executor'"
+EXECUTOR_ORIGINAL = "target_id IS NULL"
+TARGET_ORIGINAL = "target_id IS NOT NULL"
 
 DEFINITIONS = (
     "CREATE TABLE schedule_definitions (id TEXT PRIMARY KEY CHECK(length(id)=64), "
@@ -25,7 +25,8 @@ DEFINITIONS = (
 )
 OCCURRENCES = (
     "CREATE TABLE schedule_occurrences (id TEXT PRIMARY KEY, position INTEGER NOT NULL "
-    "CHECK(position>=0), target_id TEXT NOT NULL, local_time TEXT NOT NULL, "
+    "CHECK(position>=0), journal_scope TEXT NOT NULL CHECK(journal_scope IN ('target','executor')), "
+    "target_id TEXT NOT NULL, local_time TEXT NOT NULL, "
     "occurrence_state TEXT NOT NULL CHECK(occurrence_state IN ('active','paused','claimed','missed','uncertain')), "
     "content_kind TEXT NOT NULL CHECK(content_kind IN ('board','rotation')), "
     "definition_id TEXT NOT NULL REFERENCES schedule_definitions(id), "
@@ -44,12 +45,11 @@ SCHEMA_OBJECTS = {
     "schedule_occurrences": OCCURRENCES,
     "schedule_originals": ORIGINALS,
     "schedule_due": (
-        "CREATE INDEX schedule_due ON schedule_occurrences(occurrence_state,local_time) "
-        f"WHERE {ORDINARY_OCCURRENCE}"
+        "CREATE INDEX schedule_due ON schedule_occurrences(journal_scope,occurrence_state,local_time)"
     ),
     "schedule_rotation_sources": (
         "CREATE INDEX schedule_rotation_sources ON schedule_occurrences(occurrence_state) "
-        f"WHERE {ORDINARY_OCCURRENCE} AND content_kind='rotation'"
+        f"WHERE {EXECUTOR_OCCURRENCE} AND content_kind='rotation'"
     ),
     "schedule_reservations": (
         "CREATE INDEX schedule_reservations ON schedule_occurrences(target_id,occurrence_state)"

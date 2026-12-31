@@ -427,10 +427,10 @@ class BoardSetupTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(result["step_id"], "activated")
             flow.async_create_entry.assert_not_called()
-            result = await flow.async_step_activated({"confirm": True})
+            result = await flow.async_step_activated({"action": "verify"})
             self.assertEqual(result["errors"], {"base": "cannot_connect"})
             self.assertEqual(flow._generated.api_key, "new-synthetic-key")
-            result = await flow.async_step_activated({"confirm": True})
+            result = await flow.async_step_activated({"action": "verify"})
         self.assertEqual(result["title"], "Studio")
         self.assertEqual(
             result["data"],

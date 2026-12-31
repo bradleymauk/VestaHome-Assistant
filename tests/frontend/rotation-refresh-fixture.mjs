@@ -47,6 +47,7 @@ export async function refreshFixture({browsing=false,active=true}={}){
     const request=JSON.parse(command.payload);state.requests.push(request);await state.hook?.(request);
     let result;
     switch(request.op){
+      case 'target_observed':result={format:1,collection:state.collection,target:request.target,message:structuredClone(message)};break;
       case 'targets_activate':result={format:1,collection:state.collection,targets:[{id:refreshId(200),name:'Playground',special_bit:'Heart'}]};break;
       case 'policy':result={collection:state.collection,generation:state.generation,policy_revision:state.revision,group:null,role:null,aliases:{},move_floors:state.moveFloors};break;
       case 'library_peer_delta':{

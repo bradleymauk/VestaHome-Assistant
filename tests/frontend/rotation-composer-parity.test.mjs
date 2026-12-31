@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {withRecordDom,recordNode} from './record-test-dom.mjs';
 import {RotationComposerLayout} from '../../custom_components/vestahome/frontend/rotation-composer-layout.js';
 import {RotationTargetPreview} from '../../custom_components/vestahome/frontend/rotation-target-preview.js';
-import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID} from '../../custom_components/vestahome/frontend/note-board-settings.js';
+import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from '../../custom_components/vestahome/frontend/note-board-settings.js';
 import {ROTATION_LABELS} from '../../custom_components/vestahome/frontend/board-labels.js';
 import {RotationEditor} from '../../custom_components/vestahome/frontend/rotation-editor.js';
 import {RotationCarousel} from '../../custom_components/vestahome/frontend/rotation-components.js';
@@ -121,10 +121,7 @@ test('A full editor sync keeps Clear hidden for an empty draft on either product
     const {editor,layout,fields}=composer(document);
     Object.assign(editor,{addCurrent:recordNode('button'),tab:recordNode('button'),savedSelect:recordNode('select'),rotationsNav:recordNode('details')});
     editor.owner.client.owned=true;
-    if(product==='Note'){
-      editor.owner.noteLibraryOpener={};
-      editor.owner.boardPresentation={client:editor.owner.client,selected:new Set()};
-    }
+    editor.owner.client.product=product;
     const detail=recordNode();detail.className='library-detail';editor.owner.library.append(detail);
     for(const name of ['check-original-publication','acknowledge','rotation-status']){
       const button=recordNode('button');button.setAttribute('data-'+name,'');editor.host.append(button);
@@ -141,8 +138,7 @@ test('A full editor sync keeps Clear hidden for an empty draft on either product
     assert.equal(layout.clear.hidden,false);
     editor.resetDraft();editor.sync();assert.equal(layout.clear.hidden,true);
     const workspace=editor.owner.workspace;
-    if(product==='Note')workspace.notePlayground={isDirectPhysical:true};
-    else {workspace.entryId='physical';workspace.capabilities={boards:[{entry_id:'physical',publication_mode:'direct'}]};}
+    workspace.entryId='physical';workspace.capabilities={boards:[{entry_id:'physical',product,publication_mode:'direct'}]};
     timing.value='10';editor.sync();
     assert.equal(layout.clear.hidden,true,'Direct mode has no Library reset');
   }
@@ -204,7 +200,7 @@ test('Browse inline scheduling captures the saved definition and rejects changed
     const editor=Object.assign(Object.create(RotationEditor.prototype),{host,active:true,entries:[],rotationsNav:{open:true},savedSelect:{value:row.id},target:{value:'board'},scheduleMode:true,
       owner:{workspace:{schedulePanel:panel}},layout:{scheduleTiming:{local:{value:'2026-11-21T12:00',reportValidity:()=>true},repeat:{value:'once'}}},browser:{records:new Map([[row.id,row]]),current:value=>value===row,authorized:()=>true},
       run:action=>action(()=>{}),async activateTarget(){if(mode==='selection')this.savedSelect.value='other';if(mode==='definition')row.definition.frequency_minutes=20;return 'board';},definition(){assert.fail('Browse cannot schedule the hidden draft.');}});
-    Object.assign(editor.owner.workspace,{entryId:'native',session:{entryId:'native',canSchedule:true},
+    Object.assign(editor.owner.workspace,{entryId:'native',session:{entryId:'native'},selectedBoard:{readiness:{ready:true}},
       capabilities:{boards:[{entry_id:'native',shared_board:'board'}]}});
     editor.targetPreview=Object.assign(Object.create(RotationTargetPreview.prototype),{editor});
     if(mode==='valid'){await editor.schedule(row);assert.equal(sent.length,1);assert.deepEqual(sent[0].message.definition,row.definition);assert.notEqual(sent[0].message.definition,row.definition);}
@@ -248,31 +244,34 @@ test('Zero/one-occurrence actions and the Color Field source are refused before 
 
 function targetFixture(document){
   const library=recordNode('dialog');library.open=true;const label=recordNode('label'),target=recordNode('select');target.append(new Option('Alpha',id(1)),new Option('Beta',id(2)));target.value=id(1);label.append(target);library.append(label);const painted=[],calls=[],workspace={entryId:'native-a',capabilities:{boards:[{entry_id:'native-a',shared_board:id(1),name:'Alpha'},{entry_id:'native-b',shared_board:id(2),name:'Beta'}]},session:{entryId:'native-a',ready:true,state:{current:{board:'A'},stale:false}},picker:{value:'native-a'}};
-  workspace.selectFlagshipTarget=async target=>{calls.push(target);workspace.entryId=target;workspace.session.entryId=target;workspace.session.state={current:{board:target},stale:false};};
+  workspace.session.state.read_success=true;
   const editor={active:true,target,owner:{workspace,library,board:(_host,message)=>painted.push(message)}};const preview=new RotationTargetPreview(editor);return {editor,preview,workspace,painted,calls};
 }
 
-test('A selected alternate Note reads independently and discards a retired target or authority',async()=>{
-  for(const retire of ['none','selection','visibility','authority']){
-    const read=Promise.withResolvers(),bits=Array(45).fill('A');
+for(const product of ['Note','Flagship'])test(product+' alternate Rotation stream leaves editor selection alone and discards retired reads',async()=>{
+  const note=product==='Note',rows=note?3:6,columns=note?15:22;
+  for(const retire of ['none','selection','visibility','authority','binding']){
+    const read=Promise.withResolvers(),bits=Array(rows*columns).fill('A');
     let disposed=0;
     const connection={addEventListener(){},removeEventListener(){},async subscribeMessage(update){
       await read.promise;
-      update({sequence:1,state:{current:{version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('A'))},
+      update({sequence:1,state:{current:{version:1,rows,columns,bits:Array.from({length:rows},()=>Array(columns).fill('A'))},
         read_success:true,stale:false,publish_status:'idle',readback_status:'idle'}});
       return ()=>disposed++;
     }};
-    const workspace={_hass:{connection,user:{id:'alice'}},values:new Set(bits),notePlayground:{physicalTarget:{entry_id:'active'}}};
-    let selected={entry_id:'alternate'};
-    const editor={active:true,epoch:1,targetSelectionRevision:1,target:{value:'alternate'},
+    const workspace={_hass:{connection,user:{id:'alice'}},values:new Set(bits),entryId:'active',session:{entryId:'active'}};
+    let selected={entry_id:'alternate',product};
+    const editor={note,product,active:true,epoch:1,targetSelectionRevision:1,target:{value:'alternate'},
       owner:{workspace,library:{open:true}},syncObservation(){}};
-    const preview=Object.assign(Object.create(RotationTargetPreview.prototype),{editor,update(){},selectedNote:()=>selected});
-    const pending=preview.observeNoteSelection();
+    const preview=Object.assign(Object.create(RotationTargetPreview.prototype),{editor,update(){},native:()=>selected});
+    const pending=preview.select(()=>{});
     if(retire==='selection')editor.targetSelectionRevision++;
     if(retire==='visibility')selected=null;
+    if(retire==='binding')selected.shared_board='rebound';
     if(retire==='authority')workspace._hass={...workspace._hass,user:{id:'bob'}};
     read.resolve();await pending;
-    assert.deepEqual(preview.noteObservation?.snapshot?.bits,retire==='none'?bits:undefined);
+    assert.deepEqual(preview.observation?.session.state?.current.bits.flat(),retire==='none'?bits:undefined);
+    assert.equal(workspace.entryId,'active');assert.equal(workspace.session.entryId,'active');
     assert.equal(disposed,retire==='none'?0:1);
     preview.retireObservation();assert.equal(disposed,1);
   }
@@ -287,16 +286,32 @@ test('One hundred editor retire/reopen cycles clear drag state and reject late d
   assert.equal(disposed,100);
 }));
 
-test('Live target uses exact trusted IDs and the existing main selector/session without new polling',()=>withRecordDom(async document=>{
-  const {editor,preview,workspace,painted,calls}=targetFixture(document);preview.update();assert.equal(painted.at(-1),workspace.session.state.current);assert.equal(preview.dot.dataset.state,'connected');
-  editor.target.value=id(2);preview.selecting=true;await preview.select(()=>{});preview.selecting=false;assert.deepEqual(calls,['native-b']);assert.equal(preview.name.textContent,'Beta');workspace.entryId='native-a';preview.update();assert.equal(editor.target.value,id(1));assert.equal(calls.length,1);
+for(const product of ['Flagship','Note'])test(product+' Rotation borrows only the selected stream, independently of a retained renderer',()=>withRecordDom(async document=>{
+  const {editor,preview,workspace,painted}=targetFixture(document);
+  editor.product=product;editor.note=product==='Note';
+  const [a,b]=workspace.capabilities.boards;
+  a.product=b.product=product;
+  workspace.selectedBoard={bound:a,readiness:{ready:true}};
+  workspace.notePlayground={snapshot:{visible:true,bits:Array(45).fill('B')}};
+  workspace._hass={connection:{connected:true,subscribeMessage(){assert.fail('unexpected subscription');}}};
+  const [rows,columns]=editor.note?[3,15]:[6,22];
+  workspace.session.state={read_success:true,current:{version:1,rows,columns,bits:Array.from({length:rows},()=>Array(columns).fill('A'))}};
+  preview.populate();preview.update();
+  assert.equal(editor.target.value,id(1));assert.equal(preview.usesEditorPreview(a),true);
+  assert.equal(preview.usesEditorPreview(b),false);
+  assert.equal(painted.at(-1),workspace.session.state.current);assert.equal(preview.dot.dataset.state,'connected');
+  await preview.select(()=>{});assert.equal(preview.observation,null);assert.equal(preview.name.textContent,'Alpha');
+  editor.target.value=id(2);preview.update();
+  assert.equal(editor.target.value,id(2));assert.equal(preview.dot.dataset.state,'unavailable');
+  assert.equal(workspace.entryId,'native-a');
 }));
 
 for(const note of [false,true])test(`${note?'Note':'Flagship'} virtual Rotation preview and accessible status agree across reconnect`,()=>withRecordDom(document=>{
   const {editor,preview,workspace,painted}=targetFixture(document);
   if(note){
-    editor.note=true;
-    workspace.notePlayground={snapshot:{visible:true,bits:Array(45).fill('A'),revision:1}};
+    editor.note=true;editor.product='Note';
+    workspace.entryId=VIRTUAL_NOTE_WORKSPACE_TARGET_ID;
+    workspace.notePlayground={canBrowse:true,get visibleSnapshot(){return this.snapshot;},snapshot:{visible:true,bits:Array(45).fill('A'),revision:1}};
     editor.target.value=VIRTUAL_NOTE_PLAYBACK_TARGET_ID;
   }else workspace.capabilities.boards[0].virtual=true;
   for(const connected of [true,false,true]){
@@ -340,7 +355,8 @@ test('Unmapped/ambiguous targets, stale sessions and closing clear live captures
 }));
 
 test('Retiring the editor during main-target selection prevents a late preview paint',()=>withRecordDom(async document=>{
-  const {editor,preview,workspace,painted}=targetFixture(document);let release;workspace.selectFlagshipTarget=()=>new Promise(resolve=>release=resolve);editor.target.value=id(2);preview.selecting=true;const pending=preview.select(()=>{if(!editor.active)throw Error('retired');});editor.active=false;release();await assert.rejects(pending,/retired/);assert.equal(painted.length,0);
+  const {editor,preview,workspace,painted}=targetFixture(document);
+  let release;workspace._hass={connection:{addEventListener(){},removeEventListener(){},subscribeMessage:()=>new Promise(resolve=>release=resolve)}};editor.target.value=id(2);preview.selecting=true;const pending=preview.select(()=>{if(!editor.active)throw Error('retired');});editor.active=false;release();await assert.rejects(pending,/retired/);assert.equal(painted.length,0);
 }));
 
 test('Native target identity refresh updates stale selection keys without reconnecting or publishing',()=>withRecordDom(document=>{

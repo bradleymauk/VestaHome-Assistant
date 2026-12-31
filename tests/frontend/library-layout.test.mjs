@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {LIBRARY_RAIL,libraryRailWidth,libraryRailPreference,blankLibraryMessage,installLibraryLayout,installSaveCategoryAction,installCategoryAddOption,SAVE_CATEGORY_ADD,libraryDragPreview,reconcileCategoryRows} from '../../custom_components/vestahome/frontend/library-layout.js';
 import {recordNode} from './record-test-dom.mjs';
 import {LibraryPanel} from '../../custom_components/vestahome/frontend/library-panel.js';
+import {LibraryNavigation} from '../../custom_components/vestahome/frontend/library-navigation.js';
 import {libraryEmptyText} from '../../custom_components/vestahome/frontend/library-board-rows.js';
 import {styles} from '../../custom_components/vestahome/frontend/styles.js';
 
@@ -172,6 +173,44 @@ async function shell(action) {
   } finally {if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
 }
 
+test('Saved and Deleted keep the inset list mounted while switching and never expose the previous contents',()=>shell(async value=>{
+  const {root,content,sidebar,layout,utilities,detail}=value;
+  const list=node(),category=node(),status=node(),previous=node(),add=node();
+  list.append(previous);content.append(list);sidebar.append(utilities,add);
+  sidebar.querySelector=key=>key==='[data-add-category]'?add:null;
+  root.querySelector=key=>key==='[data-items]'?list:key==='[data-category]'?category:key==='[data-status]'?status:detail;
+  root.open=true;root.dataset.deletedCategories='true';
+  const writes=[],carousel={hidden:true},prev={disabled:true},next={disabled:true};
+  const nav=new LibraryNavigation({get view(){return root.dataset.libraryView;},surface:{querySelector:key=>({
+    '[data-items]':list,'[data-carousel]':carousel,'[data-carousel-prev]':prev,'[data-carousel-next]':next,
+  })[key]}});
+  layout.style.setProperty=(key,v)=>writes.push([key,v]);
+  const controller=installLibraryLayout(root,layout,sidebar,content,{onResize:()=>nav.syncCarouselButtons()});
+  controller.view('boards');writes.length=0;
+  let measurements=0;
+  Object.defineProperty(list,'clientWidth',{get(){measurements++;return 120;}});
+  const panel=Object.assign(Object.create(LibraryPanel.prototype),{library:root,workspace:{isConnected:true},
+    client:{},view:'boards',libraryLayout:controller,run:(_dialog,read)=>read(()=>{})});
+  let reads=0;
+  for(const view of ['saved','deleted','saved']){
+    const held=Promise.withResolvers(),rows=[...list.children];
+    panel.navigateLibraryItems=async()=>{reads++;await held.promise;list.replaceChildren(node());controller.view(view);};
+    const opening=panel.switchLibraryView(view),before=reads;
+    assert.equal(root.dataset.librarySwitching,'true');assert.equal(root.dataset.libraryView,view);
+    assert.equal(content.children[0],list);assert.deepEqual(list.children,rows);
+    panel.activateLibraryTab({dataset:{view}},true);assert.equal(reads,before);
+    held.resolve();await opening;
+    assert.equal(root.dataset.librarySwitching,undefined);assert.equal(content.children[0],list);
+    const current=list.children[0];list.scrollTop=82;current.focus();
+    panel.activateLibraryTab({dataset:{view}},true);
+    assert.equal(list.children[0],current);assert.equal(current.focused,true);assert.equal(list.scrollTop,82);
+  }
+  assert.equal(reads,3);assert.deepEqual(writes,[]);assert.equal(measurements,0);
+  assert.equal(carousel.hidden,true);assert.equal(prev.disabled,true);assert.equal(next.disabled,true);
+  assert.match(styles,/data-library-switching="true"\] :is\(\[data-items\],\.library-record-rotation-list\)>\*[^{}]*\{visibility:hidden/);
+  assert.doesNotMatch(styles,/data-library-switching="true"\] :is\(\[data-items\],\[data-detail\]/);
+}));
+
 test('Category divider uses WPF bounds and protects the available board width',()=>{
   assert.deepEqual(LIBRARY_RAIL,{minimum:130,maximum:360,initial:170});
   assert.equal(libraryRailWidth(NaN),170);assert.equal(libraryRailWidth(-500),130);assert.equal(libraryRailWidth(10000),360);
@@ -270,11 +309,13 @@ test('Resize clamps rendered width without saving it, restores preferred width, 
     value.layout.getBoundingClientRect=()=>({width:500});retired();assert.equal(controller.width(),300);callback();assert.equal(controller.width(),160);
   }finally{if(previous===undefined)delete globalThis.ResizeObserver;else globalThis.ResizeObserver=previous;}
 }));
-test('Dragging exposes new-category utilities and restores their state on drop/close',()=>shell(async value=>{
-  const controller=installLibraryLayout(value.root,value.layout,value.sidebar,value.content);value.utilities.open=false;
-  value.root.listeners.get('dragstart')({target:{closest:()=>node()}});assert.equal(value.utilities.open,true);assert(value.root.classList.contains('library-dragging'));
-  value.root.listeners.get('drop')();assert.equal(value.utilities.open,false);
-  value.root.listeners.get('dragstart')({target:{closest:()=>node()}});controller.retire();assert.equal(value.utilities.open,false);
+test('Dragging highlights the category drop target until drop or close',()=>shell(async value=>{
+  const controller=installLibraryLayout(value.root,value.layout,value.sidebar,value.content);
+  for(const finish of [value.root.listeners.get('drop'),controller.retire]){
+    value.root.listeners.get('dragstart')({target:{closest:()=>node()}});
+    assert.equal(value.root.classList.contains('library-dragging'),true);
+    finish();assert.equal(value.root.classList.contains('library-dragging'),false);
+  }
 }));
 test('Shared shell keeps fixed geometry, scopes it to the main Library, and keeps secondary category dialogs compact',()=>shell(async value=>{
   const controller=installLibraryLayout(value.root,value.layout,value.sidebar,value.content);const css=value.root.children.at(-1).textContent;

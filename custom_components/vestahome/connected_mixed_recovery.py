@@ -1,7 +1,6 @@
 """Atomic Board and Template recovery using the connected Library receipt."""
 
 import json
-from contextlib import nullcontext
 
 from . import library_receipts, template_store, template_wire
 from .connected_library_commands import ConnectedCommands
@@ -126,7 +125,7 @@ def dispatch(repository, authority, actor, request, before_commit):
         )
         return library_receipts.decode_result(payload)
 
-    with repository.note_scope() if product == "Note" else nullcontext():
+    with repository.board_scope(product):
         if reserved is not None:
             result, _ = repository._transaction(original, access=access)
             if result is not None or op == "mixed_reconcile":

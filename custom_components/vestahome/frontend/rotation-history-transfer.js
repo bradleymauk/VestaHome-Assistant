@@ -9,7 +9,7 @@ export class RotationHistoryTransfer{
     const editor=this.editor,owner=editor.owner;
     current();
     const opened=!owner.library.open,wasActive=editor.active;
-    const available=()=>(!product||editor.product===product)&&!(editor.client??owner.client).unresolved&&!editor.pending;
+    const available=()=>(!product||editor.product===product)&&!owner.client.unresolved&&!editor.pending;
     if(owner.working||((!opened||!openLibrary)&&!available()))return false;
     let adopted=false,session=null;
     try{
@@ -19,9 +19,9 @@ export class RotationHistoryTransfer{
         await opening;
       }else session=owner.librarySession;
       current();
-      if(!owner.library.open||!(editor.client??owner.client).owned||!available()||owner.working)return false;
+      if(!owner.library.open||!owner.client.owned||!available()||owner.working)return false;
       if(!editor.active)await editor.open();current();
-      if(!editor.active||owner.working||(editor.client??owner.client).unresolved)return false;
+      if(!editor.active||owner.working||owner.client.unresolved)return false;
       let failure;
       await editor.run(async valid=>{
         const check=()=>{valid();current();if(session!==owner.librarySession||!available())throw new Error('Rotation draft is unavailable.');};
@@ -33,13 +33,13 @@ export class RotationHistoryTransfer{
             if(decision==='save'&&!await editor.draftReview.save(check))return;
             check();snapshot=editor.draftSnapshot();
           }
-          const policy=await (editor.client??owner.client).ownedPolicy();check();
+          const policy=await owner.client.ownedPolicy();check();
           const captured=await read(check,policy);check();validateRotation(captured.definition,owner.workspace.values,editor.product);
           // A Saved copy is detached from its source revision, but still inherits its privacy and tags.
           const copying=copySaved||preserveSavedIdentity&&captured.can_edit!==true;
           if(copying&&(typeof captured.private!=='boolean'||!Array.isArray(captured.tags)))throw new Error('Rotation Library changed.');
-          await (editor.client??owner.client).validateRotationSources(captured.definition.entries.map(entry=>entry.board),policy,check);check();
-          const after=await (editor.client??owner.client).ownedPolicy();check();
+          await owner.client.validateRotationSources(captured.definition.entries.map(entry=>entry.board),policy,check);check();
+          const after=await owner.client.ownedPolicy();check();
           if(policy.collection!==after.collection||policy.policy_revision!==after.policy_revision||policy.generation!==after.generation||snapshot!==editor.draftSnapshot())throw new Error('Rotation Library changed.');
           const field=selector=>editor.host.querySelector(selector)||editor.layout?.footer.querySelector(selector),name=field('[data-rotation-name]'),frequency=field('[data-frequency]'),duration=field('[data-duration]');
           if(!name||!frequency||!duration)throw new Error('Rotation editor is unavailable.');

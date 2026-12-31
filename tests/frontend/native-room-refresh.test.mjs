@@ -19,7 +19,7 @@ test('Both products adopt room changes immediately and an older reply cannot rev
  const flagship={entry_id:'virtual',area_id:'old'},note={entry_id:'physical',product:'Note',area_id:'old'};
  const before=settings('old');before.boards.push({...before.boards[0],...note,virtual:false,device_id:'note'});
  let calls=0;
- const workspace={isConnected:true,capabilities:{boards:[flagship],note_boards:[note]},boardSettings:before,
+ const workspace={isConnected:true,capabilities:{boards:[flagship,note]},boardSettings:before,
   hass:{connection:{},user:{id:'admin',is_admin:true},callWS:()=>++calls===1?first.promise:second.promise},
   updatePicker:()=>seen.push([flagship.area_id,note.area_id]),settingsPanel:{boards:{updateMetadata:value=>applied.push(value)}}};
  const refresh=new NativeRoomRefresh(workspace);

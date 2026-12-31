@@ -15,11 +15,9 @@ from .domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
 from .domain.history import NOTE_HISTORY_TARGET
 from .domain.library import LibraryError
 from .domain.publication import PublicationOutcome
-from .execution_targets import publication_visible
 from .native_action_result import CAPTURE
 from .publication_author import ASSISTANT_ACTOR, assistant_group
 from .publish_action_dispatch import ACTION_ORIGIN
-from .target_roster import capture_roster
 
 SERVICES = {"publish_saved_board", "start_rotation", "stop_rotation", "refresh_board"}
 
@@ -40,41 +38,6 @@ def outcome(receipt, operation, *, rotation=False, verified=None):
         rotation=rotation,
         retry_safe=False,
     )
-
-
-async def resolve_publication_target(
-    connected, actor, check, collection, entry_id, *, product="Flagship"
-):
-    fields = {"format": 2} if product == "Note" else {}
-    targets = await request(connected, actor, check, "targets", collection=collection, **fields)
-    library = connected.library
-    schedules = library.connected_schedules
-    binding = schedules.bindings() if schedules is not None else None
-    roster = capture_roster(library, binding)
-    identity = roster.portable(entry_id)
-    matches = [row for row in targets["targets"] if row["id"] == identity]
-    if (
-        identity is None
-        or len(matches) != 1
-        or matches[0].get("product", "Flagship") != product
-        or not matches[0].get("visible", True)
-    ):
-        raise LibraryError("publication_target_unavailable")
-
-    def current():
-        check()
-        if (
-            library.connected_schedules is not schedules
-            or schedules is not None
-            and schedules.bindings() is not binding
-            or not roster.current(library)
-            or entry_id != NOTE_HISTORY_TARGET
-            and not publication_visible(library, entry_id)
-        ):
-            raise LibraryError("publication_target_unavailable")
-
-    current()
-    return identity, current
 
 
 async def execute(hass, call, *, operation_id=None):
@@ -197,9 +160,12 @@ async def execute(hass, call, *, operation_id=None):
         raise LibraryError("connected_policy_required")
     actor = ServerActor(None, ASSISTANT_ACTOR, ASSISTANT_ACTOR, True)
     collection = (await request(connected, actor, check, "binding"))["collection"]
-    identity, check = await resolve_publication_target(
-        connected, actor, check, collection, native, product=product
+    target, check = await connected.publications.native_target(
+        actor, check, collection, native, product
     )
+    if target.coordinator is not (note.owner if note is not None else coordinator):
+        raise LibraryError("publication_target_unavailable")
+    identity = target.identity
     from .publish_actions_host import KEY as ACTIONS_KEY
 
     actions = hass.data.get(ACTIONS_KEY)
@@ -329,25 +295,15 @@ async def stop_rotation(
     if host is None or host.closed:
         raise LibraryError("rotation_execution_unavailable")
     target_id = UUID(identity)
-    schedules = library.connected_schedules
-    is_note = native_entry == NOTE_HISTORY_TARGET and identity == VIRTUAL_NOTE_PLAYBACK_TARGET_ID
-    binding = schedules.bindings() if schedules is not None else None
-    roster = capture_roster(library, binding)
-    if roster.native(identity) != native_entry:
-        raise LibraryError("publication_target_unavailable")
 
     def current():
         check()
         if (
             host.closed
             or library.connected_rotations is not host
-            or library.connected_schedules is not schedules
-            or schedules is not None
-            and schedules.bindings() is not binding
-            or (library.note_playground if is_note else host.resolve(native_entry))
-            is not coordinator
+            or native_entry != NOTE_HISTORY_TARGET
+            and host.resolve(native_entry) is not coordinator
             or library.service._startup_collection != collection
-            or not roster.current(library)
         ):
             raise LibraryError("publication_target_unavailable")
 

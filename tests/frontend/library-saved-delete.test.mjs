@@ -7,10 +7,10 @@ import {verifiedBulkBoardProjection} from '../../custom_components/vestahome/fro
 // Ownership/routing doubles only; native multi-click and focus remain pending.
 function fixture() {
   const value=Object.create(LibraryPanel.prototype),nodes=new Map(),rows=[],events=[];
-  const control=key=>{if(!nodes.has(key))nodes.set(key,{textContent:'',replaceChildren(...children){this.children=children;},focus(){events.push('cancel-focus');}});return nodes.get(key);};
-  const library={open:true,querySelector:control,querySelectorAll:()=>rows},purge={open:true,dataset:{},querySelector:control,setAttribute(){},close(){events.push('close');this.open=false;}};
+  const control=key=>{if(!nodes.has(key))nodes.set(key,{contains:()=>false,textContent:'',replaceChildren(...children){this.children=children;},focus(){events.push('cancel-focus');}});return nodes.get(key);};
+  const library={open:true,dataset:{},querySelector:control,querySelectorAll:()=>rows},purge={open:true,dataset:{},querySelector:control,setAttribute(){},close(){events.push('close');this.open=false;}};
   const entries=['one','two','three'].map(id=>({id,name:'Board '+id,revision:'1',trashed:false,is_original:false,category_id:'saved',message:{synthetic:id}}));
-  for(const entry of entries)rows.push({dataset:{item:entry.id},isConnected:true,setAttribute(key,value){this[key]=value;}});
+  for(const entry of entries)rows.push({dataset:{item:entry.id},isConnected:true,getAttribute(key){return this[key];},setAttribute(key,value){this[key]=value;}});
   Object.assign(value,{library,purge,workspace:{isConnected:true},view:'saved',pageEntries:entries,pageScope:{generation:'8',category_id:null,users_only:true},savedSelection:new Set(['one','two']),undo:[],epoch:1,librarySession:1,
     client:{unresolved:false,catalog:true,page:async(op,args)=>{events.push({op,args});return {generation:'8'};},get:async id=>entries.find(entry=>entry.id===id)}});
   value.run=async(_dialog,op)=>op(()=>{});value.show=dialog=>{assert.equal(dialog,purge);events.push('show');};value.buttons=value.closeInlineSaved=value.drawGraphicColors=()=>{};value.board=()=>events.push('board');
@@ -33,18 +33,19 @@ test('Saved Ctrl/Shift selection stays page bounded and clears before page repla
 
 test('Saved selection validates projected generation, supports toggling, and disables single-item ownership',async()=>{
   const {value,rows,entries,events}=fixture();value.savedSelection=new Set(['one']);value.savedAnchor='one';
+  value.pageScope.authority={collection:'library',policy_revision:'1'};value.client.ownedPolicy=async()=>{events.push('policy');return {...value.pageScope.authority,generation:'8'};};
   await value.selectLibraryItem(entries[1],rows[1],{ctrlKey:true,detail:1});assert.deepEqual([...value.savedSelection],['one','two']);assert.equal(value.selected,null);assert.equal(rows[0]['aria-pressed'],'true');assert.equal(rows[1]['aria-pressed'],'true');
-  assert.deepEqual(events[0],{op:'page_items',args:{category_id:null,trashed:false,users_only:true,limit:1}});
-  await value.selectLibraryItem(entries[1],rows[1],{ctrlKey:true,detail:1});assert.equal(value.selected.id,'one');assert.equal(value.focusAfterElement,rows[1]);
-  value.client.page=async()=>({generation:'9'});await assert.rejects(value.selectLibraryItem(entries[2],rows[2],{detail:1}),{code:'stale_generation'});assert.equal(value.savedSelection.size,0);assert.equal(value.selected,null);
+  assert.deepEqual(events,['policy']);
+  await value.selectLibraryItem(entries[1],rows[1],{ctrlKey:true,detail:1});assert.equal(value.selected.id,'one');
 });
 
 test('Deleted Ctrl-toggle back to one board revalidates the remaining board for inline preview',async()=>{
   const {value,entries}=fixture(),painted=[];value.board=(_host,message)=>painted.push(message.synthetic);value.view='deleted';for(const entry of entries)entry.trashed=true;value.deletedSelection=new Set(['one','two']);value.deletedAnchor='one';
+  value.pageScope.authority={collection:'library',policy_revision:'1'};value.client.ownedPolicy=async()=>({...value.pageScope.authority,generation:'8'});
   await value.selectDeletedItem(entries[1],{ctrlKey:true});assert.deepEqual([...value.deletedSelection],['one']);assert.equal(value.selected.id,'one');
-  assert.deepEqual(painted,['one']);
+  assert.deepEqual(painted,[]);
   value.deletedSelection=new Set(['one','two']);value.client.get=async id=>({...entries.find(entry=>entry.id===id),revision:id==='one'?'changed':'1'});
-  await assert.rejects(value.selectDeletedItem(entries[1],{ctrlKey:true}),{code:'stale_revision'});assert.equal(value.selected,null);
+  let refreshed=false;value.refreshOwnedLibrary=async()=>{refreshed=true;};await value.selectDeletedItem(entries[1],{ctrlKey:true});assert.ok(refreshed);assert.equal(value.selected,null);
 });
 
 test('Committed batch refresh failure and recovered receipt never resubmit deletion',async()=>{
@@ -135,9 +136,10 @@ test(`Verified Saved board delete retains the surviving row, category and scroll
 
 test('A paginated Saved delete rereads one affected page and retains its category and scroll',()=>documentRows(async()=>{
   const {value,entries}=fixture(),policy={collection:'x',policy_revision:'7',generation:'9'},reads=[];
+  value.client.owned=true;
   Object.assign(value.pageScope,{category_id:'saved',authority:policy,recent:true});
   value.savedId='saved';value.categoryPage={generation:'8',counts:{active:'5',saved_active:'5'},entries:[]};
-  const anchor={collection_id:'x',generation:'8',position:'42',identity:'prior',scope:['catalog-user-items-recent','saved',false]};
+  const anchor={collection_id:'x',generation:'8',position:'42',identity:'prior',scope:['catalog-user-items-recent','saved',false,'Flagship']};
   value.itemPageAnchor=anchor;value.itemPrevious=anchor;
   value.client.ownedPolicy=async()=>policy;
   const {trashed,...survivor}=entries[2];
@@ -191,7 +193,7 @@ function queuedDeleteFixture(){
   const {value,entries,rows}=fixture(),reads=[],policies=[],draws=[];
   const survivor={...entries[2],id:'survivor'},refill={...entries[2],id:'refill'};
   const authority={collection:'x',policy_revision:'7'};
-  const anchor={collection_id:'x',generation:'8',identity:'prior',scope:['catalog-items','saved',false]};
+  const anchor={collection_id:'x',generation:'8',identity:'prior',scope:['catalog-items','saved',false,'Flagship']};
   entries.push(survivor);
   const list=value.library.querySelector('[data-items]');
   rows.push({dataset:{item:survivor.id}});
@@ -208,7 +210,7 @@ function queuedDeleteFixture(){
     reads.push({op,args});
     return {generation:value.serverGeneration,entries:[survivor,refill],previous_cursor:{...anchor,generation:value.serverGeneration},next_cursor:null};
   };
-  value.client.get=async id=>{reads.push({op:'get',id});assert.equal(id,refill.id);return refill;};
+  value.client.boardDetails=async items=>{reads.push({op:'get_boards'});assert.deepEqual(items,[refill]);return [refill];};
   value.run=async(_dialog,operation)=>{await operation(()=>{});return true;};
   const deleteBoard=async(index,waiting)=>{
     const entry=entries[index],base=value.pageScope.generation,generation=String(BigInt(base)+1n);
@@ -232,7 +234,7 @@ test('Three queued verified deletes remove cards immediately and refill the page
   assert.deepEqual(reads,[]);
   assert.deepEqual(draws,[]);
   assert.equal(await deleteBoard(2,false),true);
-  assert.deepEqual(reads.map(read=>read.op),['page_items','get','page_items']);
+  assert.deepEqual(reads.map(read=>read.op),['page_items','get_boards']);
   assert.equal(reads[0].args.cursor.generation,'11');
   assert.deepEqual(policies,['9','10','11']);
   assert.deepEqual(draws,[{position:{scrollLeft:46,preserveSelection:true},items:[survivor,refill]}]);
@@ -249,7 +251,7 @@ test('An aborted queued burst refills only when the original outcome is settled'
     value.client.unresolved=unresolved;
     await value.finishDeferredBoardDelete();
     assert.deepEqual(rows.map(row=>row.dataset.item),['two','three','survivor']);
-    assert.equal(reads.length,unresolved?0:3);
+    assert.equal(reads.length,unresolved?0:2);
     assert.equal(draws.length,unresolved?0:1);
     assert.equal(value.deferredBoardDelete,null);
   }
@@ -260,7 +262,7 @@ function retainedDeleteFixture(){
   const extra=Array.from({length:5},(_,index)=>({...survivor,id:'keep'+index}));
   value.pageEntries.push(...extra);
   value.itemPageAnchor=null;value.itemPrevious=null;value.itemCursor=null;
-  value.itemNext={collection_id:'x',generation:'8',position:'1',identity:extra.at(-1).id,scope:['catalog-items','saved',false]};
+  value.itemNext={collection_id:'x',generation:'8',position:'1',identity:extra.at(-1).id,scope:['catalog-items','saved',false,'Flagship']};
   value.categoryPage.counts={active:'9',deleted:'0',saved_active:'9',saved_deleted:'0'};
   value.client.owned=true;
   value.client.boardDetails=async(entries,generation)=>{

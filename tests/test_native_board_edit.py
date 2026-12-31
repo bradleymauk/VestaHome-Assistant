@@ -3,6 +3,7 @@
 import asyncio
 import sys
 import unittest
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, Mock, patch
 from uuid import uuid4
@@ -110,6 +111,29 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
                 await review()
         self.assertEqual(self.entries.writes, [])
         self.assertEqual(self.creations, [])
+
+    async def test_ready_edit_survives_library_replacement_during_delivery(self):
+        await self.setup_edit()
+        self.forbid_collection_policy()
+        reviewed = await self.edit_review()
+        await self.reject_replaced_collection(
+            self.native_owner.management,
+            "snapshot",
+            lambda: self.edit_commit(reviewed),
+            at=lambda _: bool(self.entries.reloads),
+        )
+        writes = list(self.entries.writes)
+        self.assertEqual(self.entries.entry.options[OPTION][0]["status"], "ready")
+        result = await self.send(
+            "admin",
+            "native_board_edit_original",
+            collection=self.collection,
+            operation=self.edit_operation,
+        )
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(await self.edit_commit(reviewed), result)
+        self.assertEqual(self.entries.writes, writes)
+        self.assertEqual(self.entries.reloads, ["board-a"])
 
     async def test_native_originals_are_bounded_actor_bound_and_isolated_after_restart(self):
         await self.setup_edit()
@@ -282,6 +306,11 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
         )
         self.assertEqual((result["outcome"], result["visible"]), ("committed", False))
         self.assertEqual(manager.transaction.settle_visibility.await_args.args[0], {"board-a"})
+        await self.reject_replaced_collection(
+            manager.transaction,
+            "inspect",
+            lambda: self.send("admin", "native_board_edit_visibility_original", **scope),
+        )
         original = await self.send("admin", "native_board_edit_visibility_original", **scope)
         self.assertEqual(original, result)
         self.assertFalse((await self.worker(self.native_store.load)).is_visible("board-a"))
@@ -391,6 +420,82 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
         hide = dict(target=target, collection=self.collection, operation=str(uuid4()))
         review = await self.send("admin", "native_board_edit_visibility_review", **hide)
         return hide, review, create
+
+    async def test_target_edit_rechecks_library_after_inspection_and_at_prepare(self):
+        await self.setup_edit()
+        self.forbid_collection_policy()
+        await self.start_visibility()
+        await self.prepare_scheduled_favorite("board-a")
+        before = await self.read_settings()
+        scheduled = await self.worker(self.schedules.snapshot)
+        names = self.hardware.capture()
+        transaction = self.native_owner.management.transaction
+        for field, change in (("visibility", dict(visible=False)), ("name", dict(name="Desk"))):
+            scope = dict(
+                collection=self.collection, target=self.profile["board"], operation=str(uuid4())
+            )
+            op = "native_board_edit_" + field
+            review = await self.send("admin", op + "_review", **scope)
+
+            commit = partial(
+                self.send, "admin", op + "_commit", **scope, baseline=review["baseline"], **change
+            )
+
+            for method in ("inspect", "execute"):
+                with self.subTest(field=field, method=method):
+                    await self.reject_replaced_collection(
+                        transaction,
+                        method,
+                        commit,
+                        at=(lambda call: getattr(call, "__name__", "") == "prepare")
+                        if method == "execute"
+                        else None,
+                    )
+                    self.assertTrue(board_visible(self.hardware.hass, "board-a"))
+                    transaction.settle_visibility.assert_not_awaited()
+        await self.reopen_visibility()
+        self.assertEqual(await self.read_settings(), before)
+        self.assertEqual(await self.worker(self.schedules.snapshot), scheduled)
+        self.assertEqual(self.hardware.capture(), names)
+
+    async def test_virtual_note_hide_rechecks_library_at_commit(self):
+        await self.prepare_both_native_playgrounds()
+        self.forbid_collection_policy()
+        note = self.library.note_playground
+        await note.change_schedule(
+            0,
+            "create",
+            NOW,
+            local="2026-10-19T12:11",
+            repeat="once",
+            timezone="UTC",
+            proposed=NoteMessage.blank(),
+        )
+        before = await note.snapshot(), await note.schedules(), await self.read_settings()
+        scope = dict(
+            collection=self.collection,
+            target=VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
+            operation=str(uuid4()),
+        )
+        review = await self.send("admin", "native_board_edit_visibility_review", **scope)
+        await self.reject_replaced_collection(
+            note._store,
+            "async_save_with_history",
+            lambda: self.send(
+                "admin",
+                "native_board_edit_visibility_commit",
+                **scope,
+                baseline=review["baseline"],
+                visible=False,
+            ),
+        )
+        await self.reopen_note_visibility()
+        note = self.library.note_playground
+        self.assertEqual(
+            (await note.snapshot(), await note.schedules(), await self.read_settings()), before
+        )
+        original = await self.send("admin", "native_board_edit_visibility_original", **scope)
+        self.assertEqual(original["outcome"], "missing")
 
     async def assert_lost_hide(self, target, native):
         hide, review, create = await self.prepare_hide(target, native)
@@ -1408,8 +1513,10 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
 
     async def test_demoted_admin_can_lookup_own_ready_original_but_cannot_edit(self):
         await self.setup_edit()
+        self.forbid_collection_policy()
         result = await self.edit_commit(await self.edit_review())
         self.assertEqual(result["status"], "ready")
+        writes = list(self.entries.writes)
         await self.worker(
             lambda: self.roles.change(
                 self.roles.read()["revision"],
@@ -1419,14 +1526,18 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
                 lambda: None,
             )
         )
-        self.assertEqual(
-            await self.send(
+
+        async def original():
+            return await self.send(
                 "admin",
                 "native_board_edit_original",
                 collection=self.collection,
                 operation=self.edit_operation,
-            ),
-            result,
-        )
+            )
+
+        await self.reject_replaced_collection(self.native_owner.management, "snapshot", original)
+        self.assertEqual(await original(), result)
+        self.assertEqual(self.entries.writes, writes)
+        self.assertEqual(self.entries.reloads, ["board-a"])
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
             await self.edit_review()

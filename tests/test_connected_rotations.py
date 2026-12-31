@@ -1,6 +1,7 @@
 """Real saved-rotation SQL/wire admission, private sources and retained originals."""
 
 import json
+import sqlite3
 import unittest
 from contextlib import closing
 from unittest.mock import Mock, patch
@@ -951,8 +952,6 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
                             )
 
     def test_rotation_source_admission_binds_product_and_visibility_in_shared_category(self):
-        from contextlib import nullcontext
-
         from custom_components.vestahome.connected_library_commands import ConnectedCommands
         from custom_components.vestahome.connected_library_records import ConnectedRecords
         from custom_components.vestahome.domain.library import SAVED_CATEGORY_ID
@@ -990,10 +989,7 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
                             )
                             return source
 
-                    worker = (
-                        self.repository.note_scope() if worker_product == "Note" else nullcontext()
-                    )
-                    with worker:
+                    with self.repository.board_scope(worker_product):
                         return self.repository._transaction(check, access=access)
 
                 with patch.object(
@@ -1042,6 +1038,28 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
         )
         self.assertNotIn("private", json.dumps(value))
         self.assertFalse((self.directory / "templates.sqlite3").exists())
+
+    def test_diagnostic_versions_use_live_store_identity_and_leave_missing_stores_absent(self):
+        from custom_components.vestahome.content_backup import CONTENT_STORES
+        from custom_components.vestahome.history_repository import APPLICATION_ID
+
+        publication = self.directory / CONTENT_STORES["publication"]
+        settings = self.directory / CONTENT_STORES["settings"]
+        library = self.repository.database
+        with closing(sqlite3.connect(publication, autocommit=True)) as connection:
+            connection.execute("PRAGMA user_version=73")
+            self.assertIsNone(snapshot(library, None)["versions"]["publication"])
+            connection.execute(f"PRAGMA application_id={APPLICATION_ID}")
+            versions = snapshot(library, None)["versions"]
+            self.assertEqual(versions["publication"], 73)
+            self.assertEqual(versions["settings"], "missing")
+            self.assertFalse(settings.exists())
+            connection.execute("PRAGMA user_version=0")
+            self.assertEqual(snapshot(library, None)["versions"]["publication"], 0)
+        publication.write_bytes(b"unreadable")
+        self.assertIsNone(snapshot(library, None)["versions"]["publication"])
+        self.assertIsInstance(versions["library"], int)
+        self.assertIsInstance(versions["roles"], int)
 
     def test_category_creation_and_ordering_recover_without_actor_stamps(self):
         folder = self.execute("admin", "add_category", {"name": "Order fixtures"})

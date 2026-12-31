@@ -39,7 +39,7 @@ test('Transport loss presents one reconnecting card and retains the draft throug
   const f=fixture(),connection=new EventTarget(),draft=f.host.draft;
   connection.connected=true;
   f.host._hass={connection};f.host.notePlayground={active:true};
-  f.host.capabilities={note_boards:[{entry_id:'synthetic'}]};f.host.session={reconnecting:false};
+  f.host.capabilities={boards:[{entry_id:'synthetic'}]};f.host.session={reconnecting:false};
   const sync=()=>f.overlay.syncWorkspace(sync);
   sync();assert.equal(f.dialog.open,false);
   connection.connected=false;connection.dispatchEvent(new Event('disconnected'));

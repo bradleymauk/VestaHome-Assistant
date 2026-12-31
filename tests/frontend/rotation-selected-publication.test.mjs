@@ -17,10 +17,10 @@ function original(reference){return {...reference,state:'active',revision:'1',pu
 function fixture(storage=new Map()){
   globalThis.sessionStorage={getItem:key=>storage.get(key)??null,setItem:(key,v)=>storage.set(key,v),removeItem:key=>storage.delete(key)};
   let review;
-  const calls=[],capture={id:'saved',revision:'7',name:'Saved name',available:true,definition:{entries:[{id:'saved-one'},{id:'saved-two'}]}},status={textContent:'',setAttribute(){}},editor=Object.assign(Object.create(RotationEditor.prototype),{owner:{working:false,workspace:{_hass:{user:{id:'alice'}}},pageScope:{authority:{collection}}},entries:[{id:'draft-one'}],target:{value:board},savedSelect:{value:capture.id},host:{querySelector:()=>status},browser:{current:row=>row===capture},
+  const calls=[],capture={id:'saved',revision:'7',name:'Saved name',available:true,definition:{entries:[{id:'saved-one'},{id:'saved-two'}]}},status={textContent:'',setAttribute(){}},editor=Object.assign(Object.create(RotationEditor.prototype),{owner:{working:false,client:{product:'Flagship',ownedPolicy:async()=>({collection})},workspace:{_hass:{user:{id:'alice'}}},pageScope:{authority:{collection}}},entries:[{id:'draft-one'}],target:{value:board},savedSelect:{value:capture.id},host:{querySelector:()=>status},browser:{current:row=>row===capture},
     async run(action){this.owner.working=true;try{await action(()=>{if(this.retired)throw Error('retired');});}finally{this.owner.working=false;}},sync(){},definition(){assert.fail('Saved publication consumed editable draft');},async discoverPending(){},async activateTarget(){return this.target.value;},
-    async request(op,args){calls.push({op,args});if(op==='schedules')return {collection,targets:[{id:board}]};if(op==='rotation_publish_prepare')return review=prepared(args);if(op==='rotation_publish_execute')return {...review,state:'running',first_acknowledged:true};}});
-  Object.assign(editor.owner.workspace,{entryId:'native',session:{entryId:'native',canSchedule:true},
+    async request(op,args){calls.push({op,args});if(op==='rotation_publish_prepare')return review=prepared(args);if(op==='rotation_publish_execute')return {...review,state:'running',first_acknowledged:true};}});
+  Object.assign(editor.owner.workspace,{entryId:'native',session:{entryId:'native'},selectedBoard:{readiness:{ready:true}},
     capabilities:{boards:[{entry_id:'native',shared_board:board}]}});
   editor.targetPreview=Object.assign(Object.create(RotationTargetPreview.prototype),{editor});
   return {editor,capture,calls};
@@ -31,7 +31,7 @@ test('Saved-row Publish uses its name/definition through the existing prepare/ex
 });
 
 test('Saved publication captures before awaits and override review previews the same captured occurrences',async()=>{
-  const {editor,capture,calls}=fixture();let release,receipt;editor.request=async(op,args)=>{calls.push({op,args});if(op==='schedules'){await new Promise(resolve=>{release=resolve;});return {collection,targets:[{id:board}]};}if(op==='rotation_publish_prepare')return receipt=prepared(args,other);return {...receipt,state:'running',first_acknowledged:true};};let reviewed;editor.reviewPublication=async(_prepared,entries)=>{reviewed=entries;return true;};const pending=editor.publish(capture);for(let i=0;i<4;i++)await Promise.resolve();capture.name='Changed';capture.definition.entries=[];release();await pending;assert.equal(calls.find(call=>call.op==='rotation_publish_prepare').args.name,'Saved name');assert.deepEqual(reviewed,[{id:'saved-one'},{id:'saved-two'}]);
+  const {editor,capture,calls}=fixture();let release,receipt;editor.owner.client.ownedPolicy=async()=>{await new Promise(resolve=>{release=resolve;});return {collection};};editor.request=async(op,args)=>{calls.push({op,args});if(op==='rotation_publish_prepare')return receipt=prepared(args,other);return {...receipt,state:'running',first_acknowledged:true};};let reviewed;editor.reviewPublication=async(_prepared,entries)=>{reviewed=entries;return true;};const pending=editor.publish(capture);for(let i=0;i<4;i++)await Promise.resolve();capture.name='Changed';capture.definition.entries=[];release();await pending;assert.equal(calls.find(call=>call.op==='rotation_publish_prepare').args.name,'Saved name');assert.deepEqual(reviewed,[{id:'saved-one'},{id:'saved-two'}]);
 });
 
 test('Uncertain saved publication retains its original and a second action cannot execute another publication',async()=>{
@@ -94,8 +94,7 @@ test(product+' '+(saved?'Saved':'draft')+' rejects malformed receipts and recove
     const setup=()=>{
       const {editor,capture}=fixture(store);
       if(product==='Note'){
-        editor.owner.noteLibraryOpener={};
-        editor.owner.boardPresentation={pageScope:editor.owner.pageScope,client:{ownedPolicy:async()=>({collection})}};
+        editor.owner.client={product,ownedPolicy:async()=>({collection})};
         editor.target.value=VIRTUAL_NOTE_PLAYBACK_TARGET_ID;
       }
       editor.entries=capture.definition.entries;editor.definition=()=>capture.definition;
@@ -103,7 +102,6 @@ test(product+' '+(saved?'Saved':'draft')+' rejects malformed receipts and recove
       const request=editor.request;
       editor.request=async(op,args)=>{
         const reply=await request(op,args);
-        if(op==='schedules')return reply;
         writes.push(op);
         if(op==='rotation_publish_prepare')return fault==='prepare'?{...reply,operation:other}:reply;
         if(fault==='empty')return {};
@@ -159,12 +157,10 @@ for(const product of ['Note','Flagship'])test(`A direct ${product} uses captured
   const frame={version:1,rows,columns,bits:Array.from({length:rows},()=>Array(columns).fill('Blank'))};
   const target={entry_id:'native-'+product,product,publication_mode:'direct'};
   editor.entries=[];editor.active=true;editor.scheduleMode=true;editor.render=()=>{};
-  editor.owner.noteLibraryOpener=product==='Note'?{}:null;editor.owner.boardPresentation={client:{}};
-  const note={isDirectPhysical:true,scheduleReady:true,physicalTarget:target,
-    draft:{message:()=>frame},snapshot:{visible:true,bits:frame.bits.flat()}};
+  editor.owner.client={product};
   editor.owner.library={open:true};
-  Object.assign(editor.owner.workspace,{notePlayground:note,entryId:target.entry_id,capabilities:{boards:[target]},
-    values:new Set(['Blank']),draft:{message:()=>frame},session:{ready:true,canSchedule:true,entryId:target.entry_id,state:{current:frame}}});
+  Object.assign(editor.owner.workspace,{entryId:target.entry_id,capabilities:{boards:[target]},
+    values:new Set(['Blank']),draft:{message:()=>frame},selectedBoard:{readiness:{ready:true}},session:{ready:true,entryId:target.entry_id,state:{current:frame}}});
   editor.target.value=target.entry_id;
   editor.targetPreview=Object.assign(Object.create(RotationTargetPreview.prototype),{editor,updateVisual(){}});
   editor.targetPreview.update();
@@ -175,8 +171,7 @@ for(const product of ['Note','Flagship'])test(`A direct ${product} uses captured
   assert.deepEqual(editor.entries.map(row=>row.board),[CAPTURED_BOARD_SOURCE_ID,CAPTURED_BOARD_SOURCE_ID]);
   assert.notEqual(editor.entries[0].message,frame);
   assert.deepEqual(editor.entries[1].message,frame);
-  if(product==='Note')note.snapshot={...note.snapshot};
-  else editor.owner.workspace.session.state.current=structuredClone(frame);
+  editor.owner.workspace.session.state.current=structuredClone(frame);
   editor.addNativeBoard(true);
   assert.equal(editor.entries.length,2);
   editor.activateTarget=()=>assert.fail('Native Schedule attempted to activate portable execution');
@@ -252,8 +247,7 @@ test('Note Rotation uses the existing publication permit and keeps the original 
   editor.pending=original;
   const client=new LibraryClient(new Set(),'Note');
   client.ownedPolicy=async()=>({collection});
-  editor.owner.noteLibraryOpener={};
-  editor.owner.boardPresentation={client,pageScope:editor.owner.pageScope};
+  editor.owner.client=client;
   editor.target.value=VIRTUAL_NOTE_PLAYBACK_TARGET_ID;
   capture.definition.product='Note';capture.definition.version=2;
   assert.equal(editor.pending,null);
@@ -276,7 +270,7 @@ test('Note Rotation uses the existing publication permit and keeps the original 
   await editor.original();
   assert.equal(calls.at(-1).operation,pending.operation);
   assert.equal(editor.pending,null);
-  editor.owner.noteLibraryOpener=null;
+  editor.owner.client=flagship;
   editor.target.value=board;
   assert.equal(editor.client,flagship);
   assert.equal(editor.pending,original);

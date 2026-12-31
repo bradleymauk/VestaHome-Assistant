@@ -92,6 +92,7 @@ async def test_fresh_catalog_status_and_original_review_use_registered_admin_bou
             "connected": True,
             "shared_execution": False,
         }
+        assert (await call(hass, client, responses, action="retry"))["result"] == status["result"]
 
         page = await request(hass, client, responses, "items", limit=32)
         assert [row["name"] for row in page["entries"]] == ["Color field"]
@@ -297,6 +298,7 @@ async def test_failed_admission_retry_preserves_existing_invalid_store(hass, cap
     client, responses = connection(hass)
     reply = await call(hass, client, responses, action="retry")
     assert reply["result"]["state"] == "failed"
+    assert reply["result"]["connected"] is True
     assert path.read_bytes() == b"private existing invalid database"
     assert "private existing invalid database" not in caplog.text + str(reply)
     await hass.data[DATA_KEY].service.async_close()

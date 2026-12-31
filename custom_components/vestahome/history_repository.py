@@ -24,7 +24,7 @@ from .domain.publication import PublishStatus
 from .domain.publication_content import decode, encode
 
 APPLICATION_ID = 0x56484853
-TYPED_HISTORY_VERSION = 16
+TYPED_HISTORY_VERSION = 17
 ACTOR_COLUMN = (
     ", actor TEXT CHECK(actor IS NULL OR ("
     f"target_id IS '{NOTE_HISTORY_TARGET}' AND length(CAST(actor AS BLOB)) BETWEEN 1 AND 128))"
@@ -68,14 +68,19 @@ PAYLOAD = "CASE WHEN length(CAST(payload AS BLOB))<=8192 THEN payload END"
 NOTE_FRAME_PREFIX = '{"version":1,"kind":"board","product":"Note","frame":'
 
 
-def _typed_note_ids(connection):
-    return tuple(
-        row[0]
-        for row in connection.execute(
-            "SELECT id FROM entries WHERE substr(payload,1,?)=? ORDER BY id",
-            (len(NOTE_FRAME_PREFIX), NOTE_FRAME_PREFIX),
-        )
-    )
+ENTRY_COLUMNS = f"{METADATA},actor,substr(payload,1,?)=?"
+NOTE_MARKER = (len(NOTE_FRAME_PREFIX), NOTE_FRAME_PREFIX)
+
+
+def _entry_metadata(connection):
+    return connection.execute(
+        f"SELECT {ENTRY_COLUMNS} FROM entries ORDER BY sequence DESC LIMIT {HISTORY_LIMIT + 1}",
+        NOTE_MARKER,
+    ).fetchall()
+
+
+def _summary(row):
+    return HistorySummary(*row[1:-2], product="Note" if row[-1] else "Flagship")
 
 
 def typed_history_schema():
@@ -97,12 +102,6 @@ def typed_history_schema():
         *rotation_run_records.schema_statements(),
         rotation_history_savers.STATEMENT,
         rotation_delivery_feed.STATEMENT,
-    )
-
-
-def note_history_authors(connection):
-    return list(
-        connection.execute("SELECT id,actor FROM entries WHERE actor IS NOT NULL ORDER BY id")
     )
 
 
@@ -255,35 +254,30 @@ class HistoryRepository:
 
     @staticmethod
     def _summaries(connection, state):
-        rows = connection.execute(
-            f"SELECT {METADATA} FROM entries ORDER BY sequence DESC LIMIT {HISTORY_LIMIT + 1}"
-        ).fetchall()
+        from .owned_merge_history import capture_key, captured_details, metadata
+
+        rows = _entry_metadata(connection)
         try:
             receipts = HistoryRepository._receipts(connection, state.revision)
+            merge = metadata(connection)
             if (
                 len(rows) > HISTORY_LIMIT
                 or any(type(row[0]) is not int or not 0 < row[0] <= state.revision for row in rows)
                 or _digest(
-                    HistoryRepository._hash_input(connection, state.revision, rows, receipts)
+                    HistoryRepository._hash_input(connection, state.revision, rows, receipts, merge)
                 )
                 != state.content_hash
             ):
                 raise HistoryError("invalid_history_store")
-            from .owned_merge_history import capture_key, restore_captured_target_names
-
-            notes = set(_typed_note_ids(connection))
-            summaries = tuple(
-                HistorySummary(*row[1:], product="Note" if row[1] in notes else "Flagship")
-                for row in rows
-            )
-            summaries = restore_captured_target_names(connection, summaries)
+            actors = {row[1]: row[-2] for row in rows if row[-2] is not None}
+            summaries = captured_details(merge, tuple(map(_summary, rows)), actors)
             return tuple(
                 sorted(
                     summaries,
                     key=lambda row: (capture_key(row.published_utc), row.identity),
                     reverse=True,
                 )
-            )
+            ), actors
         except HistoryError, TypeError:
             raise HistoryError("invalid_history_store") from None
 
@@ -312,34 +306,37 @@ class HistoryRepository:
         return rows
 
     @staticmethod
-    def _hash_input(connection, revision, rows, receipts):
-        from .owned_merge_history import metadata
-
+    def _hash_input(connection, revision, rows, receipts, merge):
+        # Preserve the on-disk digest order while sharing one bounded read with the list.
         data = [
             revision,
-            rows,
+            [row[:-2] for row in rows],
             receipts,
-            metadata(connection),
+            merge,
             list(
                 connection.execute(
                     "SELECT product,frame_hash,revision,published_utc "
                     "FROM virtual_board_current ORDER BY product"
                 )
             ),
-            note_history_authors(connection),
+            sorted((row[1], row[-2]) for row in rows if row[-2] is not None),
         ]
-        if typed_notes := _typed_note_ids(connection):
+        if typed_notes := sorted(row[1] for row in rows if row[-1]):
             data.append(typed_notes)
         return data
 
     @staticmethod
     def _advance(connection, state, revision):
-        rows = connection.execute(
-            f"SELECT {METADATA} FROM entries ORDER BY sequence DESC LIMIT 31"
-        ).fetchall()
+        from .owned_merge_history import metadata
+
+        rows = _entry_metadata(connection)
         content_hash = _digest(
             HistoryRepository._hash_input(
-                connection, revision, rows, HistoryRepository._receipts(connection, revision)
+                connection,
+                revision,
+                rows,
+                HistoryRepository._receipts(connection, revision),
+                metadata(connection),
             )
         )
         connection.execute(
@@ -348,22 +345,17 @@ class HistoryRepository:
         return HistoryState(state.store_id, revision, state.schema_version, content_hash)
 
     @staticmethod
-    def _record(connection, record_id):
+    def _record(connection, record_id, summary=None):
         row = connection.execute(
-            f"SELECT {METADATA},{PAYLOAD},actor FROM entries WHERE id=? LIMIT 1",
-            (record_id,),
+            f"SELECT {ENTRY_COLUMNS},{PAYLOAD} FROM entries WHERE id=? LIMIT 1",
+            (*NOTE_MARKER, record_id),
         ).fetchone()
         if row is None:
             raise HistoryError("history_missing")
         try:
-            payload = row[-2]
-            typed_note = type(payload) is str and payload.startswith(NOTE_FRAME_PREFIX)
-            summary = HistorySummary(*row[1:-2], product="Note" if typed_note else "Flagship")
-            from .owned_merge_history import restore_captured_target_names
-
-            (summary,) = restore_captured_target_names(connection, (summary,))
+            actor, typed_note, payload = row[-3:]
+            summary = summary or _summary(row[:-1])
             note = summary.target_id == NOTE_HISTORY_TARGET
-            actor = row[-1]
             return HistoryRecord(
                 summary,
                 decode(json.loads(payload))
@@ -384,8 +376,9 @@ class HistoryRepository:
                 connection.execute("PRAGMA query_only=ON")
             if connection.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
                 raise HistoryError("invalid_history_store")
-            for summary in self._summaries(connection, state):
-                self._record(connection, summary.identity)
+            summaries, _ = self._summaries(connection, state)
+            for summary in summaries:
+                self._record(connection, summary.identity, summary)
             from .virtual_board_current import read_flagship, read_frame
 
             read_frame(connection, "Note")
@@ -472,6 +465,7 @@ class HistoryRepository:
         operation,
         *,
         write=False,
+        include_entries=False,
         prepare=None,
         before_commit=None,
         refresh_scope="history",
@@ -510,10 +504,8 @@ class HistoryRepository:
                 state = self._state(connection)
                 if state.store_id != self._store_id:
                     raise HistoryError("history_store_changed")
-                summaries = () if original_only else self._summaries(connection, state)
-                # A list returns the exact rows just admitted in this transaction,
-                # rather than repeating metadata, receipt and hash verification.
-                result = (state, summaries) if operation is None else operation(connection, state)
+                entries = () if original_only else self._summaries(connection, state)
+                result = operation(connection, state, *(entries if include_entries else ()))
                 if write and not original_only:
                     if self._state(connection).revision != state.revision:
                         attribution_store.commit(connection, state.store_id)
@@ -550,26 +542,51 @@ class HistoryRepository:
                 except sqlite3.Error, OSError:
                     raise HistoryError("history_unavailable") from None
                 return self._run(
-                    operation, prepare=prepare, original_only=original_only, _retried=True
+                    operation,
+                    prepare=prepare,
+                    include_entries=include_entries,
+                    original_only=original_only,
+                    _retried=True,
                 )
             raise HistoryError("history_unavailable") from None
         except OSError:
             raise HistoryError("history_unavailable") from None
 
+    def read_projection(self, point=None, *, visible_only=False):
+        """Read verified summaries, retained authors and an optional exact frame together."""
+        from .rotation_mixed_history import visible_boards
+
+        def read(connection, state, summaries, actors):
+            # Mixed History checks these keys in its own registered retention transaction.
+            if visible_only:
+                boards = ((s.identity, s) for s in summaries)
+                summaries = tuple(row for _, row in visible_boards(connection, boards))
+            if point is None:
+                return state, summaries, actors
+            record_id, revision, store_id = point
+            identity(record_id)
+            if (
+                type(revision) is not int
+                or revision != state.revision
+                or store_id is not None
+                and store_id != state.store_id
+            ):
+                raise HistoryError("stale_history")
+            row = next((s for s in summaries if s.identity == record_id), None)
+            if row is None:
+                raise HistoryError("history_missing")
+            return state, self._record(connection, record_id, row), actors
+
+        return self._run(read, include_entries=True)
+
     def list_metadata(self):
         """At most thirty newest-first summaries; list SQL never selects a payload."""
-        return self._run(None)
+        state, summaries, _ = self.read_projection()
+        return state, summaries
 
     def get(self, record_id, expected_revision):
         """Read one compatible captured board only in its displayed generation."""
-        identity(record_id)
-
-        def read(connection, state):
-            if type(expected_revision) is not int or expected_revision != state.revision:
-                raise HistoryError("stale_history")
-            return self._record(connection, record_id)
-
-        return self._run(read)
+        return self.read_projection((record_id, expected_revision, None))[1]
 
     def append(
         self,
@@ -732,7 +749,7 @@ class HistoryRepository:
             raise HistoryError("invalid_history_request") from None
         fingerprint = _digest([store_id, expected_revision, sorted(identities)])
 
-        def change(connection, state):
+        def change(connection, state, summaries, _actors):
             if store_id != state.store_id:
                 raise HistoryError("history_store_changed")
             previous = connection.execute(
@@ -749,7 +766,10 @@ class HistoryRepository:
                 raise HistoryError("stale_history")
             if state.revision == 2**63 - 1:
                 raise HistoryError("history_exhausted")
-            available = {summary.identity for summary in self._summaries(connection, state)}
+            from .rotation_mixed_history import visible_boards
+
+            boards = ((s.identity, s) for s in summaries)
+            available = {s.identity for _, s in visible_boards(connection, boards)}
             if not set(identities) <= available:
                 raise HistoryError("history_missing")
             self._remove_entries(connection, store_id, identities)
@@ -763,7 +783,9 @@ class HistoryRepository:
             updated = self._advance(connection, state, state.revision + 1)
             return updated, updated.revision, len(identities)
 
-        return self._run(change, write=not original_only, before_commit=before_commit)
+        return self._run(
+            change, write=not original_only, include_entries=True, before_commit=before_commit
+        )
 
     def _before_commit(self, _connection):
         """Private test seam; no runtime callback or side effect."""

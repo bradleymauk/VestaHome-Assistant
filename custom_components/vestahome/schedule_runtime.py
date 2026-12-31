@@ -52,11 +52,13 @@ class SchedulePublicationCommit:
         admission=None,
         rotation_service=None,
         manual=False,
+        on_missed=None,
     ):
         self.store, self.captured, self.clock = store, captured, clock
         self.rotation_service = rotation_service
         self.rotation_claim = None
         self.manual = manual
+        self.on_missed = on_missed
         self.deferred = deferred
         self._fence = CommitFence(admission) if admission is not None else None
 
@@ -74,7 +76,7 @@ class SchedulePublicationCommit:
             ):
                 raise ScheduleError("stale_schedules")
             outcome = rotation.first_outcome.schedule_reason(manual=self.manual)
-        self.store.settle_publication_in_transaction(
+        return self.store.settle_publication_in_transaction(
             connection, self.captured, self.clock(), deferred=self.deferred, outcome=outcome
         )
 
@@ -105,8 +107,7 @@ class ScheduleRuntime:
         start_rotation=None,
         target_visible=lambda _identity: True,
         target_visibility_stamp=lambda _identity: None,
-        virtual_note_host=None,
-        direct_note_allowed=lambda: True,
+        owner=None,
     ):
         self.service, self.resolve, self.timezone, self.clock = service, resolve, timezone, clock
         self.epoch = 0
@@ -131,8 +132,7 @@ class ScheduleRuntime:
         self.start_rotation = start_rotation
         self.target_visible = target_visible
         self.target_visibility_stamp = target_visibility_stamp
-        self.virtual_note_host = virtual_note_host
-        self.direct_note_allowed = direct_note_allowed
+        self.owner = owner
         self.rotation_tick = None
         self.pending_claims = set()
         self.native_rotations = None
@@ -147,6 +147,13 @@ class ScheduleRuntime:
     @property
     def connected(self):
         return getattr(self.service, "connected_schedules", None)
+
+    @property
+    def direct_execution_allowed(self):
+        """A missing shared executor is not permission to deliver locally."""
+        from .frontend_targets import shared_execution_required
+
+        return self.connected is None and not shared_execution_required(self.owner)
 
     async def pause_for_visibility(self, identities, *, board_settings=None, admit=None):
         """Pause native and paired occurrences under the ledger's existing write fence."""
@@ -328,7 +335,7 @@ class ScheduleRuntime:
         def admission():
             admit_pass()
             if note is not None and (
-                self.virtual_note_host is not host
+                self.owner is not host
                 or host.note_playground is not note
                 or host.connected_library is not library
                 or shared_execution_required(host) != owned
@@ -459,7 +466,7 @@ class ScheduleRuntime:
             # A virtual frame review may wait for that target's publication gate.
             # Keep its collision set together without holding up other devices.
             by_target = {}
-            host = self.virtual_note_host
+            host = self.owner
             note = getattr(host, "note_playground", None)
             if note is not None:
                 by_target[VIRTUAL_NOTE_PLAYBACK_TARGET_ID] = []
@@ -472,8 +479,7 @@ class ScheduleRuntime:
                     return
                 frame_host = host if key == VIRTUAL_NOTE_PLAYBACK_TARGET_ID else None
                 if frame_host is not None and (
-                    self.virtual_note_host is not host
-                    or getattr(host, "note_playground", None) is not note
+                    self.owner is not host or getattr(host, "note_playground", None) is not note
                 ):
                     return
                 groups = await self._coordinate_due(
@@ -559,7 +565,10 @@ class ScheduleRuntime:
             and not self.target_visible(native)
         ):
             return
+        from .activity import SOURCE, emit_target, schedule_misses
+
         candidate = destination.coordinator if destination is not None else self.resolve(native)
+        on_missed = None if manual else schedule_misses(partial(emit_target, candidate))
         deferred = (
             getattr(candidate, "virtual", False)
             and getattr(candidate, "atomic_schedule_settlement", False)
@@ -590,6 +599,7 @@ class ScheduleRuntime:
                     "blocked" if manual else "target_unavailable",
                     self.clock(),
                     if_claimed=True,
+                    on_missed=on_missed,
                 )
 
         try:
@@ -639,10 +649,16 @@ class ScheduleRuntime:
                     request=request,
                     authorize=authorize,
                     before_commit=check_pass if admit_pass is not None else None,
+                    on_missed=on_missed,
                 )
             else:
                 await self.call(
-                    self.store.finish, captured, outcome, self.clock(), if_claimed=if_claimed
+                    self.store.finish,
+                    captured,
+                    outcome,
+                    self.clock(),
+                    if_claimed=if_claimed,
+                    on_missed=on_missed,
                 )
 
         def computer_authority():
@@ -654,11 +670,7 @@ class ScheduleRuntime:
         def admission():
             if note_target is None and not self.target_visible(native):
                 raise ScheduleError("target_unavailable")
-            if (
-                execution is None
-                and getattr(target, "product", "Flagship") == "Note"
-                and not self.direct_note_allowed()
-            ):
+            if execution is None and not self.direct_execution_allowed:
                 raise ScheduleError("target_unavailable")
             if review is not None:
                 review.check(request)
@@ -691,25 +703,6 @@ class ScheduleRuntime:
             ):
                 raise ScheduleError("quiet_hours")
 
-        from .activity import SOURCE, emit_target
-
-        def report_skip(outcome):
-            if not manual and outcome in {
-                "schedule_conflict",
-                "quiet_hours",
-                "late",
-                "startup_overdue",
-                "invalid_local_time",
-                "target_unavailable",
-                "busy",
-                "blocked",
-                "rotation_conflict",
-                "rotation_empty",
-                "rotation_minimum",
-                "rotation_source",
-            }:
-                emit_target(target, "schedule_skipped", source="schedule", reason=outcome)
-
         if decision is not None and decision.refusal == "schedule_conflict":
             outcome = "schedule_conflict"
             try:
@@ -719,7 +712,6 @@ class ScheduleRuntime:
             except ScheduleError as error:
                 outcome = error.code
             await finish(outcome)
-            report_skip(outcome)
             return outcome not in ("blocked", "busy")
 
         from .publication_events import begin, end
@@ -771,6 +763,7 @@ class ScheduleRuntime:
                     admission=admission if deferred else None,
                     rotation_service=self.service if rotation else None,
                     manual=manual,
+                    on_missed=on_missed,
                 )
             scope = (
                 PublicationScope(
@@ -878,11 +871,17 @@ class ScheduleRuntime:
             # Never split a joint write after a rollback or lost reply. Only
             # failures before that handoff can finish the occurrence alone.
             await finish(outcome, if_claimed=True)
-        report_skip(outcome)
 
     @asynccontextmanager
     async def _manual_target(self, key):
         """Exclude the due scanner and concurrent clients for this target alone."""
+        # The scanner and manual actions must reserve the same normalized key.
+        if self.rotation_tick is not None:
+            from uuid import UUID
+
+            key = UUID(key)
+        elif self.native_rotations is not None:
+            key = self.native_rotations.target_key(key)
         if self._blocked() or key in self._reserved:
             raise ScheduleError("schedule_running")
         self._reserved.add(key)
@@ -893,19 +892,6 @@ class ScheduleRuntime:
                 yield
         finally:
             self._reserved.remove(key)
-
-    @asynccontextmanager
-    async def manual_virtual_note(self):
-        if self.connected is not None:
-            raise ScheduleError("connected_policy_required")
-        if self._blocked():
-            raise ScheduleError("schedule_running")
-        self._begin_pass()
-        try:
-            async with self._manual_target(VIRTUAL_NOTE_PLAYBACK_TARGET_ID):
-                yield
-        finally:
-            await self._finish_pass()
 
     async def manual(self, payload, *, admission=None, publisher=None):
         state, receipt = await self.publish_now(
@@ -919,8 +905,12 @@ class ScheduleRuntime:
             }
         )
 
-    async def publish_now(self, request, *, admission=None, review=None, publisher=None):
+    async def publish_now(
+        self, request, *, admission=None, review=None, publisher=None, target_commit=None
+    ):
         """Return the verified snapshot and exact original from one worker read."""
+        if target_commit is not None and (review is not None or not self.direct_execution_allowed):
+            raise ScheduleError("connected_policy_required")
         if self.connected is not None and review is None:
             raise ScheduleError("connected_policy_required")
         if review is not None:
@@ -935,6 +925,14 @@ class ScheduleRuntime:
             raise ScheduleError("schedule_running")
         self._begin_pass()
         try:
+            if target_commit is not None:
+                # The target adapter consumes the exact occurrence, Current,
+                # History and actor receipt under one SQLite revision fence.
+                async with self._manual_target(request["store_id"]):
+                    admission()
+                    if not self.direct_execution_allowed:
+                        raise ScheduleError("connected_policy_required")
+                    return await target_commit()
             if review is not None:
                 entry = review.entry
             else:
@@ -956,14 +954,7 @@ class ScheduleRuntime:
                     review_only=True,
                 )
             else:
-                key = entry["target_id"]
-                if self.rotation_tick is not None:
-                    from uuid import UUID
-
-                    key = UUID(key)
-                elif self.native_rotations is not None:
-                    key = self.native_rotations.target_key(key)
-                async with self._manual_target(key):
+                async with self._manual_target(entry["target_id"]):
                     await self.execute(
                         entry,
                         request=request,

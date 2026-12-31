@@ -13,7 +13,6 @@ from .library_names import (
     comparison_key,
     mutable_board_identity,
     normalize_name,
-    recovery_name,
     saved_board_name,
 )
 from .message import LogicalMessage, NoteMessage
@@ -159,33 +158,6 @@ class LibraryMutations:
         self.records.write_item(replacement)
         return replacement, recovery
 
-    def rename(self, identity, revision, name):
-        item = self._expected(identity, revision, trashed=False)
-        normalized = self._free_name(name, excluding=identity, product=item.device_type)
-        if normalized == item.name:
-            return item
-        return self._write_metadata(item, name=normalized)
-
-    def move(self, identity, revision, category_id):
-        item = self._expected(identity, revision, trashed=False)
-        category = self._category(category_id)
-        if item.category_id == category.id:
-            return item
-        return self._write_metadata(item, category_id=category.id)
-
-    def edit(self, identity, revision, name, category_id):
-        """Commit a Saved edit and its WPF-compatible date as one revision."""
-        return self._edit(identity, revision, name, category_id, recapture=True)
-
-    def _edit(self, identity, revision, name, category_id, *, recapture):
-        item = self._expected(identity, revision, trashed=False)
-        return self._edit_record(item, name, category_id, recapture=recapture)
-
-    def _edit_record(self, item, name, category_id, *, recapture):
-        category = self._category(category_id)
-        normalized = self._free_name(name, excluding=item.id, product=item.device_type)
-        return self._apply_edit(item, normalized, category, recapture=recapture)
-
     def _apply_edit(self, item, normalized, category, *, recapture):
         """Settle metadata once after the appropriate catalog namespace checks."""
         timestamp = self._timestamp() if recapture else item.captured_utc
@@ -206,41 +178,6 @@ class LibraryMutations:
             deleted_category_name=self._category(item.category_id).name,
         )
 
-    def move_to_new_category(self, identity, revision, name):
-        """Create and move in the caller's single transaction, or change neither."""
-        item = self._expected(identity, revision, trashed=False)
-        category = self.add_category(name)
-        moved = self._write(replace(item, category_id=category.id, revision=item.revision + 1))
-        return category, moved
-
-    def _recovered_name(self, name, *, category=False, product="Flagship"):
-        return recovery_name(
-            name,
-            lambda key: self.records.name_exists(key, category=category, product=product),
-            self.records.namespace_count(category=category),
-        )
-
-    def restore(self, identity, revision):
-        return self._restore_record(self._expected(identity, revision, trashed=True))
-
-    def _restore_record(self, item):
-        saved_board_name(item.name)
-        category, position, active = self.records.category_state(item.category_id)
-        if not active:
-            category = replace(
-                category,
-                name=self._recovered_name(category.name, category=True),
-                revision=category.revision + 1,
-            )
-            self.records.activate_category(category, position=position)
-        return self._write_lifecycle(
-            item,
-            name=self._recovered_name(item.name, product=item.device_type),
-            trashed=False,
-            deleted_utc=None,
-            deleted_category_name=None,
-        )
-
     def board_selection(self, identities, generation):
         """Validate a bounded Board selection against the transaction's generation."""
         if type(generation) is not int or generation != self.records.generation:
@@ -258,20 +195,6 @@ class LibraryMutations:
     def purge(self, identity, revision):
         item = self._expected(identity, revision, trashed=True)
         self.records.purge(item.id, item.revision + 1)
-
-    def delete_category(self, identity, revision, generation, *, disposition="empty"):
-        if type(generation) is not int or generation != self.records.generation:
-            raise LibraryError("stale_generation")
-        category = self._category(identity, revision, editable=True)
-        if type(disposition) is not str or disposition not in {"empty", "keep", "delete"}:
-            raise LibraryError("invalid_disposition")
-        count = self.records.member_count(identity)
-        if count and disposition == "empty":
-            raise LibraryError("category_not_empty")
-        timestamp = self._timestamp() if count and disposition == "delete" else None
-        self.records.retire_members(category, disposition, timestamp)
-        self.records.deactivate_category(replace(category, revision=category.revision + 1))
-        return count
 
     def _write(self, item):
         self.records.write_item(item)
@@ -310,16 +233,3 @@ class LibraryMutations:
             changed |= self.records.category_state(identity)[1] != position
         if changed:
             self.records.reorder_categories(order)
-
-    def reorder_items(self, category_id, identities, generation):
-        self._category(category_id)
-        order = self._order(identities, self.records.member_count(category_id), generation)
-        for identity in order:
-            mutable_board_identity(identity)
-        previous, changed = None, False
-        for identity in order:
-            key = self.records.member_key(category_id, identity)
-            changed |= previous is not None and previous >= key
-            previous = key
-        if changed:
-            self.records.reorder_items(order)

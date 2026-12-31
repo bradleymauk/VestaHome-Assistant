@@ -96,9 +96,9 @@ export class RotationComposerLayout{
     editor.owner.library.addEventListener('dragend',()=>this.clearDrag());
     editor.owner.library.addEventListener('keydown',event=>{if(event.key==='Escape')this.clearDrag();},true);
   }
-  occurrenceBlocked(target){return this.localDraftBlocked()||target.kind==='source'&&libraryWriteBlocked(this.editor.actionScope??this.editor.owner);}
+  occurrenceBlocked(target){return this.localDraftBlocked()||target.kind==='source'&&libraryWriteBlocked(this.editor.owner);}
   localDraftBlocked(){const editor=this.editor;return !editor.active||!editor.owner.library.open||!editor.owner.workspace.isConnected
-    ||(editor.localDraftBlocked??libraryWriteBlocked(editor.actionScope??editor.owner));}
+    ||(editor.localDraftBlocked??libraryWriteBlocked(editor.owner));}
   syncClear(){
     const editor=this.editor;
     this.clear.hidden=editor.directRotation||!editor.hasClearableDraft();
@@ -138,7 +138,7 @@ export class RotationComposerLayout{
   syncPublication(){
     const editor=this.editor,browsing=editor.active&&editor.rotationsNav?.open;
     const record=browsing?editor.browser?.records.get(editor.savedSelect.value):null;
-    const blocked=!editor.active||libraryWriteBlocked(editor.actionScope??editor.owner)||editor.refreshPending||editor.pending
+    const blocked=!editor.active||libraryWriteBlocked(editor.owner)||editor.refreshPending||editor.pending
       ||(browsing?this.localDraftBlocked()||!record?.available||!editor.browser.authorized():false)
       ||(browsing?record?.definition.entries.length??0:editor.entries.length)<2||!editor.target.value
       ||editor.directRotation&&editor.nativeHeld;

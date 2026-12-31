@@ -5,17 +5,16 @@ import {visibleConfiguredTargets} from './board-identity.js';
 export class WorkspaceErrorOverlay {
   constructor(host,retry){this.host=host;this.retry=retry;this.paused=new Set();this.modals=[];}
   syncWorkspace(changed){
-    const {capabilities,loading,notePlayground,session,workspaceFailure}=this.host;
+    const {loading,session,workspaceFailure}=this.host;
     const offline=this.observe(this.host._hass?.connection,changed);
-    const noteAvailable=notePlayground?.active||capabilities?.note_boards?.length;
-    const reconnecting=offline||workspaceFailure==='reconnecting'||(!notePlayground?.active&&session.reconnecting);
-    this.sync(reconnecting?'reconnecting':noteAvailable?null:workspaceFailure,loading,offline);
+    const reconnecting=offline||workspaceFailure==='reconnecting'||session.reconnecting;
+    this.sync(reconnecting?'reconnecting':workspaceFailure,loading,offline);
     this.observeWorkflow(reconnecting,offline);
   }
   // One sample spans retries. A socket-ready notification alone does not
   // establish whether the active editor can use its workspace again.
   observeWorkflow(reconnecting,offline){
-    const {loading,workspaceFailure,notePlayground:note,session,capabilities}=this.host;
+    const {loading,workspaceFailure,selectedBoard,session,capabilities}=this.host;
     if(!this.host.isConnected)return;
     if(!this.usable&&loading)this.finishWorkflow??=beginWorkflowTiming('startup');
     if(this.usable&&reconnecting)this.finishWorkflow??=beginWorkflowTiming('reconnect');
@@ -31,12 +30,13 @@ export class WorkspaceErrorOverlay {
       this.retireWorkflow('failed');
       return;
     }
-    const observed=note?.active
+    const note=selectedBoard?.snapshotTransport?selectedBoard.activeAdapter:null;
+    const observed=note
       ?note.ready&&!note.pending&&!note.currentReadFailed&&note.snapshot
       :session.ready&&session.state?.read_success&&!session.state.stale;
-    const empty=!note?.active&&!session.ready&&capabilities?.has_hidden_boards&&!visibleConfiguredTargets(capabilities).length;
+    const empty=!note&&!session.ready&&capabilities?.has_hidden_boards&&!visibleConfiguredTargets(capabilities).length;
     if(!observed&&!empty)return;
-    const product=note?.active?'Note':session.ready?'Flagship':'all';
+    const product=empty?'all':selectedBoard?.bound?.product??session.product??'Flagship';
     this.usable=true;
     this.finishWorkflow?.('ready',product,empty?'workspace':'current');
     this.finishWorkflow=null;

@@ -7,11 +7,11 @@ const fold=text=>text.toUpperCase();
 async function authorDocument(action){const previous=globalThis.document;globalThis.document={createElement:()=>({setAttribute(){},append(){}})};try{await action();}finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}}
 function fixture(view='saved') {
   const events=[],entries=['Alpine','Apple','Beta','Candle','Delta','Echo'].map((name,index)=>({id:String(index),name,revision:'1',category_id:'category',is_original:false,trashed:view==='deleted',message:{synthetic:name}}));
-  const rows=entries.map(entry=>({dataset:{item:entry.id},isConnected:true,disabled:false,hidden:false,focus(){events.push('focus:'+entry.id);},matches:()=>false,closest(selector){return selector.includes('data-item')||selector.includes('data-saved-row')?this:null;},querySelector(){return null;},getBoundingClientRect:()=>({height:40,left:20,right:500,top:50,bottom:90}),setAttribute(){}}));
-  const list={clientHeight:160,contains:row=>rows.includes(row)},status={textContent:'',replaceChildren(){}},library={open:true,contains:row=>rows.includes(row),querySelector:key=>key==='[data-items]'?list:key==='[data-item]'?rows[0]:status,querySelectorAll:()=>rows};
+  const rows=entries.map(entry=>({dataset:{item:entry.id},isConnected:true,disabled:false,hidden:false,focus(){this.focused=true;events.push('focus:'+entry.id);},matches:()=>false,closest(selector){return selector.includes('data-item')||selector.includes('data-saved-row')?this:null;},querySelector(){return null;},getBoundingClientRect:()=>({height:40,left:20,right:500,top:50,bottom:90}),getAttribute(key){return this[key];},setAttribute(){}}));
+  const list={clientHeight:160,clientTop:0,scrollTop:0,getBoundingClientRect:()=>({top:0}),contains:row=>rows.includes(row)},status={textContent:'',replaceChildren(){}},library={open:true,dataset:{},contains:row=>rows.includes(row),querySelector:key=>key==='[data-items]'?list:key==='[data-item]'?rows[0]:status,querySelectorAll:()=>rows};
   const host={hidden:true,style:{},attributes:{},setAttribute(name,value){this.attributes[name]=value;},getBoundingClientRect:()=>({width:330,height:110})},board={replaceChildren(){events.push('clear-hover');}};
-  const value=Object.assign(Object.create(LibraryPanel.prototype),{workspace:{isConnected:true,shadowRoot:{activeElement:null},ownerDocument:{defaultView:{innerWidth:800,innerHeight:600}}},library,view,epoch:1,librarySession:1,pageEntries:entries,pageScope:{generation:'9',category_id:null,trashed:view==='deleted',users_only:view==='saved'},categoryPage:{generation:'9'},galleryReady:true,galleryOffset:0,savedSelection:new Set(),deletedSelection:new Set(),hoverHost:host,hoverBoard:board,hoverTitle:{replaceChildren(){},append(){}},names:{key:fold},undo:[],
-    client:{catalog:true,unresolved:false,get:async id=>{events.push('get:'+id);return entries.find(entry=>entry.id===id);},page:async(op,args)=>{events.push({op,args});return {generation:'9'};}}});
+  const value=Object.assign(Object.create(LibraryPanel.prototype),{workspace:{isConnected:true,shadowRoot:{activeElement:null},ownerDocument:{defaultView:{innerWidth:800,innerHeight:600}}},library,view,epoch:1,librarySession:1,pageEntries:entries,pageScope:{authority:{collection:'library',policy_revision:'1'},generation:'9',category_id:null,trashed:view==='deleted',users_only:view==='saved'},categoryPage:{generation:'9'},galleryReady:true,galleryOffset:0,savedSelection:new Set(),deletedSelection:new Set(),hoverHost:host,hoverBoard:board,hoverTitle:{replaceChildren(){},append(){}},names:{key:fold},undo:[],
+    client:{owned:true,ownedPolicy:async()=>({collection:'library',policy_revision:'1',generation:'9'}),catalog:true,unresolved:false,get:async id=>{events.push('get:'+id);return entries.find(entry=>entry.id===id);},page:async(op,args)=>{events.push({op,args});return {generation:'9'};}}});
   value.run=async(_dialog,operation)=>operation(()=>{});value.buttons=value.clearDrag=value.closeLibraryContext=value.closeInlineSaved=value.drawGraphicColors=()=>{};value.board=(_element,message)=>events.push(message);
   const event=(key,index=0,extra={})=>({key,target:rows[index],timeStamp:100,...extra,preventDefault(){this.defaultPrevented=true;},stopPropagation(){this.stopped=true;}});
   return {value,entries,rows,list,host,events,event};
@@ -19,8 +19,8 @@ function fixture(view='saved') {
 
 test('Page Up/Down use bounded viewport-sized steps and clamp at current-page edges',async()=>{
   assert.equal(libraryViewportStep(220,40),5);assert.equal(libraryViewportStep(10000,1),64);for(const value of [0,NaN,Infinity,-1])assert.equal(libraryViewportStep(value,40),1);
-  const {value,entries,event}=fixture();assert.equal(libraryKeyboardTarget(entries,'0','PageDown',4),'4');assert.equal(libraryKeyboardTarget(entries,'5','PageDown',4),'5');assert.equal(libraryKeyboardTarget(entries,'5','PageUp',4),'1');
-  await value.handleLibraryKey(event('PageDown'));assert.deepEqual([...value.savedSelection],['4']);assert.equal(value.focusAfterElement.dataset.item,'4');
+  const {value,entries,event,rows}=fixture();assert.equal(libraryKeyboardTarget(entries,'0','PageDown',4),'4');assert.equal(libraryKeyboardTarget(entries,'5','PageDown',4),'5');assert.equal(libraryKeyboardTarget(entries,'5','PageUp',4),'1');
+  await value.handleLibraryKey(event('PageDown'));assert.deepEqual([...value.savedSelection],['4']);assert.equal(rows[4].focused,true);
   await value.handleLibraryKey(event('PageUp',4,{shiftKey:true}));assert.deepEqual([...value.savedSelection],['0','1','2','3','4']);
 });
 
@@ -34,7 +34,7 @@ test('Type-ahead wraps within metadata, cycles repeated letters, extends prefixe
 });
 
 test('List type-ahead reuses pointed selection but Ctrl letters and IME never search or mutate',async()=>{
-  for(const view of ['saved','deleted']){const {value,event,events}=fixture(view),key=event('b');await value.handleLibraryKey(key);assert.equal(key.defaultPrevented,true);assert.equal(value.focusAfterElement.dataset.item,'2');assert.ok(events.includes('get:2'));assert.equal(events.some(event=>event.command),false);}
+  for(const view of ['saved','deleted']){const {value,event,events,rows}=fixture(view),key=event('b');await value.handleLibraryKey(key);assert.equal(key.defaultPrevented,true);assert.equal(rows[2].focused,true);assert.ok(events.includes('get:2'));assert.equal(events.some(event=>event.command),false);}
   const upper=fixture();await upper.value.handleLibraryKey(upper.event('B',0,{shiftKey:true}));assert.deepEqual([...upper.value.savedSelection],['2']);
   for(const extra of [{ctrlKey:true},{metaKey:true},{altKey:true},{isComposing:true},{keyCode:229}]){const {value,event,events}=fixture();await value.handleLibraryKey(event('b',0,extra));assert.deepEqual(events,[]);}
 });
@@ -44,7 +44,7 @@ test('Saved and Deleted name jumps route from row actions but leave editors and 
     const {value,rows,event}=fixture(view),frame={querySelector:()=>rows[0]};
     const action={matches:()=>false,closest:selector=>selector==='[data-saved-row],[data-deleted-row]'?frame:null};
     const key=event('b',0,{target:action});await value.handleLibraryKey(key);
-    assert.equal(key.defaultPrevented,true);assert.equal(value.focusAfterElement.dataset.item,'2');
+    assert.equal(key.defaultPrevented,true);assert.equal(rows[2].focused,true);
   }
   for(const mode of ['input','editable','composing','handled']){
     const {value,event,events}=fixture(),target={matches:()=>mode==='input',closest:selector=>mode==='editable'&&selector.startsWith('[contenteditable]')?{}:null};
@@ -137,10 +137,10 @@ test('Hover scheduling is single-owner/cancellable and Escape dismisses a toolti
 });
 
 test('A synchronous speculative reader failure clears its retained task and allows a later hover',()=>authorDocument(async()=>{
-  const {value,rows,host}=fixture(),owner=value.getLibraryHover(),read=owner.api.read;
-  owner.api.read=()=>{throw Error('synthetic read failure');};
+  const {value,rows,host}=fixture(),read=value.client.get;
+  value.client.get=()=>{throw Error('synthetic read failure');};
   await value.requestLibraryHover(rows[0]);assert.equal(value.hoverTask,null);assert.equal(host.hidden,true);
-  owner.api.read=read;await value.requestLibraryHover(rows[0]);assert.equal(host.hidden,false);
+  value.client.get=read;await value.requestLibraryHover(rows[0]);assert.equal(host.hidden,false);
   value.cancelLibraryHover();assert.equal(host.hidden,true);
 }));
 

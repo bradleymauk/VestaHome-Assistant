@@ -40,7 +40,7 @@ function fixture(){
   const value=Object.create(CategorySettingsPanel.prototype);value.generation=0;value.busy=false;value.page={generation:'3',cursor:null,entries:[]};
   value.settings={dialog:{open:true},pageName:'categories'};value.workspace={isConnected:true,hass:{connection:{}},draft:{cells:['A']}};
   value.library={working:false,savedId:'saved',names:{normalize:name=>{if(!name.trim())throw {code:'invalid_library_name'};return name.trim();}},buttons(){},recordResult(){}};
-  value.client=value.library.client={busy:false,unresolved:false,status:async()=>({state:'ready'}),page:async()=>({generation:'3',entries:[],next_cursor:null})};
+  value.client=value.library.client={owned:true,ownedPolicy:async()=>({collection:"library",policy_revision:"1",generation:"3",manage_categories:true}),busy:false,unresolved:false,status:async()=>({state:'ready'}),page:async()=>({generation:'3',entries:[],next_cursor:null})};
   value.host={querySelectorAll:()=>[]};value.q=selector=>{if(!nodes.has(selector))nodes.set(selector,node());return nodes.get(selector);};value.draw=()=>{};
   const input=node();value.create={open:false,querySelector:selector=>selector==='input'?input:node(),querySelectorAll:()=>[],close(){this.open=false;}};
   return {value,nodes,input};
@@ -111,13 +111,15 @@ test('Reorder reads the whole coherent permutation, leaves Saved last and reject
   const {value}=fixture(),calls=[];value.library.savedId='saved';
   value.client.page=async()=>({generation:'3',entries:[{id:'a',revision:'1'},{id:'b',revision:'1'},{id:'saved',revision:'1'}],next_cursor:null});
   value.client.mutate=async(command,args)=>{calls.push({command,args});return {status:'committed',references:[]};};
+  await value.open();
   await value.reorder({id:'a'},1);assert.deepEqual(calls,[{command:'reorder_categories',args:{identities:['b','a','saved'],generation:'3'}}]);
   await value.reorder({id:'b'},1);assert.equal(calls.length,1);
-  value.page.generation='2';await value.reorder({id:'a'},1);assert.equal(calls.length,1);assert.match(value.q('[data-category-error]').textContent,/Library changed/);
+  value.client.mutate=async(_command,_args,options)=>{assert.equal(options.expectedGeneration,'3');throw {code:'stale_generation'};};await value.reorder({id:'a'},1);assert.equal(calls.length,1);assert.match(value.q('[data-category-error]').textContent,/Library changed/);
 });
 test('Category drag uses the same complete permutation and rejects a stale drag capture',async()=>{
   const {value}=fixture(),calls=[];value.client.page=async()=>({generation:'3',entries:[{id:'a',revision:'1'},{id:'b',revision:'1'},{id:'saved',revision:'1'}],next_cursor:null});
   value.client.mutate=async(command,args)=>{calls.push(args);return {status:'committed',references:[]};};
+  await value.open();
   await value.reorder({id:'b'},null,{target:'a',after:false,generation:'3'});assert.deepEqual(calls[0].identities,['b','a','saved']);
   await value.reorder({id:'b'},null,{target:'a',after:false,generation:'2'});assert.equal(calls.length,1);
 });
@@ -205,7 +207,10 @@ test('Data diagnostics use a friendly snapshot date and retain the precise time'
   const value=Object.create(SettingsInformation.prototype);value.settings={q};
   const captured=new Date(),timestamp=q('[data-diagnostics-captured]');
   const stores={library:1000,publication:2000,attribution:3000,settings:4000,roles:5000};
-  value.drawData({captured_at:captured.toISOString(),stores});
+  const versions={library:0,publication:27,attribution:4,settings:'missing',roles:null};
+  value.drawData({captured_at:captured.toISOString(),stores,versions});
+  assert.deepEqual(q('[data-diagnostics-schema]').children.map(row=>row.children[1].textContent),
+    ['0','27','4','Not created','Unavailable']);
   const sizes=q('[data-diagnostics-stores]').children.map(row=>row.children[1].textContent);
   assert.deepEqual(sizes.sort(),Object.values(stores).map(size=>storageSize(size)).sort());
   assert.match(timestamp.textContent,/^Snapshot at Today, /);
@@ -213,6 +218,25 @@ test('Data diagnostics use a friendly snapshot date and retain the precise time'
   value.drawData(null,'Unavailable');
   assert.equal(timestamp.textContent,'Unavailable');
   assert.equal(timestamp.title,'');
+}));
+test('Data and Schema share one administrator snapshot and clear it on permission loss',()=>withRecordDom(async()=>{
+  const nodes=new Map(),q=selector=>{if(!nodes.has(selector))nodes.set(selector,recordNode());return nodes.get(selector);};
+  const value=Object.create(SettingsInformation.prototype),calls=[];
+  const user={is_admin:true,id:'admin'};
+  value.workspace={isConnected:true,hass:{user,connection:{},callWS:async message=>{
+    calls.push(message);return {versions:{library:calls.length}};
+  }}};
+  value.settings={q,dialog:{open:true},pageName:'diagnostics'};
+  value.tabs=['connection','data','schema'].map(name=>({id:name,dataset:{diagnosticsTab:name}}));
+  value.panelFor=tab=>q(tab.id);value.tabNavigation={sync(){}};value.draw=()=>{};
+  const library=()=>q('[data-diagnostics-schema]').children[0].children[1].textContent;
+  value.show();value.select('schema');await Promise.resolve();
+  assert.equal(library(),'1');
+  value.select('data');value.select('schema');assert.equal(calls.length,1);
+  await value.refreshData();assert.equal(library(),'2');
+  user.is_admin=false;value.syncAuthority();value.select('schema');
+  assert.equal(value.activeTab,'connection');assert.equal(library(),'Unavailable');
+  assert.ok(value.tabs.slice(1).every(tab=>tab.hidden));assert.equal(calls.length,2);
 }));
 test('Read-only detail rows use text nodes and About has pinned safe links plus the actual package version',()=>{
   const previous=Object.getOwnPropertyDescriptor(globalThis,'document'),nodes=[];

@@ -3,7 +3,6 @@ import {browserUser} from './library-session.mjs';
 import assert from 'node:assert/strict';
 import {withRecordDom,recordNode} from './record-test-dom.mjs';
 import {LibraryClient} from '../../custom_components/vestahome/frontend/library-client.js';
-import {LibraryBoardPresentation} from '../../custom_components/vestahome/frontend/library-board-presentation.js';
 import {LibraryNames} from '../../custom_components/vestahome/frontend/library-names.js';
 import {addCategoryOnEnter} from '../../custom_components/vestahome/frontend/category-name-feedback.js';
 import {RotationEditor} from '../../custom_components/vestahome/frontend/rotation-editor.js';
@@ -137,16 +136,12 @@ for(const product of ['Flagship','Note'])for(const choice of ['cancel','stale','
 
 for(const product of ['Note','Flagship'])
 for(const mode of ['verified','invalid-delta','replaced-navigation','archive','missing-archive','wrong-archive',
-  ...(product==='Flagship'?['paginated','stale-cursor','replaced-cursor','replaced-rail']:[])])
+  'paginated','stale-cursor','replaced-cursor','replaced-rail'])
 test(product+' Rotation Save '+mode+' adopts the receipt or rereads without replay',()=>fixture(async({editor,state,frames,fields,client})=>{
   state.mode=mode;editor.rotationsNav.open=false;editor.boardsNav.open=true;
   const archives=['archive','missing-archive','wrong-archive'].includes(mode);
   if(product==='Note'){
     client.product=product;
-    editor.owner.noteLibraryOpener=editor.host;
-    editor.owner.boardPresentation=editor.owner.boardNavigation=Object.assign(Object.create(LibraryBoardPresentation.prototype),{
-      view:'boards',client,reviewPage:{collection,generation:'8',revision:'4',connection:client.generation},
-      categoryProjection:{generation:'8'},cursorStack:[],pageGeneration:'8'});
     const message={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))};
     const definition=state.source.definition;
     Object.assign(definition,{version:2,product,entries:definition.entries.map(entry=>({...entry,message}))});
@@ -159,8 +154,8 @@ test(product+' Rotation Save '+mode+' adopts the receipt or rereads without repl
   }
   editor.carousel={render(){}};editor.transition={show(){}};
   Object.assign(editor.owner,{view:'boards',pageScope:{generation:'8',category_id:null,authority:{collection,policy_revision:'4'}},categoryPage:{generation:'8'}});
-  const surface=editor.owner.boardNavigation??editor.owner;
-  const previous={collection_id:collection,generation:'8',position:'10',identity:id(20),scope:['catalog-items',null,false]};
+  const surface=editor.owner;
+  const previous={collection_id:collection,generation:'8',position:'10',identity:id(20),scope:[product==='Note'?'catalog-user-items':'catalog-items',null,false,product??'Flagship']};
   const next={...previous,generation:mode==='stale-cursor'?'7':'8',position:'12',identity:id(21)};
   if(mode==='paginated'||mode==='stale-cursor'){
     Object.assign(editor.owner,{itemCursor:previous,itemPrevious:previous,itemNext:next,itemPageAnchor:previous,galleryOffset:2});

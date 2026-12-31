@@ -1,7 +1,8 @@
 import { EDIT_TEXT, COLUMNS, CELL_COUNT, transitionIntensity, boardTransitionOptions, applicationPreviewTimeline, PreviewPlayer } from './editor.js';
 import {showCapturedReview} from './dialog-chrome.js';
-import {VestaHomeView,physicalOutcome,setText} from './board-view.js';
-import {currentObservation,inlineScheduleReady} from './session.js';
+import {VestaHomeView,setText} from './board-view.js';
+import {boardFeedback} from './board-feedback.js';
+import {SelectedBoardSession,inlineScheduleReady,canPublishEditor,publishEditorDraft} from './session.js';
 import './dashboard-card.js';
 import {actionIcon} from './action-icons.js';
 import { styles } from './styles.js';
@@ -15,12 +16,12 @@ import {SettingsPanel} from './settings-panel.js';
 import {LiveBoardFavorite} from './live-board-favorite.js';
 import {authorBadge,ASSISTANT_AUTHOR} from './author-badge.js';
 import {WorkspaceErrorOverlay} from './workspace-error.js';
-import {retainReconnectDraft,restoreReconnectDraft} from './reconnect-draft.js';
-import {boardDisplayName,boardIdentity,fallbackTarget,installBoardTargetPicker,visibleConfiguredTargets,workspaceTargets} from './board-identity.js';
+import {EditorDrafts,retainReconnectDraft,discardReconnectDraft} from './reconnect-draft.js';
+import {boardDisplayName,boardIdentity,installBoardTargetPicker,workspaceTargets} from './board-identity.js';
+import {selectEditorFallback} from './workspace-startup-recovery.js';
 import {brandMark} from './brand-mark.js';
 import {ThemedTitles} from './themed-tooltip.js';
 import {DashboardHandoff,DASHBOARD_ACTION_LABEL} from './dashboard-handoff.js';
-import {watchRefresh} from './refresh-subscription.js';
 export {renderBoard} from './board-renderer.js';
 
 import {transitionPicker,wireTransitionTuning,syncTransitionTuning} from './transition-controls.js';
@@ -28,16 +29,33 @@ import {publicationControls} from './publication-controls.js';
 import {installBoardColors} from './board-editor-colors.js';
 import {bindBoardEditorPointer,boardCellAt,boardEditingSurface,routeBoardEditorKey} from './board-editor-input.js';
 import {NotePlayground} from './note-playground.js';
-import {VIRTUAL_NOTE_STARTUP_ENTRY_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,noteBoardIdentity,readCurrentNote,readNoteSnapshot} from './note-board-settings.js';
 import {BOARD_SETTINGS_TEXT} from './settings-text.js';
 import {renderNotePreview} from './board-renderer.js';
 class VestaHomeWorkspace extends VestaHomeView {
-  restoreReconnectDraft(){restoreReconnectDraft(this);}
+  retireEditorDrafts(){
+    this.editorDrafts?.clear();
+    discardReconnectDraft(this);
+  }
+  retireSelectedBoard(detach=false){
+    this.finishTargetRead?.();
+    this.publicationReview?.close();
+    if(!this.selectedBoard)return;
+    this.selectedBoard.release();
+    this.removeAttribute?.('note-playground');
+    if(detach)return;
+    this.libraryPanel?.retireBoardSelection?.();
+    this.managePanel?.retire?.();
+    this.stopPreview();this.stopCurrentMotion();
+    this.draft=this.editorDrafts.select({},this.capabilities.glyphs);
+    this.switchTransitionSettings('Flagship');
+    this.clearEditorInput();this.startCurrentMotion();
+  }
   syncWorkspaceError(){
     this.errorOverlay ||= new WorkspaceErrorOverlay(this,()=>this.load());
     this.errorOverlay.syncWorkspace(()=>this.syncWorkspaceError());
   }
   disconnectedCallback() {
+    this.finishTargetRead?.();
     retainReconnectDraft(this);
     this.dashboardHandoff?.disconnect();
     this.errorOverlay?.dispose();
@@ -80,11 +98,14 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.buildTransitionControls();
     this.buildAlignmentControls();
     this.shadowRoot.querySelector('[data-brand]').replaceWith(brandMark('workspace-brand'));
+    this.editorDrafts=new EditorDrafts(()=>this.hass,this.draft);
+    this.selectedBoard=new SelectedBoardSession(this);
     this.notePlayground=new NotePlayground(this.capabilities,()=>this._hass,()=>{
+      this.applyBoardAppearance();
       this.updatePicker();
       this.update();
-      this.noteCurrentWatch?.poke();
-    },()=>this.libraryPanel?.client,review=>this.showPhysicalNoteReview(review),()=>this.capabilities?.virtual_note_connected===true);
+      this.selectedBoard.watch?.poke();
+    });
     this.tooltips=new ThemedTitles(this.shadowRoot);
     this.picker = this.shadowRoot.querySelector('[data-picker]');
     this.updatePicker();
@@ -113,7 +134,7 @@ class VestaHomeWorkspace extends VestaHomeView {
       this.edit(()=>{
         if(!event.clipboardData)throw new Error(EDIT_TEXT.clipboardUnavailable);
         const text=event.clipboardData.getData('text/plain');
-        const pasted=this.draft.paste(text,this.notePlayground?.active?this.notePlayground.values:this.values);
+        const pasted=this.draft.paste(text,this.values);
         this.copyNotice.textContent=pasted.text?EDIT_TEXT.textPasted:pasted.count===1?EDIT_TEXT.pasted(pasted.value):EDIT_TEXT.pastedRange(pasted.count);
       });this.input.value='';
     };
@@ -128,11 +149,7 @@ class VestaHomeWorkspace extends VestaHomeView {
     const badge=authorBadge(ASSISTANT_AUTHOR);badge.classList.add('main-author-badge');this.picker.parentElement.append(badge);
     this.send.onclick = () => {
       if (this.schedulePanel?.scheduledMode) return this.schedulePanel.createInline();
-      if(this.notePlayground?.active){
-        try {const options=this.readTransition();this.stopPreview();return this.notePlayground.publish(options,()=>JSON.stringify(this.readTransition())===JSON.stringify(options));}
-        catch(error){this.error.textContent=error.message;return;}
-      }
-      return this.publishFlagshipDraft();
+      return this.publishDraft();
     };
     this.libraryPanel=new LibraryPanel(this,this.capabilities,this.paintBoard.bind(this));this.libraryPanel.connect(this._hass);this.historyPanel=new HistoryPanel(this,this.capabilities,this.paintBoard.bind(this));this.historyPanel.connect(this._hass);
     help(this.shadowRoot.querySelector('[data-clear]'),UI_LABELS.ClearPlaygroundTooltip);
@@ -149,26 +166,17 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.liveFavorite=new LiveBoardFavorite(this);
     this.update();
   }
-  get specialBit(){return this.notePlayground?.active?'Heart':super.specialBit;}
+  get specialBit(){return this.draft?.product==='Note'?'Heart':super.specialBit;}
   applyBoardAppearance(){
-    if(!this.notePlayground?.active){super.applyBoardAppearance();return;}
-    const {appearance}=this.notePlayground.physicalTarget??noteBoardIdentity(this.notePlayground.snapshot);
+    if(!this.selectedBoard?.snapshotTransport){super.applyBoardAppearance();return;}
+    const {appearance}=this.selectedBoard.target;
     if(this.getAttribute('finish')!==appearance)this.setAttribute('finish',appearance);
     if(this.getAttribute('special-bit')!=='Heart')this.setAttribute('special-bit','Heart');
   }
-  async publishFlagshipDraft(){
-    const session=this.session,draft=this.draft;
-    if(!session.canSend||this.publicationReview?.open)return;
-    const target=this.capabilities.boards?.find(board=>board.entry_id===session.entryId);
+  async publishDraft(){
     try{
-      const options=this.readTransition();
-      this.stopPreview();
       this.error.textContent='';
-      await session.send(draft,options.strategy,options,{
-        confirm:review=>this.showPublicationAttempt({...review,target}),
-        reviewCurrent:()=>this.isConnected!==false&&this.session===session&&!this.notePlayground?.active
-          &&this.draft===draft&&JSON.stringify(this.readTransition())===JSON.stringify(options),
-      });
+      return await publishEditorDraft(this);
     }catch(error){this.error.textContent=error.message;}
   }
 
@@ -193,59 +201,78 @@ class VestaHomeWorkspace extends VestaHomeView {
     }});
   }
 
-  showPhysicalNoteReview(review){
-    const {kind,target,frame}=review;
-    if(kind==='attempt')return this.showPublicationAttempt(review);
-    return this.showWorkspacePublicationReview({
-      title:'Acknowledge the original publication?',
-      help:'Check the current board before clearing the original. This will not resend the draft.',
-      details:boardDisplayName(target,this.hass),
-      approve:'acknowledge uncertainty',
-      paint:host=>this.paintCurrentVisualReview(host,frame,target),
-    });
-  }
-
   confirmMissingOriginal(owner,review){
-    if(owner===this.notePlayground)return review?this.showPhysicalNoteReview(review):this.libraryPanel.ownedUi.confirmCurrentReview(
+    if(owner.snapshotTransport)return this.libraryPanel.ownedUi.confirmCurrentReview(
       'Acknowledge the unknown publication outcome after reviewing the current Note. This will not resend the draft.',
     );
+    const target=owner.target;
     return this.showWorkspacePublicationReview({
       title:'Acknowledge the original publication?',
       help:'Delivery is uncertain. Review Current before clearing the original. This will not resend the draft.',
+      details:boardDisplayName(target,this.hass),
       approve:'acknowledge uncertainty',
-      paint:host=>this.paintBoard(host,review.current.bits.flat(),this.capabilities.display),
+      paint:host=>this.paintCurrentVisualReview(host,review.current,target),
     });
   }
-  selectEditorTarget(target,{fallback=false}={}){
-    const note=this.notePlayground;
-    if(!note||!this.capabilities)return;
+  selectEditorTarget(target,{fallback=false,verifiedFallback}={}){
+    if(!this.selectedBoard||!this.capabilities)return;
     if(this.editorSelectionLocked){
-      if(fallback)this.editorFallback={target,capabilities:this.capabilities,generation:this.loadGeneration};
+      if(fallback)this.editorFallback={capabilities:this.capabilities,generation:this.loadGeneration};
       this.syncEditorTarget();
       return;
     }
     this.editorFallback=null;
-    const physical=this.capabilities.note_boards?.find(board=>board.entry_id===target);
-    if(physical){
-      if(note.physicalTarget?.entry_id===target)return;
-      if(note.active)this.leaveNotePlayground();
-      if(note.available)return this.openNotePlayground(physical);
+    const entry=workspaceTargets(this,verifiedFallback).find(row=>row.entry_id===target);
+    if(!entry||!this.selectedBoard.canBrowse){this.syncEditorTarget();return;}
+    if(this.selectedEditorId===target){this.syncEditorTarget();return;}
+    return this.switchEditorBoard(entry);
+  }
+  get selectedEditorId(){return this.entryId||'';}
+  connectStartupBoard(entry){
+    return this.switchEditorBoard(entry);
+  }
+  switchEditorBoard(entry){
+    return this.activateEditorTarget(async()=>{
+      this.stopPreview();this.stopCurrentMotion();
+      this.publicationReview?.close();
+      this.selectedBoard.bind(entry);
+      this.toggleAttribute?.('note-playground',this.draft.product==='Note');
+      this.switchTransitionSettings(this.draft.product);
+      this.clearEditorInput();
+      this.startCurrentMotion();
       this.syncEditorTarget();
-      return;
-    }
-    if(target===VIRTUAL_NOTE_WORKSPACE_TARGET_ID){
-      if(note.physicalTarget)this.leaveNotePlayground();
-      if(!note.active&&note.available)return this.openNotePlayground();
-      this.syncEditorTarget();
-      return;
-    }
-    if(!this.capabilities.boards.some(board=>board.entry_id===target)){this.syncEditorTarget();return;}
-    if(note.active)this.leaveNotePlayground();
-    if(target===this.entryId&&target===this.session.entryId&&this.session.ready)return;
-    return this.selectFlagshipTarget(target);
+      this.applyBoardAppearance();
+      this.syncBoardHeading();
+      const read=this.selectedBoard.connect();
+      this.input?.focus();
+      return read;
+    });
+  }
+  async activateEditorTarget(open){
+    // A target switch owns one visual transition, even when Current is slow.
+    // Disable immediately, then paint the final availability once per read.
+    this.finishTargetRead?.();
+    const main=this.shadowRoot?.querySelector?.('main');
+    if(!main)return open();
+    const retained=[...main.querySelectorAll('button')].filter(button=>!button.disabled);
+    for(const button of retained)button.dataset.retainedReadControl='';
+    main.dataset.switchingBoard='';
+    main.setAttribute('aria-busy','true');
+    const finish=()=>{
+      if(this.finishTargetRead!==finish)return;
+      this.finishTargetRead=null;
+      delete main.dataset.switchingBoard;
+      main.removeAttribute('aria-busy');
+      for(const button of retained)delete button.dataset.retainedReadControl;
+    };
+    this.finishTargetRead=finish;
+    try{
+      const read=open();
+      if(read)await read;
+    }finally{finish();}
   }
   get editorSelectionPaused(){
-    return this.loading||(this.notePlayground?.active?this.notePlayground.publishing:this.session?.busy);
+    return this.loading||this.selectedBoard?.publishing;
   }
   get editorSelectionLocked(){
     return this.editorSelectionPaused||this.libraryPanel?.library?.open||this.libraryPanel?.save?.open||this.managePanel?.dialog?.open;
@@ -255,51 +282,8 @@ class VestaHomeWorkspace extends VestaHomeView {
     if(!pending||this.editorSelectionLocked)return;
     this.editorFallback=null;
     if(!this.isConnected||pending.capabilities!==this.capabilities||pending.generation!==this.loadGeneration
-      ||this.entryId||this.notePlayground?.active)return;
-    const selection=pending.target===VIRTUAL_NOTE_WORKSPACE_TARGET_ID
-      ?this.selectVisibleVirtualNoteFallback(this.capabilities)
-      :this.selectEditorTarget(pending.target,{fallback:true});
-    void Promise.resolve(selection).catch(()=>{});
-  }
-  async selectFlagshipTarget(target){
-    if(!this.capabilities?.boards.some(board=>board.entry_id===target))return;
-    this.entryId=target;
-    this.syncEditorTarget();
-    if(!this.notePlayground.active){
-      this.stopPreview();
-      this.stopCurrentMotion();this.startCurrentMotion();
-      this.applyBoardAppearance();
-      this.syncBoardHeading();
-    }
-    this.session.setNotice('');
-    await this.session.connect(this._hass,target,this.values);
-    this.update();
-  }
-  openNotePlayground(target=null){
-    const note=this.notePlayground;
-    note.selectTarget(target);
-    this.stopPreview();
-    this.stopCurrentMotion();
-    this.flagshipDraft=this.draft;
-    this.draft=note.draft;
-    this.switchTransitionSettings('Note');
-    this.clearEditorInput();
-    this.startCurrentMotion();
-    const read=note.open();
-    if(note.active&&!note.physicalTarget)this.noteCurrentWatch=watchRefresh(this,{
-      scope:'note_current',read:()=>this.observeNoteCurrent(note),
-      retryDelay:250,invalidated:()=>note.invalidateObserved(),
-      blocked:()=>!note.canRefresh||Boolean(note.original()),
-      closed:()=>note.retireCurrent(),
-    });
-    this.input.focus();
-    return read;
-  }
-  observeNoteCurrent(note){
-    let options;
-    try {options=this.readTransition();}
-    catch {/* An unfinished tuning edit must not prevent a Current read. */}
-    return note.refreshObserved(options);
+      ||this.entryId)return;
+    void selectEditorFallback(this).catch(()=>{});
   }
   clearEditorInput(){
     this.composing=false;
@@ -309,81 +293,53 @@ class VestaHomeWorkspace extends VestaHomeView {
     if(this.error)this.error.textContent='';
     if(this.copyNotice)this.copyNotice.textContent='';
   }
-  leaveNotePlayground(retire=false){
-    const note=this.notePlayground;
-    this.publicationReview?.close();
-    this.noteCurrentWatch?.stop();
-    this.noteCurrentWatch=null;
-    if(!note?.active){if(retire)note?.reset();return;}
-    this.stopPreview();
-    this.stopCurrentMotion();
-    this.libraryPanel?.closeNoteLibrary();
-    this.managePanel?.retire();
-    if(retire)note.reset();else note.close();
-    this.draft=this.flagshipDraft;
-    this.switchTransitionSettings('Flagship');
-    this.flagshipDraft=null;
-    this.removeAttribute?.('note-playground');
-    this.clearEditorInput();
-    if(!retire){this.applyBoardAppearance();this.startCurrentMotion();this.update();}
-  }
-  syncNotePlayground(){
-    const note=this.notePlayground,q=selector=>this.shadowRoot.querySelector(selector);
-    if(!note||!this.picker)return;
-    const active=!!note.active;
-    this.liveFavorite?.sync();
+  syncSelectedBoard(){
+    if(!this.selectedBoard||!this.picker)return;
     this.schedulePanel?.syncInlineMode?.();
-    this.toggleAttribute('note-playground',active);
     this.syncEditorTarget();
     this.syncLiveBoardConnectivity();
-    if(!active){
-      q('[data-open-manage]').disabled=false;
+    const bindingNotice=this.selectedBoard.publication?.needsBinding?'Add this board to the shared board registry to publish or schedule it.':'';
+    const manage=this.shadowRoot.querySelector('[data-open-manage]'),disabled=!this.selectedBoard.canBrowse;
+    if(manage&&manage.disabled!==disabled)manage.disabled=disabled;
+    const note=this.selectedBoard.activeAdapter;
+    if(!note){
+      if(bindingNotice)setText(this.health,bindingNotice);
       return;
     }
-    this.applyBoardAppearance();
+    this.liveFavorite?.sync();
     const snapshot=note.visibleSnapshot,transition=note.visualTransition;
-    if(!snapshot&&this.player?.active){this.stopPreview();this.renderPreview();}
     this.currentVisual.accept(snapshot?.bits??Array(note.draft.cellCount).fill('Blank'),{
       product:'Note',context:`Note:${note.generation}:${this.getAttribute('finish')}:${Boolean(snapshot)}`,
       animate:transition?.snapshot===snapshot&&Boolean(transition?.options.strategy)&&!this.motionQuery?.matches,
       order:this.capabilities.preview_order,finish:this.getAttribute('finish'),options:transition?.options,
       speed:this.animationSpeed??4,useFlaps:this.animationEnabled!==false,
     });
-    this.updateTransitionControls();
     setText(this.health,note.snapshot?.visible===false?'This Note is hidden.':note.pending?'Checking Note…':
-      note.needsPhysicalBinding?'Add this Note to the shared board registry to publish or schedule it.':'');
-    const physical=note.physicalSession;
-    setText(this.notice,(physical?.noticeIsError&&physical.notice)||physicalOutcome(physical?.state)||note.notice||'');
-    this.dashboardHandoff?.sync();
-    q('[data-open-manage]').disabled=!note.canBrowse;
+      bindingNotice);
+    boardFeedback(this.notice,note.notice||'');this.notice.classList.add('notice');
     this.updateLiveBoardAction();
   }
   syncLiveBoardConnectivity(){
     if(!this.current?.dataset)return;
-    const note=this.notePlayground?.active?this.notePlayground:null;
-    const observed=note?note.visibleSnapshot:currentObservation(this.session);
-    const stale=observed&&(observed.stale||note?.currentReadFailed);
-    const virtual=note?!note.physicalTarget:this.session?.state?.virtual===true;
-    const state=stale?'stale':!observed?'offline':virtual?'virtual':'connected';
+    const state=this.selectedBoard?.connectionState??'offline';
+    if(this.current.dataset.connectionState===state)return;
     this.current.dataset.connectionState=state;
     this.current.title={stale:'Last observed board is stale',offline:'Board is unavailable',
       virtual:'Virtual Playground is available',connected:'Board is connected'}[state];
   }
   get currentBoardIdentity(){
-    const note=this.notePlayground;
-    return note?.active?note.physicalTarget??noteBoardIdentity(note.snapshot):super.currentBoardIdentity;
+    return this.selectedBoard?.target??super.currentBoardIdentity;
   }
   syncPublicationLabels(name){
     if(!this.send)return;
-    const note=this.notePlayground,scheduled=this.schedulePanel?.scheduledMode;
-    this.send.title=scheduled&&note?.active&&this.schedulePanel.inlinePending(note)?INLINE_SCHEDULE_RECOVERY
+    const scheduled=this.schedulePanel?.scheduledMode;
+    this.send.title=scheduled&&this.schedulePanel.inlinePending()?INLINE_SCHEDULE_RECOVERY
       :(scheduled?UI_LABELS.ScheduleActionTooltip:UI_LABELS.PublishActionTooltip).replace('{0}',name);
     const schedule=this.shadowRoot.querySelector('[data-schedule]');
     if(schedule)schedule.title=UI_LABELS.ScheduleActionTooltip.replace('{0}',name);
   }
   paintCurrentVisual(cells) {
-    const note=this.notePlayground;
-    if(note?.active)renderNotePreview(this.current,cells,this.capabilities.display,this.currentBoardLabel);
+    if(this.draft?.product==='Note')renderNotePreview(this.current,cells,this.capabilities.display,this.currentBoardLabel);
     else super.paintCurrentVisual(cells);
   }
   switchTransitionSettings(product) {
@@ -392,33 +348,16 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.productTransitions.set(this.transitionProduct??'Flagship',[this.strategy.value,this.stepSize.value,this.stepDelay.value]);
     const [strategy,size,delay]=this.productTransitions.get(product)??['','1','0'];
     this.transitionProduct=product;
-    this.transitionControl.setProduct(product);
-    this.transitionControl.set(strategy);
+    this.transitionControl.setProduct(product,strategy);
     this.stepSize.value=size;this.stepDelay.value=delay;
     this.updateTransitionControls();
   }
-  async selectVisibleVirtualNoteFallback(capabilities,fallbackEntry){
-    const note=this.notePlayground,hass=this.hass,generation=this.loadGeneration;
-    if(!note?.available||note.active||this.entryId)return;
-    let snapshot;
-    try{
-      snapshot=readNoteSnapshot(await readCurrentNote(hass),note.values);
-    }catch{/* A failed read cannot admit a fallback target. */}
-    if(!this.isConnected||this.capabilities!==capabilities||this.loadGeneration!==generation
-      ||this.hass?.connection!==hass.connection||this.hass.user?.id!==hass.user?.id
-      ||note!==this.notePlayground||!note.available||note.active||this.entryId)return;
-    const targets=visibleConfiguredTargets(capabilities);
-    const virtualPreferred=capabilities.preferred_entry_id===VIRTUAL_NOTE_STARTUP_ENTRY_ID;
-    const configured=fallbackTarget(targets,capabilities.preferred_entry_id,fallbackEntry);
-    const target=snapshot?.visible&&(virtualPreferred||!configured)?VIRTUAL_NOTE_WORKSPACE_TARGET_ID:configured?.entry_id;
-    if(target)await this.selectEditorTarget(target,{fallback:true});
-  }
-  syncEditorTarget(){
+  syncEditorTarget(force=false){
     if(!this.picker)return;
     this.resumeEditorFallback();
-    const selected=this.notePlayground?.active?(this.notePlayground.physicalTarget?.entry_id??VIRTUAL_NOTE_WORKSPACE_TARGET_ID):this.entryId||'';
+    const selected=this.selectedEditorId,paused=Boolean(this.editorSelectionPaused);
+    if(!force&&this.picker.value===selected&&this.picker.disabled===paused)return;
     if(this.picker.value!==selected)this.picker.value=selected;
-    const paused=Boolean(this.editorSelectionPaused);
     if(this.picker.disabled!==paused)this.picker.disabled=paused;
     this.picker.syncSelectionPicker?.();
   }
@@ -447,7 +386,7 @@ class VestaHomeWorkspace extends VestaHomeView {
     const action=admin?{label:'add board',accessibleLabel:'Add board',run:()=>this.settingsPanel.openAddBoard()}:null;
     this.boardPicker=installBoardTargetPicker(this.picker,hass,{rows,label:UI_LABELS.WorkspaceBoardLabel,action});
     this.boardPickerKey=key;this.boardPickerConnection=hass?.connection;
-    this.syncEditorTarget();
+    this.syncEditorTarget(true);
     if(focused&&!this.picker.disabled)this.boardPicker.querySelector('.area-trigger').focus({preventScroll:true});
   }
   cellAt(event) {
@@ -469,19 +408,18 @@ class VestaHomeWorkspace extends VestaHomeView {
     wireTransitionTuning([this.stepSize,this.stepDelay],()=>{this.stopPreview();try{this.readTransition();this.error.textContent='';}catch(error){this.error.textContent=error.message;}this.update();});
     this.player=new PreviewPlayer(cells=>{this.previewCells=cells;this.renderPreview();},()=>{this.previewCells=null;this.renderPreview();});
     this.playButton.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path data-preview-play d="M7 4v16l14-8z"/><path data-preview-stop d="M5 5h14v14H5z" hidden/></svg><span data-preview-label></span>';
-    this.playButton.onclick=()=>{
-      if(this.player.active){this.stopPreview();this.update();return;}
-      try {
-        const note=this.notePlayground?.active?this.notePlayground:null;
-        if(note&&!note.snapshot?.visible)return;
-        const options=this.readTransition(),source=(note?note.snapshot?.bits:this.session.state?.current.bits.flat())
-          ??Array(this.draft.cellCount??CELL_COUNT).fill('Blank');
-        const frames=applicationPreviewTimeline(source,[...this.draft.cells],this.capabilities.preview_order,this.getAttribute('finish'),options,this.animationSpeed??4,this.animationEnabled!==false,this.draft.product);
-        this.error.textContent='';this.player.play(source,frames);
-      } catch(error){this.error.textContent=error.message;}
-    };
+    this.playButton.onclick=()=>this.toggleTransitionPreview();
     this.updateTransitionControls();
     this.shadowRoot.addEventListener('keydown',event=>this.cancelPreviewKey(event));
+  }
+  toggleTransitionPreview() {
+    if(this.player.active){this.stopPreview();this.update();return;}
+    try {
+      const source=this.selectedBoard.transitionPreviewSource();
+      if(!source)return;
+      const frames=applicationPreviewTimeline(source,[...this.draft.cells],this.capabilities.preview_order,this.getAttribute('finish'),this.readTransition(),this.animationSpeed??4,this.animationEnabled!==false,this.draft.product);
+      this.error.textContent='';this.player.play(source,frames);
+    } catch(error){this.error.textContent=error.message;}
   }
   cancelPreviewKey(event) {
     if(event.key!=='Escape'||event.defaultPrevented||event.isComposing||this.shadowRoot.querySelector('dialog[open]')||!this.player?.active)return false;
@@ -575,10 +513,9 @@ class VestaHomeWorkspace extends VestaHomeView {
   }
   copyLive() {
     if(!this.canCopyLive)return;
-    const note=this.notePlayground?.active?this.notePlayground:null;
-    const message=note?note.currentFrame:this.session.state?.current;
+    const message=this.copySource;
     if(!message)return;
-    this.edit(()=>this.draft.load(message,note?.values??this.values));
+    this.edit(()=>this.draft.load(message,this.values));
     this.copyNotice.textContent='';
     this.input.focus();
   }
@@ -612,32 +549,32 @@ class VestaHomeWorkspace extends VestaHomeView {
     });
   }
   update() {
-    if(!this.notePlayground?.active)super.update();
+    this.selectedBoard?.restoreVisibleDraft?.();
+    if(!this.selectedBoard?.snapshotTransport)super.update();
     this.libraryPanel?.rotation?.syncObservation?.();
     this.dashboardHandoff?.sync();
     this.syncWorkspaceError();
     this.libraryPanel?.syncSaveAvailability();
     this.renderPreview();
-    this.syncNotePlayground();
+    this.syncSelectedBoard();
     this.syncBoardPublication();
   }
   syncBoardPublication(){
     if(!this.send)return;
-    const note=this.notePlayground?.active?this.notePlayground:null;
     const schedule=this.shadowRoot.querySelector('[data-schedule]');
-    if(schedule)schedule.disabled=!inlineScheduleReady(this,note);
+    if(schedule)schedule.disabled=!inlineScheduleReady(this);
     const scheduled=this.schedulePanel?.scheduledMode;
     this.syncPublicationLabels(this.currentBoardLabel);
-    this.setDisabled(this.send,scheduled?!this.schedulePanel.canSubmitInline(note):!(note?note.canPublish:this.session.canSend),
+    this.setDisabled(this.send,scheduled?!this.schedulePanel.canSubmitInline():!canPublishEditor(this),
       scheduled?'.publish-group .inline-schedule-date .schedule-calendar-field > button':undefined);
-    if(!note)this.syncEditorTarget();
   }
   renderPreview() {
     if (!this.preview || !this.draft || !this.capabilities) return;
+    if(this.player?.active&&this.selectedBoard?.previewDraftCurrent===false)this.stopPreview();
     if(this.clearButton)this.setDisabled(this.clearButton,Boolean(this.player?.active));
     if(this.copyLiveButton)this.setDisabled(this.copyLiveButton,!this.canCopyLive);
     const cells=this.previewCells||this.draft.cells,active=Boolean(this.player?.active),selected=active?[]:this.draft.indices(),caret=active?-1:this.draft.caret;
-    const note=this.notePlayground?.active;
+    const note=this.draft.product==='Note';
     const signature=JSON.stringify([note,cells,caret,selected,this.capabilities.display,this.specialBit,this.getAttribute('finish')]);
     const previous=this.previewPaint;
     if(previous?.host!==this.preview||previous.renderer!==this.paintBoard||previous.signature!==signature||this.preview.children.length!==(this.draft.cellCount??CELL_COUNT)){
@@ -647,13 +584,11 @@ class VestaHomeWorkspace extends VestaHomeView {
       this.previewPaint={host:this.preview,renderer:this.paintBoard,signature};
     }
     if(this.playButton){
-      const active=Boolean(this.player?.active);
-      if(note)this.playButton.disabled=!active&&this.notePlayground.snapshot?.visible!==true;
-      else this.playButton.disabled=false;
+      this.playButton.disabled=!active&&!this.selectedBoard?.canPreviewTransition;
       this.playButton.dataset.previewActive=String(active);
       this.playButton.querySelector('[data-preview-play]').toggleAttribute('hidden',active);
       this.playButton.querySelector('[data-preview-stop]').toggleAttribute('hidden',!active);
-      this.playButton.querySelector('[data-preview-label]').textContent=active?UI_LABELS.StopTransitionPreview:UI_LABELS.PreviewTransition;
+      setText(this.playButton.querySelector('[data-preview-label]'),active?UI_LABELS.StopTransitionPreview:UI_LABELS.PreviewTransition);
     }
     const count=this.draft.cellCount??CELL_COUNT,columns=this.draft.columns??COLUMNS;
     const position=Math.min(count-1,this.draft.caret),indices=this.draft.indices();

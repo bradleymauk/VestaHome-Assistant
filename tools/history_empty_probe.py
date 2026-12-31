@@ -11,13 +11,14 @@ from unittest.mock import patch
 from custom_components.vestahome.author_presentation import present
 from custom_components.vestahome.history_repository import HistoryRepository
 from custom_components.vestahome.history_wire import dispatch
-from custom_components.vestahome.owned_merge_history import authors
 from tools.validate import deny_network
 
 
 def prior(owner):
     """Development-only former algorithm; never a runtime fallback."""
-    return present(dispatch(owner, '{"op":"list"}'), None, imported_actors=authors(owner))
+    payload = dispatch(owner, '{"op":"list"}')
+    _, _, imported = owner.read_projection()
+    return present(payload, None, imported_actors=imported)
 
 
 def main():

@@ -57,7 +57,7 @@ function fixture(){
   for(const name of ['rows','recovery','error','status','save','refresh','missing-default','add'])nodes.set(`[data-board-${name}]`,new Element());
   nodes.set('[data-preferred]',new Element('select'));
   Object.assign(panel,{generation:0,busy:false,inputs:new Map(),fields:new Map(),client:{uncertain:false},settings:{dialog:{open:true},pageName:'boards',current:{finish:'Black'}},host:new Element(),q:key=>nodes.get(key)});
-  panel.workspace={isConnected:true,hass:{connection:{}},entryId:'physical',draft:{cells:['A']},capabilities:{display:{},boards:[]},shadowRoot:new Element(),libraryPanel:{renderer(){}},update(){},renderPreview(){},applyBoardAppearance(){},stopPreview(){},stopCurrentMotion(){},startCurrentMotion(){}};
+  panel.workspace={retireSelectedBoard(){this.entryId=null;},isConnected:true,hass:{connection:{}},entryId:'physical',draft:{cells:['A']},capabilities:{display:{},boards:[]},shadowRoot:new Element(),libraryPanel:{renderer(){}},update(){},renderPreview(){},applyBoardAppearance(){},stopPreview(){},stopCurrentMotion(){},startCurrentMotion(){}};
   panel.native=new BoardNativeActions(panel);return {panel,nodes};
 }
 
@@ -615,7 +615,7 @@ test('A confirmed physical Note update reaches the picker before the fallback is
   const {panel}=fixture(),workspace=panel.workspace,seen=[];
   const physical={...row(),visible:false},note={...row(),entry_id:'note-id',product:'Note',name:'Renamed Note'};
   workspace.entryId=physical.entry_id;workspace.picker={value:physical.entry_id};
-  workspace.updatePicker=()=>seen.push(workspace.capabilities.note_boards.map(board=>board.name));
+  workspace.updatePicker=()=>seen.push(workspace.capabilities.boards.map(board=>board.name));
   workspace.selectEditorTarget=async target=>seen.push(target);
   panel.adopt(boardManagementSnapshot(snapshot({boards:[physical,note]})));
   assert.deepEqual(seen,[['Renamed Note'],'note-id']);
@@ -758,7 +758,7 @@ test('Authentication labels and setup errors use the generated AppText pin',()=>
   const labels={
     authentication:'SetupAuthenticationHeading',existingKey:'SetupExistingKeyChoice',
     token:'SetupEmailedToken',requestToken:'SetupRequestToken',enable:'SetupActivate',
-    verify:'SetupValidateAndSave',newKey:'ApiKeyLabel',key:'ApiKeyLabel',
+    verify:'SetupValidateAndSave',key:'ApiKeyLabel',
     copyKey:'SetupCopyKey',downloadKey:'SetupSaveKey',keyBackupUnavailable:'SetupKeyBackupAvailabilityHelp',
     activateHelp:'SetupActivateHelp',keyCopied:'SetupKeyCopied',keyCopyFailed:'SetupKeyCopyUnavailable',
     keySaveFailed:'SetupKeyExportFailed',next:'SetupNext',back:'SetupBack',
@@ -932,11 +932,66 @@ test('Existing-key authentication retains the token, requires both fields and ex
   token.value='synthetic-token';choice.checked=false;choice.onchange();assert.equal(key.value,'');assert.equal(token.value,'synthetic-token');assert.equal(key.parent.parent.hidden,true);actions.close();assert.equal(token.value,'');assert.equal(key.value,'');
 }));
 
-test('Newly activated keys require backup acknowledgement and are cleared on close',()=>dom(()=>{
-  const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const actions=panel.native;actions.hass=panel.workspace.hass;
-  actions.show({type:'form',flow_id:'flow-key',step_id:'activated',description_placeholders:{generated_key:'new-synthetic-key'}},null);
-  const key=actions.key,save=actions.dialog.querySelectorAll('button').find(button=>button.textContent===T.verify),confirm=actions.dialog.querySelectorAll('input').find(input=>input.type==='checkbox');
-  assert.equal(key.readOnly,true);assert.equal(key.type,'password');assert.equal(save.disabled,true);confirm.checked=true;confirm.onchange();assert.equal(save.disabled,false);actions.close();assert.equal(key.value,'');assert.equal(actions.key,null);
+for(const product of ['Flagship','Note'])for(const keyboard of [false,true])test(product+' inline verification by '+(keyboard?'Enter':'button')+' never repeats activation',()=>dom(async()=>{
+  const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));
+  const actions=panel.native,calls=[],origin='http://synthetic.invalid:7000',flow_id='flow-key';
+  const generated={type:'form',flow_id,step_id:'activated',description_placeholders:{
+    generated_key:'synthetic-key',generated_token:'synthetic-token',configuration_product:product,
+    configuration_board_id:'test-board',configuration_name:'Synthetic',configuration_location:'No Area',
+    configuration_color:'Black',configuration_endpoint:origin,
+  }};
+  actions.hass=panel.workspace.hass;actions.setupStage='authentication';
+  actions.hass.callApi=async(method,path,input)=>{
+    if(method==='DELETE')return;
+    calls.push(input);
+    return calls.length===1?generated:{...generated,errors:{base:'invalid_auth'}};
+  };
+  actions.show({type:'form',flow_id,step_id:'board',description_placeholders:{configuration_product:product},
+    data_schema:[{name:'board_id',default:'test-board'},{name:'origin',default:origin}]},null);
+  const dialog=actions.dialog,initial=actions.key;
+  initial.value='synthetic-token';initial.oninput();
+  const primary=()=>dialog.querySelectorAll('button').find(button=>button.className==='primary');
+  await primary().onclick();
+  assert.equal(initial.value,'');assert.equal(calls.length,1);assert.equal(calls[0].enablement_token,'synthetic-token');
+  assert.equal(actions.dialog,dialog);assert.equal(actions.setupStage,'authentication');
+  assert.ok(dialog.querySelectorAll('p').some(node=>node.textContent===origin));
+  assert.ok(dialog.querySelectorAll('p').some(node=>node.textContent===T.keyBackupWarning&&!node.hidden));
+  assert.ok(dialog.querySelectorAll('div').some(node=>node.className==='board-setup-identity'&&node.children.length===1));
+  const choices=dialog.querySelectorAll('input').filter(input=>input.type==='checkbox');
+  assert.equal(choices.length,1);
+  const [existing]=choices;
+  assert.equal(existing.disabled,true);assert.equal(existing.checked,false);
+  const [token,key]=actions.secretFields;
+  assert.equal(actions.key,key);
+  for(const input of [token,key]){
+    assert.equal(input.readOnly,true);assert.equal(input.disabled,true);assert.equal(input.type,'password');
+  }
+  const [copy,download]=key.parent.querySelectorAll('button');
+  assert.equal(copy['aria-label'],T.copyKey);assert.equal(download['aria-label'],T.downloadKey);
+  for(const button of [copy,download]){
+    assert.equal(button.disabled,false);assert.match(button.innerHTML,/svg/);assert.equal(button.textContent,'');
+  }
+  const save=primary();
+  assert.equal(save.textContent,T.verify);assert.equal(save.disabled,false);
+  const create=URL.createObjectURL,revoke=URL.revokeObjectURL;let file;
+  URL.createObjectURL=blob=>{file=blob;return 'blob:synthetic';};URL.revokeObjectURL=()=>{};
+  try{
+    if(!keyboard){
+      download.onclick();const text=await file.text();
+      assert.ok(text.includes('Product: '+product));
+      assert.ok(text.includes('Enablement Token: synthetic-token'));
+      assert.ok(text.includes('Local API Key: synthetic-key'));
+    }
+  }finally{URL.createObjectURL=create;URL.revokeObjectURL=revoke;}
+  if(keyboard)await dialog.querySelectorAll('form')[0].onsubmit({preventDefault(){}});
+  else await save.onclick();
+  assert.deepEqual(calls.slice(1),[{action:'verify'}]);
+  assert.equal(token.value,'');assert.equal(key.value,'');
+  assert.equal(actions.key.value,'synthetic-key');assert.equal(primary().disabled,false);
+  assert.ok(dialog.querySelectorAll('p').some(node=>node.textContent===T.verificationFailed));
+  save.onclick();assert.equal(calls.length,2,'Retired verification cannot act on a replacement form');
+  const recovered=actions.secretFields;
+  actions.close();assert.equal(actions.key,null);assert.ok(recovered.every(input=>input.value===''));
 }));
 
 test('Configuration picker filters files and opens only prefilled authentication after native import validation',()=>dom(async()=>{

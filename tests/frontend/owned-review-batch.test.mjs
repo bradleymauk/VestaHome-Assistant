@@ -36,7 +36,7 @@ function fixture({product='Flagship',active=340,deleted=16,cost=250,receipt=null
     if(request.op==='categories')return reply({...page,
       entries:[{id:id(997),category_id:null,name:'First',revision:'1',active_count:String(active),deleted_count:String(deleted)}],
       next_cursor:{collection_id:collection,generation:'8',position:'0',identity:id(997),
-        scope:note?['categories',null,false,'Note']:['catalog-categories',null,false]},
+        scope:[note?'catalog-user-categories':'catalog-categories',null,false,product??'Flagship']},
       counts:{active:String(active),deleted:String(deleted),saved_active:'0',saved_deleted:'0'}});
     assert.equal(request.op,'items','The aggregate reader is unavailable');
     const source=rows.filter(row=>row.trashed===request.trashed);
@@ -44,7 +44,7 @@ function fixture({product='Flagship',active=340,deleted=16,cost=250,receipt=null
     const entries=source.slice(offset,offset+request.limit).map(({id,name,revision,category_id,is_original,ownership})=>
       ({id,name,revision,category_id,...(note?{}:{is_original,ownership})}));
     const cursor=index=>({collection_id:collection,generation:'8',identity:source[index].id,position:String(source.length-index),
-      scope:note?['items',null,request.trashed,'Note']:['catalog-items',null,request.trashed]});
+      scope:[note?'catalog-user-items':'catalog-items',null,request.trashed,product??'Flagship']});
     const end=offset+entries.length;
     return reply({...page,entries,next_cursor:end<source.length?cursor(end-1):null,previous_cursor:offset?cursor(offset):null});
   }});

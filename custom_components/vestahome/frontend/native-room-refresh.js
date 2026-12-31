@@ -36,7 +36,8 @@ export class NativeRoomRefresh{
       panel.adopt(snapshot);
       return;
     }
-    workspace.boardSettings=snapshot;panel?.updateMetadata(snapshot);workspace.applyBoardAppearance?.();
+    if(panel)panel.updateMetadata(snapshot);else workspace.boardSettings=snapshot;
+    workspace.applyBoardAppearance?.();
     if(workspace.settingsPanel?.dialog?.open&&changed&&!panel.busy&&!panel.client?.uncertain)
       panel.q('[data-board-status]').textContent=T.roomsChanged;
   }

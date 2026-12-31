@@ -20,11 +20,7 @@ from .domain.library import LibraryError
 from .domain.rotation_execution import RunError, RunRecord
 from .domain.rotations import BoardRotation
 from .domain.scheduling import ScheduleError, is_quiet
-from .execution_targets import (
-    VirtualNoteExecutionTarget,
-    capture_virtual_note_target,
-    native_target_is_current,
-)
+from .execution_targets import TargetPurpose, VirtualNoteExecutionTarget, capture_target
 from .publication_author import ASSISTANT_ACTOR, assistant_group, content_actor
 from .rotation_commands import RotationCommands
 from .rotation_run_records import RotationReplacement, RotationRuns
@@ -50,10 +46,7 @@ class RotationBinding:
     settings: object
     policy_epoch: int
     role_epoch: int
-    participant: object
-    binding: object
-    native: str
-    coordinator: object
+    target_binding: object
     quiet: dict
     zone: str
     scheduled: bool
@@ -61,9 +54,11 @@ class RotationBinding:
     source_generation: int | None = None
     public_schedule: bool = False
     saved_rotation_id: str | None = None
-    target_binding: object = None
-    visibility_stamp: object = None
     initial_admission: object = None
+
+    @property
+    def coordinator(self):
+        return self.target_binding.coordinator
 
     @property
     def delivery_source(self):
@@ -74,10 +69,7 @@ class RotationBinding:
 
     def check_target(self, host, *, slot=None):
         self.check(host, slot=slot)
-        if self.target_binding is not None and not isinstance(
-            self.target_binding, VirtualNoteExecutionTarget
-        ):
-            self.target_binding.check(host.connected.library, host.resolve)
+        self.target_binding.check(host.connected.library, host.resolve)
 
     def check(self, host, *, slot=None):
         library = host.connected.library
@@ -101,18 +93,7 @@ class RotationBinding:
             and is_quiet(self.quiet, host.clock(), self.zone)
         ):
             raise LibraryError("rotation_execution_changed")
-        if isinstance(self.target_binding, VirtualNoteExecutionTarget):
-            self.target_binding.check(library, host.resolve)
-        elif not native_target_is_current(
-            library,
-            host.resolve,
-            provisioning=self.participant,
-            binding=self.binding,
-            native=self.native,
-            coordinator=self.coordinator,
-            visibility_stamp=self.visibility_stamp,
-        ):
-            raise LibraryError("rotation_execution_changed")
+        self.target_binding.check_execution(library, host.resolve, "rotation_execution_changed")
 
     def fresh(self, host, *, slot=None):
         self.check(host, slot=slot)
@@ -272,7 +253,7 @@ class ConnectedRotationHost:
             self.connected.library.service,
             run,
             slot,
-            binding.native,
+            binding.target_binding.native,
             send,
             check=partial(binding.check_target, self, slot=slot),
             first_admission=binding.initial_admission,
@@ -326,8 +307,7 @@ class ConnectedRotationHost:
             raise LibraryError("rotation_execution_unavailable")
         binding = participant.host.current_bindings()
         roster = capture_roster(library, binding)
-        identity, native = roster.for_coordinator(self.resolve, coordinator)
-        virtual = roster.virtual is not None and roster.virtual.identity == identity
+        target = roster.for_coordinator(self.resolve, coordinator)
         scope = PUBLICATION_SCOPE.get()
         if scope is not None and type(scope) is not PublicationScope:
             raise LibraryError("connected_unauthorized")
@@ -348,7 +328,7 @@ class ConnectedRotationHost:
                 or library.service.backup_paused
                 or library.board_provisioning is not participant
                 or participant.host.current_bindings() is not binding
-                or self.resolve(native) is not coordinator
+                or self.resolve(target.native) is not coordinator
                 or not roster.current(library)
                 or coordinator.closed
                 or library.shared_settings is not settings
@@ -374,7 +354,9 @@ class ConnectedRotationHost:
                 current()
 
         await preflight()
-        return await self.publish_reviewed(identity, send, scope, preflight, virtual=virtual)
+        return await self.publish_reviewed(
+            target.identity, send, scope, preflight, virtual=target.virtual
+        )
 
     async def publish_reviewed(self, target, send, scope, preflight, *, virtual):
         group = (
@@ -429,50 +411,36 @@ class ConnectedRotationHost:
     ):
         library = self.connected.library
         admission()
-        settings, participant = library.shared_settings, library.board_provisioning
-        virtual_note = product == "Note" and target == VIRTUAL_NOTE_PLAYBACK_TARGET_ID
-        if self.closed or settings is None or (participant is None and not virtual_note):
+        settings = library.shared_settings
+        if self.closed or settings is None:
             raise LibraryError("rotation_execution_unavailable")
         policy_epoch, role_epoch = (
             settings.host.execution_epoch,
             self.connected.authority.store.execution_epoch,
         )
+        provisioning = library.board_provisioning
         value = await settings.host.read(admission)
-        binding = None if virtual_note else participant.host.current_bindings()
-        from .execution_targets import capture, publication_visibility_stamp
-
-        target_binding = (
-            await capture_virtual_note_target(library, target)
-            if virtual_note
-            else capture(
-                library,
-                value.document(),
-                binding,
-                target,
-                self.resolve,
-                require_profile=False,
-                product=product,
-            )
+        document = value.document()
+        target_binding = await capture_target(
+            library,
+            target,
+            self.resolve,
+            purpose=TargetPurpose.ROTATION,
+            product=product,
+            document=document,
+            provisioning=provisioning,
         )
-        native, coordinator = target_binding.native, target_binding.coordinator
-        policy = value.document()["quiet_hours"]
+        policy = document["quiet_hours"]
         result = RotationBinding(
             access,
             settings,
             policy_epoch,
             role_epoch,
-            participant,
-            binding,
-            native,
-            coordinator,
+            target_binding,
             quiet_from_shared(policy),
             policy["time_zone"],
             scheduled,
             consent,
-            target_binding=target_binding,
-            visibility_stamp=None
-            if virtual_note
-            else publication_visibility_stamp(library, native),
         )
         result.check_target(self)
         fresh = await self.call(result.fresh, self)

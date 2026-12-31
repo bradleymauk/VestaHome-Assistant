@@ -124,7 +124,7 @@ backup workflow.
 
 ### Playground Assistant Note
 
-Use the coherent content backup for both virtual boards. Publication schema 16 (optimized)
+Use the coherent content backup for both virtual boards. Publication schema 17
 contains their Current frames, operational History, and retained publication originals.
 The same transaction owns one preference row per configured target, the shared startup selection,
 the native save intent and visibility receipts for all targets.

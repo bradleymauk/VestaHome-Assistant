@@ -81,11 +81,11 @@ export async function adoptEditorRotationReceipt(editor,result,review,check){
   const next=args?sortLibraryRotationRecords([...items.filter(item=>item.id!==row.id),row],false)
     :row.trashed||nextWindow?.category&&nextWindow.category!==destination
       ?items.filter(item=>item.id!==row.id):items.map(item=>item.id===row.id?row:item);
-  const client=editor.client??owner.client,selection=editor.savedSelect.value;
+  const client=owner.client,selection=editor.savedSelect.value;
   const scope={collection,policyRevision,generation:result.generation};
   const policy=await rotationReceiptPolicy(client,scope,check);
   if(!policy)return false;
-  if((editor.client??owner.client)!==client||editor.navigation!==nav||!nav.loaded||nav.items!==items
+  if(owner.client!==client||editor.navigation!==nav||!nav.loaded||nav.items!==items
     ||nav.categories!==categories||nav.window!==window||nav.selected!==selected||nav.collection!==collection
     ||nav.policyRevision!==policyRevision||nav.generation!==generation||editor.saved!==saved
     ||editor.sourceNavigationRevision!==sourceNavigationRevision||editor.savedSelect.value!==selection

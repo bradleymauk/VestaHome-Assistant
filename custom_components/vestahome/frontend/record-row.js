@@ -14,8 +14,13 @@ export const recordFrameStyles=`
   .record-row-category,.desktop-library .saved-board-category{position:relative;display:block;box-sizing:border-box;padding-inline-start:var(--record-list-privacy-width);min-width:0;color:var(--vh-text-secondary);}
   .library-record-privacy{position:absolute;inset-inline-start:0;top:50%;transform:translateY(-50%);display:inline-flex;width:16px;height:16px;color:var(--vh-text-accent);}
   .library-record-privacy>svg{width:100%;height:100%;}
-  .desktop-library[data-library-switching="true"] :is([data-items],[data-detail],.library-record-rotation-list),
-  .desktop-library[data-rotation-opening="true"] :is([data-items],[data-rotation-editor],.rotation-browser){visibility:hidden;}
+  /* The inset frame belongs to the destination layout. Only the outgoing
+     contents and scrollbars must disappear while the next read is pending. */
+  .desktop-library:is([data-library-switching="true"],[data-rotation-opening="true"]) :is([data-items],.library-record-rotation-list){overflow:hidden!important;pointer-events:none;}
+  .desktop-library[data-library-switching="true"] :is([data-items],.library-record-rotation-list)>*,
+  .desktop-library[data-library-switching="true"] :is([data-detail],[data-empty]),
+  .desktop-library[data-rotation-opening="true"] [data-items]>*,
+  .desktop-library[data-rotation-opening="true"] :is([data-rotation-editor],.rotation-browser){visibility:hidden;}
   .record-row-category:empty{display:none;}
   .record-row-header:not(:has(.record-row-category:not(:empty))){grid-template-columns:minmax(0,1fr) auto;}
   .record-row-header>.record-row-select{display:flex;align-items:center;justify-content:flex-start;gap:16px;min-width:0;width:100%;padding:6px 0;text-align:left;background:transparent;border-color:transparent;outline:none;box-shadow:none;}

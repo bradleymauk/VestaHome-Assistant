@@ -62,7 +62,7 @@ class VestaHomeConfigFlow(BoardSetupFlow, ConfigFlow, domain=DOMAIN):
         self._setup_alive()
         self._check_import_unique(profile["endpoint"], profile["name"], profile["board_id"])
         await self.async_set_unique_id(identity_key(profile["board_id"]))
-        admission()
+        await supplied.verify(admission)
         self._abort_if_unique_id_configured()
         if (
             room is not None

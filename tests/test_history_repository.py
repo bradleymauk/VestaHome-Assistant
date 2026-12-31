@@ -1,6 +1,7 @@
 """Explicit-path History candidate: no HA, live publish, Library or user data."""
 
 import asyncio
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -8,7 +9,7 @@ from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from custom_components.vestahome.domain.history import (
@@ -20,6 +21,7 @@ from custom_components.vestahome.domain.history import (
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.domain.publication import PublishStatus
 from custom_components.vestahome.history_repository import HistoryRepository
+from custom_components.vestahome.history_wire import dispatch
 
 
 def capture(index=0, *, source="physical"):
@@ -52,10 +54,7 @@ class HistoryTests(unittest.TestCase):
         with closing(sqlite3.connect(self.path, autocommit=True)) as connection:
             connection.execute(statement)
 
-    def test_confirmed_capture_reopens_exactly_and_metadata_has_no_payload(self):
-        record = capture()
-        saved = self.append(record)
-        self.assertEqual((saved.store_id, saved.revision), (self.initial.store_id, 1))
+    def read_once(self, request, attribution=None):
         statements = []
         connect = self.store._connect
 
@@ -64,12 +63,35 @@ class HistoryTests(unittest.TestCase):
             connection.set_trace_callback(statements.append)
             return connection
 
-        with patch.object(self.store, "_connect", side_effect=traced):
-            state, summaries = self.store.list_metadata()
+        with patch.object(self.store, "_connect", side_effect=traced) as opens:
+            result = json.loads(dispatch(self.store, json.dumps(request), attribution))
+        opens.assert_called_once_with(readonly=True)
         reads = [sql.lower() for sql in statements if "from entries" in sql.lower()]
-        self.assertTrue(reads)
-        payload_reads = [sql for sql in reads if "payload" in sql]
-        self.assertTrue(all("where substr(payload," in sql for sql in payload_reads))
+        self.assertEqual(len(reads), 2 if request["op"] == "get" else 1)
+        self.assertEqual(1, sum("FROM owned_merge_origins" in sql for sql in statements))
+        self.assertLessEqual(sum("FROM rotation_history_hidden" in sql for sql in statements), 1)
+        self.assertEqual(1, reads[0].count("payload"))
+        self.assertIn("substr(payload,1,", reads[0])
+        self.assertIn(f"limit {HISTORY_LIMIT + 1}", reads[0])
+        return result
+
+    def test_empty_list_skips_attribution_and_every_read_rechecks_integrity(self):
+        stamps = Mock()
+        self.assertEqual(self.read_once({"op": "list"}, stamps)["entries"], [])
+        stamps.snapshot.assert_not_called()
+        self.append(capture())
+        self.assertEqual(len(self.read_once({"op": "list"})["entries"]), 1)
+        self.sql("UPDATE entries SET target_name='Changed synthetic target'")
+        before = self.path.read_bytes()
+        with self.assertRaisesRegex(HistoryError, "invalid_history_store"):
+            self.read_once({"op": "list"})
+        self.assertEqual(before, self.path.read_bytes())
+
+    def test_confirmed_capture_reopens_exactly_and_metadata_has_no_payload(self):
+        record = capture()
+        saved = self.append(record)
+        self.assertEqual((saved.store_id, saved.revision), (self.initial.store_id, 1))
+        state, summaries = self.store.list_metadata()
         self.assertEqual((state, summaries), (saved, (record.summary,)))
         self.assertFalse(hasattr(summaries[0], "message"))
         self.assertEqual(self.store.get(record.summary.identity, state.revision), record)
@@ -82,20 +104,33 @@ class HistoryTests(unittest.TestCase):
         self.assertNotIn(record.summary.target_name, repr(summaries[0]))
 
     def test_physical_note_capture_preserves_product_and_target_after_reopen(self):
+        from custom_components.vestahome.domain.history_identity import history_key
         from custom_components.vestahome.domain.message import NoteMessage
 
-        path = self.path.with_name("typed-publication.sqlite3")
-        store = HistoryRepository(path)
-        admitted = store.create()
         flagship = capture()
-        note = HistoryRecord(replace(capture().summary, product="Note"), NoteMessage.blank())
-        store.append(flagship, PublishStatus.ACKNOWLEDGED, admitted.revision)
-        saved = store.append(note, PublishStatus.ACKNOWLEDGED, admitted.revision + 1)
-        reopened = HistoryRepository(path)
-        self.assertEqual(reopened.validate_startup(), saved)
-        state, rows = reopened.list_metadata()
-        self.assertCountEqual(rows, (note.summary, flagship.summary))
-        self.assertEqual(reopened.get(note.summary.identity, state.revision), note)
+        note = HistoryRecord(replace(capture(1).summary, product="Note"), NoteMessage.blank())
+        self.append(flagship)
+        saved = self.append(note, 1)
+        self.store = HistoryRepository(self.path)
+        self.assertEqual(self.store.validate_startup(), saved)
+        page = self.read_once({"op": "list"})
+        self.assertEqual(self.store.list_metadata(), (saved, (note.summary, flagship.summary)))
+        for row, record in zip(page["entries"], (note, flagship), strict=True):
+            self.assertEqual(row["id"], record.summary.identity)
+            self.assertNotIn("message", row)
+            point = dict(op="get", store_id=saved.store_id, revision="2", identity=row["id"])
+            self.assertEqual(
+                self.read_once(point)["record"], row | {"message": record.message.to_data()}
+            )
+            for change in (dict(revision="1"), dict(store_id=str(uuid4()))):
+                with self.assertRaisesRegex(HistoryError, "stale_history"):
+                    self.read_once(point | change)
+            key = history_key("board", row["id"])
+            self.sql(f"INSERT INTO rotation_history_hidden VALUES('{key}')")
+            with self.assertRaisesRegex(HistoryError, "history_missing"):
+                self.read_once(point)
+            self.assertEqual(self.store.get(row["id"], saved.revision), record)
+        self.assertEqual(self.read_once({"op": "list"})["entries"], [])
 
     def test_failed_uncertain_cancelled_observed_or_untyped_outcomes_never_append(self):
         record = capture()

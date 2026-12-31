@@ -9,12 +9,13 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import callback
 
 from .const import CONF_PLAYGROUND, DOMAIN
-from .domain.history import NOTE_HISTORY_TARGET
+from .domain.history import NOTE_HISTORY_TARGET, HistoryError, identity
 from .domain.library import LibraryError
 from .domain.message import LogicalMessage, MessageFormatError, NoteMessage
 from .domain.presentation import workspace_metadata
 from .errors import LocalApiError
 from .frontend_targets import shared_execution_required, workspace_routes
+from .library_websocket import _RequestLease
 from .playground_presentation import board_display_name
 
 SEND_COMMAND = f"{DOMAIN}/send"
@@ -24,7 +25,7 @@ CAPABILITIES_COMMAND = f"{DOMAIN}/capabilities"
 REFRESH_COMMAND = f"{DOMAIN}/refresh"
 MAX_CONNECTION_SUBSCRIPTIONS = 16
 _OPTIONS = ("strategy", "step_interval_ms", "step_size")
-_FIELDS = {"id", "type", "entry_id", "message", "quiet_override", *_OPTIONS}
+_FIELDS = {"id", "type", "entry_id", "product", "operation"}
 
 
 def _loaded_board(hass, entry_id):
@@ -143,11 +144,7 @@ def websocket_capabilities(hass, connection, msg):
             ),
             "boards": boards,
             "note_boards": note_boards,
-            **(
-                {"virtual_note_connected": True}
-                if admitted and shared_execution_required(owner)
-                else {}
-            ),
+            **({"shared_execution": True} if admitted and shared_execution_required(owner) else {}),
             **(
                 {
                     "preferred_entry_id": settings.state.preferred_for(
@@ -227,66 +224,8 @@ async def websocket_refresh(hass, connection, msg):
 @websocket_api.require_admin
 @websocket_api.async_response
 async def websocket_get(hass, connection, msg):
-    """Read the cached Flagship state or the stored Note without reaching a device."""
-    if msg.get("product") == "Note" and msg.get("entry_id") == NOTE_HISTORY_TARGET:
-        from .note_playground_websocket import note_current
-
-        await note_current(hass, connection, msg)
-        return
-    if msg.get("product", "Flagship") not in ("Flagship", "Note"):
-        connection.send_error(msg["id"], "invalid_request", "Invalid board read request.")
-        return
-    if (board := _request_board(hass, connection, msg)) is not None:
-        user = connection.user
-        if user is None or not user.is_admin or not _can_observe_board(hass, *board):
-            connection.send_error(
-                msg["id"], "board_unavailable", "The selected board is not loaded."
-            )
-            return
-        if "operation" in msg:
-            from .computer_host import execution_guard
-            from .library_host import DATA_KEY
-            from .native_publication import is_current_target
-            from .native_publication_original import lookup
-
-            entry, coordinator = board
-            owner = hass.data.get(DATA_KEY)
-            try:
-                product = msg.get("product", "Flagship")
-                stamp = _board_read_stamp(hass, entry)
-                check = execution_guard(hass, connection, "publishing")
-                check()
-                state = await lookup(
-                    owner.service,
-                    msg["operation"],
-                    user.id,
-                    entry.entry_id,
-                    product,
-                    getattr(coordinator, "virtual", False),
-                )
-                check()
-                if (
-                    hass.data.get(DATA_KEY) is not owner
-                    or connection.user is not user
-                    or not user.is_admin
-                    or _board_read_stamp(hass, entry) != stamp
-                    or not is_current_target(
-                        lambda: _loaded_board(hass, entry.entry_id), entry, coordinator, product
-                    )
-                    or not _can_observe_board(hass, *board)
-                ):
-                    raise LibraryError("unauthorized")
-            except Exception:
-                connection.send_error(
-                    msg["id"], "original_unavailable", "Cannot verify this publication."
-                )
-                return
-            connection.send_result(
-                msg["id"],
-                {"operation": msg["operation"], "entry_id": entry.entry_id, "state": state},
-            )
-            return
-        connection.send_result(msg["id"], _snapshot(board[1]))
+    """Read cached Current or an actor-scoped original without reaching a device."""
+    await _board_request(hass, connection, msg, writing=False)
 
 
 def _can_observe_board(hass, entry, _coordinator):
@@ -419,141 +358,150 @@ def websocket_subscribe(hass, connection, msg):
 @websocket_api.require_admin
 @websocket_api.async_response
 async def websocket_send(hass, connection, msg):
-    """Send one immutable logical snapshot to one loaded entry, never retry."""
-    note = msg.get("product") == "Note"
-    if note and msg.get("entry_id") == NOTE_HISTORY_TARGET:
-        from .activity import begin_request, end_request
-        from .note_playground_websocket import note_send
+    """Send one immutable logical snapshot, never retry."""
+    await _board_request(hass, connection, msg, writing=True)
 
-        activity_tokens = begin_request(connection, msg)
-        try:
-            await note_send(hass, connection, msg)
-        finally:
-            end_request(activity_tokens)
-        return
-    entry_id = msg.get("entry_id")
-    if "quiet_override" in msg and type(msg["quiet_override"]) is not bool:
-        connection.send_error(msg["id"], "invalid_request", "Invalid board send request.")
-        return
-    fields = _FIELDS | {"operation"} | ({"product"} if note else set())
-    if set(msg) - fields or type(entry_id) is not str or not 1 <= len(entry_id) <= 128:
-        connection.send_error(msg["id"], "invalid_request", "Invalid board send request.")
-        return
-    try:
-        message = (NoteMessage if note else LogicalMessage).from_json(msg.get("message"))
-    except MessageFormatError:
-        connection.send_error(msg["id"], "invalid_message", "A complete logical board is required.")
-        return
-    board = _request_board(hass, connection, msg)
-    if board is None:
-        return
-    entry, coordinator = board
-    from .board_settings_host import board_visible
 
-    if not board_visible(hass, entry_id):
-        connection.send_error(msg["id"], "target_unavailable", "This board is hidden.")
-        return
-    options = {key: msg[key] for key in _OPTIONS if key in msg}
-    admitted_user = connection.user
+async def _board_request(hass, connection, msg, *, writing):
     from .activity import begin_request, end_request
-    from .publication_events import begin, end
+    from .computer_host import execution_guard
+    from .native_publication import native_request
+    from .note_playground import STORAGE_KEY
+    from .transition_options import validate_note_transition, validate_transition
 
-    event_attempt, event_token = None, None
-    activity_tokens = None
+    entry_id, product = msg.get("entry_id"), msg.get("product", "Flagship")
+    embedded = entry_id == NOTE_HISTORY_TARGET
+    fields = _FIELDS
+    if writing:
+        fields = fields | {"message", *_OPTIONS, "revision" if embedded else "quiet_override"}
+    if (
+        msg.keys() - fields
+        or type(entry_id) is not str
+        or not 1 <= len(entry_id) <= 128
+        or product not in ("Flagship", "Note")
+        or (embedded and product != "Note")
+        or type(msg.get("quiet_override", False)) is not bool
+    ):
+        connection.send_error(msg["id"], "invalid_request", "Invalid board request.")
+        return
+    message, operation = None, None
+    options = {key: msg[key] for key in _OPTIONS if key in msg}
     try:
-        from .computer_host import execution_guard
-
-        computer_check = execution_guard(hass, connection, "publishing")
-        from .transition_options import validate_note_transition, validate_transition
-
-        (validate_note_transition if note else validate_transition)(**options)
-        activity_tokens = begin_request(connection, msg)
-        event_attempt, event_token = begin(coordinator)
-        from .native_publication import publish_native_frame
-
-        def authorize():
-            computer_check()
-            if (
-                connection.user is not admitted_user
-                or admitted_user is None
-                or not admitted_user.is_admin
+        if writing or "operation" in msg:
+            operation = identity(msg.get("operation"))
+        if writing:
+            if embedded and (
+                type(msg.get("revision")) is not int or not 0 <= msg["revision"] < 2**53
             ):
-                raise LibraryError("unauthorized")
+                raise HistoryError("invalid_revision")
+            note = product == "Note"
+            message = (NoteMessage if note else LogicalMessage).from_json(msg.get("message"))
+            (validate_note_transition if note else validate_transition)(**options)
+    except (HistoryError, MessageFormatError, LocalApiError) as error:
+        code = "invalid_note" if writing and embedded else getattr(error, "code", "invalid_request")
+        connection.send_error(msg["id"], code, "Invalid board request.")
+        return
 
-        result = await publish_native_frame(
+    if embedded:
+        entry, coordinator = None, hass.data.get(STORAGE_KEY)
+    else:
+        board = _request_board(hass, connection, msg)
+        if board is None:
+            return
+        entry, coordinator = board
+
+    # Current may overlap a publication, but never another request in its slot.
+    key = ("vestahome_board", entry_id, operation is None)
+    unavailable = "note_unavailable" if embedded else "board_unavailable"
+    if coordinator is None or key in connection.subscriptions:
+        connection.send_error(msg["id"], unavailable, "The selected board is unavailable.")
+        return
+    user = connection.user
+    actor = getattr(user, "id", None)
+    lease = connection.subscriptions[key] = _RequestLease()
+
+    def authorize(_execution):
+        if (
+            not lease.active
+            or connection.subscriptions.get(key) is not lease
+            or user is None
+            or connection.user is not user
+            or not user.is_admin
+            or getattr(user, "id", None) != actor
+        ):
+            raise LibraryError("unauthorized")
+        if computer_check is not None:
+            computer_check()
+
+    activity = None
+    try:
+        computer_check = execution_guard(hass, connection, "publishing") if operation else None
+        if writing:
+            activity = begin_request(connection, msg)
+        result = await native_request(
             hass,
             entry_id,
             entry,
             coordinator,
             message,
-            product="Note" if note else "Flagship",
+            product=product,
             lookup=lambda: _loaded_board(hass, entry_id),
             authorize=authorize,
-            actor=getattr(admitted_user, "id", None),
-            operation=msg.get("operation"),
+            actor=actor,
+            operation=operation,
             options=options,
             quiet_override=msg.get("quiet_override", False),
-            direct_note_only=note,
+            revision=msg.get("revision"),
+            snapshot=_snapshot,
+            browser=True,
         )
-    except LibraryError as error:
-        if event_attempt is not None:
-            event_attempt.failure(error)
-        connection.send_error(
-            msg["id"],
-            error.code,
-            "Publication was blocked by scheduling policy. Review before continuing.",
-        )
-        return
-    except LocalApiError as error:
-        if event_attempt is not None:
-            event_attempt.failure(error)
-        connection.send_error(
-            msg["id"], error.code, "Board send was not confirmed. Do not retry automatically."
-        )
-        return
-    except asyncio.CancelledError as error:
-        if event_attempt is not None:
-            event_attempt.failure(error)
-        # Unload cancels the coordinator's child operation, not necessarily this
-        # responder. Preserve actual responder cancellation; otherwise report the
-        # conservative outcome without claiming cancellation prevented delivery.
+        if embedded:
+            if not result["visible"]:
+                # Hidden originals retain only the outcome, never private display data.
+                result = {
+                    k: v
+                    for k, v in result.items()
+                    if k not in ("profile", "name", "rotation_transition")
+                }
+                result["frame"] = NoteMessage.blank().to_data()
+        elif writing:
+            result = {
+                "publish_status": result.board_status.value,
+                "operation": operation,
+                **({"virtual": True} if getattr(coordinator, "virtual", False) else {}),
+            }
+        elif operation:
+            result = {"operation": operation, "entry_id": entry_id, "state": result}
+        connection.send_result(msg["id"], result)
+    except asyncio.CancelledError:
         if asyncio.current_task().cancelling():
             raise
-        connection.send_error(
-            msg["id"], str(coordinator.publish_status), "Board send was interrupted."
-        )
-        return
+        if lease.active:
+            connection.send_error(
+                msg["id"],
+                str(getattr(coordinator, "publish_status", unavailable)),
+                "Board request interrupted.",
+            )
     except Exception as error:
-        if event_attempt is not None:
-            event_attempt.failure(error)
-        # Never hand private exception text/locals to HA's generic WS logger.
-        connection.send_error(
-            msg["id"], "send_failed", "Board send failed. Delivery may be uncertain."
-        )
-        return
+        # Never hand private exception text or locals to HA's generic WS logger.
+        if lease.active:
+            code = unavailable
+            if isinstance(error, LibraryError) and error.code == "unauthorized":
+                code = "unauthorized"
+            elif not embedded and writing:
+                code = (
+                    error.code
+                    if isinstance(error, (LibraryError, LocalApiError))
+                    else "send_failed"
+                )
+            elif not embedded and operation:
+                code = "original_unavailable"
+            connection.send_error(
+                msg["id"], code, "Board request not confirmed. Do not retry automatically."
+            )
     finally:
-        if event_token is not None:
-            end(event_token)
-        if activity_tokens is not None:
-            end_request(activity_tokens)
-    if connection.user is not admitted_user or admitted_user is None or not admitted_user.is_admin:
-        connection.send_error(msg["id"], "unauthorized", "Administrator access is required.")
-        return
-    if (
-        hass.config_entries.async_get_entry(entry_id) is not entry
-        or getattr(entry, "runtime_data", None) is not coordinator
-        or coordinator.closed
-        or entry.state is not ConfigEntryState.LOADED
-    ):
-        connection.send_error(
-            msg["id"], "delivery_uncertain", "Board connection changed during send."
-        )
-        return
-    connection.send_result(
-        msg["id"],
-        {
-            "publish_status": result.board_status.value,
-            "operation": msg["operation"],
-            **({"virtual": True} if getattr(coordinator, "virtual", False) else {}),
-        },
-    )
+        if activity is not None:
+            end_request(activity)
+        lease()
+        if connection.subscriptions.get(key) is lease:
+            del connection.subscriptions[key]

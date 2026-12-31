@@ -13,23 +13,16 @@ from uuid import uuid4
 
 from custom_components.vestahome.connected_library_wire import parse
 from custom_components.vestahome.domain.assistant_playground import VIRTUAL_NOTE_SCHEDULE_STORE_ID
-from custom_components.vestahome.domain.history import HistoryError, identity
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import (
     LogicalMessage,
     NoteMessage,
-    NoteMessageFormatError,
 )
 from custom_components.vestahome.domain.scheduling import ScheduleError, definition
-from custom_components.vestahome.native_publication import (
-    capture_native_publication_context,
-    native_virtual_note_publication,
-)
 from custom_components.vestahome.note_playground import TARGET_ID, NotePlayground
 from custom_components.vestahome.note_schedule_request import execute_note_schedule
 from tests.schedule_due_fixture import review_due
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
-from tests.test_schedule_authority import production_body
 
 ACTOR = "a" * 64
 OTHER_ACTOR = "b" * 64
@@ -214,25 +207,11 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("rotation_transition", await note.snapshot())
 
     async def test_browser_publication_rechecks_admin_before_commit(self):
-        root = Path(__file__).parents[1] / "custom_components/vestahome"
-        lease = production_body(root / "library_websocket.py", "_RequestLease", {})
-        path = root / "note_playground_websocket.py"
-        namespace = {
-            "__package__": "custom_components.vestahome",
-            "_RequestLease": lease,
-            "_DATA_KEY": "note",
-            "_LEASE": "lease",
-            "capture_native_publication_context": capture_native_publication_context,
-            "native_virtual_note_publication": native_virtual_note_publication,
-            "identity": identity,
-            "TARGET_ID": TARGET_ID,
-            "HistoryError": HistoryError,
-            "NoteMessage": NoteMessage,
-            "NoteMessageFormatError": NoteMessageFormatError,
-        }
-        production_body(path, "_note_request", namespace)
-        send = production_body(path, "note_send", namespace)
-        current = production_body(path, "note_current", namespace)
+        from custom_components.vestahome.note_playground import STORAGE_KEY
+        from tests.native_socket_fixture import native_socket
+
+        socket = native_socket()
+        send, current = socket.websocket_send, socket.websocket_get
         entered, release = asyncio.Event(), asyncio.Event()
 
         class HeldStore(MemoryStore):
@@ -252,7 +231,7 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
             send_error=lambda *args: replies.append(("error", args)),
         )
         hass = SimpleNamespace(
-            data={"note": note},
+            data={STORAGE_KEY: note},
             auth=SimpleNamespace(
                 async_get_refresh_token=lambda _token: SimpleNamespace(token_type="normal")
             ),
@@ -264,7 +243,7 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
             "revision": 0,
             "message": frame_with("A").to_json(),
         }
-        await current(hass, connection, target | {"entry_id": "flagship"})
+        await current(hass, connection, target | {"product": "Flagship"})
         await send(hass, connection, command | {"message": LogicalMessage.blank().to_json()})
         self.assertEqual([result[1][1] for result in replies], ["invalid_request", "invalid_note"])
         replies.clear()
@@ -367,7 +346,7 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
                 "UTC",
                 admission,
                 actor_id=user_id,
-                clock=lambda: datetime(2026, 12, 1, tzinfo=UTC),
+                scheduler=SimpleNamespace(clock=lambda: datetime(2026, 12, 1, tzinfo=UTC)),
             )
 
         resume = request | {"op": "resume", "revision": 1}

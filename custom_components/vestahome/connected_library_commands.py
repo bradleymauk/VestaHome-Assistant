@@ -2,6 +2,7 @@
 
 from contextlib import nullcontext
 from dataclasses import replace
+from itertools import chain
 
 from .domain._library_names import SAVED_CATEGORY_ID
 from .domain.catalog_mutations import CatalogMutations
@@ -57,6 +58,7 @@ class ConnectedCommands:
         self.commands = CatalogMutations(catalog, new_id=new_id, now=now)
         self.warning = False
         self.rotation_category_counts = None
+        self.category_members = None
 
     def require(self, action, resource):
         decision = self.context.decision(action, resource)
@@ -211,29 +213,24 @@ class ConnectedCommands:
             raise LibraryError("protected_name")
         action = "Delete" if arguments.get("disposition") == "delete" else "Recategorize"
         with self.records.shared_category_scope(category):
-            identities = [
-                row[0]
-                for row in self.records.connection.execute(
-                    "SELECT id FROM items WHERE category_id=? AND trashed=0 UNION ALL "
-                    "SELECT id FROM catalog_overlays WHERE category_id=?",
-                    (category, category),
-                )
-            ]
-            for identity in identities:
+            members = self.catalog.category_members(category)
+            for identity in chain(members.saved, members.assigned):
                 self.item(identity, action)
+            self.category_members = members
 
     def execute(self, command, arguments):
         if command == "delete_category":
+            if self.category_members is None:
+                raise LibraryError("connected_unauthorized")
             with self.records.shared_category_scope(arguments["identity"]):
-                return self._execute(command, arguments)
-        return self._execute(command, arguments)
-
-    def _execute(self, command, arguments):
+                count = self.commands.delete_category(**arguments, members=self.category_members)
+                if arguments.get("disposition") == "delete":
+                    self._record_deleter(self.category_members.saved)
+                return count
         if command in BOARD_METADATA_EDITS:
             return self.commands.edit_saved_metadata(**arguments)
         args = dict(arguments)
         private = args.pop("private", None) if command in {"create", "copy"} else None
-        deleting = self._deleting_items(command, args)
         previous = None
         transfer = False
         if command == "overwrite":
@@ -289,7 +286,8 @@ class ConnectedCommands:
 
             current, archive = result if type(result) is tuple else (result, None)
             record(self.records.connection, current, self.context.actor, archive)
-        self._record_deleter(deleting)
+        if command == "delete":
+            self._record_deleter((args["identity"],))
         return result
 
     def _transfers_ownership(self, resource):
@@ -300,18 +298,6 @@ class ConnectedCommands:
             and resource.owner is not None
             and resource.owner != self.context.principal.group
         )
-
-    def _deleting_items(self, command, args):
-        if command == "delete":
-            return (args["identity"],)
-        if command == "delete_category" and args.get("disposition") == "delete":
-            return tuple(
-                row[0]
-                for row in self.records.connection.execute(
-                    "SELECT id FROM items WHERE category_id=? AND trashed=0", (args["identity"],)
-                )
-            )
-        return ()
 
     def _record_deleter(self, identities):
         from .connected_board_deletions import record
@@ -363,43 +349,31 @@ class ConnectedCommands:
         self._record_deleter(deleted)
         return len(selected)
 
-    def _restore_item(self, identity, revision):
-        item = self.records.item(identity)
-        _category, _position, active = self.records.category_state(item.category_id)
-        can_manage = (
-            self.context.decision("ManageCategories", Resource("SharedSettings")) == "Allowed"
+    def _restore_into_saved(self, category):
+        # A personal restore cannot recreate a shared category.
+        return (
+            self.context.decision("ManageCategories", Resource("SharedSettings")) != "Allowed"
+            and not self.records.category_state(category)[2]
         )
-        if not active and not can_manage:
-            # Own restore cannot recreate global categories; recover into Saved.
-            self.records.write_item(replace(item, category_id=SAVED_CATEGORY_ID))
-        return self.commands.restore(identity, revision)
 
     def _apply_saved_lifecycle(self, command, resource, metadata, revision):
         self.records.name_owner = resource.owner
+        use_saved = command == "restore" and self._restore_into_saved(metadata["category_id"])
         if resource.catalog_asset is not None:
             if command == "restore":
-                return self._restore_item(metadata["id"], revision)
+                return self.commands.restore(metadata["id"], revision, use_saved_category=use_saved)
             return getattr(self.commands, command)(metadata["id"], revision)
         # Admission uses metadata. Revalidate the retained frame inside the
         # write transaction so corrupt content cannot be moved or restored.
         if command != "purge":
             self.records.item(metadata["id"])
-        use_saved = (
-            command == "restore"
-            and self.context.decision("ManageCategories", Resource("SharedSettings")) != "Allowed"
-            and not self.records.category_state(metadata["category_id"])[2]
-        )
         return self.commands.change_saved_lifecycle(
             command, metadata, revision, use_saved_category=use_saved
         )
 
     def _restore_original(self, identity, revision, generation):
         state = self.catalog._expected(identity, revision, generation)
-        _category, _position, active = self.records.category_state(state.category_id)
-        can_manage = (
-            self.context.decision("ManageCategories", Resource("SharedSettings")) == "Allowed"
-        )
-        if not active and not can_manage:
+        if self._restore_into_saved(state.category_id):
             self.records.connection.execute(
                 "UPDATE catalog_overlays SET category_id=? WHERE id=?",
                 (SAVED_CATEGORY_ID, identity),

@@ -9,9 +9,10 @@ import {boardDetailsEditor,validateBoardDetails,setBoardFieldError} from './boar
 import {dialogChrome,syncDialogChrome,savedFeedback,confirmDialogOnEnter} from './dialog-chrome.js';
 import {boardFeedback} from './board-feedback.js';
 import {NativeBoardMetadataSync,changedNativeBoards} from './native-board-metadata-sync.js';
-import {applyWorkspaceTargets,boardIdentity,boardDisplayName,fallbackTarget,reconcileEditorTarget,visibleConfiguredTargets,workspaceTargets} from './board-identity.js';
+import {applyWorkspaceTargets,boardIdentity,boardDisplayName,reconcileEditorTarget} from './board-identity.js';
+import {selectEditorFallback} from './workspace-startup-recovery.js';
 import {buttonFamily} from './button-families.js';
-import {VIRTUAL_NOTE_DISPLAY_NAME,VIRTUAL_NOTE_STARTUP_ENTRY_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from './note-board-settings.js';
+import {VIRTUAL_NOTE_DISPLAY_NAME,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from './note-board-settings.js';
 import {captureBrowserAuthority} from './record-read-scope.js';
 import {renderNotePreview} from './board-renderer.js';
 import {ROWS,COLUMNS,NOTE_ROWS,NOTE_COLUMNS} from './editor.js';
@@ -174,7 +175,7 @@ export class BoardSettingsPanel {
     preferred.value=startupDraft??value.preferred_entry_id??'';
     this.draw();
     this.drawRecovery();
-    if(!value.recovery){this.workspace.boardSettings=value;this.updateMetadata(value);this.workspace.applyBoardAppearance?.();this.workspace.update();this.workspace.renderPreview?.();}
+    if(!value.recovery){this.updateMetadata(value);this.workspace.applyBoardAppearance?.();this.workspace.update();this.workspace.renderPreview?.();}
   }
   thumbnail(appearance,board=null,label=null,sample=false){
     const visual=document.createElement('div');visual.className='board settings-board-thumbnail';visual.dataset.finish=appearance;visual.setAttribute('aria-hidden','true');
@@ -413,10 +414,12 @@ export class BoardSettingsPanel {
       await savedFeedback(this.editorDialog?.querySelector('.primary')||this.q('[data-board-save]'));
       if(!current())return;
       this.workspace.stopPreview?.();this.workspace.stopCurrentMotion();
+      const selection=this.workspace.selectedBoard,generationAtReadback=selection?.generation;
       this.adopt(result,save.startupDraft);
       this.workspace.startCurrentMotion();this.q('[data-board-status]').textContent='';
-      if(this.workspace.session?.hass&&result.boards.some(row=>row.entry_id===this.workspace.entryId&&row.visible!==false))
-        this.workspace.session.connect(this.workspace.hass,this.workspace.entryId,this.workspace.values).catch(()=>{});
+      // Adoption can retire a hidden board and start the fallback itself.
+      if(selection===this.workspace.selectedBoard&&selection?.generation===generationAtReadback)
+        selection?.reconnectStream().catch(()=>{});
     }catch{
       if(current()){this.client.uncertain=true;this.report(NOT_CONFIRMED);}
     }finally{
@@ -468,29 +471,20 @@ export class BoardSettingsPanel {
   }
   updateMetadata(value){
     if(!Array.isArray(this.workspace.capabilities?.boards))return;
-    const workspace=this.workspace,note=workspace.notePlayground;
+    const workspace=this.workspace;
     const previous=workspace.capabilities;
-    const capabilities=applyWorkspaceTargets(workspace,value);
-    reconcileEditorTarget(workspace,previous,value);
-    const active=note?.active?(note.physicalTarget?.entry_id??VIRTUAL_NOTE_WORKSPACE_TARGET_ID):workspace.entryId;
+    applyWorkspaceTargets(workspace,value);
+    const targets=reconcileEditorTarget(workspace,previous,value);
+    const active=workspace.entryId;
     workspace.updatePicker?.();
-    const targets=visibleConfiguredTargets(capabilities);
     if(workspace.name){
-      const selected=workspaceTargets(workspace).find(board=>board.entry_id===active);
+      const selected=targets.find(board=>board.entry_id===active);
       workspace.name.textContent=selected?boardDisplayName(selected,workspace.hass):B.unavailableBoard;
     }
     if(!workspace.picker||active)return;
-    const first=fallbackTarget(targets,value.preferred_entry_id);
-    const virtualAvailable=note?.available&&value.boards.some(row=>row.entry_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID
-      &&row.available&&row.visible!==false);
-    const preferVirtualNote=value.preferred_entry_id===VIRTUAL_NOTE_STARTUP_ENTRY_ID&&virtualAvailable;
-    if(first&&!preferVirtualNote){
-      void Promise.resolve(workspace.selectEditorTarget(first.entry_id,{fallback:true})).catch(()=>{});
-      return;
-    }
+    if(targets.length)return void selectEditorFallback(workspace,targets).catch(()=>{});
     workspace.session.setNotice('No visible board is selected. Manage board visibility in Settings.',true);
     workspace.update();
-    if(virtualAvailable)void workspace.selectVisibleVirtualNoteFallback(capabilities,first?.entry_id).catch(()=>{});
   }
   dirty(){return Boolean(this.snapshot&&(this.q('[data-preferred]').value!==(this.snapshot.preferred_entry_id??'')||this.boardDraftChanged()));}
   boardDraftChanged(){return this.snapshot.boards.some(board=>{const fields=this.fields?.get(board.entry_id);return this.inputs.get(board.entry_id)?.value!==(board.appearance??this.settings.current.finish)||(fields&&((fields.bit?.value||'Heart')!==(board.special_bit||'Heart')||fields.name.value!==boardDisplayName(board)||(fields.area.value||null)!==board.area_id||(!board.virtual&&(fields.polling.checked!==board.polling||fields.origin.value!==(board.origin||'')||(fields.pollInterval&&fields.pollInterval.value!==fields.pollInterval.defaultValue)))));});}

@@ -16,8 +16,9 @@ from custom_components.vestahome.domain.message import NoteMessage
 from custom_components.vestahome.domain.owned_merge_names import allocate
 from custom_components.vestahome.domain.publication_content import encode
 from custom_components.vestahome.history_repository import TYPED_HISTORY_VERSION, HistoryRepository
+from custom_components.vestahome.history_wire import dispatch as history_dispatch
 from custom_components.vestahome.owned_merge import board
-from custom_components.vestahome.owned_merge_history import authors, execute
+from custom_components.vestahome.owned_merge_history import execute
 from tests.test_connected_library import ConnectedLibraryFixture, Fence
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -174,7 +175,7 @@ class OwnedMergeTests(ConnectedLibraryFixture, unittest.TestCase):
             self.assertEqual(result, self.call(original))
             with self.assertRaises(LibraryError):
                 self.call(original, "bob")
-            with self.repository.note_scope():
+            with self.repository.board_scope("Note"):
                 item = self.repository._transaction(
                     lambda catalog, key=result["canonical"]: catalog.records.item(key),
                     access=self.authority.capture(self.actors["alice"]),
@@ -448,14 +449,14 @@ class HistoricalMergeTests(ConnectedLibraryFixture, unittest.TestCase):
         value = self.payload()
         result = self.call(value)
         self.assertEqual(result, self.call(value))
-        state, rows = self.history.list_metadata()
+        state, rows, actors = self.history.read_projection()
         self.assertEqual(TYPED_HISTORY_VERSION, state.schema_version)
         self.assertEqual(1, len(rows))
         self.assertIsNone(rows[0].target_id)
         self.assertEqual("unknown", rows[0].source)
         self.assertEqual("Unknown board", rows[0].target_name)
         self.assertEqual(value["entry"]["captured_utc"], rows[0].published_utc)
-        self.assertEqual({result["canonical"]: None}, authors(self.history))
+        self.assertEqual({result["canonical"]: None}, actors)
         self.history.validate_startup()
 
     def test_history_import_keeps_captured_board_name_without_assigning_ha_target(self):
@@ -493,12 +494,23 @@ class HistoricalMergeTests(ConnectedLibraryFixture, unittest.TestCase):
         self.history = HistoryRepository(self.directory / "publication.sqlite3")
         self.history.validate_startup()
         self.assertEqual(before, self.history.list_metadata())
-        self.assertEqual({}, authors(self.history))
+        self.assertEqual({}, self.history.read_projection()[2])
         original = {key: part for key, part in value.items() if key != "entry"}
         self.assertIsNone(self.call(original | {"op": "merge_original"}))
 
     def test_imported_note_history_retains_exact_frame_and_author_without_publication(self):
         from custom_components.vestahome.publication_author import computer_actor
+
+        def read(uid, state, **query):
+            # An explicitly unknown origin suppresses an unrelated display stamp.
+            stamps = SimpleNamespace(snapshot=lambda: [(state.store_id, "publish", uid, "peer")])
+
+            def resolve(actor):
+                return dict(
+                    name="Alice" if actor == computer_actor("alice") else "Peer", accent=None
+                )
+
+            return json.loads(history_dispatch(self.history, json.dumps(query), stamps, resolve))
 
         for creator in ("unknown", "self"):
             value = self.payload(creator=creator)
@@ -509,7 +521,9 @@ class HistoricalMergeTests(ConnectedLibraryFixture, unittest.TestCase):
             self.history.validate_startup()
             original = {key: part for key, part in value.items() if key != "entry"}
             original["op"] = "merge_original"
-            self.assertEqual(result, self.call(original))
+            with patch.object(self.history, "_connect", wraps=self.history._connect) as opens:
+                self.assertEqual(result, self.call(original))
+                opens.assert_called_once_with(readonly=True)
             with self.assertRaises(LibraryError):
                 self.call(original, "bob")
             state, rows = self.history.list_metadata()
@@ -519,10 +533,18 @@ class HistoricalMergeTests(ConnectedLibraryFixture, unittest.TestCase):
             self.assertIsNone(record.summary.target_id)
             self.assertEqual(value["entry"]["captured_utc"], record.summary.published_utc)
             self.assertEqual(note_content()["frame"], record.message.to_data())
-            self.assertEqual(
-                computer_actor("alice") if creator == "self" else None,
-                authors(self.history)[result["canonical"]],
+            uid = result["canonical"]
+            entry = next(row for row in read(uid, state, op="list")["entries"] if row["id"] == uid)
+            point = read(
+                uid,
+                state,
+                op="get",
+                store_id=state.store_id,
+                revision=str(state.revision),
+                identity=uid,
             )
+            self.assertEqual(entry["author"], "Alice" if creator == "self" else None)
+            self.assertEqual(point["record"], entry | {"message": record.message.to_data()})
             self.assertEqual(1, sum(row.identity == result["canonical"] for row in rows))
         self.assertEqual(2, len(rows))
         self.assertEqual(
@@ -593,4 +615,6 @@ class HistoricalMergeTests(ConnectedLibraryFixture, unittest.TestCase):
 
         value = self.payload(creator="self")
         result = self.call(value)
-        self.assertEqual(computer_actor("alice"), authors(self.history)[result["canonical"]])
+        self.assertEqual(
+            computer_actor("alice"), self.history.read_projection()[2][result["canonical"]]
+        )

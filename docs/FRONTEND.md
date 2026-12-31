@@ -22,7 +22,8 @@ opened the menu decides whether its target is still current.
 
 LibraryPanel opens the Board list and routes surface actions for both products.
 The catalog adapter retains bundled graphics and their variants. The typed
-record adapter retains its product cursor and frame reader. Both feed the same
+record adapter retains its frame reader. Both use the same Board cursor
+format, with product explicit even for Flagship. Both feed the same
 category menu, exact revision check, policy check and writer. A replaced rail,
 changed policy or new generation invalidates the review before dispatch.
 Shared category originals stay with their issuing client across product changes.
@@ -112,8 +113,8 @@ available for automatic recovery if that board is shown again.
 Schedule keeps the selected row visible when its revision changes. It discards
 the old preview and fetches the new revision while peer metadata updates
 continue. A superseded reply cannot repaint or clear a newer selection.
-An HA-only physical Note can schedule a Rotation in the existing editor.
-Opening Library from a direct Note opens the Rotation draft. Add snapshots
+An HA-only physical board can schedule a Rotation in the existing editor.
+Opening Library from a direct board opens the Rotation draft. Add snapshots
 of the editable draft and verified Current, choose each slot's transition,
 and submit through the native Schedule ledger. Enable scheduling in Manage
 on first use. Connected installations continue to use their authorized
@@ -159,6 +160,13 @@ same identity and revision under the current authority. The Note frame uses
 the same board painter and hover lifecycle as other board previews.
 Board refresh and handoff share a browser authority, selection and stream
 check. A reconnect retires pending Note reads even on a reused HA socket.
+The dashboard card, its editor and alternate Rotation targets share a
+revisioned Current watcher. A replaced target cannot adopt a held reply.
+The selected editor uses the same subscription with its own draft and
+receipt lifecycle. Connected publication recovery reviews the original
+permit and Current together, rechecking both before acknowledgment
+without repeating the publication.
+
 Live Note rendering and Copy require a visible Current snapshot. Hide clears
 the rendered frame. Observed reads, manual refresh and original review reject
 revisions older than the last verified Current or Settings change.
@@ -198,8 +206,15 @@ exact-revision previews in place. The Save form admits both products through
 one name lookup and rechecks the captured dialog before preparing a write.
 Positioned Board reads share one window fallback. An invalid cursor restarts
 the same category at its first page. A retired read cannot publish that fallback.
-The shared Schedule panel uses the same read, submission and original lookup
-lifecycle. Product adapters verify their own target, payload and receipt.
+Schedule and History show all authorized installation rows on either product.
+The selected editor determines the destination for new inline schedules and
+compatible History transfers. The reviewed page identifies
+the journal for each row. Virtual Note Boards have a revisioned journal.
+Rotations, other Boards and Quiet Hours use the installation journal.
+`scheduleRecovery` selects the retained checkpoint and `readScheduleResult`
+rebuilds the same combined list after either a change or an original lookup.
+Both journals use one execution-status read. Uninitialized installation
+storage does not hide existing virtual schedules or close a valid draft.
 Before sending a connected or virtual Note Schedule edit, the panel verifies
 that the current administrator can recover its operation ID in this tab.
 If the storage slot is occupied or the browser cannot save and read back the
@@ -209,12 +224,12 @@ reloading the same tab lets the same administrator check the retained
 operation. A new browser session has no such guarantee.
 The Manage dialog uses the same Schedule rows, editor,
 confirmation, and preview lifecycle for Note and Flagship. The administrator
-schedule endpoint dispatches Note requests to the revision-checked Note owner.
+schedule endpoint preserves the revision check for virtual Note Boards.
 Native Publish Now includes missed recurring snapshots without admitting
 edits to those snapshots. Shared browser lists do not grant manual delivery.
 Multi-selection cancellation checks each revision in a single Schedule scope.
-Connected Flagship scheduling continues to use the role-scoped Library bridge.
-The shared recovery controls can look up a Note schedule action by its retained
+Connected installation schedules use the role-scoped Library bridge.
+The shared recovery controls can look up a schedule action by its retained
 operation ID after a lost reply. If the receipt is unavailable, acknowledging
 requires a fresh review of the current revision. Neither path resends the action.
 
@@ -224,10 +239,12 @@ the administrator Board Settings endpoint and its authority lease. A change
 requires the reviewed Note revision. A lost reply requires a fresh read before
 another preference change. The editor, Library, History, Board Settings, and
 Schedule share logical Note frame validation.
-The Note editor paints its draft cells with the shared frame renderer.
-Its current and send commands use the common administrator board endpoints
-with the explicit product and target identity. Note sends check the reviewed
-revision at the Note owner.
+The selected session owns refresh and Publish for both sizes. The editor
+supplies the typed frame. The selected target supplies publication authority.
+Connected delivery uses a one-use permit and original lookup. Direct delivery
+uses the administrator endpoint. Virtual Note requires an additional reviewed
+snapshot revision. Streamed targets have one recovery path independent of the
+typed editor. Refresh never repeats a send.
 
 After a Core restart, the stable admin panel loader displays a reconnect
 dialog while it fetches the current public asset revision. Failed workspace
@@ -239,14 +256,15 @@ in-memory draft and does not replay writes or publications.
 The startup card carries its own reconnect styling and diagnostic links so
 it can match the mounted workspace dialog before the versioned styles load.
 Only the mounted workspace has an in-memory draft to report as retained.
-When Home Assistant recreates the panel mid-reconnect, the Flagship and
-virtual Note drafts transfer independently, including their undo and redo
-history. The handoff expires within the current document and requires the
-same administrator and panel URL plus fresh product capabilities. Physical
-Note drafts remain scoped to the mounted session and exact board binding.
-No draft is written to browser storage.
+When Home Assistant recreates the panel mid-reconnect, each physical and
+virtual board can recover its own draft, including undo and redo history.
+`SelectedBoardSession` binds one editor draft at a time. A document handoff
+expires after five minutes and requires the same administrator, panel URL
+and exact board binding with fresh product capabilities. Hidden or rebound
+targets lose their retained edits. Virtual Note waits for verified visibility
+before restoration. No draft is written to browser storage.
 
-Both editors use the Draft revision to track the Saved Board source. A
+The workspace uses the Draft revision to track the Saved Board source. A
 replacement edit retires that source for Schedule and publication. LibraryPanel
 captures the active draft before asynchronous category or page reads, verifies
 the same draft, revision and load at submission, and uses submitLibraryBoard
@@ -255,10 +273,15 @@ retains its generation proof and the bundled catalog retains its reserved-name
 review. Each writer checks its original after an uncertain outcome without
 repeating the operation.
 
-The live board control selects a single Current session for Refresh, Reconnect,
-and review of an uncertain outcome. A late result cannot request confirmation
-or restore focus after the session changes. A pushed board frame and a
-values-free Note invalidation still need distinct readback adapters.
+The editor owns one selected board session for Current, Refresh, Reconnect,
+and review of an uncertain outcome. All native streams, including physical
+Note, use their own verified frame and publication state directly. Repeated
+Current events must not overwrite an unfinished transition edit, rebuild the
+picker, or replace an unchanged preview. A late result cannot request
+confirmation or restore focus after the session changes. Only the revisioned
+virtual Note uses the values-free invalidation watcher. Reopening the same
+snapshot binding resumes its watcher. A disconnect retires pending reads
+and changing boards releases the watcher.
 
 The parent VestaHome presentation review and TODO slices 64, 65, 66 and 68
 own the current lifecycle, text, row-style and paint-work findings. Keep one
@@ -504,10 +527,13 @@ builder as Advanced official references and Settings About: plain text,
 the helper owns DOM construction only. Calendar navigation retains the current
 panel, drafts, selection and recovery owners instead of closing the workspace.
 
-Playground Assistant Note opens the shared Library shell and History owner
-from its editor. With the offline connected candidate, the Library reads
-Note categories, counts, and previews and can save a draft, move a Note to
-Deleted, and restore it. Returning to Flagship restores the Flagship view.
+Both editor formats open Save directly. The captured draft, revision, and
+Library client own category continuation, overwrite review and original
+lookup. Opening Save never requires loading the Library gallery. Category
+writes use the shared catalog client. The opening control only restores
+focus. A page may replace a closing policy read only when it proves its
+product and policy revision and matches the admitted scope. Continuous
+appends always recheck policy.
 
 The connected Library creates schema 24 (optimized) with product-aware rows.
 Rotation Category Settings uses paged category counts from SQLite. Delete and
@@ -888,11 +914,13 @@ text, in a fixed minimum-height note area. Automation expanders and the complete
 Activities content share Categories' 15px section inset token; the Activities
 instructions, board selector, table and note remain within that common inset.
 
-Diagnostics uses Connection, Board activity, Library and admin-only Data
+Diagnostics uses Connection, Board activity, Library and admin-only Data and Schema
 tabs. Each tab labels its action `refresh`. Connection and Board activity
 refresh session presentation and Library refresh reads the existing status.
-Data refresh requests a new aggregate snapshot and discards late responses
-when Settings, the tab, the connection or the administrator changes. The tab
+Data and Schema share one read-only snapshot and refresh action. Switching
+tabs reuses it. Schema shows each verified store's installed version, including
+zero. Absent and unreadable files have separate states. Late responses are
+discarded on closure, connection or administrator changes. Data
 explains attribution and reports the snapshot time, database-file sizes in
 decimal mb or kb, active and recoverable saved record counts, and attribution
 capacity. The inset is 30px beyond the base panel spacing. Table cells use
@@ -978,6 +1006,12 @@ BoardSession owns one pending read subscription per generation/stream; closure
 retires its callbacks before bounded read-only resume. Native metadata refresh
 owners are retired on disconnect so an old held read cannot block a replacement.
 Picker disposal fences old handlers without clearing replacement ownership.
+
+Rotation and editor selection are independent for both board formats. A Rotation
+borrows the editor's Current only for an exact target match. An alternate target
+owns a read-only observation scoped to the selection, signed-in user and open
+Library. Changing the Rotation target retires that observation without changing
+the main picker, draft, or stream.
 
 Rotation target choices track fresh native metadata. A missing previously known
 current target may trigger one coalesced read-only capabilities refresh, bounded
@@ -1245,8 +1279,10 @@ missing definitions through the existing bounded reader and closing proof;
 foreground deferral, stale-read retirement and refresh/recovery remain intact.
 
 Boards, Saved and Deleted can load item metadata plus the first 64 categories
-and counts in one verified presentation request. `LibraryClient` validates both
-page shapes, count types, cursor scopes and matching generations. Remaining
+and counts in one verified presentation request. `LibraryClient` validates
+both products before the rail, dropdown or embedded category list receives
+rows. Category identity, name, revision, counts, cursor scope and generation
+must agree with the requested page. Remaining
 category pages and explicit null supplements use `readLibraryCategories` under
 the same closing proof. A category cache is reused only at the admitted
 generation and user-only scope. The change does not bypass pending-original
@@ -1811,6 +1847,14 @@ existing action owner. Target changes or retired authority cancel the handoff;
 an uncertain original is not reactivated or resent. Metadata failure before source
 revalidation closes incomplete UI while retaining its draft.
 
+Rotation review uses verified Current for either physical product. It may
+offer explicit activation before a shared ID exists. Inline Board Schedule
+and ordinary Publish still require their own binding. A native activation
+checks the collection, selection revision, native entry and any previous
+shared ID through metadata refresh and picker adoption. The format-1
+catalog lists Flagship targets. Note uses the refreshed native binding
+and typed Current read. An existing binding cannot be silently replaced.
+
 The Current refresh remains an icon button in the board action rail. Only an
 accepted current-generation refresh triggers the shared one-second green check;
 failed/retired reads do not. A healthy virtual Playground hides Reconnect and
@@ -2259,10 +2303,19 @@ does not infer these participants from the review fixture.
 
 ## Shared tab theme
 
+Minimize repainting across the desktop panel. Keep stable containers and
+controls mounted while their identity and scope remain valid. Update only
+changed properties and contents. Skip measurements for inactive views and
+avoid reassigning unchanged style values. Preserve focus and scroll where
+the same interaction still applies. Retire stale or unauthorized content
+immediately, including while a replacement read is pending.
+
 Library installs navigation once on its retained tab strip. Selecting the
 active tab is a no-op. During a read, keep the controls stable and apply only
 the latest valid destination when the read completes. Changing scope or
-entering a protected write invalidates stale navigation.
+entering a protected write invalidates stale navigation. Saved and Deleted
+retain their rounded surface during a read. Hide stale rows, empty copy and
+scrolling until the new result owns the view.
 
 The HA-only Customization page uses the shared Settings header, scroller and
 black footer. Its VestaHome Assistant author badge and name are read-only.
@@ -2970,7 +3023,10 @@ imported from uncommitted WPF source.
 Owner-approved parity follows VestaHome spec/playground-editing.md: 25 changed-board
 undo/redo entries with selection, Ctrl+Z Undo and Ctrl+Y/Ctrl+Shift+Z Redo; current-
 cell-first Backspace, advancing Delete, range fills, quiet last-row Enter and quiet
-exhausted/unsupported direct typing. External multiline text paste remains atomic
+exhausted/unsupported direct typing. On either board size the logical insertion
+point after typing the final bit is past the end. Forward Delete stays quiet.
+Backspace clears that bit and leaves it selected for replacement, restoring
+ordinary editing. Undo restores the exhausted state. External multiline text paste remains atomic
 and error-reporting. Shift colors are intercepted only without Ctrl/Alt/Meta;
 Flagship Shift+H remains H. No unsupported target capability is inferred.
 Clear preserves selection, returns editor focus for immediate keyboard Undo, and
@@ -3596,9 +3652,23 @@ real boards can be added separately and still require a successful verification
 read. Removing/recreating Playground does not erase its Current or saved Library.
 
 The board picker displays Flagship or Note as the product for both physical and
-virtual targets. The virtual target's bit initial uses fixed Home Assistant blue
-regardless of theme or board finish. The workspace author badge stays visible
+virtual targets. Workspace, Schedule, Rotation and dashboard pickers list
+physical targets first, preserving order within each group. A nonselectable
+divider appears only between populated groups. This leaves roster, favorite
+and fallback selection unchanged. Virtual names and bit initials use Home
+Assistant blue in the selected value and menu. The workspace author badge stays visible
 when switching between Playground Assistant and Playground Assistant Note.
+The picker resolves one visible roster row and activates its editor once.
+Moving between two Notes never mounts an interim Flagship editor. Re-selecting
+the same target leaves its active read alone. A still-live subscription can
+continue to supply Current. A closed stream must obtain a fresh observation.
+The picker immediately applies the new target's draft and action permissions.
+While Current loads, disabled buttons stop accepting input immediately. Their
+previous appearance and the space for status text remain stable until the
+selected read finishes, fails or is retired. The workspace marks itself busy
+and blocked actions show a progress cursor. Leaving the target or detaching
+the workspace clears that state. The transition picker
+reuses unchanged choices and its selected graphic across products.
 Switching away from a physical Note retains its draft and undo history only
 within the same browser authority, entry and shared board binding. The editor
 keeps at most one draft per visible physical Note and drops it on Hide,
@@ -3685,7 +3755,8 @@ it is not implicitly copied from private observed content.
 - Characters overwrite the selected cell and advance, wrapping at row edges. The
   end-of-board sentinel rejects additional typing rather than overwriting cell 132.
   Arrow keys navigate; Enter selects the next row and fails at the bottom edge.
-  Backspace erases the previous cell; Delete erases the selected cell.
+  Backspace clears the selected bit and moves left. At the exhausted boundary
+  it reopens the last bit in place. Delete clears and advances within the board.
 - Backend-generated typing metadata reuses the public Python glyph parser. The
   initial direct editor rejects unsupported characters visibly. It never expands
   case mappings into multiple cells, substitutes native codes or silently clips.

@@ -27,29 +27,6 @@ class HistoryScope:
         )
 
 
-def _read_captured_history(host, captured, point, resolve_actor):
-    request, service = captured.request, host.library.service
-    if request["collection"] != service._startup_collection:
-        raise LibraryError("connected_policy_changed")
-    query = (
-        dict(
-            op="get",
-            store_id=request["store_id"],
-            revision=str(request["revision"]),
-            identity=request["identity"],
-        )
-        if point
-        else {"op": "list"}
-    )
-    return project(
-        service._history_owner(),
-        query,
-        service.attribution_store,
-        resolve_actor,
-        include_saver=request.get("include_saver", False),
-    )
-
-
 def _stale_point(captured, product):
     captured.access.check()
     request = captured.request
@@ -62,13 +39,17 @@ def _stale_point(captured, product):
     )
 
 
-def capture_targets(library, product, register_check):
+def capture_targets(library, request, register_check):
     """Resolve native identifiers on the loop and fence the map through delivery."""
     participant = library.board_provisioning
     bindings = participant.host.current_bindings() if participant is not None else None
     settings = library.shared_settings
     roster = capture_roster(library, bindings)
-    owner = getattr(library, "note_playground", None)
+    products = (
+        (request.get("product", "Flagship"),)
+        if request["op"] == "history_get"
+        else ("Flagship", "Note")
+    )
 
     def check():
         if (
@@ -76,14 +57,12 @@ def capture_targets(library, product, register_check):
             or participant is not None
             and participant.host.current_bindings() != bindings
             or library.shared_settings is not settings
-            or not roster.current(library)
-            or product == "Note"
-            and getattr(library, "note_playground", None) is not owner
+            or not roster.current(library, include_store="Note" in products)
         ):
             raise LibraryError("publication_target_unavailable")
 
     register_check(check)
-    return roster.historical(product, owner)
+    return {product: roster.historical(product) for product in products}
 
 
 def _connected_row(source, portable):
@@ -140,7 +119,13 @@ def read(host, captured, fence, portable):
         return _encode(response)
     try:
         resolve_actor = host.history_authors(access.verified_roles())
-        result = _read_captured_history(host, captured, point, resolve_actor)
+        result = project(
+            service._history_owner(),
+            service.attribution_store,
+            resolve_actor,
+            point=request if point else None,
+            include_saver=request.get("include_saver", False),
+        )
     except HistoryError as error:
         if point and error.code == "stale_history":
             check_collection()
@@ -153,12 +138,18 @@ def read(host, captured, fence, portable):
         if point
         else retained_rows(history, result, fence, admission, resolve_actor)
     )
-    rows = [
-        _connected_row(row, portable)
-        for row in sources
-        if history_product(row) == product
-        and (row["target_id"] != NOTE_HISTORY_TARGET or NOTE_HISTORY_TARGET in portable)
-    ]
+    rows = []
+    for row in sources:
+        kind = history_product(row)
+        if point and kind != product:
+            raise LibraryError("history_unavailable")
+        targets = portable[kind]
+        if row["target_id"] == NOTE_HISTORY_TARGET and NOTE_HISTORY_TARGET not in targets:
+            continue
+        summary = _connected_row(row, targets)
+        if not point:
+            summary["product"] = kind
+        rows.append(summary)
     if point:
         if not rows:
             raise LibraryError("history_unavailable")
@@ -178,10 +169,9 @@ def read(host, captured, fence, portable):
             collection=collection,
             store_id=result["store_id"],
             revision=result["revision"],
-            product=product,
             schema_version=5,
             capture_schema_version=4,
-            **({"record": rows[0]} if point else {"entries": rows}),
+            **({"record": rows[0], "product": product} if point else {"entries": rows}),
         )
     )
 

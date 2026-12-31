@@ -1,5 +1,6 @@
 """Native publication admission for authenticated browser and trusted HA actions."""
 
+from contextlib import nullcontext
 from functools import partial
 
 from .domain.library import LibraryError
@@ -19,15 +20,52 @@ def is_current_target(lookup, entry, coordinator, product):
     )
 
 
-def capture_native_publication_context(hass, *, standalone_only=False):
+def capture_native_target(hass, entry_id, entry, coordinator, product, lookup, *, writing):
+    """Hold one native binding across delivery or an exact-original lookup."""
+    from .board_settings_host import board_visibility_stamp, board_visible
+
+    if entry is None:
+        from .note_playground import STORAGE_KEY, TARGET_ID
+
+        # A commit can advance its own revision. A retained read cannot adopt
+        # a superseding hide/show, even for a recovered terminal receipt.
+        epoch = coordinator.target_presentation_epoch
+        return lambda: (
+            entry_id == TARGET_ID
+            and product == "Note"
+            and hass.data.get(STORAGE_KEY) is coordinator
+            and (writing or coordinator.target_presentation_epoch == epoch)
+        )
+
+    stamp = board_visibility_stamp(hass, entry_id)
+    virtual = getattr(coordinator, "virtual", False)
+
+    def current():
+        return (
+            entry.entry_id == entry_id
+            and is_current_target(lookup, entry, coordinator, product)
+            and getattr(coordinator, "virtual", False) == virtual
+            and board_visible(hass, entry_id)
+            and board_visibility_stamp(hass, entry_id) == stamp
+        )
+
+    return current
+
+
+def capture_native_publication_context(hass, *, standalone_only=False, reading=False):
     """Fence a loaded native publication against shutdown and ownership handoff."""
     from .library_host import DATA_KEY
 
     owner = hass.data.get(DATA_KEY)
 
     def execution_owner():
+        if reading:
+            return None
         if standalone_only:
-            if shared_execution_required(owner):
+            if (
+                shared_execution_required(owner)
+                or getattr(owner, "connected_rotations", None) is not None
+            ):
                 raise LibraryError("connected_policy_required")
             return None
         return publication_execution_owner(owner)
@@ -38,7 +76,8 @@ def capture_native_publication_context(hass, *, standalone_only=False):
         if (
             hass.data.get(DATA_KEY) is not owner
             or getattr(owner, "_stop_task", None) is not None
-            or getattr(getattr(owner, "service", None), "publications_blocked", False)
+            or not reading
+            and getattr(getattr(owner, "service", None), "publications_blocked", False)
             or execution_owner() is not execution
         ):
             raise LibraryError("connected_policy_required")
@@ -77,7 +116,7 @@ async def native_virtual_note_publication(
     )
 
 
-async def publish_native_frame(
+async def native_request(
     hass,
     entry_id,
     entry,
@@ -91,26 +130,100 @@ async def publish_native_frame(
     operation,
     options=None,
     quiet_override=False,
-    direct_note_only=False,
+    revision=None,
+    snapshot=None,
+    browser=False,
 ):
-    from .board_settings_host import board_visible
-    from .connected_library_authority import ServerActor
-    from .native_publication_original import block_unsent, reserve
+    """Fence Current, original and send once. Only the delivery adapters own journal formats."""
+    from .native_publication_original import lookup as original
+    from .publication_events import operation as attempt
 
-    owner, execution, current = capture_native_publication_context(hass)
-    virtual = getattr(coordinator, "virtual", False)
-    if direct_note_only and (execution is not None or virtual):
-        raise LibraryError("connected_policy_required")
+    writing = message is not None
+    owner, execution, current = capture_native_publication_context(
+        hass, standalone_only=browser, reading=browser and not writing
+    )
+    target_current = capture_native_target(
+        hass, entry_id, entry, coordinator, product, lookup, writing=writing
+    )
 
     def check_target():
-        authorize()
+        authorize(execution)
         current()
-        if not is_current_target(lookup, entry, coordinator, product) or not board_visible(
-            hass, entry_id
-        ):
+        if not target_current():
             raise LibraryError("target_unavailable")
 
     check_target()
+    if (
+        browser
+        and entry is not None
+        and writing
+        and product == "Note"
+        and getattr(coordinator, "virtual", False)
+    ):
+        raise LibraryError("connected_policy_required")
+    with attempt(coordinator) if writing else nullcontext():
+        if entry is None:
+            if operation is None:
+                result = await coordinator.snapshot(refresh=check_target)
+                result = result | {"name": coordinator.display_name}
+            else:
+                result = await native_virtual_note_publication(
+                    coordinator,
+                    actor,
+                    operation,
+                    check_target,
+                    revision=revision,
+                    frame=message,
+                    transition=options,
+                )
+        elif not writing:
+            result = (
+                snapshot(coordinator)
+                if operation is None
+                else await original(
+                    owner.service,
+                    operation,
+                    actor,
+                    entry_id,
+                    product,
+                    getattr(coordinator, "virtual", False),
+                )
+            )
+        else:
+            result = await _deliver(
+                owner,
+                execution,
+                entry_id,
+                product,
+                coordinator,
+                actor,
+                operation,
+                message,
+                options,
+                quiet_override,
+                check_target,
+            )
+    check_target()
+    return result
+
+
+async def _deliver(
+    owner,
+    execution,
+    entry_id,
+    product,
+    coordinator,
+    actor,
+    operation,
+    message,
+    options,
+    quiet_override,
+    check_target,
+):
+    from .connected_library_authority import ServerActor
+    from .native_publication_original import block_unsent, reserve
+
+    virtual = getattr(coordinator, "virtual", False)
     policy = None
     scheduler = getattr(owner, "scheduler", None)
     if scheduler is not None:

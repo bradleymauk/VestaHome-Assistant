@@ -260,7 +260,8 @@ test('full board retains the last selected cell and quietly consumes exhausted t
   assert.equal(draft.caret,131);
   draft.type('B');
   assert.equal(draft.cells[131],'A');
-  draft.select(131);draft.erase(true); assert.equal(draft.caret,130); assert.equal(draft.cells[131],'Blank');
+  draft.erase(true);assert.equal(draft.caret,131);assert.equal(draft.cells[131],'Blank');
+  draft.type('B');assert.equal(draft.cells[131],'B');
 });
 
 test('multiline paste starts following lines at the next row; CR and tab normalize', () => {

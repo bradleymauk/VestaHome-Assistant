@@ -128,7 +128,7 @@ class ScheduleDiagnosticTests(unittest.IsolatedAsyncioTestCase):
             lambda _: None,
             lambda: "UTC",
             clock=lambda: now,
-            virtual_note_host=SimpleNamespace(
+            owner=SimpleNamespace(
                 note_playground=SimpleNamespace(review_scheduled_frame=review),
                 connected_library=None,
             ),

@@ -111,10 +111,11 @@ def dispatch(
         }
     result = project(
         owner,
-        request if op == "get" else {"op": "list"},
         attribution,
         resolve_actor,
+        point=request if op == "get" else None,
         include_saver=include_saver,
+        visible_only=True,
     )
     if receipt is not None:
         result["deletion"] = receipt
@@ -124,33 +125,29 @@ def dispatch(
     return encoded
 
 
-def project(owner, request, attribution, resolve_actor, *, include_saver=False):
+def project(
+    owner, attribution, resolve_actor, *, point=None, include_saver=False, visible_only=False
+):
     """Read an already validated list or point on its authority worker."""
     from .author_presentation import present_document
-    from .owned_merge_history import authors
 
-    if request["op"] not in {"list", "get"}:
-        raise HistoryError("invalid_history_request")
-    state, summaries = owner.list_metadata()
+    if point is not None:
+        point = (point["identity"], int(point["revision"]), point["store_id"])
+    state, content, imported = owner.read_projection(point, visible_only=visible_only)
     result = {
         "store_id": state.store_id,
         "revision": str(state.revision),
         "schema_version": min(state.schema_version, 5),
     }
-    if request["op"] == "get":
-        if request["store_id"] != state.store_id or int(request["revision"]) != state.revision:
-            raise HistoryError("stale_history")
-        record = owner.get(request["identity"], state.revision)
+    if point:
         result["record"] = {
-            **_summary(record.summary),
-            "message": record.message.to_data(),
+            **_summary(content.summary),
+            "message": content.message.to_data(),
         }
     else:
-        result["entries"] = [_summary(summary) for summary in summaries]
-        if not summaries:
+        result["entries"] = [_summary(summary) for summary in content]
+        if not content:
             return result
-    repository = getattr(owner, "repository", owner)
-    imported = authors(repository) if hasattr(repository, "_run") else {}
     return present_document(
         result,
         attribution,

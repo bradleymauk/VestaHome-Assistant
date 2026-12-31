@@ -15,14 +15,16 @@ const changed=()=>libraryError('stale_revision');
 // verified receipts and original-only recovery; a suffix is never retained.
 export class LibrarySavedDrag{
   constructor(records){this.records=records;this.owner=records.owner;this.source=null;}
-  get client(){return this.records.client??this.owner.client;}
-  get boards(){return this.records.boards??this.owner;}
-  get boardScope(){return this.boards.pageScope;}
-  get boardRows(){return this.boards.pageEntries;}
-  get boardCategories(){return this.boards.categoryPage;}
+  get client(){return this.owner.client;}
+  get boardScope(){return this.owner.pageScope;}
+  get boardRows(){return this.owner.pageEntries;}
+  get boardCategories(){return this.owner.categoryPage;}
   get boardFolder(){return this.boardScope?.category_id;}
-  ready(){const r=this.records,o=this.owner,b=r.boardProjection;return r.active()&&r.saved&&!o.working&&!this.client.unresolved&&!libraryRecoveryClient(o).unresolved&&!o.inlineSaved&&!o.inlineCategory&&!r.refreshing&&!r.visibilityPending
-    &&(r.section!=='boards'||!b||Boolean(b.reviewPage)&&b.canEdit(b.epoch)&&!b.rename&&!b.loading&&!b.appending);}
+  ready(){
+    const r=this.records,o=this.owner;
+    return r.active()&&r.saved&&!o.working&&!this.client.unresolved&&!libraryRecoveryClient(o).unresolved
+      &&!o.inlineSaved&&!o.inlineCategory&&!r.refreshing&&!r.visibilityPending;
+  }
   createCategory(kind){
     const entry=kind==='boards'?this.boardCategories?.entries[0]:this.records.catalog?.categories[0];
     const source=entry&&this.capture(kind,entry,true);if(source)return this.drop({...source,category:false,entries:[]},{create:true});
@@ -30,7 +32,7 @@ export class LibrarySavedDrag{
   capture(kind,entry,category=false){
     const r=this.records,o=this.owner,page=this.boardScope,scope=kind==='boards'?page?.authority&&{collection:page.authority.collection,policyRevision:page.authority.policy_revision,generation:page.generation}:r.scope;
     if(!this.ready()||!scope)return null;
-    const values=kind==='boards'?this.boardRows:r.filtered(),selection=kind==='boards'?this.boards.savedSelection:r.selection;
+    const values=kind==='boards'?this.boardRows:r.filtered(),selection=kind==='boards'?this.owner.savedSelection:r.selection;
     const entries=category?[entry]:(selection?.has(entry.id)?values.filter(row=>selection.has(row.id)):[entry]);
     if(!entries.length||entries.length>1000||entries.some(row=>category?!row.id:row.trashed||row.can_move===false||kind==='rotations'&&!row.can_edit))return null;
     return {kind,category,entries:entries.map(row=>({...row})),scope,epoch:o.epoch,session:o.librarySession,recordEpoch:r.epoch,section:r.section,
@@ -104,7 +106,7 @@ export class LibrarySavedDrag{
     const box=element.getBoundingClientRect();return {element,id,revision:destination.revision,after:event.clientY>box.top+box.height/2};
   }
   clearMark(){for(const node of this.owner.library.querySelectorAll('[data-drop-position]'))delete node.dataset.dropPosition;}
-  clear(){const {preview,source}=this;this.preview=null;this.source=null;this.clearMark();preview?.();if(source)this.records.boardProjection?.watcher?.poke();}
+  clear(){const {preview,source}=this;this.preview=null;this.source=null;this.clearMark();preview?.();if(source)this.owner.policyWatch?.poke();}
   async drop(source,target){
     if(!this.ready())return;
     try{this.check(source);}catch{return;}
@@ -112,8 +114,7 @@ export class LibrarySavedDrag{
       const entry=source.entries[0];return this.owner.applyDrop({kind:'category',id:entry.id,revision:entry.revision,generation:source.scope.generation,epoch:source.epoch,session:source.session,view:'saved'},{kind:'category',...target});
     }
     const moving=source.entries.filter(entry=>entry.category_id!==target.id),note=this.client.product==='Note';
-    const boards=source.kind==='boards'?this.boards:null;
-    const draft=boards?.draft;
+    const boards=source.kind==='boards';
     const hass=this.owner.workspace.hass;
     const report=hass?.callWS? summary=>hass.callWS({type:'vestahome/library',action:'bulk_timing',payload:summary}):null;
     const timing=!source.category&&!target.create?beginSavedMoveTiming(source.kind,moving.length,note?'Note':'Flagship',report):null;
@@ -125,7 +126,7 @@ export class LibrarySavedDrag{
         valid();
         const o=this.owner;
         if(!o.workspace.isConnected||o.epoch!==source.epoch||o.librarySession!==source.session||this.client!==source.client||source.client.generation!==source.connection
-          ||o.savedMoveBrowsing!==admission||boards&&(boards!==this.boards||boards.draft!==draft||boards.host?.hidden||boards.moveAuthority===null))
+          ||o.savedMoveBrowsing!==admission)
           throw libraryError('owned_cancelled');
       };check();
       if(source.category)return this.sortRotations(source,target,check);
@@ -142,7 +143,8 @@ export class LibrarySavedDrag{
           const name=await creation.name(null,{existing});check();if(name===null)return;
           await this.policy(scope,check);await this.verify(source,scope.generation,check);
           // Board categories have a collection-wide writer and original, even for typed Board lists.
-          const categories=this.owner.client,options=await this.owner.admitBoardCategory(this.owner.captureCategoryScope(),check);check();
+          const categories=this.owner.catalogClient??this.owner.client;
+          const options=await this.owner.admitBoardCategory(this.owner.captureCategoryScope(),check);check();
           if(options?.expectedGeneration!==scope.generation||options.expectedCollection!==scope.collection||options.expectedPolicyRevision!==scope.policyRevision)throw changed();
           const result=await categories.mutate('add_category',{name},options);check();
           if(result.status!=='committed'||result.references?.length!==1||result.references[0].revision!=='1'||result.affected!==null
@@ -190,7 +192,7 @@ export class LibrarySavedDrag{
         const retained=boards&&admission&&this.records.active()&&this.records.saved&&this.records.section==='boards'
           &&this.boardScope?.generation===scope.generation&&this.boardCategories?.generation===scope.generation
           &&this.boardScope.authority?.collection===scope.collection&&this.boardScope.authority.policy_revision===scope.policyRevision
-          &&boards.completeBoardWindow&&!admission.navigationDeferred&&!admission.rowPaintFailed;
+          &&this.owner.completeBoardWindow&&!admission.navigationDeferred&&!admission.rowPaintFailed;
         if(admission&&!admission.recovery&&(admission.rowPaint||admission.galleryRefresh||admission.navigationTask||admission.navigation)){
           // A held preview may outlive the write. Retain the verified window
           // without waiting for an unrelated preview to complete.
@@ -209,7 +211,7 @@ export class LibrarySavedDrag{
           return;
         }
         if(boards&&this.records.active()&&this.records.section==='boards'){
-          if(!retained)await boards.refillBoardWindow(check);
+          if(!retained)await this.owner.refillBoardWindow(check);
           return;
         }
         if(this.records.active()){
@@ -232,7 +234,7 @@ export class LibrarySavedDrag{
         if(boards&&libraryReadFailure(error?.code)==='authority'){
           this.owner.reportLibraryReadFailure(error,'saved-move');
         }else if(boards&&this.records.saved&&!this.client.unresolved&&libraryReadFailure(error?.code)==='retry'){
-          await boards.refillBoardWindow(valid);
+          await this.owner.refillBoardWindow(valid);
         }
         // Advanced hides the Library recovery surface. Bring it back when a
         // move needs attention, without triggering a read or replaying a write.
@@ -255,7 +257,6 @@ export class LibrarySavedDrag{
         return countsReady();
       });
       if(admission)await owner.finishSavedMoveBrowsing(admission,completed);
-      if(!boards)this.records.boardProjection?.recoveryControls();
     }
   }
   queueSettledRow(kind,entry,destination,scope,result,move,check){
@@ -281,30 +282,23 @@ export class LibrarySavedDrag{
     if(kind==='rotations')return this.records.projectSettledSavedRotation(entry,destination,scope,result,move);
     move.movingIds.delete(entry.id);
     if(!this.records.saved||this.records.section!=='boards')return;
-    const projection=projectSavedBoardMove(this.boards,scope,result,move.projection,entry,destination);
-    if(projection)return this.boards.publishSavedMoveWindow(projection,check);
+    const projection=projectSavedBoardMove(this.owner,scope,result,move.projection,entry,destination);
+    if(projection)return this.owner.publishSavedMoveWindow(projection,check);
   }
   async policy(expected,check,settlingMove=false){const p=await this.client.ownedPolicy(false,check,'policy-total',settlingMove);check();if(p.collection!==expected.collection||p.policy_revision!==expected.policyRevision||p.generation!==expected.generation)throw changed();return expected;}
   async verify(source,generation,check){
     if(source.kind==='rotations')return verifyRotationTargets(this.client,{...source.scope,generation},source.entries,'move',check);
-    if(this.client.owned){
-      // Prove every captured row before the first write, with the same bounded
-      // generation-scoped read used by other owned Board operations.
-      for(let offset=0;offset<source.entries.length;offset+=16){
-        check();
-        const entries=source.entries.slice(offset,offset+16);
-        const fresh=await this.client.boardDetails(entries,generation,check,{metadataOnly:true});
-        check();
-        for(const [index,entry] of entries.entries()){
-          this.verifyBoard(entry,fresh[index]);
-          if(!fresh[index].can_move)throw changed();
-        }
+    // Prove every captured row before the first write, with the same bounded
+    // generation-scoped read used by other owned Board operations.
+    for(let offset=0;offset<source.entries.length;offset+=16){
+      check();
+      const entries=source.entries.slice(offset,offset+16);
+      const fresh=await this.client.boardDetails(entries,generation,check,{metadataOnly:true});
+      check();
+      for(const [index,entry] of entries.entries()){
+        this.verifyBoard(entry,fresh[index]);
+        if(!fresh[index].can_move)throw changed();
       }
-      return;
-    }
-    for(const entry of source.entries){
-      const fresh=await this.client.get(entry.id,'get',check);check();
-      this.verifyBoard(entry,fresh);
     }
   }
   verifyBoard(expected,fresh){

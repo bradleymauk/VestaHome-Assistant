@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {withRecordDom} from './record-test-dom.mjs';
-import {boardIdentity} from '../../custom_components/vestahome/frontend/board-identity.js';
+import {boardIdentity,installBoardTargetPicker} from '../../custom_components/vestahome/frontend/board-identity.js';
 import {styles} from '../../custom_components/vestahome/frontend/styles.js';
 import {UI_LABELS} from '../../custom_components/vestahome/frontend/shared-labels.js';
 import {ACTION_ICON_PATHS,actionIcon} from '../../custom_components/vestahome/frontend/action-icons.js';
@@ -24,8 +24,37 @@ test('Virtual identity uses the hardware model and a separate theme color from s
     assert.equal(physical.querySelector('.board-identity-bit').dataset.virtual,undefined);
   }
   assert.match(styles,/\.board-identity-bit\[data-virtual="true"\]\{color:var\(--vh-virtual-identity-color,#18bcf2\)/);
+  assert.match(styles,/\.area-picker \.board-identity-bit\[data-virtual="true"\]\+span>strong,\s*\.board-identity-bit/);
   assert.match(styles,/\[data-board-status="synced"\]\{color:var\(--vh-library-sync-color,#18bcf2\)/);
   for(const token of ['--vh-virtual-identity-color','--vh-library-sync-color'])assert.equal(styles.split(token).length-1,1);
+}));
+
+test('Board pickers separate delivery groups without changing a virtual favorite or inserting a keyboard stop',()=>withRecordDom(document=>{
+  const rows=['virtual','physical','virtual','physical'].map((kind,i)=>({
+    id:String(i),entry_id:'entry'+i,name:'Board '+i,virtual:kind==='virtual',product:i<2?'Note':'Flagship'
+  }));
+  const mount=(items,options={})=>{
+    const select=document.createElement('select');document.createElement('label').append(select);
+    select.value=items[0].id;
+    return installBoardTargetPicker(select,null,{label:'Board',rows:items,...options});
+  };
+  for(const options of [{},{pickerClass:'rotation-target-picker',optionsClass:null}]){
+    const picker=mount(rows,options),popup=picker.querySelector('.area-options'),choices=popup.querySelectorAll('[data-area-value]');
+    assert.deepEqual(choices.map(row=>row.dataset.areaValue),['1','3','0','2']);
+    assert.deepEqual(rows.map(row=>row.id),['0','1','2','3']);
+    assert.equal(popup.querySelectorAll('.area-action-divider').length,1);
+    assert.equal(popup.children[1].getAttribute('role'),'presentation');
+    const trigger=picker.querySelector('.area-trigger');
+    assert.equal(trigger.querySelector('strong').textContent,'Board 0');
+    assert.equal(trigger.querySelector('.board-identity-bit').dataset.virtual,'true');
+    trigger.onclick();assert.equal(choices[2].focused,true);
+    popup.onkeydown({target:choices[2],key:'ArrowUp',preventDefault(){}});
+    assert.equal(choices[1].focused,true);
+  }
+  for(const virtual of [true,false]){
+    const single=mount(rows.filter(row=>row.virtual===virtual));
+    assert.equal(single.querySelectorAll('.area-action-divider').length,0);
+  }
 }));
 
 test('Empty Schedule/History text is read from the authenticated WPF label subset without local overrides',()=>{

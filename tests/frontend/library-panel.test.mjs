@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {LibraryPanel,libraryOrder,moveLibraryIdentity,insertLibraryIdentity,libraryThumbnails,LIBRARY_THUMBNAILS,libraryCategoryRows,libraryItemCommand,libraryTrashed} from '../../custom_components/vestahome/frontend/library-panel.js';
 import {recordSelection} from '../../custom_components/vestahome/frontend/record-navigation.js';
 import {navigationRoot} from './library-test-dom.mjs';
-import {LibraryCategoryRail} from '../../custom_components/vestahome/frontend/library-category-rail.js';
+import {libraryRecoveryClient} from '../../custom_components/vestahome/frontend/record-read-scope.js';
 import {LibraryBoardPresentation} from '../../custom_components/vestahome/frontend/library-board-presentation.js';
 import {recordNode,withRecordDom} from './record-test-dom.mjs';
 
@@ -31,117 +31,94 @@ test('The Library original-review control keeps one handler across product switc
     if(!controls.has(selector))controls.set(selector,{});
     return controls.get(selector);
   }};
+  const flagship={actor:'user',originalCollection:'collection',unresolved:false};
+  const note={...flagship,unresolved:true};
   const panel=Object.assign(Object.create(LibraryPanel.prototype),{
-    library:surface,
-    client:{unresolved:false},
-    ownedUi:{reviewCurrent:host=>calls.push(host===surface?'flagship':'incorrect surface')},
-    boardPresentation:{client:{unresolved:true},acknowledgeOriginal:()=>calls.push('acknowledge')},
+    library:surface,client:flagship,catalogClient:flagship,
+    ownedUi:{reviewCurrent:host=>{assert.equal(host,surface);calls.push(libraryRecoveryClient(panel));}},
   });
   installLibrarySurfaceActions(surface,action=>panel.runSurfaceAction(action));
   const button=surface.querySelector('[data-owned-acknowledge]'),handler=button.onclick;
   await button.onclick();
-  panel.noteLibraryOpener={};panel.boardNavigation=panel.boardPresentation;
+  panel.client=note;
   await button.onclick();
-  panel.client.unresolved=true;panel.client.pending={reviewScope:'boards'};
+  flagship.unresolved=true;flagship.pending={reviewScope:'boards'};
   await button.onclick(); // Neither pending Board can steal the sibling's action.
-  panel.boardPresentation.client.unresolved=false;
-  panel.client.pending={reviewScope:'boardCategories'};
+  note.unresolved=false;
+  flagship.pending={reviewScope:'boardCategories'};
   await button.onclick(); // A shared category has its own catalog receipt.
-  panel.noteLibraryOpener=panel.boardNavigation=null;
+  note.originalCollection='another-collection';
+  await button.onclick();
+  panel.client=flagship;
   await button.onclick();
   assert.strictEqual(button.onclick,handler);
-  assert.deepEqual(calls,['flagship','acknowledge','acknowledge','flagship','flagship']);
+  assert.deepEqual(calls,[flagship,note,note,flagship,note,flagship]);
 });
 
-test('Note Library shows empty compatible tabs and returns to the Flagship read path on close',()=>withRecordDom(async()=>{
-  const library=recordNode('dialog'),status=recordNode('p'),trigger=recordNode('button');
-  status.setAttribute('role','status');library.append(status);
-  const rotation=recordNode('button'),advanced=recordNode('button'),boards=recordNode('button'),empty=recordNode('p'),category=recordNode('select');
-  rotation.hidden=false;advanced.hidden=false;
-  boards.dataset.view='boards';empty.dataset.empty='';category.dataset.category='';
-  library.append(boards,empty,category);
-  const calls=[];
-  const nodes=new Map([['[data-status]',status],['[data-empty]',empty],['[data-category]',category],['[data-view="boards"]',boards]]);
+test('One Library session renders both products and retires pending reads before reopening',()=>withRecordDom(async()=>{
+  const library=recordNode('dialog'),trigger=recordNode('button'),nodes=new Map(),calls=[];
   library.querySelector=selector=>{
     if(!nodes.has(selector))nodes.set(selector,recordNode());
     return nodes.get(selector);
   };
-  const rail=recordNode();
-  rail.dataset.categoryRail='';
-  library.append(rail);
-  const flagshipRailSource={host:rail};
-  const categoryRail=new LibraryCategoryRail(flagshipRailSource);
-  const boardPresentation=new LibraryBoardPresentation();
-  boardPresentation.bindTypedRecords(library,new LibraryClient(new Set(),'Note'),{},'saved',categoryRail);
-  boardPresentation.client.statusWhenIdle=async()=>{};
-  boardPresentation.client.ownedPolicy=async()=>({collection:'collection',generation:'1',policy_revision:'1'});
-  boardPresentation.client.readRequest=async request=>({product:'Note',generation:'1',policy_revision:'1',entries:[],
-    counts:{active:'0',deleted:'0'},next_cursor:null});
+  const empty=library.querySelector('[data-empty]');
+  const clients=new Map(['Flagship','Note'].map(product=>{
+    const client=new LibraryClient(new Set(),product);
+    client.connect({connection:{}});client.owned=true;
+    return [product,client];
+  }));
   const panel=Object.assign(Object.create(LibraryPanel.prototype),{
-    library,boardPresentation,categoryRail,flagshipRailSource,rotation:{tab:rotation},advanced:{tab:advanced},workspace:{isConnected:true},
-    client:{owned:true,hass:{}},tabNavigation:{sync(){}},
+    library,save:{open:false},clients,client:clients.get('Flagship'),workspace:{isConnected:true,draft:{}},epoch:0,
     show(dialog){this.getDialogLifecycle().present(dialog);},run(_dialog,action){return action(()=>{});},
-    admitted:async()=>calls.push('admission'),items:async()=>calls.push('items'),selectInitialLibraryItem:async()=>calls.push('selection'),
+    admitted:async()=>calls.push(['admission',panel.client.product]),
+    navigateLibraryItems:valid=>panel.items(null,valid),
+    async items(_cursor,valid){
+      calls.push([this.view,this.client.product]);
+      this.pageScope={category_id:null};this.pageEntries=[];
+      await this.publishBoardWindow(valid);
+    },
+    drawItems(){},drawCategoryRail(){},clearInlineLibraryPreview(){},cancelLibraryHover(){},
   });
-  panel.workspace.notePlayground={active:true,canBrowse:true,loadCaptured:()=>()=>false};
-  await panel.openEditorLibrary(trigger);
-  assert.ok(Object.hasOwn(library.dataset,'libraryBoardSource'));
-  assert.equal(empty.textContent,'no Note boards in this category');
-  const noteCategory=rail.children[0];
-  assert.ok(noteCategory);
-  assert.equal(panel.getCategoryRail(),boardPresentation.rail);
-  categoryRail.clear(flagshipRailSource);
-  assert.equal(rail.children[0],noteCategory);
-  const retiredClick=noteCategory.children[0].onclick;
-  panel.currentPeerBoardCounts=()=>{throw new Error('Flagship counts have no lease on the Note rail');};
-  panel.paintPeerBoardCounts();
-  assert.equal(rotation.hidden,false);
-  assert.equal(advanced.hidden,false);
-  await panel.switchLibraryView('saved');
-  assert.equal(empty.textContent,'no saved Note boards');
-  await panel.switchLibraryView('deleted');
-  assert.equal(empty.textContent,'no deleted Note boards');
-  assert.deepEqual(calls,[]);
-  const retire=boardPresentation.close.bind(boardPresentation);
-  let retirements=0, lateClose;
-  boardPresentation.close=()=>{retirements++;return retire();};
+  const emptyStates=[];
+  let lateClose,closing;
   library.close=()=>{library.open=false;lateClose=library.onclose;};
-  panel.closeNoteLibrary();
-  panel.workspace.notePlayground.active=false;
-  assert.equal(retirements,1);
-  assert.equal(boardPresentation.reviewPage,null);
-  assert.equal(trigger.focused,true);
-  assert.ok(!Object.hasOwn(library.dataset,'libraryBoardSource'));
-  assert.equal(rotation.hidden,false);
-  await panel.openLibrary();
-  lateClose();
-  assert.equal(retirements,1);
-  assert.equal(panel.view,'boards');
-  const liveNoteRefresh=boardPresentation.refresh;
-  boardPresentation.refresh=()=>{throw new Error('A retired Note category handled a click');};
-  retiredClick({});
-  boardPresentation.refresh=liveNoteRefresh;
-  const flagshipCategory=recordNode();
-  rail.append(flagshipCategory);
-  const flagshipRead=boardPresentation.startPage(current=>current);
-  panel.closeNoteLibrary();
-  assert.equal(flagshipRead.current(),true,'Note teardown must not clear a later Flagship ticket');
-  assert.deepEqual(rail.children,[flagshipCategory]);
-  assert.deepEqual(calls,['admission','items','selection']);
-  await panel.openLibrary();
-  const flagshipSession=panel.librarySession;
-  let retiredFlagshipReads=0;
-  panel.client.cancelReads=()=>{retiredFlagshipReads++;};
-  library.close();
-  panel.workspace.notePlayground.active=true;
-  await panel.openEditorLibrary(trigger);
-  assert.equal(retiredFlagshipReads,1,'The pending Flagship close must retire before Note presents');
-  assert.equal(flagshipRead.current(),false);
-  assert.ok(panel.librarySession>flagshipSession);
-  lateClose();
-  assert.ok(library.open);
-  assert.ok(Object.hasOwn(library.dataset,'libraryBoardSource'));
-  assert.equal(empty.textContent,'no Note boards in this category');
+  for(const product of ['Note','Flagship','Note']){
+    panel.workspace.draft.product=product;
+    const opening=panel.librarySession??0;
+    await panel.openEditorLibrary(trigger);
+    assert.equal(panel.librarySession,opening+1);
+    if(closing){
+      assert.equal(closing.ticket.current(),false);
+      assert.equal(closing.client.readEpoch,closing.epoch+1);
+    }
+    assert.equal(panel.client,clients.get(product));
+    emptyStates.push(empty.textContent);
+    assert.deepEqual(calls.splice(0),[['admission',product],['boards',product]]);
+    const ticket=panel.getBoardPresentation().startPage(current=>current);
+    lateClose?.();
+    assert.equal(library.open,true);
+    assert.equal(ticket.current(),true);
+    for(const view of ['saved','deleted']){
+      await panel.switchLibraryView(view);
+      emptyStates.push(empty.textContent);
+      assert.deepEqual(calls.splice(0),[[view,product]]);
+    }
+    const epoch=panel.client.readEpoch;
+    if(product==='Flagship'){
+      closing={ticket,client:panel.client,epoch};
+      library.close();
+      assert.equal(ticket.current(),true);
+    }else{
+      panel.retireBoardSelection();
+      assert.equal(panel.client.readEpoch,epoch+1);
+      assert.equal(ticket.current(),false);
+      assert.equal(trigger.focused,true);
+      assert.equal(panel.pageScope,null);
+    }
+  }
+  assert.deepEqual(emptyStates,['Note','Flagship','Note'].flatMap(product=>[
+    'no '+product+' boards in this category','no saved '+product+' boards','no deleted '+product+' boards',
+  ]));
 }));
 
 test('Deleted selection follows Ctrl toggle and Shift ranges in visible order, never off-page identities',()=>{
@@ -210,6 +187,7 @@ test('A verified move updates a complete filtered or All gallery, while stale pr
       pageEntries:all?[moved,...other]:[moved],
       drawItems:async(_valid,retained)=>draws.push(retained.scrollLeft),drawCategoryRail:()=>{}});
     value.client.ownedPolicy=async()=>({collection:'collection',policy_revision:'3',generation:mode==='stale'?'6':'5'});
+    value.client.boardDetails=async entries=>Promise.all(entries.map(row=>value.client.get(row.id)));
     value.client.get=async id=>({...other.find(row=>row.id===id)||{...moved,revision:'2',category_id:'to'},trashed:false});
     value.client.page=async()=>({generation:'5'});
     const receipt=structuredClone(result);
@@ -232,7 +210,7 @@ test('Paginated board moves reload the current page and fall back if the new pag
   const target={kind:'move',id:'to'};
   const moved={...source,is_original:false,trashed:false};
   const replacement={id:'remaining',revision:'1',category_id:'from',is_original:false,trashed:false};
-  const anchor={identity:'boundary',generation:'4',position:'100',collection_id:'collection',scope:['catalog-items','from',false]};
+  const anchor={identity:'boundary',generation:'4',position:'100',collection_id:'collection',scope:['catalog-items','from',false,'Flagship']};
   const next={...anchor,identity:replacement.id,generation:'5',position:'101'};
   const result={status:'committed',generation:'5',references:[{id:'board',revision:'2'}],delta:{
     format:1,collection:'collection',policy_revision:'3',base_generation:'4',generation:'5',category_order:null,
@@ -326,18 +304,18 @@ test('Item refresh never admits rail counts or destructive targets from a differ
     value.library=navigationRoot({querySelector(selector){if(!nodes.has(selector))nodes.set(selector,{style:{},value:'category',replaceChildren(){},textContent:''});return nodes.get(selector);},querySelectorAll(){return [];}});
     value.view='saved';value.categoryPage={generation:mode==='same'?'4':'3'};value.selected={id:'old'};
     value.drawCategoryRail=ready=>events.push(['rail',Boolean(ready)]);value.clearSelection=()=>{value.selected=null;};value.drawItems=async()=>events.push(['draw']);
-    value.client={page:async()=>itemPage};value.readCatalogCategories=async()=>{
+    value.client={owned:true,ownedPolicy:async()=>({collection:'collection',policy_revision:'1',generation:'4'}),page:async()=>itemPage};value.readCatalogCategories=async()=>{
       events.push(['categories']);return {generation:mode==='stale'?'5':'4'};
     };
     value.installCategoryPage=(_dialog,page)=>{value.categoryPage=page;};
     const valid=()=>{if(mode==='detached')throw new Error('detached');};
     if(mode==='stale'||mode==='detached'){
       await assert.rejects(value.items(null,valid),mode==='stale'?{code:'stale_page'}:/detached/);
-      assert.deepEqual(value.pageEntries,[]);assert.equal(value.selected,null);assert.equal(value.pageScope,null);assert.equal(value.railReady,false);assert.deepEqual(events,mode==='stale'?[['categories'],['rail',false]]:[['rail',false]]);
+      assert.deepEqual(value.pageEntries,[]);assert.equal(value.selected,null);assert.equal(value.pageScope,null);assert.equal(value.railReady,false);assert.deepEqual(events,mode==='stale'?[['rail',false],['categories'],['rail',false]]:[['rail',false],['rail',false]]);
     }else{
       await value.items(null,valid);
       assert.equal(value.pageScope.generation,'4');
-      assert.deepEqual(events,mode==='refresh'?[['categories'],['rail',true],['draw']]:[['rail',true],['draw']]);
+      assert.deepEqual(events,[['rail',false],...(mode==='refresh'?[['categories'],['rail',true],['draw']]:[['rail',true],['draw']])]);
     }
   }
 });
@@ -473,26 +451,8 @@ test('Owned visible thumbnails use one batch, validate revisions and retain sess
     else await assert.rejects(pending,mode==='detach'?/detached/:{code:mode==='denied'?'unauthorized':'stale_revision'});
     assert.equal(reads,1);
   }
-  assert.deepEqual(await libraryThumbnails({owned:true},[],scope,()=>{}),[]);
-});
-
-test('Legacy visible thumbnails read at most four payloads sequentially and fence generation before returning',async()=>{
-  const entries=Array.from({length:LIBRARY_THUMBNAILS},(_,index)=>({id:String(index),revision:'2'})),scope={category_id:'category',trashed:false,generation:'9007199254740993'},events=[];
-  let busy=false;
-  const client={async get(id){assert.equal(busy,false);busy=true;events.push(id);await Promise.resolve();busy=false;return {id,revision:'2',category_id:'category',trashed:false,message:{synthetic:true}};},async page(operation,options){assert.equal(busy,false);assert.equal(operation,'page_items');assert.deepEqual(options,{category_id:'category',trashed:false,limit:1});events.push('fence');return {generation:scope.generation};}};
-  const items=await libraryThumbnails(client,entries,scope,()=>events.push('valid'));
-  assert.equal(items.length,4);assert.deepEqual(events,['0','valid','1','valid','2','valid','3','valid','fence','valid']);
-  await assert.rejects(libraryThumbnails(client,[...entries,entries[0]],scope,()=>{}),{code:'invalid_library_request'});
-  assert.deepEqual(await libraryThumbnails({},[],null,()=>{}),[]);
-});
-
-test('Thumbnail mismatches, changed generations, failed reads and detached sessions expose no partial batch',async()=>{
-  const entries=[{id:'first',revision:'1'},{id:'second',revision:'1'}],scope={category_id:'category',trashed:false,generation:'4'};
-  for(const mode of ['identity','revision','category','lifecycle','generation','failure','detach']){
-    let reads=0,fences=0;const client={async get(id){reads++;if(mode==='failure')throw new Error('synthetic read failure');return {id:mode==='identity'?'different':id,revision:mode==='revision'?'2':'1',category_id:mode==='category'?'other':'category',trashed:mode==='lifecycle'};},async page(){fences++;return {generation:'5'};}};
-    await assert.rejects(libraryThumbnails(client,entries,scope,()=>{if(mode==='detach')throw new Error('detached');}),mode==='failure'?/synthetic read failure/:mode==='detach'?/detached/:{code:mode==='generation'?'stale_page':'stale_revision'});
-    assert.equal(reads,mode==='generation'?2:1);assert.equal(fences,mode==='generation'?1:0);
-  }
+  assert.deepEqual(await libraryThumbnails({},[],scope,()=>{}),[]);
+  await assert.rejects(libraryThumbnails({},Array(LIBRARY_THUMBNAILS+1).fill(entries[0]),scope,()=>{}),{code:'invalid_library_request'});
 });
 
 test('Permanent Library retains only five undo references and deduplicates receipt replay',()=>{
@@ -594,13 +554,6 @@ test('Original lifecycle routing never submits an immutable identity as a user m
   assert.equal(libraryTrashed({...item,hidden:false,purged:false}),false);assert.equal(libraryTrashed({...item,hidden:true,purged:false}),true);
 });
 
-test('Mixed carousel reads typed originals and users without a collection payload cache',async()=>{
-  const entries=[{id:'original',revision:'2',is_original:true},{id:'user',revision:'3',is_original:false}],calls=[];
-  const client={get:async(id,op)=>{calls.push([id,op]);return {id,revision:id==='original'?'2':'3',is_original:id==='original',hidden:false,purged:false,trashed:false,category_id:'category'};},page:async()=>({generation:'4'})};
-  const items=await libraryThumbnails(client,entries,{category_id:'category',trashed:false,generation:'4'},()=>{});assert.equal(items.length,2);assert.deepEqual(calls,[['original','get_original'],['user','get']]);
-  client.get=async()=>({id:'original',revision:'2',is_original:false,trashed:false,category_id:'category'});await assert.rejects(libraryThumbnails(client,entries,{category_id:'category',trashed:false,generation:'4'},()=>{}),{code:'stale_revision'});
-});
-
 test('Dragging an original to a category uses the captured generation and original move owner',async()=>{
   const value=Object.create(LibraryPanel.prototype),events=[];value.library={querySelector:()=>({textContent:''})};
   value.client={get:async(id,op)=>{assert.equal(op,'get_original');return {id,revision:'2',is_original:true,hidden:false,purged:false,category_id:'old'};}};
@@ -674,7 +627,7 @@ test('Queued bundled board deletes still read original detail and use the separa
 });
 
 test('Restoring a bundled original with an active replacement requires review, not mutation',async()=>{
-  const value=panel(),calls=[];value.selected={id:'original',is_original:true};value.pageScope={generation:'9'};value.client.originalReview=async()=>({generation:'9',target_id:'replacement'});value.showItemConfirmation=command=>calls.push(command);value.run=async(_dialog,operation)=>operation(()=>{});value.mutation=()=>assert.fail('No mutation before confirmation');
+  const value=panel(),calls=[];value.selected={id:'original',is_original:true};value.pageScope={generation:'9'};value.client.get=async id=>({id,replacement_id:'replacement'});value.client.originalReview=async()=>({generation:'9',target_id:'replacement'});value.showItemConfirmation=command=>calls.push(command);value.run=async(_dialog,operation)=>operation(()=>{});value.mutation=()=>assert.fail('No mutation before confirmation');
   await value.changeItem('restore');assert.deepEqual(calls,['restore']);
 });
 

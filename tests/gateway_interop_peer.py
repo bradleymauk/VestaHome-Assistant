@@ -339,21 +339,9 @@ class Peer:
             if len(raw) > 384 * 1024:
                 raise ValueError("fixture_frame_limit")
             request = json.loads(raw)
-            if hasattr(self, "library_acceptance") and request.get("op") in {
-                "rotation_get",
-                "rotation_items",
-                "rotation_categories",
-                "policy",
-                "categories",
-                "items",
-                "get",
-                "get_boards",
-                "prepare",
-                "execute",
-                "reconcile",
-                "direct",
-                "reconcile_direct",
-            }:
+            # Route all Library operations, including metadata checks before
+            # a rename, to the active fixture. Resume still uses the carrier.
+            if hasattr(self, "library_acceptance") and "op" in request:
                 return await interop_reply(self.library_acceptance, request)
             if hasattr(self, "virtual_schedule") and (
                 request.get("op") in {"policy", *CURRENT_REQUESTS}

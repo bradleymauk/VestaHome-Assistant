@@ -62,7 +62,7 @@ export class MixedHistory{
     const panel=this.panel,product=rotationHistoryProduct(row);
     const result=await this.request({op:'rotation_history_get',collection:scope.collection,identity:row.identity,revision:row.revision,cursor,...(product==='Note'?{product}:{})});
     valid();if(panel.scope!==scope||result.record?.id!==row.identity||result.record.revision!==row.revision)throw new Error('History changed.');
-    if(product==='Note'&&result.record.target!==(row.target_id??VIRTUAL_NOTE_PLAYBACK_TARGET_ID)||
+    if(row.target_id!==undefined&&result.record.target!==row.target_id||
       product==='Flagship'&&result.record.target===VIRTUAL_NOTE_PLAYBACK_TARGET_ID)
       throw new Error('History changed.');
     validateRotation(result.definition,panel.workspace.values,rotationHistoryProduct(row));

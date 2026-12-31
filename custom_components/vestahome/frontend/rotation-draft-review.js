@@ -56,7 +56,7 @@ export class RotationDraftReview {
   }
   async readSaveCategories(check){
     const editor=this.editor,{navigation,owner}=editor;
-    const client=editor.client??owner.client,policy=await client.ownedPolicy(false,check);check();
+    const client=owner.client,policy=await client.ownedPolicy(false,check);check();
     const scope={collection:policy.collection,policyRevision:policy.policy_revision,generation:policy.generation};
     if(navigation?.loaded&&navigation.collection&&navigation.policyRevision){
       if(!matchesPolicy(navigation,policy))throw changed();
@@ -113,7 +113,7 @@ export class RotationDraftReview {
           if(created){
             categories=created;
             category.replaceChildren(...options(categories.entries).map(row=>new Option(row.label,row.id)));category.value=created.category.id;installCategoryAddOption(category,addCategory);
-          }else if((editor.client??editor.owner.client).unresolved){finish(false);return;}
+          }else if(editor.owner.client.unresolved){finish(false);return;}
           editor.reviewDialog=dialog;lock(false);category.focus();
         }catch(failure){finish(false,failure);}
       };
@@ -152,7 +152,7 @@ export class RotationDraftReview {
           const change=metadata??{command:'rotation_save',args:{...args,private:privacy,
             ...(copy&&args.revision==='0'?{tags:[...copy.tags]}:{}),definition}};
           editor.committingSaveDialog=dialog;
-          const result=await writeRotation(editor.client??editor.owner.client,categories,checkDraft,change,
+          const result=await writeRotation(editor.owner.client,categories,checkDraft,change,
             {...(!metadata?{expectedArchive}:{}),...(refresh?{requestDelta:true}:{})});checkDraft();
           if(result.status!=='committed'){finish(false);return;}
           const [receipt]=result.references;

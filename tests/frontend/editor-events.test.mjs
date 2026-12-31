@@ -2,8 +2,11 @@ import test from 'node:test';
 import './library-session.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {CurrentVisual,Draft,EDIT_TEXT} from '../../custom_components/vestahome/frontend/editor.js';
+import {CurrentVisual,Draft,EDIT_TEXT,PreviewPlayer} from '../../custom_components/vestahome/frontend/editor.js';
+import {transitionPicker} from '../../custom_components/vestahome/frontend/transition-controls.js';
+import {UI_LABELS} from '../../custom_components/vestahome/frontend/board-labels.js';
 import {applyWorkspaceTargets,boardDisplayName,workspaceTargets} from '../../custom_components/vestahome/frontend/board-identity.js';
+import {LibraryPanel} from '../../custom_components/vestahome/frontend/library-panel.js';
 import {RotationTargetPreview} from '../../custom_components/vestahome/frontend/rotation-target-preview.js';
 import {RotationEditor} from '../../custom_components/vestahome/frontend/rotation-editor.js';
 import {RotationComposerLayout} from '../../custom_components/vestahome/frontend/rotation-composer-layout.js';
@@ -15,7 +18,8 @@ import {recordNode,withRecordDom} from './record-test-dom.mjs';
 import {VIRTUAL_NOTE_DISPLAY_NAME,VIRTUAL_NOTE_STARTUP_ENTRY_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from '../../custom_components/vestahome/frontend/note-board-settings.js';
 import {NotePlayground} from '../../custom_components/vestahome/frontend/note-playground.js';
 import {SchedulePanel} from '../../custom_components/vestahome/frontend/schedule-panel.js';
-import {BoardSession} from '../../custom_components/vestahome/frontend/session.js';
+import {SelectedBoardSession,BoardSession,canPublishEditor} from '../../custom_components/vestahome/frontend/session.js';
+import {EditorDrafts,discardReconnectDraft} from '../../custom_components/vestahome/frontend/reconnect-draft.js';
 import {BoardSettingsPanel} from '../../custom_components/vestahome/frontend/board-settings-panel.js';
 
 // Exercise production event routing without a DOM package, browser, clipboard or
@@ -35,7 +39,7 @@ for(const product of ['Flagship','Note'])for(const virtual of [false,true])test(
     const isNote=product==='Note',workspace=Object.create(Workspace.prototype),reads=[],streams=[],listeners=new Map();
     const id=isNote&&virtual?VIRTUAL_NOTE_WORKSPACE_TARGET_ID:'selected',replacement='visible';
     const board={entry_id:id,product,virtual,available:true,visible:true,name:'Selected',publication_mode:'direct'};
-    const capabilities={glyphs:{A:'A'},logical_values:['A','Blank'],boards:isNote?[]:[board],note_boards:isNote&&!virtual?[board]:[]};
+    const capabilities={glyphs:{A:'A'},logical_values:['A','Blank'],boards:isNote&&virtual?[]:[board]};
     const frame=new Draft({},product).message(),reply={target_id:id,revision:1,visible:true,frame};
     const state={current:frame,read_success:true,stale:false,virtual,publish_status:'idle',readback_status:'idle'};
     const held=Promise.withResolvers();
@@ -44,20 +48,20 @@ for(const product of ['Flagship','Note'])for(const virtual of [false,true])test(
       subscribeMessage:async(callback,command)=>{streams.push({callback,command});return ()=>{};}},
       callWS:command=>{reads.push(command.type);return held.promise;}};
     const note=new NotePlayground(capabilities,()=>hass,()=>workspace.syncEditorTarget());
-    const session=new BoardSession(()=>workspace.syncEditorTarget()),draft=new Draft({});
+    const session=new BoardSession(()=>workspace.selectedBoard.observe()),draft=new Draft(capabilities.glyphs);
+    workspace.selectedBoard=new SelectedBoardSession(workspace);
     const review={open:true,close(){this.open=false;}};
     Object.assign(workspace,{isConnected:true,_hass:hass,capabilities,session,notePlayground:note,publicationReview:review,
-      values:note.values,entryId:isNote?null:id,flagshipDraft:isNote?draft:null,draft:isNote?note.draft:draft,
-      picker:{},libraryPanel:{library:{open:hold==='library'},save:{open:hold==='save'},closeNoteLibrary(){}},
+      editorDrafts:new EditorDrafts(()=>hass,draft),values:note.values,draft,
+      picker:{},libraryPanel:{library:{open:hold==='library'},save:{open:hold==='save'},closeRecordLibrary(){}},
       managePanel:{dialog:{open:hold==='manage'},retire(){}},updatePicker(){this.syncEditorTarget();},
       stopPreview(){},stopCurrentMotion(){},startCurrentMotion(){},syncBoardHeading(){},applyBoardAppearance(){},
       update(){this.syncEditorTarget();}});
-    if(isNote){
-      if(!virtual)note.selectTarget(board);
-      note.active=true;
-      if(virtual)note.snapshot={visible:true,bits:frame.bits.flat(),revision:1};
-      else await note.openPhysical();
-    }else await session.connect(hass,id,note.values);
+    workspace.selectedBoard.bind(board);
+    if(isNote&&virtual)note.snapshot={visible:true,bits:frame.bits.flat(),revision:1};
+    else await workspace.selectedBoard.connect();
+    const hiddenDraft=workspace.draft;
+    hiddenDraft.type('A');
     const old=streams[0];
     old?.callback({sequence:1,state});
     assert.equal(workspace.canCopyLive,true);
@@ -86,36 +90,61 @@ for(const product of ['Flagship','Note'])for(const virtual of [false,true])test(
     assert.ok(streams.every(item=>item.command.type==='vestahome/subscribe'));
     assert.equal(streams.filter(item=>item.command.entry_id===id).length,old?1:0);
     assert.ok(reads.every(type=>['vestahome/refresh','vestahome/current'].includes(type)));
-    assert.equal(workspace.draft,draft);
+    assert.notEqual(workspace.draft,hiddenDraft);
+    assert.equal(workspace.draft.cells[0],'Blank');
+    assert.equal(hiddenDraft.cells[0],'A');
+    assert.equal(workspace.editorDrafts.entries.has(id)&&workspace.editorDrafts.entries.get(id).draft===hiddenDraft,false);
+  }
+});
+
+test('Settings and picker retain the same authorized draft when Current and Settings arrive out of order',()=>{
+  for(const revision of [9,10,11])for(const visible of [false,true])for(const saved of [false,true]){
+    const entry_id=VIRTUAL_NOTE_WORKSPACE_TARGET_ID,bound={entry_id,virtual:true,product:'Note'};
+    const hass={connection:{connected:true},user:{id:'synthetic',is_admin:true}};
+    const editorDrafts=new EditorDrafts(()=>hass),draft=editorDrafts.select(bound,{});
+    const workspace={hass,entryId:entry_id,editorDrafts,capabilities:{boards:[]},update(){},
+      selectedBoard:{bound,updateTarget(){}},notePlayground:{available:true,snapshot:{revision,visible}},
+      retireSelectedBoard(){this.entryId=null;this.notePlayground.snapshot=undefined;}};
+    const panel=Object.assign(Object.create(BoardSettingsPanel.prototype),{workspace});
+    panel.updateMetadata({boards:[{...bound,available:true,target_revision:10,visible:saved}]});
+    const admitted=revision>10?visible:saved;
+    assert.equal(workspace.entryId,admitted?entry_id:null);
+    assert.equal(editorDrafts.current(bound),admitted?draft:null);
+    assert.deepEqual(workspaceTargets(workspace).map(row=>row.entry_id),admitted?[entry_id]:[]);
   }
 });
 
 test('Picker fallback only selects a verified visible virtual Note and cannot override a new selection',async()=>{
-  for(const mode of ['preferred','only-virtual','hidden','retired']){
+  for(const mode of ['preferred','only-virtual','hidden','retired','account']){
     const workspace=Object.create(Workspace.prototype),selected=[];
     const response=Promise.withResolvers();
     workspace.isConnected=true;workspace.loadGeneration=1;
     workspace._hass={connection:{connected:true},user:{id:'synthetic',is_admin:true},callWS:()=>response.promise};
     const fallback={entry_id:'physical-note',product:'Note'};
     workspace.notePlayground={available:true,active:false,values:new Set(['Blank'])};
-    workspace.capabilities={boards:[],note_boards:mode==='only-virtual'?[]:[fallback],
-      preferred_entry_id:mode==='only-virtual'?null:VIRTUAL_NOTE_STARTUP_ENTRY_ID};
+    workspace.capabilities={boards:[]};
+    workspace.picker={};workspace.updatePicker=()=>{};
     workspace.selectEditorTarget=target=>selected.push(target);
-    const pending=workspace.selectVisibleVirtualNoteFallback(workspace.capabilities,fallback.entry_id);
+    const panel=Object.assign(Object.create(BoardSettingsPanel.prototype),{workspace});
+    panel.updateMetadata({boards:[{entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,available:true,visible:true,target_revision:0},
+      ...mode==='only-virtual'?[]:[{...fallback,available:true}]],
+      preferred_entry_id:mode==='only-virtual'?null:VIRTUAL_NOTE_STARTUP_ENTRY_ID});
     if(mode==='retired')workspace.entryId='manually-selected';
+    if(mode==='account')workspace._hass.user.id='changed';
     response.resolve({target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:1,visible:mode!=='hidden',
       frame:{version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))}});
-    await pending;
-    assert.deepEqual(selected,mode==='retired'?[]:
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(selected,['retired','account'].includes(mode)?[]:
       [mode==='hidden'?fallback.entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID],mode);
   }
 });
 
 for(const product of ['Flagship','Note'])test(product+' Hide, Show and rebind read the current Settings route, including an initially hidden target',()=>{
-  const workspace={capabilities:{boards:[],note_boards:[]}};
+  const workspace={capabilities:{boards:[]}};
   const board={entry_id:'physical',product,name:'Desk',available:true,publication_mode:'connected'};
   const preview=Object.assign(Object.create(RotationTargetPreview.prototype),{editor:{owner:{workspace}}});
-  const choices=()=>product==='Note'?preview.noteChoices():preview.flagshipChoices();
+  preview.editor.product=product;
+  const choices=()=>preview.choices();
   for(const binding of [null,'first',null,'second']){
     applyWorkspaceTargets(workspace,{boards:[binding?{...board,shared_board:binding}:{...board,visible:false}]});
     assert.deepEqual(choices().map(row=>row.shared_board),binding?[binding]:[]);
@@ -131,16 +160,17 @@ test('A delayed Rotation capabilities read cannot undo Hide or replace a newer v
   applyWorkspaceTargets(workspace,{boards:[{entry_id:'peer',available:true,shared_board:'current'}]});
   pending.resolve({boards:[{entry_id:'hidden'},{entry_id:'peer',shared_board:'stale'}]});
   await assert.rejects(read,error=>error.code==='library_session_changed');
-  assert.deepEqual(preview.flagshipChoices().map(row=>row.shared_board),['current']);
+  assert.deepEqual(preview.choices().map(row=>row.shared_board),['current']);
 });
 
 test('A selected physical Note never supplies virtual peer name, finish or visibility to the picker and Rotation',()=>{
-  const workspace={capabilities:{boards:[]},notePlayground:{available:true,physicalTarget:{entry_id:'desk'},snapshot:{visible:true,name:'Physical'}}};
+  const workspace={capabilities:{boards:[]},entryId:'desk',session:{entryId:'desk'},notePlayground:{available:true}};
   const preview=Object.assign(Object.create(RotationTargetPreview.prototype),{editor:{owner:{workspace}}});
+  preview.editor.product='Note';
   const board={entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,product:'Note',name:'Virtual peer',virtual:true,available:true,appearance:'White',target_revision:4};
   for(const visible of [false,true,false]){
     applyWorkspaceTargets(workspace,{boards:[{...board,visible}]});
-    for(const rows of [workspaceTargets(workspace),preview.noteChoices()])assert.deepEqual(rows.map(row=>[row.name,row.appearance]),visible?[['Virtual peer','White']]:[]);
+    for(const rows of [workspaceTargets(workspace),preview.choices()])assert.deepEqual(rows.map(row=>[row.name,row.appearance]),visible?[['Virtual peer','White']]:[]);
   }
 });
 
@@ -160,7 +190,7 @@ async function physicalEditor(product){
     if(quiet)throw Object.assign(new Error('Quiet Hours'),{code:'quiet_hours'});
     return {publish_status:'acknowledged',operation:command.operation};
   }};
-  Object.assign(workspace,{_hass:hass,capabilities:{boards:[board]},error:{},
+  Object.assign(workspace,{_hass:hass,entryId:board.entry_id,capabilities:{boards:[board]},error:{},
     readTransition:()=>options,stopPreview(){},
     showWorkspacePublicationReview(value){
       reviews.push(value);
@@ -168,23 +198,23 @@ async function physicalEditor(product){
       return review.promise;
     },
   });
-  const note=product==='Note'&&new NotePlayground({glyphs:{A:'A'},logical_values:['Blank','A']},
-    ()=>hass,()=>{},undefined,value=>workspace.showPhysicalNoteReview(value));
-  if(note){note.selectTarget(board);await note.open();}
-  const session=note?note.physicalSession:new BoardSession(()=>{});
-  if(!note)await session.connect(hass,board.entry_id,new Set(['Blank','A']));
-  const draft=workspace.draft=note?note.draft:new Draft({A:'A'});
-  workspace.session=session;
+  const capabilities={...workspace.capabilities,glyphs:{A:'A'},logical_values:['Blank','A']};
+  const note=new NotePlayground(capabilities,()=>hass,()=>{});
+  const session=new BoardSession(()=>workspace.selectedBoard.observe());
+  Object.assign(workspace,{capabilities,session,notePlayground:note,editorDrafts:new EditorDrafts(()=>hass),
+    values:note.values,selectedBoard:new SelectedBoardSession(workspace),update(){}});
+  workspace.selectedBoard.bind(board);
+  await workspace.selectedBoard.connect();
+  const {draft}=workspace;
   return {draft,session,sent,reviews,hass,
     status(publish_status,readback_status='idle'){update({sequence:++sequence,state:{
       current:draft.message(),read_success:true,stale:false,publish_status,readback_status}});},
-    get enabled(){return note?note.canPublish:session.canSend;},
+    get enabled(){return canPublishEditor(workspace);},
     publish(){
-      const captured=options;
-      return note?note.publish(captured,()=>options===captured):workspace.publishFlagshipDraft();
+      return workspace.publishDraft();
     },
     approve:value=>review.resolve(value),quiet:value=>{quiet=value;},tune:()=>{options={strategy:'row'};},
-    close:()=>note?note.close():session.disconnect(),
+    close:()=>workspace.selectedBoard.release(),
   };
 }
 
@@ -268,28 +298,32 @@ for(const outcome of ['acknowledged','quiet_hours'])test(
       if(!blocked){blocked=true;throw Object.assign(new Error('Quiet Hours'),{code:'quiet_hours'});}
       return {publish_status:'acknowledged',operation:command.operation};
     }};
-    Object.assign(workspace,{draft,session,capabilities:{boards:[{entry_id:'next',name:'Next board'}]},error:{},
+    Object.assign(workspace,{draft,session,entryId:'previous',capabilities:{boards:[{entry_id:'next',name:'Next board'}]},error:{},
       readTransition:()=>({strategy:''}),stopPreview(){},
       async showWorkspacePublicationReview(review){reviews.push(review.details);return true;}});
     const snapshot=()=>({sequence:1,state:{current:draft.message(),read_success:true,stale:false,
       publish_status:'idle',readback_status:'idle'}});
     try{
       const values=new Set(['Blank','A']);
-      await session.connect(hass,'previous',values);
+      Object.assign(workspace,{_hass:hass,values,editorDrafts:new EditorDrafts(()=>hass,draft),update(){},
+        selectedBoard:new SelectedBoardSession(workspace)});
+      workspace.selectedBoard.bind({entry_id:'previous'});
+      await workspace.selectedBoard.connect();
       callbacks[0](snapshot());
-      const sending=workspace.publishFlagshipDraft();
-      await session.connect(hass,'next',values);
+      const sending=workspace.publishDraft();
+      workspace.selectedBoard.bind(workspace.capabilities.boards[0]);
+      await workspace.selectedBoard.connect();
       callbacks[1](snapshot());
-      if(outcome==='acknowledged')await workspace.publishFlagshipDraft();
+      if(outcome==='acknowledged')await workspace.publishDraft();
       if(outcome==='acknowledged')resolvePrevious({publish_status:outcome});
       else rejectPrevious(Object.assign(new Error('Previous Quiet Hours'),{code:outcome}));
       await sending;
       assert.equal(session.quietBlocked,outcome==='acknowledged');
-      if(outcome==='quiet_hours')await workspace.publishFlagshipDraft();
+      if(outcome==='quiet_hours')await workspace.publishDraft();
       assert.match(session.notice,/Quiet hours blocked/);
       assert.deepEqual(reviews,[]);
       assert.equal(commands.length,2);
-      await workspace.publishFlagshipDraft();
+      await workspace.publishDraft();
       assert.deepEqual(reviews,['Next board']);
       assert.deepEqual(commands.map(({entry_id,quiet_override})=>[entry_id,quiet_override]),
         [['previous',undefined],['next',undefined],['next',true]]);
@@ -303,7 +337,7 @@ test('Losing administrator status on the same socket retires every workspace col
   let roomReadsRetired=0;
   const retired=[];
   Object.assign(workspace,{_hass:{connection,user:{id:'owner',is_admin:true}},isConnected:false,
-    boardSettings:{boards:[{entry_id:'synthetic'}]},leaveNotePlayground(){},
+    boardSettings:{boards:[{entry_id:'synthetic'}]},
     stopCurrentMotion(){},session:{disconnect(){}},
     libraryPanel:{disconnect(){retired.push('Library');}},historyPanel:{disconnect(){retired.push('History');}},
     schedulePanel:{disconnect(){retired.push('Schedule');}},managePanel:{retire(){retired.push('Manage');}},
@@ -344,64 +378,106 @@ test('Only the selected Current session receives refresh and a retired read cann
     const selected={ready:true,generation:1,refresh:async confirm=>{await release.promise;return confirm({});}};
     const other={refresh:()=>assert.fail('Inactive Current received a refresh')};
     Object.assign(workspace,{isConnected:true,refresh:{},shadowRoot:{},_hass:{connection:{connected:true}},
-      session:product==='Note'?other:selected,notePlayground:product==='Note'?{...selected,active:true}:other,
+      selectedBoard:{...selected,product},session:other,
       confirmMissingOriginal:()=>assert.fail('Stale original reached review')});
     const pending=workspace.refreshCurrent();
-    workspace.notePlayground.active=product!=='Note';
+    workspace.selectedBoard.generation++;
     release.resolve();
     await pending;
   }
 });
 
-for(const product of ['Flagship','Note'])for(const mode of ['direct','connected'])test(
-  product+' '+mode+' physical Current drives both previews and holds only this board’s Schedule controls',()=>withRecordDom(async()=>{
+for(const product of ['Flagship','Note'])for(const route of ['direct','connected','unregistered'])test(
+  product+' '+route+' physical Current drives both previews and holds only this board’s Schedule controls',()=>withRecordDom(async()=>{
+    const mode=route==='unregistered'?'connected':route;
     const isNote=product==='Note',workspace=Object.create(Workspace.prototype),calls=[],streams=[],painted=[];
     const hass={user:{id:'admission-'+product+mode,is_admin:true},connection:{connected:true,
       addEventListener(){},removeEventListener(){},async subscribeMessage(update,wire){streams.push({update,wire});return ()=>{};}},
       callWS(request){calls.push(request);throw Error('Unexpected network call');}};
     const board={entry_id:'desk',shared_board:'10000000-1111-4111-8111-111111111111',name:'Desk',product,publication_mode:mode,visible:true};
-    const capabilities={glyphs:{},logical_values:['Blank'],boards:isNote?[]:[board],note_boards:isNote?[board]:[]};
-    const client={},note=new NotePlayground(capabilities,()=>hass,()=>workspace.update(),()=>client);
-    const session=new BoardSession(()=>workspace.update()),library=recordNode('dialog'),target=recordNode('select'),label=recordNode('label');
+    if(route==='unregistered')delete board.shared_board;
+    const capabilities={glyphs:{},logical_values:['Blank','Red'],boards:[board]};
+    const client={},note=new NotePlayground(capabilities,()=>hass,()=>workspace.update());
+    const session=new BoardSession(()=>workspace.selectedBoard.observe()),library=recordNode('dialog'),target=recordNode('select'),label=recordNode('label');
     library.open=true;label.append(target);library.append(label);
-    target.value=mode==='direct'?board.entry_id:board.shared_board;
+    target.value=mode==='direct'?board.entry_id:board.shared_board??board.entry_id;
     target.append(new Option('Desk',target.value));
     const submit=recordNode('button'),schedule=recordNode('button'),inline=recordNode('button');
     const footer={querySelector:key=>key==='[data-mode-schedule]'?schedule:submit};
     const pageScope={collection:'20000000-1111-4111-8111-111111111111'};
-    const owner={workspace,library,client,pageScope,board:(_,frame)=>painted.push(frame),noteLibraryOpener:isNote,boardPresentation:{client,pageScope}};
+    Object.assign(client,{product,hass});
+    const owner={workspace,library,client,pageScope,board:(_,frame)=>painted.push(frame)};
     const rotation=Object.assign(Object.create(RotationEditor.prototype),{owner,target,active:true,entries:[{},{}],scheduleMode:true});
     rotation.targetPreview=new RotationTargetPreview(rotation);
     rotation.layout=Object.assign(Object.create(RotationComposerLayout.prototype),{editor:rotation,footer});
     const panel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,scheduledMode:true,client:{}});
-    Object.assign(workspace,{isConnected:true,_hass:hass,session,notePlayground:note,values:note.values,
-      entryId:isNote?null:board.entry_id,capabilities,libraryPanel:{rotation,syncSaveAvailability(){}},schedulePanel:panel,
-      send:{},shadowRoot:{querySelector:key=>key==='[data-schedule]'?inline:null},syncPublicationLabels(){},
-      syncEditorTarget(){},syncWorkspaceError(){},renderPreview(){}});
-    if(isNote){note.selectTarget(board);await note.open();}
-    else await session.connect(hass,board.entry_id,note.values);
+    const libraryPanel=Object.assign(Object.create(LibraryPanel.prototype),{workspace,client,rotation,syncSaveAvailability(){}});
+    Object.assign(workspace,{isConnected:true,_hass:hass,session,notePlayground:note,values:new Set(capabilities.logical_values),
+      entryId:board.entry_id,capabilities,libraryPanel,schedulePanel:panel,
+      current:recordNode(),health:recordNode(),notice:recordNode(),picker:recordNode('select'),currentVisual:new CurrentVisual(()=>{}),
+      getAttribute:()=>'Black',toggleAttribute(){},applyBoardAppearance(){assert.fail('Current changed appearance');},
+      send:{},shadowRoot:{querySelector:key=>key==='[data-schedule]'?inline:recordNode('button')},syncPublicationLabels(){},
+      syncWorkspaceError(){},renderPreview(){}});
+    workspace.selectedBoard=new SelectedBoardSession(workspace);
+    workspace.editorDrafts=new EditorDrafts(()=>hass);
+    workspace.selectedBoard.bind(board);
+    await workspace.selectedBoard.connect();
     const original=globalThis.sessionStorage,stored=new Map();
     globalThis.sessionStorage={getItem:key=>stored.get(key)??null};
     const key=entry=>'vestahome.direct-publication.'+JSON.stringify([hass.user.id,product,entry]);
     const frame=new Draft({},product).message(),dot=rotation.targetPreview.dot;
+    frame.bits[0][0]='Red';
     let sequence=0;
-    const emit=changes=>streams[0].update({sequence:++sequence,state:{current:frame,read_success:true,stale:false,
+    const emit=changes=>streams.at(-1).update({sequence:++sequence,state:{current:frame,read_success:true,stale:false,
       publish_status:'idle',readback_status:'idle',...changes}});
     const expectReady=ready=>{
       assert.equal(inline.disabled,!ready);
-      assert.equal(panel.canSubmitInline(isNote?note:null),ready);
+      assert.equal(panel.canSubmitInline(),ready);
       assert.equal(schedule.disabled,!ready);
       assert.equal(submit.disabled,!ready);
-      assert.equal(isNote?note.canPublish:session.canSend,ready);
+      assert.equal(canPublishEditor(workspace),ready);
       if(mode==='direct')assert.equal(Boolean(rotation.targetPreview.reviewedCurrent?.()),ready);
     };
     try{
       const first='2026-12-25T00:00:00Z',second='2026-12-25T00:05:00Z';
-      emit({last_observed_at:first});expectReady(true);
+      if(route==='unregistered'){
+        emit({});assert.equal(inline.disabled,true);assert.equal(canPublishEditor(workspace),false);
+        assert.equal(schedule.disabled,false,'only explicit Rotation review may request registration');
+        assert.equal(submit.disabled,false);
+        emit({publish_status:'sending'});expectReady(false);
+        emit({stale:true});expectReady(false);
+        assert.deepEqual(calls,[],'observing an unregistered board has no side effects');
+        return;
+      }
+      emit({last_observed_at:first,history_status:'failed'});expectReady(true);
+      const step=workspace.stepSize=recordNode('input'),delay=workspace.stepDelay=recordNode('input');
+      recordNode().append(step,delay);workspace.strategy={value:'column'};
+      step.value='';step.focus();
+      workspace.picker.syncSelectionPicker=()=>assert.fail('Unchanged Current resynchronized the picker');
+      const draft=workspace.draft,visual=workspace.currentVisual.cells;
+      for(let index=0;index<100;index++)emit({last_observed_at:first,history_status:'failed'});
+      assert.equal(step.value,'');assert.equal(step.focused,true);
+      assert.equal(workspace.currentVisual.cells,visual);
+      assert.equal(workspace.draft,draft);
+      assert.equal(workspace.selectedBoard.currentFrame,frame);
+      assert.equal(note.active,false);
+      assert.equal(libraryPanel.canOpenEditorLibrary,true);
+      assert.equal(note.snapshot,undefined);
+      assert.equal(workspace.selectedBoard.activeAdapter,null);
+      expectReady(true);
+      delete workspace.picker.syncSelectionPicker;
+      assert.match(workspace.notice.textContent,/History save was not confirmed/);
+      assert.equal(workspace.notice.getAttribute('role'),'alert');
+      assert.equal(workspace.currentVisual.cells[0],'Red');
       assert.equal(dot.dataset.state,'connected');assert.ok(dot.title.endsWith(friendlyDateTime(first)));
       emit({last_observed_at:first,stale:true,read_success:false});expectReady(false);
+      assert.match(workspace.health.textContent,/stale/);
+      assert.equal(workspace.notice.textContent,'');
       assert.equal(dot.dataset.state,'stale');assert.equal(dot.title,dot.getAttribute('aria-label'));
+      emit({last_observed_at:first,stale:true,read_success:false,publish_status:'acknowledged',readback_status:'failed'});
+      assert.match(workspace.notice.textContent,/Acknowledged.*Readback failed/);
       emit({last_observed_at:second});expectReady(true);
+      assert.ok(workspace.health.textContent.endsWith(friendlyDateTime(second)));
       assert.equal(dot.dataset.state,'connected');assert.ok(dot.getAttribute('aria-label').endsWith(friendlyDateTime(second)));
       stored.set(key('other'),JSON.stringify({operation:'other'}));
       for(const pending of [false,true]){
@@ -414,24 +490,34 @@ for(const product of ['Flagship','Note'])for(const mode of ['direct','connected'
       const operation='30000000-1111-4111-8111-111111111111';
       const receipt=mode==='direct'?{operation}:{operation,collection:pageScope.collection,target:board.shared_board};
       stored.set(mode==='direct'?rotation.nativeOriginalKey():rotation.publicationKey,JSON.stringify(receipt));
-      emit({});assert.equal(inline.disabled,true);assert.equal(panel.canSubmitInline(isNote?note:null),false);
+      emit({});assert.equal(inline.disabled,true);assert.equal(panel.canSubmitInline(),false);
       assert.equal(schedule.disabled,true);
       assert.equal(rotation.hasPublicationHold({...board,entry_id:'peer',shared_board:'other'}),false);
       if(mode==='connected')rotation.pending=null;
       stored.clear();emit({});expectReady(true);
       assert.equal(painted.length,1,'status updates do not replace identical frames');
+      hass.connection.connected=false;session.onLost();
+      assert.equal(libraryPanel.canOpenEditorLibrary,false);
+      assert.equal(workspace.currentVisual.cells[0],'Red');
+      assert.equal(workspace.copySource.bits[0][0],'Red');
+      hass.connection.connected=true;await session.subscribe(session.generation);
+      assert.equal(streams.length,2);
       board.visible=false;emit({});assert.equal(inline.disabled,true);assert.equal(schedule.disabled,true);
       board.visible=true;emit({});expectReady(true);
-      streams[0].update({closed:true,code:'unauthorized'});expectReady(false);
+      streams.at(-1).update({closed:true,code:'unauthorized'});expectReady(false);
+      assert.ok(workspace.currentVisual.cells.every(bit=>bit==='Blank'));
+      assert.equal(workspace.copySource,null);
       emit({});expectReady(false);
-      assert.equal(dot.dataset.state,'unavailable');assert.equal(streams.length,1);assert.deepEqual(calls,[]);
-    }finally{globalThis.sessionStorage=original;note.close();session.disconnect();}
+      assert.equal(dot.dataset.state,'unavailable');assert.equal(streams.length,2);assert.deepEqual(calls,[]);
+    }finally{globalThis.sessionStorage=original;workspace.selectedBoard.release();}
   }));
 
 test('The workspace reports verified virtual and physical status from the selected product',()=>{
   const workspace=Object.create(Workspace.prototype);
   workspace.current={dataset:{}};
-  workspace.session={ready:true,state:{read_success:true,virtual:true}};
+  workspace.session={ready:true,entryId:'active',state:{read_success:true,virtual:true}};
+  workspace.selectedBoard=new SelectedBoardSession(workspace);
+  workspace.selectedBoard.bound={entry_id:'active',product:'Flagship'};
   const verify=state=>{
     workspace.syncLiveBoardConnectivity();
     assert.equal(workspace.current.dataset.connectionState,state);
@@ -439,13 +525,18 @@ test('The workspace reports verified virtual and physical status from the select
   verify('virtual');
   workspace.session.state.virtual=false;
   verify('connected');
-  workspace.notePlayground={active:true,visibleSnapshot:{},physicalTarget:null};
+  workspace.selectedBoard.bound={entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,product:'Note'};
+  workspace.notePlayground={visibleSnapshot:{}};
   verify('virtual');
-  workspace.notePlayground.physicalTarget={};
-  verify('connected');
   workspace.notePlayground.currentReadFailed=true;
   verify('stale');
   workspace.notePlayground.visibleSnapshot=null;
+  verify('offline');
+  workspace.selectedBoard.bound={entry_id:'active',product:'Note'};
+  verify('connected');
+  workspace.session.state.stale=true;
+  verify('stale');
+  workspace.session.ready=false;
   verify('offline');
 });
 
@@ -453,7 +544,12 @@ test('Shared board picker selects Note, preserves the Flagship draft and drops a
   const workspace=Object.create(Workspace.prototype),flagship=new Draft({A:'A'});
   flagship.type('A');
   const root=recordNode(),picker=recordNode('select'),editor=recordNode('input');
-  root.append(picker,editor);
+  const main=recordNode('main'),copy=recordNode('button'),unavailable=recordNode('button');
+  unavailable.disabled=true;
+  root.append(main);main.append(picker,editor,copy,unavailable);
+  const transition=transitionPicker({replaceWith(){}},()=>recordNode('span'));
+  const [summary,list]=transition.picker.children,classic=summary.children[0],first=list.children[0],count=list.children.length;
+  Object.assign(workspace,{transitionControl:transition,strategy:transition.strategy,stepSize:{value:'1'},stepDelay:{value:'0'},updateTransitionControls(){}});
   let release;
   const reads=[],connections=[];
   const hass={connection:{connected:true},user:{id:'admin',is_admin:true},callWS:request=>{
@@ -462,13 +558,19 @@ test('Shared board picker selects Note, preserves the Flagship draft and drops a
   const capabilities={logical_values:['Blank','A'],glyphs:{A:'A'},boards:[
     {entry_id:'flagship',name:'Flagship'},{entry_id:'second',name:'Second'},
   ]};
-  const note=new NotePlayground(capabilities,()=>workspace.hass,()=>workspace.syncEditorTarget());
+  const note=new NotePlayground(capabilities,()=>workspace.hass,()=>{
+    workspace.syncEditorTarget();
+    workspace.setDisabled(copy,!workspace.canCopyLive);
+  });
   Object.assign(workspace,{_hass:hass,isConnected:true,draft:flagship,notePlayground:note,input:editor,picker,capabilities,entryId:'flagship',
-    session:{entryId:'flagship',ready:true,setNotice(){},disconnect(){},async connect(_hass,target){connections.push(target);this.entryId=target;}},
+    session:{entryId:'flagship',ready:true,setNotice(){},retireTarget(){this.ready=false;this.entryId=null;},disconnect(){},async connect(_hass,target){connections.push(target);this.entryId=target;}},
     shadowRoot:root,preview:{getBoundingClientRect:()=>({left:0,top:0,width:100,height:100})},
-    libraryPanel:{library:{},save:{},closeNoteLibrary(){},disconnect(){}},managePanel:{dialog:{},retire(){}},
+    libraryPanel:{library:{},save:{},closeRecordLibrary(){},disconnect(){}},managePanel:{dialog:{},retire(){}},
     stopPreview(){},stopCurrentMotion(){},startCurrentMotion(){},applyBoardAppearance(){},update(){this.syncEditorTarget();}});
   workspace.boardSettings={boards:[{entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,product:'Note',name:VIRTUAL_NOTE_DISPLAY_NAME,virtual:true,appearance:'Black',visible:true,target_revision:0}]};
+  workspace.editorDrafts=new EditorDrafts(()=>hass,flagship);
+  workspace.selectedBoard=new SelectedBoardSession(workspace);
+  workspace.selectedBoard.bind(capabilities.boards[0]);
   workspace.updatePicker();
   const dropdown=workspace.boardPicker;
   const trigger=dropdown.querySelector('.area-trigger');
@@ -486,10 +588,17 @@ test('Shared board picker selects Note, preserves the Flagship draft and drops a
   assert.equal(option.focused,true);
   option.click();
   const held=workspace.selection;
+  assert.equal(copy.disabled,true);
+  assert.equal(copy.dataset.retainedReadControl,'');
+  assert.equal(unavailable.dataset.retainedReadControl,undefined);
+  assert.equal(main.dataset.switchingBoard,'');
+  assert.equal(summary.children[0],classic);
+  assert.equal(list.children[0],first);
+  assert.ok(list.children.length<count);
   assert.equal(workspace.draft,note.draft);
   assert.equal(workspace.cellAt({clientX:100,clientY:100}),44);
   assert.equal(picker.value,VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
-  assert.equal(workspace.entryId,'flagship');
+  assert.equal(workspace.entryId,VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
   assert.equal(picker.disabled,false);
   assert.equal(editor.focused,true);
   assert.deepEqual(reads,[{type:'vestahome/current',product:'Note',entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID}]);
@@ -499,20 +608,30 @@ test('Shared board picker selects Note, preserves the Flagship draft and drops a
   assert.equal(picker.value,VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
   assert.deepEqual(connections,[]);
   note.publishing=false;
+  note.changed();
+  assert.equal(picker.disabled,false);
 
-  // Background Flagship repair leaves the live selection and draft on Note.
-  await workspace.selectFlagshipTarget('second');
   assert.equal(picker.value,VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
   assert.equal(workspace.draft,note.draft);
   const second=dropdown.querySelectorAll('[data-area-value]').find(row=>row.dataset.areaValue==='second');
   second.onclick();
-  release({target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:2,visible:true,frame:note.draft.message()});
+  assert.notEqual(workspace.selection,held);
+  assert.equal(main.dataset.switchingBoard,'');
+  await workspace.selection;
+  assert.equal(main.dataset.switchingBoard,undefined);
+  assert.equal(copy.dataset.retainedReadControl,undefined);
+  assert.ok(summary.children[0]===classic);
+  assert.ok(list.children[0]===first);
+  assert.equal(list.children.length,count);
+  release({target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:2,visible:true,frame:new Draft({},'Note').message()});
   await held;
   assert.deepEqual(connections,['second']);
   assert.equal(note.snapshot,undefined);
   assert.equal(picker.value,'second');
-  assert.equal(workspace.draft,flagship);
-  assert.equal(workspace.draft.cells[0],'A');
+  assert.notEqual(workspace.draft,flagship);
+  assert.equal(workspace.draft.cells[0],'Blank');
+  assert.equal(workspace.editorDrafts.select(capabilities.boards[0],capabilities.glyphs),flagship);
+  assert.equal(flagship.cells[0],'A');
   assert.equal(trigger.focused,true);
   workspace.boardSettings={boards:[{entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,name:VIRTUAL_NOTE_DISPLAY_NAME,
     product:'Note',virtual:true,visible:false,target_revision:3}]};
@@ -522,9 +641,125 @@ test('Shared board picker selects Note, preserves the Flagship draft and drops a
   workspace.load=()=>{workspace.capabilities=capabilities;workspace.updatePicker();};
   workspace.hass={...hass,user:{id:'viewer',is_admin:false}};
   assert.equal(workspace.draft,null);
-  assert.equal(note.draft.cells[0],'Blank');
+  assert.equal(note.draft,null);
   assert.equal(picker.options.some(row=>row.value===VIRTUAL_NOTE_WORKSPACE_TARGET_ID),false);
   assert.equal(workspace.boardPicker.querySelectorAll('[data-area-value]').some(row=>row.dataset.areaValue===VIRTUAL_NOTE_WORKSPACE_TARGET_ID),false);
+}));
+
+test('Board picker gives each visible target one foreground activation and never mounts a temporary editor',()=>withRecordDom(async()=>{
+  const workspace=Object.create(Workspace.prototype),root=recordNode(),main=recordNode('main'),button=recordNode('button');
+  root.append(main);main.append(button);
+  const virtual=VIRTUAL_NOTE_WORKSPACE_TARGET_ID;
+  const entries=[],opened=[],streams=new Map(),subscriptions=new Set(),listeners=new Map();
+  const capabilities={glyphs:{A:'A'},logical_values:['Blank','A'],boards:[{entry_id:'flag'},{entry_id:'local',virtual:true},{entry_id:'small',product:'Note'}]};
+  let read;
+  const hass={user:{id:'admin',is_admin:true},connection:{connected:true,
+    addEventListener:(k,v)=>listeners.set(k,v),removeEventListener:(k,v)=>{if(listeners.get(k)===v)listeners.delete(k);},
+    async subscribeMessage(update,request){
+      const id=request.entry_id;
+      opened.push(id);streams.set(id,update);subscriptions.add(id);
+      await read.promise;
+      return ()=>subscriptions.delete(id);
+    }},callWS:request=>{opened.push(request.entry_id);return read.promise;}};
+  Object.assign(workspace,{shadowRoot:root,_hass:hass,capabilities,isConnected:true,
+    session:new BoardSession(()=>workspace.selectedBoard.observe()),values:new Set(capabilities.logical_values),
+    notePlayground:new NotePlayground(capabilities,()=>hass,()=>{}),editorDrafts:new EditorDrafts(()=>hass),
+    selectedBoard:new SelectedBoardSession(workspace),
+    boardSettings:{boards:[{entry_id:virtual,product:'Note',virtual:true,visible:true,available:true}]},
+    stopPreview(){},stopCurrentMotion(){},startCurrentMotion(){},clearEditorInput(){},
+    switchTransitionSettings(product){entries.push(product);},syncEditorTarget(){},
+    applyBoardAppearance(){},syncBoardHeading(){},update(){},
+    toggleAttribute(name,value){if(name==='note-playground')this.noteGeometry=value;},
+  });
+  const event=(product,n)=>({sequence:n,state:{read_success:true,stale:false,publish_status:'idle',readback_status:'idle',current:new Draft({},product).message()}});
+  for(const id of ['flag',virtual,'small','local','small','flag']){
+    read=Promise.withResolvers();
+    const old=streams.get(workspace.entryId),prior=workspace.draft?.product;
+    const change=workspace.selectEditorTarget(id);
+    assert.equal(workspace.selectedEditorId,id);
+    assert.equal(workspace.noteGeometry,id==='small'||id===virtual);
+    assert.equal(button.dataset.retainedReadControl,'');
+    await workspace.selectEditorTarget(id);
+    old?.(event(prior,2));
+    assert.equal(workspace.canCopyLive,false);
+    const frame=workspace.draft.message();
+    read.resolve({target_id:virtual,revision:1,visible:true,frame});await change;
+    if(id!==virtual)streams.get(id)(event(workspace.draft.product,1));
+    assert.equal(workspace.canCopyLive,true);
+    assert.deepEqual([...subscriptions],id===virtual?[]:[id]);
+    assert.equal(button.dataset.retainedReadControl,undefined);
+  }
+  assert.deepEqual(entries,['Flagship','Note','Note','Flagship','Note','Flagship']);
+  assert.deepEqual(opened,['flag',virtual,'small','local','small','flag']);
+  listeners.get('disconnected')();listeners.get('ready')();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(opened.at(-1),'flag');
+  assert.equal(opened.length,7);
+  workspace.selectedBoard.release();
+  assert.equal(subscriptions.size,0);
+  assert.equal(listeners.size,0);
+}));
+
+for(const first of ['Flagship','Note'])test(first+' delayed subscription cannot reactivate after switching frame sizes and returning',async()=>{
+  const callbacks=[],listeners=new Map(),hass={user:{id:'actor',is_admin:true},connection:{connected:true,
+    addEventListener:(key,cb)=>listeners.set(key,cb),
+    removeEventListener:(key,cb)=>{if(listeners.get(key)===cb)listeners.delete(key);},
+    subscribeMessage(update,request){
+      const opening={...Promise.withResolvers(),update,request,closed:0};
+      callbacks.push(opening);return opening.promise.then(()=>()=>opening.closed++);
+    }},callWS:()=>assert.fail('An observed switch may not send or poll')};
+  const capabilities={glyphs:{A:'A'},logical_values:['A','Blank']};
+  const workspace={capabilities,_hass:hass,editorDrafts:new EditorDrafts(()=>hass),values:new Set(capabilities.logical_values),
+    session:new BoardSession(()=>selection.observe()),notePlayground:new NotePlayground(capabilities,()=>hass,()=>{}),update(){}};
+  const selection=workspace.selectedBoard=new SelectedBoardSession(workspace);
+  const event=product=>({sequence:1,state:{current:new Draft({},product).message(),read_success:true,stale:false,publish_status:'idle',readback_status:'idle'}});
+  const select=product=>{selection.bind({entry_id:product,product,publication_mode:'direct'});return selection.connect();};
+  const other=first==='Note'?'Flagship':'Note';
+  const delayed=select(first),draft=workspace.draft;
+  draft.type('A');
+  const fresh=select(other);
+  assert.equal(workspace.draft.product,other);assert.equal(workspace.draft.cells[0],'Blank');
+  callbacks[1].resolve();callbacks[1].update(event(other));await fresh;
+  assert.equal(selection.currentFrame.rows,other==='Note'?3:6);
+  const reopened=select(first);
+  callbacks[0].update(event(first));callbacks[0].resolve();await delayed;
+  assert.equal(callbacks[0].closed,1);assert.equal(callbacks[1].closed,1);
+  assert.equal(selection.currentFrame,null);assert.equal(canPublishEditor(workspace),false);
+  assert.equal(workspace.draft,draft);assert.equal(draft.cells[0],'A');
+  callbacks[2].update(event(first));callbacks[2].resolve();await reopened;
+  assert.equal(canPublishEditor(workspace),true);
+  const reattached=selection.reconnectStream();
+  assert.equal(callbacks.length,4);
+  assert.ok(callbacks.every(({request})=>request.entry_id===(request.product??'Flagship')));
+  callbacks[3].update(event(first));callbacks[3].resolve();await reattached;
+  assert.equal(workspace.draft,draft);
+  selection.release();assert.equal(listeners.size,0);assert.ok(callbacks.every(entry=>entry.closed===1));
+});
+
+test('Only the owning board read can release control appearance, independent of elapsed time',()=>withRecordDom(async()=>{
+  const workspace=Object.create(Workspace.prototype),root=recordNode(),main=recordNode('main'),button=recordNode('button');
+  root.append(main);main.append(button);workspace.shadowRoot=root;
+  const first=Promise.withResolvers(),second=Promise.withResolvers();
+  const schedule=globalThis.setTimeout,timers=[];
+  let late,held;
+  try{
+    globalThis.setTimeout=fn=>timers.push(fn);
+    late=workspace.activateEditorTarget(()=>first.promise);
+    held=workspace.activateEditorTarget(()=>{button.disabled=true;return second.promise;});
+  }finally{globalThis.setTimeout=schedule;}
+  first.resolve();await late;
+  for(const expire of timers)expire();
+  assert.equal(button.dataset.retainedReadControl,'');
+  assert.equal(main.getAttribute('aria-busy'),'true');
+  assert.equal(button.disabled,true);
+  second.resolve();await held;
+  assert.equal(button.dataset.retainedReadControl,undefined);
+  assert.equal(main.dataset.switchingBoard,undefined);
+  assert.equal(main.hasAttribute('aria-busy'),false);
+  button.disabled=false;
+  await assert.rejects(workspace.activateEditorTarget(()=>{throw new Error('read failed');}),/read failed/);
+  assert.equal(button.dataset.retainedReadControl,undefined);
+  assert.equal(main.dataset.switchingBoard,undefined);
 }));
 
 test('Pending inline scheduling keeps focus in the date and time controls',()=>{
@@ -537,7 +772,7 @@ test('Pending inline scheduling keeps focus in the date and time controls',()=>{
   const calendar={focus(){root.activeElement=this;}},refresh={focus(){root.activeElement=this;}};
   const schedulePanel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,scheduledMode:true,working:true,client:{}});
   Object.assign(workspace,{send,picker,entryId:'desk',capabilities:{boards:[{entry_id:'desk'}]},
-    session:{canSend:true,canSchedule:true},schedulePanel,
+    session:{canSend:true},selectedBoard:{readiness:{schedule:true}},schedulePanel,
     syncWorkspaceError(){},renderPreview(){}});
 
   workspace.update();
@@ -719,10 +954,14 @@ test('Current tracks only the selected device name without repainting or replaci
     const w=workspace(),note=product==='Note',id=note&&virtual?VIRTUAL_NOTE_WORKSPACE_TARGET_ID:'physical-or-flagship';
     const board={entry_id:id,product,virtual,name:'Registered board',special_bit:'Degree'};
     const connection={},device={identifiers:[['vestahome',id]],name:board.name};
-    Object.assign(w,{entryId:note?'other':id,_hass:{connection,devices:{device}},
-      capabilities:{boards:note?[]:[board],display:{A:'A'}},session:{state:{virtual}},
-      notePlayground:note?{active:true,snapshot:{name:board.name},physicalTarget:virtual?null:board}:null,
+    Object.assign(w,{_hass:{connection,devices:{device}},
+      capabilities:{glyphs:{A:'A'},logical_values:['Blank','A'],boards:note?[]:[board],display:{A:'A'}},session:{state:{virtual}},
       current:recordNode(),send:recordNode('button')});
+    w.notePlayground=new NotePlayground(w.capabilities,()=>w._hass,()=>{});
+    w.editorDrafts=new EditorDrafts(()=>w._hass);
+    w.selectedBoard=new SelectedBoardSession(w);
+    w.selectedBoard.bind(board);
+    if(note)w.notePlayground.snapshot={name:board.name};
     const cells=Array(note?45:132).fill('Blank');
     cells.splice(0,3,'A','Red',note?'Heart':'Degree');
     w.currentVisual=new CurrentVisual(bits=>w.paintCurrentVisual(bits));
@@ -775,6 +1014,32 @@ function workspace(){
 }
 function key(w,value,modifiers={}){let prevented=false;w.key({key:value,...modifiers,preventDefault(){prevented=true;}});return prevented;}
 
+for(const product of ['Note','Flagship'])test(product+' Backspace reopens the final bit without reselecting or wrapping',()=>{
+  for(const overflow of ['', 'A', 'ARA']){
+    const w=workspace(),d=w.draft=new Draft({A:'A',R:'R',' ':'Blank'},product),last=d.cellCount-1;
+    const type=value=>{w.input={value};w.flushInput();assert.equal(w.error.textContent,'');};
+    d.select(last-1);type('R');type('A');
+    const full=d.snapshot(),revision=d.revision;
+    for(const char of overflow)type(char);
+    for(const k of ['Delete','Enter'])assert.ok(key(w,k));
+    assert.deepEqual(d.snapshot(),full);assert.equal(d.revision,revision);
+    assert.ok(key(w,'Backspace'));
+    assert.deepEqual(d.cells.slice(-2),['R','Blank']);assert.equal(d.cells[0],'Blank');
+    assert.equal(d.caret,last);assert.equal(d.anchor,last);assert.equal(d.exhausted,false);
+    assert.equal(d.revision,revision+1);
+    const reopened=d.snapshot();
+    key(w,'z',{ctrlKey:true});assert.deepEqual(d.snapshot(),full);
+    key(w,'y',{ctrlKey:true});assert.deepEqual(d.snapshot(),reopened);
+    type('R');assert.deepEqual(d.message().bits.at(-1).slice(-2),['R','R']);
+    key(w,'Backspace');key(w,'Backspace');assert.equal(d.caret,last-1);
+    key(w,'Backspace');assert.deepEqual(d.cells.slice(-2),['Blank','Blank']);
+    d.select(last);const before=d.snapshot();
+    w.input={value:'AR'};w.flushInput();assert.match(w.error.textContent,/Not enough cells/);
+    assert.deepEqual(d.snapshot(),before);
+    d.select(0);key(w,'Backspace');assert.equal(d.caret,0);
+  }
+});
+
 test('Playground pointer selection uses the rendered housing rectangle and fitted bit geometry',()=>{
   const w=workspace(),rect={left:41.125,top:137.625,width:717.953125,height:717.953125*flagshipPreviewGeometry.height/flagshipPreviewGeometry.width};
   let reads=0;w.preview={getBoundingClientRect:()=>{reads++;return rect;}};
@@ -792,6 +1057,67 @@ test('Escape collapses forward and reverse multi-bit selections to their startin
     assert.equal(key(w,'Escape'),true);assert.equal(w.draft.caret,start);assert.equal(w.draft.anchor,start);assert.deepEqual(w.draft.indices(),[start]);assert.deepEqual(w.draft.cells,cells);assert.equal(w.draft.undoStack.length,undo);
   }
 });
+
+for(const product of ['Flagship','Note'])for(const virtual of [false,true])test(
+  product+' '+(virtual?'virtual':'physical')+' transition preview uses selected Current or local blank, and never dispatches',()=>withRecordDom(()=>{
+  const w=workspace(),hass={user:{id:'preview',is_admin:true},connection:{connected:true},callWS:()=>assert.fail('Preview is local')};
+  const order=JSON.parse(readFileSync(new URL('../../contracts/spec/test-vectors/animation-v1.json',import.meta.url),'utf8'));
+  const capabilities={glyphs:{A:'A'},logical_values:['Blank','A'],display:{Blank:'',A:'A'},
+    preview_order:['A',...order.bits.find(item=>item.source==='Violet'&&item.target==='Blue').expected.slice(1),'Violet']};
+  const owner=new SelectedBoardSession(w),stream=new BoardSession(()=>{}),note=new NotePlayground(capabilities,()=>w._hass,()=>{});
+  const entry_id=virtual&&product==='Note'?VIRTUAL_NOTE_WORKSPACE_TARGET_ID:'selected';
+  Object.assign(w,{_hass:hass,session:stream,notePlayground:note,selectedBoard:owner,capabilities,
+    editorDrafts:new EditorDrafts(()=>w._hass),preview:recordNode(),position:recordNode(),getAttribute:()=>'Black',
+    playButton:{dataset:{},querySelector:()=>({toggleAttribute(){}})},readTransition:()=>({}),update:()=>w.renderPreview()});
+  const paints=[];
+  w.player=new PreviewPlayer(cells=>{paints.push(cells);w.previewCells=cells;w.renderPreview();},
+    ()=>assert.fail('Expected a held preview'),{now:()=>0,set:()=>1,clear(){}});
+  assert.deepEqual(owner.transitionPreviewSource(),w.draft.cells);
+  owner.bind({entry_id,virtual,product,visible:true});
+  const blank=[...w.draft.cells],frame=w.draft.message();
+  w.draft.cells[1]='A';
+  const draft=[...w.draft.cells];
+  assert.deepEqual(owner.transitionPreviewSource(),blank);
+  frame.bits[0][0]='A';
+  if(owner.snapshotTransport)note.snapshot={visible:true,bits:frame.bits.flat(),revision:1};
+  else Object.assign(stream,{entryId:entry_id,ready:true,state:{read_success:true,stale:false,virtual,current:frame}});
+  w.renderPreview();
+  assert.equal(w.playButton.disabled,false);
+  w.toggleTransitionPreview();
+  assert.deepEqual(paints[0],frame.bits.flat());
+  assert.equal(w.player.active,true);
+  w.publicationReview={open:true};w.renderPreview();
+  assert.equal(w.playButton.disabled,false,'Stop remains available');
+  w.toggleTransitionPreview();
+  assert.equal(w.player.active,false);
+  assert.deepEqual(w.draft.cells,draft);
+  assert.equal(w.playButton.disabled,true);
+  w.toggleTransitionPreview();assert.equal(w.player.active,false);
+  w.publicationReview.open=false;
+  let held='other';
+  w.libraryPanel={rotation:{hasPublicationHold:target=>target.entry_id===held}};
+  w.renderPreview();assert.equal(w.playButton.disabled,false);
+  held=entry_id;w.renderPreview();assert.equal(w.playButton.disabled,true);
+  assert.equal(owner.transitionPreviewSource(),null);
+  held=null;
+  owner.updateTarget({...owner.bound,visible:false});
+  assert.equal(owner.transitionPreviewSource(),null);
+  owner.updateTarget({...owner.bound,visible:true});
+  if(owner.snapshotTransport)note.currentReadFailed=true;
+  else stream.state.stale=true;
+  assert.deepEqual(owner.transitionPreviewSource(),blank);
+  if(owner.snapshotTransport)note.currentReadFailed=false;
+  else {stream.state.stale=false;stream.entryId='other';assert.deepEqual(owner.transitionPreviewSource(),blank);stream.entryId=entry_id;}
+  w.toggleTransitionPreview();assert.equal(w.player.active,true);
+  w._hass={...hass,user:{...hass.user,id:'replacement'}};
+  w.renderPreview();
+  assert.equal(w.player.active,false);
+  assert.equal(w.playButton.disabled,true);
+  assert.equal(owner.transitionPreviewSource(),null);
+  assert.deepEqual(w.draft.cells,draft);
+  assert.equal(w.error.textContent,'');
+  owner.release();
+}));
 
 test('Clear cannot stop a transition preview or change its retained draft',()=>{
   const w=workspace();w.player={active:true};w.draft.cells[0]='A';w.input={focus:()=>assert.fail('A blocked clear cannot move focus.')};
@@ -870,9 +1196,12 @@ test('Startup default is used only without an explicit or active target; missing
   try{
     for(const [explicit,active,preferred,expected] of [[null,null,'board-b','board-b'],['board-a',null,'board-b','board-a'],[null,'board-a','board-b','board-a'],[null,null,'removed',null]]){
       const w=workspace(),connected=[];let finish='Black';w.entryId=active;w.config=explicit?{entry_id:explicit}:null;w.isConnected=true;w.loadGeneration=0;
-      w._hass={connection:{},callWS:async()=>({logical_values:['Blank','A'],glyphs:{A:'A'},boards:[{entry_id:'board-a',name:'A'},{entry_id:'board-b',name:'B',appearance:'White'}],preferred_entry_id:preferred})};
+      w._hass={connection:{},user:{id:'startup',is_admin:true},callWS:async()=>({logical_values:['Blank','A'],glyphs:{A:'A'},boards:[{entry_id:'board-a',name:'A'},{entry_id:'board-b',name:'B',appearance:'White'}],preferred_entry_id:preferred})};
       w.session={connect:async(_hass,id)=>connected.push(id),disconnect(){},setNotice(text,error=false){this.notice=text;this.noticeIsError=error;}};w.name={textContent:''};w.build=()=>{};w.startCurrentMotion=()=>{};w.stopCurrentMotion=()=>{};w.stopPreview=()=>{};w.update=()=>{};
+      w.editorDrafts=new EditorDrafts(()=>w._hass,w.draft);
+      w.selectedBoard=new SelectedBoardSession(w);
       w.getAttribute=()=>finish;w.setAttribute=(_name,value)=>{finish=value;};await w.load();
+      assert.equal(w.selectedBoard.target?.entry_id??null,expected);
       assert.deepEqual(connected,expected?[expected]:[]);if(expected==='board-b')assert.equal(finish,'White');
     }
   }finally{if(descriptor)Object.defineProperty(globalThis,'location',descriptor);else delete globalThis.location;}
@@ -880,6 +1209,8 @@ test('Startup default is used only without an explicit or active target; missing
 
 test('Playground repaint capture retains cells and observes edits, selection, display, variant and external clears',()=>withRecordDom(()=>{
   const w=workspace();w.preview=recordNode();w.position=recordNode();w.capabilities={boards:[{entry_id:'native',special_bit:'Heart'}],display:{Blank:'',A:'A'}};w.entryId='native';w.getAttribute=()=> 'Black';w.player={active:false};let paints=0;
+  const labels=[],label={get textContent(){return labels.at(-1);},set textContent(value){labels.push(value);}};
+  w.playButton={dataset:{},querySelector:selector=>selector==='[data-preview-label]'?label:{toggleAttribute(){}}};
   w.paintBoard=(...args)=>{paints++;renderBoard(...args);};w.renderPreview();const first=w.preview.children[0];
   for(let index=0;index<200;index++)w.renderPreview();assert.equal(paints,1);assert.equal(w.preview.children[0],first);
   w.draft.cells[0]='A';w.renderPreview();assert.equal(paints,2);assert.equal(w.preview.children[0],first);assert.equal(first.textContent,'A');
@@ -887,7 +1218,74 @@ test('Playground repaint capture retains cells and observes edits, selection, di
   w.capabilities.display.A='new';w.renderPreview();assert.equal(paints,4);assert.equal(first.textContent,'new');
   w.capabilities.boards[0].special_bit='Degree';w.renderPreview();assert.equal(paints,5);
   w.preview.replaceChildren();w.renderPreview();assert.equal(paints,6);assert.equal(w.preview.children.length,132);assert.notEqual(w.preview.children[0],first);
+  assert.equal(w.playButton.dataset.previewActive,'false');
+  w.player.active=true;w.renderPreview();w.renderPreview();
+  assert.equal(w.playButton.dataset.previewActive,'true');
+  assert.deepEqual(labels,[UI_LABELS.PreviewTransition,UI_LABELS.StopTransitionPreview]);
 }));
+
+test('Workspace detach and remount select the exact saved edit with one live observer and no publication',async()=>{
+  const descriptor=Object.getOwnPropertyDescriptor(globalThis,'location');
+  try{
+    for(const product of ['Flagship','Note'])for(const virtual of [true,false]){
+      const note=product==='Note',local=note&&virtual;
+      const target={entry_id:local?VIRTUAL_NOTE_WORKSPACE_TARGET_ID:'selected',product,virtual,publication_mode:'direct'};
+      const metadata={boards:local?[{entry_id:'other',product:'Flagship'}]:[target],setup_status:'ready',
+        observation_version:1,glyphs:{A:'A'},logical_values:['Blank','A']};
+      const location=globalThis.location={pathname:'/vestahome',search:local?'?entry_id='+target.entry_id:''};
+      const ownerDocument={defaultView:{location}},subscriptions=new Set(),listeners=new Set(),commands=[];
+      const connection={connected:true,
+        addEventListener:(_,listener)=>listeners.add(listener),removeEventListener:(_,listener)=>listeners.delete(listener),
+        async subscribeMessage(_,request){
+          subscriptions.add(request);
+          return ()=>subscriptions.delete(request);
+        }};
+      const hass={user:{id:'synthetic',is_admin:true},connection,async callWS(command){
+        commands.push(command.type);
+        return {target_id:target.entry_id,revision:1,visible:true,frame:new Draft({},product).message()};
+      }};
+      const mount=async()=>{
+        const w=Object.assign(workspace(),{ownerDocument,isConnected:true,_hass:hass,loadGeneration:0,
+          session:new BoardSession(()=>{}),input:{focus(){}},hasAttribute:()=>true,dispatchEvent:()=>true,
+          build(){
+            this.editorDrafts=new EditorDrafts(()=>this.hass,this.draft);
+            this.notePlayground=new NotePlayground(this.capabilities,()=>this.hass,()=>this.update());
+            this.selectedBoard=new SelectedBoardSession(this);
+          },
+          startCurrentMotion(){},stopCurrentMotion(){},stopPreview(){},syncWorkspaceError(){},syncSelectedBoard(){},
+          syncEditorTarget(){},switchTransitionSettings(){},applyBoardAppearance(){},syncBoardHeading(){},updateLiveBoardAction(){},
+          nativeRoomRefresh:{refresh(){},disconnect(){}},metadataWatch:{resume(){},stop(){}},
+        });
+        await w.load(metadata);
+        await new Promise(resolve=>setImmediate(resolve));
+        assert.equal(w.workspaceFailure,null,product+' '+virtual);
+        assert.equal(w.draft.product,product);
+        assert.deepEqual([...subscriptions].map(request=>request.type),[local?'vestahome/observe':'vestahome/subscribe']);
+        return w;
+      };
+      try{
+        for(let turn=0;turn<3;turn++){
+          const w=await mount();
+          if(!turn){
+            const frame=w.draft.message();frame.bits[0][0]='A';
+            w.draft.load(frame,w.values,{id:'source'});
+          }else{
+            assert.equal(w.draft.cells[0],'A');
+            assert.deepEqual(w.draft.savedBoardSource,{id:'source'});
+            if(turn===2){w.draft.history(false);assert.equal(w.draft.cells[0],'Blank');}
+          }
+          connection.connected=turn===2;
+          w.isConnected=false;w.disconnectedCallback();
+          await new Promise(resolve=>setImmediate(resolve));
+          assert.equal(subscriptions.size,0);
+          assert.equal(listeners.size,0);
+          connection.connected=true;
+        }
+        assert.deepEqual(commands,local?Array(3).fill('vestahome/current'):[]);
+      }finally{discardReconnectDraft({ownerDocument});}
+    }
+  }finally{if(descriptor)Object.defineProperty(globalThis,'location',descriptor);else delete globalThis.location;}
+});
 
 test('Detachment clears the repaint capture after preview-stop callbacks, preserving the draft',()=>{
   const w=workspace(),draft=w.draft;w.previewPaint={old:true};w.stopPreview=()=>{w.previewPaint={stopped:true};};w.stopCurrentMotion=()=>{};w.dispatchEvent=()=>true;w.session={disconnect(){}};w.loadGeneration=1;
@@ -917,7 +1315,10 @@ test('Initial setup_retry starts one bounded discovery owner, and explicit reloa
 
 test('Delayed startup board adoption retains editor, Library, metadata identity and focus owners',async()=>{
   const w=workspace(),cap={boards:[],setup_status:'setup_retry'},draft=w.draft,library={selected:'kept'},connected=[];
-  w.isConnected=true;w.capabilities=cap;w.libraryPanel=library;w._hass={connection:{}};w.session={connect:async(_hass,id)=>connected.push(id)};
+  w.isConnected=true;w.capabilities=cap;w.libraryPanel=library;w._hass={connection:{},user:{id:'startup',is_admin:true}};w.session={connect:async(_hass,id)=>connected.push(id),setNotice(){}};
+  w.editorDrafts=new EditorDrafts(()=>w._hass,w.draft);
+  w.selectedBoard=new SelectedBoardSession(w);
+  w.startCurrentMotion=()=>{};w.stopCurrentMotion=()=>{};w.stopPreview=()=>{};
   w.build=()=>assert.fail('Startup recovery must not rebuild the workspace');w.updatePicker=()=>{};w.syncBoardHeading=()=>{};w.applyBoardAppearance=()=>{};w.update=()=>{};w.syncWorkspaceError=()=>{};
   const fresh={boards:[{entry_id:'native',appearance:'White'}],setup_status:'ready',logical_values:['Blank','A']};
   assert.equal(typeof w.adoptStartupBoard,'function');await w.adoptStartupBoard(fresh,fresh.boards[0],()=>true);
@@ -928,12 +1329,13 @@ test('Delayed startup board adoption retains editor, Library, metadata identity 
 for(const product of ['Flagship','Note'])test(product+' Copy Live drops the prior Saved source even for identical bits and blocks during preview',()=>{
   const w=workspace(),hass={connection:{connected:true},user:{id:'test',is_admin:true}};
   w.input={focus(){}};w.values=new Set(['Blank']);
-  const note=w.notePlayground=new NotePlayground({glyphs:{},logical_values:['Blank']},()=>hass,()=>{});
-  note.active=product==='Note';
-  if(note.active)w.draft=note.draft;
+  Object.assign(w.capabilities,{glyphs:{},logical_values:[...w.values]});
+  const note=w.notePlayground=new NotePlayground(w.capabilities,()=>hass,()=>{});
+  w.selectedBoard=new SelectedBoardSession(w);w.editorDrafts=new EditorDrafts(()=>hass);
+  w.selectedBoard.bind({entry_id:product==='Note'?VIRTUAL_NOTE_WORKSPACE_TARGET_ID:'flag',product});
   const frame=w.draft.message(),source={id:'previous'};
   note.snapshot={visible:true,bits:frame.bits.flat()};
-  w.session={state:{read_success:true,current:frame}};
+  w.session={entryId:w.entryId,state:{read_success:true,current:frame}};
   w.draft.load(frame,w.values,source);w.draft.anchor=2;w.draft.caret=4;
   w.player={active:true};w.copyLive();
   assert.equal(w.canCopyLive,false);assert.equal(w.draft.savedBoardSource,source);assert.equal(w.draft.caret,4);

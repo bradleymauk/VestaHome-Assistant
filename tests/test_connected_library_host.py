@@ -396,7 +396,7 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
                 "UTC",
                 live,
                 actor_id="user_admin",
-                clock=self.library.scheduler.clock,
+                scheduler=self.library.scheduler,
             )
             self.assertIsNone(browser_original["receipt"])
             with self.assertRaisesRegex(LibraryError, "schedule_action_pending"):

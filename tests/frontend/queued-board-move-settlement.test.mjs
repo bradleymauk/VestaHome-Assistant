@@ -9,7 +9,7 @@ async function fixture(action){
   globalThis.document={createElement:tag=>recordNode(tag)};
   const f=thumbnailFixture(globalThis.document,{size:64,category:'from'}),v=f.value,reads=[];
   let generation='1';const server=[...f.rows,...Array.from({length:32},(_,i)=>({...f.rows[0],id:'tail-'+i}))];
-  const boundary=()=>({identity:v.pageEntries.at(-1).id,position:'31',generation:v.pageScope.generation,collection_id:'collection',scope:['catalog-items','from',false]});
+  const boundary=()=>({identity:v.pageEntries.at(-1).id,position:'31',generation:v.pageScope.generation,collection_id:'collection',scope:['catalog-items','from',false,'Flagship']});
   v.itemNext=boundary();v.client.ownedPolicy=async()=>{reads.push('policy');return {collection:'collection',policy_revision:'3',generation};};
   v.client.page=async(_op,options)=>{reads.push('page');return {generation,entries:server.filter(row=>row.category_id==='from').slice(0,32),previous_cursor:null,next_cursor:{...boundary(),generation}};};
   v.client.boardDetails=async rows=>{reads.push('thumbnails');return structuredClone(rows);};

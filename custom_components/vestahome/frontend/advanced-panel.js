@@ -1,4 +1,5 @@
 import {activeLibraryClient,libraryRecoveryClient} from './record-read-scope.js';
+import {captureEditorSession} from './session.js';
 import {AdvancedSource,SOURCE_LIMIT} from './advanced-source.js';
 import {ADVANCED_LABELS as TEXT,UI_LABELS} from './board-labels.js';
 import {blankLibraryMessage} from './library-layout.js';
@@ -99,20 +100,19 @@ export class AdvancedPanel {
   get recoveryBlocksEditor(){return Boolean(libraryRecoveryClient(this.owner).unresolved);}
   open(valid=null){
     if(this.active||(!valid&&this.owner.working)||this.recoveryBlocksEditor)return;
-    if(this.owner.noteLibraryOpener&&!this.workspace.notePlayground?.canBrowse)return;
+    if(this.workspace.selectedBoard?.canBrowse===false)return;
     valid?.();
     this.build();
     this.owner.rotation.close();this.owner.cancelLibraryHover();this.owner.closeLibraryContext(false);this.owner.closeInlineCategory(false);
     this.owner.clearSelection();this.owner.recordRotations?.resetNavigation();
-    const {draft,loadGeneration:load,_hass:hass,notePlayground}=this.workspace;
-    const note=this.owner.noteLibraryOpener?notePlayground:null;
+    const {draft,current}=captureEditorSession(this.workspace);
     this.active=true;
     this.owner.view='advanced';
-    this.capture={client:activeLibraryClient(this.owner),draft,revision:draft.revision,load,connection:hass?.connection,user:hass?.user?.id,note,generation:note?.generation};
-    this.session.open(draft.message(),note?'Note':'Flagship');
+    this.capture={client:activeLibraryClient(this.owner),revision:draft.revision,load:this.workspace.loadGeneration,current};
+    this.session.open(draft.message(),draft.product);
     this.template.replaceChildren(new Option(TEXT.ChooseTemplate,''));
     for(const sample of OFFICIAL_VBML_SOURCES){
-      if(note&&!this.supportsPreset(sample))continue;
+      if(draft.product==='Note'&&!this.supportsPreset(sample))continue;
       const option=new Option(sample.name,sample.name);
       option.disabled=!this.supportsPreset(sample);
       if(option.disabled)option.title=TEXT.NoteUnsupported;
@@ -125,10 +125,9 @@ export class AdvancedPanel {
   validateNow(explicit=false){clearTimeout(this.timer);if(this.active){if(explicit)this.session.revise();return this.session.run();}}
   history(redo){this.session.history(redo);this.input.value=this.session.source;this.validateNow();this.input.focus();}
   isDraftCurrent(){
-    const capture=this.capture,{draft,loadGeneration,_hass:hass,notePlayground}=this.workspace;
-    return Boolean(capture&&capture.client===activeLibraryClient(this.owner)&&capture.draft===draft&&capture.revision===draft.revision&&capture.load===loadGeneration
-      &&capture.connection===hass?.connection&&capture.user===hass?.user?.id
-      &&(!capture.note||capture.note===notePlayground&&capture.generation===notePlayground.generation&&notePlayground.canBrowse));
+    const capture=this.capture;
+    return Boolean(capture&&capture.client===activeLibraryClient(this.owner)&&capture.current()
+      &&capture.revision===this.workspace.draft.revision&&capture.load===this.workspace.loadGeneration);
   }
   validationText(current){
     const session=this.session;

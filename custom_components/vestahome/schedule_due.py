@@ -139,8 +139,15 @@ async def coordinate_due(
                         if refusal := decision.check(row, quiet, now):
                             raise ScheduleError(refusal)
 
-            if displaced:
-                evidence = replace(evidence, displaced=tuple(displaced), settled_at=dispatched_at)
+            if evidence is not None:
+                from .activity import schedule_misses
+
+                evidence = replace(
+                    evidence,
+                    displaced=tuple(displaced),
+                    settled_at=dispatched_at,
+                    on_missed=schedule_misses(frame.activity),
+                )
             replacement = rotation[1]() if rotation is not None and publications else None
             if replacement is None:
                 await commit(rows, outcomes, dispatched_at, check, evidence)

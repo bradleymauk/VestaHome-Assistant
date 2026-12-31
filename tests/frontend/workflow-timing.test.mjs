@@ -1,3 +1,5 @@
+import {captureScheduleScope} from '../../custom_components/vestahome/frontend/schedule-panel.js';
+import {noteBoardIdentity} from '../../custom_components/vestahome/frontend/note-board-settings.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {beginWorkflowTiming} from '../../custom_components/vestahome/frontend/workflow-timing.js';
@@ -32,7 +34,7 @@ test('Only the closed workflow dimensions are logged once and timing faults rema
 
 for(const product of ['Flagship','Note'])test(product+' workspace startup and loss include waiting for editor readiness',t=>{
   const clock=timing(t),connection=new EventTarget(),note={active:product==='Note',pending:true,ready:true};
-  const session={ready:false},host={isConnected:true,_hass:{connection},session,loading:true,notePlayground:note};
+  const session={ready:false,product},host={isConnected:true,_hass:{connection},session,loading:true,notePlayground:note};
   const overlay=new WorkspaceErrorOverlay(host);overlay.sync=()=>{};
   const sync=()=>overlay.syncWorkspace(sync);
   sync();clock.advance(20);host.loading=false;sync();
@@ -59,7 +61,7 @@ for(const product of ['Flagship','Note'])test(product+' workspace startup and lo
 
 test('A hidden roster and failed setup never count as verified Current',t=>{
   const clock=timing(t),host={isConnected:true,loading:true,session:{ready:false},
-    capabilities:{has_hidden_boards:true,boards:[],note_boards:[]}};
+    capabilities:{has_hidden_boards:true,boards:[]}};
   const overlay=new WorkspaceErrorOverlay(host);
   overlay.observeWorkflow(false,false);
   host.loading=false;
@@ -103,16 +105,16 @@ test('Virtual Note emits a single Schedule duration after both scopes are adopte
   const clock=timing(t),schedule=scheduleRenderFixture(document,1);
   try{
     const {panel}=schedule,reads=[];
-    panel.noteMode=true;panel.noteScheduleScope='virtual-boards';
-    panel.client.list=async({note})=>{
-      reads.push(note);
+    panel.scheduleScope=captureScheduleScope(noteBoardIdentity());
+    panel.workspace.notePlayground={available:true};
+    panel.client.list=async({includeVirtual})=>{
+      reads.push(includeVirtual);
       assert.deepEqual(clock.rows(),[]);
-      clock.advance(note?8:14);
-      return note?{note:true,state:'ready',store_id:'note',generation:3,entries:[],targets:[]}:{state:'ready',entries:[]};
+      clock.advance(22);
+      return {state:'ready',entries:[]};
     };
     await panel.refresh();
-    assert.deepEqual(reads,[true,false]);
-    assert.ok(panel.page.boardScope&&panel.page.rotationScope);
-    assert.deepEqual(clock.rows(),[{v:1,client:'HA',operation:'schedule',product:'Note',outcome:'ready',elapsedMs:22}]);
+    assert.deepEqual(reads,[true]);
+    assert.deepEqual(clock.rows(),[{v:1,client:'HA',operation:'schedule',product:'all',outcome:'ready',elapsedMs:22}]);
   }finally{schedule.cleanup();}
 }));

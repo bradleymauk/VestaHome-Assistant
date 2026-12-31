@@ -28,7 +28,7 @@ Rooms, startup selection, visibility, Schedule and device IDs are unchanged.
 validation. Config-entry references are HA-local identities, not discovered
 hardware serials or portable target IDs. The catalog projects those portable
 IDs and approved presentation into WPF. HA retains the native registry
-assignments. Publication schema 16 (optimized) keeps explicit appearance and
+assignments. Publication schema 17 keeps explicit appearance and
 visibility in one target relation for both products and delivery types. The
 virtual Note keeps its reserved portable identity. Its row binds Current and
 Schedule revisions. One digest-verified originals table holds the current
@@ -111,8 +111,13 @@ address requires a fresh authenticated read before Save. Existing-key authentica
 both the emailed token and existing key, verifies communication without enabling
 the API again, and never retains the token. Token-only authentication performs one
 explicit enablement POST, presents only its newly issued key for optional copy
-or plaintext-file backup, and requires backup acknowledgement before verification
-and Save. No stored key is returned. Failed verification retains the new key in
+or plaintext-file backup, and enables Validate and Save immediately.
+The returned key stays inline on Authenticate Local API alongside the
+board preview, address and disabled method choice. Both credentials are masked
+and locked. Existing, imported and newly issued keys share one centered row
+of Copy and Save actions. Validate and Save submits only the verification
+action for that flow. No stored key is returned.
+Failed verification retains the new key in
 the transient flow and never repeats enablement. An uncertain enablement aborts
 the flow and blocks further UI writes until explicit Refresh. Cancellation cannot
 undo remote enablement; authentication help discloses that consequence.

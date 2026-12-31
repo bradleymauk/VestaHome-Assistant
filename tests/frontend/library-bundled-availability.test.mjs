@@ -9,7 +9,7 @@ function fixture() {
   const panel=Object.create(LibraryPanel.prototype),nodes=new Map(),events=[];
   const control=selector=>{if(!nodes.has(selector))nodes.set(selector,{style:{},value:'user-category',textContent:'',replaceChildren(){}});return nodes.get(selector);};
   Object.assign(panel,{workspace:{isConnected:true},view:'deleted',categoryPage:{generation:'7'},categoryUsersOnly:false,library:{querySelector:control,querySelectorAll:()=>[]},
-    client:{catalog:true,unresolved:false,page:async(op,args)=>{events.push([op,args]);return {generation:'7',entries:[],next_cursor:null};},deletedOriginals:async()=>assert.fail('Deleted must not read global originals')}});
+    client:{owned:true,ownedPolicy:async()=>({collection:'library',policy_revision:'1',generation:'7'}),catalog:true,unresolved:false,page:async(op,args)=>{events.push([op,args]);return {generation:'7',entries:[],next_cursor:null};},deletedOriginals:async()=>assert.fail('Deleted must not read global originals')}});
   panel.cancelLibraryHover=panel.drawCategoryRail=panel.clearSelection=()=>{};panel.drawItems=async()=>{};
   navigationRoot(panel.library);return {panel,events};
 }

@@ -78,20 +78,19 @@ class PublicationEvents:
             self.activity(outcome)
 
     def activity(self, outcome):
-        from .activity import CONTEXT, emit, publication_activity_kind, publication_source
-        from .domain.history import NOTE_HISTORY_TARGET
+        from .activity import CONTEXT, publication_activity_kind, publication_source
 
         source = publication_source()
         kind = publication_activity_kind(outcome, source)
         if kind:
-            emit(
-                self.hass,
-                self.entry_id,
-                kind,
-                source=source,
-                context=CONTEXT.get(),
-                note=self.entry_id == NOTE_HISTORY_TARGET,
-            )
+            self.notify(kind, source=source, context=CONTEXT.get())
+
+    def notify(self, kind, **details):
+        """Use the logical target for live triggers and its own Activity preference."""
+        from .activity import emit
+        from .domain.history import NOTE_HISTORY_TARGET
+
+        emit(self.hass, self.entry_id, kind, note=self.entry_id == NOTE_HISTORY_TARGET, **details)
 
 
 class PublicationAttempt:

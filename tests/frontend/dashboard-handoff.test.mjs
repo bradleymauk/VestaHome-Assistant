@@ -149,21 +149,20 @@ class Dialog extends Node{
 function workspace(){
   const f=hass(),button=new Node(),root=new Node();root.querySelector=()=>button;
   const resourceCalls=[],callWS=f.value.callWS;f.value.callWS=command=>{if(command.type==='lovelace/resources'){resourceCalls.push(command);return Promise.resolve([]);}return callWS(command);};
-  const w={isConnected:true,loading:false,session:{busy:false},entryId:'one',capabilities:{boards:[{entry_id:'one',name:'<private-looking HTML>'}]},hass:f.value,shadowRoot:root,getAttribute:()=> 'White'};
+  const w={get editorSelectionPaused(){return this.loading||this.session.busy;},isConnected:true,loading:false,session:{busy:false},entryId:'one',capabilities:{boards:[{entry_id:'one',name:'<private-looking HTML>'}]},hass:f.value,shadowRoot:root,getAttribute:()=> 'White'};
   return {...f,w,button,resourceCalls,owner:new DashboardHandoff(w)};
 }
 
 test('Dashboard handoff admits a configured physical Note only while it stays selectable',async()=>{
   const f=workspace();
   const note={entry_id:'physical-note',name:'Desk Note',product:'Note'};
-  f.w.capabilities.note_boards=[note];
-  f.w.notePlayground={active:true,physicalTarget:note,canBrowse:true,snapshot:{visible:true}};
+  f.w.entryId=note.entry_id;f.w.capabilities.boards=[note];
   assert.equal(f.owner.board,note);
   assert.equal(f.owner.available,true);
   prepareDashboardCard(f.value,note.entry_id);
-  f.value.callWS=async()=>f.w.capabilities;
+  f.value.callWS=async()=>({boards:[],note_boards:f.w.capabilities.boards});
   assert.deepEqual(await dashboardCardStub(f.value),{entry_id:note.entry_id});
-  f.w.capabilities.note_boards=[];
+  f.w.capabilities.boards=[];
   assert.equal(f.owner.available,false);
   assert.deepEqual(await dashboardCardStub(f.value),{});
   retireDashboardCard();
@@ -198,9 +197,9 @@ test('An in-memory card suggestion never hides or disables the dashboard action 
     retireDashboardCard();f.owner.sync();assert.equal(f.button.disabled,false);
   }finally{retireDashboardCard();}
 });
-test('A visible Note uses the same dashboard handoff and ignores the inactive Flagship session',()=>{
+test('A visible Note uses the selected session for dashboard handoff',()=>{
   const f=workspace();
-  f.w.session.busy=true;
+  f.w.entryId=VIRTUAL_NOTE_WORKSPACE_TARGET_ID;
   f.w.notePlayground={active:true,canBrowse:true,snapshot:{visible:true,
     profile:{appearance:'White',area_id:'office'}}};
   f.owner.sync();

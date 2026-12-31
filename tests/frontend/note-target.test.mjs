@@ -5,8 +5,34 @@ import './library-session.mjs';
 import {createHash} from 'node:crypto';
 import {NotePlayground} from '../../custom_components/vestahome/frontend/note-playground.js';
 import {Draft} from '../../custom_components/vestahome/frontend/editor.js';
+import {captureEditorSession,canPublishEditor,publishEditorDraft,SelectedBoardSession,BoardSession} from '../../custom_components/vestahome/frontend/session.js';
+import {EditorDrafts,reconcileEditorDrafts} from '../../custom_components/vestahome/frontend/reconnect-draft.js';
+
+function bindNote(note,target={entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,virtual:true}){
+  note.selection.bind({...target,product:'Note'});
+}
+
+function noteSession(capabilities,getHass,changed,getClient=()=>null,connected=()=>false){
+  const note=new NotePlayground(capabilities,getHass,changed);
+  const workspace={get _hass(){return getHass();},capabilities:{...capabilities,get shared_execution(){return connected();}},
+    libraryPanel:{get client(){return getClient();}},notePlayground:note,values:new Set(capabilities.logical_values),update:changed,
+    session:new BoardSession(()=>workspace.selectedBoard.observe()),editorDrafts:new EditorDrafts(getHass)};
+  note.editorDrafts=workspace.editorDrafts;
+  note.selection=workspace.selectedBoard=new SelectedBoardSession(workspace);
+  bindNote(note);
+  return note;
+}
+
+function publish(note,options={},showPublicationAttempt=()=>false){
+  return publishEditorDraft({
+    get _hass(){return note.getHass();},get draft(){return note.selection.workspace.draft;},notePlayground:note,
+    selectedBoard:note.selection,session:note.selection.workspace.session,entryId:note.selection.workspace.entryId,
+    readTransition:typeof options==='function'?options:()=>options,stopPreview(){},showPublicationAttempt,
+  });
+}
 import {RotationEditor} from '../../custom_components/vestahome/frontend/rotation-editor.js';
-import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,readNoteSnapshot} from '../../custom_components/vestahome/frontend/note-board-settings.js';
+import {RotationTargetPreview} from '../../custom_components/vestahome/frontend/rotation-target-preview.js';
+import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,readCurrentNote,readNoteSnapshot} from '../../custom_components/vestahome/frontend/note-board-settings.js';
 import {applyWorkspaceTargets} from '../../custom_components/vestahome/frontend/board-identity.js';
 
 const fingerprint=frame=>createHash('sha256').update(JSON.stringify(frame)).digest('hex');
@@ -40,16 +66,16 @@ test('A connected Note rejects peer sends and pending verification without polli
       return ()=>{};
     }};
     const hass={connection,user:{id:'connected',is_admin:true},callWS(request){requests.push(request);return state;}};
-    const note=new NotePlayground({glyphs:{},logical_values:['Blank']},()=>hass,()=>{},
+    const note=noteSession({glyphs:{},logical_values:['Blank']},()=>hass,()=>{},
       ()=>({owned:true,ownedPolicy:async()=>({collection:'test'}),transport:(_type,data)=>commands.push(data)}));
-    note.selectTarget({entry_id:'desk',publication_mode:'connected',shared_board:'test'});
+    bindNote(note,{entry_id:'desk',publication_mode:'connected',shared_board:'test'});
     try{
-      await note.open();
-      assert.equal(note.canPublish,false,publish_status);
-      await note.publish();
+      await note.selection.connect();
+      assert.equal(canPublishEditor(note.selection.workspace),false,publish_status);
+      await publish(note);
       assert.deepEqual(commands,[]);
       assert.deepEqual(requests,[{type:'vestahome/subscribe',entry_id:'desk',product:'Note'}]);
-    }finally{note.close();}
+    }finally{note.selection.release();}
   }
 });
 
@@ -86,6 +112,24 @@ test('Note multiline paste is atomic', () => {
   assert.equal(draft.cells[13],'Blank');
 });
 
+test('The last virtual Publish repaint cannot submit a replacement draft or leave a phantom original',async()=>{
+  const calls=[],hass={connection:{connected:true},user:{id:'synthetic',is_admin:true},
+    async callWS(command){
+      calls.push(command.type);
+      return {target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,visible:true,revision:1,frame:new Draft({},'Note').message()};
+    }};
+  const note=noteSession({glyphs:{A:'A'},logical_values:['Blank','A']},()=>hass,()=>{
+    if(note.publishing)note.draft.type('A');
+  });
+  await note.selection.connect();
+  assert.equal(canPublishEditor(note.selection.workspace),true);
+  assert.equal(await publish(note),false);
+  assert.equal(note.draft.cells[0],'A');
+  assert.equal(note.snapshotOriginal(),null);
+  assert.equal(canPublishEditor(note.selection.workspace),true);
+  assert.deepEqual(calls,['vestahome/current']);
+});
+
 test('Inline Note sends only the admitted target and checks the original receipt after a lost reply without resending',async()=>{
   const target_id='urn:vestahome:assistant-playground:note:v1';
   const frame=value=>({version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill(value))});
@@ -107,28 +151,28 @@ test('Inline Note sends only the admitted target and checks the original receipt
     return {target_id,visible:true,frame:stored,revision,profile,operation:command.operation,
       receipt:command.operation&&!missing?{expected:1,revision:2,committed:true,fingerprint:directFingerprint(stored)}:null};
   }};
-  const note=new NotePlayground({glyphs:{A:'A','°':'Degree'},logical_values:['Blank','A','Degree','Heart']},()=>hass,()=>{});
-  await note.open();
+  const note=noteSession({glyphs:{A:'A','°':'Degree'},logical_values:['Blank','A','Degree','Heart']},()=>hass,()=>{});
+  await note.selection.connect();
   note.draft.type('°');
   assert.equal(note.draft.cells[0],'Blank');
   note.draft.type('A');
-  await note.publish();
-  assert.equal(note.canPublish,false);
+  await publish(note);
+  assert.equal(canPublishEditor(note.selection.workspace),false);
   assert.equal(await note.refreshObserved(),false);
   assert.equal(note.draft.cells[0],'A');
-  await note.publish();
-  await note.refresh();
-  assert.equal(note.canPublish,false);
+  await publish(note);
+  await note.selection.refresh();
+  assert.equal(canPublishEditor(note.selection.workspace),false);
   missing=false;
-  note.close();
-  await note.open();
+  note.selection.release();bindNote(note);
+  await note.selection.connect();
   assert.equal(note.snapshot.bits[0],'A');
   assert.deepEqual(note.snapshot.profile,profile);
-  assert.equal(note.canPublish,true);
+  assert.equal(canPublishEditor(note.selection.workspace),true);
   assert.deepEqual(commands.map(command=>command.type),['vestahome/current','vestahome/send','vestahome/current','vestahome/current']);
-  const load=note.loadCaptured();
-  note.close();
-  assert.equal(load(frame('Heart')),false);
+  const capture=captureEditorSession(note.selection.workspace);
+  note.selection.release();
+  assert.equal(capture.current(),false);
 });
 
 test('Connected browser Note prompts before execute and checks a lost reply on the same collection',async t=>{
@@ -171,24 +215,24 @@ test('Connected browser Note prompts before execute and checks a lost reply on t
     return {...original,state:'published'};
   }};
   client.ownedPolicy=async()=>({collection:changedCollection?source:collection});
-  const note=new NotePlayground({glyphs:{A:'A'},logical_values:['Blank','A']},()=>hass,()=>{},()=>client,async()=>reviewed,()=>true);
-  await note.open();
+  const note=noteSession({glyphs:{A:'A'},logical_values:['Blank','A']},()=>hass,()=>{},()=>client,()=>true);
+  await note.selection.connect();
   const saved=structuredClone(empty);saved.bits[0][0]='A';
-  assert.equal(note.loadCaptured()(saved,source),true);
+  note.draft.load(saved,note.values,source);
   assert.equal(note.draft.savedBoardSource,source);
-  await note.publish(options);assert.deepEqual(calls,['publish_prepare']);
+  await publish(note,options,async()=>reviewed);assert.deepEqual(calls,['publish_prepare']);
   reviewed=true;
-  await note.publish(options);
+  await publish(note,options,async()=>reviewed);
   note.originals.clear();
-  assert.equal(note.original().permit,permit);
+  assert.equal(note.snapshotOriginal().permit,permit);
   changedCollection=true;
-  await note.refresh();
-  assert.equal(note.canPublish,false);
+  await note.selection.refresh();
+  assert.equal(canPublishEditor(note.selection.workspace),false);
   assert.deepEqual(calls,['publish_prepare','publish_prepare','publish_execute']);
   changedCollection=false;
-  await note.refresh();
+  await note.selection.refresh();
   assert.deepEqual(calls,['publish_prepare','publish_prepare','publish_execute','publish_original']);
-  assert.equal(note.snapshot.bits[0],'A');assert.equal(note.canPublish,true);
+  assert.equal(note.snapshot.bits[0],'A');assert.equal(canPublishEditor(note.selection.workspace),true);
   note.draft.replaceCells(empty.bits.flat());
   assert.equal(note.draft.savedBoardSource,null);
 });
@@ -205,20 +249,20 @@ test('Note Publish Now attaches animation only to the exact confirmed frame',asy
     return {...snapshot,frame:JSON.parse(command.message),revision:returnedRevision,operation:command.operation,
       receipt:{expected:1,revision:2,committed:true,fingerprint:directFingerprint(JSON.parse(command.message),{step_size:1,strategy:'column'})}};
   }};
-  const note=new NotePlayground({glyphs:{A:'A'},logical_values:['Blank','A']},()=>hass,()=>{});
+  const note=noteSession({glyphs:{A:'A'},logical_values:['Blank','A']},()=>hass,()=>{});
   const options={strategy:'column',step_size:1};
-  await note.open();
+  await note.selection.connect();
   note.draft.type('A');
-  await note.publish(options);
+  await publish(note,options);
   assert.equal(note.visualTransition.snapshot,note.snapshot);
   assert.deepEqual(note.visualTransition.options,options);
-  note.close();
-  returnedRevision=3;
-  await note.open();
-  await note.publish(options);
+  note.selection.release();
+  returnedRevision=3;bindNote(note);
+  await note.selection.connect();
+  await publish(note,options);
   assert.equal(note.snapshot.revision,3);
   assert.equal(note.visualTransition,null);
-  note.close();
+  note.selection.release();
 });
 
 test('A direct Note restart requires both the reviewed command and the matching Current frame',async()=>{
@@ -233,26 +277,26 @@ test('A direct Note restart requires both the reviewed command and the matching 
     return {target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,visible:true,frame:stored,revision:sends,
       operation:command.operation,receipt};
   }};
-  const open=()=>new NotePlayground({glyphs:{},logical_values:['Blank','Heart']},()=>hass,()=>{});
+  const open=()=>noteSession({glyphs:{},logical_values:['Blank','Heart']},()=>hass,()=>{});
   const note=open();
-  await note.open();
+  await note.selection.connect();
   note.draft.replaceCells([...Array(44).fill('Blank'),'Heart']);
-  await note.publish({strategy:'column',step_size:2,step_interval_ms:0});
-  note.close();
+  await publish(note,{strategy:'column',step_size:2,step_interval_ms:0});
+  note.selection.release();
   receipt={expected:0,revision:1,committed:true,fingerprint:fingerprint(stored)};
   const recovered=open();
-  await recovered.open();
-  assert.equal(recovered.canPublish,false);
+  await recovered.selection.connect();
+  assert.equal(canPublishEditor(recovered.selection.workspace),false);
   // Same direct Note vector as the SQLite restart case.
   receipt.fingerprint='59532929c9361a9c7a7557b67d3a3841e60fe0f30e6b7089f8ea51aa4de9f7b7';
   const published=stored;
   stored=frame;
-  await recovered.refresh();
-  assert.equal(recovered.canPublish,false);
+  await recovered.selection.refresh();
+  assert.equal(canPublishEditor(recovered.selection.workspace),false);
   stored=published;
-  await recovered.refresh();
-  assert.equal(recovered.canPublish,true);
-  assert.equal(recovered.original(),null);
+  await recovered.selection.refresh();
+  assert.equal(canPublishEditor(recovered.selection.workspace),true);
+  assert.equal(recovered.snapshotOriginal(),null);
   assert.equal(sends,1);
 });
 
@@ -266,19 +310,19 @@ test('A transient observation keeps the verified frame, retains the dirty read a
       receipt:{expected:1,revision:2,committed:true,fingerprint:'0'.repeat(64)}};
     return snapshot;
   }};
-  const note=new NotePlayground({glyphs:{A:'A'},logical_values:['Blank','A']},()=>hass,()=>{});
-  await note.open();
+  const note=noteSession({glyphs:{A:'A'},logical_values:['Blank','A']},()=>hass,()=>{});
+  await note.selection.connect();
   const verified=note.snapshot;
   unavailable=true;
   assert.equal(await note.refreshObserved(),false);
   assert.equal(note.snapshot,verified);
-  assert.equal(note.canPublish,false);
+  assert.equal(canPublishEditor(note.selection.workspace),false);
   unavailable=false;
   assert.equal(await note.refreshObserved(),true);
   note.draft.type('A');
   wrongReceipt=true;
-  assert.equal(await note.publish(),false);
-  assert.ok(note.original());
+  assert.equal(await publish(note),false);
+  assert.ok(note.snapshotOriginal());
 });
 
 test('Note playback observation animates a new frame and ignores an older revision',async()=>{
@@ -290,8 +334,8 @@ test('Note playback observation animates a new frame and ignores an older revisi
     assert.equal(command.operation,undefined);
     return snapshot;
   }};
-  const note=new NotePlayground({glyphs:{},logical_values:['Blank','Heart']},()=>hass,()=>{});
-  await note.open();
+  const note=noteSession({glyphs:{},logical_values:['Blank','Heart']},()=>hass,()=>{});
+  await note.selection.connect();
   snapshot={...snapshot,frame:frame('Heart'),revision:3};
   const options={strategy:'edges-to-center',step_size:1};
   await note.refreshObserved(options);
@@ -308,8 +352,8 @@ test('Virtual Note Rotation slots prefer their verified Wave, Drift and Classic 
   const frame=value=>({version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill(value))});
   let snapshot={target_id,visible:true,frame:frame('Blank'),revision:1};
   const hass={connection:{connected:true},user:{id:'note-observer',is_admin:true},async callWS(){return snapshot;}};
-  const note=new NotePlayground({glyphs:{},logical_values:['Blank','Heart']},()=>hass,()=>{});
-  await note.open();
+  const note=noteSession({glyphs:{},logical_values:['Blank','Heart']},()=>hass,()=>{});
+  await note.selection.connect();
   const viewer={strategy:'column',step_size:1};
   const choices=[{strategy:'column',step_size:5},{strategy:'reverse-column',step_interval_ms:42},{}];
   for(const [index,rotation_transition] of choices.entries()){
@@ -324,6 +368,35 @@ test('Virtual Note Rotation slots prefer their verified Wave, Drift and Classic 
   assert.deepEqual(note.visualTransition.options,viewer);
 });
 
+test('Repeated snapshot activation owns one watcher, reconnect retires a held read, and release removes it',async()=>{
+  const pending=Promise.withResolvers(),visibility=new Set(),listeners=new Map(),subscriptions=[];
+  const emit=name=>{for(const [cb,key] of [...listeners])if(key===name)cb();};
+  const connection={connected:true,addEventListener:(name,cb)=>listeners.set(cb,name),
+    removeEventListener:(_,cb)=>listeners.delete(cb),async subscribeMessage(cb,command){
+      assert.equal(command.type,'vestahome/observe');subscriptions.push(cb);return ()=>{};
+    }};
+  const reply={target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,visible:true,revision:2,frame:new Draft({},'Note').message()};
+  let reads=0;
+  const hass={connection,user:{id:'test',is_admin:true},callWS(command){
+    assert.equal(command.type,'vestahome/current');return ++reads===1?pending.promise:reply;
+  }};
+  const note=noteSession({observation_version:1,glyphs:{},logical_values:['Blank']},()=>hass,()=>{});
+  note.selection.workspace.ownerDocument={addEventListener:(_,cb)=>visibility.add(cb),removeEventListener:(_,cb)=>visibility.delete(cb)};
+  const first=note.selection.connect();
+  await note.selection.connect();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(visibility.size,1);assert.equal(subscriptions.length,1);assert.equal(reads,1);
+  connection.connected=false;emit('disconnected');
+  connection.connected=true;emit('ready');
+  await note.selection.connect();
+  assert.equal(visibility.size,1);assert.equal(note.snapshot.revision,2);
+  pending.resolve({...reply,revision:1});await first;
+  assert.equal(note.snapshot.revision,2);assert.equal(reads,2);
+  note.selection.release();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(visibility.size,0);assert.equal(listeners.size,0);
+});
+
 test('A reconnected Note uses a fresh read on the same HA connection and rejects late frames',async()=>{
   const pending=Promise.withResolvers(),listeners=new Set(),requests=[];
   const connection={connected:true,addEventListener:(_,fn)=>listeners.add(fn),removeEventListener:(_,fn)=>listeners.delete(fn)};
@@ -332,11 +405,9 @@ test('A reconnected Note uses a fresh read on the same HA connection and rejects
     requests.push(command.type);
     return requests.length===1?pending.promise:reply;
   }};
-  const note=new NotePlayground({glyphs:{},logical_values:['Blank']},()=>hass,()=>{});
-  const previous=note.open();
-  const editor=Object.create(RotationEditor.prototype);
-  editor.owner={workspace:{_hass:hass,values:['Blank']}};
-  const reviewed=editor.currentNote(()=>{});
+  const note=noteSession({glyphs:{},logical_values:['Blank']},()=>hass,()=>{});
+  const previous=note.selection.connect();
+  const reviewed=readCurrentNote(hass,undefined,{fresh:true});
   assert.equal(requests.length,2);
   connection.connected=false;
   for(const lost of listeners)lost();
@@ -352,26 +423,26 @@ test('A reconnected Note uses a fresh read on the same HA connection and rejects
   assert.deepEqual(requests,['vestahome/current','vestahome/current','vestahome/current']);
   hass.callWS=async()=>{throw Object.assign(new Error(),{code:'board_visibility_changed'});};
   assert.equal(await note.refreshObserved(),false);
-  assert.equal(note.canCopy,false);
-  assert.equal(note.canPublish,false);
+  assert.equal(Boolean(note.selection.currentFrame),false);
+  assert.equal(canPublishEditor(note.selection.workspace),false);
 });
 
 test('An inline Note reply cannot paint after connection replacement or removal of admin rights',async()=>{
   const pending=Promise.withResolvers();
   const original={connection:{},user:{id:'owner',is_admin:true},callWS:()=>pending.promise};
   let hass=original,changes=0;
-  const note=new NotePlayground({glyphs:{},logical_values:['Blank']},()=>hass,()=>changes++);
-  const read=note.open();
+  const note=noteSession({glyphs:{},logical_values:['Blank']},()=>hass,()=>changes++);
+  const read=note.selection.connect();
   hass={...original,connection:{}};
   pending.resolve({target_id:'urn:vestahome:assistant-playground:note:v1',revision:1,visible:true,
     frame:{version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))}});
   await read;
   assert.equal(note.snapshot,undefined);
-  assert.equal(note.canPublish,false);
+  assert.equal(canPublishEditor(note.selection.workspace),false);
   assert.equal(changes,2);
-  note.reset();
+  {note.selection.release();note.editorDrafts.clear();}
   hass={...original,user:{id:'owner',is_admin:false}};
-  assert.equal(note.open(),undefined);
+  assert.equal(await note.selection.connect(),false);
   assert.equal(note.active,false);
 });
 
@@ -386,13 +457,13 @@ for(const lateReceipt of [false,true])test(`A reviewed missing Note receipt ${la
     return {target_id,visible:true,frame,revision:committed?2:1,operation:command.operation,
       receipt:committed?{expected:1,revision:2,committed:true,fingerprint:directFingerprint(frame)}:null};
   }};
-  const note=new NotePlayground({glyphs:{},logical_values:['Blank']},()=>hass,()=>{});
-  await note.open();
-  await note.publish();
-  await note.refresh(()=>false);
-  assert.equal(note.canPublish,false);
-  await note.refresh(()=>{committed=lateReceipt;return true;});
-  assert.equal(note.canPublish,true);
+  const note=noteSession({glyphs:{},logical_values:['Blank']},()=>hass,()=>{});
+  await note.selection.connect();
+  await publish(note);
+  await note.selection.refresh(()=>false);
+  assert.equal(canPublishEditor(note.selection.workspace),false);
+  await note.selection.refresh(()=>{committed=lateReceipt;return true;});
+  assert.equal(canPublishEditor(note.selection.workspace),true);
   assert.match(note.notice,lateReceipt?/Published/:/acknowledged/);
   assert.equal(commands.filter(command=>command.type==='vestahome/send').length,1);
   assert.equal(commands.at(-1).operation,commands[1].operation);
@@ -401,8 +472,8 @@ for(const lateReceipt of [false,true])test(`A reviewed missing Note receipt ${la
 test('Settings Hide retires a held Current reply and leaves draft and original recovery with the observer',async()=>{
   const held=Promise.withResolvers(),calls=[];
   const hass={connection:{},user:{id:'held-hide',is_admin:true},callWS:command=>{calls.push(command);return held.promise;}};
-  const note=new NotePlayground({glyphs:{A:'A'},logical_values:['Blank','A']},()=>hass,()=>{});
-  const pending=note.open();
+  const note=noteSession({glyphs:{A:'A'},logical_values:['Blank','A']},()=>hass,()=>{});
+  const pending=note.selection.connect();
   note.draft.type('A');
   const original={operation:'retained'};
   note.originals.set(hass.user.id,original);
@@ -412,13 +483,13 @@ test('Settings Hide retires a held Current reply and leaves draft and original r
   await pending;
   assert.equal(invalidations,1);
   assert.equal(note.snapshot,undefined);
-  assert.equal(note.canPublish,false);
-  assert.equal(note.original(),original);
+  assert.equal(canPublishEditor(note.selection.workspace),false);
+  assert.equal(note.snapshotOriginal(),original);
   assert.equal(note.draft.cells[0],'A');
   assert.deepEqual(calls,[{type:'vestahome/current',product:'Note',entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID}]);
-  assert.equal(await note.refresh(),false);
-  assert.equal(note.original(),original);
-  assert.equal(note.canCopy,false);
+  assert.equal(await note.selection.refresh(),false);
+  assert.equal(note.snapshotOriginal(),original);
+  assert.equal(Boolean(note.selection.currentFrame),false);
   assert.equal(calls.at(-1).type,'vestahome/current');
   assert.equal(calls.at(-1).operation,original.operation);
 });
@@ -431,20 +502,20 @@ test('Passive Note Current adopts a peer preference without touching the draft o
     calls.push(request);
     return {target_id:'urn:vestahome:assistant-playground:note:v1',visible,frame,revision:visible?1:2};
   }};
-  const note=new NotePlayground({glyphs:{A:'A'},logical_values:['Blank','A']},()=>hass,()=>{});
-  await note.open();
+  const note=noteSession({glyphs:{A:'A'},logical_values:['Blank','A']},()=>hass,()=>{});
+  await note.selection.connect();
   note.draft.type('A');
   visible=false;
   assert.equal(await note.refreshObserved(),true);
   assert.equal(note.snapshot.visible,false);
-  assert.equal(note.canPublish,false);
+  assert.equal(canPublishEditor(note.selection.workspace),false);
   assert.equal(note.snapshot.revision,2);
   assert.equal(note.draft.cells[0],'A');
   assert.equal(calls.length,2);
   visible=true;
-  assert.equal(await note.refresh(),false);
+  assert.equal(await note.selection.refresh(),false);
   assert.equal(note.snapshot.visible,false);
-  assert.equal(note.canCopy,false);
+  assert.equal(Boolean(note.selection.currentFrame),false);
   assert.ok(calls.every(request=>request.type==='vestahome/current'&&!request.operation));
 });
 
@@ -457,30 +528,29 @@ test('The physical Note editor fences Current and never writes its draft to eith
     return ()=>{};
   }};
   const hass={connection,user:{id:'owner',is_admin:true},callWS:command=>commands.push(command)};
-  const note=new NotePlayground({glyphs:{A:'A'},logical_values:['Blank','Heart','A']},()=>hass,()=>{});
+  const note=noteSession({glyphs:{A:'A'},logical_values:['Blank','Heart','A']},()=>hass,()=>{});
   note.draft.type('A');
   const target={entry_id:'physical',name:'Desk Note',appearance:'White',publication_mode:'connected'};
-  note.selectTarget(target);
-  await note.open();
+  bindNote(note,target);
+  await note.selection.connect();
   assert.deepEqual(commands,[{type:'vestahome/subscribe',product:'Note',entry_id:'physical'}]);
-  assert.equal(note.draft.cells[0],'Blank');
+  assert.equal(note.selection.workspace.draft.cells[0],'Blank');
   const state={current,read_success:true,stale:false,publish_status:'idle',readback_status:'idle'};
   callbacks[0]({sequence:2,state});
   callbacks[0]({sequence:1,state:{...state,current:new Draft({},'Note').message()}});
-  assert.equal(note.snapshot.bits[0],'Heart');
-  assert.equal(note.canCopy,true);
-  assert.equal(note.canSchedule,false);
-  await note.publish();
+  assert.equal(note.selection.currentFrame.bits[0][0],'Heart');
+  assert.equal(note.selection.readiness.schedule,false);
+  await publish(note);
   assert.equal(commands.length,1);
-  note.close();
+  note.selection.release();bindNote(note);
   assert.equal(note.draft.cells[0],'A');
-  note.selectTarget(target);
-  await note.open();
+  bindNote(note,target);
+  await note.selection.connect();
   callbacks[0]({sequence:3,state});
-  assert.equal(note.snapshot,undefined);
+  assert.equal(note.selection.currentFrame,null);
   callbacks[1]({sequence:1,state});
-  assert.equal(note.snapshot.bits[0],'Heart');
-  note.close();
+  assert.equal(note.selection.currentFrame.bits[0][0],'Heart');
+  note.selection.release();
 });
 
 test('Switching physical Notes preserves only the same target draft and edited source attribution',async()=>{
@@ -489,51 +559,52 @@ test('Switching physical Notes preserves only the same target draft and edited s
     assert.equal(command.type,'vestahome/refresh');
     return {current:frame,read_success:true,stale:false};
   }};
-  const note=new NotePlayground({glyphs:{A:'A'},logical_values:['Blank','A']},()=>hass,()=>{});
+  const note=noteSession({glyphs:{A:'A'},logical_values:['Blank','A']},()=>hass,()=>{});
   const desk={entry_id:'desk',shared_board:'bound-desk'},hall={entry_id:'hall',publication_mode:'direct'};
-  note.selectTarget(desk);
-  await note.open();
-  const load=note.loadCaptured(),saved=structuredClone(frame);
+  bindNote(note,desk);
+  await note.selection.connect();
+  const capture=captureEditorSession(note.selection.workspace),saved=structuredClone(frame);
   saved.bits[0][0]='A';
-  assert.equal(load(saved,'saved-desk'),true);
-  const draft=note.draft;
-  note.close();
+  assert.equal(capture.current(),true);
+  const draft=capture.draft;
+  draft.load(saved,note.selection.workspace.values,'saved-desk');
+  note.selection.release();bindNote(note);
   assert.equal(note.draft.cells[0],'Blank');
-  note.selectTarget(hall);
-  await note.open();
-  assert.equal(note.draft.cells[0],'Blank');
-  assert.equal(note.draft.savedBoardSource,null);
-  note.draft.type('A');
-  note.close();
-  note.retainPhysicalDrafts([{...desk,name:'Renamed'}]);
-  note.selectTarget({...desk,name:'Renamed'});
-  assert.equal(note.snapshot,undefined);
-  await note.open();
-  assert.equal(note.draft,draft);
-  assert.equal(note.draft.savedBoardSource,'saved-desk');
-  assert.equal(load(frame),false);
-  assert.equal(note.draft.cells[0],'A');
-  note.draft.replaceCells(frame.bits.flat());
-  assert.equal(note.draft.savedBoardSource,null);
-  note.close();
-  note.selectTarget(hall);
-  assert.equal(note.draft.cells[0],'Blank');
+  bindNote(note,hall);
+  await note.selection.connect();
+  assert.equal(note.selection.workspace.draft.cells[0],'Blank');
+  assert.equal(note.selection.workspace.draft.savedBoardSource,null);
+  note.selection.workspace.draft.type('A');
+  note.selection.release();
+  reconcileEditorDrafts({editorDrafts:note.editorDrafts,hass},[{...desk,product:'Note',name:'Renamed'}]);
+  bindNote(note,{...desk,name:'Renamed'});
+  assert.equal(note.selection.currentFrame,null);
+  await note.selection.connect();
+  assert.equal(note.selection.workspace.draft,draft);
+  assert.equal(note.selection.workspace.draft.savedBoardSource,'saved-desk');
+  assert.equal(capture.current(),false);
+  assert.equal(note.selection.workspace.draft.cells[0],'A');
+  note.selection.workspace.draft.replaceCells(frame.bits.flat());
+  assert.equal(note.selection.workspace.draft.savedBoardSource,null);
+  note.selection.release();
+  bindNote(note,hall);
+  assert.equal(note.selection.workspace.draft.cells[0],'Blank');
 });
 
 test('A retired authority, reset or rebound physical Note cannot inherit an earlier draft',()=>{
   for(const change of ['connection','user','reset','binding']){
     const hass={connection:{connected:true},user:{id:'owner',is_admin:true}};
-    const note=new NotePlayground({glyphs:{A:'A'},logical_values:['Blank','A']},()=>hass,()=>{});
+    const note=noteSession({glyphs:{A:'A'},logical_values:['Blank','A']},()=>hass,()=>{});
     const target={entry_id:'desk',shared_board:'old'};
-    note.selectTarget(target);
-    note.draft.type('A');
-    note.close();
+    bindNote(note,target);
+    note.selection.workspace.draft.type('A');
+    note.selection.release();
     if(change==='connection')hass.connection={connected:true};
     if(change==='user')hass.user.id='other';
-    if(change==='reset')note.reset();
+    if(change==='reset'){note.selection.release();note.editorDrafts.clear();}
     if(change==='binding')target.shared_board='new';
-    note.selectTarget(target);
-    assert.equal(note.draft.cells[0],'Blank',change);
+    bindNote(note,target);
+    assert.equal(note.selection.workspace.draft.cells[0],'Blank',change);
   }
 });
 
@@ -546,29 +617,29 @@ test('A direct Note reconnect retires held approval and resumes only its Current
       return ()=>{};
     }};
   const calls=[],hass={connection,user:{id:'owner',is_admin:true},callWS:command=>calls.push(command)};
-  const note=new NotePlayground({glyphs:{},logical_values:['Blank']},()=>hass,()=>{},undefined,()=>held.promise);
-  note.selectTarget({entry_id:'desk',publication_mode:'direct'});
+  const note=noteSession({glyphs:{},logical_values:['Blank']},()=>hass,()=>{});
+  bindNote(note,{entry_id:'desk',publication_mode:'direct'});
   const event=(sequence,publish_status='idle')=>({sequence,state:{current:frame,read_success:true,stale:false,publish_status,readback_status:'idle'}});
   try{
-    await note.open();
-    assert.equal(note.canPublish,false);
+    await note.selection.connect();
+    assert.equal(canPublishEditor(note.selection.workspace),false);
     streams[0](event(1,'delivery_uncertain'));
-    const attempt=note.publish();
+    const attempt=publish(note,{},()=>held.promise);
     connection.connected=false;handlers.get('disconnected')();
     connection.connected=true;handlers.get('ready')();
     streams[1](event(1));
     held.resolve(true);await attempt;
-    assert.equal(note.canPublish,true);
+    assert.equal(canPublishEditor(note.selection.workspace),true);
     streams[1]({closed:true,code:'board_visibility_changed'});
-    assert.equal(note.visibleSnapshot,null);
-    assert.equal(note.canPublish,false);
-    await note.openPhysical();
+    assert.equal(note.selection.currentFrame,null);
+    assert.equal(canPublishEditor(note.selection.workspace),false);
+    await note.selection.connect();
     streams[1](event(2));
-    assert.equal(note.visibleSnapshot,null);
+    assert.equal(note.selection.currentFrame,null);
     streams[2](event(1));
-    assert.equal(note.canPublish,true);
+    assert.equal(canPublishEditor(note.selection.workspace),true);
     assert.deepEqual(calls,[]);
-  }finally{note.close();}
+  }finally{note.selection.release();}
   assert.equal(handlers.size,0);
 });
 
@@ -581,18 +652,18 @@ test('A re-opened physical Note retains an uncertain direct original on cancelle
       :{current:frame,read_success:true,stale:false,publish_status:'idle',readback_status:'idle'};
   }};
   const open=()=>{
-    const note=new NotePlayground({glyphs:{},logical_values:['Blank']},()=>hass,()=>{});
-    note.selectTarget({entry_id:'desk-note',publication_mode:'direct'});
+    const note=noteSession({glyphs:{},logical_values:['Blank']},()=>hass,()=>{});
+    bindNote(note,{entry_id:'desk-note',publication_mode:'direct'});
     return note;
   };
-  const first=open();await first.open();await first.publish();first.close();
+  const first=open();await first.selection.connect();await publish(first);first.selection.release();
   const reopened=open();
-  assert.equal(await reopened.open(),false);
-  assert.equal(await reopened.refresh(async()=>false),false);
-  assert.equal(reopened.canPublish,false);
+  assert.equal(await reopened.selection.connect(),false);
+  assert.equal(await reopened.selection.refresh(async()=>false),false);
+  assert.equal(canPublishEditor(reopened.selection.workspace),false);
   const reviews=[];
-  assert.equal(await reopened.refresh(async review=>{reviews.push(review);return true;}),true);
-  assert.deepEqual(reviews[0].frame,frame);assert.equal(reopened.canPublish,true);
+  assert.equal(await reopened.selection.refresh(async review=>{reviews.push(review);return true;}),true);
+  assert.deepEqual(reviews[0].current,frame);assert.equal(canPublishEditor(reopened.selection.workspace),true);
   const sends=calls.filter(c=>c.type==='vestahome/send');
   assert.equal(sends.length,1);
   assert.deepEqual(calls.filter(c=>c.type==='vestahome/current'&&c.operation).map(c=>c.operation),Array(4).fill(sends[0].operation));
@@ -610,40 +681,42 @@ test('An unbound direct physical Note publishes once, reviews Quiet Hours, and n
     if(refusal)throw Object.assign(new Error(refusal),{code:refusal});
     return {publish_status:'acknowledged',operation:command.operation};
   }};
-  const note=new NotePlayground({glyphs:{A:'A'},logical_values:['Blank','A']},()=>hass,()=>{},
-    ()=>assert.fail('Opened paired publication for a direct Note'),async review=>{reviews.push(review);return true;});
-  note.selectTarget({entry_id:'desk-note',publication_mode:'direct'});
-  assert.equal(await note.open(),true);
-  assert.equal(note.canSchedule,true);
-  note.draft.type('A');
+  const note=noteSession({glyphs:{A:'A'},logical_values:['Blank','A']},()=>hass,()=>{},
+    ()=>assert.fail('Opened paired publication for a direct Note'));
+  const approve=async review=>{reviews.push(review);return true;};
+  bindNote(note,{entry_id:'desk-note',publication_mode:'direct'});
+  assert.equal(await note.selection.connect(),true);
+  assert.equal(note.selection.readiness.schedule,true);
+  note.selection.workspace.draft.type('A');
   const sends=()=>calls.filter(command=>command.type==='vestahome/send');
-  assert.equal(await note.publish({strategy:'column'}),false);
+  assert.equal(await publish(note,{strategy:'column'},approve),false);
   assert.equal(sends().length,1);
   assert.equal(sends()[0].entry_id,'desk-note');
   assert.equal(sends()[0].quiet_override,undefined);
   refusal=null;
-  assert.equal(await note.publish({strategy:'column'}),true);
+  assert.equal(await publish(note,{strategy:'column'},approve),true);
   assert.equal(sends().length,2);
   assert.equal(sends()[1].quiet_override,true);
   assert.equal(JSON.parse(sends()[1].message).bits[0][0],'A');
   assert.equal(reviews.length,1);
   refusal='disconnected';
-  assert.equal(await note.publish(),false);
-  assert.equal(await note.refreshObserved(),true);
-  assert.equal(note.canPublish,false);
-  await note.publish();
+  assert.equal(await publish(note),false);
+  assert.ok(note.selection.stream.pendingPublication);
+  assert.equal(await note.refreshObserved(),false);
+  assert.equal(canPublishEditor(note.selection.workspace),false);
+  await publish(note);
   assert.equal(sends().length,3);
-  assert.equal(await note.refresh(),true);
-  assert.equal(note.canPublish,true);
+  assert.equal(await note.selection.refresh(),true);
+  assert.equal(canPublishEditor(note.selection.workspace),true);
   assert.equal(sends().length,3);
   assert.deepEqual(calls.filter(c=>c.type==='vestahome/current'&&c.operation).map(c=>c.operation),[sends()[2].operation]);
-  assert.equal(note.updatePhysicalTarget({entry_id:'desk-note',publication_mode:'connected'}),false);
-  note.close();
-  note.selectTarget({entry_id:'desk-note',publication_mode:'connected'});
-  await note.open();
-  assert.equal(note.needsPhysicalBinding,true);
-  assert.equal(note.canPublish,false);
-  assert.equal(note.canSchedule,false);
+  assert.equal(note.selection.updateTarget({entry_id:'desk-note',publication_mode:'connected'}),false);
+  note.selection.release();
+  bindNote(note,{entry_id:'desk-note',publication_mode:'connected'});
+  await note.selection.connect();
+  assert.equal(note.selection.publication.needsBinding,true);
+  assert.equal(canPublishEditor(note.selection.workspace),false);
+  assert.equal(note.selection.readiness.schedule,false);
 });
 
 
@@ -659,22 +732,22 @@ for(const physical of [true,false])for(const change of ['authority','replacement
       return {collection,permit,target:request.target,operation:request.operation,fingerprint:'a'.repeat(64),
         quiet_blocked:true,state:'prepared',name:'Desk',zone:'UTC'};
     }};
-    const note=new NotePlayground({glyphs:{A:'A'},logical_values:['Blank','A']},()=>hass,()=>{},()=>client,
-      review=>{shown.resolve(review);return held.promise;},()=>true);
-    if(physical)note.selectTarget({entry_id:'desk',publication_mode:'connected',shared_board:'a0000000-0000-0000-0000-000000000001'});
+    const note=noteSession({glyphs:{A:'A'},logical_values:['Blank','A']},()=>hass,()=>{},()=>client,()=>true);
+    const confirm=review=>{shown.resolve(review);return held.promise;};
+    if(physical)bindNote(note,{entry_id:'desk',publication_mode:'connected',shared_board:'a0000000-0000-0000-0000-000000000001'});
     try{
-      await note.open();
+      await note.selection.connect();
       if(physical)connection.emit(frame);
-      const attempt=note.publish();
+      const attempt=publish(note,{},confirm);
       assert.equal((await shown.promise).quiet,true);
       if(change==='authority')client.generation++;
       if(change==='replacement')client={...client};
       held.resolve(change!=='cancel');
       assert.equal(await attempt,false);
       assert.deepEqual(calls,['publish_prepare']);
-      assert.equal(note.original(),null);
-      assert.equal(note.canPublish,true);
-    }finally{note.close();}
+      assert.equal(Boolean(physical?note.selection.stream.pendingPublication:note.snapshotOriginal()),false);
+      assert.equal(canPublishEditor(note.selection.workspace),true);
+    }finally{note.selection.release();}
   });
 }
 
@@ -694,50 +767,55 @@ test('Connected Note binds Quiet Hours and uncertainty review to the physical st
         fingerprint:'a'.repeat(64),quiet_blocked:change!=='approve',state:'prepared',name:'Desk',zone:'UTC'};
       return {...prepared,state:'published'};
     }};
-    const note=new NotePlayground({glyphs:{A:'A'},logical_values:['Blank','A']},()=>hass,()=>{},()=>client,
-      review=>{shown.resolve(review);return held.promise;});
-    note.selectTarget(target);
+    const note=noteSession({glyphs:{A:'A'},logical_values:['Blank','A']},()=>hass,()=>{},()=>client);
+    const confirm=review=>{shown.resolve(review);return held.promise;};
+    bindNote(note,target);
     try{
-      await note.open();
+      await note.selection.connect();
       connection.emit(frame,{publish_status:'delivery_uncertain'});
-      const attempt=note.publish({strategy:'column'},()=>tuning);
+      const attempt=publish(note,()=>({strategy:tuning?'column':'row'}),confirm);
       const review=await shown.promise;
       assert.equal(review.uncertain,true);
       assert.equal(review.quiet,change!=='approve');
-      assert.equal(note.canPublish,false);
-      await note.publish();
+      assert.equal(canPublishEditor(note.selection.workspace),false);
+      await publish(note);
       if(change==='pending')connection.emit(frame,{readback_status:'pending'});
       if(change==='sending')connection.emit(frame,{publish_status:'sending'});
       if(change==='uncertain')connection.emit(frame,{publish_status:'delivery_uncertain'});
       if(change==='idle')connection.emit(frame);
-      if(change==='invalidate')note.invalidateObserved();
-      if(change==='draft')note.draft.type('A');
-      if(change==='source')note.draft.load(frame,note.values,'other');
+      if(change==='invalidate')connection.closeStream();
+      if(change==='draft')note.selection.workspace.draft.type('A');
+      if(change==='source')note.selection.workspace.draft.load(frame,note.selection.workspace.values,'other');
       if(change==='transition')tuning=false;
       if(change==='actor')hass.user.id='other';
-      if(change==='target')note.close();
+      if(change==='target')note.selection.release();
       if(change==='authority')client.generation++;
       held.resolve(change!=='cancel');
       assert.equal(await attempt,approved,change);
       assert.deepEqual(calls.map(row=>row.op),approved?['publish_prepare','publish_execute']:['publish_prepare'],change);
       if(approved)assert.equal(calls[1].confirmed,change==='override');
-      assert.equal(note.original(),null);
-    }finally{note.close();}
+      assert.equal(Boolean(note.selection.stream?.pendingPublication),false);
+    }finally{note.selection.release();}
   }
 });
 
-test('Physical Note Publish Now checks a lost reply by original operation and never executes again',async()=>{
-  const target={entry_id:'physical',shared_board:'a0000000-0000-0000-0000-000000000001',appearance:'Black'};
+for(const [product,virtual] of [['Note',false],['Flagship',false],['Flagship',true]]){
+test(`${product} ${virtual?'Playground':'hardware'} uses the reviewed permit after reopen, never a second dispatch`,async()=>{
+  const target={entry_id:'desk',product,virtual,shared_board:'a0000000-0000-0000-0000-000000000001',appearance:'Black',
+    ...(!virtual?{publication_mode:'connected'}:{})};
   const collection='a0000000-0000-0000-0000-000000000002',permit='a0000000-0000-0000-0000-000000000003';
-  const frame={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))};
-  const calls=[];
+  const source='a0000000-0000-0000-0000-000000000004',frame=new Draft({},product).message();
+  const calls=[],native=[],values=new Set(['Blank','Heart']);
   let original;
   const client={owned:true,async ownedPolicy(){return {collection};},async transport(_action,request){
     calls.push(request);
     if(request.op==='publish_prepare'){
-      assert.deepEqual(request.message,{version:1,kind:'board',product:'Note',frame});
-      original={collection,permit,target:target.shared_board,operation:request.operation,
-        fingerprint:'a'.repeat(64),quiet_blocked:false,state:'prepared',name:'Desk Note',zone:'UTC'};
+      assert.deepEqual(request.message,product==='Note'?{version:1,kind:'board',product:'Note',frame}:frame);
+      assert.equal(request.source_id,source);
+      assert.equal(request.target,target.shared_board);
+      assert.equal(request.note_revision,undefined);
+      original={collection,permit,target:request.target,operation:request.operation,
+        fingerprint:'a'.repeat(64),quiet_blocked:true,state:'prepared',name:'Desk',zone:'UTC'};
       return original;
     }
     if(request.op==='publish_execute'){
@@ -746,112 +824,175 @@ test('Physical Note Publish Now checks a lost reply by original operation and ne
     }
     return {...original,state:'published'};
   }};
-  const hass={connection:physicalConnection(frame),user:{id:'physical-test',is_admin:true},
-    callWS:request=>calls.push(request)};
-  const note=new NotePlayground({glyphs:{},logical_values:['Blank','Heart']},()=>hass,()=>{},()=>client);
-  note.selectTarget(target);
-  await note.open();
-  assert.equal(note.canPublish,true);
-  await note.publish();
-  assert.equal(note.pending,false);
-  assert.equal(note.snapshot,undefined);
+  const hass={user:{id:`stream-${product}-${virtual}`,is_admin:true},callWS:request=>native.push(request)};
+  const open=(emitImmediately,binding=target)=>{
+    const capabilities={glyphs:{},logical_values:[...values],shared_execution:true};
+    const workspace={_hass:hass,capabilities,values,libraryPanel:{client},update(){},
+      session:new BoardSession(()=>workspace.selectedBoard.observe()),editorDrafts:new EditorDrafts(()=>hass),
+      readTransition:()=>({}),stopPreview(){},showPublicationAttempt:review=>review.quiet,
+      notePlayground:new NotePlayground(capabilities,()=>hass,()=>{})};
+    let sequence=0;
+    hass.connection={connected:true,addEventListener(){},removeEventListener(){},async subscribeMessage(update,request){
+      assert.equal(request.product??'Flagship',product);
+      this.emit=changes=>update({sequence:++sequence,state:{current:frame,read_success:true,stale:false,virtual,
+        publish_status:'idle',readback_status:'idle',...changes}});
+      if(emitImmediately)this.emit();
+      return ()=>{};
+    }};
+    workspace.selectedBoard=new SelectedBoardSession(workspace);
+    workspace.selectedBoard.bind(binding);
+    return workspace;
+  };
+  const missing=open(true,{...target,shared_board:undefined});
+  await missing.selectedBoard.connect();
+  assert.equal(canPublishEditor(missing),false);
+  assert.equal(await publishEditorDraft(missing),false);
+  assert.equal(missing.selectedBoard.readiness.schedule,false);
+  missing.selectedBoard.release();
+  const first=open(true);
+  await first.selectedBoard.connect();
+  first.draft.load(frame,values,source);
+  assert.equal(canPublishEditor(first),true);
+  assert.equal(await publishEditorDraft(first),false);
+  assert.equal(first.selectedBoard.busy,false);
+  assert.equal(first.selectedBoard.connectionState,'offline');
+  if(product==='Note')assert.equal(first.notePlayground.snapshot,undefined);
   hass.connection.connected=true;
-  assert.equal(note.canPublish,false);
-  note.close();
-  // The reload acknowledges the subscription before delivering cached pixels.
-  hass.connection=physicalConnection();
-  const reopened=new NotePlayground({glyphs:{},logical_values:['Blank','Heart']},()=>hass,()=>{},()=>client);
-  reopened.selectTarget(target);
-  assert.equal(await reopened.open(),true);
-  assert.equal(reopened.original(),null);
-  assert.equal(reopened.canPublish,false);
-  hass.connection.emit(frame,{publish_status:'acknowledged',readback_status:'pending'});
-  assert.equal(reopened.canPublish,false);
-  hass.connection.emit(frame,{publish_status:'acknowledged',readback_status:'matched'});
-  assert.equal(reopened.canPublish,true);
-  reopened.close();
+  assert.equal(canPublishEditor(first),false);
+  assert.equal(first.session.pendingPublication,original.operation);
+  first.selectedBoard.release();
+  // Subscription registration can precede the first cached pixels.
+  const reopened=open(false);
+  assert.equal(await reopened.selectedBoard.connect(),true);
+  assert.equal(reopened.session.pendingPublication,undefined);
+  assert.equal(canPublishEditor(reopened),false);
+  hass.connection.emit({publish_status:'acknowledged',readback_status:'pending'});
+  assert.equal(canPublishEditor(reopened),false);
+  hass.connection.emit({publish_status:'acknowledged',readback_status:'matched'});
+  assert.equal(canPublishEditor(reopened),true);
+  reopened.selectedBoard.release();
+  assert.equal(calls[1].confirmed,true);
+  assert.deepEqual(native,[]);
   assert.deepEqual(calls.map(request=>request.op),['publish_prepare','publish_execute','publish_original']);
   assert.equal(calls[2].operation,calls[1].operation);
   assert.equal(calls[2].permit,calls[1].permit);
 });
+}
 
-for(const lateReceipt of [false,true])test(`Physical Note review ${lateReceipt?'recovers a late receipt':'requires the same Current'}`,async()=>{
+for(const snapshot of [false,true])for(const lateReceipt of [false,true])
+test(`${snapshot?'Virtual':'Physical'} Note review ${lateReceipt?'recovers a late receipt':'requires the same Current'}`,async()=>{
   const target={entry_id:'physical',shared_board:'a0000000-0000-0000-0000-000000000001',appearance:'Black'};
   const collection='a0000000-0000-0000-0000-000000000002';
   const permit='a0000000-0000-0000-0000-000000000003';
   const frame=value=>({version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill(value))});
-  let original,current=frame('Blank'),executes=0,state='publishing';
+  let original,current=frame('Blank'),executes=0,state='prepared',checks=0;
   const client={owned:true,async ownedPolicy(){return {collection};},async transport(_action,request){
-    if(request.op==='publish_prepare')return original={collection,permit,target:target.shared_board,operation:request.operation,
-      fingerprint:'a'.repeat(64),quiet_blocked:false,state:'prepared',name:'Desk Note',zone:'UTC'};
+    if(request.op==='publish_prepare')return original={collection,permit,target:snapshot?VIRTUAL_NOTE_PLAYBACK_TARGET_ID:target.shared_board,
+      operation:request.operation,fingerprint:'a'.repeat(64),quiet_blocked:false,state:'prepared',name:'Desk Note',zone:'UTC'};
     if(request.op==='publish_execute'){executes++;throw new Error('Held original');}
+    assert.equal(request.op,'publish_original');
     assert.equal(request.operation,original.operation);
-    return {...original,state};
+    assert.equal(request.permit,permit);
+    checks++;
+    return state?{...original,state}:null;
   }};
-  const hass={connection:physicalConnection(current),user:{id:'review-test',is_admin:true},
-    async callWS(){return {current,read_success:true,stale:false,publish_status:'idle',readback_status:'idle'};}};
-  const note=new NotePlayground({glyphs:{},logical_values:['Blank','Heart']},()=>hass,()=>{},()=>client);
-  note.selectTarget(target);
-  await note.open();
-  await note.publish();
-  let confirmations=0;
-  await note.refresh(()=>{confirmations++;return true;});
-  assert.equal(confirmations,0);
-  assert.equal(note.canPublish,false);
+  const hass={connection:snapshot?{connected:true}:physicalConnection(current),user:{id:'review-test',is_admin:true},
+    async callWS(){return snapshot?{target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:1,visible:true,frame:current}
+      :{current,read_success:true,stale:false,publish_status:'idle',readback_status:'idle'};}};
+  const open=async()=>{
+    const note=noteSession({glyphs:{},logical_values:['Blank','Heart']},()=>hass,()=>{},()=>client,()=>true);
+    if(!snapshot)bindNote(note,target);
+    await note.selection.connect();
+    return note;
+  };
+  const first=await open();
+  await publish(first);
+  first.selection.release();
+  const note=await open();
+  const pending=()=>snapshot?note.snapshotOriginal()?.operation:note.selection.stream.pendingPublication;
+  for(state of ['prepared','publishing']){
+    let confirmations=0;
+    await note.selection.refresh(()=>{confirmations++;return true;});
+    assert.equal(confirmations,0);
+    assert.equal(pending(),original.operation);
+    assert.equal(canPublishEditor(note.selection.workspace),false);
+  }
   state='uncertain';
-  await note.refresh(async review=>{
-    assert.deepEqual(review.frame,frame('Blank'));
-    assert.equal(note.pending,true);
-    assert.equal(note.canPublish,false);
-    current=frame('Heart');hass.connection.emit(current);
+  const previous=checks;
+  await note.selection.refresh(()=>{state='publishing';return true;});
+  assert.equal(checks,previous+2);
+  assert.equal(pending(),original.operation);
+  state='uncertain';
+  await note.selection.refresh(async review=>{
+    assert.deepEqual(review.current,frame('Blank'));
+    assert.equal(note.selection.busy,true);
+    assert.equal(canPublishEditor(note.selection.workspace),false);
+    current=frame('Heart');hass.connection.emit?.(current);
     return true;
   });
-  assert.equal(note.original().operation,original.operation);
-  await note.refresh(async review=>{
-    assert.deepEqual(review.frame,frame('Heart'));
-    assert.equal(note.pending,true);
+  assert.equal(pending(),original.operation);
+  state=lateReceipt?null:'uncertain';
+  await note.selection.refresh(async review=>{
+    assert.deepEqual(review.current,frame('Heart'));
+    assert.equal(note.selection.busy,true);
     if(lateReceipt)state='published';
     return true;
   });
-  assert.equal(note.original(),null);
-  assert.match(note.notice,lateReceipt?/Published/:/acknowledged/);
-  assert.equal(note.pending,false);
+  assert.equal(Boolean(pending()),false);
+  assert.match((snapshot?note:note.selection.stream).notice,lateReceipt?/Published/:/acknowledged/);
+  assert.equal(note.selection.busy,false);
+  note.selection.release();
   assert.equal(executes,1);
+});
+
+test('Alternate Rotation Current observes invalidations, hiding and late reads without rebinding the editor',async()=>{
+  let signal,reads=0;
+  const held=Promise.withResolvers(),latest=Promise.withResolvers(),retired=Promise.withResolvers();
+  const connection={connected:true,async subscribeMessage(callback){signal=callback;return ()=>{};},async sendMessagePromise(){}};
+  const reply={target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:1,visible:true,frame:new Draft({},'Note').message()};
+  const hass={connection,user:{id:'alternate',is_admin:true},callWS:async request=>{
+    assert.equal(request.type,'vestahome/current');return [held.promise,latest.promise,{...reply,revision:3},retired.promise][reads++];
+  }};
+  const workspace={_hass:hass,isConnected:true,values:new Set(['Blank']),capabilities:{boards:[],observation_version:1},session:{},entryId:'physical',
+    boardSettings:{boards:[{entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,product:'Note',virtual:true,visible:true,available:true,target_revision:1}]}};
+  const editor={owner:{workspace,library:{open:true}},active:true,product:'Note',target:{value:VIRTUAL_NOTE_PLAYBACK_TARGET_ID},syncObservation(){}};
+  const preview=Object.assign(Object.create(RotationTargetPreview.prototype),{editor,update(){}});
+  const invalidate=sequence=>signal({version:1,subscription:17,sequence,scopes:['note_current']});
+  const work=preview.select(()=>{});await new Promise(resolve=>setImmediate(resolve));
+  invalidate('1');held.resolve(reply);await work;
+  const observation=preview.observation;
+  assert.equal(preview.canSchedule(),false);
+  latest.resolve({...reply,revision:2,visible:false});await observation.watch.drain();
+  assert.equal(observation.visibleSnapshot,null);assert.equal(preview.canSchedule(),false);
+  invalidate('2');await observation.watch.drain();
+  assert.equal(preview.canSchedule(),true);assert.equal(observation.visibleSnapshot.revision,3);
+  let pending=true;
+  workspace.notePlayground={snapshotOriginal:()=>pending};
+  assert.equal(preview.canSchedule(),false);
+  pending=false;assert.equal(preview.canSchedule(),true);
+  invalidate('3');await new Promise(resolve=>setImmediate(resolve));
+  preview.retireObservation();retired.resolve({...reply,revision:4});await observation.watch.drain();
+  assert.equal(reads,4);assert.equal(preview.canSchedule(),false);
+  assert.equal(observation.visibleSnapshot.revision,3);assert.equal(workspace.entryId,'physical');
 });
 
 test('A physical Note rotation draft cannot admit the virtual Note execution target',async()=>{
   const editor=Object.create(RotationEditor.prototype);
   let requests=0;
-  editor.owner={workspace:{notePlayground:{physicalTarget:{entry_id:'physical-note'}},_hass:{callWS(){requests++;}}}};
-  await assert.rejects(editor.currentNote(()=>{}),error=>error.code==='library_session_changed');
+  editor.owner={client:{product:'Note'},workspace:{entryId:'physical-note',capabilities:{boards:[]},_hass:{callWS(){requests++;}}}};
+  editor.target={value:'physical-note'};
+  editor.targetPreview=Object.assign(Object.create(RotationTargetPreview.prototype),{editor});
+  await assert.rejects(editor.activateTarget(()=>{}),error=>error.code==='library_session_changed');
   assert.equal(requests,0);
 });
 
-
-test('Physical Rotation admission and review read only the selected shared physical Note',async()=>{
-  const editor=Object.create(RotationEditor.prototype);
-  const physical={entry_id:'physical-note',product:'Note',shared_board:'physical-shared'};
-  const calls=[];
-  const workspace={notePlayground:{physicalTarget:physical},capabilities:{note_boards:[physical]},
-    values:new Set(['Blank']),_hass:{async callWS(request){calls.push(request);return {
-      read_success:true,stale:false,publish_status:'idle',readback_status:'idle',
-      current:{version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))},
-    };}}};
-  editor.owner={noteLibraryOpener:true,boardPresentation:{},workspace};
-  editor.target={value:physical.shared_board};
-  assert.equal(await editor.activateTarget(()=>{}),physical.shared_board);
-  assert.deepEqual(calls,[{type:'vestahome/current',product:'Note',entry_id:physical.entry_id}]);
-  workspace.capabilities.note_boards=[{...physical,shared_board:'new-binding'}];
-  await assert.rejects(editor.activateTarget(()=>{}),error=>error.code==='library_session_changed');
-  assert.equal(calls.length,1);
-});
 
 test('Hidden Note Current is ineligible for rendering and Copy even when the authorized read has pixels',async()=>{
   const frame={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Heart'))};
   const data={target_id:'urn:vestahome:assistant-playground:note:v1',revision:1,visible:true,frame};
   const hass={connection:{connected:true},user:{id:'hidden-current',is_admin:true},async callWS(){return data;}};
-  const note=new NotePlayground({glyphs:{},logical_values:['Blank','Heart']},()=>hass,()=>{});
-  await note.open();
+  const note=noteSession({glyphs:{},logical_values:['Blank','Heart']},()=>hass,()=>{});
+  await note.selection.connect();
   assert.equal(note.visibleSnapshot.bits[0],'Heart');
   data.revision++;
   data.visible=false;
@@ -859,8 +1000,8 @@ test('Hidden Note Current is ineligible for rendering and Copy even when the aut
   assert.equal(note.snapshot.visible,false);
   assert.equal(note.visibleSnapshot,null);
   assert.equal(note.visualTransition,null);
-  assert.equal(note.canCopy,false);
-  assert.equal(note.canPublish,false);
+  assert.equal(Boolean(note.selection.currentFrame),false);
+  assert.equal(canPublishEditor(note.selection.workspace),false);
 });
 
 test('Physical Note retains a verified frame during a retryable readback failure and keeps its acknowledgment',async()=>{
@@ -876,26 +1017,25 @@ test('Physical Note retains a verified frame during a retryable readback failure
     return {...original,state:'published'};
   }};
   const hass={connection:physicalConnection(frame),user:{id:'note-readback',is_admin:true},callWS:request=>calls.push(request.type)};
-  const note=new NotePlayground({glyphs:{},logical_values:['Blank','Heart']},()=>hass,()=>{},()=>client);
-  note.selectTarget(target);
-  await note.open();
-  await note.publish();
-  assert.match(note.notice,/Published/);
+  const note=noteSession({glyphs:{},logical_values:['Blank','Heart']},()=>hass,()=>{},()=>client);
+  bindNote(note,target);
+  await note.selection.connect();
+  await publish(note);
+  assert.match(note.selection.stream.notice,/Published/);
   hass.connection.emit(frame,{publish_status:'acknowledged',readback_status:'pending'});
-  const verified=note.visibleSnapshot;
-  assert.equal(note.canPublish,false);
-  hass.connection.emit(frame,{read_success:false,stale:true,publish_status:'acknowledged',readback_status:'failed'});
-  assert.equal(note.visibleSnapshot,verified);
-  assert.equal(note.canPublish,false);
-  assert.equal(note.canSchedule,false);
-  assert.equal(note.original(),null);
-  assert.match(note.notice,/Published/);
+  const verified=note.selection.currentFrame;
+  assert.equal(canPublishEditor(note.selection.workspace),false);
+  hass.connection.emit(frame,{last_observed_at:'2026-12-25T00:05:00Z',read_success:false,stale:true,publish_status:'acknowledged',readback_status:'failed'});
+  assert.equal(note.selection.currentFrame,verified);
+  assert.equal(canPublishEditor(note.selection.workspace),false);
+  assert.equal(note.selection.readiness.schedule,false);
+  assert.equal(Boolean(note.selection.stream?.pendingPublication),false);
+  assert.match(note.selection.stream.notice,/Published/);
   assert.deepEqual(calls,['publish_prepare','publish_execute']);
   hass.connection.emit(frame);
-  assert.equal(note.canPublish,true);
+  assert.equal(canPublishEditor(note.selection.workspace),true);
   hass.connection.closeStream();
-  assert.equal(note.visibleSnapshot,null);
-  assert.equal(note.canCopy,false);
+  assert.equal(note.selection.currentFrame,null);
 });
 
 
@@ -908,17 +1048,18 @@ test('Settings repaint the selected physical Note while retaining its verified t
     update({sequence:1,state:{...state,publish_status:'idle',readback_status:'idle'}});
     return ()=>{};
   }},user:{id:'note-profile',is_admin:true}};
-  const note=new NotePlayground({glyphs:{},logical_values:['Blank']},()=>hass,()=>{},()=>({}));
-  note.selectTarget(initial);
-  const opened=note.open();
-  const [board]=applyWorkspaceTargets({},{boards:[{...initial,product:'Note',available:true,name:'New name',appearance:'White'}]}).note_boards;
+  const note=noteSession({glyphs:{},logical_values:['Blank']},()=>hass,()=>{},()=>({}));
+  bindNote(note,initial);
+  const opened=note.selection.connect();
+  const [board]=applyWorkspaceTargets({},{boards:[{...initial,product:'Note',available:true,name:'New name',appearance:'White'}]}).boards;
   assert.equal(board.shared_board,initial.shared_board);
-  assert.equal(note.updatePhysicalTarget(board),true);
+  assert.equal(note.selection.updateTarget(board),true);
   read.resolve({current,read_success:true,stale:false});
   assert.equal(await opened,true);
-  assert.equal(note.physicalTarget.name,'New name');
-  assert.equal(note.visibleSnapshot.appearance,'White');
-  assert.equal(note.canPublish,true);
-  assert.equal(note.updatePhysicalTarget({...board,shared_board:'different'}),false);
-  assert.deepEqual(applyWorkspaceTargets({},{boards:[{...board,available:true,visible:false}]}).note_boards,[]);
+  assert.equal(note.selection.target.name,'New name');
+  assert.equal(note.selection.target.appearance,'White');
+  assert.equal(note.selection.currentFrame,current);
+  assert.equal(canPublishEditor(note.selection.workspace),true);
+  assert.equal(note.selection.updateTarget({...board,shared_board:'different'}),false);
+  assert.deepEqual(applyWorkspaceTargets({},{boards:[{...board,available:true,visible:false}]}).boards,[]);
 });

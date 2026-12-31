@@ -10,7 +10,7 @@ const state=()=>({state:'ready',store_id:'00000000-0000-4000-8000-000000000002',
 function node(){return {textContent:'',open:false,classList:{add(){},remove(){}},append(...rows){this.children=[...(this.children||[]),...rows];},replaceChildren(...rows){this.children=rows;},setAttribute(key,value){this[key]=value;},showModal(){this.open=true;},close(){this.open=false;},focus(){}};}
 function fixture(){
   const nodes=new Map(),q=key=>{if(!nodes.has(key))nodes.set(key,node());return nodes.get(key);},events=[];
-  const owner=Object.assign(Object.create(LibraryPanel.prototype),{working:false,library:{open:true,querySelector:q,querySelectorAll:()=>[]},view:'deleted',pageEntries:[board],pageScope:{generation:'3',category_id:null},deletedSelection:new Set(),client:{unresolved:false,page:async()=>({generation:'3'}),get:async()=>board},run:async(_dialog,action)=>action(()=>{}),board(){}});
+  const owner=Object.assign(Object.create(LibraryPanel.prototype),{buttons(){},workspace:{isConnected:true},working:false,library:{open:true,dataset:{},querySelector:q,querySelectorAll:()=>[]},view:'deleted',pageEntries:[board],pageScope:{authority:{collection:'library',policy_revision:'1'},generation:'3',category_id:null},deletedSelection:new Set(),client:{owned:true,ownedPolicy:async()=>({collection:'library',policy_revision:'1',generation:'3'}),unresolved:false,page:async()=>({generation:'3'}),get:async()=>board},run:async(_dialog,action)=>action(()=>{}),board(){}});
   const value=Object.assign(Object.create(TemplatePanel.prototype),{owner,state:state(),deleted:{querySelector:q,querySelectorAll:()=>[]},client:{pending:null,status:async()=>state(),change:()=>assert.fail('Review must not write')},mixed:{mutate:async args=>{events.push(args);return {affected:'2'};}},recoveryDialog:{querySelector:q,setAttribute(){},showModal(){this.open=true;},close(){this.open=false;}}});owner.templates=value;
   value.finishRecovery=async result=>events.push(result);return {owner,value,events,nodes};
 }
@@ -18,11 +18,11 @@ async function withDocument(action){const previous=globalThis.document;globalThi
 
 test('Active Deleted selection is board-only while deferred recovery owners remain testable',async()=>{
   const {owner}=fixture();await owner.selectDeletedItem(board);assert.deepEqual([...owner.deletedSelection],[board.id]);
-  assert.throws(()=>owner.selectDeletedItem(template,{ctrlKey:true}),{code:'stale_revision'});assert.deepEqual([...owner.deletedSelection],[board.id]);
+  await owner.selectDeletedItem(template,{ctrlKey:true});assert.deepEqual([...owner.deletedSelection],[board.id]);
 });
 
-test('Deferred template metadata cannot be admitted into the active Deleted selection',()=>{
-  const {owner,value}=fixture();value.client.status=()=>assert.fail('Deferred UI must not read Templates');assert.throws(()=>owner.selectDeletedItem(template),{code:'stale_revision'});assert.deepEqual([...owner.deletedSelection],[]);
+test('Deferred template metadata cannot be admitted into the active Deleted selection',async()=>{
+  const {owner,value}=fixture();value.client.status=()=>assert.fail('Deferred UI must not read Templates');await owner.selectDeletedItem(template);assert.deepEqual([...owner.deletedSelection],[]);
 });
 
 test('Mixed review captures exact names and descriptors without mutation; submission uses that frozen snapshot',()=>withDocument(async()=>{

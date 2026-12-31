@@ -1,6 +1,6 @@
 import {watchRefresh} from './refresh-subscription.js';
 import {libraryError,openLibraryPresentation,retainedCapturedTime} from './library-client.js';
-import {captureBoardPage,verifiedSavedBoardEdit,projectSavedBoardMetadataWindow,libraryMoveFloor,onlyLibraryMovesSince,projectBoardPeerWindow,rebaseBoardCursors} from './library-move-projection.js';
+import {boardCursorScope,captureBoardPage,verifiedSavedBoardEdit,projectSavedBoardMetadataWindow,libraryMoveFloor,onlyLibraryMovesSince,projectBoardPeerWindow,rebaseBoardCursors} from './library-move-projection.js';
 
 import {activeLibraryClient,captureBrowserAuthority} from './record-read-scope.js';
 
@@ -29,7 +29,7 @@ export async function readSavedBoardEdit(surface,scope,rows,{command,args},resul
 
 // Keep the visible query and its counts on a single generation. A rejected
 // interval or cursor owns exactly one scoped refill, never an aggregate read.
-export async function reconcileBoardWindow({client,scope,policy,check,categories,cursors,cursorScope,
+export async function reconcileBoardWindow({client,scope,policy,check,categories,cursors,
   usersOnly,category,savedId,trashed,rows,advance,adopt,refill,canProject=true}){
   check();
   if(!scope?.authority||!policy)return refill();
@@ -41,7 +41,7 @@ export async function reconcileBoardWindow({client,scope,policy,check,categories
     return advance()?true:refill(policy);
   if(!canProject||!client.readPeerChanges||scope.category_id!==category||Boolean(scope.trashed)!==trashed)return refill();
   const base={collection:authority.collection,generation};
-  const rebased=rebaseBoardCursors(cursors,base,policy.generation,cursorScope);
+  const rebased=rebaseBoardCursors(cursors,base,policy.generation,boardCursorScope(client,scope));
   if(!rebased)return refill();
   const delta=await client.readPeerChanges(policy,'boards',generation,check,usersOnly===undefined?{}:{usersOnly});
   check();
@@ -57,29 +57,26 @@ export async function reconcileBoardWindow({client,scope,policy,check,categories
 
 // An edit or drag can defer replacing rows, never checking whether they are
 // still visible. Both presentations bind their observation to the same owner.
-export function watchLibraryWindow(panel,{records=null,workspace=panel.workspace,scope='library',invalidated}={}){
+export function watchLibraryWindow(panel,{invalidated}={}){
   const client=activeLibraryClient(panel),connection=client.generation,product=client.product;
   const authority=captureBrowserAuthority(client.hass);
   const session=panel.librarySession;
   const current=review=>review.session===panel.librarySession&&review.client===activeLibraryClient(panel)
     &&review.product===review.client.product&&review.connection===review.client.generation&&review.authority(review.client.hass)
-    &&(records?Boolean(records.draft):panel.library.open&&review.epoch===panel.epoch&&review.scope===panel.pageScope);
-  const blocked=()=>panel.working||activeLibraryClient(panel).busy||records?.loading||records?.changing
+    &&panel.library.open&&review.epoch===panel.epoch&&review.scope===panel.pageScope;
+  const blocked=()=>panel.working||activeLibraryClient(panel).busy
     ||Boolean(panel.hoverTask||panel.carouselMutations?.active);
-  const contentBlocked=()=>blocked()||Boolean(panel.drag||records?.drag||records?.rename||panel.inlineSaved||panel.inlineCategory)
+  const contentBlocked=()=>blocked()||Boolean(panel.drag||panel.inlineSaved||panel.inlineCategory)
     ||Boolean(activeLibraryClient(panel).unresolved&&panel.bulkSequence?.inFlight?.pending&&panel.bulkSequence.inFlight.pending===activeLibraryClient(panel).pending)
     ||[panel.save,panel.overwrite,panel.edit,panel.purge,panel.categoryCreate,panel.categoryEdit,panel.categoryDelete,panel.contextMenu].some(dialog=>dialog?.open);
-  const context=records?{
-    window:()=>records.showingRotations?.()?panel.recordRotations?.scope:records.boardListScope,
-    session,connection,product,records,client,authority,
-  }:{epoch:panel.epoch,session,connection,product,client,authority,scope:panel.pageScope,
+  const context={epoch:panel.epoch,session,connection,product,client,authority,scope:panel.pageScope,
     observedGeneration:()=>panel.rotation?.boardPickerRefreshPending&&panel.rotation.rotationsNav.open
       ?panel.rotation.browser.verified?.generation:undefined};
-  const watcher=(records?records.watcher:panel.policyWatch)??new LibraryPolicyWatch({
-    read:()=>activeLibraryClient(panel).ownedPolicy(),workspace,scope,blocked,contentBlocked,current,
+  const watcher=panel.policyWatch??new LibraryPolicyWatch({
+    read:()=>client.ownedPolicy(),workspace:panel.workspace,scope:'library',blocked,contentBlocked,current,
     invalidated:()=>{if(watcher.context&&current(watcher.context))invalidated?.();},
     validateDeferred:(review,policy)=>panel.validateDeferredVisibility(review,policy),
-    changed:async(review,policy)=>records?Boolean(await records.refreshObserved(policy)):panel.refreshOwnedLibrary(review,null,policy),
+    changed:(review,policy)=>panel.refreshOwnedLibrary(review,null,policy),
     revoked:diagnostic=>panel.invalidateOwnedLibrary(
       ['library_not_ready','library_unavailable','library_store_missing'].includes(diagnostic?.reason)
         ? 'Library is unavailable. Retry when Home Assistant is ready.' : undefined,diagnostic),
@@ -88,9 +85,8 @@ export function watchLibraryWindow(panel,{records=null,workspace=panel.workspace
   return watcher;
 }
 
-// Owns subscription reads and one bounded contention retry. The catalog
-// replaces its scope on navigation. Continuous lists keep a subscription
-// and capture the currently visible window at the start of each read.
+// Each verified page replaces the subscription scope. Only the current page
+// may adopt a refresh or schedule the bounded contention retry.
 export class LibraryPolicyWatch {
   constructor({read,current,blocked,revoked,changed,workspace,scope,invalidated,subscribe,contentBlocked=blocked,validateDeferred=async()=>{}}) {
     this.read=read;this.current=current;this.blocked=blocked;this.revoked=revoked;this.changed=changed;
@@ -111,27 +107,18 @@ export class LibraryPolicyWatch {
     this.subscription?.stop();this.subscription=null;this.deferred=null;
     this.timer=null;this.context=null;this.pending=false;this.busyFailures=0;
   }
-  async drain(){try{if(this.context?.window)await this.subscription?.drain?.();await this.reading;await this.validation;}catch{/* The policy owner handles revocation; no write is retried. */}}
+  async drain(){try{await this.reading;await this.validation;}catch{/* The policy owner handles revocation. */}}
   valid(ticket,context) {return ticket===this.ticket&&this.context===context&&this.current(context);}
   poke(){
     if(this.pending)return;
-    let deferred=this.deferred;
-    if(deferred?.context.window&&deferred.scope!==deferred.context.window())deferred=this.deferred=null;
+    const deferred=this.deferred;
     if(deferred&&this.valid(deferred.ticket,deferred.context)&&!this.contentBlocked()){
       this.deferred=null;
-      const moving=deferred.context.window;
-      if(!moving)this.cancel();
+      this.cancel();
       const refreshTicket=this.ticket;
-      const operation=Promise.resolve(this.changed(deferred.context,deferred.policy)).catch(error=>{
-        if(this.ticket===refreshTicket&&(!moving||this.valid(refreshTicket,deferred.context)&&moving()===deferred.scope))
-          this.revoked({phase:'deferred-refresh',reason:error?.code});
+      this.reading=Promise.resolve(this.changed(deferred.context,deferred.policy)).catch(error=>{
+        if(this.ticket===refreshTicket)this.revoked({phase:'deferred-refresh',reason:error?.code});
       });
-      if(moving){
-        this.pending=true;
-        this.reading=operation.finally(()=>{
-          if(this.valid(refreshTicket,deferred.context)){this.pending=false;this.subscription?.poke();}
-        });
-      }
       return;
     }
     if(deferred&&!deferred.validated&&this.valid(deferred.ticket,deferred.context)&&!this.blocked()){this.poll(deferred.ticket,deferred.context);return;}
@@ -147,23 +134,22 @@ export class LibraryPolicyWatch {
     if(this.blocked())return false;
     this.pending=true;
     let reading;
-    const scope=context.window?context.window():context.scope;
+    const {scope}=context;
     try {
       if(!scope)return await this.changed(context);
       reading=this.read();this.reading=reading;
       const policy=await reading;
       if(!this.valid(ticket,context))return;
-      if(context.window&&scope!==context.window())return false;
       this.busyFailures=0;
       const authority=scope.authority??(scope.collection?{collection:scope.collection,policy_revision:scope.revision??scope.policyRevision}:null);
       if(authority&&(policy.collection!==authority.collection||policy.policy_revision!==authority.policy_revision)){this.cancel();this.revoked({phase:'policy',reason:'authority_changed'});return;}
       const observed=context.observedGeneration?.()??scope.generation;
       if(policy.generation!==observed){
         if(authority&&this.changed){
-          if(this.contentBlocked()&&(!context.window||!this.blocked())){
+          if(this.contentBlocked()){
             const deferred=this.deferred={ticket,context,policy,scope,validated:false};
             if(!this.blocked()){
-              const validation=this.validation=this.validateDeferred(context.window?{...context,scope}:context,policy);
+              const validation=this.validation=this.validateDeferred(context,policy);
               try{await validation;if(this.valid(ticket,context))deferred.validated=true;}
               finally{if(this.validation===validation)this.validation=null;}
             }
@@ -174,7 +160,7 @@ export class LibraryPolicyWatch {
             return;
           }
           if(this.blocked()){this.pending=false;return false;}
-          if(!context.window)this.cancel();
+          this.cancel();
           return await this.changed(context,policy);
         }else{this.cancel();this.revoked({phase:'policy',reason:'missing_authority'});}
         return;
@@ -182,7 +168,6 @@ export class LibraryPolicyWatch {
       this.pending=false;
     } catch(error) {
       if(!this.valid(ticket,context))return;
-      if(context.window&&scope!==context.window())return false;
       if(['stale_page','stale_generation'].includes(error?.code)){
         // A moving generation cannot authorize the retained draft. Retry
         // the visibility read or finish the ordinary refresh when it unlocks.
@@ -195,7 +180,6 @@ export class LibraryPolicyWatch {
       this.cancel();this.revoked({phase:'policy',reason:error?.code});
     }finally{
       if(this.reading===reading)this.reading=null;
-      if(context.window&&this.valid(ticket,context))this.pending=false;
     }
   }
 }

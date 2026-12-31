@@ -1,5 +1,4 @@
 import test from 'node:test';
-import {LibraryBoardPresentation} from '../../custom_components/vestahome/frontend/library-board-presentation.js';
 import './library-session.mjs';
 import assert from 'node:assert/strict';
 import {RotationDraftReview} from '../../custom_components/vestahome/frontend/rotation-draft-review.js';
@@ -275,22 +274,18 @@ test(product+' '+(archive?'overwrite':'create')+' advances both Library windows 
     const result={generation:'6',affected:null,references:rotations.map(({id,revision})=>({id,revision})),
       delta:{format:1,collection,policy_revision,base_generation:'5',generation:'6',entries:[],category_order:null,rotations}};
     const scope={category_id:null,generation:'5',authority,trashed:false};
-    const anchor={collection_id:collection,generation:'5',scope:note?['items',null,false,product]:['catalog-items',null,false],identity:id(7)};
+    const anchor={collection_id:collection,generation:'5',scope:[product==='Note'?'catalog-user-items':'catalog-items',null,false,product??'Flagship'],identity:id(7)};
     const boardRows=[{id:id(8)}],rail={generation:'5'};
     let cancelled=false,reads=0;
-    const client={product,generation:1,catalog:true,async ownedPolicy(){
+    const client={product,generation:1,owned:true,catalog:true,async ownedPolicy(){
       reads++;
       if(mode==='navigation')editor.sourceNavigationRevision++;
-      if(mode==='cursor'){if(note)owner.boardNavigation.cursor={...anchor};else owner.itemPageAnchor={...anchor};}
+      if(mode==='cursor')owner.itemPageAnchor={...anchor};
       if(mode==='selection')editor.savedSelect.value='new';
       if(mode==='cancel')cancelled=true;
       return {collection,policy_revision:mode==='policy'?'5':'4',generation:mode==='generation'?'7':'6'};
     }};
     const owner={view:'boards',pageScope:scope,categoryPage:rail,pageEntries:boardRows,itemPageAnchor:anchor,rotationBlank:{generation:'5'},client};
-    if(note)owner.boardNavigation=Object.assign(Object.create(LibraryBoardPresentation.prototype),{
-      view:'boards',client,reviewPage:{collection,generation:'5',revision:'4',connection:1},categoryProjection:rail,cursor:anchor,
-      cursorStack:[anchor],pageGeneration:'5'});
-    const surface=owner.boardNavigation??owner;
     let rows,renders=0;
     const editor={owner,client,saved:{id:identity,revision,category_id:category,private:true},sourceNavigationRevision:0,
       savedSelect:{value:''},rotationsNav:{open:false},navigation:{loaded:true,generation:'5',collection,policyRevision:policy_revision,
@@ -315,11 +310,10 @@ test(product+' '+(archive?'overwrite':'create')+' advances both Library windows 
     else assert.equal(await run(),valid,mode);
     assert.equal(reads,['valid','generation','policy','navigation','cursor','selection','cancel'].includes(mode)?1:0,mode);
     assert.equal(owner.pageEntries,boardRows);
-    assert.equal(surface.pageScope.generation,generation,mode);
-    assert.equal(surface.categoryPage.generation,generation,mode);
-    assert.equal((note?surface.cursor:surface.itemPageAnchor).generation,generation,mode);
-    if(note)assert.equal(surface.cursorStack[0].generation,generation);
-    else assert.equal(owner.rotationBlank.generation,generation);
+    assert.equal(owner.pageScope.generation,generation,mode);
+    assert.equal(owner.categoryPage.generation,generation,mode);
+    assert.equal(owner.itemPageAnchor.generation,generation,mode);
+    assert.equal(owner.rotationBlank.generation,generation);
     assert.deepEqual(rows,valid?[active]:undefined,mode);
     assert.equal(renders,valid?1:0);
   }

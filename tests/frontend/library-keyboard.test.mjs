@@ -6,11 +6,11 @@ import {recordSelection} from '../../custom_components/vestahome/frontend/record
 // Ownership/focus-request doubles, not native key defaults or screen-reader proof.
 function fixture(view='saved') {
   const entries=['one','two','three'].map(id=>({id,revision:'1',category_id:'category',is_original:false,trashed:view==='deleted',message:{synthetic:id}})),events=[];
-  const rows=entries.map((entry,index)=>({dataset:{item:entry.id},isConnected:true,disabled:false,hidden:false,setAttribute(key,value){this[key]=value;},focus(options){events.push('focus:'+entry.id);this.preventScroll=options?.preventScroll;},getBoundingClientRect(){return {top:index*40-list.scrollTop,bottom:(index+1)*40-list.scrollTop,height:40};}}));
+  const rows=entries.map((entry,index)=>({dataset:{item:entry.id},isConnected:true,disabled:false,hidden:false,getAttribute(key){return this[key];},setAttribute(key,value){this[key]=value;},focus(options){this.focused=true;events.push('focus:'+entry.id);this.preventScroll=options?.preventScroll;},getBoundingClientRect(){return {top:index*40-list.scrollTop,bottom:(index+1)*40-list.scrollTop,height:40};}}));
   const list={contains:row=>rows.includes(row),clientTop:0,clientHeight:80,scrollTop:0,getBoundingClientRect:()=>({top:0})};
-  const detail={replaceChildren(){}},library={open:true,querySelector:key=>key==='[data-items]'?list:detail,querySelectorAll:()=>rows};
-  const value=Object.assign(Object.create(LibraryPanel.prototype),{library,workspace:{isConnected:true},view,pageEntries:entries,pageScope:{generation:'9',category_id:null,users_only:view==='saved'},categoryPage:{generation:'9'},savedSelection:new Set(),deletedSelection:new Set(),epoch:1,librarySession:1,undo:[],
-    client:{catalog:true,unresolved:false,get:async id=>{events.push('get:'+id);return entries.find(entry=>entry.id===id);},page:async(op,args)=>{events.push({op,args});return {generation:'9'};}}});
+  const detail={replaceChildren(){}},library={open:true,dataset:{},querySelector:key=>key==='[data-items]'?list:detail,querySelectorAll:()=>rows};
+  const value=Object.assign(Object.create(LibraryPanel.prototype),{library,workspace:{isConnected:true},view,pageEntries:entries,pageScope:{authority:{collection:'library',policy_revision:'1'},generation:'9',category_id:null,users_only:view==='saved'},categoryPage:{generation:'9'},savedSelection:new Set(),deletedSelection:new Set(),epoch:1,librarySession:1,undo:[],
+    client:{owned:true,ownedPolicy:async()=>({collection:'library',policy_revision:'1',generation:'9'}),catalog:true,unresolved:false,get:async id=>{events.push('get:'+id);return entries.find(entry=>entry.id===id);},page:async(op,args)=>{events.push({op,args});return {generation:'9'};}}});
   value.buttons=value.closeInlineSaved=value.drawGraphicColors=()=>{};value.board=()=>events.push('preview');value.run=async(_dialog,operation)=>operation(()=>{});
   rows.forEach(row=>{row.matches=()=>false;row.closest=selector=>selector==='[data-item]'?row:null;});
   const event=(key,index=0,modifiers={})=>({key,target:rows[index],...modifiers,preventDefault(){this.defaultPrevented=true;},stopPropagation(){this.stopped=true;}});
@@ -39,7 +39,7 @@ test('Saved and Deleted Delete keys activate the current guarded row or bulk but
 test('Saved and Deleted arrows select pointed rows; Shift extends from the focused row before an anchor exists',async()=>{
   for(const view of ['saved','deleted']){
     const {value,rows,event}=fixture(view),key=event('ArrowDown',0,{shiftKey:true});await value.handleLibraryKey(key);
-    const selected=view==='saved'?value.savedSelection:value.deletedSelection;assert.deepEqual([...selected],['one','two']);assert.equal(key.defaultPrevented,true);assert.equal(key.stopped,true);assert.equal(value.focusAfterElement,rows[1]);
+    const selected=view==='saved'?value.savedSelection:value.deletedSelection;assert.deepEqual([...selected],['one','two']);assert.equal(key.defaultPrevented,true);assert.equal(key.stopped,true);assert.equal(rows[1].focused,true);
     await value.handleLibraryKey(event('End',1,{shiftKey:true}));assert.deepEqual([...(view==='saved'?value.savedSelection:value.deletedSelection)],['one','two','three']);
     await value.handleLibraryKey(event('ArrowUp',2));assert.deepEqual([...(view==='saved'?value.savedSelection:value.deletedSelection)],['two']);assert.equal(value.selected.id,'two');
   }
@@ -49,7 +49,7 @@ test('Control navigation moves focus only, then Control Space toggles the caret 
   for(const view of ['saved','deleted']){
     const {value,event,events,list,rows}=fixture(view),selection=new Set(['one']);if(view==='saved')value.savedSelection=selection;else value.deletedSelection=selection;
     const key=event('End',0,{ctrlKey:true});await value.handleLibraryKey(key);assert.deepEqual(events,['focus:three']);assert.equal(rows[2].preventScroll,true);assert.equal(list.scrollTop,40);assert.deepEqual([...selection],['one']);assert.equal(key.defaultPrevented,true);
-    events.length=0;await value.handleLibraryKey(event(' ',2,{ctrlKey:true}));assert.deepEqual([...(view==='saved'?value.savedSelection:value.deletedSelection)],['one','three']);assert.ok(events.includes('get:three'));
+    events.length=0;await value.handleLibraryKey(event(' ',2,{ctrlKey:true}));assert.deepEqual([...(view==='saved'?value.savedSelection:value.deletedSelection)],['one','three']);assert.deepEqual(events,['focus:three']);
     assert.equal(events.some(value=>value?.command),false);
   }
 });
@@ -63,7 +63,7 @@ test('Control Shift range unions with prior selection, and plain Space replaces 
 
 test('Focus on the list surface can resume navigation after deletion without inventing an off-page caret',async()=>{
   const {value,event,rows}=fixture(),key=event('ArrowDown');key.target=value.library.querySelector('[data-items]');key.target.matches=()=>false;key.target.closest=()=>null;
-  await value.handleLibraryKey(key);assert.deepEqual([...value.savedSelection],['one']);assert.equal(value.focusAfterElement,rows[0]);
+  await value.handleLibraryKey(key);assert.deepEqual([...value.savedSelection],['one']);assert.equal(rows[0].focused,true);
 });
 
 test('Text IME modal busy uncertain row-action disabled hidden detached and unsupported keys are not captured',()=>{
@@ -74,71 +74,40 @@ test('Text IME modal busy uncertain row-action disabled hidden detached and unsu
   }
 });
 
-test('Stale navigation cannot acquire a selection or advance focus, and held keys are not queued during a pending read',async()=>{
-  for(const view of ['saved','deleted']){
-    const {value,event,events}=fixture(view);value.client.page=async()=>({generation:'10'});
-    await assert.rejects(value.handleLibraryKey(event('ArrowDown')),{code:'stale_generation'});assert.equal(value.focusAfterElement,undefined);assert.equal((view==='saved'?value.savedSelection:value.deletedSelection).size,0);
-    events.length=0;value.working=true;value.handleLibraryKey(event('End'));assert.deepEqual(events,[]);
-  }
-});
-
 function trackSavedSelection(value,rows,identities){
   value.savedSelection=new Set(identities);value.savedAnchor='one';value.selected=null;const writes=[];
   for(const row of rows){row['aria-pressed']=String(identities.includes(row.dataset.item));row.getAttribute=name=>row[name]??null;row.setAttribute=(name,state)=>{row[name]=state;if(name==='aria-pressed')writes.push([row.dataset.item,state]);};}
   return writes;
 }
 
-test('Saved Shift extension retains the verified highlights through both reads and changes only the added row',async()=>{
-  const {value,rows,entries,event}=fixture(),writes=trackSavedSelection(value,rows,['one','two']);
-  let releaseDetail,releasePage,pageEntered;
-  const detailGate=new Promise(resolve=>{releaseDetail=resolve;}),pageGate=new Promise(resolve=>{releasePage=resolve;}),entered=new Promise(resolve=>{pageEntered=resolve;});
-  value.client.get=async()=>{await detailGate;return entries[2];};value.client.page=async()=>{pageEntered();await pageGate;return {generation:'9'};};
-  const extending=value.handleLibraryKey(event('ArrowDown',1,{shiftKey:true}));
-  assert.deepEqual([...value.savedSelection],['one','two']);assert.deepEqual(writes,[]);assert.equal(value.savedAnchor,'one');
-  releaseDetail();await entered;
-  assert.deepEqual([...value.savedSelection],['one','two']);assert.deepEqual(writes,[]);
-  releasePage();await extending;
-  assert.deepEqual([...value.savedSelection],['one','two','three']);assert.deepEqual(writes,[['three','true']]);assert.equal(value.focusAfterElement,rows[2]);
-});
-
-test('Saved Shift contraction does not unselect and reselect rows that stay in the range',async()=>{
-  const {value,rows,event}=fixture(),writes=trackSavedSelection(value,rows,['one','two','three']);
+for(const view of ['saved','deleted'])test(view+' ranges change only affected highlights and never read unneeded frames',async()=>{
+  const {value,rows,event}=fixture(view),key=view+'Selection';
+  const writes=trackSavedSelection(value,rows,['one','two']);
+  value[key]=new Set(['one','two']);value[view+'Anchor']='one';
+  value.client.get=()=>assert.fail('A range has no preview');
+  await value.handleLibraryKey(event('ArrowDown',1,{shiftKey:true}));
+  assert.deepEqual([...value[key]],['one','two','three']);assert.deepEqual(writes,[['three','true']]);
   await value.handleLibraryKey(event('ArrowUp',2,{shiftKey:true}));
-  assert.deepEqual([...value.savedSelection],['one','two']);assert.deepEqual(writes,[['three','false']]);assert.equal(value.savedAnchor,'one');assert.equal(value.focusAfterElement,rows[1]);
+  assert.deepEqual([...value[key]],['one','two']);assert.deepEqual(writes,[['three','true'],['three','false']]);
+  assert.equal(rows[1].focused,true);assert.equal(value.selected,null);
 });
 
-test('Saved toggle to a single row stages its remaining preview before adopting the smaller selection',async()=>{
-  const {value,rows,entries,event}=fixture(),writes=trackSavedSelection(value,rows,['one','two']);let release,remainingEntered;
-  const gate=new Promise(resolve=>{release=resolve;}),entered=new Promise(resolve=>{remainingEntered=resolve;});
-  value.client.get=async id=>{if(id==='one'){remainingEntered();await gate;}return entries.find(entry=>entry.id===id);};
-  const selecting=value.handleLibraryKey(event(' ',1,{ctrlKey:true}));await entered;
-  assert.deepEqual([...value.savedSelection],['one','two']);assert.equal(value.selected,null);assert.deepEqual(writes,[]);
-  release();await selecting;
-  assert.deepEqual([...value.savedSelection],['one']);assert.equal(value.selected,entries[0]);assert.deepEqual(writes,[['two','false']]);
+test('A toggled range adopts only the remaining verified preview and drops late retired reads',async()=>{
+  for(const mode of ['current','stale','retired']){
+    const {value,rows,entries,event}=fixture(),writes=trackSavedSelection(value,rows,['one','two']);
+    const gate=Promise.withResolvers(),entered=Promise.withResolvers();
+    value.client.get=async id=>{assert.equal(id,'one');entered.resolve();await gate.promise;return entries[0];};
+    let refreshes=0;value.refreshOwnedLibrary=async()=>{refreshes++;};
+    const selecting=value.handleLibraryKey(event(' ',1,{ctrlKey:true}));await entered.promise;
+    assert.deepEqual([...value.savedSelection],['one']);assert.equal(value.selected,null);assert.deepEqual(writes,[['two','false']]);
+    if(mode==='stale')value.client.ownedPolicy=async()=>({...value.pageScope.authority,generation:'10'});
+    if(mode==='retired'){value.epoch++;value.savedSelection=new Set(['three']);value.selected=entries[2];}
+    gate.resolve();await selecting;
+    assert.equal(value.selected,mode==='retired'?entries[2]:mode==='current'?entries[0]:null);
+    assert.equal(refreshes,mode==='stale'?1:0);
+  }
 });
 
-test('Saved selection with a failed closing generation clears the invalid frame rather than adopting its range',async()=>{
-  const {value,rows,event}=fixture();trackSavedSelection(value,rows,['one','two']);value.client.page=async()=>({generation:'10'});
-  await assert.rejects(value.handleLibraryKey(event('ArrowDown',1,{shiftKey:true})),{code:'stale_generation'});
-  assert.equal(value.savedSelection.size,0);assert.equal(value.selected,null);assert.ok(rows.every(row=>row.getAttribute('aria-pressed')==='false'));assert.equal(value.focusAfterElement,undefined);
-});
-
-test('A retired Saved selection read cannot clear or replace a newer selection',async()=>{
-  const {value,rows,entries,event}=fixture();trackSavedSelection(value,rows,['one','two']);let release;
-  const gate=new Promise(resolve=>{release=resolve;});value.client.get=async()=>{await gate;return entries[2];};
-  const selecting=value.handleLibraryKey(event('ArrowDown',1,{shiftKey:true}));
-  value.epoch++;const writes=trackSavedSelection(value,rows,['three']);value.selected=entries[2];
-  release();await assert.rejects(selecting,{code:'library_session_changed'});
-  assert.deepEqual([...value.savedSelection],['three']);assert.equal(value.selected,entries[2]);assert.deepEqual(writes,[]);assert.equal(value.focusAfterElement,undefined);
-});
-
-test('Deleted Shift selection also retains the prior range during verified reads',async()=>{
-  const {value,rows,entries,event}=fixture('deleted');value.deletedSelection=new Set(['one','two']);value.deletedAnchor='one';const writes=[];
-  for(const row of rows){row['aria-pressed']=String(value.deletedSelection.has(row.dataset.item));row.getAttribute=name=>row[name];row.setAttribute=(name,state)=>{row[name]=state;writes.push([row.dataset.item,state]);};}
-  let release;const gate=new Promise(resolve=>{release=resolve;});value.client.get=async()=>{await gate;return entries[2];};
-  const pending=value.handleLibraryKey(event('ArrowDown',1,{shiftKey:true}));assert.deepEqual([...value.deletedSelection],['one','two']);assert.deepEqual(writes,[]);
-  release();await pending;assert.deepEqual([...value.deletedSelection],['one','two','three']);assert.deepEqual(writes,[['three','true']]);
-});
 
 test('Saved and Deleted Shift navigation gives its range anchor to the verified continuation owner',async()=>{
   for(const view of ['saved','deleted'])for(const [name,index,direction,offset]of [['ArrowDown',2,1,0],['ArrowUp',0,-1,-1],['PageDown',2,1,1]]){

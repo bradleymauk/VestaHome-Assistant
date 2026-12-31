@@ -6,7 +6,7 @@ import sqlite3
 import subprocess
 import sys
 import unittest
-from contextlib import closing, nullcontext, redirect_stdout
+from contextlib import closing, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -48,7 +48,7 @@ class AttributionBackupCases:
         self.schedules = ScheduleStore(self.data / "publication.sqlite3", history=self.history)
 
     def product_scope(self):
-        return self.library.note_scope() if self.product == "Note" else nullcontext()
+        return self.library.board_scope(self.product)
 
     def prepare(self, command, **arguments):
         generation = int(self.library.query(self.actor, {"op": "policy"})["generation"])

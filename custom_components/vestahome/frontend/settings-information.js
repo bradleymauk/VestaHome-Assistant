@@ -32,6 +32,7 @@ export function detailRows(host,rows){
 }
 function external(host,label,url,help=null){host.append(externalLink(label,url,help));}
 const integer=value=>Number.isSafeInteger(value)&&value>=0;
+const storageTab=name=>name==='data'||name==='schema';
 const number=value=>integer(value)?value.toLocaleString():D.unavailable;
 export function storageSize(bytes){
   if(!integer(bytes))return D.unavailable;
@@ -73,14 +74,15 @@ export class SettingsInformation {
   close(){this.generation++;if(this.tabs)this.clearData();}
   clearData(){
     this.dataRequest=null;
+    this.storageLoaded=false;
     this.settings.q('[data-diagnostics-data-refresh]').disabled=false;
     this.drawData(null);
   }
   syncAuthority(){
     const admin=this.workspace.hass?.user?.is_admin===true;
-    this.tabs.find(tab=>tab.dataset.diagnosticsTab==='data').hidden=!admin;
+    for(const tab of this.tabs)if(storageTab(tab.dataset.diagnosticsTab))tab.hidden=!admin;
     this.clearData();
-    if(!admin&&this.activeTab==='data')this.select('connection');
+    if(!admin&&storageTab(this.activeTab))this.select('connection');
     else this.tabNavigation.sync();
     return admin;
   }
@@ -88,8 +90,8 @@ export class SettingsInformation {
     this.select(this.syncAuthority()?'data':'connection');
   }
   select(name){
-    if(name==='data'&&this.workspace.hass?.user?.is_admin!==true)return;
-    if(this.activeTab==='data'&&name!=='data')this.clearData();
+    if(storageTab(name)&&this.workspace.hass?.user?.is_admin!==true)return;
+    this.settings.q('[data-storage-toolbar]').hidden=!storageTab(name);
     this.activeTab=name;
     for(const tab of this.tabs){
       const panel=this.panelFor(tab);
@@ -97,7 +99,7 @@ export class SettingsInformation {
       panel.setAttribute('aria-labelledby',tab.id);
     }
     this.tabNavigation.sync();
-    if(name==='data')void this.refreshData();
+    if(storageTab(name)){if(!this.storageLoaded)void this.refreshData();}
     else if(name==='library')void this.open();
     else this.draw(this.libraryState);
   }
@@ -122,19 +124,23 @@ export class SettingsInformation {
     const meter=q('[data-diagnostics-meter]');meter.hidden=!valid;
     if(valid){meter.max=limit;meter.value=Math.min(used,limit);}
     tableRows(q('[data-diagnostics-stores]'),D.storeLabels.map(([key,label])=>[label,storageSize(snapshot?.stores?.[key])]));
+    tableRows(q('[data-diagnostics-schema]'),D.storeLabels.map(([key,label])=>{
+      const version=snapshot?.versions?.[key];
+      return [label,integer(version)?String(version):version==='missing'?D.missingStore:D.unavailable];
+    }));
     tableRows(q('[data-diagnostics-total]'),[[D.total,storageSize(snapshot?.total_bytes)]]);
     tableRows(q('[data-diagnostics-records]'),[[D.boardRecords,snapshot?.boards],[D.rotationRecords,snapshot?.rotations]].map(([label,count])=>[label,number(count?.[0]),number(count?.[1])]));
   }
   async refreshData(){
     const hass=this.workspace.hass,connection=hass?.connection,user=hass?.user;
-    if(this.dataRequest||this.activeTab!=='data'||user?.is_admin!==true||!connection||connection.connected===false)return;
+    if(this.dataRequest||!storageTab(this.activeTab)||user?.is_admin!==true||!connection||connection.connected===false)return;
     const request={};this.dataRequest=request;
     const button=this.settings.q('[data-diagnostics-data-refresh]');button.disabled=true;
     const active=()=>this.dataRequest===request&&this.settings.dialog.open&&this.settings.pageName==='diagnostics'&&this.workspace.isConnected&&connection===this.workspace.hass?.connection&&connection.connected!==false&&user.id===this.workspace.hass?.user?.id&&this.workspace.hass.user.is_admin===true;
     this.drawData(null,D.dataLoading);
     try{
       const data=await hass.callWS({type:'vestahome/library',action:'storage_diagnostics'});
-      if(active())this.drawData(data);
+      if(active()){this.storageLoaded=true;this.drawData(data);}
     }catch{
       if(active())this.drawData(null,D.dataUnavailable);
     }finally{

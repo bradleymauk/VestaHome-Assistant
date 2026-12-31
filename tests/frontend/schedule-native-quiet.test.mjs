@@ -1,9 +1,10 @@
+import {noteBoardIdentity} from '../../custom_components/vestahome/frontend/note-board-settings.js';
 import test from 'node:test';
 import './library-session.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {SharedQuietHoursPanel} from '../../custom_components/vestahome/frontend/shared-quiet-hours-panel.js';
-import {ScheduleClient,SchedulePanel} from '../../custom_components/vestahome/frontend/schedule-panel.js';
+import {captureScheduleScope,ScheduleClient,SchedulePanel} from '../../custom_components/vestahome/frontend/schedule-panel.js';
 import {withRecordDom,recordNode} from './record-test-dom.mjs';
 
 function installation(document,id){
@@ -65,17 +66,21 @@ test('A virtual Note schedule has no authority to write Quiet Hours or claim its
   hass.loseReply=true;panel.enabled.checked=true;await panel.save();
   const pending=panel.client.pending;panel.close();
   const next=new ScheduleClient(()=>hass,new Set(['Blank']));
-  const view=Object.assign(Object.create(SchedulePanel.prototype),{client:next,noteScheduleScope:'virtual-boards',
+  const view=Object.assign(Object.create(SchedulePanel.prototype),{client:next,scheduleScope:captureScheduleScope(noteBoardIdentity()),
     scheduleReadCurrent:()=>()=>true,readSchedulePage:async()=>({entries:[]})});
-  assert.equal(view.originalUsesNoteScope,false);
+  assert.equal(view.recovery.journal,'installation');
   assert.deepEqual(view.schedulePending,pending);
   assert.equal(view.scheduleWriteBlocked,true);
-  const virtual={active:true,canSchedule:true},physical={...virtual,physicalTarget:{entry_id:'desk',product:'Note'}};
+  const virtual={active:true,canBrowse:true,snapshot:{visible:true}},physical={entry_id:'desk',product:'Note'};
   view.scheduledMode=true;
-  view.workspace={session:{canSchedule:true},entryId:'lobby',capabilities:{boards:[{entry_id:'lobby'}],note_boards:[physical.physicalTarget]}};
+  view.workspace={selectedBoard:{readiness:{schedule:true}},capabilities:{boards:[{entry_id:'lobby'},physical]}};
+  const select=note=>{
+    view.workspace.notePlayground=note===virtual?virtual:null;
+    view.workspace.entryId=note===virtual?noteBoardIdentity().entry_id:note?.entry_id??'lobby';
+    return view.canSubmitInline();
+  };
   for(const note of [virtual,physical,null]){
-    view.workspace.notePlayground=note;
-    assert.equal(view.canSubmitInline(note),false);
+    assert.equal(select(note),false);
     await view.createInline();
   }
   assert.equal(next.pendingNoteSchedule,null);
@@ -86,13 +91,13 @@ test('A virtual Note schedule has no authority to write Quiet Hours or claim its
   assert.deepEqual(commands.map(c=>c.op),['list','quiet','original','list']);
   assert.deepEqual(commands[2].request,pending);
   assert.equal(view.scheduleWriteBlocked,false);
-  for(const note of [virtual,physical,null])assert.equal(view.canSubmitInline(note),true);
+  for(const note of [virtual,physical,null])assert.equal(select(note),true);
   const original={request_id:crypto.randomUUID(),revision:4};
   next.noteOriginals.retain(next.noteCheckpointKey,original);
   assert.equal(view.schedulePending,original);
-  assert.equal(view.canSubmitInline(virtual),false);
-  assert.equal(view.canSubmitInline(physical),true);
-  assert.equal(view.canSubmitInline(null),true);
+  assert.equal(select(virtual),false);
+  assert.equal(select(physical),true);
+  assert.equal(select(null),true);
   assert.equal(next.pending,null);
 }));
 

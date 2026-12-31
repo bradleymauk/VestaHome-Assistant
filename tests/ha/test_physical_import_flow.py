@@ -1,7 +1,7 @@
 """Real HA native import flow/registry owners; isolated harness only, never installed HA."""
 
 import json
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
@@ -64,6 +64,7 @@ async def test_owner_import_saves_held_native_entry_and_existing_device_room_pro
         target=None,
         status="held",
     )
+    binding = AsyncMock()
     permit = reserve_flow(
         hass,
         lambda: None,
@@ -72,6 +73,7 @@ async def test_owner_import_saves_held_native_entry_and_existing_device_room_pro
             credential=dict(local_api_key="synthetic-source-key", enablement_token=None),
             receipt=receipt,
         ),
+        verify=binding,
     )
     context = dict(source=SOURCE_IMPORT, vestahome_import_permit=permit)
     assert "synthetic-source-key" not in json.dumps(context)
@@ -87,6 +89,7 @@ async def test_owner_import_saves_held_native_entry_and_existing_device_room_pro
     finally:
         release_flow(permit)
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    binding.assert_awaited_once()
     entry = result["result"]
     assert entry.data["api_key"] == "synthetic-source-key"
     assert "synthetic-source-key" not in repr(dict(entry.options))

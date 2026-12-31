@@ -1,12 +1,10 @@
 """Exact durable attribution evidence for disposable paired publication tests."""
 
 from custom_components.vestahome.domain.history import NOTE_HISTORY_TARGET
-from custom_components.vestahome.owned_merge_history import authors
 
 
 def saved_publications(history, attribution, publisher, saver):
-    state, rows = history.list_metadata()
-    recorded = authors(history.repository)
+    state, rows, recorded = history.read_projection()
     stamps = {
         (action, subject): actor
         for scope, action, subject, actor in attribution.snapshot() or ()

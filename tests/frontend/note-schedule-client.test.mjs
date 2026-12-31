@@ -33,7 +33,7 @@ test('reviewed virtual Note actions use the connected Schedule carrier and recov
       operation_id:operation,outcome:'committed',committed_generation:'5'}})};
   }};
   const client=new ScheduleClient(()=>hass,new Set(['Blank']));
-  const reviewed=await client.list({note:true});
+  const reviewed=await client.list({journal:'virtual-board'});
   const detail=await client.request({op:'get',id},{page:reviewed,current:()=>true});
   assert.deepEqual(detail.message,frame);
   assert.equal(reviewed.entries[0].author,'Alex');
@@ -41,7 +41,7 @@ test('reviewed virtual Note actions use the connected Schedule carrier and recov
   assert.deepEqual(reviewed.entries[0].last_saver,entry.last_saver);
   await assert.rejects(client.change({op:'delete',id,confirm:true,store_id:reviewed.store_id,
     generation:reviewed.generation,request_id:operation},{page:reviewed,current:()=>true}));
-  assert.equal((await client.reconcile({note:true,current:()=>true})).generation,5);
+  assert.equal((await client.reconcile({journal:'virtual-board',current:()=>true})).generation,5);
   assert.deepEqual(calls.map(([type,request])=>[type,request.op]),
     [['vestahome/library','policy'],['vestahome/library','schedules'],['vestahome/library','policy'],['vestahome/library','schedule_get'],
       ['vestahome/library','schedule_change'],['vestahome/library','schedule_original'],
@@ -64,12 +64,12 @@ test('Virtual Note Publish Now recovers the exact operation after restart withou
     return {payload:JSON.stringify({revision:5,receipt:{request_id:operation,revision:5}})};
   }};
   const client=new ScheduleClient(()=>hass,new Set(['Blank']));
-  const page=await client.list({note:true});
+  const page=await client.list({journal:'virtual-board'});
   const change={op:'publish_now',id,confirm:true,store_id:page.store_id,generation:4,revision:4,override_quiet:false,request_id:operation};
   await assert.rejects(client.change(change,{page:{...page,targets:[]}}));
   await assert.rejects(client.change(change,{page}));
   const reloaded=new ScheduleClient(()=>hass,new Set(['Blank']));
-  assert.deepEqual((await reloaded.reconcile({note:true})).entries,[]);
+  assert.deepEqual((await reloaded.reconcile({journal:'virtual-board'})).entries,[]);
   assert.equal(reloaded.pendingNoteSchedule,null);
   assert.deepEqual(calls,['list','publish_now','original','list']);
 });
@@ -92,12 +92,12 @@ test('Provisioning leaves a native Note receipt readable but refreshes only thro
       targets:[],time_zone:'UTC',policy_revision:'2'});
   }};
   const first=new ScheduleClient(()=>hass,new Set(['Blank']));
-  const page=await first.list({note:true});
+  const page=await first.list({journal:'virtual-board'});
   await assert.rejects(first.change({op:'delete',id,confirm:true,store_id:page.store_id,
     generation:page.generation,request_id:operation},{page}));
   const reloaded=new ScheduleClient(()=>hass,new Set(['Blank']));
-  await reloaded.list({note:true});
-  assert.equal((await reloaded.reconcile({note:true})).collection,collection);
+  await reloaded.list({journal:'virtual-board'});
+  assert.equal((await reloaded.reconcile({journal:'virtual-board'})).collection,collection);
   assert.equal(reloaded.pendingNoteSchedule,null);
   assert.deepEqual(calls.filter(([type])=>type==='vestahome/schedules').map(([,request])=>request.op),
     ['list','delete','original']);
@@ -115,21 +115,21 @@ test('Virtual Note Schedule retires a held list and rejects a lower generation f
     return Promise.resolve(envelope(revision));
   }};
   const client=new ScheduleClient(()=>hass,new Set(['Blank']));
-  const held=client.list({note:true});
+  const held=client.list({journal:'virtual-board'});
   await started.promise;
-  const displayed=await client.list({note:true});
+  const displayed=await client.list({journal:'virtual-board'});
   assert.equal(displayed.generation,2);
   assert.equal(await client.verifyScheduleDisplay(displayed,()=>true),true);
   release(envelope(1));
   await assert.rejects(held,{code:'connected_schedule_read_superseded'});
   revision=1;
-  await assert.rejects(client.list({note:true}),{code:'connected_schedule_read_superseded'});
+  await assert.rejects(client.list({journal:'virtual-board'}),{code:'connected_schedule_read_superseded'});
   hass.user={id:'another-admin',is_admin:true};
   assert.equal(await client.verifyScheduleDisplay(displayed,()=>true),false);
-  assert.equal((await client.list({note:true})).generation,1);
+  assert.equal((await client.list({journal:'virtual-board'})).generation,1);
   revision=0;
   client.disconnect();
-  assert.equal((await client.list({note:true})).generation,0);
+  assert.equal((await client.list({journal:'virtual-board'})).generation,0);
 });
 
 test('connected virtual Note Schedule rejects a list when the closing Library generation changes',async()=>{
@@ -147,9 +147,9 @@ test('connected virtual Note Schedule rejects a list when the closing Library ge
       target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,visible:true,time_zone:'UTC',policy_revision:'2'}})};
   }};
   const client=new ScheduleClient(()=>hass,new Set(['Blank']));
-  const reviewed=await client.list({note:true});
+  const reviewed=await client.list({journal:'virtual-board'});
   hold=true;
-  await assert.rejects(client.list({note:true}),{code:'schedule_projection_stale'});
+  await assert.rejects(client.list({journal:'virtual-board'}),{code:'schedule_projection_stale'});
   assert.equal(await client.verifyScheduleDisplay(reviewed,()=>true),true);
 });
 
@@ -166,12 +166,12 @@ test('connected virtual Note Schedule retires displayed rows on policy loss and 
     return {payload:JSON.stringify({version:2,result})};
   }};
   const client=new ScheduleClient(()=>hass,new Set(['Blank']));
-  const page=await client.list({note:true});
+  const page=await client.list({journal:'virtual-board'});
   assert.equal(await client.verifyScheduleDisplay(page,()=>true),true);
   policy_revision='3';
   assert.equal(await client.verifyScheduleDisplay(page,()=>true),false);
   connected=false;
-  await assert.rejects(client.list({note:true}));
+  await assert.rejects(client.list({journal:'virtual-board'}));
 });
 
 test('shared Schedule reads only reviewed Note frames and never retries an uncertain write',async()=>{
@@ -188,7 +188,7 @@ test('shared Schedule reads only reviewed Note frames and never retries an uncer
     return envelope(reply);
   }};
   const client=new ScheduleClient(()=>hass,new Set(['Blank']));
-  const page=await client.list({note:true,current:()=>current});
+  const page=await client.list({journal:'virtual-board',current:()=>current});
   assert.equal(page.targets[0].id,VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
   assert.equal(page.entries[0].state,'paused');
   const preview=client.request({op:'get',id},{page,current:()=>current});
@@ -204,7 +204,7 @@ test('shared Schedule reads only reviewed Note frames and never retries an uncer
   assert.deepEqual(updated.entries,[]);
   assert.deepEqual(calls.at(-1),{product:'Note',op:'delete',store_id:VIRTUAL_NOTE_SCHEDULE_STORE_ID,generation:'4',id,confirm:true,request_id:operation});
   reply=pageReply(4,[row]);
-  await assert.rejects(client.list({note:true}),{code:'connected_schedule_read_superseded'});
+  await assert.rejects(client.list({journal:'virtual-board'}),{code:'connected_schedule_read_superseded'});
   hass.callWS=async request=>{calls.push(JSON.parse(request.payload));throw new Error('lost reply');};
   await assert.rejects(client.change({op:'create',id,store_id:updated.store_id,generation:updated.generation,request_id:operation,definition:{target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,local:row.local,repeat:row.repeat,message:frame}},{page:updated,current:()=>current}));
   await assert.rejects(client.change({op:'create',id,store_id:updated.store_id,generation:updated.generation,request_id:operation,definition:{target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,local:row.local,repeat:row.repeat,message:frame}},{page:updated,current:()=>current}),{code:'schedule_action_pending'});
@@ -216,7 +216,7 @@ test('shared Schedule reads only reviewed Note frames and never retries an uncer
       ?{revision:7,receipt:{request_id:operation,revision:6}}
       :pageReply(7,[row]));
   };
-  assert.equal((await client.reconcile({note:true,current:()=>current})).generation,7);
+  assert.equal((await client.reconcile({journal:'virtual-board',current:()=>current})).generation,7);
   assert.deepEqual(calls.at(-2),{product:'Note',op:'original',store_id:VIRTUAL_NOTE_SCHEDULE_STORE_ID,operation});
   assert.deepEqual(calls.at(-1),{product:'Note',op:'list'});
   assert.equal(client.pendingNoteSchedule,null);
@@ -236,7 +236,8 @@ test('Schedule denies ineligible rows and entire stale selections before retaini
       await assert.rejects(client.change(payload,{page:{...page,entries:[{...first,...patch},second],...extra}}),
         {code:'invalid_schedule_response'});
       assert.equal(sends,0);
-      assert.equal(client.pendingOriginal(note),null);
+      assert.equal(client.pending,null);
+      assert.equal(client.pendingNoteSchedule,null);
     };
     for(const patch of [{state:'claimed'},{can_cancel:false},...(collection?[{can_cancel:undefined}]:[])])
       await denied(patch,{op:'delete',id,confirm:true});
@@ -265,18 +266,18 @@ test('Lost virtual Note Resume retains the exact original until the replacement 
     return {payload:JSON.stringify(reply)};
   }};
   const first=new ScheduleClient(()=>hass,new Set(['Blank']));
-  const page=await first.list({note:true});
+  const page=await first.list({journal:'virtual-board'});
   const resume={op:'resume',id,revision:4,store_id:page.store_id,generation:4,request_id:operation};
   await assert.rejects(first.change(resume,{page}),/lost after commit/);
   const restarted=new ScheduleClient(()=>hass,new Set(['Blank']));
   revision=6;
-  await restarted.list({note:true});
+  await restarted.list({journal:'virtual-board'});
   revision=5;
-  await assert.rejects(restarted.reconcile({note:true}),{code:'connected_schedule_read_superseded'});
+  await assert.rejects(restarted.reconcile({journal:'virtual-board'}),{code:'connected_schedule_read_superseded'});
   assert.equal(restarted.pendingNoteSchedule?.request_id,operation);
   await assert.rejects(restarted.change(resume,{page}),{code:'schedule_action_pending'});
   revision=6;
-  assert.equal((await restarted.reconcile({note:true})).entries[0].state,'active');
+  assert.equal((await restarted.reconcile({journal:'virtual-board'})).entries[0].state,'active');
   assert.equal(restarted.pendingNoteSchedule,null);
   assert.deepEqual(commands.map(command=>command.op),['list','resume','list','original','list','original','list']);
   for(const command of commands.filter(command=>command.op==='original'))
@@ -316,16 +317,16 @@ test('a reloaded checkpoint requires review of the latest page when the receipt 
     }};
     const current=()=>true;
     const first=new ScheduleClient(()=>hass,new Set(['Blank']));
-    const page=await first.list({note:true,current});
+    const page=await first.list({journal:'virtual-board',current});
     await assert.rejects(first.change({op:'delete',id,confirm:true,store_id:page.store_id,generation:page.generation,request_id:operation},{page,current}));
     const reloaded=new ScheduleClient(()=>hass,new Set(['Blank']));
-    const reviewed=await reloaded.reconcile({note:true,current});
+    const reviewed=await reloaded.reconcile({journal:'virtual-board',current});
     assert.equal(reviewed.originalMissing,operation);
     revision++;
-    const newer=await reloaded.reconcile({note:true,current,reviewed});
+    const newer=await reloaded.reconcile({journal:'virtual-board',current,reviewed});
     assert.equal(newer.generation,5);
     assert.ok(reloaded.pendingNoteSchedule);
-    await reloaded.reconcile({note:true,current,reviewed:newer});
+    await reloaded.reconcile({journal:'virtual-board',current,reviewed:newer});
     assert.equal(reloaded.pendingNoteSchedule,null);
     assert.deepEqual(requests,['list','delete','original','list','original','list','original','list']);
     assert.equal(memory.size,0);
@@ -350,12 +351,12 @@ test('virtual Note edit retains its original when the returned row does not matc
     return {payload:JSON.stringify(result)};
   }};
   const client=new ScheduleClient(()=>hass,new Set(['Blank']));
-  const reviewed=await client.list({note:true});
+  const reviewed=await client.list({journal:'virtual-board'});
   await assert.rejects(client.change({op:'edit',id,store_id:reviewed.store_id,generation:reviewed.generation,
     request_id:operation,definition:{target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,local,repeat:row.repeat,message:frame}},
     {page:reviewed}),{code:'schedule_action_pending'});
   assert.equal(client.pendingNoteSchedule.request_id,operation);
-  assert.equal((await client.reconcile({note:true,current:()=>true})).entries[0].local,local);
+  assert.equal((await client.reconcile({journal:'virtual-board',current:()=>true})).entries[0].local,local);
   assert.equal(client.pendingNoteSchedule,null);
   assert.deepEqual(calls,['list','edit','original','list']);
 });

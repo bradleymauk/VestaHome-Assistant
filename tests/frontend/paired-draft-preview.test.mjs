@@ -3,9 +3,6 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {applicationPreviewTimeline,boardTransitionOptions,Draft} from '../../custom_components/vestahome/frontend/editor.js';
 import {LibraryPanel} from '../../custom_components/vestahome/frontend/library-panel.js';
-import {LibraryClient} from '../../custom_components/vestahome/frontend/library-client.js';
-import {LibraryBoardPresentation} from '../../custom_components/vestahome/frontend/library-board-presentation.js';
-import {LibraryCategoryRail} from '../../custom_components/vestahome/frontend/library-category-rail.js';
 import {recordNode,withRecordDom} from './record-test-dom.mjs';
 
 const collection='11111111-1111-4111-8111-111111111111';
@@ -25,24 +22,11 @@ for(const product of ['Flagship','Note'])test(`A verified ${product} Library fra
   const transport={get:async key=>{assert.equal(key,id);return entry;},
     ownedPolicy:async()=>({collection,generation:'1',policy_revision:'1'})};
 
-  if(product==='Note'){
-    const library=new LibraryBoardPresentation(),rail=new LibraryCategoryRail({host:recordNode()});
-    library.bindTypedRecords(root,new LibraryClient(values,product),{},category,rail);
-    rail.activate(library.railSource);
-    Object.assign(library.client,transport);
-    library.previewRecord=entry;
-    library.rowBindings=new Map([[id,{row:recordNode(),record:entry,epoch:library.epoch}]]);
-    library.selected=new Set([id]);
-    library.reviewPage={collection,generation:'1',revision:'1'};
-    library.load=frame=>draft.load(frame,values);
-    await library.loadSelected();
-  }else{
-    const library=Object.create(LibraryPanel.prototype);
-    Object.assign(library,{library:root,selected:entry,view:'boards',client:transport,
+  const library=Object.create(LibraryPanel.prototype);
+  Object.assign(library,{library:root,selected:entry,view:'boards',client:{...transport,product:product==='Note'?product:null},
       pageScope:{category_id:category,generation:'1',authority:{collection,policy_revision:'1'}},
       workspace:{draft,values,edit:action=>action()},run:(_dialog,action)=>action(()=>{})});
-    await library.loadSelected();
-  }
+  await library.loadSelected();
 
   const target=bits.flat(),source=Array(target.length).fill('Blank');
   assert.deepEqual(draft.cells,target);

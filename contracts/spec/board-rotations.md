@@ -265,8 +265,9 @@ page or treats planned/uncertain occurrences as published content.
   data; never silently rename/delete them. A deliberate rename to a nonreserved
   name can resolve such a conflict. Rotation titles, History event titles,
   categories and physical device names do not reserve this name.
-- HA's authorized owned-v2 `rotation_blank_source` read takes only `version`,
-  `op`, and `collection`. Its exact result has `id`, `name`, `message`,
+- HA's authorized owned-v2 `rotation_blank_source` read requires `version`,
+  `op`, and `collection`. Optional `product` selects the logical frame shape
+  (`Flagship` by default, or `Note`). Its exact result has `id`, `name`, `message`,
   `immutable: true`, canonical decimal Library `generation`, and
   `excluded_source` (`null` or the exact active Color Field `id` and
   `category_id`). It has no ordinary catalog payload lookup or write. Recheck
@@ -393,6 +394,13 @@ discovery response that outlives a newer publication or settlement cannot
 restore the hold. Windows checks configured physical Note and Flagship targets
 even when their editors are closed. Recovery failures identify the failed phase
 in timing logs without recording target identities or payloads.
+
+On Windows the same execution checks apply before and after claiming each
+slot, including the first scheduled slot. A local Playground must still be
+visible when its slot settles. Checking visibility does not require loading
+the displayed frame. An acknowledged slot uses the destination's publication
+feedback settings on both products, including a virtual Note. A rejected or
+uncertain slot cannot show success.
 
 The executor skips an intended slot more than one minute late, matching the
 existing schedule lateness policy; it waits for the next boundary and never

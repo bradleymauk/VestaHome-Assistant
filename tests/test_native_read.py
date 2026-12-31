@@ -12,11 +12,15 @@ from types import SimpleNamespace as NS
 from typing import TypedDict
 from unittest.mock import AsyncMock, patch
 
-from custom_components.vestahome.board_settings_host import board_visibility_stamp
 from custom_components.vestahome.const import DOMAIN
 from custom_components.vestahome.domain.history import NOTE_HISTORY_TARGET
 from custom_components.vestahome.domain.library import LibraryError
-from custom_components.vestahome.native_read import NativeRead, NativeScopeChanged, calendar_events
+from custom_components.vestahome.native_read import (
+    NativeRead,
+    NativeScopeChanged,
+    calendar_events,
+    visibility_stamp,
+)
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 from tests.test_schedule_authority import production_body
 
@@ -49,7 +53,8 @@ def status_type():
         NativeScopeChanged=NativeScopeChanged,
         UpdateFailed=UpdateFailed,
         DOMAIN=DOMAIN,
-        board_visibility_stamp=board_visibility_stamp,
+        visibility_stamp=visibility_stamp,
+        NOTE_HISTORY_TARGET=NOTE_HISTORY_TARGET,
         callback=lambda function: function,
     )
     production_body(STATUS_SOURCE, "StatusProjection", namespace)
@@ -265,7 +270,9 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
         for note in (False, True):
             for status in (False, True):
                 rows, _ = await read.schedules(
-                    calendar=not status, virtual_note=note, active_for=("virtual",), status=status
+                    calendar=not status,
+                    active_for=(NOTE_HISTORY_TARGET if note else "virtual",),
+                    status=status,
                 )
                 self.assertEqual(rows, [])
         self.assertEqual(len(checks), 4)
@@ -425,18 +432,29 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
         state = dict(state="ready", entries=[rotation], note_entries=[board])
         owner.service._schedules.snapshot = lambda: state
         read = NativeRead(hass)
-        self.assertEqual(await read.note_schedule_status(), (True, (note, 1), None, True, None))
+        with patch.object(owner.service, "_read", wraps=owner.service._read) as worker:
+            primary, secondary = await asyncio.gather(
+                read.board_schedule_status("virtual"),
+                read.board_schedule_status(NOTE_HISTORY_TARGET),
+            )
+        worker.assert_awaited_once()
+        self.assertEqual(primary, (True, None, None, False, None))
+        self.assertEqual(secondary, (True, (note, 1), None, True, None))
         rotation.update(state="active", local="2100-01-01T12:00")
         self.assertEqual(
-            (await read.note_schedule_status())[2:],
+            (await read.board_schedule_status(NOTE_HISTORY_TARGET))[2:],
             (datetime(2100, 1, 1, 12, tzinfo=UTC), False, None),
         )
         with patch("custom_components.vestahome.native_read.datetime") as clock:
             start = datetime(2100, 1, 1, 12, tzinfo=UTC)
             clock.now.return_value = start + timedelta(seconds=15)
-            self.assertEqual((await read.note_schedule_status())[2:], (None, False, start))
+            self.assertEqual(
+                (await read.board_schedule_status(NOTE_HISTORY_TARGET))[2:], (None, False, start)
+            )
         rotation["ownership"] = {"private": True}
-        self.assertEqual((await read.note_schedule_status())[2:], (None, True, None))
+        self.assertEqual(
+            (await read.board_schedule_status(NOTE_HISTORY_TARGET))[2:], (None, True, None)
+        )
 
         async def changed(function):
             result = await self.worker(function)
@@ -445,10 +463,13 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
 
         owner.service._read = changed
         with self.assertRaises(NativeScopeChanged):
-            await read.note_schedule_status()
+            await read.board_schedule_status(NOTE_HISTORY_TARGET)
         note.native_schedule_visibility.return_value = False, 2
         owner.service._read = AsyncMock(side_effect=AssertionError("hidden Note read"))
-        self.assertEqual(await read.note_schedule_status(), (False, (note, 2), None, False, None))
+        self.assertEqual(
+            await read.board_schedule_status(NOTE_HISTORY_TARGET),
+            (False, (note, 2), None, False, None),
+        )
 
     async def test_status_wave_rejects_scope_retired_while_projecting(self):
         hass, owner, row = self.fixture()

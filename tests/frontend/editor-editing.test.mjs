@@ -14,13 +14,19 @@ test('Pinned shared Enter, clipboard and 25-entry undo vectors match actual Draf
 });
 
 test('Backspace clears current before moving left across a row; Delete advances; range keeps bounds',()=>{
-  for(const backward of [false,true]){
-    const d=new Draft(glyphs);d.cells[21]='A';d.cells[22]='B';d.select(22);const before=d.snapshot();
-    d.erase(backward);assert.equal(d.cells[21],'A');assert.equal(d.cells[22],'Blank');assert.equal(d.caret,backward?21:23);
-    d.history();assert.deepEqual(d.snapshot(),before);d.history(true);assert.equal(d.cells[22],'Blank');
+  for(const product of ['Note','Flagship'])for(const backward of [false,true]){
+    const d=new Draft(glyphs,product),start=d.columns;
+    d.cells[start-1]='A';d.cells[start]='B';d.select(start);const before=d.snapshot();
+    d.erase(backward);assert.equal(d.cells[start-1],'A');assert.equal(d.cells[start],'Blank');
+    assert.equal(d.caret,start+(backward?-1:1));
+    d.history();assert.deepEqual(d.snapshot(),before);d.history(true);assert.equal(d.cells[start],'Blank');
+    const last=d.cellCount-1,corner=last-d.columns-2;
+    d.cells.fill('A');d.select(last);d.select(corner,true);const selected=d.snapshot();
+    d.erase(backward);
+    assert.equal(d.caret,corner);assert.equal(d.anchor,last);assert.equal(d.indices().length,6);
+    assert.ok(d.indices().every(i=>d.cells[i]==='Blank'));assert.equal(d.cells[corner-1],'A');
+    d.history();assert.deepEqual(d.snapshot(),selected);
   }
-  const d=new Draft(glyphs);d.cells.fill('A');d.select(47);d.select(23,true);d.erase(true);
-  assert.equal(d.caret,23);assert.equal(d.anchor,47);assert.equal(d.indices().length,6);assert.ok(d.indices().every(i=>d.cells[i]==='Blank'));
 });
 
 test('Shift colors fill single/range; CapsLock text is not a color; Heart requires explicit capability',()=>{
@@ -34,7 +40,7 @@ test('Shift colors fill single/range; CapsLock text is not a color; Heart requir
 
 test('Final cell, unsupported direct typing and Enter exhaustion stay quiet without an unusable caret',()=>{
   const d=new Draft(glyphs);d.select(131);d.type('A');assert.equal(d.caret,131);assert.equal(d.exhausted,true);
-  const before=d.snapshot();d.type('B');d.erase(true);d.nextRow();assert.deepEqual(d.snapshot(),before);
+  const before=d.snapshot();d.type('B');d.erase();d.nextRow();assert.deepEqual(d.snapshot(),before);
   d.paint('Red');assert.equal(d.cells[131],'Red');d.select(0);const selected=d.snapshot();d.type('_');assert.deepEqual(d.snapshot(),selected);
   assert.throws(()=>d.paste('_',values),/Unsupported character/);
   d.select(25);d.nextRow();assert.equal(d.caret,44);assert.equal(d.anchor,44);

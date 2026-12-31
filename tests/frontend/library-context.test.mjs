@@ -110,8 +110,12 @@ test('Graphic solid colors use admitted order, readable tooltips and selection; 
 
 test('Deleted multi-selection revalidates the pointed item/page without mutation and refuses stale reads',()=>withDocument(async()=>{
   const {value,item}=fixture();value.view='deleted';item.hidden=true;const other={...item,id:'second'};value.pageEntries=[item,other];value.client.get=async id=>id===item.id?item:other;
-  await value.selectDeletedItem(item);assert.deepEqual([...value.deletedSelection],[item.id]);await value.selectDeletedItem(other,{ctrlKey:true});assert.deepEqual([...value.deletedSelection],[item.id,other.id]);assert.equal(value.selected,other);assert.deepEqual(value.events,['preview','preview']);
-  value.client.page=async()=>({generation:'10'});await assert.rejects(value.selectDeletedItem(item),{code:'stale_generation'});assert.equal(value.selected,null);assert.equal(value.deletedSelection.size,0);
+  value.pageScope.authority={collection:'library',policy_revision:'1'};value.client.owned=true;
+  await value.selectDeletedItem(item);assert.deepEqual([...value.deletedSelection],[item.id]);assert.equal(value.selected,item);
+  await value.selectDeletedItem(other,{ctrlKey:true});assert.deepEqual([...value.deletedSelection],[item.id,other.id]);assert.equal(value.selected,null);
+  value.client.ownedPolicy=async()=>({...value.pageScope.authority,generation:'10'});
+  let refreshed=false;value.refreshOwnedLibrary=async()=>{refreshed=true;value.clearSelection();};
+  await value.selectDeletedItem(item);assert.equal(refreshed,true);assert.equal(value.selected,null);
   value.client.unresolved=true;await value.selectDeletedItem(item);assert.equal(value.selected,null);
 }));
 
@@ -170,7 +174,7 @@ function fixture(kind='item') {
   const value=Object.create(LibraryPanel.prototype),row=node('button'),library=node('dialog'),shadow=node(),viewport=node(),detail=node(),error=node();
   viewport.innerWidth=1000;viewport.innerHeight=700;library.open=true;library.append(row);row.dataset[kind==='item'?'item':'categoryId']=kind==='item'?'original':'category';row.shadow=shadow;
   const category={id:'category',revision:'2',name:'Birthday'},item={id:'original',revision:'3',name:'Candle',is_original:true,category_id:'category',hidden:false,purged:false,message:{synthetic:true}};
-  Object.assign(value,{workspace:{isConnected:true,shadowRoot:shadow,ownerDocument:{defaultView:viewport}},library,view:'boards',epoch:1,librarySession:2,savedId:'saved',working:false,railReady:true,pageScope:{generation:'9',category_id:'category'},categoryPage:{generation:'9',entries:[category]},pageEntries:[item],selected:{id:'old'},client:{unresolved:false,get:async(id,op)=>op==='get_category'?category:item,page:async()=>({generation:'9',entries:[]})},events:[]});
+  Object.assign(value,{workspace:{isConnected:true,shadowRoot:shadow,ownerDocument:{defaultView:viewport}},library,view:'boards',epoch:1,librarySession:2,savedId:'saved',working:false,railReady:true,pageScope:{generation:'9',category_id:'category'},categoryPage:{generation:'9',entries:[category]},pageEntries:[item],selected:{id:'old'},client:{boardDetails:async entries=>entries.map(entry=>({...entry,trashed:false})),ownedPolicy:async()=>({collection:'library',policy_revision:'1',generation:'9'}),unresolved:false,get:async(id,op)=>op==='get_category'?category:item,page:async()=>({generation:'9',entries:[]})},events:[]});
   library.querySelector=selector=>selector==='[data-detail]'?detail:error;library.querySelectorAll=()=>[row];
   value.run=async(_dialog,operation)=>operation(()=>{});value.board=()=>value.events.push('preview');value.clearSelection=()=>{value.selected=null;value.savedSelection=new Set();value.deletedSelection=new Set();value.savedAnchor=value.deletedAnchor=null;};value.buttons=()=>{};value.clearDrag=()=>{};
   value.client.originalReview=async()=>({generation:'11',overlay_revision:'3',target_id:'replacement'});
@@ -179,20 +183,17 @@ function fixture(kind='item') {
   value.installLibraryContext();return {value,row,library,shadow,viewport,item,category};
 }
 
-test('Note keeps its Save draft when the shared category command refreshes the catalog',()=>withDocument(async()=>{
+for(const product of ['Note','Flagship'])test(product+' keeps its Save draft after a shared category command',()=>withDocument(async()=>{
   const {value}=fixture('category'),picker=node('select'),parent=node('dialog'),child=node('dialog');
   parent.open=child.open=true;
   parent.querySelector=()=>picker;
-  const draft={epoch:3,message:{retained:true},records:{epoch:3}};
-  const selected=[];
-  Object.assign(value,{save:parent,categoryParent:parent,categoryCreate:child,capture:draft,noteLibraryOpener:{},
-    boardPresentation:draft.records,refreshCategory:async(_valid,id)=>{assert.equal(id,'new');value.boardPresentation.epoch++;},
-    loadNoteSaveCategories:(select,id)=>{assert.equal(select,picker);selected.push(id);}});
+  picker.options=[{value:'new'}];
+  const draft={message:{retained:true},client:{product}};
+  Object.assign(value,{save:parent,categoryParent:parent,categoryCreate:child,capture:draft,
+    categories:async dialog=>{assert.equal(dialog,parent);assert.equal(picker.value,'new');}});
+  value.client.get=async id=>({id,name:'New'});
   await value.finishCategoryCreation({references:[{id:'new',revision:'1'}]},()=>{});
-  assert.deepEqual(selected,['new']);
   assert.equal(value.capture,draft);
-  assert.equal(draft.epoch,4);
-  assert.equal(value.focusAfterElement,picker);
   assert.equal(child.open,false);
   assert.equal(parent.open,true);
 }));
@@ -205,11 +206,16 @@ test('Note uses the shared category commands with exact review and keeps mixed d
     if(!nodes.has(selector))nodes.set(selector,node());
     return nodes.get(selector);
   };return target;};
-  Object.assign(value,{view:'saved',noteLibraryOpener:row,
+  value.pageScope.authority={collection:'catalog',policy_revision:'2'};
+  Object.assign(value,{view:'saved',
     categoryCreate:dialog(),categoryEdit:dialog(),categoryDelete:dialog(),show:target=>target.showModal(),
     refreshCategoryNameFeedback:()=>false,rotation:{active:false},
-    boardPresentation:{epoch:1,category:category.id,reviewPage:{collection:'catalog',generation:'9',revision:'2',connection:1},
-      categoryProjection:{generation:'9',entries},client:{generation:1},refresh:async(...args)=>refreshed.push(args)}});
+    categoryPage:{generation:'9',entries},refreshCategory:async(...args)=>refreshed.push(args)});
+  value.client.product='Note';
+  const read=value.client.get,query=value.library.querySelector.bind(value.library);
+  const created={id:'new',name:'New'},select={options:[{value:created.id}],value:''};
+  value.client.get=async(id,op)=>id==='new'?created:read(id,op);
+  value.library.querySelector=key=>key==='[data-category]'?select:query(key);
   Object.assign(value.client,{owned:true,ownedPolicy:async()=>({collection:'catalog',generation:'9',policy_revision:'2',manage_categories:true}),
     page:async op=>({generation:'9',entries:op==='page_categories'?entries:[],next_cursor:null})});
   value.mutation=async(command,args,valid,options)=>{
@@ -243,7 +249,7 @@ test('Note uses the shared category commands with exact review and keeps mixed d
 
   await value.doubleClickCategory(row);
   assert.ok(value.inlineCategory);
-  value.boardPresentation.epoch++;
+  value.pageScope={...value.pageScope};
   await assert.rejects(value.saveInlineCategory(),{code:'stale_generation'});
   assert.equal(actions.length,3);
 }));
@@ -254,11 +260,7 @@ for(const product of ['Note','Flagship'])test(`${product} category rename rechec
     const policy={collection:'catalog',generation:'9',policy_revision:'2',manage_categories:true};
     value.view='saved';
     value.pageScope.authority={collection:'catalog',policy_revision:'2'};
-    if(product==='Note'){
-      value.noteLibraryOpener=row;
-      value.boardPresentation={epoch:1,category:category.id,reviewPage:{collection:'catalog',generation:'9',revision:'2',connection:1},
-        categoryProjection:value.categoryPage,client:{generation:1}};
-    }
+    value.client.product=product==='Note'?product:null;
     Object.assign(value.client,{owned:true,ownedPolicy:async()=>policy});
     value.refreshCategory=async()=>calls.push('refresh');
     value.mutation=async(command,args,valid,options)=>{
@@ -277,8 +279,7 @@ for(const product of ['Note','Flagship'])test(`${product} category rename rechec
     if(change==='policy')policy.policy_revision='3';
     if(change==='generation')policy.generation='10';
     if(change==='rail'){
-      if(value.noteLibraryOpener)value.boardPresentation.categoryProjection={...value.categoryPage};
-      else value.categoryPage={...value.categoryPage};
+      value.categoryPage={...value.categoryPage};
     }
     if(change==='none')await value.saveInlineCategory();
     else await assert.rejects(value.saveInlineCategory(),{code:['permission','policy'].includes(change)?'connected_unauthorized':'stale_generation'});
@@ -311,12 +312,15 @@ test('Right-click reads/selects the actual original without mutation; Delete use
 }));
 
 test('Category menu generation probe accepts an actual zero-position cursor through the real client codec',()=>withDocument(async()=>{
-  for(const catalog of [false,true]){
+  {
     const {value,row}=fixture('category'),client=new LibraryClient(new Set(['Blank'])),id='00000000-0000-4000-8000-000000000001',calls=[];
     client.connect({connection:{},callWS:async request=>{
-      const query=JSON.parse(request.payload);calls.push(query);assert.equal(query.op,'page_categories');assert.equal(query.limit,1);
-      return {payload:JSON.stringify({generation:'9',entries:[{id,name:'First category',revision:'1',category_id:null}],next_cursor:{collection_id:id,generation:'9',scope:[(catalog?'catalog-':'')+'categories',null,false],position:'0',identity:id}})};
-    }});client.catalog=catalog;
+      const query=JSON.parse(request.payload);calls.push(query);assert.equal(query.op,'categories');assert.equal(query.limit,1);
+      const counts={active:'0',deleted:'0',saved_active:'0',saved_deleted:'0'};
+      return {payload:JSON.stringify({version:2,result:{product:'Flagship',generation:'9',counts,
+        entries:[{id,name:'First category',revision:'1',category_id:null,active_count:'0',deleted_count:'0'}],
+        next_cursor:{collection_id:id,generation:'9',scope:['catalog-categories',null,false,'Flagship'],position:'0',identity:id}}})};
+    }});client.catalog=client.owned=true;
     value.client.page=(...args)=>client.page(...args);
     await value.openLibraryContext(row);
     assert.equal(value.contextMenu.open,true);assert.deepEqual(value.contextChoices.children.map(button=>button.textContent),['edit','delete']);assert.equal(calls.length,1);assert.deepEqual(value.events,[]);

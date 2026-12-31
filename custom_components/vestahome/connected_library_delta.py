@@ -342,13 +342,22 @@ def project_category_edit(
     receipt,
     command,
     arguments,
-    isolated,
+    members,
     rotation_counts=None,
 ):
     if command == "rename_category":
         return project_category(catalog, access, collection, generation, receipt, creation=False)
-    if command == "delete_category" and (not isolated or not 0 <= receipt.affected <= 32):
-        return None
+    if command == "delete_category":
+        # A product page cannot reconstruct other products' moves or overlay changes.
+        if (
+            arguments.get("disposition") != "keep"
+            or receipt.affected != len(members.saved)
+            or receipt.affected > 32
+            or members.assigned
+            or members.linked
+            or any(product != catalog.records.product_scope for product in members.saved.values())
+        ):
+            return None
     if command == "rotation_delete_category" and (
         rotation_counts is None or sum(rotation_counts) > 32
     ):
@@ -380,13 +389,6 @@ def project_category_edit(
 
 def retain_peer_change(catalog, token, command, arguments, receipt, *, isolated):
     product = catalog.records.product_scope
-    if product == "Note" and command not in ROTATION_CHANGES | {
-        "edit",
-        "move",
-        "rename",
-        "set_tags",
-    }:
-        return None
     if command not in COMMANDS | ROTATION_CHANGES | {
         "add_category",
         "rename",
@@ -608,7 +610,13 @@ def peer_delta(repository, catalog, access, request):
             edits = _peer_board_edits(catalog, access, identities)
             if "users_only" in request:
                 edit_counts = _peer_board_counts(catalog, access, request)
-        elif product == "Note" and identities and renamed is None:
+        elif (
+            request.get("compact_moves")
+            and identities
+            and renamed is None
+            and not commands.intersection({"create", "copy", "overwrite"})
+        ):
+            # Never substitute full frames for an unprovable metadata-only interval.
             return _decline_peer("projection_unverified")
         entries = (
             []

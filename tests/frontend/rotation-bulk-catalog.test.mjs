@@ -17,7 +17,7 @@ async function fixture(document,count,command='restore',product=null){
   await f.initialize();await f.view.selectSection('rotations');
   f.owner.pageScope={generation:'100',authority:{collection:f.collection,policy_revision:'4'},category_id:null,trashed:command!=='delete',recent:true,users_only:command==='delete'};
   f.owner.categoryPage={generation:'100',entries:[],counts:{active:'7',deleted:'8'}};
-  f.owner.itemNext={collection_id:f.collection,generation:'100',scope:[command==='delete'?'catalog-user-items-recent':'catalog-items-recent',null,command!=='delete'],position:'5',identity:f.root};
+  f.owner.itemNext={collection_id:f.collection,generation:'100',scope:[command==='delete'?'catalog-user-items-recent':'catalog-items-recent',null,command!=='delete','Flagship'],position:'5',identity:f.root};
   f.owner.watchOwnedLibrary();
   f.view.selection=new Set(f.view.filtered().slice(0,count).map(row=>row.id));f.state.requests=[];f.view.list.scrollTop=420;
   return f;

@@ -205,7 +205,7 @@ class RotationPublication:
             return await self.original(access, request, admission)
         if op == "rotation_publish_pending":
             run = await self.owner.call(self.owner.store.active, UUID(request["target"]))
-            await self.finish_original_read(access, request, admission)
+            await self.verify_binding(access, request, admission)
             if run is None or run.status != RunStatus.UNCERTAIN:
                 return None
             expected = (
@@ -229,18 +229,17 @@ class RotationPublication:
         ):
             raise LibraryError("connected_unauthorized")
         self.context.expire_prepared(row, receipt)
+        if receipt["state"] == "prepared":
+            self.context.check(row, admission)
+            requires_confirmation = receipt["quiet_blocked"] or receipt["active_run"] is not None
+            if requires_confirmation and not request["confirmed"]:
+                raise LibraryError("publication_confirmation_required")
+        await self.verify_binding(access, request, admission)
+        # Another caller may have consumed the permit during the worker read.
+        self.context.expire_prepared(row, receipt)
         if receipt["state"] != "prepared":
             return dict(receipt)
         self.context.check(row, admission)
-        if (receipt["quiet_blocked"] or receipt["active_run"] is not None) and not request[
-            "confirmed"
-        ]:
-            raise LibraryError("publication_confirmation_required")
-        self.current(access, request, admission)
-        await self.owner.call(access.check)
-        self.context.check(row, admission)
-        if receipt["state"] != "prepared":
-            return dict(receipt)
         receipt["state"] = row["receipt"]["state"] = "publishing"
         consent = QuietHoursConsent.manual(receipt["quiet_blocked"] and request["confirmed"])
         task = asyncio.create_task(
@@ -272,6 +271,7 @@ class RotationPublication:
                 if receipt["fingerprint"] != fingerprint:
                     raise LibraryError("invalid_publication")
                 self.context.expire_prepared(row, receipt)
+                await self.verify_binding(access, request, admission)
                 return dict(receipt)
         # A durable original, including an archived payload, is never a new start.
         original, archived = await self.owner.call(
@@ -334,8 +334,8 @@ class RotationPublication:
             active_run=str(active.id) if active is not None and not own else None,
             first_acknowledged=False,
         )
+        await self.verify_binding(access, request, admission)
         self.context.check(row, admission)
-        self.current(access, request, admission)
         self.plans[prepared["permit"]] = dict(
             context=row,
             receipt=receipt,
@@ -434,11 +434,11 @@ class RotationPublication:
                     task = plan["context"].get("task")
                     if task is not None and not task.done():
                         raise LibraryError("publication_in_progress")
-                await self.finish_original_read(access, request, admission)
+                await self.verify_binding(access, request, admission)
                 return None
             self.owned(access, run.group, request["collection"])
             result = self._present_run_original(run, request["collection"])
-        await self.finish_original_read(access, request, admission)
+        await self.verify_binding(access, request, admission)
         return result
 
     @staticmethod
@@ -454,8 +454,10 @@ class RotationPublication:
             acknowledged_slots=sum(slot.outcome == SlotOutcome.PUBLISHED for slot in run.slots),
         )
 
-    async def finish_original_read(self, access, request, admission):
-        await self.owner.call(access.check)
+    async def verify_binding(self, access, request, admission):
+        await self.context.check_collection(
+            access, request, read=True, mismatch="connected_library_changed"
+        )
         self.current(access, request, admission)
 
     async def acknowledge(self, access, request, admission, fence):

@@ -101,11 +101,21 @@ class ScheduleHardeningTests(unittest.TestCase):
             with self.assertRaises(sqlite3.IntegrityError):
                 connection.execute(
                     """INSERT INTO schedule_occurrences
-                         SELECT id,position,?,local_time,occurrence_state,content_kind,definition_id,payload,digest
+                         SELECT id,position,'target',?,local_time,occurrence_state,content_kind,definition_id,payload,digest
                          FROM schedule_occurrences WHERE id=?""",
                     (VIRTUAL_NOTE_PLAYBACK_TARGET_ID, request["id"]),
                 )
         self.assertEqual(self.store.snapshot(), before)
+
+    def test_scope_cannot_be_reclassified_behind_metadata_or_reopen(self):
+        request = self.create()
+        with closing(sqlite3.connect(self.store.path, autocommit=True)) as connection:
+            connection.execute(
+                "UPDATE schedule_occurrences SET journal_scope='target' WHERE id=?",
+                (request["id"],),
+            )
+        with self.assertRaisesRegex(ScheduleError, "invalid_schedule_store"):
+            self.store.read_entries_metadata()
 
     def test_interrupted_schedule_enable_keeps_history_and_can_retry(self):
         history = HistoryInstallation(self.root / "fresh-publication.sqlite3")
@@ -240,6 +250,8 @@ class ScheduleHardeningTests(unittest.TestCase):
             self.store.read_snapshot(entry=first["id"])
 
     def test_indexed_due_candidates_keep_ledger_order_and_future_claims(self):
+        from custom_components.vestahome.schedule_rows import due_occurrences
+
         first = self.create()
         future = request(
             self.store.snapshot(),
@@ -255,6 +267,18 @@ class ScheduleHardeningTests(unittest.TestCase):
         )
         self.store.mutate(later, NOW, "UTC")
         now = datetime(2026, 10, 19, 12, 1, tzinfo=UTC)
+        # Exercise the production SQL. Both sizes of frame above belong to
+        # the executor. Neither should appear in the target journal.
+        with closing(sqlite3.connect(self.store.path, autocommit=True)) as db:
+            for scope, expected in (("executor", [first["id"]]), ("target", [])):
+                statements = []
+                db.set_trace_callback(statements.append)
+                found = due_occurrences(db, "main", before="2026-10-19T12:01", scope=scope)
+                db.set_trace_callback(None)
+                self.assertEqual([row[0] for row in found], expected)
+                (query,) = statements
+                plan = [row[-1] for row in db.execute("EXPLAIN QUERY PLAN " + query)]
+                self.assertEqual(sum("USING INDEX schedule_due" in step for step in plan), 2, plan)
         self.assertEqual([row["id"] for row in self.store.read_due(now)["entries"]], [first["id"]])
         self.store.claim(future["id"], 1)
         candidates = ScheduleStore(self.store.path).read_due(now)["entries"]

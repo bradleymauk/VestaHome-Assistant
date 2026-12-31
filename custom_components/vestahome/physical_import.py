@@ -5,12 +5,12 @@ from dataclasses import dataclass
 from functools import partial
 from uuid import UUID, uuid4, uuid5
 
-from .connected_settings_policy import SettingsFence
 from .domain.board_settings import BoardSettingsError
 from .domain.hardware_identity import identity_key
 from .domain.library import LibraryError, _identity
 from .native_board_configuration import (
     NativeBoardConfiguration,
+    NativeSettingsFence,
     configuration_admission,
     digest,
     native_healthy,
@@ -34,14 +34,15 @@ class _FlowInput:
     hass: object
     admission: object
     payload: dict
+    verify: object
 
 
-def reserve_flow(hass, admission, payload):
+def reserve_flow(hass, admission, payload, *, verify):
     """Keep secrets/callbacks out of HA's JSON-visible flow context."""
     if len(_FLOW_INPUTS) >= 32:
         raise LibraryError("physical_import_limit")
     permit = str(uuid4())
-    _FLOW_INPUTS[permit] = _FlowInput(hass, admission, payload)
+    _FLOW_INPUTS[permit] = _FlowInput(hass, admission, payload, verify)
     return permit
 
 
@@ -203,9 +204,10 @@ class PhysicalBoardImport(NativeBoardConfiguration):
 
     async def _request(self, access, request, admission, fence, register_check, trace):
         admission = configuration_admission(self.library, access, admission, register_check)
+        fence = NativeSettingsFence(self.library.connected_library, access, request, fence)
         if access.actor.controller:
             raise LibraryError("physical_import_unavailable")
-        shared, rooms = await self.state(access, request, admission)
+        shared, rooms = await self.state(fence, admission)
         trace.phase = "original"
         found = self.find(access, request)
         if found is not None and request["op"] != "physical_board_import_original":
@@ -214,7 +216,7 @@ class PhysicalBoardImport(NativeBoardConfiguration):
             if found[1]["fingerprint"] != digest(request["profile"]):
                 raise LibraryError("physical_import_operation_mismatch")
         if found is not None or request["op"] == "physical_board_import_original":
-            result = await self.original(access, request, admission, register_check, found)
+            result = await self.original(fence, request, admission, register_check, found)
             return ready_delivery(self.native, result, register_check)
         trace.phase = "native_health"
         if not await native_healthy(self.native, admission):
@@ -223,8 +225,7 @@ class PhysicalBoardImport(NativeBoardConfiguration):
         reviewed = self.review(access, request, shared, rooms)
         if request["op"] == "physical_board_import_review":
             epoch = self.library.shared_settings.host.execution_epoch
-            await self.library.connected_library._call(access.check)
-            admission()
+            await fence.verify(admission)
             if (
                 epoch != self.library.shared_settings.host.execution_epoch
                 or self.review(
@@ -264,8 +265,10 @@ class PhysicalBoardImport(NativeBoardConfiguration):
             # read may have acquired native management during that handoff.
             trace.phase = "delivery_verification"
             result = await self.original(
-                access, request, admission, register_check, self.find(access, request)
+                fence, request, admission, register_check, self.find(access, request)
             )
+        else:
+            await fence.verify(admission)
         return ready_delivery(self.native, result, register_check)
 
     async def commit(
@@ -273,8 +276,9 @@ class PhysicalBoardImport(NativeBoardConfiguration):
     ):
         trace.phase = "commit_review"
         library, profile = self.library, request["profile"]
-        host, loader = library.connected_library, library.connected_board_settings
-        current, rooms = await self.state(access, request, admission)
+        loader = library.connected_board_settings
+        current, rooms = await self.state(fence, admission)
+        await fence.verify(admission)
         if current != shared or self.review(access, request, current, rooms) != reviewed:
             raise LibraryError("shared_board_registry_changed")
         receipt = dict(
@@ -300,7 +304,7 @@ class PhysicalBoardImport(NativeBoardConfiguration):
                 ):
                     raise LibraryError("shared_board_registry_changed")
 
-            entry = await self.create_native(request, receipt, creating)
+            entry = await self.create_native(request, receipt, creating, fence)
         else:
             entry = next(
                 entry
@@ -313,8 +317,7 @@ class PhysicalBoardImport(NativeBoardConfiguration):
         # Failures retain that explicit hold and never replay the creation.
         try:
             trace.phase = "registration"
-            await host._call(access.check)
-            admission()
+            await fence.verify(admission)
             if reviewed["mode"] == "create":
                 from .board_native import apply_initial_settings
 
@@ -363,7 +366,7 @@ class PhysicalBoardImport(NativeBoardConfiguration):
                         settings.zones | {shared.document()["quiet_hours"]["time_zone"]},
                         request["operation"],
                         "boards_" + access.actor.digest.hex(),
-                        SettingsFence(access, fence),
+                        fence,
                         credential=request["credential"] if reviewed["mode"] == "create" else None,
                     ),
                     admission,
@@ -375,8 +378,7 @@ class PhysicalBoardImport(NativeBoardConfiguration):
                 )
             receipt = receipt | dict(target=target)
             self.save_receipt(entry, receipt)
-            await host._call(access.check)
-            admission()
+            await fence.verify(admission)
             if reviewed["mode"] == "create":
                 options = dict(entry.options)
                 options.pop(PENDING, None)
@@ -388,8 +390,7 @@ class PhysicalBoardImport(NativeBoardConfiguration):
             coordinator = ready_target(self, entry, target, product)
             if coordinator is None:
                 raise LibraryError("physical_import_unavailable")
-            await host._call(access.check)
-            admission()
+            await fence.verify(admission)
             if ready_target(self, entry, target, product) is not coordinator:
                 raise LibraryError("physical_import_unavailable")
             self.save_receipt(entry, receipt | dict(status="ready"))
@@ -439,12 +440,13 @@ class PhysicalBoardImport(NativeBoardConfiguration):
 
         await owner.run_management(seal, current)
 
-    async def create_native(self, request, receipt, admission):
+    async def create_native(self, request, receipt, admission, fence):
         manager = self.native.hass.config_entries
         permit = reserve_flow(
             self.native.hass,
             admission,
             dict(profile=request["profile"], credential=request["credential"], receipt=receipt),
+            verify=fence.verify,
         )
         try:
             result = await manager.flow.async_init(

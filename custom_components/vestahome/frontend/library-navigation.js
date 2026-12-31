@@ -106,13 +106,6 @@ export function libraryCarouselScrollTarget(list,direction) {
 
 // Owns navigation admission and scope-bound continuations. The client/payload,
 // collection storage and mutation owners remain behind explicit callbacks.
-export function libraryListPageDirection(event,list){
-  if(!event.deltaY||event.ctrlKey||event.shiftKey)return 0;
-  const direction=Math.sign(event.deltaY);
-  const atEdge=direction<0?list.scrollTop<=1:list.scrollHeight-list.clientHeight-list.scrollTop<=1;
-  return atEdge?direction:0;
-}
-
 export class LibraryNavigation {
   constructor(api) {this.api=api;}
   get carouselBlocked(){return this.api.carouselBlocked??(this.api.working||this.api.unresolved);}
@@ -192,8 +185,6 @@ export class LibraryNavigation {
     return adapter.navigate(direction);
   }
   observeBoardScroll(){
-    const window=this.api.boardWindow?.();
-    if(window)return window.observe();
     this.api.syncCarouselButtons();
     return this.api.observeBoards();
   }
@@ -217,8 +208,6 @@ export class LibraryNavigation {
     if(window.canPage(direction))return window.navigate(direction,{selectEdge:true,selectionOffset:direction<0?-1:0});
   }
   navigationWindow(){
-    const window=this.api.boardWindow?.();
-    if(window)return window;
     const {view}=this.api;
     if(view==='boards')return {view,blocked:this.carouselBlocked||this.api.dragging||!this.api.galleryReady,
       entries:this.api.entries,jump:key=>this.api.jumpCarousel?.(key),focus:id=>this.api.focusCarouselIdentity(id),
@@ -227,10 +216,7 @@ export class LibraryNavigation {
         return offset>=0&&offset<this.api.entries.length||Boolean(direction<0?this.api.itemPrevious:this.api.itemNext);
       },
       navigate:(direction,options)=>this.api.moveCarousel?this.api.moveCarousel(direction,options):this.navigateLibraryCarousel(direction,options)};
-    return {view,continuous:this.api.continuous,observe:()=>this.api.observeBoards(),
-      blocked:this.api.working||this.api.unresolved||this.api.dragging||this.api.modalOpen||this.api.hasInlineEditor||!this.api.pageScope,
-      canPage:direction=>Boolean(direction<0?this.api.itemPrevious:this.api.itemNext),
-      navigate:direction=>this.navigateLibraryPage(direction,{fromScroll:true})};
+    return {view,continuous:this.api.continuous,observe:()=>this.api.observeBoards()};
   }
   async jumpLibraryCarousel(key) {
     if(this.carouselBlocked||this.api.dragging||this.api.view!=='boards'||!this.api.galleryReady||!this.api.pageScope||!['Home','End'].includes(key))return;
@@ -266,49 +252,17 @@ export class LibraryNavigation {
   }
 
   scrollLibraryList(event,adapter=this.navigationWindow()) {
-    if(adapter.continuous){if(event.deltaY>0)return adapter.observe();return;}
-    if(!['saved','deleted'].includes(adapter.view)||adapter.blocked)return;
-    const direction=libraryListPageDirection(event,q(this.api.surface,'[data-items]'));
-    if(!direction||!adapter.canPage(direction))return;
-    event.preventDefault();
-    return adapter.navigate(direction);
+    if(adapter.continuous&&event.deltaY>0)return adapter.observe();
   }
-  navigateLibraryPage(direction,{selectionOffset=null,fromScroll=false,modifiers={}}={}) {
-    if(this.api.working||this.api.unresolved||this.api.dragging||!this.api.surface.open||!this.api.connected||!this.api.pageScope||!['boards','saved','deleted'].includes(this.api.view)||![-1,1].includes(direction))return;
+  navigateLibraryPage(direction,{selectionOffset=null,modifiers={}}={}) {
+    if(this.api.working||this.api.unresolved||this.api.dragging||!this.api.surface.open||!this.api.connected||!this.api.pageScope||!['saved','deleted'].includes(this.api.view)||![-1,1].includes(direction))return;
     if(this.api.modalOpen)return;
-    if(this.api.continuous)return direction>0?this.api.appendBoards({selectionOffset,modifiers}):undefined;
-    if(selectionOffset!==null&&(!Number.isInteger(selectionOffset)||Math.abs(selectionOffset)>64||!['saved','deleted'].includes(this.api.view)))return;
-    const cursor=direction<0?this.api.itemPrevious:this.api.itemNext;if(!cursor)return;
-    const view=this.api.view,scope=this.api.pageScope,epoch=this.api.epoch,session=this.api.session;let admittedScope=null;
-    const task=this.api.run(async valid=>{
-      const current=()=>{valid();if(this.api.view!==view||(q(this.api.surface,'[data-category]').value||null)!==scope.category_id)throw libraryError('library_session_changed');};
-      await this.api.items(cursor,current,0,{backwards:direction<0,expectedGeneration:scope.generation,reason:'page'});current();
-      admittedScope=this.api.pageScope;
-      const list=q(this.api.surface,'[data-items]'),row=q(this.api.surface,'[data-item]');
-      if(!row)list.tabIndex=-1;
-      if(fromScroll)list.scrollTop=direction<0?list.scrollHeight:0;
-      const edge=fromScroll&&direction<0?([...this.api.surface.querySelectorAll('[data-item]')].at(-1)||row):row;
-      this.api.focusAfterElement=selectionOffset===null?(edge||list):null;
-    });
-    if(selectionOffset===null)return task;
-    return Promise.resolve(task).then(()=>this.completeListPageSelection(selectionOffset,{view,scope,admittedScope,epoch,session}));
+    if(this.api.continuous&&direction>0)return this.api.appendBoards({selectionOffset,modifiers});
   }
   async jumpLibraryList(key) {
     if(this.api.working||this.api.unresolved||this.api.dragging||this.api.hasInlineEditor||!this.api.surface.open||!this.api.connected||!this.api.pageScope||!['saved','deleted'].includes(this.api.view)||!['Home','End'].includes(key))return;
     if(this.api.modalOpen)return;
     if(this.api.continuous)return key==='End'?this.api.endBoards():this.selectListPageIndex(0);
-    const end=key==='End',view=this.api.view,scope=this.api.pageScope,epoch=this.api.epoch,session=this.api.session;
-    if(!(end?this.api.itemNext:this.api.itemPrevious))return this.selectListPageIndex(end?this.api.entries.length-1:0);
-    let admittedScope=null;
-    await this.api.run(async valid=>{
-      const current=()=>{valid();if(this.api.view!==view||(q(this.api.surface,'[data-category]').value||null)!==scope.category_id)throw libraryError('library_session_changed');};
-      await this.api.items(null,current,0,{backwards:end,expectedGeneration:scope.generation,reason:'page'});current();admittedScope=this.api.pageScope;this.api.focusAfterElement=null;
-    });
-    return this.completeListPageSelection(end?-1:0,{view,scope,admittedScope,epoch,session});
-  }
-  completeListPageSelection(offset,{view,scope,admittedScope,epoch,session}) {
-    if(this.api.working||this.api.unresolved||this.api.dragging||!this.api.surface.open||!this.api.connected||this.api.view!==view||this.api.epoch!==epoch||this.api.session!==session||this.api.pageScope!==admittedScope||this.api.pageScope===scope||this.api.pageScope?.generation!==scope.generation||this.api.pageScope?.category_id!==scope.category_id)return;
-    return this.selectListPageIndex(Math.max(0,Math.min(this.api.entries.length-1,offset<0?this.api.entries.length+offset:offset)));
   }
   selectListPageIndex(index) {
     const entry=this.api.entries[index];if(!entry||!['saved','deleted'].includes(this.api.view))return;
@@ -317,9 +271,16 @@ export class LibraryNavigation {
   }
 
   syncCarouselButtons() {
-    const isBoardsView=this.api.view==='boards',scroll=libraryCarouselScrollState(q(this.api.surface,'[data-items]')),blocked=this.carouselBlocked||!isBoardsView||!this.api.galleryReady;
-    q(this.api.surface,'[data-carousel]').hidden=!isBoardsView;
-    q(this.api.surface,'[data-carousel-prev]').disabled=blocked||!scroll.previous&&this.api.galleryOffset===0&&!this.api.itemPrevious;
-    q(this.api.surface,'[data-carousel-next]').disabled=blocked||!scroll.next&&this.api.galleryOffset+LIBRARY_THUMBNAILS>=this.api.entries.length&&!this.api.itemNext;
+    const {surface,view}=this.api,hidden=view!=='boards',carousel=q(surface,'[data-carousel]');
+    if(carousel.hidden!==hidden)carousel.hidden=hidden;
+    // The same scrollport hosts Saved and Deleted. Measuring it while the
+    // carousel is inactive forces layout for rows that cannot affect paging.
+    const blocked=hidden||this.carouselBlocked||!this.api.galleryReady;
+    const scroll=blocked?null:libraryCarouselScrollState(q(surface,'[data-items]'));
+    const previous=q(surface,'[data-carousel-prev]'),next=q(surface,'[data-carousel-next]');
+    const atStart=blocked||!scroll.previous&&this.api.galleryOffset===0&&!this.api.itemPrevious;
+    const atEnd=blocked||!scroll.next&&this.api.galleryOffset+LIBRARY_THUMBNAILS>=this.api.entries.length&&!this.api.itemNext;
+    if(previous.disabled!==atStart)previous.disabled=atStart;
+    if(next.disabled!==atEnd)next.disabled=atEnd;
   }
 }

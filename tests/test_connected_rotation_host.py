@@ -22,7 +22,9 @@ from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 from tests.test_shared_settings import BOARD
 
 
-class ConnectedRotationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTestCase):
+class ConnectedRotationTests(
+    ConnectedLibraryFixture, fixture.NativeDeviceFixture, unittest.IsolatedAsyncioTestCase
+):
     loop_factory = PollingWorkerLoop
     worker = fixture.ConnectedScheduleTests.worker
     asyncSetUp = fixture.ConnectedScheduleTests.asyncSetUp
@@ -499,6 +501,7 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
                 confirmed=False,
             )
         self.assertTrue(executed["first_acknowledged"], failures)
+        await self.check_publication_readback("alice", executed, rotation=True)
         self.assertEqual(len(events), 1)
         snapshot = await owner.snapshot()
         self.assertEqual(snapshot["revision"], 1)
@@ -577,7 +580,7 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         self.assertFalse(self.sends)
 
     async def verify_paired_note_rotation_history(self, collection, operation, revision):
-        note = await self.send("alice", "history_list", collection=collection, product="Note")
+        note = await self.send("alice", "history_list", collection=collection)
         (rotation,) = note["entries"]
         self.assertEqual(
             (rotation["kind"], rotation["id"], rotation["rotation_revision"]),
@@ -594,9 +597,119 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         )
         self.assertEqual(point["record"]["target"], rotation["target"])
         self.assertNotIn("definition", rotation)
-        self.assertEqual(
-            (await self.send("alice", "history_list", collection=collection))["entries"], []
+        self.assertEqual(rotation["product"], "Note")
+
+    async def test_note_rotation_skip_follows_each_committed_occurrence_on_its_device(self):
+        from datetime import UTC, datetime, timedelta
+        from unittest.mock import patch
+
+        from custom_components.vestahome import activity
+        from custom_components.vestahome.domain.assistant_playground import (
+            VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
         )
+        from custom_components.vestahome.domain.publication_content import encode
+        from custom_components.vestahome.history_installation import HistoryInstallation
+        from custom_components.vestahome.note_history_store import NoteHistoryStore
+        from custom_components.vestahome.schedule_store import ScheduleStore
+        from tests.test_note_playground import frame_with
+        from tests.test_scheduling import definition, request
+
+        owner, rotation = self.note_rotation()
+        events = await self.schedule_events(owner, note=True)
+        installation = self.library.service._history = HistoryInstallation(self.store.path)
+        await self.worker(installation.validate_startup)
+        history = await self.worker(lambda: installation.repository)
+        owner._store = NoteHistoryStore(history, self.store, execute=self.worker)
+        await self.worker(owner._store.initialize_note_target)
+        scheduler = self.library.scheduler
+        scheduler.owner = self.library
+        self.library.connected_rotations.clock = lambda: self.now
+        self.now = (datetime.now(UTC) + timedelta(days=1)).replace(
+            hour=12, minute=0, second=0, microsecond=0
+        )
+        due = self.now + timedelta(minutes=1)
+        collision = due + timedelta(days=1)
+        target = VIRTUAL_NOTE_PLAYBACK_TARGET_ID
+        fields = definition(due.strftime("%Y-%m-%dT%H:%M"), "daily", target)
+        change = request(
+            await self.worker(self.store.snapshot),
+            id=str(uuid4()),
+            definition=fields | {"message": encode(rotation)},
+        )
+        await self.send(
+            "alice", "schedule_rotation_change", change=change, private=False, confirmed=False
+        )
+        frame = frame_with("B")
+        await self.send(
+            "alice",
+            "schedule_change",
+            product="Note",
+            change=dict(
+                op="create",
+                store_id=target,
+                generation=str((await owner.schedules())["revision"]),
+                request_id=str(uuid4()),
+                id=str(uuid4()),
+                definition=dict(
+                    target_id=target,
+                    local=collision.strftime("%Y-%m-%dT%H:%M"),
+                    repeat="once",
+                    message=frame.to_data(),
+                    options={},
+                ),
+            ),
+            private=False,
+            confirmed=False,
+        )
+        self.now = due + timedelta(minutes=2)
+        await scheduler.tick()
+        before = await self.worker(self.store.snapshot)
+        self.assertCountEqual([row["reason"] for row in before["entries"]], ["late", ""])
+        self.assertEqual(events.triggers, [events.identity])
+        self.assertEqual(events.records, [(events.device, "late")])
+
+        self.now = collision
+        with patch.object(history, "_before_commit", side_effect=OSError("rollback")) as fault:
+            await scheduler.tick()
+        fault.assert_called_once()
+        self.assertEqual(await self.worker(self.store.snapshot), before)
+        self.assertEqual(events.triggers, [events.identity])
+        self.assertEqual((await owner.read())[0], NoteMessage.blank())
+        await scheduler.tick()
+        self.assertEqual((await owner.read())[0], frame)
+        after = await self.worker(self.store.snapshot)
+        self.assertCountEqual(
+            [row["reason"] for row in after["entries"]], ["late", "schedule_conflict", ""]
+        )
+        self.assertEqual(after["note_entries"], [])
+        self.assertEqual(events.triggers, [events.identity] * 2)
+        self.assertEqual(
+            events.records, [(events.device, "late"), (events.device, "schedule_conflict")]
+        )
+
+        reopened = self.library.service._schedules = ScheduleStore(self.store.path)
+        owner._store = NoteHistoryStore(history, reopened, execute=self.worker)
+        current = await owner.read()
+        state, records = await self.worker(history.list_metadata)
+        self.assertEqual(len(records), 1)
+        await scheduler.tick()
+        await self.send(
+            "alice",
+            "schedule_original",
+            store_id=change["store_id"],
+            operation=change["request_id"],
+        )
+        self.assertEqual(await self.worker(reopened.snapshot), after)
+        self.assertEqual(events.triggers, [events.identity] * 2)
+        events.entry.options[activity.NOTE_OPTION]["schedule"] = False
+        self.now += timedelta(days=1, minutes=2)
+        await scheduler.tick()
+        await scheduler.tick()
+        self.assertEqual(events.triggers, [events.identity] * 3)
+        self.assertEqual(len(events.records), 2)
+        self.assertEqual(await owner.read(), current)
+        self.assertEqual(await self.worker(history.list_metadata), (state, records))
+        self.assertEqual(self.sends, [])
 
     async def test_note_scheduled_rotation_uses_the_shared_claim_and_target(self):
         from datetime import timedelta
@@ -691,7 +804,7 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         owner._store = NoteHistoryStore(history, self.store, execute=self.worker)
         await self.worker(owner._store.initialize_note_target)
         scheduler = self.library.scheduler
-        scheduler.virtual_note_host = self.library
+        scheduler.owner = self.library
         self.now = (datetime.now(UTC) + timedelta(days=1)).replace(
             hour=12, minute=0, second=0, microsecond=0
         )

@@ -4,11 +4,10 @@ from contextlib import nullcontext
 from dataclasses import replace
 
 from .board_management import target_edit
-from .domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
 from .domain.board_save import BoardSaveIntent, NativeEdit
 from .domain.board_settings import BoardSettingsError
 from .domain.library import LibraryError
-from .execution_targets import capture
+from .execution_targets import TargetPurpose, VirtualNoteExecutionTarget, capture_target
 from .native_board_configuration import digest, native_owner
 
 
@@ -46,47 +45,19 @@ def _admit_edit(request, value, baseline, retained, *, recovering, pending):
     return None
 
 
-def _target_binding(library, shared, identity):
-    if identity == VIRTUAL_NOTE_PLAYBACK_TARGET_ID:
-        note = library.note_playground
-        if note is None:
-            raise LibraryError("publication_target_unavailable")
-
-        def note_current():
-            # A visibility change advances the epoch, including our own commit.
-            if library.note_playground is not note:
-                raise LibraryError("publication_target_unavailable")
-
-        return None, note, note_current
-
-    participant = library.board_provisioning
-    resolve = library.connected_library.publications.resolve
-    if participant is None or resolve is None:
-        raise LibraryError("publication_target_unavailable")
-    binding = participant.host.current_bindings()
-    document = shared.document()
-    profile = next((row for row in document.get("boards", ()) if row["board"] == identity), None)
-    product = profile.get("device_type", "Flagship") if profile is not None else "Flagship"
-    target = capture(library, document, binding, identity, resolve, product=product)
-
-    def binding_current():
-        if library.board_provisioning is not participant or (
-            participant.host.current_bindings() is not binding
-        ):
-            raise LibraryError("publication_target_unavailable")
-        target.check(library, resolve)
-
-    return target.native, None, binding_current
-
-
 async def request_target_edit(editor, access, request, admission, fence, register_check):
     """Keep the target binding and review current under one native Settings lease."""
     library = editor.library
-    shared, _rooms = await editor.state(access, request, admission)
+    shared, _rooms = await editor.state(fence, admission)
     owner, owner_current = native_owner(editor.native, admission)
     manager = owner.management
     identity = request["target"]
-    native, note, check_binding = _target_binding(library, shared, identity)
+    resolve = library.connected_library.publications.resolve
+    target = await capture_target(
+        library, identity, resolve, purpose=TargetPurpose.SETTINGS, document=shared.document()
+    )
+    native = target.native
+    note = target.owner if isinstance(target, VirtualNoteExecutionTarget) else None
     rename = request["op"].startswith("native_board_edit_name_")
     actor, operation = access.actor.digest.hex(), request["operation"]
     original = (actor, request["collection"], operation, identity)
@@ -94,7 +65,7 @@ async def request_target_edit(editor, access, request, admission, fence, registe
     def target_current():
         if owner.closed or owner.management is not manager:
             raise LibraryError("publication_target_unavailable")
-        check_binding()
+        target.check_edit(library, resolve)
 
     def current():
         owner_current()
@@ -148,7 +119,7 @@ async def request_target_edit(editor, access, request, admission, fence, registe
             )
             if reply is not None:
                 return reply
-            await library.connected_library._call(access.check)
+            await fence.verify(current)
 
             def reviewed_current():
                 current()
@@ -229,4 +200,5 @@ async def request_target_edit(editor, access, request, admission, fence, registe
         raise LibraryError(failure.code) from None
     if error is not None:
         raise error
+    await fence.verify(current)
     return reply

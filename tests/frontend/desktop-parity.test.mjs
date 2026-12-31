@@ -141,7 +141,7 @@ test('Reviewed WPF board labels preserve current owner wording, casing and punct
 test('Library omits its redundant catalog/storage description without bypassing admission',()=>{
   const source=readFileSync(new URL('../../custom_components/vestahome/frontend/library-panel.js',import.meta.url),'utf8');
   assert.doesNotMatch(source,/data-library-kind|Bundled graphics and saved boards\. Changes are stored|Checking bundled catalog availability/);
-  assert.match(source,/async admitted\(valid\) \{const status=await this\.client\.statusWhenIdle\(valid\);valid\(\);if\(status\.state!=='ready'\)throw libraryError\(status\.error\);\}/);
+  assert.match(source,/async admitted\(valid,client=this\.client\) \{const status=await client\.statusWhenIdle\(valid\);valid\(\);if\(status\.state!=='ready'\)throw libraryError\(status\.error\);\}/);
 });
 
 test('Workspace header uses the rendered V bit instead of a sidebar menu button',()=>{
@@ -311,8 +311,6 @@ test('Transition preview reserves button bounds and uses a red stop state with d
   assert.match(styles,/\[data-play\]\[data-preview-active="true"\]\{background:var\(--vh-text-error\);color:var\(--vh-text-on-accent\);/);
   assert.match(source,/aria-hidden="true"><path data-preview-play/);
   assert.match(source,/data-preview-stop/);
-  assert.match(source,/dataset\.previewActive=String\(active\)/);
-  assert.match(source,/\[data-preview-label\]'\)\.textContent=active\?UI_LABELS.StopTransitionPreview:UI_LABELS.PreviewTransition/);
 });
 
 test('Guide uses WPF summary and canonical punctuation columns, not aliases or unsupported Heart',()=>{

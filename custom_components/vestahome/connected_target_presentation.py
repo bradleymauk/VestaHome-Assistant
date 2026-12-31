@@ -69,3 +69,13 @@ def row(snapshot, native, kind):
 def display_name(snapshot, native, fallback):
     value = snapshot.get(native) if snapshot is not None else None
     return value[4] if value is not None and len(value) == 5 else fallback
+
+
+def portable_row(snapshot, target):
+    """The common catalog and Schedule picker contract never carries a native ID."""
+    return dict(
+        id=target.identity,
+        name=display_name(snapshot, target.native, target.name),
+        special_bit=target.special_bit,
+        **({"product": "Note"} if target.product == "Note" else {}),
+    )

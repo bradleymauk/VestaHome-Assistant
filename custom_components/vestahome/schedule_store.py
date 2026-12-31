@@ -13,6 +13,7 @@ from .domain.assistant_playground import VIRTUAL_NOTE_PLAYBACK_TARGET_ID
 from .domain.board_settings import BoardSettingsError
 from .domain.connected_scheduling import authorization_lapsed, pause_revoked
 from .domain.history import HistoryError, identity
+from .domain.schedule_editor import edit_occurrences
 from .domain.scheduling import (
     LIMIT,
     ScheduleError,
@@ -25,7 +26,6 @@ from .domain.scheduling import (
     quiet_policy,
     recurrence_settlement,
     require_dispatchable,
-    reservation_transition,
     reserves_instant,
     retain_missed,
     validate_timing,
@@ -79,13 +79,6 @@ def pause_target_rows(value, targets, authorize=None):
         if row["id"] in selected:
             row["revision"] += 1
     return selected
-
-
-def _replace_editable_entry(value, entry):
-    edited = deepcopy(entry)
-    entries = value["entries"]
-    entries[entries.index(entry)] = edited
-    return edited
 
 
 def encode(value):
@@ -146,7 +139,6 @@ class ScheduleStore:
         connection,
         target,
         *,
-        content_kind=None,
         entry=None,
         original=None,
         metadata=False,
@@ -154,16 +146,15 @@ class ScheduleStore:
         reservations_for=None,
     ):
         """Select exact rows from the common ledger for the reviewed target."""
-        virtual_note = target == VIRTUAL_NOTE_PLAYBACK_TARGET_ID and content_kind == "board"
-        entry_group = "note_entries" if virtual_note else "entries"
-        original_group = "note_receipts" if virtual_note else "receipts"
+        # The target-owned journal is selected by the caller's transaction, never by geometry.
+        entry_group, original_group = "note_entries", "note_receipts"
         candidates = (
             partial(schedule_rows.note_reservation_ids, target=reservations_for)
             if reservations_for is not None
             else None
         )
         receipt = original
-        if virtual_note and original is not None:
+        if original is not None:
             actor, identity = original
             receipt = schedule_rows.original_key(original_group, identity, actor)
         return self._read(
@@ -215,7 +206,7 @@ class ScheduleStore:
     ):
         """Verify and stage schedules in the transaction that owns Current and History."""
         if due is not None and (
-            self.read_virtual_note_due_in_transaction(connection, due.before) != due.occurrences
+            self.read_target_due_in_transaction(connection, due.before) != due.occurrences
             or note_rotation_reservations(ledger) != due.rotation_reservations
         ):
             raise ScheduleError("stale_note_history_state")
@@ -240,7 +231,10 @@ class ScheduleStore:
             updates,
             metadata_group=schedule_rows.STATUS_METADATA if editing else None,
         )
-        if due is not None and due.displaced:
+        if due is None:
+            return bool(paused), ()
+        misses = schedule_rows.new_misses(rows, before["note_entries"])
+        if due.displaced:
             for row, execution in due.displaced:
                 if (
                     row["target_id"] != VIRTUAL_NOTE_PLAYBACK_TARGET_ID
@@ -255,17 +249,15 @@ class ScheduleStore:
                     row["id"],
                     None,
                     self._displaced_rotation(row, execution, due.settled_at),
+                    misses,
                 )
-            return True
-        return bool(paused)
+        return bool(paused or due.displaced), tuple(misses.values())
 
     @staticmethod
-    def read_virtual_note_due_in_transaction(connection, before):
+    def read_target_due_in_transaction(connection, before):
         """Bind the due row identities and digests to the eventual frame settlement."""
         return frozenset(
-            schedule_rows.due_occurrences(
-                connection, HISTORY_SCHEMA, before=before, virtual_note=True
-            )
+            schedule_rows.due_occurrences(connection, HISTORY_SCHEMA, before=before, scope="target")
         )
 
     def initialize(self, *, connected=None, quiet=None, before_commit=None):
@@ -610,12 +602,14 @@ class ScheduleStore:
         candidates=None,
         occurrence=None,
         trim_missed=False,
+        on_missed=None,
         definition_change=False,
         board_settings=None,
         metadata_group=None,
         allow_uninitialized=False,
     ):
         _off_loop()
+        misses = {}
         if occurrence is not None:
             entry, original = occurrence
             selected = ("entries", False, entry, "receipts", original)
@@ -688,6 +682,7 @@ class ScheduleStore:
                             encode,
                             reviewed,
                             retain_missed=trim_missed,
+                            misses=misses,
                         ),
                     )
                 if value["generation"] != original_generation:
@@ -710,6 +705,8 @@ class ScheduleStore:
             result, notify = self.history.repository._run(
                 apply, write=write, prepare=prepare, original_only=True
             )
+            if on_missed is not None and misses:
+                on_missed(tuple(misses.values()))
             if notify:
                 from .refresh_changes import changed
 
@@ -864,83 +861,38 @@ class ScheduleStore:
                 if any(entry["state"] == "claimed" for entry in value["entries"]):
                     raise ScheduleError("schedule_running")
                 value["quiet"] = quiet_policy(request["quiet"])
-            elif request["op"] == "delete_selected":
-                if "connected" in value:
-                    if authorize is None:
-                        raise ScheduleError("connected_policy_required")
-                elif authorize is not None or before_commit is None:
-                    # Only the native administrator's final HA lease/role
-                    # recheck can admit a batch on an unprovisioned store.
-                    raise ScheduleError("blocked")
-                if request.get("confirm") is not True:
-                    raise ScheduleError("invalid_schedule_request")
-                selected = {entry["id"]: entry["revision"] for entry in request["entries"]}
-                rows = [entry for entry in value["entries"] if entry["id"] in selected]
-                if len(rows) != len(selected) or any(
-                    row["revision"] != selected[row["id"]] for row in rows
-                ):
-                    raise ScheduleError("stale_schedules")
-                if any(row["state"] == "claimed" for row in rows):
-                    raise ScheduleError("schedule_running")
-                value["entries"] = [row for row in value["entries"] if row["id"] not in selected]
             else:
-                entry = next(
-                    (entry for entry in value["entries"] if entry["id"] == request["id"]), None
-                )
-                if entry is not None and entry["state"] == "claimed":
-                    raise ScheduleError("schedule_running")
-                if request["op"] in ("edit", "delete", "resume", "reauthorize") and entry is None:
-                    raise ScheduleError("schedule_missing")
-                if request["op"] == "retime" and (
-                    "connected" not in value
-                    or authorize is None
-                    or entry is None
-                    or entry["revision"] != request["revision"]
+                op = request["op"]
+                if (
+                    op == "delete_selected"
+                    and "connected" not in value
+                    and (authorize is not None or before_commit is None)
                 ):
-                    raise ScheduleError("stale_schedules")
-                if request["op"] == "create" and entry is not None:
-                    raise ScheduleError("schedule_identity_reused")
-                if entry is not None and request["op"] != "delete":
-                    entry = _replace_editable_entry(value, entry)
-                if request["op"] == "delete":
-                    value["entries"].remove(entry)
-                elif request["op"] == "reauthorize":
-                    if "connected" not in value or authorize is None or decorate is None:
-                        raise ScheduleError("connected_policy_required")
-                    decorate(entry)
-                    entry["revision"] += 1
-                elif request["op"] == "resume":
-                    self._resume_row(
-                        value, entry, request["revision"], now, is_visible, request.get("local")
-                    )
-                    if decorate is not None:
-                        decorate(entry)
-                else:
+                    raise ScheduleError("blocked")
+                if op in ("reauthorize", "retime") and (
+                    "connected" not in value or authorize is None
+                ):
+                    raise ScheduleError("connected_policy_required")
+                fields = None
+                if op in ("create", "edit"):
+                    fields = definition(request["definition"])
+                elif op == "retime":
+                    row = next((r for r in value["entries"] if r["id"] == request["id"]), None)
+                    if row is None:
+                        raise ScheduleError("stale_schedules")
                     fields = definition(
-                        request["timing"] | {key: entry[key] for key in ("message", "options")}
-                        if request["op"] == "retime"
-                        else request["definition"]
+                        request["timing"] | {k: row[k] for k in ("message", "options")}
                     )
-                    if entry is not None and (
-                        fields["message"] != entry["message"]
-                        or fields["options"] != entry["options"]
-                    ):
-                        raise ScheduleError("invalid_schedule_edit")
-                    transition = reservation_transition(entry, fields["local"], timezone, now)
-                    if entry is None:
-                        identity(request["id"])
-                        entry = {"id": request["id"], "series_id": request["id"], "revision": 0}
-                        value["entries"].append(entry)
-                    entry.update(
-                        fields | transition,
-                        zone=timezone,
-                        reason="",
-                        claim=None,
-                        revision=entry["revision"] + 1,
-                    )
-                    demand_reservation(entry, value["entries"], value.get("note_entries", ()))
-                    if decorate is not None:
-                        decorate(entry)
+                value["entries"], _ = edit_occurrences(
+                    value["entries"],
+                    request,
+                    now,
+                    timezone,
+                    fields=fields,
+                    adjacent=value.get("note_entries", ()),
+                    visible=is_visible,
+                    decorate=decorate,
+                )
             value["generation"] += 1
             value["receipts"] = [
                 *value["receipts"],
@@ -1024,16 +976,6 @@ class ScheduleStore:
             definition_change=True,
             board_settings=board_settings,
         )
-
-    @staticmethod
-    def _resume_row(value, row, expected_revision, now, is_visible, replacement):
-        if row["revision"] != expected_revision:
-            raise ScheduleError("stale_schedules")
-        if is_visible is None or not is_visible(row["target_id"]):
-            raise ScheduleError("target_unavailable")
-        transition = reservation_transition(row, replacement, row["zone"], now, resume=True)
-        row.update(transition, revision=row["revision"] + 1)
-        demand_reservation(row, value["entries"], value.get("note_entries", ()))
 
     @staticmethod
     def _claim_occurrence(
@@ -1202,12 +1144,13 @@ class ScheduleStore:
 
         return change
 
-    def finish(self, captured, outcome, now, *, if_claimed=False):
+    def finish(self, captured, outcome, now, *, if_claimed=False, on_missed=None):
         return self._run(
             self._finish_occurrence(captured, outcome, now, if_claimed=if_claimed),
             write=True,
             occurrence=(captured["id"], captured["claim"]),
             trim_missed=outcome not in ("blocked", "busy"),
+            on_missed=on_missed,
         )
 
     def _finish_virtual_occurrence(
@@ -1237,7 +1180,7 @@ class ScheduleStore:
         return change
 
     def finish_uncommitted_virtual(
-        self, captured, outcome, now, *, request, authorize, before_commit=None
+        self, captured, outcome, now, *, request, authorize, before_commit=None, on_missed=None
     ):
         """Record a virtual failure only if its reviewed occurrence has not settled."""
         return self._run(
@@ -1248,6 +1191,7 @@ class ScheduleStore:
             before_commit=before_commit,
             occurrence=(captured["id"], captured["claim"]),
             trim_missed=outcome not in ("blocked", "busy"),
+            on_missed=on_missed,
         )
 
     def _displaced_rotation(self, row, execution, now):
@@ -1272,9 +1216,11 @@ class ScheduleStore:
                 captured, outcome, now, request=deferred[0], authorize=deferred[1]
             )
         )
-        self._settle_occurrence(connection, captured["id"], captured["claim"], finish)
+        misses = {}
+        self._settle_occurrence(connection, captured["id"], captured["claim"], finish, misses)
+        return tuple(misses.values())
 
-    def _settle_occurrence(self, connection, occurrence, claim, finish):
+    def _settle_occurrence(self, connection, occurrence, claim, finish, misses):
         schema = HISTORY_SCHEMA
         value = self._read(
             connection, schema=schema, selected=("entries", False, occurrence, "receipts", claim)
@@ -1286,7 +1232,7 @@ class ScheduleStore:
         self._write_state(
             connection,
             schedule_rows.write_settlement(
-                connection, schema, value, encode, reviewed, retain_missed=True
+                connection, schema, value, encode, reviewed, retain_missed=True, misses=misses
             ),
             schema=schema,
         )

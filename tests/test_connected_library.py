@@ -47,6 +47,28 @@ class Fence:
 
 
 class ConnectedLibraryFixture:
+    async def check_publication_readback(self, actor, receipt, *, rotation=False):
+        """A retained result and its explicit original belong to the same live Library."""
+        repository = self.library.connected_library.repository
+        other = await self.worker(
+            lambda: self.create_repository(self.directory / "replacement.sqlite3", self.text)
+        )
+        prefix = "rotation_publish" if rotation else "publish"
+        mismatch = "connected_library_changed" if rotation else "connected_policy_changed"
+        original = dict(collection=receipt["collection"], operation=receipt["operation"])
+        execute = dict(original, permit=receipt["permit"], confirmed=True)
+        if not rotation:
+            original["permit"] = receipt["permit"]
+        with patch.object(repository, "database", other.database):
+            for action, values in (("execute", execute), ("original", original)):
+                with self.subTest(action=action), self.assertRaisesRegex(LibraryError, mismatch):
+                    await self.send(actor, f"{prefix}_{action}", **values)
+        self.assertEqual(await self.send(actor, f"{prefix}_execute", **execute), receipt)
+        recovered = await self.send(actor, f"{prefix}_original", **original)
+        self.assertEqual(recovered["operation"], receipt["operation"])
+        if not rotation:
+            self.assertEqual(recovered, receipt)
+
     def forbid_collection_policy(self):
         """Internal consumers must not materialize full policy just to check binding."""
         query = ConnectedLibraryRepository.query
@@ -664,18 +686,14 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
     def test_history_admission_is_the_same_for_both_products(self):
         collection = self.request("alice", "policy")["collection"]
 
-        def history(actor, product):
-            payload = json.dumps(
-                dict(version=2, op="history_list", collection=collection, product=product)
-            )
-            return dispatch(self.repository, self.authority, self.actors[actor], payload, Fence())
-
+        payload = json.dumps(dict(version=2, op="history_list", collection=collection))
         for actor in ("alice", "owner", "admin", "controller"):
-            for product in ("Note", "Flagship"):
-                with self.subTest(actor=actor, product=product):
-                    request = history(actor, product)
-                    self.assertIsInstance(request, HistoryRequest)
-                    self.assertEqual(request.request["product"], product)
+            with self.subTest(actor=actor):
+                request = dispatch(
+                    self.repository, self.authority, self.actors[actor], payload, Fence()
+                )
+                self.assertIsInstance(request, HistoryRequest)
+                self.assertNotIn("product", request.request)
 
     def test_browser_active_counts_are_atomic_visibility_filtered_and_policy_bound(self):
         first = self.create(name="First")
@@ -792,6 +810,54 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertEqual(
             self.request("alice", "get", identity=item["id"])["revision"], item["revision"]
         )
+
+    def test_peer_content_receipts_have_one_projection_and_privacy_rule(self):
+        for scope, frame in (
+            ({}, self.message),
+            ({"product": "Note"}, NoteMessage.blank().to_data()),
+        ):
+            with self.subTest(product=scope.get("product", "Flagship")):
+                policy = self.request("bob", "policy")
+
+                def change(command, scope=scope, **arguments):
+                    fields = dict(
+                        command=command,
+                        arguments=arguments,
+                        generation=self.generation(),
+                        **scope,
+                    )
+                    prepared = self.request("alice", "prepare", **fields)
+                    return self.request(
+                        "alice", "execute", **fields, token=prepared["token"], confirmed=True
+                    )["references"][0][0]
+
+                fields = dict(category_id=SAVED_CATEGORY_ID, message=frame)
+                source = change("create", name="Public", private=False, **fields)
+                private = change("create", name="Hidden", private=True, **fields)
+                copy = change(
+                    "copy",
+                    name="Copy",
+                    category_id=SAVED_CATEGORY_ID,
+                    identity=source,
+                    revision="1",
+                    private=False,
+                )
+                change("overwrite", identity=copy, revision="1", message=frame)
+                request = dict(
+                    collection=policy["collection"],
+                    generation=self.generation(),
+                    base_generation=policy["generation"],
+                    policy_revision=policy["policy_revision"],
+                    compact_moves=True,
+                    **scope,
+                )
+                delta = self.request("bob", "library_peer_delta", **request)["delta"]
+                self.assertNotIn(private, str(delta))
+                self.assertNotIn("_last_saver", str(delta))
+                rows = {row["id"]: row for row in delta["entries"]}
+                self.assertEqual(rows[source]["message"], frame)
+                self.assertEqual(rows[copy]["revision"], "2")
+                self.assertTrue(all(not row["ownership"]["private"] for row in rows.values()))
 
     def test_note_peer_moves_are_receipt_backed_and_product_and_visibility_scoped(self):
         category = self.execute("alice", "add_category", {"name": "Peer Note destination"})[
@@ -1126,14 +1192,15 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
             self.assertEqual((len(first["entries"]), len(second["entries"])), (32, 3))
             self.assertIsNone(second["next_cursor"])
             self.assertEqual(
-                first["next_cursor"]["scope"], ["items", SAVED_CATEGORY_ID, deleted, "Note"]
+                first["next_cursor"]["scope"],
+                ["catalog-user-items", SAVED_CATEGORY_ID, deleted, "Note"],
             )
             backwards = note("items", **options, backwards=True, cursor=second["previous_cursor"])
             self.assertEqual(backwards["entries"], first["entries"])
             recent = note("items", **options, recent=True)
             self.assertEqual(
                 recent["next_cursor"]["scope"],
-                ["items-recent", SAVED_CATEGORY_ID, deleted, "Note"],
+                ["catalog-user-items-recent", SAVED_CATEGORY_ID, deleted, "Note"],
             )
             with self.assertRaisesRegex(LibraryError, "invalid_page_cursor"):
                 note("items", **options, recent=True, cursor=first["next_cursor"])

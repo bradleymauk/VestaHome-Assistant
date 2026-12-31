@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-from contextlib import nullcontext
 
 from .domain.connected_access import Resource, evaluate
 from .domain.hashtags import HashtagSet
@@ -303,9 +302,7 @@ def board(repository, access, request, before_commit):
 
         return apply(catalog.connection, access, request, create)
 
-    with (
-        repository.note_scope() if frame is not None and product(frame) == "Note" else nullcontext()
-    ):
+    with repository.board_scope(product(frame) if frame is not None else "Flagship"):
         return repository._transaction(
             operation,
             write=write,

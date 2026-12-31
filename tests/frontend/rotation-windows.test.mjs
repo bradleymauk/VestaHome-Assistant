@@ -158,12 +158,7 @@ for(const product of ['Flagship','Note']){
     panel.client=client;panel.workspace._hass=client.hass;
     panel.reportLibraryReadFailure=error=>{throw error;};
     panel.pageScope={generation:'100',authority:{collection,policy_revision:'4'}};
-    if(product==='Note'){
-      panel.noteLibraryOpener={};
-      const add=document.createElement('button');add.dataset.addRotationBoard='';editor.host.append(add);
-      panel.boardPresentation={client,pageScope:panel.pageScope,
-        selected:new Set(),visibleEntries:()=>[]};
-    }
+    const add=document.createElement('button');add.dataset.addRotationBoard='';editor.host.append(add);
     const before=editor.draftSnapshot();
     await editor.refreshRotationBrowse();
     const nav=editor.navigation,browser=editor.browser;

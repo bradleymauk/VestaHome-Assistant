@@ -7,18 +7,39 @@ import {Draft} from '../../custom_components/vestahome/frontend/editor.js';
 import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from '../../custom_components/vestahome/frontend/note-board-settings.js';
 import {CAPTURED_BOARD_SOURCE_ID} from '../../custom_components/vestahome/frontend/rotation-blank-source.js';
 
+function selectInline(workspace,entry=workspace.entryId){
+  const target=entry===VIRTUAL_NOTE_WORKSPACE_TARGET_ID?{entry_id:entry,product:'Note',virtual:true}
+    :workspace.capabilities.boards.find(board=>board.entry_id===entry);
+  workspace.entryId=entry;
+  workspace.selectedBoard={target,bound:target,readiness:{schedule:true},activeAdapter:target?.virtual?workspace.notePlayground:null};
+}
+
 const identity='00000000-0000-4000-8000-000000000001',requestId='00000000-0000-4000-8000-000000000002';
 const message=()=>({version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))});
 const response=outcome=>({payload:JSON.stringify({state:'ready',store_id:identity,generation:'2',operation_id:requestId,publication_outcome:outcome,entries:[],quiet:{enabled:false,periods:Array.from({length:7},()=>({enabled:true,start:'20:30',end:'07:00'}))}})});
 const deferred=()=>{let resolve;return {promise:new Promise(yes=>resolve=yes),resolve};};
 
+test('A reviewed installation page cannot switch between native and shared writers or readers',async()=>{
+  for(const connected of [true,false]){
+    const sent=[],hass={connection:{},user:{id:'scope-change',is_admin:true},callWS:wire=>sent.push(wire)};
+    const client=new ScheduleClient(()=>hass,new Set());
+    client.connected=connected;
+    client.writer.change=client.reader.get=value=>sent.push(value);
+    const page={connected:!connected,state:'ready',store_id:identity,generation:'1',entries:[]};
+    await assert.rejects(client.request({op:'get',id:requestId},{page}),{code:'invalid_schedule_response'});
+    await assert.rejects(client.change({op:'create',request_id:requestId,store_id:identity,generation:'1'},{page}),{code:'invalid_schedule_response'});
+    assert.deepEqual(sent,[]);
+    assert.equal(client.pending,null);
+  }
+});
+
 test('Schedule confirmation cannot acknowledge a replacement original at the same generation',()=>{
   const connection={},page={connected:true,generation:'1'},original={operation:requestId};
   const panel=Object.assign(Object.create(SchedulePanel.prototype),{
     workspace:{_hass:{connection}},page,epoch:0,
-    action:{op:'acknowledge_original',scope:page,epoch:0,connection,original},
+    action:{op:'acknowledge_original',scope:page,epoch:0,connection,recovery:{journal:'installation',original}},
     confirm:{querySelector:()=>({checked:false}),close(){}},
-    client:{pendingOriginal:()=>({...original})},
+    client:{pending:{...original}},
     run:()=>assert.fail('The reviewed original was replaced'),
   });
   panel.confirmChoice();
@@ -41,13 +62,8 @@ for(const product of ['Note','Flagship'])for(const rotation of [false,true])test
         if(data.op==='get')return {payload:JSON.stringify({...page,entry:{id:captured.id,...captured.definition}})};
         return {payload:JSON.stringify({...page,operation_id:captured?.request_id,original_outcome:'committed'})};
       }}};
-  const physicalTarget={entry_id:native,product,publication_mode:'direct'};
-  if(product==='Note'){
-    workspace.capabilities={note_boards:[physicalTarget]};
-    workspace.notePlayground={active:true,canSchedule:true,canBrowse:true,generation:0,physicalTarget};
-  }else{
-    workspace.entryId=native;workspace.capabilities={boards:[physicalTarget]};workspace.session={canSchedule:true};
-  }
+  workspace.capabilities={boards:[{entry_id:native,product,publication_mode:'direct'}]};
+  selectInline(workspace,native);
   const client=new ScheduleClient(()=>workspace._hass,new Set(['Blank','A']));
   const panel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,client,scheduledMode:true,
     epoch:0,dialog:{open:false},inlineFields:{local:{value:'2027-01-01T12:00',reportValidity:()=>true},repeat:{value:'weekly'}}});
@@ -99,12 +115,13 @@ test('Default schedule time uses the scheduler zone, rounds up, and carries midn
 
 test('Inline Schedule submits the selected live board and refuses a target switch during the read',async()=>{
   const calls=[],local={value:'2027-01-01T12:00',reportValidity:()=>true},repeat={value:'weekly'};
-  const workspace={entryId:'selected-board',capabilities:{boards:[{entry_id:'selected-board'}]},_hass:{connection:{}},session:{canSchedule:true},isConnected:true,
+  const workspace={entryId:'selected-board',capabilities:{boards:[{entry_id:'selected-board'}]},_hass:{connection:{}},isConnected:true,
     draft:new Draft({}),readTransition:()=>({strategy:'classic'}),update(){},error:{}};
   const page={state:'ready',store_id:identity,generation:'1'};
   const panel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,scheduledMode:true,epoch:0,dialog:{open:false},
     inlineFields:{local,repeat},
     client:{generation:0,pending:null,list:async()=>page,change:async payload=>calls.push(payload)}});
+  selectInline(workspace);
   await SchedulePanel.prototype.createInline.call(panel);
   assert.equal(calls.length,1);
   assert.equal(calls[0].definition.target_id,'selected-board');
@@ -127,7 +144,8 @@ test('Connected Playground schedule uses the admitted portable ID and rejects mi
     const workspace={entryId:native,capabilities:{boards:[board]},_hass:{connection:{connected:true},async callWS(command){
       const {op}=JSON.parse(command.payload);
       return {payload:JSON.stringify({version:2,result:op==='policy'?{collection:identity,policy_revision:'1',role:null,group:null}:{collection:identity,revision:'1',quiet_hours:quiet}})};
-    }},session:{canSchedule:true},isConnected:true,draft:new Draft({}),readTransition:()=>({}),update(){},error:{}};
+    }},isConnected:true,draft:new Draft({}),readTransition:()=>({}),update(){},error:{}};
+    selectInline(workspace);
     const panel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,scheduledMode:true,epoch:0,dialog:{open:false},
       inlineFields:{local,repeat},client:{generation:0,pending:null,
         async list(){if(mode==='changed')board.shared_board=requestId;return {state:'ready',connected:true,store_id:identity,generation:'1',targets:[{id:mode==='wrong-target'?requestId:identity}]};},
@@ -140,29 +158,31 @@ test('Connected Playground schedule uses the admitted portable ID and rejects mi
 
 test('The shared inline Schedule controls retain separate mode, date and repeat for Note and Flagship',()=>{
   const toggle=()=>({attrs:{},getAttribute(key){return this.attrs[key];},setAttribute(key,value){this.attrs[key]=value;}});
-  const workspace={send:{},update(){},entryId:'desk',capabilities:{boards:[{entry_id:'desk'}]},
-    session:{canSchedule:true},notePlayground:{active:false,canSchedule:true}};
+  const workspace={send:{},update(){},capabilities:{boards:[{entry_id:'desk'},{entry_id:'small',product:'Note'}]}};
+  selectInline(workspace,'desk');
   const local={value:''},repeat={value:'once'},now=toggle(),schedule=toggle();
   const panel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,inlineDrafts:new Map(),inlineTiming:{dataset:{}},
     inlineFields:{local,repeat,now,schedule,calendar:{sync(){}},suggestedDate:()=> '2027-01-01T12:00'}});
   panel.setInlineMode(true);local.value='2027-02-01T12:00';repeat.value='daily';
-  workspace.notePlayground.active=true;panel.syncInlineMode();
+  selectInline(workspace,'small');panel.syncInlineMode();
   assert.equal(panel.scheduledMode,false);
   panel.setInlineMode(true);local.value='2027-03-01T12:00';repeat.value='weekly';
   assert.equal(schedule.getAttribute('aria-pressed'),'true');
   assert.equal(now.getAttribute('aria-pressed'),'false');
-  workspace.notePlayground.active=false;panel.syncInlineMode();
+  selectInline(workspace,'desk');panel.syncInlineMode();
   assert.deepEqual([panel.scheduledMode,local.value,repeat.value],[true,'2027-02-01T12:00','daily']);
-  workspace.notePlayground.active=true;panel.syncInlineMode();
+  selectInline(workspace,'small');panel.syncInlineMode();
   assert.deepEqual([panel.scheduledMode,local.value,repeat.value],[true,'2027-03-01T12:00','weekly']);
 });
 
 test('Note inline Schedule uses the real checkpoint owner and recovers a lost reply without replay',async()=>{
   const draft=new Draft({A:'A'},'Note');draft.type('A');
   const requests=[],local={value:'2027-01-01T12:00',reportValidity:()=>true},repeat={value:'weekly'};
-  const note={active:true,canBrowse:true,canSchedule:true,generation:2},hass={connection:{connected:true},user:{id:'inline-admin',is_admin:true}};
-  const workspace={_hass:hass,draft,notePlayground:note,isConnected:true,error:{},update(){},
+  const note={active:true,canBrowse:true},hass={connection:{connected:true},user:{id:'inline-admin',is_admin:true}};
+  note.snapshot={visible:true};
+  const workspace={entryId:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,_hass:hass,draft,notePlayground:note,isConnected:true,error:{},update(){},
     readTransition(){assert.fail('Note cannot use Flagship transitions.');}};
+  selectInline(workspace);
   const client=new ScheduleClient(()=>workspace._hass,new Set(['Blank','A']));
   const panel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,scheduledMode:true,epoch:0,dialog:{open:false},inlineFields:{local,repeat},client});
   const idForAnotherSchedule=identity;
@@ -189,7 +209,7 @@ test('Note inline Schedule uses the real checkpoint owner and recovers a lost re
   hidden=false;loseReply=true;await panel.createInline();await panel.createInline();
   assert.match(workspace.error.textContent,/unresolved/);
   assert.equal(client.pendingNoteSchedule.request_id,committed.request_id);
-  await client.reconcile({note:true});
+  await client.reconcile({journal:'virtual-board'});
   assert.equal(client.pendingNoteSchedule,null);
   assert.deepEqual(requests.map(row=>row.op),['list','create','list','list','create','original','list']);
   assert.equal(requests.at(-2).operation,committed.request_id);
@@ -205,13 +225,13 @@ test('Note inline Schedule uses the real checkpoint owner and recovers a lost re
 for(const product of ['Flagship','Note'])test(product+' inline scheduling rechecks transition options after a held list read',async()=>{
   const wait=deferred(),draft=new Draft({},product),target={entry_id:'native',product,publication_mode:'direct'};
   const options={strategy:'column',step_size:1},sent=[];
-  const note=product==='Note'?{active:true,physicalTarget:target,generation:1,canBrowse:true,canSchedule:true}:null;
-  const workspace={entryId:target.entry_id,_hass:{connection:{},user:{id:'inline-admin'}},draft,notePlayground:note,
-    capabilities:{boards:note?[]:[target],note_boards:note?[target]:[]},session:{canSchedule:true},
+  const workspace={entryId:target.entry_id,_hass:{connection:{},user:{id:'inline-admin'}},draft,
+    capabilities:{boards:[target]},
     readTransition:()=>options,isConnected:true,error:{},update(){}};
   const panel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,scheduledMode:true,epoch:0,dialog:{open:false},
     inlineFields:{local:{value:'2027-01-01T12:00',reportValidity:()=>true},repeat:{value:'once'}},
     client:{generation:0,list:()=>wait.promise,change(payload){sent.push(payload);}}});
+  selectInline(workspace);
   const creating=panel.createInline();options.step_size=2;
   wait.resolve({state:'ready',store_id:identity,generation:1});
   await creating;
@@ -223,12 +243,14 @@ for(const product of ['Flagship','Note'])test(product+' inline scheduling rechec
 test('Retired Note inline Schedule reads cannot dispatch after a draft edit or product switch',async()=>{
   for(const mode of ['draft','switch','authority']){
     const draft=new Draft({A:'A'},'Note'),local={value:'2027-01-01T12:00',reportValidity:()=>true},wait=deferred();
-    const note={active:true,canBrowse:true,canSchedule:true,generation:2};
-    const workspace={_hass:{connection:{},user:{id:'inline-admin'}},draft,notePlayground:note,isConnected:true,error:{},update(){}};
+    const note={active:true,canBrowse:true};
+    note.snapshot={visible:true};
+    const workspace={entryId:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,_hass:{connection:{},user:{id:'inline-admin'}},draft,notePlayground:note,isConnected:true,error:{},update(){}};
     const panel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,scheduledMode:true,epoch:0,dialog:{open:false},
       inlineFields:{local,repeat:{value:'once'}},client:{generation:0,list:()=>wait.promise,change(){assert.fail('retired create');}}});
+    selectInline(workspace);
     const creating=panel.createInline();
-    if(mode==='draft')draft.type('A');else if(mode==='switch')note.active=false;else note.canBrowse=false;
+    if(mode==='draft')draft.type('A');else if(mode==='switch')selectInline(workspace);else note.canBrowse=false;
     wait.resolve({note:true,state:'ready',store_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,generation:4,targets:[{id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID}]});
     await creating;
     assert.equal(panel.working,false);

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {BOARD_LABELS} from '../../custom_components/vestahome/frontend/board-labels.js';
 import {bulkBoardFixture} from './library-bulk-fixture.mjs';
-import {readBulkBoardSelection,VerifiedLibraryBatches} from '../../custom_components/vestahome/frontend/library-bulk-actions.js';
+import {projectBoardRemovalWindow,readBulkBoardSelection,VerifiedLibraryBatches} from '../../custom_components/vestahome/frontend/library-bulk-actions.js';
 import {withRecordDom,recordNode} from './record-test-dom.mjs';
 import {deletedFixture} from './deleted-rotation-fixture.mjs';
 import {LibraryClient,libraryError} from '../../custom_components/vestahome/frontend/library-client.js';
@@ -52,6 +52,25 @@ async function recoverMiddleAfterReload(client,frames,selected){
   assert.deepEqual(lookups[0].token,changes.at(-1).token);
   assert.equal(lookups[0].product,client.product??undefined);
 }
+
+for(const product of ['Flagship','Note'])test(product+' uses the same verified Saved totals for sparse and full removal receipts',()=>{
+  const page={collection:'collection',generation:'1',revision:'2'};
+  const args={identities:['board'],revisions:['3']};
+  const categories={generation:'1',counts:{active:'1',deleted:'0',saved_active:'1',saved_deleted:'0'},
+    entries:[{id:'saved',active_count:'1',deleted_count:'0'}]};
+  const delta={format:1,collection:page.collection,policy_revision:page.revision,base_generation:'1',generation:'2',category_order:null,
+    entries:[{id:'board',revision:'4',position:0,deleted_utc:'2026-03-15T12:00:00Z'}]};
+  const result={status:'committed',generation:'2',affected:'1',references:[],delta};
+  const project=fields=>projectBoardRemovalWindow({command:'delete_selected',args,result,page,categories,product,
+    rows:[{id:'board',revision:'3',category_id:'saved',is_original:false,...fields}],category:'saved',savedId:'saved'});
+  for(const fields of [{},{can_delete:true}]){
+    const updated=project(fields);
+    assert.deepEqual(updated.categories.counts,{active:'0',deleted:'1',saved_active:'0',saved_deleted:'1'});
+    assert.deepEqual(updated.rows,[]);
+  }
+  for(const fields of [{can_delete:false},{can_delete:null},{is_original:true},{revision:'4'}])assert.equal(project(fields),null);
+  assert.equal(categories.counts.saved_active,'1');
+});
 
 for(const product of [null,'Note']){
   test(`${product??'Flagship'} stops permission reads at the last selected Board and rechecks authority`,async()=>{

@@ -27,6 +27,22 @@ function history(count=17){
 for(const count of [1,17,120])test(`History transfer reads all ${count} acknowledged occurrences and preserves order before returning`,async()=>{
   const f=history(count),value=await f.reader.readAll(f.scope,f.row,f.check);assert.equal(value.definition.entries.length,count);assert.deepEqual(value.definition.entries.map(entry=>entry.id),definition(count).entries.map(entry=>entry.id));assert.equal(value.name,'Captured rotation');assert.deepEqual(f.requests.filter(r=>r.op==='rotation_history_get').map(r=>r.cursor),Array.from({length:Math.ceil(count/16)},(_,i)=>i*16));assert(f.requests.every(r=>['policy','rotation_history_get'].includes(r.op)));
 });
+for(const product of ['Flagship','Note'])test(product+' History verifies supplied Rotation targets across pages and accepts omitted identities',async()=>{
+  const f=history(),target=id(8);
+  Object.assign(f.row,{product,target_id:target});
+  const adapt=page=>{
+    if(product==='Note'){
+      const all=noteDefinition(page.total);
+      page.definition={...all,entries:all.entries.slice(page.cursor,page.cursor+16)};
+    }
+  };
+  f.state.hook=(page,request)=>{adapt(page);page.record.target=request.cursor?id(9):target;};
+  await assert.rejects(f.reader.readAll(f.scope,f.row,f.check),/History changed/);
+  assert.equal(f.requests.filter(request=>request.cursor!==undefined).length,2);
+  delete f.row.target_id;
+  f.state.hook=adapt;
+  assert.equal((await f.reader.readAll(f.scope,f.row,f.check)).definition.entries.length,17);
+});
 test('Out-of-range History policy revisions are refused before any occurrence read',async()=>{
   const f=history();f.state.policy='9223372036854775808';await assert.rejects(f.reader.readAll(f.scope,f.row,f.check));assert.equal(f.requests.length,1);assert.equal(f.requests[0].op,'policy');
 });
@@ -92,7 +108,7 @@ test('A Note History row previews and opens all captured occurrences in the exis
     const sent=[],noteClient=owner.client;
     noteClient.ownedPolicy=async()=>({collection:panel.scope.collection,policy_revision:'8',generation:'1'});
     owner.client={unresolved:true};
-    owner.boardPresentation={client:noteClient,fillSourceThumbnails(){}};
+    noteClient.product='Note';
     owner.library.open=false;
     editor.active=false;
     editor.tab=document.createElement('button');
@@ -104,7 +120,7 @@ test('A Note History row previews and opens all captured occurrences in the exis
     panel.workspace.libraryPanel.openEditorLibrary=button=>{
       assert.equal(button,trigger);
       owner.librarySession++;
-      owner.noteLibraryOpener=button;
+      owner.client=noteClient;
       owner.library.open=true;
     };
     panel.mixedHistory=new MixedHistory(panel);
@@ -144,14 +160,14 @@ for(const product of ['Flagship','Note'])test(product+' History rejects a Rotati
   const history=historyRenderFixture(document,2),{panel}=history,{editor,calls}=transfer();
   try{
     const note=bindHistoryEditor(panel,product);
-    if(note){editor.owner.boardPresentation={client:editor.owner.client};editor.owner.noteLibraryOpener={};}
+    editor.owner.client.product=product;
     panel.workspace.libraryPanel={rotation:editor,openEditorLibrary:()=>assert.fail('existing editor')};
     const scope=history.adopt(page=>Object.assign(page.entries[0],{kind:'rotation',product,revision:'3'}));
     const started=Promise.withResolvers(),held=Promise.withResolvers(),before=editor.draftSnapshot();
     panel.mixedHistory={readAll(){started.resolve();return held.promise;}};
     const loading=panel.loadRotation(scope.entries[0]);
     await started.promise;
-    (note??panel.workspace.session).generation++;
+    panel.workspace.selectedBoard.generation++;
     held.resolve({name:'Captured rotation',definition:note?noteDefinition(2):definition(2)});
     await loading;
     assert.equal(panel.canLoad(scope.entries[0]),false);

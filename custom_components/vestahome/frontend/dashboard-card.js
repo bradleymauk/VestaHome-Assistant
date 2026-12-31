@@ -1,13 +1,12 @@
 import {VestaHomeView} from './board-view.js';
 import {styles} from './styles.js';
-import {boardDisplayName,boardIdentity,boardRoom,installBoardTargetPicker} from './board-identity.js';
+import {boardDisplayName,boardIdentity,boardRoom,installBoardTargetPicker,readBoardCapabilities} from './board-identity.js';
 import {UI_LABELS} from './board-labels.js';
-import {dashboardCardStub,dashboardTargets,observeDashboardContext,readDashboardNote,retireDashboardCard} from './dashboard-handoff.js';
-import {VIRTUAL_NOTE_WORKSPACE_TARGET_ID,noteBoardIdentity} from './note-board-settings.js';
+import {dashboardCardStub,dashboardTargets,observeDashboardContext,retireDashboardCard} from './dashboard-handoff.js';
+import {VIRTUAL_NOTE_WORKSPACE_TARGET_ID,noteBoardIdentity,observeSnapshot} from './note-board-settings.js';
 import {NOTE_ROWS,NOTE_COLUMNS} from './editor.js';
 import {renderNotePreview} from './board-renderer.js';
 import {watchRefresh} from './refresh-subscription.js';
-import {friendlyDateTime} from './date-display.js';
 
 const BOARD_CARD_TYPE='custom:vestahome-board-card';
 
@@ -43,7 +42,6 @@ export class VestaHomeCardEditor extends HTMLElement {
     this.boardWatch=null;
     this.noteBoardWatch=null;
     this.boardRead=null;
-    this.noteChoiceRead=null;
   }
   set hass(value) {
     observeDashboardContext(value);
@@ -57,12 +55,12 @@ export class VestaHomeCardEditor extends HTMLElement {
   }
   async loadBoards(hass) {
     const read=this.boardRead={};
-    this.noteChoiceRead=null;
+    this.noteBoardWatch?.stop();this.noteBoardWatch=null;
     this.boards=[];
     this.status.textContent=UI_LABELS.LoadingBoards;
     this.render();
     try {
-      const result=await hass.callWS({type:'vestahome/capabilities'});
+      const result=await readBoardCapabilities(hass);
       if(this.boardRead!==read)return;
       this.capabilities=result;
       if(result.observation_version===1){
@@ -72,19 +70,15 @@ export class VestaHomeCardEditor extends HTMLElement {
           invalidated:()=>this.clearBoardChoices(UI_LABELS.LoadingBoards),
           closed:()=>this.clearBoardChoices('Could not load Vestaboards.'),
         });
-        this.noteBoardWatch??=watchRefresh(this,{
-          scope:'note_current',
-          read:()=>this.refreshNoteChoice(this._hass),
-          blocked:()=>Boolean(this.boardRead),
-          invalidated:()=>{this.noteChoiceRead={};},
-          closed:()=>{this.noteChoiceRead=null;this.showNoteChoice(null);},
-        });
         if(this.boardRead!==read)return;
       }
       this.boards=dashboardTargets(result,hass);
       this.status.textContent=this.boards.length?'':'No configured boards are available.';
       this.render();
-      if(hass.user?.is_admin===true)await this.refreshNoteChoice(hass);
+      if(hass.user?.is_admin===true){
+        this.noteBoardWatch=observeSnapshot(this,{blocked:()=>Boolean(this.boardRead),accept:note=>this.showNoteChoice(note)});
+        await this.noteBoardWatch.refresh();
+      }
     } catch {
       if(this.boardRead!==read)return;
       this.status.textContent='Could not load Vestaboards.';
@@ -96,25 +90,18 @@ export class VestaHomeCardEditor extends HTMLElement {
       }
     }
   }
-  async refreshNoteChoice(hass){
-    const read=this.noteChoiceRead={};
-    const note=await readDashboardNote(hass,new Set(this.capabilities.logical_values)).catch(()=>null);
-    if(this.noteChoiceRead!==read)return;
-    this.noteChoiceRead=null;
-    this.showNoteChoice(note);
-  }
   showNoteChoice(note){
+    const rows=dashboardTargets(this.capabilities,this._hass,note);
     const previous=this.boards.find(board=>board.entry_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
-    const current=note?noteBoardIdentity(note):null;
+    const current=rows.find(board=>board.entry_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
     if(previous?.appearance===current?.appearance&&previous?.area_id===current?.area_id&&previous?.name===current?.name)return;
-    this.boards=this.boards.filter(board=>board.entry_id!==VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
-    if(current)this.boards.push(current);
+    this.boards=rows;
     this.status.textContent=this.boards.length?'':'No configured boards are available.';
     this.render();
   }
   clearBoardChoices(status) {
     this.boardRead=null;
-    this.noteChoiceRead=null;
+    this.noteBoardWatch?.stop();this.noteBoardWatch=null;
     this.boards=[];
     this.status.textContent=status;
     this.render();
@@ -136,7 +123,7 @@ export class VestaHomeCardEditor extends HTMLElement {
     this.boardPickerKey=key;this.boardPickerConnection=this._hass?.connection;this.boardPickerUser=this._hass?.user?.id;
   }
   change(key,value) {
-    if(key==='entry_id'&&value===VIRTUAL_NOTE_WORKSPACE_TARGET_ID&&this.noteChoiceRead){this.render();return;}
+    if(key==='entry_id'&&value===VIRTUAL_NOTE_WORKSPACE_TARGET_ID&&this.noteBoardWatch?.pending){this.render();return;}
     if(key==='entry_id'&&!this.boards.some(board=>board.entry_id===value))return;
     const config={...this.config,type:BOARD_CARD_TYPE};
     if(value)config[key]=value;else delete config[key];
@@ -186,7 +173,7 @@ export class VestaHomeCard extends VestaHomeView {
   async refreshBoardEligibility(){
     const generation=this.loadGeneration,hass=this.hass,entryId=this.config?.entry_id;
     const revision=this.boardEligibilityRevision;
-    const result=await hass.callWS({type:'vestahome/capabilities'});
+    const result=await readBoardCapabilities(hass);
     if(!this.isConnected||generation!==this.loadGeneration||revision!==this.boardEligibilityRevision||
       hass.connection!==this.hass?.connection||hass.user?.id!==this.hass?.user?.id||
       hass.user?.is_admin!==this.hass?.user?.is_admin||entryId!==this.config?.entry_id)return;
@@ -197,7 +184,7 @@ export class VestaHomeCard extends VestaHomeView {
     }else if(selectable&&(!displayed||displayed.product!==selectable.product)){
       await this.load(result);
     }else if(displayed&&selectable){
-      this.capabilities={...this.capabilities,boards:result.boards,note_boards:result.note_boards};
+      this.capabilities={...this.capabilities,boards:result.boards};
       this.applyBoardAppearance();
       this.syncBoardHeading();
     }
@@ -206,8 +193,7 @@ export class VestaHomeCard extends VestaHomeView {
     if(this.isVirtualNoteCard||!capabilities)return;
     this.boardEligibilityRevision=(this.boardEligibilityRevision??0)+1;
     const stillEligible=board=>board.entry_id!==this.config?.entry_id;
-    this.capabilities={...capabilities,boards:capabilities.boards.filter(stillEligible),
-      note_boards:capabilities.note_boards?.filter(stillEligible)};
+    this.capabilities={...capabilities,boards:capabilities.boards.filter(stillEligible)};
     this.stopCurrentMotion();
     this.session.disconnect();
     this.session.setNotice('The selected Vestaboard is hidden or unavailable.',true);
@@ -220,32 +206,20 @@ export class VestaHomeCard extends VestaHomeView {
   }
   connectStartupBoard(entry){
     if(!this.isVirtualNoteCard){
-      if(entry?.product!=='Note')return super.connectStartupBoard(entry);
-      this.stopCurrentMotion();
-      return this.session.connect(this.hass,entry.entry_id,this.values,{product:'Note'});
+      if(entry.product==='Note')this.stopCurrentMotion();
+      return super.connectStartupBoard(entry);
     }
     this.stopCurrentMotion();
     this.session.disconnect();
     if(this.hass.user?.is_admin!==true)return;
-    this.noteWatch??=watchRefresh(this,{
-      scope:'note_current',
-      read:()=>this.refreshNoteCard(),
-      blocked:()=>Boolean(this.noteRead),
-      retryDelay:250,
-      invalidated:()=>{if(this.noteRead)this.noteRead.retired=true;},
-      closed:()=>this.clearNoteCard(),
-    });
+    this.noteWatch?.stop();this.noteWatch=null;
     return this.refreshNoteCard();
-  }
-  clearNoteCard(){
-    this.noteRead=null;
-    this.noteSnapshot=null;
-    if(this.isVirtualNoteCard)this.update();
   }
   retireNoteCard(){
     this.noteWatch?.stop();
     this.noteWatch=null;
-    this.clearNoteCard();
+    this.noteSnapshot=null;
+    if(this.isVirtualNoteCard)this.update();
   }
   retireConnectionViews(){
     this.retireNoteCard();
@@ -253,27 +227,11 @@ export class VestaHomeCard extends VestaHomeView {
     this.clearBoardCard(this.capabilities);
     super.retireConnectionViews();
   }
-  async refreshNoteCard(){
-    const hass=this.hass;
-    if(!this.isConnected||!this.isVirtualNoteCard||hass?.user?.is_admin!==true||
-      hass.connection?.connected===false||this.noteRead)return false;
-    const read=this.noteRead={},generation=this.loadGeneration;
-    const current=()=>this.noteRead===read&&!read.retired&&generation===this.loadGeneration&&this.isConnected&&
-      this.isVirtualNoteCard&&this.hass?.connection===hass.connection&&this.hass.user?.id===hass.user.id&&
-      this.hass.user?.is_admin===true&&this.hass.connection.connected!==false;
-    this.update();
-    try{
-      const value=await readDashboardNote(hass,this.values);
-      if(!current())return false;
-      this.noteSnapshot=value;
-    }catch(error){
-      if(current()&&['unauthorized','not_found','forbidden'].includes(error?.code))this.noteSnapshot=null;
-      return false;
-    }
-    finally{
-      if(this.noteRead===read){this.noteRead=null;this.update();this.noteWatch?.poke();}
-    }
-    return true;
+  refreshNoteCard(){
+    if(!this.isVirtualNoteCard||this.hass?.user?.is_admin!==true)return false;
+    this.noteWatch??=observeSnapshot(this,{current:()=>this.isVirtualNoteCard,
+      accept:value=>{this.noteSnapshot=value;},changed:()=>this.update()});
+    return this.noteWatch.refresh();
   }
   update(){
     if(!this.current||!this.capabilities)return;
@@ -288,26 +246,16 @@ export class VestaHomeCard extends VestaHomeView {
       :target&&this.session.entryId===id&&this.session.product===this.cardProduct?this.session.state:null;
     if(virtualNote){
       this.paintNoteCard(noteBoardIdentity(state),state?.bits);
-      this.health.textContent=!authorized?'Note is unavailable.':this.noteRead&&!state?'Checking Note…':
+      this.health.textContent=!authorized?'Note is unavailable.':this.noteWatch?.pending&&!state?'Checking Note…':
         !state?'Note is hidden or unavailable.':'';
       this.notice.textContent='';
-      this.refresh.disabled=this.loading||Boolean(this.noteRead);
-    }else if(this.cardProduct==='Note')this.updatePhysicalNote(target,state);
-    else super.update(state??null);
+      this.refresh.disabled=this.loading||Boolean(this.noteWatch?.pending);
+    }else super.update(state??null,this.cardProduct==='Note'?observed=>this.paintNoteCard(target,observed?.current.bits.flat()):null);
     if(!authorized||!virtualNote&&!target)this.refresh.disabled=true;
     // Retained content during reconnection is display evidence only.
     this.compose.hidden=!state||!virtualNote&&!this.session.ready;
     if(this.compose.hidden)this.compose.removeAttribute('href');
     else this.compose.href=`/vestahome?entry_id=${encodeURIComponent(id)}`;
-  }
-  updatePhysicalNote(target,state){
-    const session=this.session;
-    this.paintNoteCard(target,state?.current.bits.flat());
-    this.health.textContent=!target?'The selected Vestaboard is hidden or unavailable.':!state?'Note is unavailable.':
-      !session.ready?'Reconnecting · last observed board':state.stale?'Last read failed · stale':
-      `Last read: ${state.last_observed_at?friendlyDateTime(state.last_observed_at):'unknown'}`;
-    this.notice.textContent=target&&this.session.noticeIsError?this.session.notice:'';
-    this.updateLiveBoardAction();
   }
   paintNoteCard(board,bits){
     const name=board?boardDisplayName(board,this.hass):'Vestaboard Note';

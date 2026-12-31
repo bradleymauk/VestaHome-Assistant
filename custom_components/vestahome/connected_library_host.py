@@ -253,7 +253,7 @@ class ConnectedLibraryHost:
             )
             if type(result) is str and request.get("op") == "policy":
                 document = json.loads(result)
-                if callable(getattr(self.repository, "note_scope", None)):
+                if callable(getattr(self.repository, "board_scope", None)):
                     document["result"]["note_library_version"] = 1
                 if library.connected_rotations is not None:
                     document["result"]["rotation_execution"] = 1
@@ -300,9 +300,7 @@ class ConnectedLibraryHost:
 
                 targets = None
                 if result.request["op"] in {"history_list", "history_get"}:
-                    targets = capture_targets(
-                        library, result.request.get("product", "Flagship"), checks.append
-                    )
+                    targets = capture_targets(library, result.request, checks.append)
                 result = await self._call(
                     partial(read, self, result, fence, targets), ready=admitted
                 )

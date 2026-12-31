@@ -115,22 +115,19 @@ for(const note of [false,true]){
         ownedPolicy:async()=>({...authority,generation:'2'}),
         async get(){checks++;if(deny)throw {code:'connected_unauthorized'};return {id:'private',trashed:false};}};
       const rows=[{id:'private'}];
-      const records=note?{client,boardListScope:scope,draft:()=>{},visibleEntries:()=>rows,
-        refreshObserved(){changes++;return true;}}:null;
       const panel=Object.assign(Object.create(LibraryPanel.prototype),{
-        library:{open:true},epoch:1,librarySession:1,workspace:{isConnected:true},boardNavigation:records,
-        client:note?{}:client,pageScope:scope,pageEntries:rows,refreshOwnedLibrary(){changes++;},
+        library:{open:true},epoch:1,librarySession:1,workspace:{isConnected:true},
+        client,pageScope:scope,pageEntries:rows,refreshOwnedLibrary(){changes++;},
         invalidateOwnedLibrary(){revoked++;},
       });
-      if(interaction==='drag')Object.defineProperty(records??panel,'drag',{value:{}});
-      else if(records)records.rename={identity:'private'};
+      if(interaction==='drag')Object.defineProperty(panel,'drag',{value:{}});
       else panel.edit={open:true};
-      const watcher=watchLibraryWindow(panel,{records});
+      const watcher=watchLibraryWindow(panel);
       await read(watcher);
       assert.equal(checks,1);assert.equal(changes,0);assert.equal(watcher.deferred.validated,true);
       deny=true;
       await read(watcher);assert.equal(revoked,1);assert.equal(changes,0);
-      const stale=watchLibraryWindow(panel,{records}),held=Promise.withResolvers();
+      const stale=watchLibraryWindow(panel),held=Promise.withResolvers();
       client.ownedPolicy=()=>held.promise;
       const prior=read(stale);client.hass.user.id='second';
       held.resolve({...authority,policy_revision:'3'});await prior;
@@ -165,33 +162,6 @@ for(const note of [false,true]){
     assert.equal(reads,1);assert.equal(refills,1);
   });
 }
-
-test('A continuous view keeps its subscription if a drag starts during a policy read',async()=>{
-  const authority={collection:'catalog',policy_revision:'1'};
-  let page={authority,generation:'1'},busy=false,release,stops=0,changes=0;
-  const watcher=new LibraryPolicyWatch({
-    current:()=>true,blocked:()=>busy,read:()=>new Promise(resolve=>release=resolve),
-    subscribe:()=>({stop:()=>stops++,poke(){}}),revoked:()=>assert.fail('unchanged authority'),
-    changed:(_context,policy)=>{changes++;page={authority,generation:policy.generation};},
-  });
-  watcher.start({window:()=>page});
-  const held=read(watcher);
-  busy=true;
-  release({...authority,generation:'2'});
-  assert.equal(await held,false);
-  assert.equal(changes,0);
-  busy=false;
-  watcher.poke();
-  for(const generation of ['2','3']){
-    assert.equal(stops,0);
-    const next=read(watcher);
-    release({...authority,generation});
-    await next;
-  }
-  assert.equal(changes,2);
-  watcher.cancel();
-  assert.equal(stops,1);
-});
 
 test('Idle or blocked policy watch schedules no periodic reads',()=>clock(async c=>{
   let busy=true,reads=0;const scope={generation:'1'};

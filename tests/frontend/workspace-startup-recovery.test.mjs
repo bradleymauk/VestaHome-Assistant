@@ -7,6 +7,7 @@ function fixture(){
   const timers=new Map(),adopted=[];let sequence=0,reads=0;
   const clock={set:(fn,ms)=>{const id=++sequence;timers.set(id,{fn,ms});return id;},clear:id=>timers.delete(id)};
   const w={isConnected:true,entryId:undefined,loadGeneration:1,session:{ready:false},capabilities:{boards:[],setup_status:'setup_retry'},_hass:{connection:{connected:true},callWS:async request=>{assert.equal(request.type,'vestahome/capabilities');reads++;return {boards:[{entry_id:'native'}],setup_status:'ready',preferred_entry_id:'native'};}},async adoptStartupBoard(fresh,entry,valid){assert.ok(valid());adopted.push(entry.entry_id);this.entryId=entry.entry_id;assert.ok(valid());}};
+  w.currentSession=w.session;
   const recovery=new WorkspaceStartupRecovery(w,clock);
   w.resolveStartupTarget=(fresh,requested)=>requested?fresh.boards.find(row=>row.entry_id===requested):fresh.boards[0];
   return {w,recovery,timers,adopted,get reads(){return reads;},step(){const [id,timer]=timers.entries().next().value;timers.delete(id);return timer.fn();}};
@@ -15,6 +16,15 @@ test('Startup discovery repairs only exact fresh target without rebuilding the e
   const f=fixture(),cap=f.w.capabilities;f.recovery.start();assert.equal(f.timers.size,1);await f.step();assert.deepEqual(f.adopted,['native']);assert.equal(f.w.capabilities,cap);assert.equal(f.timers.size,0);assert.equal(f.reads,1);
   for(const status of ['ready','setup_error','not_configured']){const g=fixture();g.w.capabilities.setup_status=status;g.recovery.start();assert.equal(g.timers.size,0);}
   const g=fixture();g.w.config={entry_id:'missing'};g.recovery.start();await g.step();assert.deepEqual(g.adopted,[]);assert.equal(g.timers.size,0);
+});
+test('A ready snapshot selection stops startup discovery even when its unused stream is idle',async()=>{
+  const f=fixture();
+  f.recovery.start();
+  f.w.currentSession={ready:true};
+  await f.step();
+  f.recovery.start();
+  assert.equal(f.timers.size,0);
+  assert.equal(f.reads,0);
 });
 test('Virtual Note startup verifies visibility and retires a held read',async()=>{
   const f=fixture(),hass=f.w._hass,values=new Set(['Blank']);
@@ -25,15 +35,15 @@ test('Virtual Note startup verifies visibility and retires a held read',async()=
     assert.deepEqual(request,{type:'vestahome/current',product:'Note',entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID});
     return response;
   };
-  assert.equal(await f.recovery.verifyVisibleVirtualNote(hass,values),true);
+  assert.equal((await f.recovery.readVirtualNote(hass,values)).visible,true);
   response.visible=false;
-  assert.equal(await f.recovery.verifyVisibleVirtualNote(hass,values),false);
+  assert.equal((await f.recovery.readVirtualNote(hass,values)).visible,false);
   let release;
   hass.callWS=()=>new Promise(resolve=>release=resolve);
-  const held=f.recovery.verifyVisibleVirtualNote(hass,values);
+  const held=f.recovery.readVirtualNote(hass,values);
   f.recovery.stop();
   release({...response,visible:true});
-  assert.equal(await held,false);
+  assert.equal(await held,null);
   assert.equal(f.timers.size,0);
 });
 test('Recovery follows the explicit workspace link before the cached target',async()=>{
@@ -58,11 +68,10 @@ test('Recovery follows the explicit workspace link before the cached target',asy
   }
 });
 test('Startup discovery retires late connection, generation, target and original changes',async()=>{
-  for(const mode of ['connection','generation','target','closed','original','working','note-original','note-writing','publishing']){
+  for(const mode of ['connection','generation','target','closed','original','working','note-original','publishing']){
     const f=fixture();let release;f.w._hass.callWS=()=>new Promise(resolve=>release=resolve);f.recovery.start();const task=f.step();
     if(mode==='connection')f.w._hass.connection={connected:true};if(mode==='generation')f.w.loadGeneration++;if(mode==='target')f.w.entryId='new';if(mode==='closed'){f.w.isConnected=false;f.recovery.stop();}if(mode==='original')f.w.libraryPanel={client:{unresolved:true}};if(mode==='working')f.w.libraryPanel={working:true};
-    if(mode==='note-original')f.w.libraryPanel={boardPresentation:{client:{unresolved:true}}};
-    if(mode==='note-writing')f.w.libraryPanel={boardPresentation:{changing:true}};
+    if(mode==='note-original')f.w.libraryPanel={clients:new Map([['Note',{unresolved:true}]])};
     if(mode==='publishing')f.w.editorSelectionPaused=true;
     release({boards:[{entry_id:'native'}],setup_status:'ready'});await task;assert.deepEqual(f.adopted,[]);f.recovery.stop();assert.equal(f.timers.size,0);
   }
@@ -108,12 +117,13 @@ test('Initial capabilities failure and timeout recover without an existing works
   const read=f.recovery.readInitial(f.w._hass),rejected=assert.rejects(read,/interrupted/);
   await f.step();await rejected;
   f.w.workspaceFailure='reconnecting';
-  const fresh={boards:[{entry_id:'native'}],setup_status:'ready'};
+  const fresh={boards:[{entry_id:'native'}],note_boards:[{entry_id:'desk',product:'Note'}],setup_status:'ready'};
   let requests=0,adopted;
   f.w._hass.callWS=async()=>{if(++requests===1)throw Error('Home Assistant reconnecting');return fresh;};
   f.w.load=async value=>{adopted=value;f.recovery.stop();};
   f.recovery.start();await f.step();assert.equal(f.timers.size,1);await f.step();
-  assert.equal(adopted,fresh);assert.equal(f.w.draft,draft);assert.equal(requests,2);assert.equal(f.timers.size,0);
+  assert.deepEqual(adopted,{boards:[...fresh.boards,...fresh.note_boards],setup_status:'ready'});
+  assert.equal(f.w.draft,draft);assert.equal(requests,2);assert.equal(f.timers.size,0);
 });
 
 test('A retired held startup reply cannot clear or populate its replacement owner',async()=>{

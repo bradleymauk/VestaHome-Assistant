@@ -30,14 +30,24 @@ from custom_components.vestahome.board_settings_host import (
     listen_board_visibility,
 )
 from custom_components.vestahome.domain.assistant_playground import assistant_playground_identity
+from custom_components.vestahome.domain.history import NOTE_HISTORY_TARGET
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.native_action_result import CAPTURE
 from custom_components.vestahome.native_projection import (
     schedule_occurrences,
     schedule_statuses,
 )
-from custom_components.vestahome.native_read import NativeRead, calendar_events
-from custom_components.vestahome.playground_presentation import board_display_name
+from custom_components.vestahome.native_read import (
+    NativeRead,
+    calendar_events,
+    visibility_stamp,
+    visible_now,
+)
+from custom_components.vestahome.note_playground import STORAGE_KEY
+from custom_components.vestahome.playground_presentation import (
+    AssistantPlaygroundTarget,
+    board_display_name,
+)
 from custom_components.vestahome.publication_events import PublicationEvents
 from tests import test_connected_playground_publication as virtual_fixture
 from tests import test_rotation_runtime as runtime_fixture
@@ -270,18 +280,45 @@ class NativeActionTests(unittest.IsolatedAsyncioTestCase):
 
     def setUp(self):
         self.entry = NS(entry_id="native")
-        self.board = NS(closed=False, last_update_success=True, async_request_refresh=AsyncMock())
+        self.board = NS(
+            closed=False, virtual=True, last_update_success=True, async_request_refresh=AsyncMock()
+        )
         self.user = NS(is_admin=True, is_active=True)
         self.source_id, self.collection, self.permit = (str(uuid4()) for _ in range(3))
         self.target_id = assistant_playground_identity("installation_a")
         self.library = NS(
             _stop_task=None, service=NS(backup_paused=False), connected_schedules=None
         )
-        self.library.shared_settings = NS(host=NS(store=NS(context=("installation_a",))))
-        self.library.assistant_playground = lambda: NS(identity=self.target_id, native="native")
-        self.connected = self.library.connected_library = NS(
-            library=self.library, request=self.dispatch
+        from custom_components.vestahome.connected_publication import ConnectedPublication
+
+        self.profiles = []
+        self.binding = NS(native={}, available=set())
+        self.library.board_provisioning = NS(host=NS(current_bindings=lambda: self.binding))
+        self.library.board_configuration = NS(pending=None, backup_held=False)
+        value = NS(
+            context=("installation_a", None, self.collection),
+            document=lambda: dict(coordinator="installation_a", boards=self.profiles),
         )
+        self.library.shared_settings = NS(
+            host=NS(
+                store=value,
+                read=AsyncMock(return_value=value),
+                execution_epoch=0,
+                closed=False,
+                paused=False,
+            )
+        )
+        self.library.assistant_playground = lambda: AssistantPlaygroundTarget(
+            self.target_id, "native", "Heart"
+        )
+        self.connected = self.library.connected_library = NS(
+            library=self.library,
+            request=self.dispatch,
+            _call=AsyncMock(side_effect=lambda call, **_: call()),
+            authority=NS(capture=lambda _: Mock(), store=NS(execution_epoch=0)),
+            repository=NS(require_collection=Mock()),
+        )
+        self.connected.publications = ConnectedPublication(self.connected, lambda _: self.board)
         self.hass = NS(
             data={"vestahome_library": self.library},
             auth=NS(async_get_user=AsyncMock(return_value=self.user)),
@@ -309,8 +346,6 @@ class NativeActionTests(unittest.IsolatedAsyncioTestCase):
             admission()
         if op == "binding":
             result = {"collection": self.collection}
-        elif op == "targets":
-            result = {"targets": [{"id": self.target_id}]}
         elif op in {"get", "rotation_get"}:
             result = dict(
                 name="Public",
@@ -348,7 +383,7 @@ class NativeActionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["outcome"], "published")
         self.assertEqual(
             [row["op"] for row in self.operations],
-            ["binding", "targets", "get", "publish_prepare", "publish_execute"],
+            ["binding", "get", "publish_prepare", "publish_execute"],
         )
         self.assertEqual(self.operations[-2]["source_id"], self.source_id)
         self.assertFalse(self.operations[-1]["confirmed"])
@@ -370,13 +405,15 @@ class NativeActionTests(unittest.IsolatedAsyncioTestCase):
         from custom_components.vestahome.domain.publication_content import encode
 
         self.board.product = "Note"
+        self.board.virtual = False
+        self.library.assistant_playground = None
+        physical = str(uuid4())
+        self.binding = NS(native={physical: "native"}, available={physical})
+        self.profiles.append(dict(board=physical, device_type="Note"))
 
         async def send(actor, payload, admission):
             body = json.loads(payload)
             result = json.loads(await self.dispatch(actor, payload, admission))
-            if body["op"] == "targets":
-                self.assertEqual(body["format"], 2)
-                result["result"]["targets"][0]["product"] = "Note"
             if body["op"] == "get":
                 result["result"]["message"] = NoteMessage.blank().to_data()
             return json.dumps(result)
@@ -438,7 +475,9 @@ class NativeActionTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("publish_prepare", [row["op"] for row in self.operations])
 
     async def test_hidden_or_reloaded_target_never_admits_a_saved_action(self):
-        self.library.scheduler = NS(target_visible=lambda _: False)
+        self.library.scheduler = NS(
+            target_visible=lambda _: False, target_visibility_stamp=lambda _: 0
+        )
         with self.assertRaises(LibraryError):
             await self.run_call(self.call())
         self.assertNotIn("get", [row["op"] for row in self.operations])
@@ -487,9 +526,7 @@ class NativeActionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(targets, {"target": "target"})
 
 
-class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
-    loop_factory = SocketFreeTestLoop
-
+class NativeDeviceFixture:
     def register_services(self, hass):
         registered = {}
 
@@ -511,27 +548,13 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(registered), native_actions.SERVICES)
         return registered
 
-    async def test_native_registration_declares_optional_results_and_surfaces_failures(self):
-        handler = self.register_services(NS(data={}))["publish_saved_board"]
-        with patch.object(
-            native_actions, "execute", return_value={"outcome": "published"}
-        ) as execute:
-            self.assertEqual((await handler(NS(return_response=True)))["outcome"], "published")
-            execute.side_effect = OSError("Synthetic private exception")
-            result = await handler(NS(return_response=True))
-            self.assertEqual(result["outcome"], "uncertain")
-            self.assertTrue(result["operation_id"])
-            self.assertNotIn("Synthetic", str(result))
-            with self.assertRaises(RuntimeError):
-                await handler(NS(return_response=False))
-
-    def trigger_devices(self):
+    def trigger_devices(self, entry_id="entry"):
         from custom_components.vestahome.board_native import register_playground_device
         from custom_components.vestahome.const import CONF_PLAYGROUND, PLAYGROUND_UNIQUE_ID
 
         off = dict.fromkeys(activity.DEFAULTS, False)
         entry = NS(
-            entry_id="entry",
+            entry_id=entry_id,
             domain="vestahome",
             title="Synthetic Playground",
             data={CONF_PLAYGROUND: True},
@@ -566,7 +589,7 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
         )
         hass = NS(
             config_entries=NS(
-                async_get_entry={"entry": entry}.get, async_entries=lambda _: [entry]
+                async_get_entry={entry_id: entry}.get, async_entries=lambda _: [entry]
             ),
             data={},
             bus=NS(async_fire=Mock()),
@@ -602,8 +625,60 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
         self.services = self.register_services(hass)
         return adapter, hass, entry, devices, attached
 
+    async def schedule_events(self, target, *, note=False):
+
+        adapter, hass, entry, devices, attached = self.trigger_devices("synthetic")
+        for key in (activity.OPTION, activity.NOTE_OPTION):
+            entry.options[key] = dict(entry.options[key], schedule=True)
+        identity = NOTE_HISTORY_TARGET if note else entry.entry_id
+        target.publication_events = PublicationEvents(hass, identity, virtual=True)
+        if note:
+            target._activity = target.publication_events.notify
+        rules = {}
+        for key, device in devices.items():
+            config = dict(device_id=device.id, type="schedule_skipped")
+            await adapter.async_attach_trigger(hass, config, "action", "info")
+            rules[key] = attached.await_args.args[1]
+        triggers, records, attempts = [], [], []
+
+        def fire(event, data, **_):
+            if event == activity.EVENT and data["kind"] == "schedule_skipped":
+                records.append((data["device_id"], data.get("reason")))
+            if event in {"vestahome_publish_blocked", "vestahome_published"}:
+                attempts.append(event)
+            for key, rule in rules.items():
+                if event == rule["event_type"] and rule["event_data"].items() <= data.items():
+                    triggers.append(key)
+
+        hass.bus.async_fire.side_effect = fire
+        return NS(
+            entry=entry,
+            identity=identity,
+            device=devices[identity].id,
+            triggers=triggers,
+            records=records,
+            attempts=attempts,
+        )
+
+
+class NativeDeviceTriggerTests(NativeDeviceFixture, unittest.IsolatedAsyncioTestCase):
+    loop_factory = SocketFreeTestLoop
+
+    async def test_native_registration_declares_optional_results_and_surfaces_failures(self):
+        handler = self.register_services(NS(data={}))["publish_saved_board"]
+        with patch.object(
+            native_actions, "execute", return_value={"outcome": "published"}
+        ) as execute:
+            self.assertEqual((await handler(NS(return_response=True)))["outcome"], "published")
+            execute.side_effect = OSError("Synthetic private exception")
+            result = await handler(NS(return_response=True))
+            self.assertEqual(result["outcome"], "uncertain")
+            self.assertTrue(result["operation_id"])
+            self.assertNotIn("Synthetic", str(result))
+            with self.assertRaises(RuntimeError):
+                await handler(NS(return_response=False))
+
     async def test_registered_refresh_checks_exact_sibling_before_and_after_dispatch(self):
-        from custom_components.vestahome.domain.history import NOTE_HISTORY_TARGET
         from custom_components.vestahome.domain.message import LogicalMessage
         from custom_components.vestahome.library_host import DATA_KEY
         from custom_components.vestahome.note_playground import NotePlayground
@@ -765,7 +840,6 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_trigger_is_device_entry_scoped_and_uses_native_event_attachment(self):
         from custom_components.vestahome.board_native import register_playground_device
-        from custom_components.vestahome.domain.history import NOTE_HISTORY_TARGET
         from custom_components.vestahome.publication_activity import PublicationActivity
 
         adapter, hass, entry, devices, attached = self.trigger_devices()
@@ -842,7 +916,6 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(matching, [(target, kind)])
 
     async def test_device_triggers_reject_detached_ambiguous_or_foreign_targets(self):
-        from custom_components.vestahome.domain.history import NOTE_HISTORY_TARGET
 
         adapter, hass, entry, devices, attached = self.trigger_devices()
         primary, note = devices[entry.entry_id], devices[NOTE_HISTORY_TARGET]
@@ -869,8 +942,8 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
             CoordinatorEntity=Coordinator,
             CalendarEntity=object,
             callback=lambda function: function,
-            board_visible=board_visible,
-            board_visibility_stamp=board_visibility_stamp,
+            visible_now=visible_now,
+            visibility_stamp=visibility_stamp,
             CalendarEvent=lambda **fields: NS(**fields),
             DOMAIN="vestahome",
             HomeAssistantError=lambda *, translation_domain, translation_key: RuntimeError(
@@ -970,14 +1043,13 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
                 datetime=datetime,
                 UTC=UTC,
                 timedelta=timedelta,
-                board_visible=board_visible,
-                board_visibility_stamp=board_visibility_stamp,
-                NOTE_HISTORY_TARGET="virtual-note",
-                STORAGE_KEY="note",
+                visible_now=visible_now,
+                visibility_stamp=visibility_stamp,
+                NOTE_HISTORY_TARGET=NOTE_HISTORY_TARGET,
             ),
         )
         for virtual_note in (False, True):
-            hass = NS(data={"note": note})
+            hass = NS(data={STORAGE_KEY: note})
             entity = calendar(hass, board, note=virtual_note)
             identity = entity._attr_unique_id
             data = state.data = dict(
@@ -1100,8 +1172,8 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
                 calendar_events=read,
                 datetime=datetime,
                 UTC=UTC,
-                board_visible=board_visible,
-                board_visibility_stamp=board_visibility_stamp,
+                visible_now=visible_now,
+                visibility_stamp=visibility_stamp,
                 listen_board_visibility=listen_board_visibility,
                 timedelta=timedelta,
             ),
@@ -1406,7 +1478,6 @@ class NativeRotationOwnerTests(
         from custom_components.vestahome.domain.assistant_playground import (
             VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
         )
-        from custom_components.vestahome.domain.history import NOTE_HISTORY_TARGET
 
         owner, *_ = self.native_owner()
         owner._stop_task = None
@@ -1421,7 +1492,9 @@ class NativeRotationOwnerTests(
             return await self.call(call)
 
         host.connected._call = read_only
-        owner.assistant_playground = lambda: NS(identity=virtual_id, native="virtual")
+        owner.assistant_playground = lambda: AssistantPlaygroundTarget(
+            virtual_id, "virtual", "Heart"
+        )
         owner.shared_settings = NS(host=NS(store=NS(context=("installation_a",))))
         virtual_id = assistant_playground_identity("installation_a")
         reader = NativeRead(NS(data={"vestahome_library": owner}))

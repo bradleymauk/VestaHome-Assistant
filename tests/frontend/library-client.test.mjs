@@ -1,5 +1,8 @@
 import test from 'node:test';
+import {readLibraryCategories,libraryCategoryRows} from '../../custom_components/vestahome/frontend/library-category-rail.js';
 import {browserUser} from './library-session.mjs';
+import {ROTATION_BLANK_ID,ROTATION_COLOR_FIELD_ID} from '../../custom_components/vestahome/frontend/rotation-blank-source.js';
+import {blankLibraryMessage} from '../../custom_components/vestahome/frontend/library-layout.js';
 import assert from 'node:assert/strict';
 import {admitLibraryBoardPage,LibraryClient,libraryError,openLibraryPresentation,readLibraryBoardProjection,readVerifiedLibraryBoard,verifyLibraryPresentation} from '../../custom_components/vestahome/frontend/library-client.js';
 
@@ -37,9 +40,9 @@ test('Flagship refuses a typed Note page even when it is empty and has no cursor
 
 for(const product of [null,'Note'])test(`${product??'Flagship'} sends and enforces the same category page budget`,async()=>{
   const client=new LibraryClient(new Set(['Blank']),product);
-  const entry={id,revision:'1',name:'Folder',category_id:null};
+  const entry={id,revision:'1',name:'Folder',category_id:null,active_count:'1',deleted_count:'0'};
   let entries=[entry],sent;
-  client.readRequest=async request=>{sent=request;return {generation:'9',entries,next_cursor:null,...(product?{product}:{})};};
+  client.readRequest=async request=>{sent=request;return {generation:'9',entries,next_cursor:null,...(product?{product,policy_revision:'1'}:{}),counts:{active:'1',deleted:'0',saved_active:'0',saved_deleted:'0'}};};
   assert.equal((await client.page('page_categories',{limit:1})).entries.length,1);
   assert.equal(sent.limit,1);
   entries=[entry,{...entry,id:receipt.nonce}];
@@ -220,47 +223,212 @@ for(const product of [undefined,'Note'])test('Rotation name review uses the meta
   }finally{held.resolve();await preview;}
 });
 
-test('Note admits a bundled rail only at the Board page authority and generation',async()=>{
-  const client=new LibraryClient(new Set(['Blank']),'Note');
-  const requests=[];
-  const row={id,category_id:null};
-  const cursor={collection_id:id,generation:'9',identity:id,position:'1',scope:['items',null,false,'Note']};
-  const rail={product:'Note',generation:'9',policy_revision:'1',entries:[],next_cursor:null};
-  let categoryPage=rail;
-  client.owned=true;
-  client.readRequest=async request=>{
-    requests.push(request);
-    return {product:'Note',generation:'9',policy_revision:'1',entries:[row],next_cursor:null,
-      ...(request.include_categories?{category_page:categoryPage}:{})};
-  };
-  const first=()=>client.page('page_items',{include_categories:true});
-  assert.equal((await first()).category_page,rail);
-  categoryPage={...rail,generation:'8'};
-  await assert.rejects(first(),{code:'stale_page'});
-  categoryPage={...rail,policy_revision:'2'};
-  await assert.rejects(first(),{code:'connected_unauthorized'});
-  const next=await client.page('page_items',{cursor,include_categories:true});
-  assert.equal(next.category_page,undefined);
-  assert.equal(requests.at(-1).include_categories,undefined);
+for(const product of [null,'Note']){
+  const type=product??'Flagship';
+  const meta={generation:'9',next_cursor:null,...(product?{product,policy_revision:'1'}:{})};
+  const counts={active:'2',deleted:'1',saved_active:'1',saved_deleted:'0'};
+  const folder={id,name:'Folder',revision:'1',category_id:null,active_count:'1',deleted_count:'1'};
+  const categories={...meta,counts,entries:[folder]};
+  const owner={owner_group:null,creator_computer:null,lineage:id,private:false};
+  const entry={id:receipt.nonce,name:'Board',revision:'1',category_id:id,is_original:false,
+    ...(product?{private:false}:{ownership:owner}),can_delete:true,can_restore:false,can_purge:false};
+  test(type+' connected Boards and bundled categories require the exact four-part query',async()=>{
+    const client=new LibraryClient(new Set(),product);
+    client.owned=client.catalog=true;
+    for(const [options,prefix] of [
+      [product?{include_originals:true}:{},'catalog-'],
+      [{users_only:true,recent:true},'catalog-user-'],
+      [{trashed:true,recent:true},product?'catalog-user-':'catalog-'],
+    ]){
+      const cursor=scope=>({collection_id:id,generation:'9',identity:id,position:'1',scope});
+      const items=cursor([prefix+(options.recent?'items-recent':'items'),id,Boolean(options.trashed),type]);
+      const rail=cursor([prefix+'categories',null,false,type]);
+      const reply={...meta,entries:[],previous_cursor:items,category_page:{...categories,next_cursor:rail}};
+      client.readRequest=async()=>reply;
+      const read=()=>client.page('page_items',{...options,category_id:id,include_categories:true});
+      assert.deepEqual(await read(),reply);
+      for(const anchor of [items,rail]){
+        const scope=anchor.scope;
+        for(const invalid of [scope.slice(0,3),[...scope.slice(0,3),product?'Flagship':'Note'],
+          [scope[0].replace(/^catalog-(user-)?/,prefix==='catalog-'?'catalog-user-':'catalog-'),...scope.slice(1)]]){
+          anchor.scope=invalid;
+          await assert.rejects(read(),{code:'invalid_library_response'});
+        }
+        anchor.scope=scope;
+      }
+    }
+  });
+  test(type+' standalone and bundled Library rails share row, count, authority and cursor admission',async()=>{
+    const client=new LibraryClient(new Set(),product);
+    client.owned=client.catalog=true;
+    let rail=categories;
+    const calls=[];
+    client.readRequest=async request=>{
+      calls.push(request);
+      if(request.op.endsWith('categories'))return rail;
+      return {...meta,entries:[],...(request.include_categories&&rail!==undefined?{category_page:rail}:{})};
+    };
+    const standalone=()=>readLibraryCategories(client,{include_counts:true},()=>{});
+    const embedded=async()=>(await client.page('page_items',{include_categories:true})).category_page;
+    for(const read of [standalone,embedded]){
+      rail=categories;
+      const before=calls.length;
+      const admitted=await read();
+      assert.equal(calls.length,before+1);
+      assert.deepEqual(libraryCategoryRows(admitted,null,receipt.nonce).map(row=>[row.name,row.count]),
+        [['All categories','2'],['Folder','1'],['Saved','1']]);
+      for(const patch of [{id:'bad'},{name:undefined},{revision:'0'},{category_id:'bad'},{deleted_count:1},{active_count:'-1'},{message:{}}]){
+        rail={...categories,entries:[{...folder,...patch}]};
+        await assert.rejects(read(),{code:'invalid_library_response'});
+      }
+      for(const invalid of [{counts:{...counts,saved_active:null}},{next_cursor:{scope:[]}},
+        {product:product?'Flagship':'Note'},{entries:Array(129).fill(folder)}]){
+        rail={...categories,...invalid};
+        await assert.rejects(read(),{code:'invalid_library_response'});
+      }
+    }
+    const entries=Array.from({length:129},(_,n)=>({...folder,id:(n+1).toString(16).padStart(8,'0')+id.slice(8)}));
+    const next={collection_id:id,generation:'9',identity:entries[63].id,position:'63',
+      scope:[product?'catalog-user-categories':'catalog-categories',null,false,type]};
+    rail={...categories,entries:entries.slice(0,64),next_cursor:next};
+    const first=await embedded();
+    rail={...categories,entries:entries.slice(64,65)};
+    const combined=await readLibraryCategories(client,{include_counts:true},()=>{},first,id);
+    assert.deepEqual(calls.at(-1).cursor,next);
+    assert.deepEqual(combined.entries,entries.slice(0,65));
+    rail={...categories,entries:entries.slice(0,65)};
+    await assert.rejects(embedded(),{code:'invalid_library_response'});
+    const observed=()=>client.page('page_items',{include_categories:true,observation:{collection:id,policy_revision:'1'}});
+    rail={...categories,entries:entries.slice(0,128)};
+    assert.equal((await observed()).category_page.entries.length,128);
+    rail={...categories,entries};
+    await assert.rejects(observed(),{code:'invalid_library_response'});
+    rail=undefined;
+    await assert.rejects(embedded(),{code:'invalid_library_response'});
+    rail={...categories,generation:'8'};
+    await assert.rejects(embedded(),{code:'stale_page'});
+    rail={...categories,policy_revision:'2'};
+    await assert.rejects(embedded(),{code:'connected_unauthorized'});
+    rail=null;
+    assert.equal(await embedded(),null);
+    if(product){
+      const cursor={collection_id:id,generation:'9',identity:id,position:'1',scope:['catalog-user-items',null,false,'Note']};
+      assert.equal((await client.page('page_items',{cursor,include_categories:true})).category_page,undefined);
+      assert.equal(calls.at(-1).include_categories,undefined);
+    }
+    client.readRequest=()=>assert.fail('Do not dispatch invalid projections');
+    for(const value of [null,1,'true'])await assert.rejects(client.page('page_items',{include_categories:value}),{code:'invalid_library_request'});
+    await assert.rejects(client.page('page_categories',{include_categories:true}),{code:'invalid_library_request'});
+  });
+  test(type+' checks Board metadata, permissions and privacy before accepting any observation',async()=>{
+    const client=new LibraryClient(new Set(),product);
+    client.owned=client.catalog=true;
+    const observation={collection:id,policy_revision:'1'};
+    let restored=0,row=entry;
+    client.ownedWriter.restoreOriginal=()=>restored++;
+    client.readRequest=async()=>({...meta,observation,entries:[row],category_page:categories});
+    const read=()=>client.boardObservationPage(id,observation,{recent:false,includePermissions:true},()=>{});
+    for(const invalid of [{id:null},{name:''},{revision:0},{message:{}},{can_delete:'yes'},{can_restore:null},{can_purge:1},
+      {is_original:'false'},product?{private:0}:{ownership:{...owner,private:true}}]){
+      row={...entry,...invalid};
+      await assert.rejects(read(),{code:'invalid_library_response'});
+    }
+    assert.equal(restored,0);
+    row=entry;
+    assert.equal((await read()).entries[0],row);
+    assert.equal(restored,1);
+  });
+}
+
+test('Note receives observed previews and a typed Rotation blank on the same scoped reads as Flagship',async()=>{
+  const observation={collection:id,policy_revision:'2'};
+  const blank={id:ROTATION_BLANK_ID,name:'blank',message:blankLibraryMessage('Note'),
+    immutable:true,generation:'9',excluded_source:null};
+  const {client,calls}=harness(request=>({version:2,result:request.op==='rotation_blank_source'?blank:{
+    product:'Note',generation:'9',policy_revision:'2',observation,entries:[],category_page:null,next_cursor:null,
+    ...(request.preview_count?{previews:[]}:{}),...(request.rotation_sources?{rotation_blank:blank}:{})}}));
+  client.product='Note';
+  client.catalog=client.owned=true;
+  const read=options=>client.boardObservationPage(null,observation,{recent:false,...options},()=>{});
+  const gallery=await read({previewCount:4,include_originals:true});
+  assert.deepEqual(gallery.previews,[]);
+  const sources=await read({rotationSources:true});
+  const policy={...observation,generation:sources.generation};
+  client.ownedPolicy=async()=>policy;
+  // Both initial tab navigation and the observation refresh admit the blank
+  // alongside the page. An unscoped blank previously retried the entire tab.
+  for(const blank of [await client.rotationBlankSource(),sources.rotation_blank]){
+    const admit=value=>verifyLibraryPresentation(client,policy,[sources,value],()=>{});
+    await admit(blank);
+    await assert.rejects(admit({...blank,product:'Flagship'}),{code:'stale_page'});
+    await assert.rejects(admit({...blank,generation:'8'}),{code:'stale_page'});
+    await assert.rejects(admit({...blank,policy_revision:'1'}),{code:'connected_unauthorized'});
+  }
+  assert.deepEqual(sources.rotation_blank,{id:ROTATION_BLANK_ID,name:'blank',message:blankLibraryMessage('Note'),
+    immutable:true,product:'Note',policy_revision:'2',generation:'9',excluded_source:null});
+  const common={version:2,op:'items',product:'Note',category_id:null,trashed:false,include_categories:true,
+    limit:32,cursor:null,observation};
+  assert.deepEqual(calls.map(call=>JSON.parse(call.payload)),[
+    {...common,include_originals:true,include_permissions:true,preview_count:4},
+    {...common,rotation_sources:true},{version:2,op:'rotation_blank_source',collection:id,product:'Note'}]);
+});
+test('The observed Note user catalog accepts its first preview without an original marker on the row',async()=>{
+  const observation={collection:id,policy_revision:'2'},row={id,name:'Test',revision:'1',category_id:id};
+  const preview={...row,device_type:'Note',message:blankLibraryMessage('Note'),is_original:false,
+    captured_utc:'2026-12-10T00:00:00Z',deleted_utc:null,trashed:false,
+    ownership:{owner_group:null,creator_computer:null,lineage:id,private:false}};
+  const {client,calls}=harness(()=>({version:2,result:{product:'Note',generation:'9',policy_revision:'2',
+    observation,entries:[row],category_page:null,next_cursor:null,previews:[preview]}}));
+  client.product='Note';client.catalog=client.owned=true;
+  const read=()=>client.boardObservationPage(null,observation,{previewCount:1},()=>{});
+  const page=await read();assert.deepEqual(page.entries,[{...row,is_original:false}]);
+  assert.deepEqual(page.previews,[preview]);assert.equal(calls.length,1);
+  preview.ownership.private=true;
+  await assert.rejects(read(),{code:'invalid_library_response'});
+});
+
+test('Shared category identity stays common while Note counts and Color Field variants stay product scoped',async()=>{
+  const authority={collection:id,policy_revision:'2'};
+  const category={id,name:'Folder',revision:'2'};
+  const counts={...authority,generation:'9',active:'1',saved_active:'0',entries:{[id]:'1'}};
+  const color={id:ROTATION_COLOR_FIELD_ID,name:'Color Field',revision:'1',category_id:id,is_original:true,
+    device_type:'Note',message:blankLibraryMessage('Note'),hidden:false,purged:false,replacement_id:null,
+    colors:['Red','Orange','Yellow','Green','Blue','Violet','White','Black'],color:'Blue',color_pattern:true};
+  const {client,calls}=harness(request=>({version:2,result:{
+    get_category:category,board_category_counts:counts,get_original_variant:color}[request.op]}));
+  client.product='Note';
+  client.catalog=client.owned=true;
+  assert.deepEqual(await client.get(id,'get_category'),category);
+  assert.deepEqual(await client.boardCategoryCounts(authority,()=>{}),counts);
+  assert.deepEqual(await client.variant(color.id,color.color),color);
+  await assert.rejects(client.deletedOriginals(),{code:'invalid_library_request'});
+  await assert.rejects(client.originalReview('Board',true),{code:'invalid_library_request'});
+  assert.deepEqual(calls.map(call=>JSON.parse(call.payload)),[
+    {version:2,op:'get_category',identity:id},
+    {version:2,op:'board_category_counts',product:'Note',...authority},
+    {version:2,op:'get_original_variant',product:'Note',identity:color.id,color:color.color},
+  ]);
 });
 
 test('Rotation source validation batches exact Note metadata and retires a late reply',async()=>{
   const client=new LibraryClient(new Set(['Blank']),'Note');
   const requests=[],started=deferred(),held=deferred();
-  const policy={collection:id,generation:'9'};
+  const policy={collection:id,generation:'9',policy_revision:'2'};
   const other=receipt.nonce;
   let result={id,device_type:'Note',name:'Test',revision:'1',category_id:id,is_original:false,can_move:true,
     captured_utc:'2026-12-10T00:00:00Z',deleted_utc:null,trashed:false,
     ownership:{owner_group:null,creator_computer:null,lineage:id,private:false}},wait=false,retired=false;
   client.connect({connection:{},async callWS(envelope){
     const request=JSON.parse(envelope.payload);requests.push(request);
+    if(request.op==='rotation_blank_source')return {payload:JSON.stringify({version:2,result:{
+      id:ROTATION_BLANK_ID,name:'blank',immutable:true,excluded_source:null,message:blankLibraryMessage('Note'),generation:'9'}})};
     if(wait){started.resolve();await held.promise;}
     const entries=request.identities.map(identity=>({...result,id:identity}));
     return {payload:JSON.stringify({version:2,result:{generation:'9',entries,remaining_ids:[]}})};
   }});
   client.owned=true;
   await client.validateRotationSources(['0fd4e1d3-afa4-5788-9408-0e1ca5c24eb2'],policy);
-  assert.deepEqual(requests,[]);
+  assert.deepEqual(requests.splice(0),[{version:2,op:'rotation_blank_source',collection:id,product:'Note'}]);
   await client.validateRotationSources([id,id,other],policy);
   assert.deepEqual(requests,[{version:2,product:'Note',op:'get_boards',identities:[id,other],generation:'9',metadata_only:true}]);
   result={...result,trashed:true};
@@ -328,6 +496,21 @@ for(const product of ['Flagship','Note'])test(`${product} admits only frame-free
   assert.deepEqual(await client.readPeerChanges(policy,'boards','9',()=>{},{usersOnly:false}),{edits:[board],counts});
   delta.board_edits=[{...board,message:{}}];
   assert.equal(await client.readPeerChanges(policy,'boards','9',()=>{},{usersOnly:false}),null);
+});
+
+test('Scoped pages avoid a redundant closing read only with matching projection evidence',async()=>{
+  const policy={collection:id,policy_revision:'1',generation:'9'};
+  for(const product of ['Flagship','Note']){
+    let reads=0;
+    const reader={product,ownedPolicy:async()=>{reads++;return policy;}};
+    const page={product,policy_revision:'1',generation:'9'};
+    await verifyLibraryPresentation(reader,policy,[page],()=>{});
+    assert.equal(reads,0);
+    await verifyLibraryPresentation(reader,policy,[page],()=>{},{requireClosing:true});
+    assert.equal(reads,1);
+    await assert.rejects(verifyLibraryPresentation(reader,policy,[{...page,policy_revision:'2'}],()=>{}),{code:'connected_unauthorized'});
+    assert.equal(reads,2);
+  }
 });
 
 test('Shared Library admission distinguishes stale data, authority loss, and retired navigation for both products',async()=>{
@@ -412,13 +595,15 @@ for(const product of [undefined,'Note'])test(`${product??'Flagship'} projection 
 test('Note board cursors require the active category, lifecycle, product and generation',async()=>{
   const other='00000000-0000-4000-8000-000000000002';
   const client=new LibraryClient(new Set(['Blank']),'Note');
-  const cursor={collection_id:id,generation:'9',identity:other,position:'2',scope:['items',other,false,'Note']};
-  const page={product:'Note',policy_revision:'1',generation:'9',entries:[{id:other}],next_cursor:cursor};
+  const cursor={collection_id:id,generation:'9',identity:other,position:'2',scope:['catalog-user-items',other,false,'Note']};
+  const page={product:'Note',policy_revision:'1',generation:'9',entries:[{id:other,name:'Board',revision:'1',category_id:other}],next_cursor:cursor};
   let reply=page;
   client.readRequest=async()=>reply;
-  assert.equal(await client.page('page_items',{category_id:other}),page);
-  for(const changed of [{generation:'8'},{scope:['items',null,false,'Note']},
-    {scope:['items',other,true,'Note']},{scope:['items',other,false,'Flagship']}]){
+  const normalized=await client.page('page_items',{category_id:other});
+  assert.deepEqual(normalized,{...page,entries:[{...page.entries[0],is_original:false}]});
+  assert.equal(page.entries[0].is_original,undefined);
+  for(const changed of [{generation:'8'},{scope:['catalog-user-items',null,false,'Note']},
+    {scope:['catalog-user-items',other,true,'Note']},{scope:['catalog-user-items',other,false,'Flagship']}]){
     reply={...page,next_cursor:{...cursor,...changed}};
     await assert.rejects(client.page('page_items',{category_id:other}),{code:'invalid_library_response'});
   }
@@ -432,7 +617,7 @@ test('Note board cursors require the active category, lifecycle, product and gen
 test('Note stale continuations use the shared retry error and fence the category rail',async()=>{
   const client=new LibraryClient(new Set(['Blank']),'Note');
   const policy={collection:id,generation:'10',policy_revision:'1'};
-  const cursor={collection_id:id,generation:'9',position:'2',identity:receipt.nonce,scope:['items',null,false,'Note']};
+  const cursor={collection_id:id,generation:'9',position:'2',identity:receipt.nonce,scope:['catalog-user-items',null,false,'Note']};
   const stale={product:'Note',status:'stale'};
   const current={product:'Note',generation:'10',policy_revision:'1',entries:[],next_cursor:null};
   const requests=[];
@@ -451,15 +636,15 @@ test('Note stale continuations use the shared retry error and fence the category
   });
   assert.equal(result.page,current);
   assert.deepEqual(requests.map(request=>[request.cursor,Boolean(request.backwards)]),[[cursor,true],[null,false]]);
-  const categoryCursor={...cursor,position:'0',scope:['categories',null,false,'Note']};
+  const categoryCursor={...cursor,position:'0',scope:['catalog-user-categories',null,false,'Note']};
   await assert.rejects(client.page('page_categories',{cursor:categoryCursor,limit:1}),{code:'stale_page'});
 });
 
 test('Note Saved and Deleted forward recent order through first reads and continuations',async()=>{
-  const client=new LibraryClient(new Set(['Blank']),'Note');
+  const client=new LibraryClient(new Set(['Blank']),'Note');client.owned=true;
   for(const trashed of [false,true]){
-    const cursor={collection_id:id,generation:'9',identity:id,position:'63869212800000001',scope:['items-recent',null,trashed,'Note']};
-    const page={product:'Note',policy_revision:'1',generation:'9',entries:[{id}],next_cursor:cursor};
+    const cursor={collection_id:id,generation:'9',identity:id,position:'63869212800000001',scope:['catalog-user-items-recent',null,trashed,'Note']};
+    const page={product:'Note',policy_revision:'1',generation:'9',entries:[{id,name:'Board',is_original:false,private:false,can_restore:trashed,can_delete:!trashed,can_purge:trashed,revision:'1',category_id:receipt.nonce,category_name:'Saved',captured_utc:'2026-01-01T00:00:00Z'}],next_cursor:cursor};
     let sent;
     client.readRequest=async request=>{sent=request;return page;};
     await client.page('page_items',{trashed,recent:true});
@@ -482,10 +667,26 @@ test('Owned board details use a bounded, correlated generation batch and freeze 
   assert.deepEqual(validations,[['item',id],['original',receipt.nonce]]);
 });
 
+function ownedBoardDetail(product,message){
+  return {id,revision:'4',name:'Board',category_id:receipt.nonce,device_type:product,
+    is_original:false,trashed:false,message,deleted_utc:null,captured_utc:'2026-12-10T00:00:00Z',
+    ownership:{owner_group:null,creator_computer:null,lineage:id,private:false}};
+}
+
+for(const product of ['Flagship','Note'])test(product+' rejects incomplete ownership on single, batch and name detail reads',async()=>{
+  const row=ownedBoardDetail(product,blankLibraryMessage(product));
+  delete row.ownership;
+  const {client}=harness(({op})=>{
+    return {version:2,result:op==='get'?row:{generation:'9',...(op==='find_name'?{entry:row}:{entries:[row]})}};
+  });
+  client.owned=true;client.catalog=true;client.product=product==='Note'?product:null;
+  for(const read of [()=>client.get(id),()=>client.boardDetails([{id}],'9'),()=>client.find('Board')])
+    await assert.rejects(read(),{code:'invalid_library_response'});
+});
+
 test('Connected Save reads the exact named Board once and rejects a superseded review page',async()=>{
   const frame={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))};
-  const entry={id,revision:'4',name:'Board',category_id:receipt.nonce,device_type:'Note',
-    is_original:false,trashed:false,message:frame};
+  const entry=ownedBoardDetail('Note',frame);
   const {client,calls}=harness(()=>({version:2,result:{generation:'9',entry}}));
   client.owned=true;client.product='Note';
   assert.deepEqual(await client.find('Board',null,'9'),entry);
@@ -533,7 +734,7 @@ test('Board details admit bounded palette runs and reject invalid runs for both 
 
 test('Note Board details admit Heart and reject Degree after unpacking',async()=>{
   let message={format:'palette-v1',palette:['Blank','Heart'],cells:btoa(String.fromCharCode(...Array(44).fill(0),1))};
-  const {client,calls}=harness(()=>({version:2,result:{generation:'9',entries:[{id,device_type:'Note',message}]}}));
+  const {client,calls}=harness(()=>({version:2,result:{generation:'9',entries:[ownedBoardDetail('Note',message)]}}));
   client.owned=true;client.product='Note';client.values.add('Heart');client.values.add('Degree');
   const [row]=await client.boardDetails([{id}],'9');
   assert.equal(row.message.bits[2][14],'Heart');
@@ -555,7 +756,7 @@ test('Board batch rejects malformed, reordered, stale or denied results without 
 });
 
 test('Identical in-flight reads share one request but receive independent results, without retaining a cache',async()=>{
-  const held=deferred(),{client,calls}=harness(()=>held.promise);
+  const held=deferred(),{client,calls}=readHarness(()=>held.promise);
   const first=client.readRequest({op:'policy'}),second=client.readRequest({op:'policy'});
   assert.equal(calls.length,1);held.resolve({nested:{value:'original'}});
   const [left,right]=await Promise.all([first,second]);left.nested.value='changed';
@@ -564,26 +765,26 @@ test('Identical in-flight reads share one request but receive independent result
 });
 
 test('Retiring a view cancels queued reads and delivery without cancelling an admitted request',async()=>{
-  const held=deferred(),{client,calls}=harness(request=>request.op==='policy'?held.promise:{items:[]});
-  const first=client.readRequest({op:'policy'}),queued=client.readRequest({op:'rotation_items'});
+  const held=deferred(),{client,calls}=readHarness(request=>request.op==='policy'?held.promise:{items:[]});
+  const first=client.readRequest({op:'policy'}),queued=client.readRequest({version:2,op:'rotation_items'});
   const checks=[assert.rejects(first,{code:'owned_cancelled'}),assert.rejects(queued,{code:'owned_cancelled'})];
   client.cancelReads();await Promise.all(checks);assert.equal(calls.length,1);assert.equal(client.busy,true);
   held.resolve({policy:'retired'});await client.waitForIdle();
-  assert.deepEqual(await client.readRequest({op:'rotation_items'}),{items:[]});assert.equal(calls.length,2);
+  assert.deepEqual(await client.readRequest({version:2,op:'rotation_items'}),{items:[]});assert.equal(calls.length,2);
 });
 
 test('A retired guarded reader cannot dispatch after waiting behind an admitted exchange',async()=>{
-  const held=deferred(),{client,calls}=harness(request=>request.op==='policy'?held.promise:{kind:request.op});let current=true;
+  const held=deferred(),{client,calls}=readHarness(request=>request.op==='policy'?held.promise:{kind:request.op});let current=true;
   const first=client.readRequest({op:'policy'});
-  const preview=client.readRequest({op:'rotation_get_batch'},()=>{if(!current)throw libraryError('owned_cancelled');});
-  const rejected=assert.rejects(preview,{code:'owned_cancelled'}),foreground=client.readRequest({op:'rotation_items'});
+  const preview=client.readRequest({version:2,op:'rotation_get_batch'},()=>{if(!current)throw libraryError('owned_cancelled');});
+  const rejected=assert.rejects(preview,{code:'owned_cancelled'}),foreground=client.readRequest({version:2,op:'rotation_items'});
   current=false;held.resolve({policy:true});await first;await rejected;
   assert.deepEqual(await foreground,{kind:'rotation_items'});assert.deepEqual(calls.map(call=>JSON.parse(call.payload).op),['policy','rotation_items']);
   assert.equal(client.reads.size,0);
 });
 
 test('Guarded and ordinary identical reads have independent retirement and cannot poison each other',async()=>{
-  const held=deferred(),{client,calls}=harness(()=>held.promise);let current=true;
+  const held=deferred(),{client,calls}=readHarness(()=>held.promise);let current=true;
   const preview=client.readRequest({op:'policy'},()=>{if(!current)throw libraryError('owned_cancelled');});
   const rejected=assert.rejects(preview,{code:'owned_cancelled'}),ordinary=client.readRequest({op:'policy'});
   current=false;held.resolve({policy:'current'});await rejected;assert.deepEqual(await ordinary,{policy:'current'});
@@ -593,9 +794,9 @@ test('Guarded and ordinary identical reads have independent retirement and canno
 
 test('A guarded preview retired during busy backoff cannot dispatch its retry',async()=>{
   const timer=globalThis.setTimeout;let current=true,attempts=0;
-  const {client,calls}=harness(()=>{attempts++;throw {code:'library_busy'};});
+  const {client,calls}=readHarness(()=>{attempts++;throw {code:'library_busy'};});
   globalThis.setTimeout=callback=>{current=false;queueMicrotask(callback);return 0;};
-  try{await assert.rejects(client.readRequest({op:'rotation_get_batch'},()=>{if(!current)throw libraryError('owned_cancelled');}),{code:'owned_cancelled'});assert.equal(calls.length,1);assert.equal(attempts,1);assert.equal(client.reads.size,0);}
+  try{await assert.rejects(client.readRequest({version:2,op:'rotation_get_batch'},()=>{if(!current)throw libraryError('owned_cancelled');}),{code:'owned_cancelled'});assert.equal(calls.length,1);assert.equal(attempts,1);assert.equal(client.reads.size,0);}
   finally{globalThis.setTimeout=timer;}
 });
 
@@ -619,11 +820,11 @@ test('A queued read captures its operation and filters before yielding',async()=
 test('Initial metadata reads settle transient busy admission, with a bound and no write retry',async()=>{
   const timer=globalThis.setTimeout;globalThis.setTimeout=callback=>{queueMicrotask(callback);return 0;};
   try{
-    let attempts=0;const {client,calls}=harness(()=>{if(++attempts<4)throw {code:'library_busy'};return {generation:'1',entries:[],next_cursor:null};});
+    let attempts=0;const {client,calls}=readHarness(()=>{if(++attempts<4)throw {code:'library_busy'};return {generation:'1',counts:zeroCounts,entries:[],next_cursor:null};});
     assert.deepEqual((await client.page('page_categories')).entries,[]);assert.equal(calls.length,4);
-    const blocked=harness(()=>{throw {code:'library_busy'};});
+    const blocked=readHarness(()=>{throw {code:'library_busy'};});
     await assert.rejects(blocked.client.page('page_items'),{code:'library_busy'});assert.equal(blocked.calls.length,8);
-    const denied=harness(()=>{throw {code:'unauthorized'};});
+    const denied=readHarness(()=>{throw {code:'unauthorized'};});
     await assert.rejects(denied.client.page('page_items'),{code:'unauthorized'});assert.equal(denied.calls.length,1);
     const write=harness(()=>{throw {code:'library_busy'};});
     await assert.rejects(write.client.mutate('create',{name:'Candle',category_id:id}),{code:'connected_unauthorized'});
@@ -634,86 +835,104 @@ test('Initial metadata reads settle transient busy admission, with a bound and n
 
 test('A connection replaced during read backoff cannot receive a stale read',async()=>{
   const timer=globalThis.setTimeout;let replacementCalls=0;
-  const {client,calls}=harness(()=>{throw {code:'library_busy'};});
+  const {client,calls}=readHarness(()=>{throw {code:'library_busy'};});
   globalThis.setTimeout=callback=>{client.connect({connection:{},callWS:()=>{replacementCalls++;assert.fail('No stale read.');}});queueMicrotask(callback);return 0;};
   try{await assert.rejects(client.page('page_items'),{code:'library_session_changed'});assert.equal(calls.length,1);assert.equal(replacementCalls,0);}
   finally{globalThis.setTimeout=timer;}
 });
 
 function harness(handler){const calls=[],client=new LibraryClient(new Set(['Blank']));const hass={connection:{},async callWS(message){assert.equal(message.type,'vestahome/library');calls.push(structuredClone(message));const result=await handler(message.payload?JSON.parse(message.payload):message.action);return message.action==='request'?{payload:JSON.stringify(result)}:result;}};client.connect(hass);return {client,hass,calls};}
-function deferred(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};}
-
-test('Owned item pages validate a bounded category/count supplement in one exchange',async()=>{
-  const categories={generation:'9',entries:[{id,name:'Folder',revision:'1',category_id:null,active_count:'3',deleted_count:'1'}],counts:{active:'3',deleted:'1',saved_active:'3',saved_deleted:'1'},next_cursor:null};
-  let reply={generation:'9',entries:[],next_cursor:null,category_page:categories};
-  const {client,calls}=harness(()=>({version:2,result:reply}));client.catalog=true;client.owned=true;
-  assert.deepEqual((await client.page('page_items',{include_categories:true,users_only:true})).category_page,categories);
-  assert.equal(calls.length,1);assert.equal(JSON.parse(calls[0].payload).include_categories,true);
-  for(const invalid of [undefined,{}, {...categories,generation:'10'}, {...categories,counts:{...categories.counts,active:3}}, {...categories,entries:Array(65).fill(categories.entries[0])}]){
-    reply={...reply,category_page:invalid};if(invalid===undefined)delete reply.category_page;
-    await assert.rejects(client.page('page_items',{include_categories:true}),{code:'invalid_library_response'});
+const zeroCounts={active:'0',deleted:'0',saved_active:'0',saved_deleted:'0'};
+function readHarness(handler){
+  const fixture=harness(async request=>typeof request==='string'?handler(request):{version:2,result:await handler(request)});
+  fixture.client.owned=true;
+  return fixture;
+}
+test('Only a connected ready Library admits v2 requests, including before enrollment and after retry',async()=>{
+  for(const state of ['new','starting','failed','closing','closed']){
+    const {client,calls}=harness(()=>({state,connected:true,error:null}));
+    assert.equal((await client.status()).state,state);
+    await assert.rejects(client.readRequest({op:'policy'}),{code:'library_not_ready'});
+    assert.equal(calls.length,1);
   }
-  reply={...reply,category_page:null};assert.equal((await client.page('page_items',{include_categories:true})).category_page,null);
-  const before=calls.length;
-  for(const value of [null,1,'true'])await assert.rejects(client.page('page_items',{include_categories:value}),{code:'invalid_library_request'});
-  await assert.rejects(client.page('page_categories',{include_categories:true}),{code:'invalid_library_request'});
-  client.owned=false;await assert.rejects(client.page('page_items',{include_categories:true}),{code:'invalid_library_request'});assert.equal(calls.length,before);
+  let reply={state:'ready',connected:true,error:null,catalog:true,shared_execution:false};
+  const {client,calls}=harness(()=>reply);
+  for(const retry of [false,true]){
+    assert.equal((await client.status(retry)).shared_execution,false);
+    assert.equal(client.owned,true);
+    const ready=reply;
+    for(reply of [{generation:'1'}, {version:1,result:{}}, {version:2,result:{},extra:true}])
+      await assert.rejects(client.readRequest({op:'policy'}),{code:'invalid_library_response'});
+    reply={...ready,error:'connected_unauthorized'};
+    await assert.rejects(client.status(retry),{code:'connected_unauthorized'});
+    assert.equal(client.owned,false);
+    for(const connected of [false,undefined]){
+      reply={...ready,connected};
+      await assert.rejects(client.status(retry),{code:'invalid_library_response'});
+      assert.equal(client.owned,false);
+      const before=calls.length;
+      await assert.rejects(client.readRequest({op:'policy'}),{code:'library_not_ready'});
+      assert.equal(calls.length,before);
+    }
+    reply=ready;
+  }
 });
+function deferred(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};}
 
 test('Initial read can drain a previous request without retrying it or crossing a replaced connection',async()=>{
   for(const replace of [false,true]){
-    const held=deferred(),{client,calls}=harness(()=>held.promise);
+    const held=deferred(),{client,calls}=readHarness(()=>held.promise);
     const first=client.status();let drained=false;
     const waiting=client.waitForIdle().then(()=>{drained=true;});
     await Promise.resolve();assert.equal(drained,false);assert.equal(calls.length,1);
     if(replace)client.connect({connection:{},callWS:()=>assert.fail('A stale waiter cannot send on the new connection')});
     const rejected=replace?assert.rejects(waiting,{code:'library_session_changed'}):waiting;
     const firstResult=replace?assert.rejects(first,{code:'library_session_changed'}):first;
-    held.resolve({state:'ready',error:null});await firstResult;await rejected;
+    held.resolve({state:'ready',error:null,connected:true});await firstResult;await rejected;
     assert.equal(calls.length,1);assert.equal(client.busy,false);
   }
 });
 
 test('Initial status waits through a second admitted request and never replays a server-rejected read',async()=>{
   const first=deferred(),second=deferred();let reads=0;
-  const {client,calls}=harness(()=>++reads===1?first.promise:reads===2?second.promise:{state:'ready',error:null});
+  const {client,calls}=readHarness(()=>++reads===1?first.promise:reads===2?second.promise:{state:'ready',error:null,connected:true});
   const active=client.status(),follow=active.then(()=>client.status()),opening=client.statusWhenIdle(()=>{});
-  first.resolve({state:'ready',error:null});await active;
+  first.resolve({state:'ready',error:null,connected:true});await active;
   for(let tick=0;tick<12&&calls.length<2;tick++)await Promise.resolve();
-  assert.equal(calls.length,2);second.resolve({state:'ready',error:null});await follow;await opening;
+  assert.equal(calls.length,2);second.resolve({state:'ready',error:null,connected:true});await follow;await opening;
   assert.equal(calls.length,3);assert.ok(calls.every(call=>call.action==='status'));
-  const blocked=harness(()=>{throw {code:'library_busy'};});
+  const blocked=readHarness(()=>{throw {code:'library_busy'};});
   await assert.rejects(blocked.client.statusWhenIdle(()=>{}),{code:'library_busy'});assert.equal(blocked.calls.length,1);
 });
 
 test('Reverse page requests and returned previous cursors retain strict generation scope and shape admission',async()=>{
   for(const catalog of [false,true]){
-    const cursor={collection_id:id,generation:'9',scope:[catalog?'catalog-items':'items',null,false],position:'10',identity:id};
-    let reply={generation:'9',entries:[],next_cursor:null,previous_cursor:cursor};const {client,calls}=harness(()=>reply);client.catalog=catalog;
+    const cursor={collection_id:id,generation:'9',scope:['catalog-items',null,false,'Flagship'],position:'10',identity:id};
+    let reply={generation:'9',entries:[],next_cursor:null,previous_cursor:cursor};const {client,calls}=readHarness(()=>reply);client.catalog=catalog;
     const page=await client.page('page_items',{cursor,backwards:true});assert.deepEqual(page.previous_cursor,cursor);assert.equal(JSON.parse(calls[0].payload).backwards,true);
-    for(const change of [{generation:'8'},{position:'0'},{identity:'invalid'},{scope:[cursor.scope[0],id,false]},{scope:[cursor.scope[0],null,true]}]){
+    for(const change of [{generation:'8'},{position:'0'},{identity:'invalid'},{scope:[cursor.scope[0],id,false,'Flagship']},{scope:[cursor.scope[0],null,true,'Flagship']}]){
       reply={...reply,previous_cursor:{...cursor,...change}};await assert.rejects(client.page('page_items'),{code:'invalid_library_response'});
     }
   }
-  const {client,calls}=harness(()=>assert.fail('Invalid reverse request reached transport'));
+  const {client,calls}=readHarness(()=>assert.fail('Invalid reverse request reached transport'));
   for(const options of [{backwards:1},{backwards:'true',cursor:{}}])await assert.rejects(client.page('page_items',options),{code:'invalid_library_request'});
   await assert.rejects(client.page('page_categories',{backwards:false}),{code:'invalid_library_request'});assert.deepEqual(calls,[]);
 });
 
 test('Collection tail uses one reverse page request without inventing a cursor',async()=>{
-  const {client,calls}=harness(()=>({generation:'9',entries:[],next_cursor:null,previous_cursor:null}));
+  const {client,calls}=readHarness(()=>({generation:'9',entries:[],next_cursor:null,previous_cursor:null}));
   await client.page('page_items',{backwards:true,limit:32,category_id:id});
-  assert.deepEqual(JSON.parse(calls[0].payload),{op:'page_items',backwards:true,limit:32,category_id:id});
+  assert.deepEqual(JSON.parse(calls[0].payload),{version:2,op:'items',presentation:true,backwards:true,limit:32,category_id:id});
 });
 
 test('Saved details require canonical UTC and bounded category metadata without payloads',async()=>{
-  const entry={id,name:'Board',revision:'1',category_id:id,captured_utc:'2026-01-01T00:00:00.123456Z',category_name:'Saved'};let reply={generation:'1',entries:[entry],next_cursor:null};const {client,calls}=harness(()=>reply);
+  const entry={id,name:'Board',revision:'1',ownership:ownedBoardDetail().ownership,category_id:id,captured_utc:'2026-01-01T00:00:00.123456Z',category_name:'Saved'};let reply={generation:'1',entries:[entry],next_cursor:null};const {client,calls}=readHarness(()=>reply);
   await client.page('page_items',{include_details:true});assert.equal(JSON.parse(calls[0].payload).include_details,true);
   for(const change of [{captured_utc:null},{captured_utc:'2026-02-30T00:00:00Z'},{captured_utc:'0000-01-01T00:00:00Z'},{captured_utc:'2026-01-01T00:00:00.000000Z'},{captured_utc:'2026-01-01T00:00:00+00:00'},{captured_utc:'2026-01-01T00:00:00.123Z'},{category_name:'x'.repeat(81)},{category_name:null},{message:{bits:[]}}]){reply={...reply,entries:[{...entry,...change}]};await assert.rejects(client.page('page_items',{include_details:true}),{code:'invalid_library_response'});}
 });
 
 test('Saved detail flags reject malformed or wrong-view requests before transport',async()=>{
-  const {client,calls}=harness(()=>assert.fail('No malformed detail request'));
+  const {client,calls}=readHarness(()=>assert.fail('No malformed detail request'));
   for(const include_details of [null,0,1,'true',[]])await assert.rejects(client.page('page_items',{include_details}),{code:'invalid_library_request'});
   await assert.rejects(client.page('page_categories',{include_details:false}),{code:'invalid_library_request'});
   client.catalog=true;await assert.rejects(client.page('page_items',{include_details:true}),{code:'invalid_library_request'});assert.deepEqual(calls,[]);
@@ -721,8 +940,8 @@ test('Saved detail flags reject malformed or wrong-view requests before transpor
 
 test('Deleted details admit bounded archived category metadata for originals and saved boards, never message payloads',async()=>{
   for(const catalog of [false,true]){
-    let entry={id,name:'Deleted board',revision:'1',category_id:id,category_name:'Archived category',...(catalog?{is_original:true}:{})};
-    const {client,calls}=harness(()=>({generation:'9',entries:[entry],next_cursor:null}));client.catalog=catalog;
+    let entry={id,name:'Deleted board',revision:'1',category_id:id,category_name:'Archived category',ownership:catalog?null:ownedBoardDetail().ownership,...(catalog?{is_original:true}:{})};
+    const {client,calls}=readHarness(()=>({generation:'9',entries:[entry],next_cursor:null}));client.catalog=catalog;
     const result=await client.page('page_items',{trashed:true,include_details:true});assert.equal(result.entries[0].category_name,'Archived category');assert.equal(JSON.parse(calls[0].payload).include_details,true);
     for(const change of [{category_name:null},{category_name:'x'.repeat(81)},{message:{bits:[]}}]){entry={...entry,...change};await assert.rejects(client.page('page_items',{trashed:true,include_details:true}),{code:'invalid_library_response'});}
   }
@@ -730,30 +949,30 @@ test('Deleted details admit bounded archived category metadata for originals and
 
 test('Saved-only pages use distinct cursor scopes and reject originals in a projected item page',async()=>{
   for(const op of ['page_items','page_categories']){
-    const item=op==='page_items',entry={id,name:'Saved board',revision:'1',category_id:item?id:null,...(item?{is_original:false}:{})};
-    const cursor={collection_id:id,generation:'9',scope:['catalog-user-'+(item?'items':'categories'),null,false],position:item?'1':'0',identity:id};
-    let reply={generation:'9',entries:[entry],next_cursor:cursor};const {client,calls}=harness(()=>reply);client.catalog=true;
+    const item=op==='page_items',entry={id,name:'Saved board',revision:'1',category_id:item?id:null,...(item?{is_original:false,ownership:ownedBoardDetail().ownership}:{active_count:'0',deleted_count:'0'})};
+    const cursor={collection_id:id,generation:'9',scope:['catalog-user-'+(item?'items':'categories'),null,false,'Flagship'],position:item?'1':'0',identity:id};
+    let reply={generation:'9',entries:[entry],counts:zeroCounts,next_cursor:cursor};const {client,calls}=readHarness(()=>reply);client.catalog=true;
     const page=await client.page(op,{users_only:true,limit:1});assert.deepEqual(page.next_cursor,cursor);assert.equal(JSON.parse(calls[0].payload).users_only,true);
     await assert.rejects(client.page(op),{code:'invalid_library_response'});
-    reply={...reply,next_cursor:{...cursor,scope:[item?'catalog-items':'catalog-categories',null,false]}};
+    reply={...reply,next_cursor:{...cursor,scope:[item?'catalog-items':'catalog-categories',null,false,'Flagship']}};
     await assert.rejects(client.page(op,{users_only:true}),{code:'invalid_library_response'});
     if(item){reply={generation:'9',entries:[{...entry,is_original:true}],next_cursor:null};await assert.rejects(client.page(op,{users_only:true}),{code:'invalid_library_response'});}
   }
 });
 
 test('Projection flags require exact booleans and catalog capability before any transport work',async()=>{
-  const {client,calls}=harness(()=>assert.fail('No malformed projection request'));
+  const {client,calls}=readHarness(()=>assert.fail('No malformed projection request'));
   for(const catalog of [false,true]){client.catalog=catalog;for(const flag of [null,0,1,'true',[],...(catalog?[]:[false,true])])await assert.rejects(client.page('page_items',{users_only:flag}),{code:'invalid_library_request'});}
   assert.deepEqual(calls,[]);
 });
 
 
-test('Category continuation admits zero-based position for legacy and catalog generation checks',async()=>{
+test('Category continuation admits zero-based position for product-scoped generation checks',async()=>{
   for(const catalog of [false,true]){
-    const prefix=catalog?'catalog-':'',entry={id,name:'First category',revision:'1',category_id:null};
-    const cursor={collection_id:id,generation:'9',scope:[prefix+'categories',null,false],position:'0',identity:id};
-    const first={generation:'9',entries:[entry],next_cursor:cursor};
-    const {client,calls}=harness(request=>request.cursor?{...first,entries:[],next_cursor:null}:first);client.catalog=catalog;
+    const prefix='catalog-',entry={id,name:'First category',revision:'1',category_id:null,active_count:'0',deleted_count:'0'};
+    const cursor={collection_id:id,generation:'9',scope:[prefix+'categories',null,false,'Flagship'],position:'0',identity:id};
+    const first={generation:'9',counts:zeroCounts,entries:[entry],next_cursor:cursor};
+    const {client,calls}=readHarness(request=>request.cursor?{...first,entries:[],next_cursor:null}:first);client.catalog=catalog;
     const page=await client.page('page_categories',{limit:1});assert.equal(page.next_cursor.position,'0');
     await client.page('page_categories',{limit:1,cursor:page.next_cursor});assert.deepEqual(JSON.parse(calls[1].payload).cursor,cursor);
   }
@@ -761,20 +980,20 @@ test('Category continuation admits zero-based position for legacy and catalog ge
 
 test('Cursor position keeps positive item ranks and canonical bounded category positions',async()=>{
   for(const catalog of [false,true])for(const op of ['page_items','page_categories']){
-    const prefix=catalog?'catalog-':'',scope=prefix+(op==='page_items'?'items':'categories');
-    let reply;const {client}=harness(()=>reply);client.catalog=catalog;
+    const prefix='catalog-',scope=prefix+(op==='page_items'?'items':'categories');
+    let reply;const {client}=readHarness(()=>reply);client.catalog=catalog;
     for(const position of [0,true,null,'-1','01','9223372036854775808',...(op==='page_items'?['0']:[])]){
-      reply={generation:'9',entries:[],next_cursor:{collection_id:id,generation:'9',scope:[scope,null,false],position,identity:id}};
+      reply={generation:'9',counts:zeroCounts,entries:[],next_cursor:{collection_id:id,generation:'9',scope:[scope,null,false,'Flagship'],position,identity:id}};
       await assert.rejects(client.page(op,{limit:1}),{code:'invalid_library_response'});
     }
-    reply={generation:'9',entries:[],next_cursor:{collection_id:id,generation:'9',scope:[scope,null,false],position:'9223372036854775807',identity:id}};
+    reply={generation:'9',counts:zeroCounts,entries:[],next_cursor:{collection_id:id,generation:'9',scope:[scope,null,false,'Flagship'],position:'9223372036854775807',identity:id}};
     assert.equal((await client.page(op)).next_cursor.position,'9223372036854775807');
   }
 });
 
 test('Counted category pages require canonical bounded decimal counters without rounding',async()=>{
   const base={generation:'1',entries:[{id,name:'Saved',revision:'1',category_id:null,active_count:'9007199254740993',deleted_count:'0'}],next_cursor:null,counts:{active:'9007199254740993',deleted:'0',saved_active:'9007199254740993',saved_deleted:'0'}};
-  let reply=base;const {client}=harness(()=>reply);assert.equal((await client.page('page_categories',{include_counts:true})).counts.active,'9007199254740993');
+  let reply=base;const {client}=readHarness(()=>reply);assert.equal((await client.page('page_categories',{include_counts:true})).counts.active,'9007199254740993');
   for(const value of [undefined,0,-1,'-1','01','9223372036854775808',true]){reply={...base,counts:{...base.counts,active:value}};await assert.rejects(client.page('page_categories',{include_counts:true}),{code:'invalid_library_response'});reply={...base,entries:[{...base.entries[0],active_count:value}]};await assert.rejects(client.page('page_categories',{include_counts:true}),{code:'invalid_library_response'});}
 });
 
@@ -786,7 +1005,7 @@ test('Counted category pages require canonical bounded decimal counters without 
 
 
 test('Payload-free pages reject malformed or rounded counters and oversized responses',async()=>{
-  let reply={generation:'9007199254740993',entries:[{id,name:'Candle',revision:'1',category_id:id}],next_cursor:null};const {client}=harness(()=>reply);
+  let reply={generation:'9007199254740993',entries:[{id,name:'Candle',revision:'1',category_id:id,ownership:ownedBoardDetail().ownership}],next_cursor:null};const {client}=readHarness(()=>reply);
   assert.equal((await client.page('page_items')).generation,'9007199254740993');
   reply={...reply,generation:9007199254740992};await assert.rejects(client.page('page_items'),{code:'invalid_library_response'});
   reply={...reply,generation:'0',entries:Array(65).fill(reply.entries[0])};await assert.rejects(client.page('page_items'),{code:'invalid_library_response'});
@@ -794,25 +1013,25 @@ test('Payload-free pages reject malformed or rounded counters and oversized resp
 });
 
 test('One local admission with no queue; reconnect/status never retries a mutation',async()=>{
-  const gate=deferred();const {client,hass,calls}=harness(()=>gate.promise);const pending=client.status();
+  const gate=deferred();const {client,hass,calls}=readHarness(()=>gate.promise);const pending=client.status();
   await assert.rejects(client.status(),{code:'library_busy'});client.connect(hass);assert.equal(calls.length,1);
-  gate.resolve({state:'ready',error:null});assert.equal((await pending).state,'ready');assert.equal(calls.length,1);
+  gate.resolve({state:'ready',error:null,connected:true});assert.equal((await pending).state,'ready');assert.equal(calls.length,1);
 });
 
 const message={version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))};
 const review={original_id:id,catalog_revision:'1',overlay_revision:'2',generation:'9007199254740993',linked_id:null,linked_revision:null,target_id:null,message};
 
 test('Catalog capability is explicit, reset on connection change and never inferred from item IDs',async()=>{
-  let reply={state:'ready',error:null,catalog:true};const {client,hass}=harness(()=>reply);
+  let reply={state:'ready',error:null,connected:true,catalog:true};const {client,hass}=readHarness(()=>reply);
   assert.equal(client.catalog,false);await client.status();assert.equal(client.catalog,true);
   client.connect(hass);assert.equal(client.catalog,true);client.connect({...hass,connection:{}});assert.equal(client.catalog,false);
-  reply={state:'ready',error:null,catalog:'true'};await assert.rejects(client.status(),{code:'invalid_library_response'});
-  reply={state:'ready',error:null};await client.status();assert.equal(client.catalog,false);
+  reply={state:'ready',error:null,connected:true,catalog:'true'};await assert.rejects(client.status(),{code:'invalid_library_response'});
+  reply={state:'ready',error:null,connected:true};await client.status();assert.equal(client.catalog,false);
 });
 
 test('Catalog pages admit typed mixed identities and only matching catalog cursor scopes',async()=>{
-  let reply={generation:'1',entries:[{id,name:'Candle',revision:'2',category_id:id,is_original:true}],next_cursor:{collection_id:id,generation:'1',position:'1',identity:id,scope:['catalog-items',id,false]}};
-  const {client}=harness(()=>reply);client.catalog=true;
+  let reply={generation:'1',entries:[{id,name:'Candle',revision:'2',category_id:id,is_original:true,ownership:null}],next_cursor:{collection_id:id,generation:'1',position:'1',identity:id,scope:['catalog-items',id,false,'Flagship']}};
+  const {client}=readHarness(()=>reply);client.catalog=true;
   assert.equal((await client.page('page_items',{category_id:id})).entries[0].is_original,true);
   for(const scope of [['items',id,false],['catalog-categories',id,false],['catalog-items',null,false],['catalog-items',id,true]]){reply.next_cursor.scope=scope;await assert.rejects(client.page('page_items',{category_id:id}),{code:'invalid_library_response'});}
   reply.next_cursor=null;delete reply.entries[0].is_original;await assert.rejects(client.page('page_items'),{code:'invalid_library_response'});
@@ -820,8 +1039,8 @@ test('Catalog pages admit typed mixed identities and only matching catalog curso
 
 test('Original point reads and reviews reject mixed ownership, invalid links, counters and boards',async()=>{
   const original={id,name:'Candle',revision:'2',category_id:id,is_original:true,device_type:'Flagship',message,hidden:false,purged:false,replacement_id:null};
-  let reply=original;const {client,calls}=harness(()=>reply);client.catalog=true;
-  assert.equal((await client.detail({id,is_original:true})).id,id);assert.equal(JSON.parse(calls[0].payload).op,'get_original');
+  let reply=original;const {client,calls}=readHarness(()=>reply);client.catalog=true;
+  assert.equal((await client.detail({id,is_original:true})).id,id);assert.equal(JSON.parse(calls[0].payload).op,'get');
   reply={...original,device_type:'Note'};await assert.rejects(client.get(id,'get_original'),{code:'invalid_library_response'});
   reply={...original,is_original:false};await assert.rejects(client.get(id,'get_original'),{code:'invalid_library_response'});
   reply={...original,hidden:false,purged:true};await assert.rejects(client.get(id,'get_original'),{code:'invalid_library_response'});
@@ -835,15 +1054,15 @@ test('Original point reads and reviews reject mixed ownership, invalid links, co
 test('Variant reads validate exact admitted colors, identity and ownership without mutations',async()=>{
   const colors=['Red','Orange','Yellow','Green','Blue','Violet','White','Black'];
   const original={id,name:'Color',revision:'2',category_id:id,is_original:true,device_type:'Flagship',message,hidden:false,purged:false,replacement_id:null,colors,color:'Blue',color_pattern:true};
-  let reply=original;const {client,calls}=harness(()=>reply);client.catalog=true;
-  assert.equal((await client.variant(id,'Blue')).color,'Blue');assert.deepEqual(JSON.parse(calls[0].payload),{op:'get_original_variant',identity:id,color:'Blue'});assert.equal(client.pending,null);
+  let reply=original;const {client,calls}=readHarness(()=>reply);client.catalog=true;
+  assert.equal((await client.variant(id,'Blue')).color,'Blue');assert.deepEqual(JSON.parse(calls[0].payload),{version:2,op:'get_original_variant',identity:id,color:'Blue'});assert.equal(client.pending,null);
   for(const change of [{color:'Red'},{colors:colors.slice(1)},{colors:[...colors].reverse()},{color_pattern:'true'},{colors:[],color:'Blue'},{id:receipt.nonce},{is_original:false}]){reply={...original,...change};await assert.rejects(client.variant(id,'Blue'),{code:'invalid_library_response'});}
   const before=calls.length;for(const color of ['blue','Blank',null,true])await assert.rejects(client.variant(id,color),{code:'invalid_library_request'});client.catalog=false;await assert.rejects(client.variant(id,'Blue'),{code:'invalid_library_request'});assert.equal(calls.length,before);
 });
 
 test('Bundled recovery snapshot is bounded metadata with unique original identities and exact generation',async()=>{
-  const base={generation:'9007199254740993',entries:[{id,name:'Candle',revision:'2',category_id:id,is_original:true}]};let reply=base;const {client,calls}=harness(()=>reply);client.catalog=true;
-  assert.equal((await client.deletedOriginals()).entries[0].id,id);assert.deepEqual(JSON.parse(calls[0].payload),{op:'deleted_originals'});
+  const base={generation:'9007199254740993',entries:[{id,name:'Candle',revision:'2',category_id:id,is_original:true}]};let reply=base;const {client,calls}=readHarness(()=>reply);client.catalog=true;
+  assert.equal((await client.deletedOriginals()).entries[0].id,id);assert.deepEqual(JSON.parse(calls[0].payload),{version:2,op:'deleted_originals'});
   for(const change of [{generation:1},{entries:Array(31).fill(base.entries[0])},{entries:[base.entries[0],base.entries[0]]},{entries:[{...base.entries[0],is_original:false}]},{entries:[{...base.entries[0],message}]}]){reply={...base,...change};await assert.rejects(client.deletedOriginals(),{code:'invalid_library_response'});}
   client.catalog=false;const count=calls.length;await assert.rejects(client.deletedOriginals(),{code:'invalid_library_request'});assert.equal(calls.length,count);
 });

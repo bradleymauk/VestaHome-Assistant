@@ -67,9 +67,9 @@
     "step": {
       "import_configuration": {"title": "Import configuration", "data": {"configuration_file": "Configuration file contents"}},
       "activated": {
-        "title": "Save the newly issued Local API key",
-        "description": "New key: {generated_key}\n\nSave this key before continuing. This is a newly issued key, not a stored key. Enablement has already changed the board and cannot be undone by cancelling. Verification reads the board before HA configuration is saved.",
-        "data": {"confirm": "I have saved my new Local API key", "action": "Action"}
+        "title": "Verify the newly issued Local API key",
+        "description": "New key: {generated_key}\n\nSave a backup if you need this key later. Cancelling cannot undo enablement on the board. Verification reads the board before HA configuration is saved.",
+        "data": {"action": "Action"}
       },
       "reconfigure": {
         "title": "Edit board connection",

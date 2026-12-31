@@ -110,6 +110,27 @@ def _error(connection, message_id, code):
     )
 
 
+def _status(owner):
+    """Storage admission and native execution are independent before enrollment."""
+    from .frontend_targets import shared_execution_required
+
+    connected = (
+        getattr(owner, "connected_required", False)
+        or getattr(owner, "connected_library", None) is not None
+    )
+    return {
+        "state": owner.service.state,
+        "error": _code(owner.error) if owner.error else None,
+        "catalog": owner.service.catalog_supported,
+        **({"connected": True} if connected else {}),
+        **(
+            {"shared_execution": False}
+            if connected and not shared_execution_required(owner)
+            else {}
+        ),
+    }
+
+
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): COMMAND,
@@ -144,26 +165,7 @@ async def websocket_library(hass, connection, msg):
         _error(connection, msg["id"], "library_not_ready")
         return
     if action == "status":
-        from .frontend_targets import shared_execution_required
-
-        connected = (
-            getattr(owner, "connected_required", False)
-            or getattr(owner, "connected_library", None) is not None
-        )
-        connection.send_result(
-            msg["id"],
-            {
-                "state": owner.service.state,
-                "error": _code(owner.error) if owner.error else None,
-                "catalog": owner.service.catalog_supported,
-                **({"connected": True} if connected else {}),
-                **(
-                    {"shared_execution": False}
-                    if connected and not shared_execution_required(owner)
-                    else {}
-                ),
-            },
-        )
+        connection.send_result(msg["id"], _status(owner))
         return
     group = connection.subscriptions.get(_LEASE)
     if group is None:
@@ -183,17 +185,7 @@ async def websocket_library(hass, connection, msg):
                     or getattr(owner, "connected_library", None) is not None
                 ):
                     await owner.async_start()
-                result = {
-                    "state": owner.service.state,
-                    "error": _code(owner.error) if owner.error else None,
-                    "catalog": owner.service.catalog_supported,
-                    **(
-                        {"connected": True}
-                        if getattr(owner, "connected_required", False)
-                        or getattr(owner, "connected_library", None) is not None
-                        else {}
-                    ),
-                }
+                result = _status(owner)
             elif action == "storage_diagnostics":
                 result = await owner.service.async_storage_diagnostics()
             else:

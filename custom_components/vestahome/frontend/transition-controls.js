@@ -8,24 +8,31 @@ export function transitionPicker(host,content,onChange,navigate){
   let choices=boardTransitionChoices();
   picker.className='transition-picker';list.className='transition-options';list.setAttribute('role','group');list.setAttribute('aria-label','Transition choices');
   const close=transitionPopup(picker,summary,list);
+  const options=new Map();
+  let selected;
   const set=value=>{
     const choice=choices.find(row=>row.value===value)||choices[0];strategy.value=choice.value;
-    summary.replaceChildren(content(choice));summary.setAttribute('aria-label','Transition: '+choice.name);
-    summary.title=choice.description;
+    if(selected!==choice){
+      selected=choice;
+      summary.replaceChildren(content(choice));summary.setAttribute('aria-label','Transition: '+choice.name);
+      summary.title=choice.description;
+    }
     for(const option of list.children)option.setAttribute('aria-pressed',String(option.dataset.value===choice.value));
   };
   let product;
-  const setProduct=value=>{
-    if(product===value)return;
+  const setProduct=(value,preferred=strategy.value)=>{
+    if(product===value){set(preferred);return;}
     product=value;
     choices=boardTransitionChoices(product);
     close();
     list.replaceChildren(...choices.map(choice=>{
+      if(options.has(choice))return options.get(choice);
       const button=document.createElement('button');button.type='button';button.dataset.value=choice.value;button.append(content(choice));
       button.onclick=()=>{set(choice.value);close();onChange();summary.focus();};
+      options.set(choice,button);
       return button;
     }));
-    set(strategy.value);
+    set(preferred);
   };
   list.onkeydown=event=>{
     if(navigate)return navigate(event,list);

@@ -1,3 +1,4 @@
+import {libraryRecoveryClient} from './record-read-scope.js';
 import {dialogChrome,confirmDialogOnEnter} from './dialog-chrome.js';
 import {BOARD_LABELS,UI_LABELS,OVERWRITE_PREVIOUS_CONTENTS,savedBoardDeletePrompt,permanentBoardDeletePrompt,permanentRotationDeletePrompt} from './board-labels.js';
 import {libraryError} from './library-client.js';
@@ -87,17 +88,17 @@ export function installOwnedLibraryWrites(panel){
     ?permanentRotationDeletePrompt(labels.length)
     :permanentBoardDeletePrompt(labels.length),null,null,false,[],labels);
   const confirmDelete=name=>show(savedBoardDeletePrompt(1),null,null,false,[],[name],null,false,true);
-  const bindClient=(client,options)=>{
-    client.confirmOwnedChange=createOwnedLibraryConsent(client,{...options,sequence:()=>panel.bulkSequence,confirmPurge,confirmDelete});
-  };
-  panel.client.nameKey=value=>panel.names.key(value);
-  bindClient(panel.client,{
-    boardName:(id,revision)=>{
-      const matches=row=>row?.id===id&&(!revision||row.revision===revision);
-      return (panel.pageEntries?.find(matches)??[panel.target,panel.selected].find(matches))?.name;
-    },
-    rotationName:id=>panel.recordRotations?.catalog?.entries.find(row=>row.id===id)?.name,
-  });
+  for(const client of panel.clients?.values()??[panel.client]){
+    client.nameKey=value=>panel.names.key(value);
+    client.confirmOwnedChange=createOwnedLibraryConsent(client,{
+      sequence:()=>panel.bulkSequence,confirmPurge,confirmDelete,
+      boardName:(id,revision)=>{
+        const matches=row=>row?.id===id&&(!revision||row.revision===revision);
+        return (panel.pageEntries?.find(matches)??[panel.target,panel.selected].find(matches))?.name;
+      },
+      rotationName:id=>panel.recordRotations?.catalog?.entries.find(row=>row.id===id)?.name,
+    });
+  }
   const confirmLibraryReview=review=>{
     const kind=review.scope.startsWith('rotation')?'rotations':'boards';
     const count=review.rotations.length+review.boards;
@@ -105,13 +106,13 @@ export function installOwnedLibraryWrites(panel){
     return show(`Review ${count} currently visible ${kind}${shared}. The original outcome remains unknown. Acknowledge only after reviewing the current Library. This will not resend the action.`,null,null,true,review);
   };
   const reviewCurrent=host=>panel.run(host,async valid=>{
-    const view=panel.view,scope=panel.pageScope,note=panel.noteLibraryOpener;
+    const view=panel.view,scope=panel.pageScope,client=panel.client;
     const current=()=>{
       valid();
-      if(host===panel.library&&(view!==panel.view||scope!==panel.pageScope||note!==panel.noteLibraryOpener))
+      if(host===panel.library&&(view!==panel.view||scope!==panel.pageScope||client!==panel.client))
         throw libraryError('owned_cancelled');
     };
-    const original=await panel.client.ownedWriter.reviewAndRecoverOriginal({admitted:current,confirm:confirmLibraryReview});
+    const original=await libraryRecoveryClient(panel).ownedWriter.reviewAndRecoverOriginal({admitted:current,confirm:confirmLibraryReview});
     current();
     if(original?.status==='committed')await panel.confirmRecovered(host,original,valid);
     else if(original)q(host,'[data-status]').textContent='';
@@ -122,12 +123,12 @@ export function installOwnedLibraryWrites(panel){
     if(host!==panel.library)button.onclick=()=>reviewCurrent(host);
   }
   return {
-    bindClient,confirmPurge,reviewCurrent,confirmLibraryReview,
+    confirmPurge,reviewCurrent,confirmLibraryReview,
     confirmOverwrite:(name,before,after)=>show(`${name}:`,before,after,false,[],[],null,true),
     confirmCurrentReview:(message='Acknowledge the original outcome after reviewing the current Library. This will not resend the action.')=>show(message,null,null,true),
     cancel(){finish(false);},
     sync(){
-      for(const button of reviewButtons){button.hidden=!unknownLibraryOriginal(panel.client);button.disabled=panel.working;}
+      for(const button of reviewButtons){button.hidden=!unknownLibraryOriginal(libraryRecoveryClient(panel));button.disabled=panel.working;}
     },
   };
 }

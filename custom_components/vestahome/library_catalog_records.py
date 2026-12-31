@@ -5,7 +5,7 @@ on failure, advance generation once when changed and acknowledge only after COMM
 The connected Library owns command admission.
 """
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 from .connected_library_schema import OPERATION_PRODUCT_VERSION
@@ -16,6 +16,16 @@ from .domain.library_names import comparison_key, mutable_board_identity
 from .library_catalog_schema import CATALOG_ID, asset_row, baseline
 from .library_database import LibraryDatabase, LibraryMetadata, LibraryStorageError, _off_loop
 from .library_read_timing import policy_stage
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _CategoryMembers:
+    """One transaction's saved products, assigned original visibility and replacement links."""
+
+    category: str
+    saved: dict[str, str]
+    assigned: dict[str, bool]
+    linked: set[str]
 
 
 class CatalogRecords:
@@ -291,27 +301,43 @@ class CatalogRecords:
                     self.update(state)
         self.records.changed = True
 
-    def retire_category(self, category, disposition, timestamp):
+    def category_members(self, category):
+        """Capture active Boards across the shared category once per admission."""
+        self.guard()
+        saved, linked = {}, set()
+        for identity, product, original in self.connection.execute(
+            "SELECT i.id,i.device_type,o.id FROM items i LEFT JOIN catalog_overlays o "
+            "ON o.replacement_id=i.id WHERE i.category_id=? AND i.trashed=0",
+            (category,),
+        ):
+            saved[identity] = product
+            if original:
+                linked.add(original)
+        assigned = {
+            identity: not hidden
+            for identity, hidden in self.connection.execute(
+                "SELECT id,hidden FROM catalog_overlays WHERE category_id=?", (category,)
+            )
+        }
+        return _CategoryMembers(category, saved, assigned, linked)
+
+    def retire_category(self, category, disposition, timestamp, members):
         """Coordinate fixed-size overlays and indexed user updates in one transaction."""
         self.guard()
-        for asset in self.catalog.assets:
-            state = self.get(asset.identity)
-            assigned = state.category_id == category.id
-            linked_member = (
-                state.replacement_id is not None
-                and self.connection.execute(
-                    "SELECT 1 FROM items WHERE id=? AND category_id=? AND trashed=0",
-                    (state.replacement_id, category.id),
-                ).fetchone()
-                is not None
-            )
+        affected = members.assigned.keys() | members.linked
+        for identity in sorted(affected, key=lambda key: self._ranks.get(key, 0), reverse=True):
+            state = self.get(identity)
+            assigned = identity in members.assigned
             changes = {}
-            if assigned and (disposition != "delete" or asset.preset_key == "FullColorSolid"):
+            if assigned and (
+                disposition != "delete"
+                or self.catalog.asset(identity).preset_key == "FullColorSolid"
+            ):
                 changes["category_id"] = SAVED_CATEGORY_ID
             elif assigned and not state.hidden:
                 changes["hidden"] = True
-            if changes or linked_member:
+            if changes or identity in members.linked:
                 self.update(state, **changes)
         self.records.retire_members(
-            category, "keep" if disposition != "delete" else "delete", timestamp
+            category, "keep" if disposition != "delete" else "delete", timestamp, members.saved
         )

@@ -58,7 +58,6 @@ test('Cold Boards opens before its first frame and navigation retires the held s
   value.client.get=()=>{entered.resolve();return held.promise;};
   value.client.boardDetails=()=>assert.fail('Initial metadata must not wait for thumbnails');
   await value.items(null,()=>{},0,{reason:'initial'});
-  await value.selectInitialLibraryItem(()=>{});
   await entered.promise;
   const pending=value.boardFrameRead.task;
   assert.equal(value.galleryReady,true);
@@ -193,10 +192,10 @@ for(const view of ['saved','deleted','boards'])test(`Flagship ${view} applies a 
   const {value,list,root}=fixture(),trashed=view==='deleted';
   const previous={...board('old','1','Blue'),trashed,captured_utc:'2026-11-25T12:00:00Z'};
   const nextCursor={collection_id:'collection',generation:'1',identity:'old',position:'5',
-    scope:[view==='saved'?'catalog-user-items-recent':trashed?'catalog-items-recent':'catalog-items','category',trashed]};
+    scope:[view==='saved'?'catalog-user-items-recent':trashed?'catalog-items-recent':'catalog-items','category',trashed,'Flagship']};
   const projection={...policy('2'),move_floors:{board_renames:'1'}};
   value.view=view;
-  value.pageScope={...value.pageScope,trashed,...(view==='saved'?{users_only:true}:{})};
+  value.pageScope={...value.pageScope,trashed,recent:view!=='boards',...(view==='saved'?{users_only:true}:{})};
   value.pageEntries=[previous];
   value.itemNext=nextCursor;
   value.categoryUsersOnly=view==='saved';
@@ -457,8 +456,42 @@ test('A complete Board observation paints the destination while newer moves are 
   assert.equal(value.thumbnailPayloads.get('incoming').message.bits[0][0],'Blue');
 }));
 
-test('Flagship category navigation publishes the destination before its held Board frames',()=>withRecordDom(async()=>{
-  const {value,names}=fixture();
+for(const product of ['Note','Flagship'])for(const rotation of [false,true])
+test(product+' '+(rotation?'Rotation sources':'Boards')+' category activation previews the first Board or the correct blank',()=>withRecordDom(async()=>{
+  const {value,selector,detail,names}=fixture();
+  const [rows,columns]=product==='Note'?[3,15]:[6,22];
+  const frame=color=>({version:1,rows,columns,bits:Array.from({length:rows},()=>Array(columns).fill(color))});
+  const source={...board('first'),device_type:product,message:frame('White')};
+  const evidence=product==='Note'?{product,policy_revision:'3'}:{};
+  const blank={...evidence,id:ROTATION_BLANK_ID,name:'blank',generation:'2',immutable:true,message:frame('Blank'),excluded_source:null};
+  const draft=[{id:'existing'}];
+  if(rotation)value.rotation={active:true,boardsNav:{open:true},sourceNavigationRevision:1,syncSourceActions(){},entries:draft};
+  value.client.product=evidence.product;
+  value.client.boardObservationPage=async(category,observation)=>{
+    const category_page={...evidence,generation:'2',entries:[{id:'category',name:'Category',active_count:'1',deleted_count:'0',revision:'1'},
+      {id:'empty',name:'Empty',active_count:'0',deleted_count:'0',revision:'1'}],
+      counts:{active:'1',saved_active:'0',deleted:'0',saved_deleted:'0'},next_cursor:null};
+    return {...evidence,generation:'2',entries:category==='empty'?[]:[source],next_cursor:null,category_page,observation,...rotation?{rotation_blank:blank}:{}};
+  };
+  value.client.get=async()=>source;
+  value.board=(node,frame)=>{if(node===detail)node.frame=frame;};
+  value.waitForLibraryPageRetry=async()=>assert.fail('A valid category should not require a retry');
+  value.run=async(_dialog,operation)=>operation(()=>{});
+  value.getSelectionContinuation=()=>({begin:()=>({}),complete:()=>false});
+  selector.value='empty';
+  for(const [id,key] of [['category',0],['empty',1],['',0],['empty',0]]){
+    await value.selectCategoryRow({id},{},{detail:key});
+    await value.boardFrameRead?.task;
+    const populated=id!=='empty';
+    assert.deepEqual(names(),populated?rotation&&!id?['blank','first']:['first']:[]);
+    assert.equal(value.selected?.id,populated?'first':undefined);
+    assert.deepEqual(detail.frame,frame(populated?'White':'Blank'));
+    if(rotation)assert.deepEqual(value.rotation.entries,[{id:'existing'}]);
+  }
+}));
+
+for(const later of ['none','click','category','closed','session','view','generation'])test('Category adopts its first verified Board unless superseded by '+later,()=>withRecordDom(async()=>{
+  const {value,names,detail,list}=fixture();
   const held=Promise.withResolvers();
   const entries=[board('incoming','2','Blue'),board('second','1','White')];
   const categories={generation:'2',entries:[{id:'category',name:'Category',active_count:'2',deleted_count:'0',revision:'1'}],
@@ -476,9 +509,22 @@ test('Flagship category navigation publishes the destination before its held Boa
     assert.deepEqual(names(),['incoming','second']);
     assert.equal(value.library.dataset.libraryLoading,'false');
     assert.equal(value.thumbnailPayloads.size,0);
+    assert.equal(value.selected,null);
+    if(later==='click')value.selectCarouselBoard(entries[1]);
+    if(later==='session')value.librarySession++;
+    if(later==='category')value.pageScope={...value.pageScope,category_id:'other'};
+    if(later==='generation')value.pageScope={...value.pageScope,generation:'3'};
+    if(later==='view')value.view='deleted';
+    if(later==='closed')value.library.open=false;
   }finally{held.resolve(entries);}
   await value.boardFrameRead?.task;
-  assert.equal(value.thumbnailPayloads.size,2);
+  if(later==='none'||later==='click'){
+    const index=Number(later==='click');
+    assert.equal(value.thumbnailPayloads.size,2);
+    assert.equal(value.selected.id,entries[index].id);
+    assert.equal(detail.paintedBits[0],entries[index].message.bits[0][0]);
+    assert.equal(list.querySelectorAll('[data-item]')[index].getAttribute('aria-pressed'),'true');
+  }else assert.equal(value.selected,null);
 }));
 
 for(const combined of [true,false])test(`Rotation Board navigation paints before held frames with the ${combined?'combined observation':'scoped fallback'}`,()=>withRecordDom(async()=>{
@@ -525,6 +571,7 @@ for(const combined of [true,false])test(`Rotation Board navigation paints before
   await first;
   await value.boardFrameRead?.task;
   assert.deepEqual([...value.thumbnailPayloads.keys()],['source','second']);
+  assert.equal(value.selected.id,'source');
   assert.equal(value.invalidations,undefined);
 }));
 
@@ -580,7 +627,7 @@ test('Rotation Board peer deltas reuse the verified window and recheck reference
   const next=policy('2');
   const move={id:'moved',revision:'2',category_id:'saved'};
   const counts={active:'2',saved_active:'1',entries:{category:'1',saved:'1'}};
-  value.itemNext={collection_id:'collection',generation:'1',identity:'untouched',position:'2',scope:['catalog-items',null,false]};
+  value.itemNext={collection_id:'collection',generation:'1',identity:'untouched',position:'2',scope:['catalog-items',null,false,'Flagship']};
   value.client.readPeerChanges=async()=>({rows:[move],counts});
   value.client.boardObservationPage=async()=>assert.fail('An applicable delta must not reload the Board window');
   const projected=await value.preparePeerBoardUpdate(scope,next,()=>{},selected);
@@ -725,7 +772,7 @@ test('An unchanged offscreen selected revision reuses verified content without a
 function laterPageFixture({backwards=false,view='boards',generation='2'}={}){
   const f=fixture(),{value}=f,trashed=view==='deleted',users=view==='saved',recent=view!=='boards';
   const query=(users?'catalog-user-':'catalog-')+'items'+(recent?'-recent':'');
-  const cursor=(identity,stamp='1')=>({collection_id:'collection',generation:stamp,position:'99',identity,scope:[query,'category',trashed]});
+  const cursor=(identity,stamp='1')=>({collection_id:'collection',generation:stamp,position:'99',identity,scope:[query,'category',trashed,'Flagship']});
   const record=id=>({...board(id,'2','Blue'),trashed,captured_utc:'2026-11-18T12:00:00Z',deleted_utc:trashed?'2026-11-18T13:00:00Z':null,category_name:'Category'});
   const rows=Array.from({length:8},(_,i)=>record('later-'+i)),first=[record('first')];
   Object.assign(value,{view,pageEntries:rows,pageScope:{...scope('1'),trashed,...(users?{users_only:true}:{}),...(recent?{recent:true}:{})},
@@ -776,7 +823,7 @@ test('An empty or unrelated retained window falls back once to a coherent first 
 }));
 
 test('Invalid collection, generation, query or missing page anchors use the first-page fallback',()=>withRecordDom(async()=>{
-  for(const change of [{collection_id:'foreign'},{generation:'0'},{scope:['catalog-items','other',false]},{position:'0'},null]){
+  for(const change of [{collection_id:'foreign'},{generation:'0'},{scope:['catalog-items','other',false,'Flagship']},{position:'0'},null]){
     const {value,requests,first}=laterPageFixture();value.itemPageAnchor=change===null?null:{...value.itemPageAnchor,...change};
     const prepared=await value.prepareLibraryRefresh(value.pageScope,()=>{});
     assert.deepEqual(prepared.page.entries,first);assert.equal(requests.length,1);assert.equal(requests[0].cursor,null);

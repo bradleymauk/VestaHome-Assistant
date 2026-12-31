@@ -202,6 +202,8 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
             self.assertEqual((await self.execute(receipt))["state"], "blocked")
             with self.assertRaisesRegex(LibraryError, "connected_policy_changed"):
                 await self.original(receipt)
+            with self.assertRaisesRegex(LibraryError, "connected_policy_changed"):
+                await self.execute(receipt)
         finally:
             repository.database = original
         self.assertEqual((await self.original(receipt))["state"], "blocked")
@@ -512,6 +514,8 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         self.assertEqual(service.state, "ready")
         diagnostics = await service.async_storage_diagnostics()
         self.assertEqual(diagnostics["attribution"], {"used": 19_999, "limit": 20_000})
+        self.assertIsInstance(diagnostics["versions"]["attribution"], int)
+        self.assertGreater(diagnostics["stores"]["attribution"], 0)
         state, rows = await self.reopen_physical_publications()
         self.assertEqual((state.revision, len(rows)), (0, 0))
         self.assertEqual(await self.worker(service.attribution_store.snapshot), before)
@@ -607,6 +611,7 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
             settled = await self.execute(stable, "bob")
             self.assertEqual(settled["state"], "published")
         self.assertEqual(retained, [True])
+        await self.check_publication_readback("bob", settled)
 
         def publishes():
             return [
@@ -1044,6 +1049,7 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         finally:
             release.set()
         await retained
+        await self.check_publication_readback("admin", dict(receipt, state="published"))
         await self.host.close()
         self.library.connected_library.publications = type(self.host)(
             self.library.connected_library, self.host.resolve

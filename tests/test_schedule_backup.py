@@ -20,6 +20,7 @@ from custom_components.vestahome.domain.assistant_playground import (
     assistant_playground_identity,
 )
 from custom_components.vestahome.domain.board_settings import VIRTUAL_NOTE_STARTUP_ENTRY_ID
+from custom_components.vestahome.domain.connected_scheduling import reauthorize, reviewed_ownership
 from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
 from custom_components.vestahome.domain.publication_content import encode
 from custom_components.vestahome.domain.rotation_sources import BLANK_SOURCE_ID
@@ -135,7 +136,16 @@ class ScheduleBackupTests(unittest.TestCase):
                     proposed=NoteMessage.blank(),
                     operation=(access.actor.digest.hex() if access else "a" * 64, str(uuid4())),
                     access=access,
-                    quiet=default_quiet() if access else None,
+                    authorize=lambda _: access.reviewed_roles(),
+                    decorate=(
+                        lambda row: row.update(
+                            ownership=reviewed_ownership(
+                                access, row, action, default_quiet(), False
+                            )
+                        )
+                    )
+                    if access
+                    else None,
                 )
             )
             revision += 1
@@ -155,8 +165,9 @@ class ScheduleBackupTests(unittest.TestCase):
                     row_id=identity,
                     operation=(authorizer.actor.digest.hex(), str(uuid4())),
                     access=authorizer,
+                    authorize=lambda _: authorizer.reviewed_roles(),
+                    decorate=lambda row: row.update(ownership=reauthorize(authorizer, row, True)),
                     confirmed=True,
-                    quiet=default_quiet(),
                 )
             )
             revision += 1

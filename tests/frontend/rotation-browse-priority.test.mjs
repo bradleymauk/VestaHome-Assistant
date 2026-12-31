@@ -210,21 +210,19 @@ test('The fixed Browse target keeps keyboard focus and the scrolling list keeps 
   await editor.browse({reset:false});assert.equal(owner.workspace.shadowRoot.activeElement,target);assert.equal(label.parentElement,home);assert.equal(list.scrollTop,219);assert.equal(list.scrollLeft,31);assert.equal(browser.authorized(),true);
 }));
 
-test('Browse edit, copy and direct mutations share the active product command scope',()=>fixture(async({editor,browser,client,owner,host})=>{
+test('Browse edit, copy and direct mutations share the active product command scope',()=>fixture(async({browser,client,owner,host})=>{
   const row=browser.records.values().next().value;
   const edit=host.querySelector('[data-rotation-row-edit]'),copy=host.querySelector('[data-rotation-row-copy]');
-  const active={working:false,client:{unresolved:false}};
-  Object.defineProperty(editor,'actionScope',{get:()=>active});
   const original=owner.client;
   const queue=owner.getCarouselMutations;
   owner.getCarouselMutations=undefined;
-  owner.client={...client,unresolved:true};
+  owner.client={...client,product:'Note',unresolved:false};
   try{
     browser.sync();
     assert.deepEqual([edit.disabled,copy.disabled],[false,false]);
     assert.deepEqual([browser.canEdit(row),browser.canCopy(row)],[true,true]);
     assert.equal(browser.canQueue(row,'delete'),true);
-    active.client.unresolved=true;
+    owner.client.unresolved=true;
     browser.sync();
     assert.deepEqual([edit.disabled,copy.disabled],[true,true]);
     assert.deepEqual([browser.canEdit(row),browser.canCopy(row)],[false,false]);

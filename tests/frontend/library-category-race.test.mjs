@@ -40,11 +40,11 @@ function fixture(){
 }
 function withDOM(operation){const previous=globalThis.document,value=fixture();globalThis.document=value.document;try{return operation(value);}finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}}
 
-test('The rail rejects a held page even when its same source is reactivated',async()=>{
+test('The rail rejects a held page when the owning Library is cleared',async()=>{
   const {rail,api}=fixture();
   const held=Promise.withResolvers();
   const read=rail.read(api,{page:()=>held.promise},{},()=>{});
-  rail.activate(api);
+  rail.clear(api);
   held.resolve(api.page);
   await assert.rejects(read,error=>error.code==='library_session_changed');
 });

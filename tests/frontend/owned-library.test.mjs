@@ -42,7 +42,7 @@ test('Controller projection rejects private or incomplete ownership and refuses 
   const {client}=fixture(()=>({version:1,result:{}}));await client.status();
   await assert.rejects(client.transport('request',{op:'policy'}),{code:'invalid_library_response'});
   client.hass.callWS=async()=>({state:'ready',error:null,catalog:true});
-  await assert.rejects(client.status(),{code:'invalid_library_response'});assert.equal(client.owned,true);
+  await assert.rejects(client.status(),{code:'invalid_library_response'});assert.equal(client.owned,false);
 });
 
 test('Owned policy changes erase visible rows previews hover and counts; late closed replies cannot touch the view',async()=>{

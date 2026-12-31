@@ -24,8 +24,8 @@ test('Main favorite sends only the startup target and reviewed management baseli
 
 test('A physical Note uses the same startup favorite command and reviewed revision as Flagship',async()=>{
   const f=fixture({favorite:'one'}),physical={entry_id:'two',product:'Note'};
-  f.workspace.capabilities={boards:[f.before.boards[0]],note_boards:[physical],preferred_entry_id:'one'};
-  f.workspace.notePlayground={active:true,physicalTarget:physical};
+  f.workspace.capabilities={boards:[f.before.boards[0],physical],preferred_entry_id:'one'};
+  f.workspace.entryId=physical.entry_id;
   const saving=f.owner.button.onclick();
   await Promise.resolve();await Promise.resolve();
   assert.deepEqual(f.calls.map(call=>call.type),['vestahome/board_management','vestahome/board_management']);
@@ -37,6 +37,7 @@ test('A physical Note uses the same startup favorite command and reviewed revisi
 
 test('Virtual Note and Flagship use one startup preference and a hidden Note cannot save',async()=>{
   const f=fixture({favorite:'one'});
+  f.workspace.entryId=VIRTUAL_NOTE_WORKSPACE_TARGET_ID;
   const note=f.workspace.notePlayground={active:true,canBrowse:true,snapshot:{visible:true}};
   const saving=f.owner.button.onclick();
   await Promise.resolve();await Promise.resolve();
@@ -48,14 +49,17 @@ test('Virtual Note and Flagship use one startup preference and a hidden Note can
   await f.owner.button.onclick();
   assert.equal(f.calls.length,2);
   assert.equal(f.owner.button.disabled,true);
-  note.active=false;f.owner.sync();
+  f.workspace.entryId='one';f.owner.sync();
   assert.equal(f.attrs['aria-pressed'],'false');
 });
 
 test('Favorite confirmation requires a selectable target and never replays a missing or hidden target',async()=>{
   for(const virtualNote of [false,true]){
     const f=fixture();
-    if(virtualNote)f.workspace.notePlayground={active:true,canBrowse:true,snapshot:{visible:true}};
+    if(virtualNote){
+      f.workspace.entryId=VIRTUAL_NOTE_WORKSPACE_TARGET_ID;
+      f.workspace.notePlayground={active:true,canBrowse:true,snapshot:{visible:true}};
+    }
     const pending=f.owner.save();
     await Promise.resolve();await Promise.resolve();
     if(virtualNote)f.envelope.note=null;
@@ -72,6 +76,7 @@ test('Favorite admission rechecks peer visibility for both products before dispa
   for(const virtualNote of [false,true]){
     const f=fixture();
     if(virtualNote){
+      f.workspace.entryId=VIRTUAL_NOTE_WORKSPACE_TARGET_ID;
       f.workspace.notePlayground={active:true,canBrowse:true,snapshot:{visible:true}};
       f.envelope.note.visible=false;
     }else f.envelope.boards.boards[0].visible=false;
@@ -83,11 +88,12 @@ test('Favorite admission rechecks peer visibility for both products before dispa
 
 test('A held shared favorite cannot repaint Flagship or a reopened Note after a peer change',async()=>{
   const f=fixture();
+  f.workspace.entryId=VIRTUAL_NOTE_WORKSPACE_TARGET_ID;
   const note=f.workspace.notePlayground={active:true,canBrowse:true,snapshot:{visible:true,revision:1}};
   const saving=f.owner.save();await Promise.resolve();await Promise.resolve();
   assert.equal(f.calls[1].action,'set_startup');
-  note.active=false;f.owner.sync();
-  note.active=true;note.snapshot={visible:true,revision:3};f.owner.sync();
+  f.workspace.entryId='one';f.owner.sync();
+  f.workspace.entryId=VIRTUAL_NOTE_WORKSPACE_TARGET_ID;note.snapshot={visible:true,revision:3};f.owner.sync();
   f.complete(VIRTUAL_NOTE_STARTUP_ENTRY_ID);await saving;
   assert.equal(note.snapshot.revision,3);
   assert.equal(f.attrs['aria-pressed'],'false');
@@ -106,11 +112,9 @@ test('Favorite checks admin, connection and target before dispatch and rechecks 
 });
 
 for(const product of ['Flagship','Note'])test(`${product} rejects a held favorite request after leaving and reopening its target`,async()=>{
-  const f=fixture(),physical={entry_id:'two',product:'Note'};
-  if(product==='Note'){
-    f.workspace.capabilities={boards:[f.before.boards[0]],note_boards:[physical]};
-    f.workspace.notePlayground={active:true,physicalTarget:physical};
-  }
+  const f=fixture();
+  f.workspace.capabilities.boards[1].product=product;
+  f.workspace.entryId='two';
   let release;
   f.workspace.hass.callWS=command=>{
     f.calls.push(command);
@@ -118,11 +122,9 @@ for(const product of ['Flagship','Note'])test(`${product} rejects a held favorit
     return new Promise(resolve=>release=resolve);
   };
   const pending=f.owner.save();
-  if(product==='Note')f.workspace.notePlayground.active=false;
-  else f.workspace.entryId='two';
+  f.workspace.entryId='one';
   f.owner.sync();
-  if(product==='Note')f.workspace.notePlayground.active=true;
-  else f.workspace.entryId='one';
+  f.workspace.entryId='two';
   f.owner.sync();
   release(f.envelope);await pending;
   assert.equal(f.calls.length,1);

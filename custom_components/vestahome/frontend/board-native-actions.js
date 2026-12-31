@@ -38,20 +38,23 @@ export class BoardNativeActions {
     if(!this.dialog){this.dialog=document.createElement('dialog');this.dialog.className='board-connection-dialog';this.panel.workspace.shadowRoot.append(this.dialog);this.dialog.addEventListener('cancel',event=>{if(event.target!==this.dialog)return;event.preventDefault();if(!this.busy)this.close();});}
     const dialog=this.dialog;dialog.dataset.setupTypes=String(result.type==='menu');dialog.replaceChildren();const title=document.createElement('h2');title.textContent=T.setup;dialog.append(title);
     const content=document.createElement('div'),error=document.createElement('p'),footer=document.createElement('footer'),cancel=document.createElement('button');boardFeedback(error,'','error');error.textContent=setupErrorText(result);if(result.step_id==='import_configuration'&&error.textContent){const feedback=error.textContent;error.textContent='';queueMicrotask(()=>{if(this.dialog===dialog&&dialog.open)showConfigurationError(this,feedback);});}cancel.type='button';cancel.textContent=T.cancel;cancel.dataset.cancel='';cancel.onclick=()=>this.close();footer.append(error,cancel);dialog.append(content,footer);
+    const setupStep=result.step_id,product=result.description_placeholders?.configuration_product??'Flagship';
     const submit=async (input,current)=>{
       if(this.busy)return;
       this.busy=true;
       for(const button of dialog.querySelectorAll('button'))button.disabled=true;
       const generation=this.generation,connection=this.hass.connection,flow=this.flowId;
-      const preflight=!entry&&result.step_id==='board'&&['test_address','check_address'].includes(input.action);
+      const preflight=!entry&&setupStep==='board'&&['test_address','check_address'].includes(input.action);
       if(!preflight)this.clearKey();
       try{
         const reply=await this.hass.callApi('POST',`config/config_entries/flow/${flow}`,input);
         if(!this.active(generation,connection))return;
+        if(reply.step_id==='activated'&&(entry||reply.flow_id!==flow||!['board','activated'].includes(setupStep)
+          ||(reply.description_placeholders?.configuration_product??'Flagship')!==product))throw failed();
         if(preflight){
           if(!current())return;
           if(reply.type!=='form'||reply.flow_id!==flow||reply.step_id!=='board'||(reply.handler!==undefined&&reply.handler!=='vestahome')
-            ||(reply.description_placeholders?.configuration_product??'Flagship')!==(result.description_placeholders?.configuration_product??'Flagship'))
+            ||(reply.description_placeholders?.configuration_product??'Flagship')!==product)
             throw failed();
           // HA returns the previous defaults on validation failure. Keep the
           // edited controls and present only errors from this exact flow.

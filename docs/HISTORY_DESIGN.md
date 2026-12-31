@@ -311,7 +311,7 @@ uses the original registered store and preserves unresolved claims.
 The host selects `<HA config>/vestahome/publication.sqlite3` with the companion
 `publication.sqlite3.registered` marker. Board entries are independent of this
 private path. A first-use operation can reserve a new store when both files are
-absent. Fresh installations use publication schema 16 (optimized) directly.
+absent. Fresh installations use publication schema 17 directly.
 Admission checks the current file and its exact registration. Missing or damaged registered data
 needs explicit recovery. Refused initialization leaves an already admitted store
 usable. Passive refresh and reads leave fresh storage uninitialized.

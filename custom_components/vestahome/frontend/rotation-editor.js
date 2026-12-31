@@ -1,9 +1,9 @@
 import {RotationDraftReview} from './rotation-draft-review.js';
 import {rotationRunStates,validRotationReference,verifyRotationOutcome} from './rotation-publication-receipt.js';
 import {adoptEditorRotationReceipt} from './rotation-receipt.js';
-import {workspaceTarget} from './board-identity.js';
-import {NOTE_COLUMNS,NOTE_ROWS,validateMessage} from './editor.js';
-import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID,noteSnapshotFrame,readCurrentNote,readNoteSnapshot} from './note-board-settings.js';
+import {selectedWorkspaceTarget,workspaceTarget} from './board-identity.js';
+import {validateMessage} from './editor.js';
+import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID} from './note-board-settings.js';
 import {measureLibraryWork} from './library-timing.js';
 import {RotationHistoryTransfer} from './rotation-history-transfer.js';
 import {validateOccurrencePresentation} from './rotation-preview-reader.js';
@@ -36,8 +36,20 @@ import {boardFeedback} from './board-feedback.js';
 import {CAPTURED_BOARD_SOURCE_ID,ROTATION_BLANK_ID,ROTATION_COLOR_FIELD_ID} from './rotation-blank-source.js';
 const q=(root,selector)=>root.querySelector(selector);
 const rotationControl=(editor,selector)=>editor.host.querySelector(selector)||editor.layout?.footer.querySelector(selector)||editor.notice?.querySelector(selector);
-const editorClient=editor=>editor.client??editor.owner.client;
 const defaultFrequency='5',defaultDuration='20';
+
+async function reviewedCurrent(editor,target,collection,check){
+  check();
+  const observed=await editor.request('target_observed',{target});check();
+  if(observed?.format!==1||observed.collection!==collection||observed.target!==target)
+    throw libraryError('library_session_changed');
+  validateMessage(observed.message,editor.owner.workspace.values,editor.product);
+  const current=observed.message;
+  if(target!==VIRTUAL_NOTE_PLAYBACK_TARGET_ID)return {current};
+  const revision=observed.note?.revision;
+  if(!Number.isSafeInteger(revision)||revision<0||observed.note.visible===false)throw libraryError('library_session_changed');
+  return {current,revision};
+}
 
 async function readRotationOriginal(editor,pending,check){
   check();
@@ -109,48 +121,21 @@ export class RotationEditor{
     rotationControl(this,'[data-mode-schedule]').onclick=()=>this.setPublicationMode(true);
     rotationControl(this,'[data-submit-rotation]').onclick=()=>this.publishFromFooter();
   }
-  get note(){return this.owner.noteLibraryOpener?this.owner.boardPresentation:null;}
-  get client(){return this.note?.client??this.owner.client;}
-  get physicalNote(){
-    const target=this.target?.value;
-    if(target===VIRTUAL_NOTE_PLAYBACK_TARGET_ID)return null;
-    return this.targetPreview?.selectedNote?this.targetPreview.selectedNote()
-      :this.owner.workspace.notePlayground?.physicalTarget??null;
-  }
-  get directNote(){
-    const note=this.owner?.workspace?.notePlayground;
-    return this.owner?.noteLibraryOpener&&note?.isDirectPhysical?note:null;
-  }
-  get nativeNoteTarget(){return this.physicalNote??(!this.targetPreview?this.directNote?.physicalTarget:null);}
-  get directFlagship(){
-    if(this.owner?.noteLibraryOpener)return null;
+  get client(){return this.owner.client;}
+  get note(){return this.product==='Note';}
+  get directBoard(){
     const workspace=this.owner?.workspace;
-    const board=workspace&&workspaceTarget(workspace,workspace.entryId,'Flagship');
-    return board?.publication_mode==='direct'&&!board.virtual?board:null;
+    const selected=workspace&&selectedWorkspaceTarget(workspace);
+    return selected?.publication_mode==='direct'&&!selected.virtual&&(selected.product??'Flagship')===this.product?selected:null;
   }
-  get directRotation(){return Boolean(this.directNote||this.directFlagship);}
+  get directRotation(){return Boolean(this.directBoard);}
   get nativeTarget(){
-    if(this.directNote)return this.nativeNoteTarget;
-    if(!this.directFlagship)return null;
-    const selected=this.target?.value?this.targetPreview?.native?.()??
-      (this.directFlagship.entry_id===this.target.value?this.directFlagship:null):this.directFlagship;
+    const direct=this.directBoard;
+    if(!direct)return null;
+    const selected=this.targetPreview?.native?this.targetPreview.native():direct;
     return selected?.publication_mode==='direct'&&!selected.virtual?selected:null;
   }
-  get canScheduleTarget(){
-    const workspace=this.owner.workspace;
-    if(!this.target.value||workspace.isConnected===false||workspace._hass?.connection?.connected===false)return false;
-    if(!this.note){
-      const target=this.targetPreview?.native();
-      return Boolean(target&&workspace.entryId===target.entry_id&&workspace.session?.entryId===target.entry_id
-        &&workspace.session.canSchedule);
-    }
-    const note=workspace.notePlayground,target=this.physicalNote;
-    if(!target&&this.target.value!==VIRTUAL_NOTE_PLAYBACK_TARGET_ID)return false;
-    // Rotation activation can register a connected target. Its observation
-    // and pending publication still belong to that exact device.
-    if(this.targetPreview.usesActiveNotePreview(target))return note.scheduleReady;
-    return Boolean(note.available&&!note.targetOriginal(target)&&this.targetPreview.alternateReady(target));
-  }
+  get canScheduleTarget(){return Boolean(this.targetPreview?.canSchedule?.());}
   get canPublishNativeTarget(){return Boolean(this.nativeTarget&&this.canScheduleTarget);}
   get nativeHeld(){return Boolean(this.nativeOriginal()||this.nativeOriginal(this.nativeOriginalKey('stop')));}
   syncObservation(){
@@ -158,16 +143,13 @@ export class RotationEditor{
     this.targetPreview.update();
     this.layout?.syncPublication?.();
   }
-  get physicalNoteBinding(){
-    if(!this.physicalNote)return null;
-    const board=workspaceTarget(this.owner.workspace,this.physicalNote.entry_id,'Note');
-    return board?.shared_board?board:null;
-  }
-  get publicationCollection(){return this.scopePage?.authority?.collection??this.scopePage?.collection??this.navigation?.collection;}
+  get publicationCollection(){return this.owner.pageScope?.authority?.collection??this.owner.pageScope?.collection??this.navigation?.collection;}
   get publicationKey(){
-    return this.publicationKeyFor(this.publicationCollection,this.product,this.note?this.physicalNote?.entry_id:undefined,this.target?.value);
+    return this.publicationKeyFor(this.publicationCollection,this.product,this.targetPreview?.native?.(),this.target?.value);
   }
-  publicationKeyFor(collection,product,entry,target){
+  publicationKeyFor(collection,product,board,target){
+    // Retain the original journal namespace across reloads and product switches.
+    const entry=product==='Note'&&!board?.virtual?board?.entry_id:undefined;
     const workspace=this.owner.workspace,hass=workspace._hass??workspace.hass;
     return 'vestahome.rotation-publication.'+JSON.stringify([hass?.user?.id,collection,product,entry,target]);
   }
@@ -177,7 +159,7 @@ export class RotationEditor{
     const target=note&&board.virtual?VIRTUAL_NOTE_PLAYBACK_TARGET_ID:board.shared_board??board.id;
     const scope=collection??this.publicationCollection??this.client?.originalCollection;
     if(!scope||!target)return false;
-    const key=this.publicationKeyFor(scope,product,note&&!board.virtual?board.entry_id:undefined,target);
+    const key=this.publicationKeyFor(scope,product,board,target);
     return validRotationReference(this.rotationOriginals?.get(key)??readOriginalCheckpoint(key),scope,target);
   }
   get pending(){
@@ -198,48 +180,20 @@ export class RotationEditor{
     forgetOriginalCheckpoint(key,row=>row.operation,reference.operation);
     this.rotationOriginals.delete(key);
   }
-  get product(){return this.note?'Note':'Flagship';}
-  get sourceEntries(){return this.note?.visibleEntries()??this.owner.pageEntries;}
-  get sourceIdentity(){return this.note?this.note.selected.size===1?[...this.note.selected][0]:null:this.owner.selected?.id;}
-  get scopePage(){return (this.note??this.owner).pageScope;}
-  get actionScope(){
-    if(!this.note)return this.owner;
-    return {client:editorClient(this),working:this.owner.working||this.note.changing,canBrowseSavedMove:this.note.canBrowseSavedMove};
-  }
+  get product(){return this.client?.product??'Flagship';}
+  get sourceIdentity(){return this.owner.selected?.id;}
   validate(value){return validateRotation(value,this.owner.workspace.values,this.product);}
-  async currentNote(check){
-    const physical=this.physicalNote;
-    if(physical){
-      const binding=this.physicalNoteBinding;
-      const selected=physical.publication_mode==='direct'?physical.entry_id:binding?.shared_board;
-      if(!selected||this.target.value!==selected)throw libraryError('library_session_changed');
-      // Inspect the selected board without interrupting its provider readback.
-      const reply=await this.owner.workspace._hass.callWS({type:'vestahome/current',product:'Note',entry_id:physical.entry_id});check();
-      if(this.physicalNote?.entry_id!==physical.entry_id||this.physicalNoteBinding?.shared_board!==binding?.shared_board||
-        this.target.value!==selected||!currentReadSettled(reply))
-        throw libraryError('library_session_changed');
-      return {visible:true,bits:validateCurrentState(reply,this.owner.workspace.values,'Note')};
-    }
-    const reply=await readCurrentNote(this.owner.workspace._hass,undefined,{fresh:true});check();
-    const snapshot=readNoteSnapshot(reply,this.owner.workspace.values);
-    if(!snapshot?.visible)throw libraryError('library_session_changed');
-    return snapshot;
-  }
   async selectNativeTarget(){
     this.targetSelectionRevision=(this.targetSelectionRevision??0)+1;
-    if(this.note){
-      this.sync();
-      await this.targetPreview.observeNoteSelection();
-      return;
-    }
     const owner=this.owner;
     if(!canReadLibraryPresentation(owner))return;
     const epoch=this.epoch,selection=this.target.value;
     const current=recordReadCurrent(owner,owner.library,()=>this.active&&this.epoch===epoch&&this.target.value===selection);
     const selectionIntent={};
     this.targetPreview.selecting=selectionIntent;
+    this.sync();
     try{
-      if(libraryWriteBlocked(owner)){
+      if(libraryWriteBlocked(owner)||this.directRotation){
         const check=()=>{if(!current())throw libraryError('owned_cancelled');};
         await this.targetPreview.select(check);
         check();
@@ -247,7 +201,7 @@ export class RotationEditor{
       }else await this.run(async check=>{
         await this.targetPreview.select(check);
         check();
-        if(!this.directRotation)await this.discoverPending(check);
+        await this.discoverPending(check);
         this.sync();
       });
     }catch(error){
@@ -261,31 +215,27 @@ export class RotationEditor{
   }
   canDragSource(row){return Boolean(row&&!row.disabled&&this.reviewSource(row.dataset.item));}
   sourceRow(identity){
-    const {owner,note}=this;
+    const {owner}=this;
     if(!identity||identity===ROTATION_COLOR_FIELD_ID||!this.active||this.directRotation||!this.boardsNav.open
       ||this.host.hidden||this.opening||this.refreshPending||!owner.library.open||!owner.workspace.isConnected
-      ||(note??owner).view!=='boards'||owner.isCarouselMutationPending?.(identity,this.client))return null;
-    const row=this.sourceEntries?.find(entry=>entry.id===identity);
+      ||owner.view!=='boards'||owner.isCarouselMutationPending?.(identity,this.client))return null;
+    const row=owner.pageEntries?.find(entry=>entry.id===identity);
     if(!row||!row.revision)return null;
-    if(note){
-      if(note.host.hidden||note.reviewPage?.connection!==this.client.generation)return null;
-      return identity===ROTATION_BLANK_ID||note.hasVerifiedPreview(identity)?row:null;
-    }
     if(!owner.galleryReady||!owner.pageScope||owner.thumbnailScope!==owner.pageScope)return null;
     const preview=owner.thumbnailPayloads?.get(identity);
     return identity===ROTATION_BLANK_ID||matchesLibraryBoardRecord(row,preview,{product:this.product,trashed:false})?row:null;
   }
   reviewSource(identity){
-    if(libraryWriteBlocked(this.actionScope))return null;
+    if(libraryWriteBlocked(this.owner))return null;
     const row=this.sourceRow(identity);
     if(!row)return null;
-    const source={...row},presentation=this.note??this.owner,page=this.note?.reviewPage??this.scopePage;
+    const source={...row},page=this.owner.pageScope;
     const navigation=this.sourceNavigationRevision,epoch=this.epoch,selection=this.sourceIdentity,product=this.product;
     const attached=captureBoardView(this.owner);
-    const current=libraryReadCurrent(presentation,()=>{
+    const current=libraryReadCurrent(this.owner,()=>{
       const live=this.sourceRow(identity);
       return attached()&&epoch===this.epoch&&navigation===this.sourceNavigationRevision&&selection===this.sourceIdentity
-        &&presentation===(this.note??this.owner)&&page===(this.note?.reviewPage??this.scopePage)&&!this.client.unresolved
+        &&page===this.owner.pageScope&&!this.client.unresolved
         &&live===row&&live.revision===source.revision&&live.category_id===source.category_id&&live.is_original===source.is_original;
     });
     return {source,product,current};
@@ -295,7 +245,7 @@ export class RotationEditor{
   }
   syncSourceActions(){
     if(!this.active)return;
-    if((this.note?.view??this.owner.view)==='boards')
+    if(this.owner.view==='boards')
       for(const row of this.owner.library.querySelectorAll('[data-item]')){
         const draggable=this.canDragSource(row);
         if(row.draggable!==draggable)row.draggable=draggable;
@@ -323,7 +273,6 @@ export class RotationEditor{
   }
   chooseNavigation(section){
     if(!this.active||this.directRotation||!['boards','rotations'].includes(section))return;
-    if(this.note&&canReadLibraryPresentation(this.actionScope))return this.showNavigation(section);
     if(this.owner.working){
       if(this.owner.canBrowseSavedMove){
         const opened=this.showNavigation(section);
@@ -338,29 +287,25 @@ export class RotationEditor{
       });
       return;
     }
-    if(editorClient(this).unresolved)return;
+    if(this.owner.client.unresolved)return;
     return this.showNavigation(section);
   }
   showNavigation(section,check){
-    const page=this.scopePage;
+    const page=this.owner.pageScope;
     const refreshCatalog=section==='rotations'&&page?.generation!==undefined
       &&(!this.navigation.loaded||this.navigation.generation!==page.generation);
     if(this.boardsNav.open!==(section==='boards')){
       this.sourceNavigationRevision=(this.sourceNavigationRevision??0)+1;
-      if(this.note){this.note.selected.clear();this.note.selectionAnchor=null;this.note.updateSelectionActions();}
-      else this.owner.clearSelection();
+      this.owner.clearSelection();
       this.savedSelect.value='';
     }
     this.boardsNav.open=section==='boards';this.rotationsNav.open=section==='rotations';this.categories?.cancel(false);
-    if(section==='boards'){
-      if(this.note)this.note.fillSourceThumbnails();
-      else if(this.owner.boardFramesPending)void this.owner.fillBoardFrames();
-    }
+    if(section==='boards'&&this.owner.boardFramesPending)void this.owner.fillBoardFrames();
     if(section==='boards'){this.rotationBrowseRead?.abort();this.browser.clear();}
     // The shared Board rail also depends on which expander is visible.
-    if(!this.note){this.owner.syncBoardCategoryNavigation?.();this.owner.paintPeerBoardCounts?.();}
+    this.owner.syncBoardCategoryNavigation?.();this.owner.paintPeerBoardCounts?.();
     this.sync();
-    if(!this.note&&section==='boards'&&this.boardPickerRefreshPending&&!this.owner.working){
+    if(section==='boards'&&this.boardPickerRefreshPending&&!this.owner.working){
       return this.run(valid=>this.owner.navigateLibraryItems(valid),{readOnly:true});
     }
     if(section==='rotations'){
@@ -381,7 +326,7 @@ export class RotationEditor{
       ||this.browser.displayed?.generation!==nav.generation||this.browser.previewRead
       ||prior.collection!==policy.collection||prior.policyRevision!==policy.policy_revision)return false;
     const epoch=this.epoch,category=nav.selected;
-    const client=editorClient(this),floor=libraryMoveFloor(client.product,'boards');
+    const client=this.owner.client,floor=libraryMoveFloor(client.product,'boards');
     let items;
     try{
       if(onlyLibraryMovesSince(policy,floor,prior.generation))
@@ -409,7 +354,7 @@ export class RotationEditor{
     return true;
   }
   refreshRotationBrowse(delayed=false){
-    const owner=this.owner,authority=this.scopePage?.authority,epoch=this.epoch,session=owner.librarySession;
+    const owner=this.owner,authority=this.owner.pageScope?.authority,epoch=this.epoch,session=owner.librarySession;
     if(!authority||!this.active||!this.rotationsNav.open)return;
     if(this.rotationBrowseRead&&!this.rotationBrowseRead.signal.aborted)return this.rotationBrowseRead.task;
     const read=new AbortController();this.rotationBrowseRead=read;
@@ -420,14 +365,13 @@ export class RotationEditor{
       for(let attempt=0;current();attempt++){
         if(attempt||delayed){await waitForLibraryRetryDelay(attempt||1,read.signal);if(!current())return;}
         try{
-          const policy=await editorClient(this).ownedPolicy(false,check);check();
+          const policy=await this.owner.client.ownedPolicy(false,check);check();
           if(policy.collection!==authority.collection||policy.policy_revision!==authority.policy_revision)
             throw libraryError('connected_unauthorized');
           if(await this.retainBrowseAfterBoardMoves(policy,check))return;
           await this.refreshRotations(check,policy,{browseOnly:true});
           check();
           this.browser.stageObservedRows();
-          if(this.note?.readFailed)this.note.status('');
           return this.browse({reset:false,retainVerified:true,metadataFirst:true});
         }catch(error){
           if(!current()||error.code==='owned_cancelled')return;
@@ -441,20 +385,10 @@ export class RotationEditor{
     })().finally(()=>{if(this.rotationBrowseRead===read)this.rotationBrowseRead=null;});
     return read.task;
   }
-  async run(action,options){const epoch=this.epoch,client=editorClient(this),generation=client.generation;if(this.note?.changing)return;return this.owner.run(this.owner.library,async valid=>{const check=()=>{valid();if(epoch!==this.epoch||!this.active||editorClient(this)!==client||client.generation!==generation)throw Object.assign(new Error('Rotation view changed.'),{code:'owned_cancelled'});};check();await action(check);},options);}
+  async run(action,options){const epoch=this.epoch,client=this.owner.client,generation=client.generation;return this.owner.run(this.owner.library,async valid=>{const check=()=>{valid();if(epoch!==this.epoch||!this.active||this.owner.client!==client||client.generation!==generation)throw Object.assign(new Error('Rotation view changed.'),{code:'owned_cancelled'});};check();await action(check);},options);}
   browse(options){return this.browser.browse(options);}
-  async request(op,args={},policy=null,check=null){policy??=await editorClient(this).ownedPolicy(false,check);if(this.pending&&this.pending.collection!==policy.collection)throw new Error('The original publication belongs to another collection.');const request={version:2,op,collection:policy.collection,...args};return check?editorClient(this).readRequest(request,check):editorClient(this).transport('request',editorClient(this).rotationProduct?.(request)??request);}
+  async request(op,args={},policy=null,check=null){policy??=await this.owner.client.ownedPolicy(false,check);if(this.pending&&this.pending.collection!==policy.collection)throw new Error('The original publication belongs to another collection.');const request={version:2,op,collection:policy.collection,...args};return check?this.owner.client.readRequest(request,check):this.owner.client.transport('request',this.owner.client.rotationProduct?.(request)??request);}
   async refreshSources(check,reason='mutation-fallback'){
-    if(this.note){
-      if(reason==='navigation'||!this.note.reviewPage)await this.note.refresh('boards',this.note.category);
-      check();
-      if(!this.note.reviewPage)throw libraryError('stale_page');
-      const policy=await editorClient(this).ownedPolicy(false,check);check();
-      if(policy.collection!==this.note.reviewPage.collection||policy.policy_revision!==this.note.reviewPage.revision)throw libraryError('connected_unauthorized');
-      await this.refreshRotations(check,policy,{browseOnly:true});
-      this.refreshPending=false;
-      return;
-    }
     await this.owner.items(null,check,0,{reason});check();
   }
   async refreshRotations(check,policy,{browseOnly=false}={}){
@@ -462,14 +396,14 @@ export class RotationEditor{
     const selectedCategory=rotationControl(this,'[data-rotation-category]').value;
     if(this.pending&&this.pending.collection!==policy.collection)throw libraryError('connected_unauthorized');
     const nav=this.navigation,categoryId=nav.window?nav.selected:'';
-    const [categories,items]=await readPresentedRotations(editorClient(this),check,policy,{
+    const [categories,items]=await readPresentedRotations(this.owner.client,check,policy,{
       category:categoryId,extent:nav.window?.category===categoryId?nav.items.length:0,refill:!browseOnly
     });check();
     if(nav.window&&nav.selected!==categoryId)throw libraryError('owned_cancelled');
     if(!browseOnly&&(categories.generation!==policy.generation||items.generation!==policy.generation))
       throw libraryError('stale_page');
     if(browseOnly){
-      const after=await editorClient(this).ownedPolicy(false,check);check();
+      const after=await this.owner.client.ownedPolicy(false,check);check();
       if(after.collection!==policy.collection||after.policy_revision!==policy.policy_revision)
         throw libraryError('connected_unauthorized');
     }
@@ -494,22 +428,18 @@ export class RotationEditor{
     if(this.navigation.options.some(row=>row.id===selected))selector.value=selected;
   }
   async open(valid=null){
-    if((!valid&&this.owner.working)||(editorClient(this).unresolved&&!this.owner.savedMoveExecuting)||(!editorClient(this).owned&&!this.directRotation))return;
+    if((!valid&&this.owner.working)||(this.owner.client.unresolved&&!this.owner.savedMoveExecuting)||(!this.owner.client.owned&&!this.directRotation))return;
     valid?.();
     const product=this.product;
     if(this.draftProduct&&(this.draftProduct!==product||Boolean(this.wasDirectComposer)!==this.directRotation)){
       this.resetDraft(true);this.navigation.clear();
     }
     this.draftProduct=product;
-    const switching=!this.note&&(this.owner.view!=='boards'||Boolean(valid));
+    const switching=this.owner.view!=='boards'||Boolean(valid);
     this.boardPickerRefreshPending=false;
     this.opening=true;this.active=true;this.refreshPending=true;this.refreshRetained=false;this.epoch++;const epoch=this.epoch;this.boardsNav.open=true;this.rotationsNav.open=false;this.render();
     try{
     this.owner.advanced?.leave();
-    if(this.note){
-      this.owner.view='boards';
-      this.owner.libraryLayout?.view('boards',{showCategories:true});
-    }
     if(this.directRotation){
       this.wasDirectComposer=true;
       this.refreshPending=false;
@@ -559,7 +489,7 @@ export class RotationEditor{
     this.owner.library.dataset.rotationActive=String(this.active);
     this.owner.library.dataset.rotationBrowsing=String(browsing);
     const direct=this.directRotation;
-    this.tab.hidden=!editorClient(this).owned&&!direct;
+    this.tab.hidden=!this.owner.client.owned&&!direct;
     if(this.addCurrent)this.addCurrent.hidden=!direct;
     this.owner.library.dataset.rotationOpening=String(Boolean(this.opening));
     const hideRefreshing=!this.opening&&!!this.refreshPending&&!this.refreshRetained;
@@ -576,7 +506,7 @@ export class RotationEditor{
     if(stop){stop.hidden=!direct;stop.disabled=!direct||this.owner.working||this.nativeHeld;}
     rotationControl(this,'[data-check-original-publication]').hidden=!direct&&!this.pending;
     rotationControl(this,'[data-acknowledge]').hidden=direct||!this.pending;
-    const blocked=libraryWriteBlocked(this.actionScope);
+    const blocked=libraryWriteBlocked(this.owner);
     const retainControls=refreshing&&this.refreshRetained&&!this.opening;
     for(const control of this.host.querySelectorAll('input,select,button:not([data-submit-rotation]):not([data-mode-schedule])')){
       // Layout, navigation and recovery own these controls and apply their rules below.
@@ -584,9 +514,9 @@ export class RotationEditor{
       const disabled=blocked||refreshing;
       if(control.disabled!==disabled)control.disabled=disabled;
     }
-    const targetDisabled=!canReadLibraryPresentation(this.actionScope)||refreshing&&!retainControls;
+    const targetDisabled=!canReadLibraryPresentation(this.owner)||refreshing&&!retainControls;
     if(!browsing&&this.target.disabled!==targetDisabled)this.target.disabled=targetDisabled;
-    this.navigation?.sync(!canReadLibraryPresentation(this.actionScope)||refreshing&&!retainControls&&!browseCatalog);
+    this.navigation?.sync(!canReadLibraryPresentation(this.owner)||refreshing&&!retainControls&&!browseCatalog);
     this.browser?.sync({layout:false});
     this.categories?.sync();
     this.targetPreview?.update();this.layout?.sync();
@@ -617,13 +547,13 @@ export class RotationEditor{
   async add(identity=this.sourceIdentity,review=null){
     if(this.directRotation)return review?undefined:this.addNativeBoard(false);
     review??=this.reviewSource(identity);
-    if(review?.source.id!==identity||!review?.current()||libraryWriteBlocked(this.actionScope))return;
+    if(review?.source.id!==identity||!review?.current()||libraryWriteBlocked(this.owner))return;
     if(this.entries.length>=120){rotationControl(this,'[data-rotation-status]').textContent=ROTATION_LABELS.RotationLimit;return;}
     await this.run(async valid=>{
       const check=()=>{valid();if(!review.current())throw libraryError('owned_cancelled');};
       check();
       const item=identity===ROTATION_BLANK_ID
-        ?this.note?{name:'blank',message:noteSnapshotFrame(Array(NOTE_ROWS*NOTE_COLUMNS).fill('Blank'))}:await this.client.rotationBlankSource()
+        ?await this.client.rotationBlankSource(check)
         :await readVerifiedLibraryBoard(this.client,review.source,check,{product:review.product,trashed:false});
       check();
       const entry=this.appendSource(identity,item.message,item.name,{
@@ -637,11 +567,10 @@ export class RotationEditor{
   }
   addNativeBoard(current){
     if(!this.canAddNativeSource)return;
-    const note=this.directNote;
-    const message=current?this.targetPreview?.reviewedCurrent?.():(note??this.owner.workspace).draft.message();
+    const message=current?this.targetPreview?.reviewedCurrent?.():this.owner.workspace.draft.message();
     if(!message)return;
     this.appendSource(CAPTURED_BOARD_SOURCE_ID,message,
-      note?(current?ROTATION_LABELS.CurrentNote:ROTATION_LABELS.NoteDraft):current?'Current board':'Board draft');
+      this.note?(current?ROTATION_LABELS.CurrentNote:ROTATION_LABELS.NoteDraft):current?'Current board':'Board draft');
   }
   appendSource(board,message,name,presentation){
     const entry={id:createUuid(),board,message:structuredClone(message),transition:null,name};
@@ -652,7 +581,7 @@ export class RotationEditor{
   }
   move(delta){this.moveOccurrence(this.selected,delta);}
   get localDraftBlocked(){
-    return !canEditLocalLibraryDraft(this.actionScope,!this.pending&&!this.opening&&(!this.refreshPending||this.refreshRetained));
+    return !canEditLocalLibraryDraft(this.owner,!this.pending&&!this.opening&&(!this.refreshPending||this.refreshRetained));
   }
   moveOccurrence(identity,delta){if(this.localDraftBlocked)return;const index=this.entries.findIndex(row=>row.id===identity),next=index+delta;if(index<0||next<0||next>=this.entries.length)return;[this.entries[index],this.entries[next]]=[this.entries[next],this.entries[index]];this.render();}
   remove(){this.removeOccurrence(this.selected);}
@@ -679,12 +608,12 @@ export class RotationEditor{
     if(this.active&&this.rotationsNav.open)this.browser.sync();
   }
   canBrowseRetainedCatalog(){
-    const authority=this.scopePage?.authority,nav=this.navigation;
+    const authority=this.owner.pageScope?.authority,nav=this.navigation;
     return Boolean(this.owner.canBrowseSavedMove&&this.active&&this.rotationsNav.open&&nav?.loaded&&authority
       &&nav.collection===authority.collection&&nav.policyRevision===authority.policy_revision);
   }
   categorySelected(){
-    if(!this.browser||!this.active||!this.rotationsNav.open||!canReadLibraryPresentation(this.actionScope))return;
+    if(!this.browser||!this.active||!this.rotationsNav.open||!canReadLibraryPresentation(this.owner))return;
     if(this.navigation.window){
       this.rotationBrowseRead?.abort();
       this.browser.retirePreview();
@@ -699,7 +628,7 @@ export class RotationEditor{
   markDraftClean(){this.cleanDraft=this.draftSnapshot();}
   async save(){
     if(this.directRotation)return;
-    if(this.owner.working||editorClient(this).unresolved||this.entries.length<2)return;
+    if(this.owner.working||this.owner.client.unresolved||this.entries.length<2)return;
     await this.run(async check=>{
       const saved=await this.draftReview.save(check,{refresh:true});
       if(!saved||saved.projected)return;
@@ -722,7 +651,7 @@ export class RotationEditor{
     return adoptEditorRotationReceipt(this,result,{target,destination},check);
   }
   async load(){
-    if(this.showDeleted||this.owner.working||editorClient(this).unresolved)return;
+    if(this.showDeleted||this.owner.working||this.owner.client.unresolved)return;
     const row=this.navigation.items?.find(row=>row.id===this.savedSelect.value);if(!row?.can_edit)return;
     // Capture metadata before awaiting review. A later selection cannot redirect
     // this Edit, and a changed/deleted destination cannot replace the draft.
@@ -834,16 +763,15 @@ export class RotationEditor{
     const selection=this.targetSelectionRevision,workspace=this.owner.workspace;
     const sameActor=captureBrowserAuthority(workspace._hass??workspace.hass);
     const draft=capture?null:this.draftSnapshot();
-    const revision=this.scopePage?.authority?.policy_revision;
-    const activeTarget=await this.activateTarget(check);check();
+    const revision=this.owner.pageScope?.authority?.policy_revision;
+    const targetId=await this.activateTarget(check);check();
     await this.discoverPending(check);if(this.pending){this.sync();return;}
-    const definition=captured?.definition??this.definition(),policy=this.note?await editorClient(this).ownedPolicy(false,check):await this.request('schedules');check();
-    const targetId=this.note?activeTarget:policy.targets?.find(row=>row.id===this.target.value)?.id;
+    const definition=captured?.definition??this.definition(),policy=await this.owner.client.ownedPolicy(false,check);check();
     const publicationKey=this.publicationKey;
     const valid=()=>{
       check();
       if(!sameActor(workspace._hass??workspace.hass)||workspace!==this.owner.workspace
-        ||revision!==this.scopePage?.authority?.policy_revision||!capture&&draft!==this.draftSnapshot()
+        ||revision!==this.owner.pageScope?.authority?.policy_revision||!capture&&draft!==this.draftSnapshot()
         ||publicationKey!==this.publicationKey||!targetId||targetId!==this.target.value||selection!==this.targetSelectionRevision
         ||capture&&!this.savedPublicationCurrent(capture,captured.revision))
         throw libraryError('library_session_changed');
@@ -1057,38 +985,42 @@ export class RotationEditor{
     });
   }
   async activateTarget(check){
-    if(this.note){
-      const physical=this.physicalNote;
-      if(physical&&(!this.physicalNoteBinding||this.scheduleMode)){
-        const selected=this.target.value;
-        if(selected!==(this.physicalNoteBinding?.shared_board??physical.entry_id))throw libraryError('library_session_changed');
-        await this.request('targets_activate');check();
-        await this.targetPreview.refreshTargets(check);check();
-        if(this.physicalNote?.entry_id!==physical.entry_id||this.target.value!==selected)throw libraryError('library_session_changed');
-        this.targetPreview.populate(this.physicalNoteBinding?.shared_board??selected);
-      }
-      const target=physical?this.physicalNoteBinding?.shared_board:VIRTUAL_NOTE_PLAYBACK_TARGET_ID;
-      if(!target||this.target.value!==target)throw libraryError('library_session_changed');
-      await this.currentNote(check);
-      if(this.target.value!==target)throw libraryError('library_session_changed');
-      return target;
+    const selected=this.target.value,revision=this.targetSelectionRevision,product=this.product,collection=this.publicationCollection;
+    const board=this.targetPreview.native(),entry=board?.entry_id,binding=board?.shared_board;
+    const validate=expected=>{
+      check();
+      if(!expected||this.target.value!==expected||this.targetSelectionRevision!==revision||
+        this.product!==product||this.publicationCollection!==collection)throw libraryError('library_session_changed');
+    };
+    validate(binding||entry);
+    let target=selected;
+    // Activation can allocate a portable ID. Its format-1 catalog is not
+    // binding evidence. Verify the exact selected ID through Current instead.
+    if(entry!==VIRTUAL_NOTE_PLAYBACK_TARGET_ID){
+      const catalog=await this.request('targets_activate');validate(selected);
+      if(catalog?.format!==1||!collection||catalog.collection!==collection||!Array.isArray(catalog.targets)||catalog.targets.length>256)
+        throw libraryError('invalid_library_response');
+      await this.targetPreview.refreshTargets(()=>validate(selected));validate(selected);
+      const row=workspaceTarget(this.owner.workspace,entry,product);
+      if(!row?.shared_board||row.publication_mode==='direct'||binding&&binding!==row.shared_board||
+        Boolean(row.virtual)!==Boolean(board.virtual))throw libraryError('library_session_changed');
+      target=row.shared_board;
+      this.targetPreview.populate(target);
     }
-    const selected=this.target.value,native=this.targetPreview.native();
-    if(!selected||!native)throw libraryError('library_session_changed');
-    const catalog=await this.request('targets_activate');check();
-    if(catalog?.format!==1||catalog.collection!==this.owner.pageScope?.authority?.collection||!Array.isArray(catalog.targets)||catalog.targets.length>256)throw libraryError('invalid_library_response');
-    await this.targetPreview.refreshTargets(check);check();
-    if(this.target.value!==selected)throw libraryError('library_session_changed');
-    const row=workspaceTarget(this.owner.workspace,native.entry_id,'Flagship');
-    if(!row?.shared_board||native.shared_board&&row.shared_board!==native.shared_board||!catalog.targets.some(target=>target.id===row.shared_board))throw libraryError('library_session_changed');
-    this.targetPreview.populate(row.shared_board);
-    return this.target.value;
+    const current=()=>{
+      validate(target);
+      const active=this.targetPreview.native();
+      if(active?.entry_id!==entry||(active.shared_board||active.entry_id)!==target||
+        Boolean(active.virtual)!==Boolean(board.virtual))throw libraryError('library_session_changed');
+    };
+    await reviewedCurrent(this,target,collection,current);
+    current();
+    return target;
   }
   async discoverPending(check){
-    if(this.pending||!this.target.value||this.note&&this.physicalNote&&!this.physicalNoteBinding)return;
-    // A fresh native target has no portable execution identity until an explicit
-    // action activates it. Selecting it still permits a read-only live preview.
-    const native=this.note?null:this.targetPreview?.native();if(native&&!native.shared_board)return;
+    if(this.pending||!this.target.value)return;
+    const native=this.targetPreview?.native?.();
+    if(native&&!native.shared_board&&native.entry_id!==VIRTUAL_NOTE_PLAYBACK_TARGET_ID)return;
     const target=this.target.value,selection=this.targetSelectionRevision,key=this.publicationKey;
     const result=await this.request('rotation_publish_pending',{target});check();
     if(key!==this.publicationKey||target!==this.target.value||selection!==this.targetSelectionRevision)throw libraryError('library_session_changed');
@@ -1108,12 +1040,7 @@ export class RotationEditor{
         if(this.pending!==pending)throw libraryError('library_session_changed');
       };
       const capture=async original=>{
-        if(this.note){const snapshot=await this.currentNote(current);current();return {original,current:noteSnapshotFrame(snapshot.bits),revision:snapshot.revision};}
-        const observed=await this.request('target_observed',{target:pending.target});current();
-        if(observed?.format!==1||observed.collection!==pending.collection||observed.target!==pending.target)
-          throw libraryError('library_session_changed');
-        validateMessage(observed.message,this.owner.workspace.values);
-        return {original,current:observed.message};
+        return {original,...await reviewedCurrent(this,pending.target,pending.collection,current)};
       };
       const original=await readRotationOriginal(this,pending,current);
       if(acceptRotationOriginal(this,original))return;

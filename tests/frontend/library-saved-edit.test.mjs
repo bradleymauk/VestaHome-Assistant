@@ -64,7 +64,7 @@ for(const mode of ['rename','move','category-only','invalid','wrong-name','late-
     {id:'category',name:'Birthday',active_count:'1'},{id:destination,name:'Destination',active_count:'0'},
   ]});
   if(mode==='rename'||mode==='paged-move')value.itemNext={collection_id:authority.collection,generation:'9',
-    scope:['catalog-user-items-recent','category',false]};
+    scope:['catalog-user-items-recent','category',false,'Flagship']};
   await value.beginSavedEdit(row);
   value.client.owned=true;
   value.client.ownedPolicy=async()=>{
@@ -234,16 +234,4 @@ test('A committed edit refresh failure reports committed state, not a new Save, 
   await value.finishSavedEdit({references:[{id:'user',revision:'4'}]},()=>{});assert.equal(status.textContent,'');assert.match(error.textContent,/Changes committed/);assert.match(error.textContent,/do not repeat/);assert.deepEqual(events,[]);
   value.client.pending={descriptor:{command:'edit'}};value.recordResult=()=>{};value.finishSavedEdit=async result=>events.push(result);const result={references:[{id:'user',revision:'4'}]};
   await value.confirmRecovered(value.library,result,()=>{});assert.deepEqual(events,[result]);
-});
-
-test('Slow saved selection retains one double-click intent but not a failed or obsolete selection',async()=>{
-  for(const mode of ['good','generation','session','closed','failure']){
-    const {value,row,item}=fixture(),opened=[];let release;const gate=new Promise(resolve=>{release=resolve;});
-    value.client.owned=false;
-    value.run=async(_dialog,operation)=>{value.working=true;try{await operation(()=>{});}catch(error){assert.notEqual(mode,'good');assert.equal(error.code,mode==='failure'?'library_unavailable':'library_session_changed');}finally{value.working=false;}};
-    value.client.get=async()=>{await gate;if(mode==='failure')throw {code:'library_unavailable'};return item;};value.activateSavedRow=(source,action)=>{assert.equal(action,'load');opened.push(source);};value.beginSavedEdit=()=>assert.fail('Double-click must not edit');
-    const selecting=value.selectLibraryItem(item,row,{detail:1});value.doubleClickSaved(row);value.doubleClickSaved(row);assert.equal(value.itemSelection.pendingLoad,true);
-    if(mode==='generation')value.pageScope.generation='10';if(mode==='session')value.librarySession++;if(mode==='closed')value.library.open=false;
-    release();await selecting;assert.deepEqual(opened,mode==='good'?[row]:[]);
-  }
 });
