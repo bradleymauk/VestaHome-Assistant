@@ -687,15 +687,16 @@ async def test_bulk_permanent_delete_cancel_confirm_and_reload_preserve_unselect
         await change(hass, "delete", *created.references[0])
     with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
         library = await library_dialog(workspace, "deleted")
-        generation = int(
-            await workspace.evaluate("element=>element.libraryPanel.pageScope.generation")
-        )
         await library.get_by_role("button", name="Trash two", exact=True).click()
         await library.get_by_role("button", name="Trash one", exact=True).click(
             modifiers=["Control"]
         )
         await expect(library.locator("[data-purge-selected]")).to_be_visible()
         await expect(library.locator("[data-purge]")).to_be_hidden()
+        # Tab activation precedes page adoption. Capture the selected rows' generation.
+        generation = int(
+            await workspace.evaluate("element=>element.libraryPanel.pageScope.generation")
+        )
         await library.locator("[data-purge-selected]").click()
         review = workspace.locator("dialog[data-permanent-delete][open]")
         await expect(review).to_have_accessible_name("Delete permanently?")
@@ -715,13 +716,13 @@ async def test_bulk_permanent_delete_cancel_confirm_and_reload_preserve_unselect
         await review.locator("[data-submit]").click()
         await expect(review).not_to_be_visible()
         await expect(library.locator("[data-status]")).to_be_empty()
+        await expect(library.get_by_role("button", name="Trash one", exact=True)).to_have_count(0)
+        await expect(library.get_by_role("button", name="Trash two", exact=True)).to_have_count(0)
+        await expect(library.get_by_role("button", name="Keep deleted", exact=True)).to_be_visible()
         assert (
             int(await workspace.evaluate("element=>element.libraryPanel.pageScope.generation"))
             == generation + 1
         )
-        await expect(library.get_by_role("button", name="Trash one", exact=True)).to_have_count(0)
-        await expect(library.get_by_role("button", name="Trash two", exact=True)).to_have_count(0)
-        await expect(library.get_by_role("button", name="Keep deleted", exact=True)).to_be_visible()
         assert await workspace.evaluate("element=>element.draft.snapshot()") == draft
         await library.locator("[data-close]").click()
         await page.reload()

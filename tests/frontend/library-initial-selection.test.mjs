@@ -68,6 +68,7 @@ test('Initial selection discards an original thumbnail after purge or when visib
 test('Category activation requests one navigation and clicking it again does not reread it',async()=>{
   for(const fail of [false,true]){
     const {value,events,detail}=fixture(),category={value:''};value.library.querySelector=selector=>selector==='[data-category]'?category:detail;
+    value.client.owned=true;
     value.getSelectionContinuation=()=>({begin:()=>({}),complete:()=>false});
     value.run=async(_dialog,operation)=>{try{await operation(()=>{});}catch{events.push('failed');}};
     value.items=async(_cursor,_valid,_offset,{reason})=>{events.push(reason);if(fail)throw Error('synthetic page failure');};

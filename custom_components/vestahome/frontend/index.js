@@ -17,7 +17,7 @@ import {LiveBoardFavorite} from './live-board-favorite.js';
 import {authorBadge,ASSISTANT_AUTHOR} from './author-badge.js';
 import {WorkspaceErrorOverlay} from './workspace-error.js';
 import {EditorDrafts,retainReconnectDraft,discardReconnectDraft} from './reconnect-draft.js';
-import {boardDisplayName,boardIdentity,installBoardTargetPicker,workspaceTargets} from './board-identity.js';
+import {boardDisplayName,boardIdentity,installBoardTargetPicker,selectedWorkspaceTarget,workspaceTargets} from './board-identity.js';
 import {selectEditorFallback} from './workspace-startup-recovery.js';
 import {brandMark} from './brand-mark.js';
 import {ThemedTitles} from './themed-tooltip.js';
@@ -51,6 +51,12 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.clearEditorInput();this.startCurrentMotion();
   }
   syncWorkspaceError(){
+    // Discovery can report a retry before a separately verified fallback arrives.
+    if(this.workspaceFailure==='setup_retry'&&selectedWorkspaceTarget(this)
+      &&['connected','virtual'].includes(this.selectedBoard?.connectionState)){
+      this.workspaceFailure=null;
+      this.startupRecovery?.stop();
+    }
     this.errorOverlay ||= new WorkspaceErrorOverlay(this,()=>this.load());
     this.errorOverlay.syncWorkspace(()=>this.syncWorkspaceError());
   }

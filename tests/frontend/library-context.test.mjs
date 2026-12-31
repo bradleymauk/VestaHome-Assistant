@@ -499,6 +499,7 @@ test('Refreshing a carousel after deletion retains a valid window and clamps onl
 test('One explicit double-click intent survives a slow selection read, but not failure or an obsolete context',()=>withDocument(async()=>{
   for(const mode of ['good','generation','session','closed','detached','failure']){
     const {value,row,category}=fixture('category'),opened=[];let release;const gate=new Promise(resolve=>{release=resolve;});
+    value.client.owned=true;
     value.run=async(_dialog,operation)=>{value.working=true;try{await operation(()=>{});}catch{assert.equal(mode,'failure');}finally{value.working=false;}};
     value.items=async()=>{await gate;if(mode==='failure')throw new Error('synthetic selection read');};value.openLibraryContext=(...args)=>opened.push(args);
     const selecting=value.selectCategoryRow(category,row,{detail:1});assert.equal(value.working,true);value.doubleClickCategory(row);value.doubleClickCategory(row);assert.equal(value.categorySelection.pendingEdit,true);assert.deepEqual(opened,[]);

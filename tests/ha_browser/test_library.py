@@ -446,6 +446,7 @@ async def test_library_defaults_to_graphics_and_save_enter_keeps_overwrite_cance
     ) as reads:
         library = await library_dialog(workspace, view="boards")
         await expect(library.locator("[data-thumbnail]")).to_have_count(2)
+        await expect(library.locator("[data-thumbnail] .cell")).to_have_count(264)
         assert reads.call_count == 2  # Color field and the saved board each load once.
     await library.locator("[data-close]").click()
     save = await save_dialog(workspace)

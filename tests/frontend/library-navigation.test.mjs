@@ -132,7 +132,7 @@ test('Category paging checks collection and its request budget before following 
 
 test('Saved uses the normal Library request owner and clears the previous category',async()=>{
   const category={value:'old-category'},status={textContent:'old-status'},calls=[];
-  const panel=Object.assign(Object.create(LibraryPanel.prototype),{view:'deleted',working:false,client:{unresolved:false},
+  const panel=Object.assign(Object.create(LibraryPanel.prototype),{view:'deleted',working:false,client:{owned:true,unresolved:false},
     library:{dataset:{},querySelector:selector=>selector==='[data-category]'?category:status},
     run:async(_dialog,action)=>action(()=>{}),items:async(cursor,valid)=>{valid();calls.push({view:panel.view,category:category.value,cursor});}});
   await panel.switchLibraryView('saved');

@@ -1313,6 +1313,21 @@ test('Initial setup_retry starts one bounded discovery owner, and explicit reloa
   }finally{w?.startupRecovery?.stop();globalThis.setTimeout=oldSet;globalThis.clearTimeout=oldClear;if(oldLocation)Object.defineProperty(globalThis,'location',oldLocation);else delete globalThis.location;}
 });
 
+test('Only a verified fallback in the current roster retires the setup retry overlay',()=>{
+  for(const state of ['connected','virtual']){
+    const w=workspace(),row={entry_id:'fallback',product:'Flagship',virtual:state==='virtual'};
+    let stopped=0;
+    w.workspaceFailure='setup_retry';w.entryId=row.entry_id;w.errorOverlay={syncWorkspace(){}};
+    w.startupRecovery={stop(){stopped++;}};
+    w.selectedBoard={bound:row,connectionState:state};
+    w.syncWorkspaceError();assert.equal(w.workspaceFailure,'setup_retry');
+    w.capabilities.boards=[row];w.selectedBoard.connectionState='stale';
+    w.syncWorkspaceError();assert.equal(w.workspaceFailure,'setup_retry');
+    w.selectedBoard.connectionState=state;w.syncWorkspaceError();
+    assert.equal(w.workspaceFailure,null);assert.equal(stopped,1);
+  }
+});
+
 test('Delayed startup board adoption retains editor, Library, metadata identity and focus owners',async()=>{
   const w=workspace(),cap={boards:[],setup_status:'setup_retry'},draft=w.draft,library={selected:'kept'},connected=[];
   w.isConnected=true;w.capabilities=cap;w.libraryPanel=library;w._hass={connection:{},user:{id:'startup',is_admin:true}};w.session={connect:async(_hass,id)=>connected.push(id),setNotice(){}};
