@@ -136,7 +136,8 @@ async def test_manual_schedule_dispatch_rechecks_authority_after_wait(hass, load
     entered, release = asyncio.Event(), asyncio.Event()
     dispatched = []
 
-    async def held(_payload, *, admission, publisher):
+    async def held(_payload, *, admission, publisher, target_commit):
+        assert target_commit is None  # This request uses the installation journal.
         entered.set()
         await release.wait()
         admission()
