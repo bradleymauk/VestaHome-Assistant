@@ -62,7 +62,9 @@ export function observeSnapshot(view,{current=()=>true,accept,blocked=()=>false,
   const active=()=>!stopped&&view.isConnected!==false&&authority(view._hass)&&current();
   const watcher=watchRefresh(view,{scope:'note_current',retryDelay:250,
     blocked:()=>!active()||Boolean(pending)||blocked(),
-    invalidated:()=>{dirty=true;invalidated?.();},
+    // Only the built-in reader clears dirty. The editor owns its own revision
+    // and must still allow manual Refresh while an original blocks observation.
+    invalidated:()=>{dirty=!read;invalidated?.();},
     closed:()=>{pending=null;if(closed)closed();else{accept(null);changed();}},
     read:read??refresh});
   async function refresh(){

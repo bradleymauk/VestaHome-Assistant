@@ -150,6 +150,7 @@ test('Inline Note sends only the admitted target and checks the original receipt
       original=command.operation;
       stored=JSON.parse(command.message);
       revision++;
+      note.selection.watch.invalidate();
       throw new Error('reply lost');
     }
     if(command.operation)assert.equal(command.operation,original);
@@ -166,6 +167,7 @@ test('Inline Note sends only the admitted target and checks the original receipt
   assert.equal(await note.refreshObserved(),false);
   assert.equal(note.draft.cells[0],'A');
   await publish(note);
+  assert.equal(note.selection.busy,false,'Refresh must allow original lookup after invalidation');
   await note.selection.refresh();
   assert.equal(canPublishEditor(note.selection.workspace),false);
   missing=false;
