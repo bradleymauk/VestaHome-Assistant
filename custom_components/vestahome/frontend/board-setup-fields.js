@@ -3,14 +3,6 @@ import {BOARD_TEXT as T} from './board-management-text.js';
 import {boardFeedback} from './board-feedback.js';
 import {chooseConfigurationFile,importConfigurationForm,configurationFile} from './board-configuration-file.js';
 
-export function closeRoomReconciliation(actions){const review=actions.roomReview;actions.roomReview=null;review?.host.remove();}
-export function reconcileImportedRoom(actions,area,changed,incoming){
-  closeRoomReconciliation(actions);const parent=actions.dialog,generation=actions.generation,snapshot=actions.panel.snapshot;
-  const help=document.createElement('p');help.className='text-secondary room-reconciliation';help.textContent=(incoming||T.noArea)+' · '+(snapshot?.areas?.length?T.reconcileRoomHelp:T.reconcileRoomEmpty);
-  area.before(help);actions.roomReview={host:help,select:area};
-  queueMicrotask(()=>{if(actions.dialog===parent&&actions.generation===generation&&actions.panel.snapshot===snapshot&&parent.open)area.parentElement?.querySelector('.area-trigger')?.focus();});
-}
-
 export const setupCredentialValid=value=>typeof value==='string'&&value.trim().length<=512&&/^[\x21-\x7e]+$/.test(value.trim());
 
 // Backup only the entered or newly issued transient key. Never read a stored credential.
@@ -164,7 +156,11 @@ export function boardSetupFields(actions,result,{title,content,footer,cancel,sub
   details.append(editor);form.append(details);authentication.append(auth);
   const imported=result.description_placeholders?.import_ready==='true',locationField=[...editor.children].find(node=>node.dataset.boardField==='location'),importLocation=document.createElement('div');
   importLocation.className='board-details-fields';
-  if(imported&&defaults.area_reviewed!==true&&!defaults.area_id){const name=result.description_placeholders.import_location||'',matches=(actions.panel.snapshot?.areas||[]).filter(row=>row.name.trim().toLowerCase()===name.trim().toLowerCase());area.value=matches.length===1?matches[0].area_id:defaults.area_id||'';}
+  const importedRoom=result.description_placeholders?.import_location?.trim()||'';
+  if(imported&&defaults.area_reviewed!==true&&!defaults.area_id){
+    const matches=(actions.panel.snapshot?.areas||[]).filter(row=>row.name.trim().toLowerCase()===importedRoom.toLowerCase());
+    area.value=matches.length===1?matches[0].area_id:'';
+  }
   let importRoomChosen=defaults.area_reviewed===true;const locationMissing=()=>imported&&!area.value&&!importRoomChosen;
   const {existing,token,key,modeLabel,keyLabel,identity,endpoint,backup,warning,help}=authenticationFields(actions,auth);
   const sync=()=>{backup.sync();warning.hidden=!(existing.checked&&setupCredentialValid(token.value)&&setupCredentialValid(key.value));const unavailable=actions.setupStage==='authentication'&&(locationMissing()||!setupCredentialValid(token.value)||(existing.checked&&!setupCredentialValid(key.value)));save.disabled=unavailable;save.dataset.setupUnavailable=String(unavailable);save.title=T.activateHelp;};
@@ -183,8 +179,14 @@ export function boardSetupFields(actions,result,{title,content,footer,cancel,sub
   if(imported){
     token.value=defaults.enablement_token||'';key.value=defaults.api_key||'';auth.append(importLocation);
     const parent=actions.dialog,generation=actions.generation,snapshot=actions.panel.snapshot;
-    const locationSync=event=>{if(actions.dialog!==parent||actions.generation!==generation||actions.panel.snapshot!==snapshot||event&&!parent.open)return;if(event)importRoomChosen=area.value==='';if(!locationMissing())closeRoomReconciliation(actions);setBoardFieldError(area,locationMissing()?'The imported location does not match a Home Assistant room. Select a room or No room to continue.':'');area.syncAreaPicker?.();refreshIdentity();sync();};
-    area.addEventListener('change',locationSync);locationSync();if(locationMissing())reconcileImportedRoom(actions,area,locationSync,result.description_placeholders.import_location);
+    const locationSync=event=>{
+      if(actions.dialog!==parent||actions.generation!==generation||actions.panel.snapshot!==snapshot||event&&!parent.open)return;
+      if(event)importRoomChosen=area.value==='';
+      setBoardFieldError(area,locationMissing()?T.importRoomMismatch(importedRoom):'');
+      area.syncAreaPicker?.();refreshIdentity();sync();
+    };
+    area.addEventListener('change',locationSync);locationSync();
+    if(locationMissing())actions.setupFocus=locationField.querySelector('.area-trigger')||actions.setupFocus;
   }
   actions.configurationMetadata=()=>({'Name':name.value,'Board ID':boardId.value.trim(),'Location':actions.panel.snapshot?.areas?.find(row=>row.area_id===area.value)?.name||(importRoomChosen?'No Area':result.description_placeholders?.import_location||'No Area'),'Product':product,'Color':appearance.value,'Bit':specialBit.value,'API':'Local','Endpoint':origin.value});return true;
 }

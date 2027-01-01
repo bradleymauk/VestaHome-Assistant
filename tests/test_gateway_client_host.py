@@ -367,10 +367,10 @@ class ClientTransportTests(unittest.IsolatedAsyncioTestCase):
 
         await self.send(rename)
         holder = next(iter(self.manager.clients))
-        stale = await self.send(
-            dict(version=2, op="items", presentation=True, limit=1, cursor=page["next_cursor"])
+        stale = await self.library_result(
+            "items", presentation=True, limit=1, cursor=page["next_cursor"]
         )
-        self.assertEqual(stale[1], "unconfirmed")
+        self.assertEqual(stale, {"status": "stale", "product": "Flagship"})
         reply = await self.send(dict(version=2, op="get", identity=identity, expected_revision="1"))
         self.assertEqual(reply[1], "unconfirmed")
         self.assertEqual(self.manager.clients, {holder})

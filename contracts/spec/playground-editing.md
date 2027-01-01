@@ -1,13 +1,13 @@
 # Playground editing contract
 
-WPF and HA desktop editors share a 6 x 22 logical board and rectangular anchor/
-active-corner selection. This contract owns editing, not protocol codes or durable
-Library/Publish History retention. Owner decisions recorded 2026-10-18:
+WPF and HA desktop editors use the same editing rules for Flagship (6 x 22)
+and Note (3 x 15). Each selection has an anchor and an active corner.
+Protocol codes and durable Library and Publish History retention are separate.
 
 - Keep at most 25 changed-board undo and redo snapshots with their selection.
   No-op edits preserve redo; a real new edit clears redo. Ctrl+Z undoes;
   Ctrl+Y and Ctrl+Shift+Z redo. Library deletion recovery remains separately bounded.
-- With the editable board focused, Ctrl+A selects all 132 bits without changing
+- With the editable board focused, Ctrl+A selects all 132 or 45 bits without changing
   board content or undo history. Text fields retain normal text selection and
   read-only displays do not select for editing. HA also accepts Command+A.
 - Delete blanks current then advances; Backspace blanks current then moves left,
@@ -20,8 +20,12 @@ Library/Publish History retention. Owner decisions recorded 2026-10-18:
   content and undo history are unchanged. An open palette dismisses first and
   retains the range. Single/no selection, read-only displays, modified Escape
   and IME processing retain their existing host/editor behavior.
-- Supported direct typing advances across rows. After the last bit, keep it
-  selected and quietly ignore further typed/delete input until selection moves.
+- Supported direct typing advances across rows. On Note and Flagship, after
+  typing the last bit keep it selected and quietly ignore additional single
+  keystrokes and forward Delete. Backspace clears that last bit in place,
+  even after extra keystrokes. The next character replaces it. Further
+  Backspace uses the ordinary current-bit rule above. Undo restores the
+  previous board and end-of-board typing state. Never wrap to the first bit.
   Unsupported direct characters are quiet no-ops. External text paste is atomic
   and reports unsupported input/overflow rather than truncating it.
 - Shift+R/O/Y/G/B/V/W/K fills Red/Orange/Yellow/Green/Blue/Violet/White/Black;

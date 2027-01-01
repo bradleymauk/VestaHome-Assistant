@@ -1,4 +1,16 @@
+import {validateRotation} from './rotation-definition.js';
+
 export const ROTATION_PREVIEW_BATCH_SIZE=20;
+
+// Cached and newly read previews must belong to the same authorized row.
+export function matchesRotationPreview(value,row,trashed=false){
+  return value?.id===row.id&&value.revision===row.revision&&value.category_id===row.category_id
+    &&value.trashed===trashed&&value.can_edit===row.can_edit;
+}
+export function validateRotationPreview(value,row,values,product,stale,trashed=false){
+  if(!matchesRotationPreview(value,row,trashed))throw stale();
+  validateRotation(value.definition,values,product);
+}
 
 // Each result is admitted against a row revision and policy in one read.
 // A changed member is skipped so the rest of the visible window can paint.

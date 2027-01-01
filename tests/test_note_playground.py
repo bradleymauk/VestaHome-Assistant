@@ -21,7 +21,7 @@ from custom_components.vestahome.domain.message import (
 from custom_components.vestahome.domain.scheduling import ScheduleError, definition
 from custom_components.vestahome.note_playground import TARGET_ID, NotePlayground
 from custom_components.vestahome.note_schedule_request import execute_note_schedule
-from tests.schedule_due_fixture import review_due
+from tests.schedule_due_fixture import review_due, target_change
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 
 ACTOR = "a" * 64
@@ -313,7 +313,8 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
     async def test_shared_schedule_request_keeps_note_revision_and_commit_admission(self):
         store = MemoryStore()
         note = NotePlayground(store)
-        scheduled = await note.change_schedule(
+        scheduled = await target_change(
+            note,
             0,
             "create",
             datetime(2026, 12, 1, tzinfo=UTC),
@@ -454,7 +455,8 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
             path = Path(directory) / "note.json"
             owner = NotePlayground(FileStore(path))
             with self.assertRaises(ScheduleError):
-                await owner.change_schedule(
+                await target_change(
+                    owner,
                     0,
                     "create",
                     now,
@@ -463,7 +465,8 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
                     timezone="UTC",
                     proposed=LogicalMessage.blank(),
                 )
-            rows = await owner.change_schedule(
+            rows = await target_change(
+                owner,
                 0,
                 "create",
                 now,
@@ -473,7 +476,8 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
                 proposed=frame,
             )
             once = rows["entries"][0]["id"]
-            rows = await owner.change_schedule(
+            rows = await target_change(
+                owner,
                 rows["revision"],
                 "create",
                 now,
@@ -487,7 +491,8 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
             reopened = NotePlayground(FileStore(path))
             await review_due(reopened, later)
             with self.assertRaises(ScheduleError):
-                await reopened.change_schedule(
+                await target_change(
+                    reopened,
                     hidden["revision"],
                     "edit",
                     later,
@@ -496,14 +501,15 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
                     repeat="once",
                 )
             with self.assertRaises(ScheduleError):
-                await reopened.change_schedule(hidden["revision"], "resume", later, row_id=once)
+                await target_change(reopened, hidden["revision"], "resume", later, row_id=once)
             shown = await reopened.set_preferences(hidden["revision"], visible=True)
             await review_due(reopened, later)
             self.assertEqual(
                 {row["state"] for row in (await reopened.schedules())["entries"]}, {"paused"}
             )
             self.assertEqual((await reopened.read())[0], NoteMessage.blank())
-            edit = await reopened.change_schedule(
+            edit = await target_change(
+                reopened,
                 shown["revision"],
                 "edit",
                 later,
@@ -517,12 +523,12 @@ class NotePlaygroundTests(unittest.IsolatedAsyncioTestCase):
             )
             shown["revision"] = edit["revision"]
             with self.assertRaises(ScheduleError):
-                await reopened.change_schedule(shown["revision"], "resume", later, row_id=once)
-            resumed = await reopened.change_schedule(
-                shown["revision"], "resume", later, row_id=once, local="2026-12-02T12:01"
+                await target_change(reopened, shown["revision"], "resume", later, row_id=once)
+            resumed = await target_change(
+                reopened, shown["revision"], "resume", later, row_id=once, local="2026-12-02T12:01"
             )
-            resumed = await reopened.change_schedule(
-                resumed["revision"], "resume", later, row_id=daily
+            resumed = await target_change(
+                reopened, resumed["revision"], "resume", later, row_id=daily
             )
             self.assertEqual(
                 {row["local"] for row in resumed["entries"]},

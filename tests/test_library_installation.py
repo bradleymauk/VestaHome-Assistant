@@ -109,7 +109,9 @@ class InstallationSelectionTests(unittest.TestCase):
         self.assertTrue(flagship["entries"][0]["can_copy"])
         self.assertFalse(flagship["entries"][0]["can_delete"])
         self.assertEqual(request("categories", product="Note")["counts"]["active"], "0")
-        note = request("items", product="Note", include_originals=True, include_categories=True)
+        note = request(
+            "items", product="Note", users_only=False, presentation=True, include_categories=True
+        )
         self.assertEqual([row["id"] for row in note["entries"]], [COLOR_FIELD])
         self.assertTrue(note["entries"][0]["is_original"])
         self.assertEqual(note["category_page"]["counts"]["active"], "1")

@@ -147,9 +147,9 @@ def bound(metric, seconds, peak_mib=None):
 
 
 def page_options(fixture, deleted):
-    options = dict(trashed=deleted, limit=PAGE_SIZE, include_details=True)
-    if fixture.product == "Flagship":
-        options["users_only"] = True
+    options = dict(
+        trashed=deleted, limit=PAGE_SIZE, include_details=True, users_only=True, presentation=True
+    )
     if fixture.concentrated:
         options["category_id"] = SAVED_CATEGORY_ID
     else:
@@ -225,7 +225,7 @@ def scale(fixture):
     _, report["startup"] = measured(fixture.repository.validate_startup)
     _, report["startup_traced"] = measured(fixture.repository.validate_startup, memory=True)
     bound(report["startup_traced"], 30, 16)
-    user_options = {"users_only": True} if fixture.product == "Flagship" else {}
+    user_options = {"users_only": True, "presentation": True}
     categories, report["categories"] = measured(
         lambda: fixture.request("categories", limit=PAGE_SIZE, **user_options), memory=True
     )
@@ -241,9 +241,11 @@ def scale(fixture):
     ) or projected != (len(active), len(deleted)):
         raise AssertionError("Library rail counts did not match its rows")
     catalog, _ = baseline(fixture.repository.text)
-    product_options = {"include_originals": True} if fixture.product == "Note" else {}
     originals = fixture.request(
-        "items", category_id=catalog.asset(COLOR_FIELD).category_id, **product_options
+        "items",
+        category_id=catalog.asset(COLOR_FIELD).category_id,
+        users_only=False,
+        presentation=True,
     )
     if [row["id"] for row in originals["entries"]] != [COLOR_FIELD]:
         raise AssertionError("Library lost the protected Color Field")

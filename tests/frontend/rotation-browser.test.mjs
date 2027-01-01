@@ -616,7 +616,14 @@ test('Switching into Deleted during a live Browse read discards the active rows'
   const read=editor.request,entered=Promise.withResolvers(),reply=Promise.withResolvers();
   editor.request=async(...args)=>{entered.resolve();await reply.promise;return read.apply(editor,args);};
   const pending=browser.read(()=>{});await entered.promise;
-  editor.showDeleted=true;reply.resolve();
+  const library=recordNode('dialog');
+  for(const key of ['status','category']){const field=recordNode();field.dataset[key]='';library.append(field);}
+  Object.assign(editor,{target:recordNode('select'),savedSelect:recordNode('select'),close:RotationEditor.prototype.close,sync(){}});
+  const epoch=editor.epoch;
+  Object.assign(editor.owner,{library,rotation:editor,view:'boards',navigateLibraryItems(){}});
+  await LibraryPanel.prototype.loadLibraryView.call(editor.owner,'deleted',()=>{});
+  assert.equal(editor.active,false);assert.equal(editor.epoch,epoch+1);
+  reply.resolve();
   await assert.rejects(pending,{code:'owned_cancelled'});
   assert.equal(browser.records.size,0);assert.equal(host.children.length,0);
 }));

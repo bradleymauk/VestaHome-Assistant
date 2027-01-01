@@ -359,7 +359,9 @@ class ConnectedCategoryPageTests(ConnectedLibraryFixture, unittest.TestCase):
             self.execute("alice", "add_category", {"name": f"Folder {index:02d}"})
         policy = self.request("controller", "policy")
         observation = {key: policy[key] for key in ("collection", "policy_revision")}
-        products = ({"presentation": True, "users_only": True}, {"product": "Note"})
+        products = [
+            dict(scope, presentation=True, users_only=True) for scope in ({}, {"product": "Note"})
+        ]
         for product in products:
             with self.subTest(product=product):
                 items = dict(include_categories=True, **product)
@@ -487,7 +489,7 @@ class ReleaseRotationSourceCounts(ConnectedLibraryFixture, unittest.TestCase):
                 prefix = "catalog-user-" if users_only else "catalog-"
                 queries = {
                     "Flagship": dict(presentation=True, users_only=users_only),
-                    "Note": dict(product="Note", include_originals=not users_only),
+                    "Note": dict(product="Note", presentation=True, users_only=users_only),
                 }
                 for product, query in queries.items():
                     other = next(value for key, value in queries.items() if key != product)
@@ -521,17 +523,18 @@ class ReleaseRotationSourceCounts(ConnectedLibraryFixture, unittest.TestCase):
         for actor, extra in (("alice", 0), ("bob", 1)):
             for product in ("Note", "Flagship"):
                 with self.subTest(actor=actor, product=product):
-                    options = {"product": "Note"} if product == "Note" else {"presentation": True}
-                    catalog = (
-                        {"include_originals": True} if product == "Note" else {"users_only": False}
-                    )
-                    saved = {} if product == "Note" else {"users_only": True}
-
+                    options = {"product": "Note"} if product == "Note" else {}
                     all_boards, sources = (
                         self.request(
-                            actor, "items", limit=2, include_categories=True, **options, **scope
+                            actor,
+                            "items",
+                            limit=2,
+                            include_categories=True,
+                            presentation=True,
+                            users_only=users_only,
+                            **options,
                         )
-                        for scope in (catalog, saved)
+                        for users_only in (False, True)
                     )
                     self.assertEqual(all_boards["generation"], sources["generation"])
                     self.assertNotIn(COLOR_FIELD, [row["id"] for row in all_boards["entries"]])

@@ -1030,7 +1030,6 @@ export const styles = `
   .rotation-add-action>[data-add-rotation-board]>svg{display:block;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;}
   .rotation-empty{white-space:pre-line;text-align:center;min-height:120px;display:grid;place-content:center;}
   .rotation-carousel>.rotation-empty{grid-column:1/-1;min-width:0;margin:0;}
-  .room-reconciliation>label{display:grid;gap:8px;margin-block:16px;}.room-reconciliation .area-picker{--board-field-inset:0px;margin-inline-start:0;width:100%;}
   .rotation-empty-carousel{display:flex;align-items:center;justify-content:center;box-sizing:border-box;width:100%;min-width:0;min-height:100%;padding:12px;}
   .rotation-preview-caption-row{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;min-height:28px;margin:6px 0 12px;}
   .rotation-preview-caption-row>[data-new]{grid-column:1;grid-row:1;justify-self:start;min-height:28px;padding:0 12px;}

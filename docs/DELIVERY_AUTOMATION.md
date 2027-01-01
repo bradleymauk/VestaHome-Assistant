@@ -61,9 +61,15 @@ and storage backing are distinct from the server's volume-wide reading. Retain
 the exact operation error if a write still fails. The server's capacity report
 alone cannot diagnose that failure.
 
-Review the plan and pause clients and automations that might use the integration
-during the update. Repeat the command with `--apply` in the approved deployment
-window. The installer verifies the old bytes into a local backup before any
+Save the plan's JSON output locally as UTF-8 outside the fresh evidence
+directory. Review it and pause clients and automations that might use the
+integration during the update. In the approved deployment window repeat
+the command with `--apply --reviewed-plan C:/HA-deploy/reviewed.json`.
+This checks the same commit, validation run, archive digest and exact changes
+including prior hashes. Free space is measured again. The reviewed path also
+checks the directory inventory before and after transfer. Unexpected files,
+redirects and misplaced storage block it. Generated Python caches are ignored.
+The installer verifies the old bytes into a local backup before any
 replacement. It uploads one changed file at a time, verifies it, and replaces
 the installed file by rename. Total space needed on the share includes final
 file growth and filesystem allocation overhead. A handled copy failure attempts
@@ -71,9 +77,17 @@ to restore earlier replacements and reports any recovery failures. After an
 interruption or failed rollback, keep the evidence and reconcile against
 `plan.json` and the local backup before restarting HA.
 
-The installer leaves files outside the bundle alone. Review known obsolete
+If a rename succeeds but its reply is lost, recovery checks the destination
+before restoring it. It leaves conflicting edits for operator review. Plain
+`--apply` remains available without a reviewed inventory. Neither mode
+automatically removes files outside the bundle. Review known obsolete
 tracked source files separately when the candidate removes or renames a file.
 The installer verifies the full bundle inventory at the destination. After
 successful verification, restart HA and perform the [installed readiness and
 debug logging checks](HA_TEST_ENVIRONMENT.md#installed-owner-ha-access).
-A physical board publication is unnecessary for this check.
+A physical board publication is unnecessary for this check. The installer
+does not check database compatibility, restart Core or perform automatic
+rollback after a failed health check. Check schema compatibility separately
+before activation. After restart verify the expected board roster and Library
+access as well as discovery. If these fail, pause rollout and review the
+matching code and data backups before restoring.

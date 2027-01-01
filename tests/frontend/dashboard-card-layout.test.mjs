@@ -36,12 +36,19 @@ test('The existing dashboard card paints and retires only the admitted Note fram
       calls.push(request);
       return reply;
     }};
+    let stream,reads=0,observers=0;
+    Object.assign(hass.connection,{
+      async subscribeMessage(callback){observers++;stream=callback;return ()=>observers--;},
+      async sendMessagePromise(){},
+    });
     Object.assign(card,{_hass:hass,isConnected:true,loadGeneration:1,config:{entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID},
-      values:new Set(['Blank','A']),capabilities:{display:{A:'A'}},
+      values:new Set(['Blank','A']),capabilities:{display:{A:'A'},observation_version:1},
       current:recordNode(),name:recordNode(),cardRoom:recordNode(),health:recordNode(),
       notice:recordNode(),refresh:recordNode(),compose:recordNode()});
-    assert.equal(card.resolveStartupTarget(card.capabilities,VIRTUAL_NOTE_WORKSPACE_TARGET_ID).entry_id,VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
-    await card.refreshNoteCard();
+    assert.equal(card.dashboardTarget(card.capabilities,VIRTUAL_NOTE_WORKSPACE_TARGET_ID).entry_id,VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
+    card.session=new BoardSession(()=>card.update());
+    card.stopCurrentMotion=card.applyBoardAppearance=card.updateLiveBoardAction=()=>{};
+    await card.connectStartupBoard(card.dashboardTarget(card.capabilities,VIRTUAL_NOTE_WORKSPACE_TARGET_ID));
     assert.deepEqual(calls,[{type:'vestahome/current',product:'Note',entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID}]);
     assert.equal(card.name.textContent,VIRTUAL_NOTE_DISPLAY_NAME);
     const devices={note:{identifiers:[['vestahome',VIRTUAL_NOTE_WORKSPACE_TARGET_ID]],name_by_user:'Studio'}};
@@ -61,28 +68,21 @@ test('The existing dashboard card paints and retires only the admitted Note fram
     assert.equal(card.compose.hidden,false);
     assert.equal(new URL(card.compose.href,'https://ha.invalid').searchParams.get('entry_id'),VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
     const held=Promise.withResolvers(),latest=Promise.withResolvers();
-    let stream,reads=0;
-    Object.assign(hass.connection,{
-      async subscribeMessage(callback){stream=callback;return ()=>{};},
-      async sendMessagePromise(){},
-    });
-    card.capabilities.observation_version=1;
-    card.session={disconnect(){}};
-    card.stopCurrentMotion=()=>{};
     hass.callWS=()=> (++reads===1?held:latest).promise;
-    const pendingInitial=card.connectStartupBoard();
+    const pendingInitial=card.currentSession.connect();
     await new Promise(setImmediate);
+    assert.equal(observers,1);
     stream({version:1,subscription:17,sequence:'1',scopes:['note_current']});
     held.resolve({...reply,revision:2});
     assert.equal(await pendingInitial,false);
-    assert.equal(card.noteSnapshot.revision,1);
+    assert.equal(card.currentSession.visibleSnapshot.revision,1);
     latest.resolve({...reply,revision:3,visible:false});
-    await card.noteWatch.drain();
-    assert.equal(card.noteSnapshot,null);
+    await card.currentSession.watch.drain();
+    assert.equal(card.currentSession.visibleSnapshot,null);
 
     let release;
     hass.callWS=()=>new Promise(resolve=>{release=resolve;});
-    const pending=card.refreshNoteCard();
+    const pending=card.currentSession.refresh();
     card.retireConnectionViews();
     card._hass={...hass,user:{id:'admin',is_admin:false}};
     release(reply);
@@ -90,7 +90,8 @@ test('The existing dashboard card paints and retires only the admitted Note fram
     assert.equal(card.current.children[0].textContent,'');
     assert.equal(card.cardRoom.children.length,0);
     assert.equal(card.compose.hidden,true);
-    assert.equal(await card.refreshNoteCard(),false);
+    assert.equal(await card.currentSession.refresh(),false);
+    assert.equal(observers,0);
   });
 });
 
@@ -107,7 +108,7 @@ test('A configured Flagship card suspends when hidden and reloads only its exact
   }
   const {VestaHomeCard}=await import('../../custom_components/vestahome/frontend/dashboard-card.js');
   const card=Object.create(VestaHomeCard.prototype);
-  const target={entry_id:'configured'},other={entry_id:'other'};
+  const target={entry_id:'configured',product:'Flagship'},other={entry_id:'other',product:'Flagship'};
   const loaded=[],notices=[];
   let boards=[other],stops=0;
   const hass={connection:{connected:true},user:{id:'admin',is_admin:true},async callWS(){
@@ -115,7 +116,7 @@ test('A configured Flagship card suspends when hidden and reloads only its exact
   }};
   Object.assign(card,{_hass:hass,isConnected:true,config:{entry_id:target.entry_id},
     capabilities:{boards:[target,other]},loadGeneration:1,update(){},stopCurrentMotion(){},
-    session:{disconnect(){stops++;},setNotice(notice){notices.push(notice);}},
+    observation:{release(){stops++;}},session:{setNotice(notice){notices.push(notice);}},
     load(result){loaded.push(result);this.capabilities=result;},
   });
   await card.refreshBoardEligibility();
@@ -129,7 +130,7 @@ test('A configured Flagship card suspends when hidden and reloads only its exact
   boards=[other,target];
   await card.refreshBoardEligibility();
   assert.equal(loaded.length,1);
-  assert.equal(card.resolveStartupTarget(loaded[0],card.config.entry_id),target);
+  assert.equal(card.dashboardTarget(loaded[0],card.config.entry_id),target);
 });
 
 test('Dashboard actions use the same visible, authorized target for either stream',async t=>{
@@ -193,12 +194,12 @@ test('The picker, live stream, Refresh and Compose follow the same exact physica
   }
   const {VestaHomeCard,VestaHomeCardEditor}=await import('../../custom_components/vestahome/frontend/dashboard-card.js');
   await withRecordDom(async()=>{
-    const other={entry_id:'flagship',name:'Flagship'},target={entry_id:'physical-note',product:'Note',name:'Desk Note',appearance:'White'};
+    const other={entry_id:'flagship',name:'Flagship',product:'Flagship'},target={entry_id:'physical-note',product:'Note',name:'Desk Note',appearance:'White'};
     let noteBoards=[target],retired=0;
     const subscriptions=[],requests=[];
     const frame=(rows,columns)=>({version:1,rows,columns,bits:Array.from({length:rows},()=>Array(columns).fill('A'))});
     const state={current:frame(3,15),stale:false,read_success:true,publish_status:'idle',readback_status:'idle'};
-    const caps=()=>({boards:[other],note_boards:noteBoards,display:{A:'A'},logical_values:['Blank','A']});
+    const caps=()=>({boards:[other,...noteBoards],display:{A:'A'},logical_values:['Blank','A']});
     const hass={user:{id:'owner',is_admin:true},devices:{device:{config_entries:['physical-note'],area_id:'office'}},
       areas:{office:{name:'Office'}},connection:{connected:true,addEventListener(){},removeEventListener(){},
         async subscribeMessage(callback,request){subscriptions.push({callback,request});return()=>retired++;}
@@ -220,7 +221,7 @@ test('The picker, live stream, Refresh and Compose follow the same exact physica
       refresh:recordNode(),compose:recordNode(),applyBoardAppearance(){},
     });
     card.session=new BoardSession(()=>card.update());
-    await card.connectStartupBoard(card.resolveStartupTarget(card.capabilities,target.entry_id));
+    await card.connectStartupBoard(card.dashboardTarget(card.capabilities,target.entry_id));
     const first=subscriptions[0];
     assert.deepEqual(first.request,{type:'vestahome/subscribe',product:'Note',entry_id:target.entry_id});
     first.callback({sequence:1,state:{...state,current:frame(6,22)}});
@@ -253,7 +254,7 @@ test('The picker, live stream, Refresh and Compose follow the same exact physica
     await picker.loadBoards(hass);
     assert.deepEqual(picker.boards,[other]);
 
-    card.load=async result=>{card.capabilities=result;await card.connectStartupBoard(card.resolveStartupTarget(result,target.entry_id));};
+    card.load=async result=>{card.capabilities=result;await card.connectStartupBoard(card.dashboardTarget(result,target.entry_id));};
     noteBoards=[target];await card.refreshBoardEligibility();
     subscriptions[1].callback({sequence:1,state});
     assert.equal(card.compose.hidden,false);
@@ -276,8 +277,7 @@ test('The workspace Compose deep link opens the physical Note even when another 
   const workspace={
     _hass:{},isConnected:true,loadGeneration:0,draft:{},
     hasAttribute:name=>name==='workspace',
-    startupRecovery:{stop(){},start(){}},updateLiveBoardAction(){},build(){},startCurrentMotion(){},
-    resolveStartupTarget:base.resolveStartupTarget,
+    currentSession:{ready:true},updateLiveBoardAction(){},build(){},startCurrentMotion(){},
     connectStartupBoard:target=>connected.push(target),
     update(){},settingsLinkHandler(){},syncBoardHeading(){},applyBoardAppearance(){},
     nativeRoomRefresh:{refresh:async()=>{}},initialRoomSetup:{check(){}},metadataWatch:{resume(){}},
@@ -306,14 +306,14 @@ test('A replaced workspace load cannot resume room or metadata work',async t=>{
   const workspace={
     _hass:{},isConnected:true,loadGeneration:0,draft:{},
     hasAttribute:name=>name==='workspace',
-    startupRecovery:{stop(){},start(){requests.push('recovery');}},
+    currentSession:{ready:true},
     updateLiveBoardAction(){},build(){},startCurrentMotion(){},applyBoardAppearance(){},syncBoardHeading(){},
-    resolveStartupTarget:base.resolveStartupTarget,
     connectStartupBoard(){requests.push('read');return read;},
     update(){requests.push('render');},settingsLinkHandler(){requests.push('links');},
     nativeRoomRefresh:{refresh:async()=>requests.push('rooms')},metadataWatch:{resume(){requests.push('watch');}},
   };
   const held=base.load.call(workspace,{boards:[{entry_id:'one'}],logical_values:[],glyphs:{}});
+  await Promise.resolve();
   assert.deepEqual(requests,['read']);
   ++workspace.loadGeneration;
   release();

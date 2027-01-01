@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {SelectedBoardSession,BoardSession} from '../../custom_components/vestahome/frontend/session.js';
 import {EditorDrafts} from '../../custom_components/vestahome/frontend/reconnect-draft.js';
 import {WorkspaceStartupRecovery} from '../../custom_components/vestahome/frontend/workspace-startup-recovery.js';
-import {applyWorkspaceTargets,workspaceTargets} from '../../custom_components/vestahome/frontend/board-identity.js';
+import {applyWorkspaceTargets,workspaceTargets,resolveRosterTarget} from '../../custom_components/vestahome/frontend/board-identity.js';
 import {VIRTUAL_NOTE_STARTUP_ENTRY_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from '../../custom_components/vestahome/frontend/note-board-settings.js';
 
 const HTMLElementBefore=globalThis.HTMLElement;
@@ -13,32 +13,35 @@ if(HTMLElementBefore===undefined)delete globalThis.HTMLElement;
 
 test('Discovery and reviewed Settings give every native target to one picker and startup resolver',async()=>{
   const view=Object.create(VestaHomeView.prototype);
-  const playground={entry_id:'playground',virtual:true},note={entry_id:'desk',product:'Note',virtual:false};
-  const raw={boards:[playground],note_boards:[note],preferred_entry_id:'desk'};
+  const playground={entry_id:'playground',product:'Flagship',virtual:true},note={entry_id:'desk',product:'Note',virtual:false};
+  const raw={boards:[playground,note],preferred_entry_id:'desk'};
   const roster=view.capabilities=await new WorkspaceStartupRecovery(view).readInitial({async callWS({type}){
     assert.equal(type,'vestahome/capabilities');return raw;
   }});
   assert.deepEqual(roster,{boards:[playground,note],preferred_entry_id:'desk'});
   assert.deepEqual(workspaceTargets(view),[playground,note]);
-  assert.equal(view.resolveStartupTarget(roster),note);
-  assert.equal(view.resolveStartupTarget(roster,'playground'),playground);
-  assert.equal(view.resolveStartupTarget(roster,'unknown'),undefined);
+  assert.equal(resolveRosterTarget([note,{...note,name:'Duplicate'}],'desk'),undefined);
+  assert.equal(resolveRosterTarget([playground,note],'same',null,()=> 'same'),undefined);
+  assert.equal(resolveRosterTarget(roster.boards),note);
+  assert.equal(resolveRosterTarget(roster.boards,'playground'),playground);
+  assert.equal(resolveRosterTarget(roster.boards,'unknown'),undefined);
   const settings={boards:[{...note,available:true},{...playground,available:true}],preferred_entry_id:'desk'};
   assert.deepEqual(applyWorkspaceTargets(view,settings),{boards:[note,playground],preferred_entry_id:'desk'});
   settings.boards[0].visible=false;
   applyWorkspaceTargets(view,settings);
   assert.deepEqual(workspaceTargets(view),[playground]);
-  assert.equal(view.resolveStartupTarget(view.capabilities,'desk'),undefined);
-  assert.deepEqual(view.resolveStartupTarget(view.capabilities),playground);
+  assert.equal(resolveRosterTarget(view.capabilities.boards,'desk'),undefined);
+  assert.deepEqual(resolveRosterTarget(view.capabilities.boards),playground);
 });
 
 test('Discovery refuses conflicting, oversized or malformed native rosters before selection',async()=>{
   const startup=new WorkspaceStartupRecovery({});
-  const boards=[{entry_id:'one'}];
-  for(const note_boards of [{},[{entry_id:'one',product:'Note'}],[{entry_id:'other'}],
-    [{entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,product:'Note'}],
-    Array.from({length:256},(_,i)=>({entry_id:String(i),product:'Note'}))]){
-    await assert.rejects(startup.readInitial({async callWS(){return {boards,note_boards};}}));
+  const first={entry_id:'one',product:'Flagship'};
+  for(const boards of [{},[first,{entry_id:'one',product:'Note'}],[{entry_id:'other'}],
+    [{entry_id:'other',product:'Note',virtual:true}],[{entry_id:'other',product:'Unknown'}],
+    [{entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,product:'Note'}],[{entry_id:VIRTUAL_NOTE_STARTUP_ENTRY_ID,product:'Note'}],
+    Array.from({length:257},(_,i)=>({entry_id:String(i),product:'Note'}))]){
+    await assert.rejects(startup.readInitial({async callWS(){return {boards};}}));
   }
 });
 
@@ -80,9 +83,8 @@ for(const product of ['Flagship','Note'])test(`${product} startup preference and
   const first={entry_id:'startup',product},alternate={entry_id:'alternate',product};
   const capabilities={preferred_entry_id:first.entry_id,boards:[first,alternate],
     has_hidden_boards:true};
-  const resolve=VestaHomeView.prototype.resolveStartupTarget.bind({hasAttribute:name=>name==='workspace'});
-  assert.equal(resolve(capabilities,capabilities.preferred_entry_id),first);
-  assert.equal(resolve(capabilities,'hidden'),undefined);
+  assert.equal(resolveRosterTarget(capabilities.boards,capabilities.preferred_entry_id),first);
+  assert.equal(resolveRosterTarget(capabilities.boards,'hidden'),undefined);
 
   const openings=[];
   const connection={connected:true,addEventListener(){},removeEventListener(){},subscribeMessage(callback,request){

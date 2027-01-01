@@ -744,11 +744,8 @@ export class LibraryRecordRotations{
           },
         });
         owner.bulkSequence=sequence;
-        try{
-          await sequence.run(captured,admitted);
-          if(owner.bulkSequence===sequence)owner.bulkSequence=null;
-        }finally{
-        }
+        await sequence.run(captured,admitted);
+        if(owner.bulkSequence===sequence)owner.bulkSequence=null;
       }catch(error){
         if(!queued&&epoch===owner.epoch&&session===owner.librarySession&&view===(this.view??owner.view)&&category===this.category&&this.active()&&error.code!=='owned_cancelled'){
           if(error.code==='connected_unauthorized'||error.code==='library_session_changed')owner.invalidateOwnedLibrary();

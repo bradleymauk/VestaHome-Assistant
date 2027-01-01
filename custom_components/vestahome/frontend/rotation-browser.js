@@ -1,13 +1,12 @@
 import {libraryEmptyText} from './library-board-rows.js';
 import {appendLibraryRecordPreviewBadges,recordRow} from './record-row.js';
 import {RotationCarousel,rotationTimingCaption} from './rotation-components.js';
-import {validateRotation} from './rotation-definition.js';
 import {buttonFamily} from './button-families.js';
 import {editButton,trashButton,LIBRARY_COPY_ICON} from './library-icons.js';
 import {ROTATION_LABELS} from './board-labels.js';
 import {libraryDragPreview,matchesProjectionValue,reconcileCategoryRows,revealLibraryRecord} from './library-layout.js';
 import {recordNavigationIndex,recordPageSize} from './record-navigation.js';
-import {readRotationPreviewPage,readVisibleRotationPreviews} from './rotation-preview-reader.js';
+import {matchesRotationPreview,readRotationPreviewPage,readVisibleRotationPreviews,validateRotationPreview} from './rotation-preview-reader.js';
 import {beginLibraryTiming,measureLibraryWork} from './library-timing.js';
 import {RotationBrowseMenu} from './rotation-browser-menu.js';
 import {deleteSavedRotation} from './rotation-lifecycle.js';
@@ -58,7 +57,7 @@ export class RotationBrowser{
   canQueue(value,action){
     const editor=this.editor,owner=editor.owner;
     if(!owner.getCarouselMutations)return this.canEdit(value);
-    return Boolean(value?.definition&&value.can_edit&&!editor.showDeleted&&editor.active&&editor.rotationsNav.open
+    return Boolean(value?.definition&&value.can_edit&&editor.active&&editor.rotationsNav.open
       &&!editor.refreshPending&&this.authorized()&&this.records.get(value.id)===value
       &&owner.admitsCarouselGesture(this.editor.owner.client)&&owner.getCarouselMutations().canAccept(value.id,'rotation',action));
   }
@@ -70,7 +69,7 @@ export class RotationBrowser{
     const client=this.editor.owner.client,generation=client.generation;
     const current=()=>this.editor.owner.client===client&&client.generation===generation&&!client.unresolved
       &&owner.library.open&&owner.workspace.isConnected&&session===owner.librarySession
-      &&editor.active&&editor.rotationsNav.open&&!editor.showDeleted
+      &&editor.active&&editor.rotationsNav.open
       &&epoch===editor.epoch&&nav===editor.navigation&&nav.selected===category
       &&nav.collection===collection&&nav.policyRevision===policyRevision
       &&nav.items.some(row=>row.id===value.id&&row.revision===value.revision&&row.category_id===value.category_id&&row.can_edit);
@@ -87,7 +86,7 @@ export class RotationBrowser{
     if(selector.options&&![...selector.options].some(option=>option.value===row.id))selector.append(new Option(row.name,row.id));
     selector.value=row.id;this.editor.selectSaved();}
   canUseRow(row){
-    return this.current(row)&&!this.editor.showDeleted&&!libraryWriteBlocked(this.editor.owner)
+    return this.current(row)&&!libraryWriteBlocked(this.editor.owner)
       &&!this.editor.owner.isCarouselMutationPending?.(row.id,this.editor.owner.client);
   }
   canEdit(row){return this.canUseRow(row)&&row.can_edit;}
@@ -160,8 +159,7 @@ export class RotationBrowser{
         if(moved)return moved;
       }
       const value=retainRecordPreview(this.records.get(row.id),sameAuthority,value=>Boolean(value.definition)
-        &&value.revision===row.revision&&value.category_id===row.category_id
-        &&value.can_edit===row.can_edit&&value.trashed===Boolean(this.editor.showDeleted));
+        &&matchesRotationPreview(value,row));
       if(!value)return metadataOnly(row);
       return this.displayed.generation===generation?value:{...value,occurrences:null};
     });
@@ -265,11 +263,11 @@ export class RotationBrowser{
     if(!preview)this.retirePreview();
     if(!this.editor.navigation.loaded)throw new Error('Rotation Library unavailable.');
     const finishRead=beginLibraryTiming('rotation-browser');let finishPaint=()=>{};
-    const editor=this.editor,epoch=++this.epoch,editorEpoch=editor.epoch,category=editor.navigation.selected,items=this.entries(),deleted=Boolean(editor.showDeleted);
+    const editor=this.editor,epoch=++this.epoch,editorEpoch=editor.epoch,category=editor.navigation.selected,items=this.entries();
     const {collection,generation,policyRevision}=editor.navigation;
     if(reset){this.offset=0;this.extent=ROTATION_BROWSER_PAGE_SIZE;}this.offset=Math.min(this.offset,Math.max(0,Math.floor((items.length-1)/ROTATION_BROWSER_PAGE_SIZE)*ROTATION_BROWSER_PAGE_SIZE));
     const offset=this.offset,readOwner={background:Boolean(preview)};this.readOwner=readOwner;
-    const current=recordReadCurrent(editor.owner,editor.owner.library,()=>epoch===this.epoch&&editorEpoch===editor.epoch&&offset===this.offset&&editor.rotationsNav.open&&category===editor.navigation.selected&&items===this.entries()&&deleted===Boolean(editor.showDeleted)&&collection===editor.navigation.collection&&generation===editor.navigation.generation&&policyRevision===editor.navigation.policyRevision);
+    const current=recordReadCurrent(editor.owner,editor.owner.library,()=>epoch===this.epoch&&editorEpoch===editor.epoch&&offset===this.offset&&editor.rotationsNav.open&&category===editor.navigation.selected&&items===this.entries()&&collection===editor.navigation.collection&&generation===editor.navigation.generation&&policyRevision===editor.navigation.policyRevision);
     const valid=()=>{check();if(!current())throw Object.assign(new Error('Rotation browser changed.'),{code:'owned_cancelled'});};
     const retained=new Map(this.records);
     let metadataPainted=false;
@@ -286,15 +284,11 @@ export class RotationBrowser{
       const page=items.slice(this.offset,this.offset+this.extent);
       const cached=(row,staging=false)=>retainRecordPreview(retained.get(row.id),
         (retainVerified||staging&&this.verified?.generation===generation)&&this.verified?.collection===collection&&this.verified.policyRevision===policyRevision,
-        value=>Boolean(value.definition)&&(!value.occurrences||this.verified.generation===generation)&&value.revision===row.revision
-          &&value.category_id===row.category_id&&value.can_edit===row.can_edit&&value.trashed===deleted);
+        value=>Boolean(value.definition)&&(!value.occurrences||this.verified.generation===generation)&&matchesRotationPreview(value,row));
       const missing=page.filter(row=>!cached(row));
       const projected=(payloads,staging=false)=>page.map(row=>
         cached(row,staging)||{...metadataOnly(row),...payloads.get(row.id)});
-      const validate=(value,row)=>{
-        if(!value||value.id!==row.id||value.revision!==row.revision||value.category_id!==row.category_id||value.trashed!==deleted||value.can_edit!==row.can_edit)throw stalePage();
-        validateRotation(value.definition,editor.owner.workspace.values,editor.product);
-      };
+      const validate=(value,row)=>validateRotationPreview(value,row,editor.owner.workspace.values,editor.product,stalePage);
       if(preview&&metadataFirst){
         // Peer Board writes can advance the catalog while the Rotation stays
         // unchanged. Admit each exact row independently; leave actions gated
@@ -402,7 +396,7 @@ export class RotationBrowser{
       if(!values.length){
         const empty=this.emptyRow??=document.createElement('p');
         empty.className='rotation-browser-empty text-secondary';
-        const text=libraryEmptyText(editor.showDeleted?'deleted':'saved',{product:editor.product,category,rotations:true});
+        const text=libraryEmptyText('saved',{product:editor.product,category,rotations:true});
         if(empty.textContent!==text)empty.textContent=text;
         next.push(empty);
       }
@@ -448,7 +442,6 @@ export class RotationBrowser{
       const canMove=this.canQueue(value,'move');
       owner.paintPendingBoard?.(row,pending);property(row,'draggable',canMove);property(choice,'draggable',canMove);
       for(const action of row.querySelectorAll('[data-record-action]')){
-        property(action,'hidden',!!this.editor.showDeleted);
         const allowed=Object.hasOwn(action.dataset,'rotationRowDelete')?this.canQueue(value,'delete')
           :Object.hasOwn(action.dataset,'rotationRowCopy')?this.canCopy(value):this.canEdit(value);
         property(action,'disabled',!allowed);
@@ -458,7 +451,7 @@ export class RotationBrowser{
     for(const button of this.host.querySelectorAll('[data-rotation-page]')){const unavailable=button.dataset.rotationPage==='-1'?this.offset===0:this.offset+ROTATION_BROWSER_PAGE_SIZE>=this.entries().length;button.dataset.unavailable=String(unavailable);button.disabled=busy||unavailable;}
     const selected=this.records.get(this.editor.savedSelect.value);
     const minimum=(selected?.definition?.entries.length??0)<2;
-    for(const button of this.host.querySelectorAll('[data-rotation-publication]')){button.disabled=rowBusy||libraryWriteBlocked(this.editor.owner)||!selected?.available||minimum||!!this.editor.showDeleted||!!this.editor.pending||!this.editor.target?.value;button.title=minimum?ROTATION_LABELS.RotationMinimum:'';}
+    for(const button of this.host.querySelectorAll('[data-rotation-publication]')){button.disabled=rowBusy||libraryWriteBlocked(this.editor.owner)||!selected?.available||minimum||!!this.editor.pending||!this.editor.target?.value;button.title=minimum?ROTATION_LABELS.RotationMinimum:'';}
     if(this.editor.target&&this.editor.rotationsNav.open)this.editor.target.disabled=rowBusy;
     if(layout)this.editor.layout?.sync();
     this.schedulePreview();

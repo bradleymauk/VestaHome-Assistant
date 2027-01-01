@@ -1,35 +1,46 @@
 // Read-only native startup discovery. No command, original or publication is retried.
-import {fallbackTarget,readBoardCapabilities,verifiedFallbackTarget,workspaceTargets} from './board-identity.js';
+import {resolveRosterTarget,readBoardCapabilities,visibleConfiguredTargets,workspaceTargets} from './board-identity.js';
 import {captureBrowserAuthority} from './record-read-scope.js';
-import {VIRTUAL_NOTE_STARTUP_ENTRY_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,readVerifiedSnapshot} from './note-board-settings.js';
+import {VIRTUAL_NOTE_STARTUP_ENTRY_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,noteBoardIdentity,readVerifiedSnapshot} from './note-board-settings.js';
 
 // Keep a startup check close to readiness, even on slower Core boots.
 const DELAYS=[1000,...Array(47).fill(2000)]; // Keep the 95-second retry window.
 export const startupDenied=error=>['unauthorized','not_admin','auth_invalid'].includes(error?.code);
-export function requestedStartupBoard(workspace,capabilities,query){
-  const link=workspace.hasAttribute?.('workspace')&&query;
-  const consumed=link===VIRTUAL_NOTE_WORKSPACE_TARGET_ID&&workspace.noteLinkHandled&&!workspace.selectedBoard?.snapshotTransport;
-  return workspace.config?.entry_id||(!consumed&&link)||workspace.entryId||capabilities.preferred_entry_id;
-}
+const entryQuery=()=>new URLSearchParams(globalThis.location?.search||'').get('entry_id')||'';
 
-// A deferred fallback must use today's roster and recheck snapshot visibility.
-// No catalog or dialog may retain a previously eligible target as authority.
 export async function selectEditorFallback(workspace,targets=workspaceTargets(workspace)){
-  const {capabilities,loadGeneration,notePlayground:note,hass}=workspace;
-  let target=fallbackTarget(targets,capabilities.preferred_entry_id),snapshot;
-  if(target?.entry_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID){
-    const valid=captureBrowserAuthority(hass);
-    const recovery=workspace.startupRecovery??=new WorkspaceStartupRecovery(workspace);
-    if(note?.available)snapshot=await recovery.readVirtualNote(hass,note.values);
-    if(!workspace.isConnected||workspace.capabilities!==capabilities||workspace.loadGeneration!==loadGeneration
-      ||!valid(workspace.hass)||note!==workspace.notePlayground||workspace.entryId)return;
-    target=verifiedFallbackTarget(workspace,capabilities,snapshot);
-  }
-  if(target)await workspace.selectEditorTarget(target.entry_id,{fallback:true,verifiedFallback:snapshot});
+  const recovery=workspace.startupRecovery??=new WorkspaceStartupRecovery(workspace);
+  const choice=recovery.resolve(workspace.capabilities,targets);
+  const {target,snapshot}=choice?.then?await choice??{}:choice;
+  if(target&&!workspace.entryId)await workspace.selectEditorTarget(target.entry_id,{fallback:true,verifiedFallback:snapshot});
 }
 export class WorkspaceStartupRecovery{
   constructor(workspace,clock={set:(fn,ms)=>setTimeout(fn,ms),clear:id=>clearTimeout(id)}){this.workspace=workspace;this.clock=clock;}
   stop(){this.initialRead?.cancelRead?.();const scope=this.scope;this.scope=null;if(scope){this.clock.clear(scope.timer);scope.cancelRead?.();}}
+  resolve(capabilities,fallback){
+    const w=this.workspace,query=entryQuery(),link=w.hasAttribute?.('workspace')&&query!==this.consumedLink&&query;
+    const preferred=capabilities.preferred_entry_id;
+    const entry=!fallback&&(w.config?.entry_id||link||w.entryId||(preferred!==VIRTUAL_NOTE_STARTUP_ENTRY_ID&&preferred));
+    if(w.dashboardTarget)return {target:w.dashboardTarget(capabilities,entry)};
+    // A pinned snapshot opens exactly that observer. Only the observer's verified
+    // Current can expose a frame or enable actions. Never redirect a pinned link.
+    if(entry===VIRTUAL_NOTE_WORKSPACE_TARGET_ID&&w.hasAttribute?.('workspace')&&w.notePlayground?.available){
+      if(link===entry)this.consumedLink=link;
+      return {target:noteBoardIdentity()};
+    }
+    const target=resolveRosterTarget(fallback??visibleConfiguredTargets(capabilities),entry,preferred);
+    return !entry&&(target?.entry_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID||preferred===VIRTUAL_NOTE_STARTUP_ENTRY_ID)
+      ?this.verifiedChoice(capabilities,query):{target};
+  }
+  async verifiedChoice(capabilities,query){
+    const w=this.workspace,hass=w._hass??w.hass,note=w.notePlayground,authority=captureBrowserAuthority(hass);
+    const generation=w.loadGeneration,previous=w.capabilities,retained=w.entryId;
+    const snapshot=note?.available?await this.readVirtualNote(hass,note.values):null;
+    if(!w.isConnected||w.capabilities!==previous||w.loadGeneration!==generation||!authority(w._hass??w.hass)
+      ||w.notePlayground!==note||w.entryId!==retained||entryQuery()!==query)return;
+    const rows=snapshot?.visible?workspaceTargets(w,snapshot,capabilities):visibleConfiguredTargets(capabilities);
+    return {target:resolveRosterTarget(rows,null,capabilities.preferred_entry_id),snapshot};
+  }
   async readInitial(hass,read){
     const owner={};this.initialRead=owner;
     try{return await this.read(owner,hass,read);}
@@ -53,7 +64,7 @@ export class WorkspaceStartupRecovery{
     this.stop();const w=this.workspace,capabilities=w.capabilities;
     const initial=w.workspaceFailure==='reconnecting';
     if(!w.isConnected||!initial&&(capabilities?.setup_status!=='setup_retry'||capabilities.boards.length)||w.currentSession.ready)return;
-    const query=new URLSearchParams(globalThis.location?.search||'').get('entry_id')||'';
+    const query=entryQuery();
     this.scope={initial,capabilities,connection:w._hass?.connection,generation:w.loadGeneration,entry:w.entryId,config:w.config?.entry_id||'',query,attempt:0};
     this.schedule(this.scope);
   }
@@ -61,7 +72,7 @@ export class WorkspaceStartupRecovery{
     const w=this.workspace;
     return this.scope===scope&&w.isConnected&&w.capabilities===scope.capabilities&&w._hass?.connection===scope.connection
       &&w.loadGeneration===scope.generation&&(w.entryId===scope.entry||Boolean(scope.adopted)&&w.entryId===scope.adopted)
-      &&(w.config?.entry_id||'')===scope.config&&(new URLSearchParams(globalThis.location?.search||'').get('entry_id')||'')===scope.query;
+      &&(w.config?.entry_id||'')===scope.config&&entryQuery()===scope.query;
   }
   blocksTargetAdoption(){
     const w=this.workspace,library=w.libraryPanel;
@@ -84,14 +95,11 @@ export class WorkspaceStartupRecovery{
       if(scope.connection?.connected===false){this.schedule(scope);return;}
       if(this.workspace.currentSession.ready){this.stop();return;}if(this.blocksTargetAdoption()){this.schedule(scope);return;}
       if(scope.initial){await this.workspace.load(fresh);return;}
-      const requested=requestedStartupBoard(this.workspace,fresh,scope.query);
-      if(this.workspace.hasAttribute?.('workspace')&&(requested===VIRTUAL_NOTE_STARTUP_ENTRY_ID||
-        requested===VIRTUAL_NOTE_WORKSPACE_TARGET_ID&&this.workspace._hass?.user?.is_admin===true
-        &&(fresh.setup_status==='ready'||fresh.boards.length))){
-        await this.workspace.load(fresh);
-        return;
+      const choice=await this.resolve(fresh);
+      if(!this.valid(scope)||!choice||scope.connection?.connected===false||this.blocksTargetAdoption()){
+        this.schedule(scope);return;
       }
-      const target=this.workspace.resolveStartupTarget(fresh,requested);
+      const {target}=choice;
       if(target){
         scope.adopted=target.entry_id;
         await this.workspace.adoptStartupBoard(fresh,target,()=>this.valid(scope)&&scope.connection?.connected!==false);

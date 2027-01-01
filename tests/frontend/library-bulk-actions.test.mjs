@@ -4,7 +4,7 @@ import {BOARD_LABELS} from '../../custom_components/vestahome/frontend/board-lab
 import {bulkBoardFixture} from './library-bulk-fixture.mjs';
 import {projectBoardRemovalWindow,readBulkBoardSelection,VerifiedLibraryBatches} from '../../custom_components/vestahome/frontend/library-bulk-actions.js';
 import {withRecordDom,recordNode} from './record-test-dom.mjs';
-import {deletedFixture} from './deleted-rotation-fixture.mjs';
+import {deletedFixture,deletedPanel} from './deleted-rotation-fixture.mjs';
 import {LibraryClient,libraryError} from '../../custom_components/vestahome/frontend/library-client.js';
 import {LibraryPanel} from '../../custom_components/vestahome/frontend/library-panel.js';
 
@@ -28,14 +28,46 @@ test('Lost second reply stops 200-board plan; original recovery settles only tha
   assert.equal(f.api.bulkSequence,null);
 });
 
-async function recoverMiddleAfterReload(client,frames,selected){
-  const checkpoint=client.pending.receiptKey,hass=client.hass;
+function deletedBoardPanel(document,client,capture){
+  const panel=deletedPanel(document,client),{owner}=panel;
+  // Only the surrounding category and DOM rendering are stubs. Refresh the
+  // visible metadata from the synthetic store, never the requested selection.
+  owner.categories=async()=>{};
+  owner.items=async(_cursor,check,_offset,{reason})=>{
+    const policy=await client.ownedPolicy(false,check);
+    owner.pageEntries=await readBulkBoardSelection(client,{collection:policy.collection,
+      policyRevision:policy.policy_revision,generation:policy.generation},capture.filters,check);
+    owner.pageScope={...capture.filters,generation:policy.generation,authority:policy};
+    owner.refreshReason=reason;
+  };
+  return panel;
+}
+
+async function recoverMiddleAfterReload(document,panel,frames,selected,capture){
+  const {client}=panel,checkpoint=client.pending.receiptKey,hass=client.hass;
+  assert.match(panel.q('[data-error]').textContent,/64 of 200/);
   assert.equal(client.pending.phase,'unknown');
   client.disconnect();
   const fresh=new LibraryClient(client.values,client.product);
   fresh.connect(hass);
   await fresh.status();
-  const receipt=await fresh.reconcile();
+  const start=frames.length;
+  const reloaded=capture?deletedBoardPanel(document,fresh,capture):deletedPanel(document,fresh);
+  if(capture)await fresh.ownedPolicy();
+  else await reloaded.view.selectSection('rotations');
+  assert.equal(fresh.pending.descriptor.command,'recovered_original');
+  assert.equal(await reloaded.owner.runSurfaceAction('reconcile'),true,reloaded.q('[data-error]').textContent);
+  const receipt=fresh.pending.outcome;
+  if(capture){
+    assert.equal(reloaded.owner.refreshReason,'receipt-recovery');
+    assert.deepEqual(reloaded.owner.pageEntries.slice(0,-1).map(row=>row.id),selected.slice(128));
+  }else{
+    assert.equal(reloaded.owner.refreshes,0,'Do not refresh hidden Boards');
+    assert.equal(frames.slice(start).filter(frame=>frame.op==='rotation_items').length,1,'Reuse the verified startup page');
+    assert.equal(reloaded.view.scope.generation,receipt.generation);
+    assert.equal(reloaded.view.host.hidden,false);
+    assert.deepEqual(reloaded.view.filtered().slice(0,-1).map(row=>row.id),selected.slice(128));
+  }
   assert.equal(receipt.status,'committed');
   assert.equal(receipt.affected,'64');
   assert.equal(sessionStorage.getItem(checkpoint),null);
@@ -83,29 +115,31 @@ for(const product of [null,'Note']){
     assert.equal(f.state.frames[lastPage+1].op,'policy');
     assert.deepEqual(f.state.frames.find(row=>row.op==='execute').arguments.identities,f.capture.entries.map(row=>row.id));
   });
-  test(`${product??'Flagship'} Board reload recovers only batch two and never prepares the suffix`,async()=>{
-    const f=await bulkBoardFixture(200,{action:'restore',dropAt:2,product});
-    await assert.rejects(f.recovery.executeOwnedBulk(f.capture,()=>{}),{code:'library_unavailable'});
-    await recoverMiddleAfterReload(f.client,f.state.frames,f.capture.entries.map(row=>row.id));
-  });
+  test(`${product??'Flagship'} Board reload recovers only batch two and never prepares the suffix`,()=>withRecordDom(async document=>{
+    const {client,state,capture}=await bulkBoardFixture(200,{action:'restore',dropAt:2,product});
+    const panel=deletedBoardPanel(document,client,capture),selected=capture.entries.map(row=>row.id);
+    await panel.owner.items(null,()=>{},0,{reason:'initial'});
+    panel.owner.deletedSelection=new Set(selected);
+    await panel.owner.runSurfaceAction('restore_selected');
+    assert.equal(panel.owner.refreshReason,'mutation-fallback',panel.q('[data-error]').textContent);
+    assert.deepEqual(panel.owner.pageEntries.slice(0,-1).map(row=>row.id),selected.slice(64));
+    await recoverMiddleAfterReload(document,panel,state.frames,selected,capture);
+  }));
   test(`${product??'Flagship'} Rotation reload recovers only batch two and never prepares the suffix`,()=>withRecordDom(async document=>{
     const f=await deletedFixture(document,201,product);
     await f.initialize();await f.view.selectSection('rotations');
     const selected=f.view.filtered().slice(0,200).map(row=>row.id);
     f.view.selection=new Set(selected);
     f.state.mode='unknown';f.state.failAt=2;
-    await f.view.lifecycle('restore');
-    await recoverMiddleAfterReload(f.client,f.state.requests,selected);
+    let visible;
+    f.state.hook=request=>{
+      if(request.op==='execute'&&f.state.executions===1)visible=f.view.filtered().map(row=>row.id);
+    };
+    await f.view.restore.onclick();
+    assert.deepEqual(visible.slice(0,-1),selected.slice(64));
+    await recoverMiddleAfterReload(document,f,f.state.requests,selected);
   }));
 }
-
-test('Receipt recovery passes its reload reason separately from ordinary settlement',async()=>{
-  const f=await bulkBoardFixture(200,{action:'restore',dropAt:2}),settle=f.api.finishBulkRecovery,flags=[];
-  f.api.finishBulkRecovery=async function(...args){flags.push(args[3]);return settle.apply(this,args);};
-  await assert.rejects(f.recovery.executeOwnedBulk(f.capture,()=>{}),{code:'library_unavailable'});
-  const original=await f.client.reconcile();await f.recovery.confirmRecovered(f.api.library,original,()=>{});
-  assert.deepEqual(flags,[false,true]);assert.equal(f.state.executes,2);
-});
 
 for(const action of ['delete','restore','purge'])test(`Malformed ${action} receipt holds its original and stops remaining batches`,async()=>{
   const f=await bulkBoardFixture(200,{action}),call=f.client.hass.callWS;

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {withRecordDom,recordNode} from './record-test-dom.mjs';
 import {RotationComposerLayout} from '../../custom_components/vestahome/frontend/rotation-composer-layout.js';
 import {RotationTargetPreview} from '../../custom_components/vestahome/frontend/rotation-target-preview.js';
+import {SelectedBoardSession} from '../../custom_components/vestahome/frontend/session.js';
 import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from '../../custom_components/vestahome/frontend/note-board-settings.js';
 import {ROTATION_LABELS} from '../../custom_components/vestahome/frontend/board-labels.js';
 import {RotationEditor} from '../../custom_components/vestahome/frontend/rotation-editor.js';
@@ -243,8 +244,10 @@ test('Zero/one-occurrence actions and the Color Field source are refused before 
 });
 
 function targetFixture(document){
-  const library=recordNode('dialog');library.open=true;const label=recordNode('label'),target=recordNode('select');target.append(new Option('Alpha',id(1)),new Option('Beta',id(2)));target.value=id(1);label.append(target);library.append(label);const painted=[],calls=[],workspace={entryId:'native-a',capabilities:{boards:[{entry_id:'native-a',shared_board:id(1),name:'Alpha'},{entry_id:'native-b',shared_board:id(2),name:'Beta'}]},session:{entryId:'native-a',ready:true,state:{current:{board:'A'},stale:false}},picker:{value:'native-a'}};
+  const library=recordNode('dialog');library.open=true;const label=recordNode('label'),target=recordNode('select');target.append(new Option('Alpha',id(1)),new Option('Beta',id(2)));target.value=id(1);label.append(target);library.append(label);const painted=[],calls=[],workspace={entryId:'native-a',capabilities:{boards:[{entry_id:'native-a',product:'Flagship',shared_board:id(1),name:'Alpha'},{entry_id:'native-b',product:'Flagship',shared_board:id(2),name:'Beta'}]},session:{entryId:'native-a',ready:true,state:{current:{board:'A'},stale:false}},picker:{value:'native-a'}};
   workspace.session.state.read_success=true;
+  workspace.selectedBoard=new SelectedBoardSession(workspace);
+  workspace.selectedBoard.bound=workspace.capabilities.boards[0];
   const editor={active:true,target,owner:{workspace,library,board:(_host,message)=>painted.push(message)}};const preview=new RotationTargetPreview(editor);return {editor,preview,workspace,painted,calls};
 }
 
@@ -259,7 +262,7 @@ for(const product of ['Note','Flagship'])test(product+' alternate Rotation strea
         read_success:true,stale:false,publish_status:'idle',readback_status:'idle'}});
       return ()=>disposed++;
     }};
-    const workspace={_hass:{connection,user:{id:'alice'}},values:new Set(bits),entryId:'active',session:{entryId:'active'}};
+    const workspace={_hass:{connection,user:{id:'alice',is_admin:true}},values:new Set(bits),entryId:'active',session:{entryId:'active'}};
     let selected={entry_id:'alternate',product};
     const editor={note,product,active:true,epoch:1,targetSelectionRevision:1,target:{value:'alternate'},
       owner:{workspace,library:{open:true}},syncObservation(){}};
@@ -270,7 +273,7 @@ for(const product of ['Note','Flagship'])test(product+' alternate Rotation strea
     if(retire==='binding')selected.shared_board='rebound';
     if(retire==='authority')workspace._hass={...workspace._hass,user:{id:'bob'}};
     read.resolve();await pending;
-    assert.deepEqual(preview.observation?.session.state?.current.bits.flat(),retire==='none'?bits:undefined);
+    assert.deepEqual(preview.observation?.currentFrame.bits.flat(),retire==='none'?bits:undefined);
     assert.equal(workspace.entryId,'active');assert.equal(workspace.session.entryId,'active');
     assert.equal(disposed,retire==='none'?0:1);
     preview.retireObservation();assert.equal(disposed,1);
@@ -291,7 +294,7 @@ for(const product of ['Flagship','Note'])test(product+' Rotation borrows only th
   editor.product=product;editor.note=product==='Note';
   const [a,b]=workspace.capabilities.boards;
   a.product=b.product=product;
-  workspace.selectedBoard={bound:a,readiness:{ready:true}};
+  workspace.selectedBoard.bound=a;
   workspace.notePlayground={snapshot:{visible:true,bits:Array(45).fill('B')}};
   workspace._hass={connection:{connected:true,subscribeMessage(){assert.fail('unexpected subscription');}}};
   const [rows,columns]=editor.note?[3,15]:[6,22];
@@ -311,6 +314,7 @@ for(const note of [false,true])test(`${note?'Note':'Flagship'} virtual Rotation 
   if(note){
     editor.note=true;editor.product='Note';
     workspace.entryId=VIRTUAL_NOTE_WORKSPACE_TARGET_ID;
+    workspace.selectedBoard.bound={entry_id:workspace.entryId,product:'Note',virtual:true};
     workspace.notePlayground={canBrowse:true,get visibleSnapshot(){return this.snapshot;},snapshot:{visible:true,bits:Array(45).fill('A'),revision:1}};
     editor.target.value=VIRTUAL_NOTE_PLAYBACK_TARGET_ID;
   }else workspace.capabilities.boards[0].virtual=true;
@@ -356,7 +360,7 @@ test('Unmapped/ambiguous targets, stale sessions and closing clear live captures
 
 test('Retiring the editor during main-target selection prevents a late preview paint',()=>withRecordDom(async document=>{
   const {editor,preview,workspace,painted}=targetFixture(document);
-  let release;workspace._hass={connection:{addEventListener(){},removeEventListener(){},subscribeMessage:()=>new Promise(resolve=>release=resolve)}};editor.target.value=id(2);preview.selecting=true;const pending=preview.select(()=>{if(!editor.active)throw Error('retired');});editor.active=false;release();await assert.rejects(pending,/retired/);assert.equal(painted.length,0);
+  let release;workspace._hass={user:{id:'actor',is_admin:true},connection:{addEventListener(){},removeEventListener(){},subscribeMessage:()=>new Promise(resolve=>release=resolve)}};editor.target.value=id(2);preview.selecting=true;const pending=preview.select(()=>{if(!editor.active)throw Error('retired');});editor.active=false;release();await assert.rejects(pending,/retired/);assert.equal(painted.length,0);
 }));
 
 test('Native target identity refresh updates stale selection keys without reconnecting or publishing',()=>withRecordDom(document=>{

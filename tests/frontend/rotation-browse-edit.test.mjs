@@ -7,7 +7,7 @@ function fixture({dirty=false,decision='overwrite',save=true}={}){
   const message={version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))};
   const first='11111111-1111-4111-8111-111111111111',second='22222222-2222-4222-8222-222222222222';
   const events=[],value={id:'destination',revision:'7',can_edit:true,trashed:false,name:'Destination',category_id:'folder',definition:{version:1,frequency_minutes:5,duration_minutes:20,entries:[first,second].map(id=>({id,board:first,message,transition:null}))}};
-  const editor=Object.assign(Object.create(RotationEditor.prototype),{owner:{working:false,client:{unresolved:false},workspace:{values:new Set(['Blank'])},pageEntries:[]},host:{querySelector:selector=>fields.get(selector)},entries:[],savedSelect:{value:value.id},navigation:{items:[value]},boardsNav:{open:false},rotationsNav:{open:true},
+  const editor=Object.assign(Object.create(RotationEditor.prototype),{active:true,owner:{working:false,client:{unresolved:false},workspace:{values:new Set(['Blank'])},pageEntries:[]},host:{querySelector:selector=>fields.get(selector)},entries:[],savedSelect:{value:value.id},navigation:{items:[value]},boardsNav:{open:false},rotationsNav:{open:true},
     browser:{clear(){events.push('clear browser');}},sync(){},
     async run(action){events.push('run');await action(()=>{if(this.retired)throw Error('retired');});},
     async request(op,args){events.push({op,args});return value;},render(){events.push('render');},
@@ -66,7 +66,7 @@ test('Authority retirement during the draft decision prevents even the point rea
 
 test('Busy, unresolved, deleted and noneditable selections cannot enter Edit',async()=>{
   for(const mode of ['busy','unresolved','deleted','denied']){
-    const {editor,events,value}=fixture();if(mode==='busy')editor.owner.working=true;if(mode==='unresolved')editor.owner.client.unresolved=true;if(mode==='deleted')editor.showDeleted=true;if(mode==='denied')value.can_edit=false;
+    const {editor,events,value}=fixture();if(mode==='busy')editor.owner.working=true;if(mode==='unresolved')editor.owner.client.unresolved=true;if(mode==='deleted')value.trashed=true;if(mode==='denied')value.can_edit=false;
     await editor.load();assert.deepEqual(events,[]);
   }
 });

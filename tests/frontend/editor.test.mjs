@@ -24,6 +24,26 @@ test('Application flap speed changes cadence without mutating the logical source
   assert.deepEqual(source,before);assert.deepEqual(target,Array(132).fill('A'));assert.deepEqual(applicationPreviewTimeline(source,source,flapOrder,'Black'),[]);
 });
 
+test('A logical value and a pasted block use the same frame alphabet before any edit',()=>{
+  const vocabulary=new Set([...values,'Degree']);
+  for(const product of ['Flagship','Note'])for(const text of ['Degree',JSON.stringify({version:1,rows:1,columns:2,bits:[['A','Degree']]})]){
+    const draft=new Draft(glyphs,product);
+    draft.select(3);
+    const before=draft.snapshot();
+    if(product==='Note'){
+      assert.throws(()=>draft.paste(text,vocabulary));
+      assert.deepEqual(draft.snapshot(),before);
+      assert.equal(draft.revision,0);
+      assert.equal(draft.undoStack.length,0);
+    }else{
+      draft.paste(text,vocabulary);
+      assert.ok(validateMessage(draft.message(),vocabulary,product).includes('Degree'));
+      draft.history();
+      assert.deepEqual(draft.snapshot(),before);
+    }
+  }
+});
+
 test('Full selection copies exact colors and blanks without shifting at the board edge',()=>{
   for(const product of ['Flagship','Note']){
     const source=new Draft(glyphs,product),target=new Draft(glyphs,product),vocabulary=new Set([...values,'Red','Blue']);

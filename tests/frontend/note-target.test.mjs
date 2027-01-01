@@ -12,6 +12,11 @@ function bindNote(note,target={entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,virtual
   note.selection.bind({...target,product:'Note'});
 }
 
+test('Only the editor owns draft submission, including for a snapshot Playground',()=>{
+  assert.equal('send' in BoardSession.prototype,false);
+  assert.equal('sendSnapshot' in NotePlayground.prototype,false);
+});
+
 function noteSession(capabilities,getHass,changed,getClient=()=>null,connected=()=>false){
   const note=new NotePlayground(capabilities,getHass,changed);
   const workspace={get _hass(){return getHass();},capabilities:{...capabilities,get shared_execution(){return connected();}},
@@ -799,9 +804,11 @@ test('Connected Note binds Quiet Hours and uncertainty review to the physical st
   }
 });
 
-for(const [product,virtual] of [['Note',false],['Flagship',false],['Flagship',true]]){
+for(const product of ['Note','Flagship'])for(const virtual of [false,true]){
 test(`${product} ${virtual?'Playground':'hardware'} uses the reviewed permit after reopen, never a second dispatch`,async()=>{
-  const target={entry_id:'desk',product,virtual,shared_board:'a0000000-0000-0000-0000-000000000001',appearance:'Black',
+  const snapshot=virtual&&product==='Note';
+  const target={entry_id:snapshot?VIRTUAL_NOTE_WORKSPACE_TARGET_ID:'desk',product,virtual,
+    shared_board:snapshot?VIRTUAL_NOTE_PLAYBACK_TARGET_ID:'a0000000-0000-0000-0000-000000000001',appearance:'Black',
     ...(!virtual?{publication_mode:'connected'}:{})};
   const collection='a0000000-0000-0000-0000-000000000002',permit='a0000000-0000-0000-0000-000000000003';
   const source='a0000000-0000-0000-0000-000000000004',frame=new Draft({},product).message();
@@ -813,7 +820,7 @@ test(`${product} ${virtual?'Playground':'hardware'} uses the reviewed permit aft
       assert.deepEqual(request.message,product==='Note'?{version:1,kind:'board',product:'Note',frame}:frame);
       assert.equal(request.source_id,source);
       assert.equal(request.target,target.shared_board);
-      assert.equal(request.note_revision,undefined);
+      assert.equal(request.note_revision,snapshot?'1':undefined);
       original={collection,permit,target:request.target,operation:request.operation,
         fingerprint:'a'.repeat(64),quiet_blocked:true,state:'prepared',name:'Desk',zone:'UTC'};
       return original;
@@ -824,7 +831,10 @@ test(`${product} ${virtual?'Playground':'hardware'} uses the reviewed permit aft
     }
     return {...original,state:'published'};
   }};
-  const hass={user:{id:`stream-${product}-${virtual}`,is_admin:true},callWS:request=>native.push(request)};
+  const hass={user:{id:`stream-${product}-${virtual}`,is_admin:true},callWS:request=>{
+    if(snapshot&&request.type==='vestahome/current')return {target_id:target.entry_id,visible:true,frame,revision:1};
+    native.push(request);
+  }};
   const open=(emitImmediately,binding=target)=>{
     const capabilities={glyphs:{},logical_values:[...values],shared_execution:true};
     const workspace={_hass:hass,capabilities,values,libraryPanel:{client},update(){},
@@ -843,12 +853,15 @@ test(`${product} ${virtual?'Playground':'hardware'} uses the reviewed permit aft
     workspace.selectedBoard.bind(binding);
     return workspace;
   };
-  const missing=open(true,{...target,shared_board:undefined});
-  await missing.selectedBoard.connect();
-  assert.equal(canPublishEditor(missing),false);
-  assert.equal(await publishEditorDraft(missing),false);
-  assert.equal(missing.selectedBoard.readiness.schedule,false);
-  missing.selectedBoard.release();
+  if(!snapshot){
+    const missing=open(true,{...target,shared_board:undefined});
+    await missing.selectedBoard.connect();
+    assert.equal(canPublishEditor(missing),false);
+    assert.equal(await publishEditorDraft(missing),false);
+    assert.equal(missing.selectedBoard.readiness.schedule,false);
+    missing.selectedBoard.release();
+  }
+  const adapter=w=>w.selectedBoard.activeAdapter??w.session;
   const first=open(true);
   await first.selectedBoard.connect();
   first.draft.load(frame,values,source);
@@ -859,16 +872,20 @@ test(`${product} ${virtual?'Playground':'hardware'} uses the reviewed permit aft
   if(product==='Note')assert.equal(first.notePlayground.snapshot,undefined);
   hass.connection.connected=true;
   assert.equal(canPublishEditor(first),false);
-  assert.equal(first.session.pendingPublication,original.operation);
+  const pending=adapter(first).pendingPublication;
+  assert.equal(pending?.operation??pending,original.operation);
   first.selectedBoard.release();
   // Subscription registration can precede the first cached pixels.
   const reopened=open(false);
   assert.equal(await reopened.selectedBoard.connect(),true);
-  assert.equal(reopened.session.pendingPublication,undefined);
-  assert.equal(canPublishEditor(reopened),false);
-  hass.connection.emit({publish_status:'acknowledged',readback_status:'pending'});
-  assert.equal(canPublishEditor(reopened),false);
-  hass.connection.emit({publish_status:'acknowledged',readback_status:'matched'});
+  assert.equal(Boolean(adapter(reopened).pendingPublication),false);
+  assert.match(adapter(reopened).notice,/Published/);
+  if(!snapshot){
+    assert.equal(canPublishEditor(reopened),false);
+    hass.connection.emit({publish_status:'acknowledged',readback_status:'pending'});
+    assert.equal(canPublishEditor(reopened),false);
+    hass.connection.emit({publish_status:'acknowledged',readback_status:'matched'});
+  }
   assert.equal(canPublishEditor(reopened),true);
   reopened.selectedBoard.release();
   assert.equal(calls[1].confirmed,true);
@@ -971,9 +988,10 @@ test('Alternate Rotation Current observes invalidations, hiding and late reads w
   assert.equal(preview.canSchedule(),false);
   pending=false;assert.equal(preview.canSchedule(),true);
   invalidate('3');await new Promise(resolve=>setImmediate(resolve));
-  preview.retireObservation();retired.resolve({...reply,revision:4});await observation.watch.drain();
+  const drained=observation.watch.drain();
+  preview.retireObservation();retired.resolve({...reply,revision:4});await drained;
   assert.equal(reads,4);assert.equal(preview.canSchedule(),false);
-  assert.equal(observation.visibleSnapshot.revision,3);assert.equal(workspace.entryId,'physical');
+  assert.equal(observation.visibleSnapshot,null);assert.equal(workspace.entryId,'physical');
 });
 
 test('A physical Note rotation draft cannot admit the virtual Note execution target',async()=>{

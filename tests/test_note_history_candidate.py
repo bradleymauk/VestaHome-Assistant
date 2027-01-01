@@ -68,7 +68,7 @@ from custom_components.vestahome.schedule_store import ScheduleStore, encode
 from custom_components.vestahome.schedule_wire import dispatch as schedule_wire
 from tests.attribution_fixture import leave_one_attribution_slot
 from tests.note_history_fixture import bind_seeded_note_partition
-from tests.schedule_due_fixture import review_due
+from tests.schedule_due_fixture import review_due, target_change
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 from tests.test_note_playground import ACTOR, OTHER_ACTOR, MemoryStore, frame_with, publish_frame
 from tests.test_scheduling import definition
@@ -198,7 +198,8 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
 
         now = datetime(2026, 12, 2, 12, tzinfo=UTC)
         note = await self.reopen()
-        scheduled = await note.change_schedule(
+        scheduled = await target_change(
+            note,
             (await note.schedules())["revision"],
             "create",
             now,
@@ -268,7 +269,8 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         before = MemoryStore()
         previous = NotePlayground(before)
         operation = str(uuid4())
-        original = await previous.change_schedule(
+        original = await target_change(
+            previous,
             0,
             "create",
             now,
@@ -376,7 +378,8 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
     async def test_at_capacity_publication_rechecks_current_without_schedule_payloads(self):
         staged = MemoryStore()
         now = datetime(2026, 12, 2, 12, tzinfo=UTC)
-        await NotePlayground(staged).change_schedule(
+        await target_change(
+            NotePlayground(staged),
             0,
             "create",
             now,
@@ -429,7 +432,8 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         await self.execute(store.initialize_note_target)
         note = NotePlayground(store)
         first, second = str(uuid4()), str(uuid4())
-        row = await note.change_schedule(
+        row = await target_change(
+            note,
             0,
             "create",
             now,
@@ -439,7 +443,8 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
             timezone="UTC",
             proposed=frame_with("B"),
         )
-        row = await note.change_schedule(
+        row = await target_change(
+            note,
             row["revision"],
             "create",
             now,
@@ -459,7 +464,8 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
             return value
 
         with patch("custom_components.vestahome.schedule_store.json.loads", side_effect=track):
-            changed = await note.change_schedule(
+            changed = await target_change(
+                note,
                 row["revision"],
                 "edit",
                 now,
@@ -658,7 +664,8 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         note = await self.reopen()
         before = await self.execute(ledger.snapshot)
         with self.assertRaisesRegex(ScheduleError, "note_schedule_conflict"):
-            await note.change_schedule(
+            await target_change(
+                note,
                 0,
                 "create",
                 now,
@@ -668,7 +675,8 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
                 proposed=frame_with("A"),
             )
         self.assertEqual(await self.execute(ledger.snapshot), before)
-        await note.change_schedule(
+        await target_change(
+            note,
             0,
             "create",
             now,
@@ -797,11 +805,12 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows[other["id"]]["state"], "active")
         paused = await note.schedules()
         self.assertEqual(paused["entries"][0]["state"], "paused")
-        resumed = await note.change_schedule(
-            paused["revision"], "resume", now, row_id=paused["entries"][0]["id"]
+        resumed = await target_change(
+            note, paused["revision"], "resume", now, row_id=paused["entries"][0]["id"]
         )
         self.assertEqual(resumed["entries"][0]["state"], "active")
-        await note.change_schedule(
+        await target_change(
+            note,
             (await note.schedules())["revision"],
             "create",
             now,
@@ -832,7 +841,8 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         local = "2026-12-02T12:01"
         seed = MemoryStore()
         operation = ACTOR, str(uuid4())
-        await NotePlayground(seed).change_schedule(
+        await target_change(
+            NotePlayground(seed),
             0,
             "create",
             now,
@@ -931,7 +941,8 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         due = now + timedelta(minutes=1)
         local = "2026-12-02T12:01"
         seed = MemoryStore()
-        await NotePlayground(seed).change_schedule(
+        await target_change(
+            NotePlayground(seed),
             0,
             "create",
             now,
@@ -1345,7 +1356,8 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         previous = MemoryStore()
         draft = NotePlayground(previous)
         now = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
-        await draft.change_schedule(
+        await target_change(
+            draft,
             0,
             "create",
             now,
@@ -1388,7 +1400,8 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         operation = (ACTOR, incumbent["request_id"])
 
         async def resume(admission=None):
-            return await note.change_schedule(
+            return await target_change(
+                note,
                 schedule["revision"],
                 "resume",
                 now + timedelta(minutes=2),
@@ -1500,7 +1513,8 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         initial = await self.execute(history.validate_startup)
         self.assertEqual(initial.schema_version, TYPED_HISTORY_VERSION)
         operation = (ACTOR, str(uuid4()))
-        result = await opened.change_schedule(
+        result = await target_change(
+            opened,
             0,
             "create",
             datetime(2026, 12, 2, 12, 0, tzinfo=UTC),
@@ -1730,7 +1744,8 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
             )
             writes.clear()
             self.assertEqual(await self.execute(publish, same, 1), flagship)
-            await note.change_schedule(
+            await target_change(
+                note,
                 0,
                 "create",
                 datetime(2026, 12, 2, 12, tzinfo=UTC),
@@ -1793,7 +1808,8 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         installed = await open_installed_note(service)
         now = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
         operation = (ACTOR, str(uuid4()))
-        scheduled = await installed.change_schedule(
+        scheduled = await target_change(
+            installed,
             0,
             "create",
             now,
@@ -1807,7 +1823,8 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(
             schedule_rows, "write_reviewed_rows", wraps=schedule_rows.write_reviewed_rows
         ) as write:
-            other = await installed.change_schedule(
+            other = await target_change(
+                installed,
                 scheduled["revision"],
                 "create",
                 now,
@@ -2016,7 +2033,8 @@ class NoteHistoryCandidateTests(unittest.IsolatedAsyncioTestCase):
         )
         note = await self.reopen()
         now = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
-        await note.change_schedule(
+        await target_change(
+            note,
             0,
             "create",
             now,

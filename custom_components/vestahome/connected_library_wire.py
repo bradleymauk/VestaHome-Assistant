@@ -659,8 +659,16 @@ def parse(payload):
             value,
             {"version", "op"}
             | ({"confirmed", "store_id", "generation"} if op == "schedule_initialize" else set()),
-            {"timing_edits", "snapshot_tag"} if op == "schedules" else set(),
+            {"timing_edits", "snapshot_tag", "installation"} if op == "schedules" else set(),
         )
+        if "installation" in value:
+            if (
+                value["installation"] is not True
+                or "target_journal" in result
+                or "snapshot_tag" in value
+            ):
+                raise LibraryError("invalid_operation")
+            result["installation"] = True
         if "snapshot_tag" in value:
             tag = value["snapshot_tag"]
             if tag is not None and (
@@ -788,72 +796,49 @@ def parse(payload):
         from .connected_library_product_reads import BoardPageScope
 
         items = op == "items"
+        # Closed fields and defaults are defined together. Restricted pages
+        # require explicit opt-in to original assets.
+        flags = dict(presentation=note_board, users_only=note_board)
         optional = {"limit", "cursor"}
-        if note_board:
-            optional.add("include_originals")
         if items:
-            optional |= {
-                "category_id",
-                "trashed",
-                "include_details",
-                "recent",
-                "backwards",
-                "include_permissions",
-                "include_categories",
-                "observation",
-                "preview_count",
-                "rotation_sources",
-            }
-        if not note_board:
-            optional |= {"presentation", "users_only"}
-        wire.fields(value, {"version", "op"} | product_field, optional)
-        include_originals = value.get("include_originals", False)
-        if type(include_originals) is not bool or (
-            include_originals and (value.get("trashed", False) or value.get("recent", False))
-        ):
-            raise LibraryError("invalid_page")
-        if note_board:
-            result["users_only"] = not include_originals
+            flags.update(
+                trashed=False,
+                include_details=not note_board and value.get("trashed", False),
+                recent=False,
+                backwards=False,
+                include_permissions=False,
+                include_categories=False,
+            )
+            optional |= {"category_id", "observation", "preview_count", "rotation_sources"}
+        wire.fields(value, {"version", "op"} | product_field, optional | flags.keys())
         limit = value.get("limit", 32)
         if type(limit) is not int or not 1 <= limit <= PAGE_SIZE:
             raise LibraryError("invalid_page")
         result["limit"] = limit
-        keys = () if note_board else ("presentation", "users_only")
-        if items:
-            keys += (
-                "trashed",
-                "include_details",
-                "recent",
-                "backwards",
-                "include_permissions",
-                "include_categories",
-            )
-            category = value.get("category_id")
-            result["category_id"] = None if category is None else _identity(category)
-        for key in keys:
-            default = (
-                value.get("trashed", False)
-                if key == "include_details" and not note_board
-                else False
-            )
+        for key, default in flags.items():
             part = value.get(key, default)
             if type(part) is not bool:
                 raise LibraryError("invalid_page")
             result[key] = part
+        if items:
+            category = value.get("category_id")
+            result["category_id"] = None if category is None else _identity(category)
+            if note_board and not result["users_only"] and (result["trashed"] or result["recent"]):
+                raise LibraryError("invalid_page")
         result["cursor"] = BoardPageScope.from_request(result).parse_cursor(value.get("cursor"))
-        if items and note_board and result["include_categories"] and result["cursor"] is not None:
+        if items and result["include_categories"] and result["cursor"] is not None:
             raise LibraryError("invalid_page")
         if items and "observation" in value:
             observation = value["observation"]
             wire.fields(observation, {"collection", "policy_revision"})
-            if not (note_board or result["presentation"]) or not result.get("include_categories"):
+            if not result["presentation"] or not result["include_categories"]:
                 raise LibraryError("invalid_page")
             result["observation"] = dict(
                 collection=_identity(observation["collection"]),
                 policy_revision=wire.counter(observation["policy_revision"]),
             )
         if items:
-            presentation = note_board or result["presentation"]
+            presentation = result["presentation"]
             if "preview_count" in value:
                 preview_count = value["preview_count"]
                 if (
@@ -1059,23 +1044,20 @@ def _dispatch_request(repository, authority, actor, op, request, fence, attribut
         try:
             result = query(repository, access, read_request)
         except LibraryError as error:
-            if (
+            if op in {"items", "categories"} and error.code == "stale_page":
+                result = {"product": request.get("product", "Flagship"), "status": "stale"}
+            elif (
                 op == "get_boards"
                 and request.get("presentation")
                 and error.code == "stale_generation"
             ):
-                from .library_read_timing import encode
-
-                access.check()
-                return encode(op, {"status": "stale"})
-            if (
-                request.get("product") != "Note"
-                or op not in {"items", "categories"}
-                or error.code != "stale_page"
-            ):
+                result = {"status": "stale"}
+            else:
                 raise
+            from .library_read_timing import encode
+
             access.check()
-            result = {"product": "Note", "status": "stale"}
+            return encode(op, result)
         if op == "get_boards":
             return result
     if op in {

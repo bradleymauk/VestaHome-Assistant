@@ -16,7 +16,7 @@ test('Rotation editor deletion retains its captured scope and resets only on com
       const target={id:refreshId(515),revision:'3'};
       const scope={collection:refreshId(516),generation:'8',policyRevision:'5'};
       let resets=0,refreshes=0,writes=0;
-      const editor={saved:target,savedSelect:{value:target.id},navigation:{...scope},
+      const editor={active:true,saved:target,savedSelect:{value:target.id},navigation:{...scope},
         run:action=>action(()=>{}),resetDraft(){resets++;},async refreshSources(){refreshes++;},
         owner:{client:{product,async mutate(command,args,options){
           writes++;
@@ -459,7 +459,7 @@ for(const product of ['Flagship','Note'])for(const scenario of ['fresh','bound',
     const collection=refreshId(100),id=refreshId(200),note=product==='Note',calls=[];
     const board={entry_id:'desk',name:'Desk',publication_mode:'connected',product,...(changed?{shared_board:refreshId(201)}:scenario==='bound'?{shared_board:id}:{})};
     const peer={entry_id:'peer',product:note?'Flagship':'Note',name:'Fresh peer'};
-    const roster=row=>({boards:[note?peer:row],note_boards:[note?row:peer]});
+    const roster=row=>({boards:[note?peer:row,note?row:peer]});
     const workspace={values:new Set(['Blank']),capabilities:{boards:[board]},_hass:{async callWS(request){
       calls.push(request.type);
       if(request.type==='vestahome/capabilities')return roster({...board,shared_board:id});

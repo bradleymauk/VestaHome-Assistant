@@ -216,6 +216,21 @@ Only tab transitions conceal old rows; verified deferred refreshes retain their
 current frame, selection, focus and scroll. Rotation publication mode selects
 Publish or Schedule for the primary action; choosing a mode does not execute it.
 
+On entering a Board category in Boards or in the Rotations source carousel,
+preview the first visible authorized Board in filtered carousel order.
+With no Board, clear source selection and show a blank in the active product's
+dimensions. A synthetic Rotation blank requires explicit selection. A late
+page or frame must respect a newer choice, scope change or withdrawal of
+access. Refreshing the same category preserves a still-valid choice. Preview
+alone never applies a frame, adds an occurrence or changes Rotation timing.
+This rule is independent of the bulk record lists below.
+
+An accepted change of Rotation destination within the same product and
+Library authority keeps the window, tab and compatible draft open. Rebind
+the preview and future commands to the accepted destination. A rejected
+change keeps the previous destination. Pending originals always belong to
+their issuing scope. Retire inaccessible content when authority changes.
+
 Use `no [product] [records] in this category` in an empty category,
 `no saved [product] [records]` in the empty Saved collection, and
 `no deleted [product] [records]` in the empty Deleted collection. Substitute

@@ -59,6 +59,9 @@ test('Compact actions share 36 px geometry and Vestaboards tabs reuse the Librar
   const settings=readFileSync(new URL('../../custom_components/vestahome/frontend/board-settings-panel.js',import.meta.url),'utf8');
   const library=readFileSync(new URL('../../custom_components/vestahome/frontend/library-panel.js',import.meta.url),'utf8');
   assert.match(settings,/class="library-tab-strip" data-board-tabs/);
+  assert.match(styles,/--vh-tab-content-gap:10px;/);
+  assert.match(styles,/\[data-board-tabs\]\{margin-block-end:var\(--vh-tab-content-gap\)/);
+  assert.match(layout,/\.desktop-library\{[^}]*gap:var\(--vh-tab-content-gap\)/);
   assert.match(library,/tabStrip\.classList\.add\('library-tab-strip'\)/);
   assert.match(styles,/\.library-tab-strip>\[role="tab"\]:is\([^)]*aria-selected="true"[^)]*\)[^}]*border-bottom-color:var\(--vh-text-accent/);
   assert.match(layout,/data-library-layout\]\{[^}]*background:var\(--vh-surface-card\)/);

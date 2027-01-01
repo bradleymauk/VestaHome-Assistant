@@ -162,11 +162,11 @@ function boardWire(product,collection,saved){
   function items(request,model,visible,rail){
     assert.equal(request.product,note?'Note':undefined);
     const start=Number(request.cursor?.position??0),rows=visible.slice(start,start+request.limit);
-    const scope=(note?!request.include_originals:request.users_only)?'catalog-user-items':'catalog-items';
+    const scope=request.users_only?'catalog-user-items':'catalog-items';
     return {...evidence(model),entries:rows.map(row=>{
       const {can_delete,can_restore,can_purge,is_original,private:isPrivate=false,...base}=row;
       return {...base,category_name:'Saved',captured_utc:'2026-01-01T00:00:00Z',
-        ...(!note||request.include_originals||request.include_permissions?{is_original}:{}),
+        ...(!request.users_only||!note||request.include_permissions?{is_original}:{}),
         ...(request.include_permissions?{can_delete,can_restore,can_purge,...(note?{private:isPrivate}:{})}:{}),
         ...(!note?{ownership:{owner_group:collection,creator_computer:'synthetic',private:isPrivate,lineage:row.id}}:{})};
     }),

@@ -3,40 +3,87 @@ import {captureBrowserAuthority} from './record-read-scope.js';
 import {BoardPublication,streamPermit} from './board-publication.js';
 import {directPublication} from './original-checkpoint.js';
 import {selectedWorkspaceTarget} from './board-identity.js';
-import {observeSnapshot,noteBoardIdentity,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,VIRTUAL_NOTE_PLAYBACK_TARGET_ID} from './note-board-settings.js';
+import {observeSnapshot,noteSnapshotFrame,noteBoardIdentity,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,VIRTUAL_NOTE_PLAYBACK_TARGET_ID} from './note-board-settings.js';
 import {draftBinding,restoreReconnectDraft} from './reconnect-draft.js';
 
-// The editor owns exactly one binding. A device stream and a revision-only
-// snapshot subscription are mutually exclusive transports for that binding.
-export class SelectedBoardSession {
-  constructor(workspace){
+// Each observing surface owns one lifetime. The editor additionally supplies
+// publication authority and a draft-aware snapshot adapter. Read-only observers
+// never recover an original or borrow a draft from a different target.
+export class BoardObservation {
+  constructor(workspace,{session,current=()=>true,changed=()=>workspace.update()}={}){
     this.workspace=workspace;
+    this.detached=session;
+    this.current=current;
+    this.changed=changed;
     this.generation=0;
   }
-  get target(){
-    const w=this.workspace;
-    return this.snapshotTransport?noteBoardIdentity(w.notePlayground.snapshot):this.bound;
+  bind(entry){
+    if(this.bound)this.release();else this.generation++;
+    this.bound={...entry,product:entry.product??'Flagship'};
   }
   get snapshotTransport(){return this.bound?.entry_id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID;}
+  get stream(){return this.snapshotTransport?null:this.detached??this.workspace.session;}
+  get visibleSnapshot(){return this.activeAdapter?this.activeAdapter.visibleSnapshot:this.snapshot;}
+  get ready(){return this.snapshotTransport?Boolean(this.activeAdapter?.ready??this.watch):Boolean(this.stream?.ready);}
+  get busy(){return Boolean(this.activeAdapter?.pending||this.watch?.pending||this.stream?.busy);}
+  get readiness(){return this.bound?editorReadiness(this.stream,this.activeAdapter??this):editorReadiness(null);}
+  get status(){
+    if(this.snapshotTransport)return this.visibleSnapshot?{stale:Boolean(this.activeAdapter?.currentReadFailed)}:null;
+    return this.bound&&this.stream?.entryId===this.bound.entry_id?currentObservation(this.stream):null;
+  }
+  get currentFrame(){
+    if(this.snapshotTransport)return this.visibleSnapshot?noteSnapshotFrame(this.visibleSnapshot.bits):null;
+    return this.bound&&this.stream?.entryId===this.bound.entry_id?retainedCurrentFrame(this.stream):null;
+  }
+  refresh(confirm){
+    if(!this.bound||!this.current()||!editorAvailable(this.workspace._hass))return false;
+    this.watch?.resume();
+    if(this.activeAdapter)return this.activeAdapter.refreshSnapshot(confirm);
+    return this.snapshotTransport?this.watch?.refresh():this.stream.refresh(confirm);
+  }
+  release(){
+    this.generation++;
+    this.watch?.stop();this.watch=null;
+    this.snapshot=null;
+    if(this.bound)this.stream?.retireTarget();
+    this.activeAdapter?.release();
+    this.bound=null;
+  }
+  async connect(){
+    const w=this.workspace,adapter=this.activeAdapter,stream=this.stream;
+    const generation=this.generation,authority=captureBrowserAuthority(w._hass);
+    const current=()=>generation===this.generation&&this.bound&&authority(w._hass)&&this.current();
+    if(!this.bound||!editorAvailable(w._hass)||!current())return false;
+    if(this.snapshotTransport){
+      this.watch??=observeSnapshot(w,{current,accept:value=>{this.snapshot=value;},changed:this.changed,
+        ...adapter?.observationOptions(w,current)});
+      return this.refresh();
+    }
+    const {product,entry_id}=this.bound;
+    stream.setNotice('');
+    const read=stream.connect(w._hass,entry_id,w.values,{product,retry:Boolean(this.publication),publication:this.publication});
+    const opening=stream.generation;
+    if(this.publication&&current())this.changed();
+    await read;
+    if(!current()||opening!==stream.generation)return false;
+    if(!this.publication)return stream.ready;
+    this.changed();
+    // A stream can be acknowledged before its first frame. Only the editor
+    // can recover the exact original, without polling or replaying a write.
+    if((stream.ready||stream.unsubscribe)&&stream.pendingPublication)
+      return stream.refresh(null,{cached:true});
+    return stream.ready;
+  }
+}
+
+export class SelectedBoardSession extends BoardObservation {
+  get target(){return this.snapshotTransport?noteBoardIdentity(this.activeAdapter.snapshot):this.bound;}
   get activeAdapter(){return this.snapshotTransport?this.workspace.notePlayground:null;}
   get canBrowse(){return editorAvailable(this.workspace._hass);}
-  get stream(){return this.snapshotTransport?null:this.workspace.session;}
   get publishing(){return Boolean(this.activeAdapter?.publishing||this.stream?.busy);}
-  get ready(){return this.snapshotTransport?this.activeAdapter.ready:Boolean(this.stream?.ready);}
-  get busy(){return Boolean(this.activeAdapter?.pending||this.stream?.busy);}
   get connectionState(){
-    if(!this.bound)return 'offline';
-    if(this.snapshotTransport){
-      const adapter=this.activeAdapter;
-      return !adapter.visibleSnapshot?'offline':adapter.currentReadFailed?'stale':'virtual';
-    }
-    const stream=this.stream,observed=stream.entryId===this.bound.entry_id&&currentObservation(stream);
-    return !observed?'offline':observed.stale?'stale':stream.state.virtual?'virtual':'connected';
-  }
-  get readiness(){return this.bound?editorReadiness(this.stream,this.activeAdapter):editorReadiness(null);}
-  get currentFrame(){
-    if(this.snapshotTransport)return this.activeAdapter.currentFrame;
-    return this.bound&&this.stream?.entryId===this.bound.entry_id?retainedCurrentFrame(this.stream):null;
+    const observed=this.bound&&this.status;
+    return !observed?'offline':observed.stale?'stale':this.snapshotTransport||this.stream.state.virtual?'virtual':'connected';
   }
   get previewDraftCurrent(){
     const w=this.workspace;
@@ -57,23 +104,14 @@ export class SelectedBoardSession {
     const source=state==='connected'||state==='virtual'?this.currentFrame:null;
     return source?.bits.flat()??Array(this.workspace.draft.cellCount).fill('Blank');
   }
-  refresh(confirm){
-    const adapter=this.activeAdapter;
-    return this.snapshotTransport?adapter.refreshSnapshot(confirm):this.stream.refresh(confirm);
-  }
   release(){
-    const w=this.workspace;
-    this.generation++;
-    this.watch?.stop();this.watch=null;
-    if(this.bound)w.session.retireTarget();
-    this.activeAdapter?.release();
-    this.bound=this.publication=null;
-    w.entryId=null;
+    super.release();
+    this.publication=null;
+    this.workspace.entryId=null;
   }
   bind(entry){
     const w=this.workspace;
-    if(this.bound)this.release();else this.generation++;
-    this.bound={...entry,product:entry.product??'Flagship'};
+    super.bind(entry);
     this.publication=new BoardPublication(w,this.bound);
     w.entryId=entry.entry_id;
     w.draft=w.editorDrafts.select(this.bound,editorGlyphs(w.capabilities,this.bound.product));
@@ -95,50 +133,8 @@ export class SelectedBoardSession {
     if(!this.stream||!this.bound||this.busy)return;
     return this.connect();
   }
-  async connect(){
-    const w=this.workspace,adapter=this.activeAdapter,stream=this.stream;
-    const generation=this.generation;
-    const authority=captureBrowserAuthority(w._hass);
-    const current=()=>generation===this.generation&&this.bound&&authority(w._hass);
-    if(!this.bound||!this.canBrowse)return false;
-    if(this.snapshotTransport){
-      // The existing observer already retires in-flight reads on disconnect.
-      // A second open on the same binding must not register another listener.
-      if(this.watch){
-        this.watch.resume();
-        return adapter.canRefresh?adapter.refreshSnapshot():false;
-      }
-      const read=adapter.refreshSnapshot();
-      if(!current())return false;
-      this.watch=observeSnapshot(w,{current,
-        read:()=>{
-          let options;
-          try{options=w.readTransition?.();}catch{/* Keep observing through an unfinished tuning edit. */}
-          return current()&&adapter.refreshObserved(options);
-        },
-        invalidated:()=>current()&&adapter.invalidateObserved(),
-        blocked:()=>!current()||!adapter.canRefresh||Boolean(adapter.snapshotOriginal()),
-        closed:()=>current()&&adapter.retireCurrent(),
-      });
-      return read;
-    }
-    const {product,entry_id}=this.bound;
-    stream.setNotice('');
-    const read=stream.connect(w._hass,entry_id,w.values,{product,retry:true,publication:this.publication});
-    const opening=stream.generation;
-    if(current())w.update();
-    await read;
-    if(!current()||opening!==stream.generation)return false;
-    this.observe();
-    // The stream may be acknowledged before its first frame. Recover only
-    // the exact retained publication, without polling or replaying a write.
-    if((stream.ready||stream.unsubscribe)&&stream.pendingPublication)
-      return stream.refresh(null,{cached:true});
-    return stream.ready;
-  }
   observe(){
-    if(!this.bound||this.snapshotTransport)return;
-    this.workspace.update();
+    if(this.bound&&!this.snapshotTransport)this.changed();
   }
 }
 
@@ -200,8 +196,7 @@ export function publishEditorDraft(workspace){
   workspace.stopPreview();
   if(!reviewCurrent())return false;
   const review={confirm,reviewCurrent,prepare:owner?request=>publication.prepare(owner,request,snapshot?.revision):null};
-  if(snapshot)return note.sendSnapshot(options,review,snapshot.revision);
-  return session.send(draft,options.strategy,options,review);
+  return publishBoardDraft(note??session,draft,options.strategy,options,review);
 }
 
 export const accessLost=code=>['unauthorized','not_admin','auth_invalid','board_visibility_changed','not_found','forbidden'].includes(code);
@@ -219,26 +214,50 @@ export function captureCurrentAdmission(owner,hass,getHass,authority=captureBrow
 
 // Approval applies to one immutable draft, binding and policy. A synchronous
 // UI callback can retire that review too, even after the dialog has closed.
-export async function dispatchReviewedBoard({draft,frame,options,admitted,prepare,confirm,
-  quietBlocked=false,uncertain=false,changed,beforeDispatch,dispatch}){
-  const {revision,savedBoardSource}=draft;
-  const reviewed=()=>draft.revision===revision&&draft.savedBoardSource===savedBoardSource&&admitted();
-  let permit;
-  if(prepare){
-    changed();
+export async function publishBoardDraft(source,draft,strategy,tuning={}, {confirm,reviewCurrent=()=>true,prepare=null}={}){
+  if(!source.canSend||source.publication?.connected&&!prepare)return false;
+  const {generation,state,quietBlocked,values,product}=source;
+  const {revision,savedBoardSource}=draft,frame=draft.message();
+  const current=source.captureAdmission();
+  const options=strategy?{strategy,...(tuning.step_size!==undefined?{step_size:tuning.step_size}:{}),...(tuning.step_interval_ms!==undefined?{step_interval_ms:tuning.step_interval_ms}:{})}:{};
+  validateMessage(frame,values,product);
+  const uncertain=state?.publish_status==='delivery_uncertain';
+  const reviewed=()=>current()&&draft.revision===revision&&draft.savedBoardSource===savedBoardSource
+    &&source.ready&&source.state===state&&source.quietBlocked===quietBlocked&&!source.pendingPublication&&reviewCurrent();
+  source.busy=true;
+  let dispatched=false,permit;
+  try{
+    if(prepare){
+      source.changed();
+      if(!reviewed())return false;
+      permit=await prepare({frame,options,source:savedBoardSource,reviewed});
+      if(!permit||!reviewed())return false;
+    }
+    const quiet=permit?.quiet??Boolean(quietBlocked);
+    if(quiet||uncertain){
+      source.changed();
+      if(!reviewed()||!await confirm?.({kind:'attempt',frame,quiet,uncertain}))return false;
+    }
     if(!reviewed())return false;
-    permit=await prepare({frame,options,source:savedBoardSource,reviewed});
-    if(!permit||!reviewed())return false;
+    source.setNotice(state&&!state.virtual?'Sending…':'Publishing to Playground…');
+    source.changed();
+    if(!reviewed())return false;
+    dispatched=true;
+    if(!permit)return await source.dispatchDirect(frame,options,current,draft,revision);
+    const result=await permit.execute(current);
+    if(!current()||!result)return false;
+    source.setNotice(result.notice,!result.published);
+    return result.published;
+  }catch(error){
+    if(!current())return false;
+    if(error?.code==='checkpoint_unavailable')source.setNotice(error.message,true);
+    else if(!dispatched)source.setNotice('The publication review could not be confirmed.',true);
+    else if(prepare)source.setNotice('Delivery could not be confirmed. Refresh to check its original outcome.',true);
+    else source.directFailure(error);
+    return false;
+  }finally{
+    if(generation===source.generation){source.busy=false;source.changed();}
   }
-  const quiet=permit?.quiet??Boolean(quietBlocked);
-  if(quiet||uncertain){
-    changed();
-    if(!reviewed()||!await confirm?.({kind:'attempt',frame,quiet,uncertain}))return false;
-  }
-  if(!reviewed())return false;
-  beforeDispatch?.();
-  if(!reviewed())return false;
-  return dispatch(permit);
 }
 
 function dispose(unsubscribe) {
@@ -419,7 +438,7 @@ export class BoardSession {
   async refresh(confirmMissing=null,{cached=false}={}) {
     if (this.busy || !this.authority?.(this.hass) || this.connection?.connected === false) return false;
     const {generation}=this;
-    const current=captureCurrentAdmission(this,this.hass,()=>this.hass,this.authority);
+    const current=this.captureAdmission();
     const permit=streamPermit(this.hass,this.publication?.board);
     this.busy = true; this.changed();
     try {
@@ -435,9 +454,9 @@ export class BoardSession {
         if(!this.ready||!review?.read_success||review.stale)return null;
         return {review,current:()=>this.ready&&this.state===review};
       };
-      const recovery={current,observe,confirmMissing,notify:(message,error)=>this.setNotice(message,error)};
-      if(permit)return await this.publication.recover(permit,recovery);
-      if(this.pendingPublication)return await directPublication(this.hass,this.entryId,this.product).refresh(recovery);
+      if(permit)return await this.publication.recover(this,permit,{current,observe,confirmMissing});
+      if(this.pendingPublication)return await directPublication(this.hass,this.entryId,this.product)
+        .refresh({current,observe,confirmMissing,notify:(message,error)=>this.setNotice(message,error)});
       if(!await observe()||!current())return false;
       this.setNotice('');
       return true;
@@ -452,60 +471,27 @@ export class BoardSession {
       if (generation === this.generation) { this.busy = false; this.changed(); }
     }
   }
-  async send(draft, strategy, tuning={}, {confirm,reviewCurrent=()=>true,prepare=null}={}) {
-    if (!this.canSend||this.publication?.connected&&!prepare) return false;
-    const {generation,hass,entryId,product,state,quietBlocked}=this;
-    const current=captureCurrentAdmission(this,hass,()=>this.hass,this.authority);
-    const {revision}=draft;
-    const message = draft.message();
-    const options=strategy?{strategy,...(tuning.step_size!==undefined?{step_size:tuning.step_size}:{}),...(tuning.step_interval_ms!==undefined?{step_interval_ms:tuning.step_interval_ms}:{})}:{};
-    validateMessage(message, this.values,product);
-    const uncertain=state.publish_status==='delivery_uncertain';
-    const admitted=()=>current()&&this.ready&&state===this.state&&this.quietBlocked===quietBlocked
-      &&!this.pendingPublication&&reviewCurrent();
-    this.busy = true;
-    let dispatched=false;
-    try {
-      return await dispatchReviewedBoard({draft,frame:message,options,admitted,prepare,confirm,quietBlocked,uncertain,
-        changed:()=>this.changed(),
-        beforeDispatch:()=>{this.setNotice(state.virtual?'Publishing to Playground…':'Sending…');this.changed();},
-        dispatch:async permit=>{
-          dispatched=true;
-          if(permit){
-            const result=await permit.execute(current);
-            if(!current()||!result)return false;
-            this.setNotice(result.notice,!result.published);
-            return result.published;
-          }
-          const request={...this.observationRequest('vestahome/send'),message:JSON.stringify(message),
-            ...options,...(quietBlocked?{quiet_override:true}:{})};
-          await directPublication(hass,entryId,product).send(request,current);
-          if(!current())return false;
-          this.quietBlocked=false;
-          this.setNotice(this.state?.virtual ? (draft.revision === revision ? 'Published locally to Playground. No hardware contacted.' : 'Previous draft published locally to Playground. Newer edits remain unsent.') : draft.revision === revision ? 'Acknowledged. Waiting for observed readback.' : 'Previous draft acknowledged. Newer edits remain unsent.');
-          return true;
-        }});
-    } catch(error) {
-      if(!current())return false;
-      if(!dispatched){this.setNotice('The publication review could not be confirmed.',true);return false;}
-      if(error?.code==='checkpoint_unavailable'){this.setNotice(error.message,true);return false;}
-      if(prepare){
-        this.setNotice('Delivery could not be confirmed. Refresh to check its original outcome.',true);
-        return false;
-      }
-      if(error?.code==='connected_policy_required'){
-        this.setNotice('Shared execution is active. Reopen the workspace to verify this board’s binding.',true);
-        return false;
-      }
-      this.quietBlocked=error?.code==='quiet_hours';
-      this.setNotice(this.quietBlocked?'Quiet hours blocked publication. Choose Publish again to review a one-publication override.'
-        :!this.pendingPublication?'The publication was blocked. Refresh Current before continuing.'
-        :state.virtual?'Playground publication not confirmed. Refresh local Current before retrying.'
-        :'Delivery not confirmed. Do not retry automatically; refresh before deciding.',true);
-      return false;
-    } finally {
-      // A retired stream still releases its action slot on the same target.
-      if (generation === this.generation) { this.busy = false; this.changed(); }
+  captureAdmission(){
+    return captureCurrentAdmission(this,this.hass,()=>this.hass,this.authority);
+  }
+  async dispatchDirect(frame,options,current,draft,revision){
+    const request={...this.observationRequest('vestahome/send'),message:JSON.stringify(frame),
+      ...options,...(this.quietBlocked?{quiet_override:true}:{})};
+    await directPublication(this.hass,this.entryId,this.product).send(request,current);
+    if(!current())return false;
+    this.quietBlocked=false;
+    this.setNotice(this.state?.virtual ? (draft.revision === revision ? 'Published locally to Playground. No hardware contacted.' : 'Previous draft published locally to Playground. Newer edits remain unsent.') : draft.revision === revision ? 'Acknowledged. Waiting for observed readback.' : 'Previous draft acknowledged. Newer edits remain unsent.');
+    return true;
+  }
+  directFailure(error){
+    if(error?.code==='connected_policy_required'){
+      this.setNotice('Shared execution is active. Reopen the workspace to verify this board’s binding.',true);
+      return;
     }
+    this.quietBlocked=error?.code==='quiet_hours';
+    this.setNotice(this.quietBlocked?'Quiet hours blocked publication. Choose Publish again to review a one-publication override.'
+      :!this.pendingPublication?'The publication was blocked. Refresh Current before continuing.'
+      :this.state?.virtual?'Playground publication not confirmed. Refresh local Current before retrying.'
+      :'Delivery not confirmed. Do not retry automatically; refresh before deciding.',true);
   }
 }

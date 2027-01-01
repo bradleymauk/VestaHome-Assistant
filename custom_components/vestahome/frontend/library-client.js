@@ -294,23 +294,6 @@ function controllerOwnership(value){
   require(value.owner_group===null?value.creator_computer===null&&!value.private:id(value.owner_group)&&typeof value.creator_computer==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value.creator_computer));
 }
 
-function notePageRequest(items,options,limit){
-  const request={version:2,product:'Note',op:items?'items':'categories',limit,cursor:options.cursor??null};
-  if(options.include_originals)request.include_originals=true;
-  if(items){
-    request.trashed=options.trashed===true;
-    request.category_id=options.category_id??null;
-    for(const key of ['recent','backwards','include_permissions','observation','preview_count','rotation_sources'])
-      if(options[key])request[key]=options[key];
-    // Only this projection carries the private marker on Note summaries. Avoid
-    // adding a permission read to generation probes, original reviews or counts.
-    if(options.recent||options.include_originals&&limit>1)request.include_permissions=true;
-    if(options.include_details||options.recent)request.include_details=true;
-    if(options.include_categories&&!options.cursor)request.include_categories=true;
-  }
-  return request;
-}
-
 export function hasBoardLifecyclePermissions(row){
   return ['can_delete','can_restore','can_purge'].every(key=>typeof row[key]==='boolean');
 }
@@ -452,8 +435,7 @@ export class LibraryClient {
     try{captured=JSON.stringify(this.rotationProduct(payload));request=JSON.parse(captured);}
     catch{throw libraryError('invalid_library_request');}
     if(bytes(captured)>MAX_BYTES)throw libraryError('operation_too_large');
-    const noteRead=this.product==='Note'&&(request?.op==='policy'||request?.version===2&&request.product==='Note'&&['categories','items','get','get_boards','find_name','rotation_categories','rotation_items','rotation_find_name','rotation_get','rotation_get_batch','rotation_metadata'].includes(request.op));
-    if(!noteRead&&!READ_OPERATIONS.has(request?.op))throw libraryError('invalid_library_request');
+    if(!READ_OPERATIONS.has(request?.op))throw libraryError('invalid_library_request');
     if(check!==null&&typeof check!=='function')throw libraryError('invalid_library_request');
     // A view-owned guard cannot be shared with an unrelated read owner. The
     // normal unguarded path still coalesces identical in-flight requests.
@@ -461,12 +443,11 @@ export class LibraryClient {
     let reading=this.reads.get(key);
     if(!reading){
       if(this.reads.size>=32)throw libraryError('library_busy');
-      const observedRotation=request.op==='rotation_items'||request.op==='rotation_categories';
-      const exactPreview=request.op==='rotation_get'&&Object.hasOwn(request,'preview_revision');
-      const pointPreview=preview&&['get','get_original'].includes(request.op);
-      const boardPresentation=['policy','page_items','page_categories','get_boards'].includes(request.op);
-      const previewRead=pointPreview||exactPreview||request.op==='get_boards'||noteRead&&['get','rotation_get','rotation_get_batch'].includes(request.op);
-      reading=check&&(pointPreview||boardPresentation||noteRead||observedRotation||exactPreview||['board_category_counts','library_peer_delta','rotation_find_name','rotation_category_counts','rotation_category_review'].includes(request.op))
+      const previewRead=request.op==='get_boards'||preview&&['get','get_original'].includes(request.op)
+        ||request.presentation===true&&['rotation_get','rotation_get_batch'].includes(request.op);
+      const metadata=['policy','page_items','page_categories','board_category_counts','library_peer_delta',
+        'rotation_items','rotation_categories','rotation_find_name','rotation_category_counts','rotation_category_review'].includes(request.op);
+      reading=check&&(previewRead||metadata)
         ?this.readLibraryPresentation(request,this.readEpoch,this.readRetirement,check,
           previewRead?'libraryPreviewExchange':'libraryMetadataExchange')
         :this.readOperation(request,this.readEpoch,this.readRetirement,check);
@@ -623,11 +604,11 @@ export class LibraryClient {
       return null;
     }
   }
-  async boardObservationPage(category,observation,{limit=32,previewCount=0,recent=previewCount===0,usersOnly=false,trashed=false,includePermissions=false,rotationSources=false,include_originals:includeOriginals=false}={},check){
+  async boardObservationPage(category,observation,{limit=32,previewCount=0,recent=previewCount===0,usersOnly,trashed=false,includePermissions=false,rotationSources=false}={},check){
     check?.();
     const page=await this.page('page_items',{limit,category_id:category,trashed,include_categories:true,observation,
-      ...(previewCount?{preview_count:previewCount}:{}),...(recent?{recent:true,include_details:true}:{}),...(usersOnly?{users_only:true}:{}),
-      ...(includePermissions?{include_permissions:true}:{}),...(rotationSources?{rotation_sources:true}:{}),...(includeOriginals?{include_originals:true}:{})},check);
+      ...(previewCount?{preview_count:previewCount}:{}),...(recent?{recent:true,include_details:true}:{}),users_only:usersOnly,
+      ...(includePermissions?{include_permissions:true}:{}),...(rotationSources?{rotation_sources:true}:{})},check);
     if(page.observation?.collection!==observation.collection||page.observation?.policy_revision!==observation.policy_revision)
       throw libraryError('connected_unauthorized');
     const policy={...observation,generation:page.generation};
@@ -651,12 +632,15 @@ export class LibraryClient {
     for(const key of ['include_permissions','include_categories'])
       if(options[key]!==undefined&&(!items||typeof options[key]!=='boolean'))throw libraryError('invalid_library_request');
     if(options.users_only!==undefined&&(!note&&!this.catalog||typeof options.users_only!=='boolean'))throw libraryError('invalid_library_request');
-    if(options.include_originals!==undefined&&(!note||typeof options.include_originals!=='boolean'
-      ||options.include_originals&&(options.trashed||options.recent||options.users_only)))throw libraryError('invalid_library_request');
+    if(note&&!usersOnly&&(options.recent||options.trashed))throw libraryError('invalid_library_request');
     if(options.include_details!==undefined&&(typeof options.include_details!=='boolean'||!items||options.include_details&&this.catalog&&!usersOnly&&options.trashed!==true))throw libraryError('invalid_library_request');
-    const request=note?notePageRequest(items,options,limit):{...options,op};
+    const request={...options,op,users_only:usersOnly,...(note?{product:this.product}:{})};
+    if(options.cursor)delete request.include_categories;
+    if(options.recent)request.include_details=true;
+    // Only the restricted projection carries privacy on the permission read.
+    if(note&&items&&(options.recent||!usersOnly&&limit>1))request.include_permissions=true;
     const page=await this.readRequest(request,check);
-    if(note&&page?.product==='Note'&&page.status==='stale'&&Object.keys(page).length===2)throw libraryError('stale_page');
+    if(page?.product===(this.product??'Flagship')&&page.status==='stale'&&Object.keys(page).length===2)throw libraryError('stale_page');
     // The wire adapters differ in how they encode the catalog and permissions.
     // All rows, including embedded rails, must pass the same admission before use.
     validateBoardPage(page,items,request,scope,limit);
@@ -914,8 +898,8 @@ export class LibraryClient {
     if(!this.owned)throw libraryError('connected_unauthorized');
     return this.ownedWriter.mutate(command,command==='overwrite'?{...args,transfer_ownership:true}:args,options);
   }
-  async reconcile() {
+  async reconcile(admitted=null) {
     if(!this.owned)throw libraryError('connected_unauthorized');
-    return this.ownedWriter.reconcile();
+    return this.ownedWriter.reconcile(admitted);
   }
 }

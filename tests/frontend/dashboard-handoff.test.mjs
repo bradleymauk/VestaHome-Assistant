@@ -45,7 +45,7 @@ test('A Note card suggestion verifies the exact visible Note and discards a reti
   }finally{retireDashboardCard();}
 });
 
-function hass(boards=[{entry_id:'one',name:'One'}]){
+function hass(boards=[{entry_id:'one',name:'One',product:'Flagship'}]){
   const calls=[],value={connection:{connected:true},user:{id:'admin-a',is_admin:true}};
   value.callWS=async command=>{calls.push(command);return {boards};};return {value,calls};
 }
@@ -83,7 +83,7 @@ test('Removed, hidden or denied targets clear the intent instead of carrying a s
     const f=hass([]);prepareDashboardCard(f.value,'one');
     if(mode==='denied')f.value.callWS=async()=>{throw new Error('Synthetic private failure');};
     assert.deepEqual(await dashboardCardStub(f.value),{});
-    f.value.callWS=async()=>({boards:[{entry_id:'one'}]});assert.deepEqual(await dashboardCardStub(f.value),{});
+    f.value.callWS=async()=>({boards:[{entry_id:'one',product:'Flagship'}]});assert.deepEqual(await dashboardCardStub(f.value),{});
   }
 });
 test('Connection replacement, sign-out, user change and administrator loss retire the in-memory intent',async()=>{
@@ -98,7 +98,7 @@ test('Late authorization replies cannot resurrect a replaced, retired or authori
     const f=hass();let release;f.value.callWS=()=>new Promise(resolve=>release=resolve);
     prepareDashboardCard(f.value,'one');const old=dashboardCardStub(f.value);
     if(mode==='replace')prepareDashboardCard(f.value,'two');else if(mode==='retire')retireDashboardCard();else observeDashboardContext({...f.value,user:{id:'other',is_admin:true}});
-    release({boards:[{entry_id:'one'},{entry_id:'two'}]});assert.deepEqual(await old,{});
+    release({boards:[{entry_id:'one',product:'Flagship'},{entry_id:'two',product:'Flagship'}]});assert.deepEqual(await old,{});
   }
 });
 test('Dashboard navigation opens a new same-origin tab and severs its opener',()=>{
@@ -123,7 +123,7 @@ test('Authority retirement releases the native picker without waiting for an obs
   const f=hass();let release;f.value.callWS=()=>new Promise(resolve=>release=resolve);
   prepareDashboardCard(f.value,'one');const pending=dashboardCardStub(f.value);
   observeDashboardContext({...f.value,user:{id:'admin-a',is_admin:false}});
-  assert.deepEqual(await pending,{});release({boards:[{entry_id:'one'}]});
+  assert.deepEqual(await pending,{});release({boards:[{entry_id:'one',product:'Flagship'}]});
 });
 
 class Node{
@@ -160,7 +160,7 @@ test('Dashboard handoff admits a configured physical Note only while it stays se
   assert.equal(f.owner.board,note);
   assert.equal(f.owner.available,true);
   prepareDashboardCard(f.value,note.entry_id);
-  f.value.callWS=async()=>({boards:[],note_boards:f.w.capabilities.boards});
+  f.value.callWS=async()=>({boards:f.w.capabilities.boards});
   assert.deepEqual(await dashboardCardStub(f.value),{entry_id:note.entry_id});
   f.w.capabilities.boards=[];
   assert.equal(f.owner.available,false);

@@ -83,7 +83,7 @@ function rotationFixture(t){
   const rows=Array.from({length:4},(_,i)=>({id:'rotation-'+i,name:'Reviewed rotation '+i,revision:'1',category_id:'source',can_edit:true,definition:{entries:[]}}));
   p.workspace={isConnected:true};p.getCarouselMutations=()=>p.carouselMutations;
   p.admitsCarouselGesture=()=>!p.client.unresolved&&p.library.open&&p.workspace.isConnected;
-  const e=p.rotation={owner:p,active:true,rotationsNav:{open:true},showDeleted:false,scope:'rotations-source',epoch:2,
+  const e=p.rotation={owner:p,active:true,rotationsNav:{open:true},scope:'rotations-source',epoch:2,
     navigation:{loaded:true,collection:'collection',policyRevision:'1',generation:'1',selected:'source',items:rows,categories:p.categoryPage.entries},
     run:async action=>action(()=>{})};
   e.browser=Object.assign(Object.create(RotationBrowser.prototype),{editor:e,records:new Map(rows.map(row=>[row.id,row])),
@@ -110,7 +110,7 @@ for(const [name,change] of [
   ['replaced record',f=>f.editor.browser.records.set(f.rows[0].id,{...f.rows[0]})],
   ['revoked permission',f=>{f.rows[0].can_edit=false;}],
   ['retired authority',f=>{f.editor.navigation.policyRevision='2';}],
-  ['Deleted rotations',f=>{f.editor.showDeleted=true;}],
+  ['Deleted rotations',f=>{f.panel.view='deleted';}],
   ['collapsed rotations',f=>{f.editor.rotationsNav.open=false;}],
 ])test('Rotation diagnostic rejects '+name,async t=>{
   const f=rotationFixture(t);f.ui.destination.value='target';change(f);await f.ui.queue();assert.deepEqual(f.sent,[]);

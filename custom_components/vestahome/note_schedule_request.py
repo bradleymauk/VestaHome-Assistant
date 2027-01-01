@@ -1,13 +1,19 @@
 """Target journal wire projection and native administrator command decoding."""
 
 import hashlib
+from functools import partial
 
 from .domain.assistant_playground import VIRTUAL_NOTE_SCHEDULE_STORE_ID
-from .domain.message import NoteMessage
-from .domain.scheduling import ScheduleError, definition
-from .schedule_wire import target_journal_for, validate_request
+from .domain.scheduling import ScheduleError
+from .schedule_wire import MUTATIONS, target_journal_for, validate_request
 
-_MUTATIONS = ("create", "edit", "resume", "delete", "delete_selected")
+
+def _target_generation(command):
+    generation = int(command.get("generation", "0"))
+    store = command.get("store_id", VIRTUAL_NOTE_SCHEDULE_STORE_ID)
+    if store != VIRTUAL_NOTE_SCHEDULE_STORE_ID or generation >= 2**53:
+        raise ScheduleError("invalid_schedule_request")
+    return generation
 
 
 class TargetScheduleJournal:
@@ -26,19 +32,17 @@ class TargetScheduleJournal:
 
     @classmethod
     def capture(cls, host, access, request, admission):
-        if "target_journal" not in request:
+        if "target_journal" not in request and not request.get("installation"):
             return None
-        if request["target_journal"] != VIRTUAL_NOTE_SCHEDULE_STORE_ID:
+        if (
+            request.get("target_journal", VIRTUAL_NOTE_SCHEDULE_STORE_ID)
+            != VIRTUAL_NOTE_SCHEDULE_STORE_ID
+        ):
             raise ScheduleError("invalid_schedule_request")
         result = cls(host, access, request, admission)
         if result.owner is None or result.scheduler is None or result.scheduler.closed:
             raise ScheduleError("schedules_unavailable")
-        fields = request.get("change", request)
-        if (
-            fields.get("store_id", VIRTUAL_NOTE_SCHEDULE_STORE_ID) != VIRTUAL_NOTE_SCHEDULE_STORE_ID
-            or int(fields.get("generation", 0)) >= 2**53
-        ):
-            raise ScheduleError("invalid_schedule_request")
+        _target_generation(request.get("change", request))
         return result
 
     def check(self):
@@ -50,8 +54,6 @@ class TargetScheduleJournal:
             raise ScheduleError("connected_policy_changed")
 
     async def source(self, identity, frame):
-        from functools import partial
-
         from .connected_board_savers import capture_from_library
 
         self.read_source = partial(
@@ -143,30 +145,16 @@ class TargetScheduleJournal:
         )
 
     async def mutate(self, command, now, timezone, authorize, decorate, commit):
-        op = command["op"]
-        generation = int(command["generation"])
-        revision = max(1, generation)
-        if op in ("resume", "retime") and command["revision"] != revision:
-            raise ScheduleError("stale_schedules")
-        if any(item["revision"] != revision for item in command.get("entries", ())):
-            raise ScheduleError("stale_schedules")
-        fields = command.get("definition", command.get("timing", {}))
-        return await self.owner.change_schedule(
-            generation,
-            op,
+        revision = max(1, int(command["generation"]))
+        return await self.owner.mutate_schedule(
+            command,
             now,
-            row_id=command.get("id"),
-            row_ids={entry["id"] for entry in command.get("entries", ())},
-            local=fields.get("local", command.get("local")),
-            repeat=fields.get("repeat"),
-            timezone=timezone,
-            proposed=NoteMessage.from_data(fields["message"]) if "message" in fields else None,
+            timezone,
             admission=self.admission,
             operation=(self.actor, command["request_id"]),
             before_commit=commit,
             access=self.access,
             snapshot=self.snapshot,
-            confirmed=command.get("confirmed", False),
             authorize=lambda rows: authorize(
                 dict(
                     connected=dict(collection=self.collection),
@@ -177,15 +165,7 @@ class TargetScheduleJournal:
         )
 
 
-async def execute_note_schedule(
-    owner,
-    request,
-    timezone,
-    admission,
-    *,
-    actor_id,
-    scheduler,
-):
+async def execute_note_schedule(owner, request, timezone, admission, *, actor_id, scheduler):
     """Decode a native target request. Connected requests use ConnectedScheduleHost."""
     if type(request) is not dict or target_journal_for(request) is None:
         raise ScheduleError("invalid_schedule_request")
@@ -195,25 +175,11 @@ async def execute_note_schedule(
         allow_original=True,
     )
     op = command["op"]
-    manual = op == "publish_now"
-    generation = int(command.get("generation", "0"))
-    if (
-        op not in ("list", "get", "original", *_MUTATIONS)
-        and not manual
-        or command.get("store_id", VIRTUAL_NOTE_SCHEDULE_STORE_ID) != VIRTUAL_NOTE_SCHEDULE_STORE_ID
-        or generation >= 2**53
-    ):
+    generation = _target_generation(command)
+    if op == "quiet" or op not in ("list", "get", "original", *MUTATIONS):
         raise ScheduleError("invalid_schedule_request")
 
-    row_revision = max(1, generation)
-    if op in ("resume", "publish_now") and command["revision"] != row_revision:
-        raise ScheduleError("stale_schedules")
-    entries = command.get("entries")
-    if entries is not None and any(row["revision"] != row_revision for row in entries):
-        raise ScheduleError("stale_schedules")
-
-    fields = definition(command["definition"], note_board=True) if op in ("create", "edit") else {}
-    request_id = command.get("operation") if op == "original" else command.get("request_id")
+    request_id = command.get("operation", command.get("request_id"))
 
     admission()
     actor = None
@@ -230,24 +196,17 @@ async def execute_note_schedule(
     else:
 
         async def apply():
-            return await owner.change_schedule(
-                generation,
-                op,
+            return await owner.mutate_schedule(
+                command,
                 scheduler.clock(),
-                row_id=command.get("id"),
-                row_ids={row["id"] for row in entries} if entries is not None else None,
-                local=fields.get("local", command.get("local")),
-                repeat=fields.get("repeat", command.get("repeat")),
-                timezone=timezone,
-                proposed=NoteMessage.from_data(fields["message"]) if fields else None,
+                timezone,
                 admission=admission,
                 operation=(actor, request_id),
-                confirmed=manual and command["confirm"],
             )
 
         result = (
             await scheduler.publish_now(command, admission=admission, target_commit=apply)
-            if manual
+            if op == "publish_now"
             else await apply()
         )
     admission()

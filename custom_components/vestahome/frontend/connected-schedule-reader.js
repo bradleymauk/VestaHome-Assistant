@@ -71,7 +71,7 @@ export class ConnectedScheduleReader{
     const currentAuthority=captureBrowserAuthority(hass);
     const current=()=>epoch===this.epoch&&currentAuthority(this.getHass())&&admitted();
     const value=await exchangeSchedulePayload(hass,{type:'vestahome/library',action:'request',payload:JSON.stringify({version:2,...request})},
-      current,{limit:262144});
+      current,{limit:request.installation?524288:262144});
     require(object(value)&&Object.keys(value).sort().join()==='result,version'&&value.version===2);return value.result;
   }
   async policy(hass,epoch,admitted){const policy=await this.exchange({op:'policy'},hass,epoch,admitted);require(object(policy)&&id(policy.collection)&&counter(policy.generation)&&counter(policy.policy_revision)&&policy.role===null&&policy.group===null);return policy;}
@@ -120,8 +120,10 @@ export class ConnectedScheduleReader{
       check();
     }
   }
-  async readList(read){
-    return this.readScheduleList(read,{},(page,policy,{hass,epoch,check})=>{
+  async readList(read,project){
+    return this.readScheduleList(read,project?{installation:true}:{},(result,policy,{hass,epoch,check})=>{
+      if(project)require(result?.target&&sameScheduleAuthority(policy,result.target));
+      const page=project?result.installation:result;
       const uninitialized=page?.state==='uninitialized';
       if(uninitialized){
         require(page.collection===policy.collection&&text(page.time_zone,80)&&typeof page.has_existing_data==='boolean'&&typeof page.can_initialize==='boolean'&&(!page.can_initialize||!page.has_existing_data)&&((page.store_id===null&&page.generation===null)||(id(page.store_id)&&counter(page.generation)))&&!Object.hasOwn(page,'entries')&&!Object.hasOwn(page,'executor'));
@@ -131,10 +133,12 @@ export class ConnectedScheduleReader{
         if(page.targets!==undefined){require(Array.isArray(page.targets)&&page.targets.length<=256);const targets=new Set();for(const target of page.targets){require(object(target)&&id(target.id)&&text(target.name,100)&&['Heart','Degree'].includes(target.special_bit)&&(target.product===undefined||target.product==='Note'&&target.special_bit==='Heart')&&!targets.has(target.id));targets.add(target.id);}}
         const ids=new Set();for(const row of page.entries){connectedScheduleRow(row);require(!ids.has(row.id));ids.add(row.id);}
       }
-      return ()=>{
-        this.adopt(page,policy,hass,epoch,check);
-        return {...page,...(uninitialized?{entries:[],targets:[]}:{state:'ready'}),
+      const executor={...page,...(uninitialized?{entries:[],targets:[]}:{state:'ready'}),
           connected:true,policy_revision:policy.policy_revision,policy_generation:policy.generation};
+      return ()=>{
+        const projected=project?project(executor,result.target):executor;
+        this.adopt(page,policy,hass,epoch,check);
+        return projected;
       };
     });
   }

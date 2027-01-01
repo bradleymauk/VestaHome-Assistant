@@ -192,11 +192,16 @@ class ConnectedScheduleHost:
 
     async def request(self, access, request, admission, fence, register_check):
         from .note_schedule_request import TargetScheduleJournal
+        from .schedule_wire import installation_page
 
         # The wire's target-scoped carrier has a distinct generation and actor
         # namespace. It does not choose an alternative command controller.
         owner = self.library.connected_schedules
-        journal = TargetScheduleJournal.capture(self, access, request, admission)
+        installation = request.get("installation", False)
+        if installation and (request["op"] != "schedules" or not access.actor.controller):
+            raise ScheduleError("connected_unauthorized")
+        target_reader = TargetScheduleJournal.capture(self, access, request, admission)
+        journal = None if installation else target_reader
         verify = partial(
             self.connected.repository.require_collection,
             access,
@@ -208,8 +213,8 @@ class ConnectedScheduleHost:
         def lifetime():
             if self.library.connected_schedules is not owner or self.store is not store:
                 raise ScheduleError("connected_policy_changed")
-            if journal is not None:
-                journal.check()
+            if target_reader is not None:
+                target_reader.check()
 
         if request["op"] == "schedule_original":
             admission()
@@ -226,9 +231,10 @@ class ConnectedScheduleHost:
             await self.reconcile_pending()
         else:
             policy = await self.connected.schedule_requests.target_policy(admission)
+        if target_reader is not None:
             roles = access.reviewed_roles()
             if roles.get("schedule_revocations"):
-                await journal.owner.pause_revoked_schedules(roles, admission, access.check)
+                await target_reader.owner.pause_revoked_schedules(roles, admission, access.check)
         value, quiet, timezone = policy.value, policy.quiet, policy.timezone
         if request["collection"] != value.context[2]:
             raise ScheduleError("connected_library_changed")
@@ -244,14 +250,20 @@ class ConnectedScheduleHost:
         def check_owner():
             lifetime()
             policy.demand_current()
-            if journal is not None:
-                if self.library.service.backup_paused:
-                    raise LibraryError("library_busy")
-            elif self.bindings() is not policy.roster.binding:
+            if target_reader is not None and self.library.service.backup_paused:
+                raise LibraryError("library_busy")
+            if journal is None and self.bindings() is not policy.roster.binding:
                 raise ScheduleError("target_unavailable")
 
-        if journal is not None:
+        if target_reader is not None:
             register_check(check_owner)
+
+        target_page = None
+        if installation:
+            state = await target_reader.read(request, policy)
+            admission()
+            check_owner()
+            target_page = await target_reader.project(state, op, timezone)
 
         def current():
             # Target journals plan under their loop lock and recheck the actor
@@ -368,7 +380,7 @@ class ConnectedScheduleHost:
                 await self.connected._call(verify)
                 admission()
                 check_owner()
-                return dict(
+                page = dict(
                     collection=value.context[2],
                     state="uninitialized",
                     store_id=state.get("store_id"),
@@ -377,6 +389,7 @@ class ConnectedScheduleHost:
                     has_existing_data=existing,
                     can_initialize=access.actor.controller and not existing,
                 )
+                return installation_page(page, target_page)
             if state.get("connected", {}).get("collection") != value.context[2]:
                 raise ScheduleError("connected_policy_required")
             if op == "schedule_get":
@@ -453,7 +466,7 @@ class ConnectedScheduleHost:
         admission()
         if op == "schedules":
             check_owner()
-        return dict(
+        page = dict(
             collection=value.context[2],
             store_id=state["store_id"],
             generation=str(state["generation"]),
@@ -463,6 +476,7 @@ class ConnectedScheduleHost:
             note_rotation_available=note_rotation_available,
             entries=entries,
         )
+        return installation_page(page, target_page)
 
     async def note_rotation_available(self, roster, register_check):
         if self.library.connected_rotations is None:

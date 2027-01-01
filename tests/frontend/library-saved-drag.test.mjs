@@ -415,7 +415,7 @@ test(`73 Saved ${product??'Flagship'} ${kind} writes from ${source} settle ${hel
     await Promise.race([completed.promise,new Promise((_,reject)=>{
       const timer=setTimeout(()=>reject(Error('A preview exchange held up the final verified count')),10000);completed.promise.then(()=>clearTimeout(timer));
     })]);
-    if(!product)assert.equal(f.client.busy,true);
+    assert.equal(f.client.busy,false);
     const settlementDeadline=AbortSignal.timeout(1000);
     const whileHeld=await Promise.race([drop,new Promise(resolve=>settlementDeadline.addEventListener('abort',()=>resolve(false),{once:true}))]);
     assert.equal(whileHeld,true,'Write settlement must finish while the obsolete browse exchange is held');

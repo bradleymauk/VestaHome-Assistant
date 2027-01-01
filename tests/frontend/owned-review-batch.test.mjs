@@ -31,7 +31,8 @@ function fixture({product='Flagship',active=340,deleted=16,cost=250,receipt=null
       batches.push(request.identities.length);
       return reply({generation:'8',entries:request.identities.map(key=>structuredClone(rows.find(row=>row.id===key))),remaining_ids:[]});
     }
-    assert.equal(request.presentation,note?undefined:true);
+    assert.equal(request.presentation,true);
+    assert.equal(request.users_only,note);
     const page={generation:'8',entries:[],next_cursor:null,...(note?{product,policy_revision:'3'}:{})};
     if(request.op==='categories')return reply({...page,
       entries:[{id:id(997),category_id:null,name:'First',revision:'1',active_count:String(active),deleted_count:String(deleted)}],

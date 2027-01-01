@@ -129,7 +129,7 @@ test(`Verified Saved board delete retains the surviving row, category and scroll
   assert.equal(value.categoryPage.counts.active,'1');
   assert.equal(value.pageScope.category_id,'saved');
   assert.equal(list.scrollTop,96);
-  const projection=await verifiedBulkBoardProjection(value,{collection:'x',policyRevision:'7',generation:'9'},{category_id:'saved',trashed:false,users_only:true},[entries[2]],'delete',()=>{});
+  const projection=await verifiedBulkBoardProjection(value.client,value,{collection:'x',policyRevision:'7',generation:'9'},{category_id:'saved',trashed:false,users_only:true},[entries[2]],'delete',()=>{});
   assert.deepEqual(projection,[entries[2]]);
 }));
 }

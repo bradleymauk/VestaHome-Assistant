@@ -2,7 +2,7 @@ import test from 'node:test';
 import {browserUser} from './library-session.mjs';
 import assert from 'node:assert/strict';
 import { Draft } from '../../custom_components/vestahome/frontend/editor.js';
-import { BoardSession } from '../../custom_components/vestahome/frontend/session.js';
+import { BoardSession,publishBoardDraft } from '../../custom_components/vestahome/frontend/session.js';
 
 const values=new Set(['Blank','A']);
 const draft=()=>new Draft({'A':'A'});
@@ -102,9 +102,9 @@ for(const product of ['Note','Flagship'])for(const permits of [false,true]){
           emit(change);
           return true;
         };
-        assert.equal(await session.send(editor,'',{}, {confirm,prepare}),false);
+        assert.equal(await publishBoardDraft(session,editor,'',{}, {confirm,prepare}),false);
         assert.equal(session.canSend,false);
-        assert.equal(await session.send(editor,'',{}, {confirm,prepare}),false);
+        assert.equal(await publishBoardDraft(session,editor,'',{}, {confirm,prepare}),false);
       }
       assert.equal(confirmations,2);
       assert.equal(preparations,permits?2:0);
@@ -161,9 +161,9 @@ test('Reload reattachment has a finite retry budget and old targets cannot resum
 test('virtual Playground status is explicit and does not claim physical readback',async()=>{
   const f=fake(),session=new BoardSession(()=>{});await session.connect(f.hass,'playground',values);
   f.callbacks[0]({sequence:1,state:{...state(),virtual:true}});
-  await session.send(draft(),'');
+  await publishBoardDraft(session,draft(),'');
   assert.match(session.notice,/Published locally to Playground/);assert.doesNotMatch(session.notice,/observed readback/);
-  f.hass.callWS=async()=>{throw new Error('synthetic');};await session.send(draft(),'');assert.match(session.notice,/Refresh local Current/);assert.doesNotMatch(session.notice,/Delivery/);
+  f.hass.callWS=async()=>{throw new Error('synthetic');};await publishBoardDraft(session,draft(),'');assert.match(session.notice,/Refresh local Current/);assert.doesNotMatch(session.notice,/Delivery/);
   f.callbacks[0]({sequence:2,state:{...state(),virtual:'true'}});assert.equal(session.ready,false);session.disconnect();
 });
 
@@ -182,7 +182,7 @@ for(const virtual of [false,true])for(const change of ['draft','authority','canc
       await session.connect(f.hass,'board',values);
       f.callbacks[0]({sequence:1,state:{...state(),virtual}});
       session.quietBlocked=true;
-      const attempt=session.send(message,null,{}, {confirm:review=>{shown.resolve(review);return held.promise;}});
+      const attempt=publishBoardDraft(session,message,null,{}, {confirm:review=>{shown.resolve(review);return held.promise;}});
       assert.equal((await shown.promise).quiet,true);
       if(change==='draft')message.type('A');
       if(change==='authority')f.hass.user.id='replaced';
@@ -198,8 +198,8 @@ test('one send binds a complete snapshot and suppresses duplicates',async()=>{
   const f=fake(), pending=deferred(), session=new BoardSession(()=>{});await session.connect(f.hass,'board',values);
   f.callbacks[0]({sequence:1,state:state()});
   f.hass.callWS=command=>{f.commands.push(command);return pending.promise;};
-  const board=draft();board.write('A');const sending=session.send(board,'row');
-  await session.send(board,'row');board.select(2);board.write('A');
+  const board=draft();board.write('A');const sending=publishBoardDraft(session,board,'row');
+  await publishBoardDraft(session,board,'row');board.select(2);board.write('A');
   pending.resolve({publish_status:'acknowledged',operation:f.commands[0].operation});await sending;
   assert.equal(f.commands.length,1);assert.equal(JSON.parse(f.commands[0].message).bits[0][2],'Blank');
   assert.match(session.notice,/Newer edits/);assert.equal(session.state.current.bits[0][0],'Blank');session.disconnect();
@@ -209,7 +209,7 @@ test('send snapshots explicit tuning and omits every option for Classic',async()
   for(const strategy of ['', 'column']) {
     const f=fake(),pending=deferred(),session=new BoardSession(()=>{});await session.connect(f.hass,'board',values);
     f.callbacks[0]({sequence:1,state:state()});f.hass.callWS=command=>{f.commands.push(command);return pending.promise;};
-    const tuning={step_size:2,step_interval_ms:100};const work=session.send(draft(),strategy,tuning);tuning.step_size=99;
+    const tuning={step_size:2,step_interval_ms:100};const work=publishBoardDraft(session,draft(),strategy,tuning);tuning.step_size=99;
     pending.resolve({publish_status:'acknowledged',operation:f.commands[0].operation});await work;
     if(strategy) {assert.equal(f.commands[0].step_size,2);assert.equal(f.commands[0].step_interval_ms,100);}
     else for(const field of ['strategy','step_size','step_interval_ms'])assert.equal(Object.hasOwn(f.commands[0],field),false);
@@ -221,7 +221,7 @@ test('target replacement fences old acknowledgement and refresh responses',async
   for(const action of ['send','refresh']) {
     const f=fake(), pending=deferred(),session=new BoardSession(()=>{});await session.connect(f.hass,'old',values);
     f.callbacks[0]({sequence:1,state:state()});f.hass.callWS=()=>pending.promise;
-    const work=action==='send'?session.send(draft(),'row'):session.refresh();
+    const work=action==='send'?publishBoardDraft(session,draft(),'row'):session.refresh();
     await session.connect(f.hass,'new',values);pending.resolve(state());await work;
     assert.equal(session.state,null);assert.equal(session.entryId,'new');session.disconnect();
   }
@@ -233,7 +233,7 @@ test('A send retired by stream loss leaves the reconnect notice and releases its
     await session.connect(f.hass,'board',values);
     f.callbacks[0]({sequence:1,state:state()});
     f.hass.callWS=command=>{f.commands.push(command);return held.promise;};
-    const sending=session.send(draft(),'row');
+    const sending=publishBoardDraft(session,draft(),'row');
     f.hass.connection.connected=false;
     f.handlers.get('disconnected')();
     held.resolve({publish_status:'acknowledged'});
@@ -265,7 +265,7 @@ for(const virtual of [false,true])test('A lost direct reply on reload checks one
     await first.connect(f.hass,'board',values);
     f.callbacks[0]({sequence:1,state:{...state(),virtual}});
     f.hass.callWS=async command=>{f.commands.push(command);throw new Error('lost');};
-    await first.send(draft(),'');
+    await publishBoardDraft(first,draft(),'');
     first.disconnect();
     await reopened.connect(f.hass,'board',values);
     f.callbacks[1]({sequence:1,state:{...state(),virtual}});
@@ -292,7 +292,7 @@ test('Matching Current cannot retire an uncertain original without review and a 
       if(command.type==='vestahome/send')throw new Error('lost');
       return command.operation?{operation:command.operation,entry_id:'board',state:'uncertain'}:state();
     };
-    await session.send(draft(),'');
+    await publishBoardDraft(session,draft(),'');
     assert.equal(await session.refresh(async()=>false),false);
     assert.equal(session.canSend,false);
     assert.ok(await session.refresh(async()=>true));
@@ -308,7 +308,7 @@ test('Blocked, occupied and unreadable tab storage each prevent direct dispatch'
     await session.connect(f.hass,'board',values);f.callbacks[0]({sequence:1,state:state()});
     for(const getItem of [()=>{throw new Error('denied');},()=>'{invalid',()=>null]){
       globalThis.sessionStorage={getItem,setItem(){}};
-      await session.send(draft(),'');
+      await publishBoardDraft(session,draft(),'');
       assert.match(session.notice,/No change was sent/);
     }
     assert.deepEqual(f.commands,[]);
@@ -318,11 +318,11 @@ test('Blocked, occupied and unreadable tab storage each prevent direct dispatch'
 test('disconnect prevents send, reconnect resubscribes only, errors never retry',async()=>{
   const f=fake(),session=new BoardSession(()=>{});await session.connect(f.hass,'board',values);
   f.callbacks[0]({sequence:1,state:state()});f.hass.connection.connected=false;f.handlers.get('disconnected')();
-  await session.send(draft(),'row');assert.equal(f.commands.length,0);
+  await publishBoardDraft(session,draft(),'row');assert.equal(f.commands.length,0);
   f.hass.connection.connected=true;f.handlers.get('ready')();await Promise.resolve();
   f.callbacks[1]({sequence:1,state:state()});
   f.hass.callWS=async command=>{f.commands.push(command);throw new Error('private upstream text');};
-  await session.send(draft(),'row');assert.equal(f.commands.length,1);assert.doesNotMatch(session.notice,/private upstream/);
+  await publishBoardDraft(session,draft(),'row');assert.equal(f.commands.length,1);assert.doesNotMatch(session.notice,/private upstream/);
   session.disconnect();assert.equal(f.handlers.size,0);
 });
 

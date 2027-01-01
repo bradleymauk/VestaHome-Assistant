@@ -158,7 +158,7 @@ test('A delayed Rotation capabilities read cannot undo Hide or replace a newer v
   const preview=Object.assign(Object.create(RotationTargetPreview.prototype),{editor:{owner:{workspace}}});
   const read=preview.refreshTargets(()=>{});
   applyWorkspaceTargets(workspace,{boards:[{entry_id:'peer',available:true,shared_board:'current'}]});
-  pending.resolve({boards:[{entry_id:'hidden'},{entry_id:'peer',shared_board:'stale'}]});
+  pending.resolve({boards:[{entry_id:'hidden',product:'Flagship'},{entry_id:'peer',product:'Flagship',shared_board:'stale'}]});
   await assert.rejects(read,error=>error.code==='library_session_changed');
   assert.deepEqual(preview.choices().map(row=>row.shared_board),['current']);
 });
@@ -841,7 +841,7 @@ test('dashboard editor submits a named board choice through HA config-changed',(
 test('An open dashboard editor removes hidden targets and leaves the saved card config intact',async()=>{
   const Editor=registry.get('vestahome-board-card-editor');
   const editor=Object.create(Editor.prototype);
-  const visible={entry_id:'board-entry'};
+  const visible={entry_id:'board-entry',product:'Flagship'};
   const noteFrame={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))};
   let subscription,physicalVisible=true,noteVisible=true,noteProfile,release,boardReads=0;
   const connection={connected:true,async subscribeMessage(handler){subscription=handler;return ()=>{};},async sendMessagePromise(){}};
@@ -942,7 +942,7 @@ test('Dashboard card editor exposes no fallback board-finish control',()=>{
 
 test('Native card picker uses the verified selected-board stub and its editor consumes that intent',async()=>{
   const Card=registry.get('vestahome-board-card'),Editor=registry.get('vestahome-board-card-editor'),calls=[];
-  const hass={connection:{connected:true},user:{id:'admin',is_admin:true},callWS:async request=>{calls.push(request);return {boards:[{entry_id:'selected-entry'}]};}};
+  const hass={connection:{connected:true},user:{id:'admin',is_admin:true},callWS:async request=>{calls.push(request);return {boards:[{entry_id:'selected-entry',product:'Flagship'}]};}};
   prepareDashboardCard(hass,'selected-entry','White');
   const config=await Card.getStubConfig(hass);assert.deepEqual(config,{entry_id:'selected-entry'});
   const editor=Object.create(Editor.prototype);editor.render=()=>{};editor.setConfig({type:'custom:vestahome-board-card',...config});editor.hass=hass;
@@ -1196,7 +1196,7 @@ test('Startup default is used only without an explicit or active target; missing
   try{
     for(const [explicit,active,preferred,expected] of [[null,null,'board-b','board-b'],['board-a',null,'board-b','board-a'],[null,'board-a','board-b','board-a'],[null,null,'removed',null]]){
       const w=workspace(),connected=[];let finish='Black';w.entryId=active;w.config=explicit?{entry_id:explicit}:null;w.isConnected=true;w.loadGeneration=0;
-      w._hass={connection:{},user:{id:'startup',is_admin:true},callWS:async()=>({logical_values:['Blank','A'],glyphs:{A:'A'},boards:[{entry_id:'board-a',name:'A'},{entry_id:'board-b',name:'B',appearance:'White'}],preferred_entry_id:preferred})};
+      w._hass={connection:{},user:{id:'startup',is_admin:true},callWS:async()=>({logical_values:['Blank','A'],glyphs:{A:'A'},boards:[{entry_id:'board-a',product:'Flagship',name:'A'},{entry_id:'board-b',product:'Flagship',name:'B',appearance:'White'}],preferred_entry_id:preferred})};
       w.session={connect:async(_hass,id)=>connected.push(id),disconnect(){},setNotice(text,error=false){this.notice=text;this.noticeIsError=error;}};w.name={textContent:''};w.build=()=>{};w.startCurrentMotion=()=>{};w.stopCurrentMotion=()=>{};w.stopPreview=()=>{};w.update=()=>{};
       w.editorDrafts=new EditorDrafts(()=>w._hass,w.draft);
       w.selectedBoard=new SelectedBoardSession(w);

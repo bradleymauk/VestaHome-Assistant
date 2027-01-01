@@ -1,7 +1,6 @@
 import {ROTATION_LABELS,rotationCategoryDeleteHelp} from './board-labels.js';
 import {libraryError} from './library-client.js';
-import {validateRotation} from './rotation-definition.js';
-import {readRotationPreviewPage} from './rotation-preview-reader.js';
+import {readRotationPreviewPage,validateRotationPreview} from './rotation-preview-reader.js';
 import {libraryMoveFloor,onlyLibraryMovesSince,peerGenerationGap} from './library-move-projection.js';
 export const rotationCategoryDisplayName=row=>row.parent===null?ROTATION_LABELS.DefaultCategory:row.name;
 export const rotationDisplayCategories=rows=>rows.map(row=>row.parent===null?{...row,name:rotationCategoryDisplayName(row)}:row);
@@ -148,10 +147,8 @@ export async function readRotationReview(client,check,policy,read){
     const previews=await readRotationPreviewPage(request,generation,items.entries,check,(value,row)=>{
       if(!value||seen.has(row.id)||!validGeneration(row.revision)||row.revision==='0'
         ||typeof row.name!=='string'||!row.name||row.name.length>80
-        ||value.id!==row.id||value.revision!==row.revision||value.category_id!==row.category_id
-        ||value.name!==row.name||value.trashed!==trashed||value.private!==row.private
-        ||value.can_edit!==row.can_edit)throw stale();
-      validateRotation(value.definition,client.values,product);
+        ||value.name!==row.name||value.private!==row.private)throw stale();
+      validateRotationPreview(value,row,client.values,product,stale,trashed);
       seen.add(row.id);
     },stale);
     for(const row of items.entries){

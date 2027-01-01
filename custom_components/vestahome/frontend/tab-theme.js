@@ -40,6 +40,8 @@ export function installTabNavigation(root,selector,selected,label,panelFor=null,
 
 // Shared tab presentation; owning panels retain only container/layout rules.
 export const tabThemeStyles = `
+  :host{--vh-tab-content-gap:10px;}
+  .settings-layout [data-board-tabs]{margin-block-end:var(--vh-tab-content-gap);}
   .sharing-tabs>button{border:0;border-bottom:2px solid transparent;background:transparent;color:var(--vh-text-secondary);padding:10px 0;}
   .sharing-tabs>button[aria-selected="true"]{border-bottom-color:var(--vh-text-accent);color:var(--vh-text-accent);}
   .guide-tabs button{width:100%;min-height:36px;justify-content:flex-start;text-align:left;font-size:12px;padding:8px 12px;border:1px solid transparent;border-radius:6px;color:var(--vh-text-primary);background:transparent}

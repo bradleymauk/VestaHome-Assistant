@@ -28,6 +28,7 @@ from custom_components.vestahome.schedule_rows import RECEIPT_LIMIT
 from custom_components.vestahome.schedule_store import ScheduleStore
 from custom_components.vestahome.schedule_wire import dispatch
 from tests.note_history_fixture import bind_seeded_note_partition
+from tests.schedule_due_fixture import target_change
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 from tests.test_note_playground import ACTOR, frame_with
 from tests.test_scheduling import NOW, definition, original_reference, request
@@ -107,7 +108,8 @@ class ScheduleReservationTests(unittest.IsolatedAsyncioTestCase):
                 NOW,
                 "UTC",
             )
-            await note.change_schedule(
+            await target_change(
+                note,
                 0,
                 "create",
                 NOW,
@@ -126,7 +128,8 @@ class ScheduleReservationTests(unittest.IsolatedAsyncioTestCase):
         revision = (await note.schedules())["revision"]
         operation = ACTOR, str(uuid4())
         board = partial(
-            note.change_schedule,
+            target_change,
+            note,
             revision,
             action,
             NOW,
@@ -135,7 +138,7 @@ class ScheduleReservationTests(unittest.IsolatedAsyncioTestCase):
             local=SLOT,
             repeat="once",
             timezone="UTC",
-            proposed=frame_with("A") if action == "create" else None,
+            proposed=frame_with("A"),
         )
         payload = request(before, action, id=rotation_id)
         if action == "resume":
@@ -262,7 +265,8 @@ class ScheduleReservationTests(unittest.IsolatedAsyncioTestCase):
 
         for fields in (definition(), rotation_fields()):
             state = await mutate(request(state, id=str(uuid4()), actor=ACTOR, definition=fields))
-        await note.change_schedule(
+        await target_change(
+            note,
             0,
             "create",
             NOW,
@@ -296,7 +300,7 @@ class ScheduleReservationTests(unittest.IsolatedAsyncioTestCase):
             await mutate(retime)
 
         board_id = str(uuid4())
-        change = partial(note.change_schedule, row_id=board_id, timezone="UTC", repeat="once")
+        change = partial(target_change, note, row_id=board_id, timezone="UTC", repeat="once")
         with count_decodes(unrelated) as added:
             result = await change(
                 1,
@@ -380,7 +384,8 @@ class ScheduleReservationTests(unittest.IsolatedAsyncioTestCase):
 
         note = NotePlayground(adapter)
         operation = ACTOR, rotation["request_id"]
-        await note.change_schedule(
+        await target_change(
+            note,
             RECEIPT_LIMIT,
             "create",
             NOW,

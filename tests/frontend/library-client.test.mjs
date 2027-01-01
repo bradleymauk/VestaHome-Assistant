@@ -146,30 +146,39 @@ for(const product of [null,'Note'])test(`${product??'Flagship'} cannot adopt a s
   assert.equal(client.originalCollection,receipt.nonce);
 });
 
-for(const product of [null,'Note'])test(`${product??'Flagship'} Board metadata can arrive while an exact preview is held`,async()=>{
+for(const product of [null,'Note'])test(`${product??'Flagship'} Rotation and Board previews share admission while metadata proceeds`,async()=>{
   const client=new LibraryClient(new Set(['Blank']),product);
   const started=deferred(),release=deferred();
   const requests=[];
   client.connect({connection:{},async callWS(envelope){
     const {op}=JSON.parse(envelope.payload);requests.push(op);
-    if(op==='get_boards'){started.resolve();await release.promise;}
+    if(op==='rotation_get_batch'){started.resolve();await release.promise;}
     return {payload:JSON.stringify({version:2,result:{op}})};
   }});
   client.owned=true;
   let retired=false;
-  const preview=client.readRequest(product?{version:2,product,op:'get_boards'}:{op:'get_boards'},()=>{
+  const preview=client.readRequest({version:2,op:'rotation_get_batch',presentation:true},()=>{
     if(retired)throw libraryError('owned_cancelled');
   });
   await started.promise;
+  const next=client.readRequest(product?{version:2,product,op:'get_boards'}:{op:'get_boards'},()=>{});
   try{
-    const request=product?{version:2,product,op:'items'}:{op:'page_items'};
+    const request={op:'page_items',...(product?{product}:{})};
     const metadata=client.readRequest(request,()=>{});
-    assert.deepEqual(requests,['get_boards','items']);
+    assert.deepEqual(requests,['rotation_get_batch','items']);
     assert.deepEqual(await metadata,{op:'items'});
   }finally{
     retired=true;
     release.resolve();
     await assert.rejects(preview,{code:'owned_cancelled'});
+  }
+  assert.deepEqual(await next,{op:'get_boards'});
+  assert.deepEqual(requests,['rotation_get_batch','items','get_boards']);
+  for(const op of ['page_items','page_categories']){
+    client.readRequest=async()=>({status:'stale',product:product??'Flagship'});
+    await assert.rejects(client.page(op),{code:'stale_page'});
+    client.readRequest=async()=>({status:'stale',product:product?'Flagship':'Note'});
+    await assert.rejects(client.page(op),{code:'invalid_library_response'});
   }
 });
 
@@ -188,7 +197,7 @@ test('Product switch drains shared metadata without waiting for the other produc
   const preview=flagship.readRequest({op:'get_boards'},check);
   const previewRetired=assert.rejects(preview,{code:'owned_cancelled'});
   const outgoing=flagship.readRequest({op:'page_items'},check);
-  const replacement=note.readRequest({version:2,product:'Note',op:'items'},check);
+  const replacement=note.readRequest({product:'Note',op:'page_items'},check);
   try{
     assert.deepEqual(requests,[['get_boards',undefined],['items',undefined]]);
     flagship.cancelReads();
@@ -236,7 +245,7 @@ for(const product of [null,'Note']){
     const client=new LibraryClient(new Set(),product);
     client.owned=client.catalog=true;
     for(const [options,prefix] of [
-      [product?{include_originals:true}:{},'catalog-'],
+      [{users_only:false},'catalog-'],
       [{users_only:true,recent:true},'catalog-user-'],
       [{trashed:true,recent:true},product?'catalog-user-':'catalog-'],
     ]){
@@ -350,7 +359,7 @@ test('Note receives observed previews and a typed Rotation blank on the same sco
   client.product='Note';
   client.catalog=client.owned=true;
   const read=options=>client.boardObservationPage(null,observation,{recent:false,...options},()=>{});
-  const gallery=await read({previewCount:4,include_originals:true});
+  const gallery=await read({previewCount:4,usersOnly:false});
   assert.deepEqual(gallery.previews,[]);
   const sources=await read({rotationSources:true});
   const policy={...observation,generation:sources.generation};
@@ -367,10 +376,10 @@ test('Note receives observed previews and a typed Rotation blank on the same sco
   assert.deepEqual(sources.rotation_blank,{id:ROTATION_BLANK_ID,name:'blank',message:blankLibraryMessage('Note'),
     immutable:true,product:'Note',policy_revision:'2',generation:'9',excluded_source:null});
   const common={version:2,op:'items',product:'Note',category_id:null,trashed:false,include_categories:true,
-    limit:32,cursor:null,observation};
+    limit:32,presentation:true,observation};
   assert.deepEqual(calls.map(call=>JSON.parse(call.payload)),[
-    {...common,include_originals:true,include_permissions:true,preview_count:4},
-    {...common,rotation_sources:true},{version:2,op:'rotation_blank_source',collection:id,product:'Note'}]);
+    {...common,users_only:false,include_permissions:true,preview_count:4},
+    {...common,users_only:true,rotation_sources:true},{version:2,op:'rotation_blank_source',collection:id,product:'Note'}]);
 });
 test('The observed Note user catalog accepts its first preview without an original marker on the row',async()=>{
   const observation={collection:id,policy_revision:'2'},row={id,name:'Test',revision:'1',category_id:id};
@@ -650,7 +659,7 @@ test('Note Saved and Deleted forward recent order through first reads and contin
     await client.page('page_items',{trashed,recent:true});
     assert.equal(sent.recent,true);
     assert.equal(sent.include_details,true);
-    assert.equal(sent.cursor,null);
+    assert.equal(sent.cursor??null,null);
     await client.page('page_items',{trashed,recent:true,cursor});
     assert.deepEqual(sent.cursor,cursor);
     await assert.rejects(client.page('page_items',{trashed}),{code:'invalid_library_response'});
@@ -922,7 +931,7 @@ test('Reverse page requests and returned previous cursors retain strict generati
 test('Collection tail uses one reverse page request without inventing a cursor',async()=>{
   const {client,calls}=readHarness(()=>({generation:'9',entries:[],next_cursor:null,previous_cursor:null}));
   await client.page('page_items',{backwards:true,limit:32,category_id:id});
-  assert.deepEqual(JSON.parse(calls[0].payload),{version:2,op:'items',presentation:true,backwards:true,limit:32,category_id:id});
+  assert.deepEqual(JSON.parse(calls[0].payload),{version:2,op:'items',presentation:true,users_only:false,backwards:true,limit:32,category_id:id});
 });
 
 test('Saved details require canonical UTC and bounded category metadata without payloads',async()=>{

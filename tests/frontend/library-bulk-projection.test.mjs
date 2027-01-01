@@ -52,6 +52,15 @@ for(const count of [64,128,200])for(const action of ['delete','restore','purge']
   assert.equal(f.state.frames.filter(row=>row.op==='policy').length,(action==='purge'?3:2)*Math.ceil(count/64));
 });
 
+test('Projection checks the same captured client as the batch even when the panel has another client',async()=>{
+  const f=await bulkBoardFixture(128,{projection:true,product:'Note'});
+  f.api.capture={client:f.client};
+  f.api.client={ownedPolicy(){assert.fail('Used the panel client for the captured batch');}};
+  await f.recovery.executeOwnedBulk(f.capture,()=>{});
+  assert.equal(f.state.executes,2);
+  assert.equal(f.visible.size,1);
+});
+
 for(const mode of ['missing','permissions','original','scope'])test(`Projection ${mode} uses the full verified reader`,async()=>{
   const f=await bulkBoardFixture(128,{projection:true});
   if(mode==='missing')f.api.pageEntries.pop();
@@ -88,6 +97,6 @@ test('Projection does not resume unsubmitted batches after lost-reply recovery',
 test('A normal refresh without explicit permission flags cannot reuse authority',async()=>{
   const f=await bulkBoardFixture(64,{projection:true});
   for(const row of f.api.pageEntries)delete row.can_restore;
-  assert.equal(await verifiedBulkBoardProjection(f.api,f.capture.scope,f.capture.filters,f.capture.entries,'delete',()=>{}),null);
+  assert.equal(await verifiedBulkBoardProjection(f.client,f.api,f.capture.scope,f.capture.filters,f.capture.entries,'delete',()=>{}),null);
   assert.equal(f.state.frames.length,0);
 });

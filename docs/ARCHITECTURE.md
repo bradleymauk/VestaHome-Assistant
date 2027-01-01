@@ -236,7 +236,17 @@ the existing reservation with History. Activity and follow-up actions run
 after the confirmed commit. If completion cannot be confirmed, original lookup
 reads the exact outcome without sending again.
 
-The HA workspace has one `SelectedBoardSession`. Startup, picker changes,
+The capabilities command returns one ordered `boards` array. Each native entry
+declares its product. Deploy the frontend and command together. The snapshot
+Playground joins the displayed roster only from separately reviewed metadata
+or Current. Initial and retry discovery and Settings fallback use the same
+resolver. Explicit entries require an exact match. Schedule keeps its own
+execution IDs and eligibility checks when joining the visible roster.
+
+The editor, dashboard card and Rotation preview each bind a `BoardObservation`.
+Each binding owns its refresh, cancellation and retirement. The surfaces may
+observe different targets concurrently. The editor's `SelectedBoardSession`
+adds draft ownership to this lifecycle. Startup, picker changes,
 roster reconciliation, Settings reconnect and recovery use that selection.
 It binds the draft and retires the previous observation before switching.
 Both physical products and virtual Flagship share the workspace's one
@@ -245,8 +255,10 @@ snapshot read for that same selection. Only one transport observes Current
 at a time. The Note adapter projects typed frames and delivery-specific
 readback without owning a second stream or draft cache. Copy Live, manual
 refresh and pre-dispatch admission read the selected session.
+The editor captures the selected draft and delegates to `publishBoardDraft`
+for approval, pending state, dispatch and completion across both transports.
 The connected adapter prepares a permit and retains the original. The
-direct adapter uses the native publication command. Neither editor forces
+direct adapter uses the native publication command. Neither adapter forces
 a fresh provider read on acknowledgement. Opening observes cached status without
 interrupting provider readback. A send or pending readback blocks a new
 attempt even in a tab without an original. Uncertain delivery requires
@@ -278,6 +290,10 @@ rescheduled while preserving identity and content. Recurring missed snapshots
 cannot be edited, retimed or resumed. Automatic handoff carries only a
 `missed_snapshot` flag for this distinction and assigns a separate local
 series reference. Manual publication retains its own admission.
+The HA Schedule panel requests the authorized installation in one read.
+The response preserves the executor and target journals with their own
+generations. Ambiguous row identities invalidate the read. A row action
+keeps its reviewed journal even when the selected board changes.
 The HA browser and paired clients use one connected Schedule request owner for
 collection checks, reviewed edits, authority and conditional list responses.
 Both journals enter `ConnectedScheduleHost`, including target requests made

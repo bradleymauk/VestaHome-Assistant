@@ -3,7 +3,7 @@ import {noteBoardIdentity,noteSnapshotFrame,VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRT
 import {snapshotCheckpoint,validPublicationReceipt} from './board-publication.js';
 import {sha256} from './sha256.js';
 import {settleReviewedOriginal,readOriginalCheckpoint,requireOriginalCheckpoint,forgetOriginalCheckpoint} from './original-checkpoint.js';
-import {accessLost,captureCurrentAdmission,editorAvailable,dispatchReviewedBoard} from './session.js';
+import {accessLost,captureCurrentAdmission,editorAvailable,editorReadiness} from './session.js';
 
 // Match publication_originals.command_fingerprint for the direct Note route.
 // Current can verify the frame even after animation options have been discarded.
@@ -34,12 +34,27 @@ export class NotePlayground {
   get ready() {return this.canBrowse;}
   get canRefresh() {return this.canBrowse&&!this.pending;}
   get visibleSnapshot() {return this.canBrowse&&this.snapshot?.visible===true?this.snapshot:null;}
-  get currentFrame(){
-    const snapshot=this.visibleSnapshot;
-    return snapshot&&noteSnapshotFrame(snapshot.bits);
+  observationOptions(workspace,current){
+    return {
+      read:()=>{
+        let options;
+        try{options=workspace.readTransition?.();}catch{/* Observe through an unfinished tuning edit. */}
+        return current()&&this.refreshObserved(options);
+      },
+      invalidated:()=>current()&&this.invalidateObserved(),
+      blocked:()=>!current()||!this.canRefresh||Boolean(this.snapshotOriginal()),
+      closed:()=>current()&&this.retireCurrent(),
+    };
   }
 
-  captureAdmission(hass) {
+  get product(){return 'Note';}
+  get canSend(){return editorReadiness(null,this).publish;}
+  get pendingPublication(){return this.snapshotOriginal();}
+  set busy(value){this.pending=this.publishing=value;}
+  setNotice(text){this.notice=text;}
+  directFailure(){this.notice='The Note publication could not be prepared.';}
+
+  captureAdmission(hass=this.getHass()) {
     const admitted=captureCurrentAdmission(this,hass,this.getHass);
     return ()=>this.canBrowse&&admitted();
   }
@@ -109,35 +124,18 @@ export class NotePlayground {
     }
   }
 
-  dispatchVirtual(frame,options,revision) {
+  dispatchDirect(frame,options) {
+    const revision=this.snapshot.revision;
     const user=this.getHass().user.id;
     const message=JSON.stringify(frame);
     const original=directNoteOriginal(frame,message,options,revision);
-    try{requireOriginalCheckpoint(snapshotCheckpoint(user),original);}
-    catch(error){this.notice=error.message;this.changed();return false;}
+    requireOriginalCheckpoint(snapshotCheckpoint(user),original);
     this.originals.set(user,original);
     return this.request('send',{operation:original.operation,revision:original.revision,message,...options},original,null,false,{options,bits:frame.bits.flat()});
   }
 
   executeSnapshot(original,execute,owner,frame,options){
     return this.request('send',null,original,null,false,{options,bits:frame.bits.flat()},owner,execute);
-  }
-
-  async sendSnapshot(options,{reviewCurrent,confirm,prepare},revision){
-    const generation=this.generation;
-    const draft=this.draft,frame=draft.message();
-    this.pending=this.publishing=true;
-    try{
-      return await dispatchReviewedBoard({draft,frame,options,changed:()=>this.changed(),
-        admitted:reviewCurrent,prepare,confirm,beforeDispatch:()=>this.changed(),
-        dispatch:permit=>permit?permit.execute():this.dispatchVirtual(frame,options,revision),
-      });
-    }catch(error){
-      if(reviewCurrent())this.notice=error?.code==='checkpoint_unavailable'?error.message:'The Note publication could not be prepared.';
-      return false;
-    }finally{
-      if(generation===this.generation){this.pending=this.publishing=false;this.changed();}
-    }
   }
 
   settleOriginal(user,original,reply){
@@ -164,14 +162,15 @@ export class NotePlayground {
     const hass=this.getHass(),generation=this.generation,user=hass.user.id,admitted=this.captureAdmission(hass);
     const current=()=>admitted()&&(!original?.collection||Boolean(owner?.current()));
     const observation=this.observationRevision;
-    this.pending=true;
-    this.publishing=type==='send';
+    const reading=type==='current';
+    if(reading)this.pending=true;
     if(!preserveNotice)this.notice='';
     // Publish raised its pending state before final review. Do not run UI
     // callbacks between recording the original checkpoint and dispatch.
-    if(!this.publishing)this.changed();
+    if(reading)this.changed();
     try {
       if(!current())return false;
+      let recovered;
       const connected=Boolean(original?.collection);
       let reply,submitted;
       if(connected){
@@ -197,8 +196,8 @@ export class NotePlayground {
                 return fresh?.visible&&fresh.revision===snapshot.revision&&snapshot.bits.every((bit,i)=>bit===fresh.bits[i]);
               }};
           };
-          const settled=await this.publication.recover(original,{current,observe,confirmMissing,notify:notice=>{this.notice=notice;}});
-          if(settled&&!rechecked)reply=undefined;
+          recovered=await this.publication.recover(this,original,{current,observe,confirmMissing});
+          if(recovered&&!rechecked)reply=undefined;
         }
         if(!current())return false;
         reply??=await readCurrentNote(hass);
@@ -262,7 +261,7 @@ export class NotePlayground {
             }});
         }
       }
-      return true;
+      return submitted??recovered??true;
     } catch (error) {
       if(!current())return false;
       this.currentReadFailed=true;
@@ -276,8 +275,7 @@ export class NotePlayground {
     } finally {
       if(generation===this.generation&&this.active){
         if(!current())this.snapshot=undefined;
-        this.pending=this.publishing=false;
-        this.changed();
+        if(reading){this.pending=false;this.changed();}
       }
     }
   }

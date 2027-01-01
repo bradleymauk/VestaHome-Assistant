@@ -135,8 +135,10 @@ class InstalledCatalogWireTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertIsNotNone(page["next_cursor"])
         self.mutate("hide_original", identity=CANDLE, revision="1", generation=self.generation())
         hidden = self.read("get", identity=CANDLE)
-        with self.assertRaisesRegex(LibraryError, "stale_page"):
-            self.read("items", presentation=True, cursor=page["next_cursor"])
+        self.assertEqual(
+            self.read("items", presentation=True, cursor=page["next_cursor"]),
+            {"status": "stale", "product": "Flagship"},
+        )
         before = self.path.read_bytes()
         with patch.object(LibraryRecords, "item", side_effect=AssertionError("Frame read")):
             counts = self.read("categories", presentation=True)["counts"]

@@ -28,7 +28,7 @@ test('Owned reads opt into projected v2 pages and block legacy wire writes befor
   const {client,calls}=fixture(()=>({version:2,result:{generation:'1',entries:[entry],next_cursor:null}}));
   await client.status();assert.equal(client.owned,true);
   assert.equal((await client.page('page_items')).entries[0].name,'Public board');
-  assert.deepEqual(JSON.parse(calls[1].payload),{version:2,op:'items',presentation:true});
+  assert.deepEqual(JSON.parse(calls[1].payload),{version:2,op:'items',presentation:true,users_only:false});
   await assert.rejects(client.transport('request',{op:'prepare',command:'set_privacy',arguments:{identity:id,revision:'1',private:true}}),{code:'owned_read_only'});
   assert.equal(calls.length,2);assert.equal(client.pending,null);
   assert.deepEqual(ownedLibraryRead({op:'get_original',identity:id}),{version:2,op:'get',identity:id,presentation:true});

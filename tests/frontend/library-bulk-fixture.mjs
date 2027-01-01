@@ -18,7 +18,7 @@ export async function bulkBoardFixture(count,{dropAt=0,action='delete',projectio
     if(request.op==='policy')result={collection,generation:String(state.generation),policy_revision:state.revision,group:null,role:null,aliases:{}};
     else if(request.op==='items'){
       const all=state.entries.filter(row=>(row.deleted_utc!=null)===request.trashed),start=request.cursor?all.findIndex(row=>row.id===request.cursor.identity)+1:0,rows=all.slice(start,start+request.limit);
-      const note=product==='Note',kind=(note?!request.include_originals:request.users_only)?'catalog-user-items':'catalog-items';
+      const note=product==='Note',kind=request.users_only?'catalog-user-items':'catalog-items';
       const scope=[kind+(request.recent?'-recent':''),category,request.trashed,product??'Flagship'];
       result={generation:String(state.generation),entries:note?rows.map(({ownership,...entry})=>({...entry,private:ownership.private})):rows,...(note?{product,policy_revision:state.revision}:{}),
         next_cursor:start+rows.length<all.length?{collection_id:collection,generation:String(state.generation),position:String(start+rows.length),identity:rows.at(-1).id,scope}:null};

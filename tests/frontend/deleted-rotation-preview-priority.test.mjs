@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withRecordDom,recordNode} from './record-test-dom.mjs';
-import {deletedFixture,deletedFlush} from './deleted-rotation-fixture.mjs';
+import {deletedFixture,deletedFlush,holdRotationPreview} from './deleted-rotation-fixture.mjs';
 import {libraryError} from '../../custom_components/vestahome/frontend/library-client.js';
 import {LibraryBulkDiagnostic} from '../../custom_components/vestahome/frontend/library-bulk-diagnostic.js';
 
@@ -147,7 +147,7 @@ test('Saved and Deleted preview reads leave selection/actions enabled and yield 
     const preview=view.loadWindow(24);await entered.promise;
     assert.equal(owner.working,false);assert.equal(view.rows.values().next().value.choice.disabled,false);
     const foreground=owner.run(owner.library,async check=>{await client.ownedPolicy();check();done=true;});
-    await deletedFlush();assert.equal(done,false);release.resolve();await foreground;
+    await deletedFlush();assert.equal(done,true);release.resolve();await foreground;
     const operations=state.requests.map(request=>request.op);
     assert.equal(done,true);assert.equal(operations[0],'rotation_get_batch');assert.equal(operations[1],'policy');
     await preview;assert.equal(owner.invalidations,0);assert.equal(owner.client.pending,null);
@@ -197,12 +197,11 @@ test('A foreground restore overtakes preview batches and retains receipt recover
 });
 
 test('A preview queued behind another exchange is retired before foreground dispatch, without an extra preview call',()=>fixture(async({view,owner,state,client})=>{
-  const entered=deferred(),release=deferred();let held=false;
-  state.hook=async request=>{if(request.op==='policy'&&!held){held=true;entered.resolve();await release.promise;}};
-  const carrier=client.ownedPolicy();await entered.promise;const preview=view.loadWindow(24);
+  const {drained,release}=await holdRotationPreview(client,state);
+  const preview=view.loadWindow(24);
   const foreground=owner.run(owner.library,async check=>{await client.ownedPolicy();check();});
-  release.resolve();await carrier;await foreground;
-  assert.equal(state.requests.slice(0,2).every(request=>request.op==='policy'),true);
+  release();await drained;await foreground;
+  assert.deepEqual(state.requests.slice(0,2).map(request=>request.op),['rotation_get_batch','policy']);
   await preview;assert.equal(owner.invalidations,0);
 }));
 

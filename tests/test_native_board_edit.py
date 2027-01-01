@@ -41,6 +41,7 @@ from custom_components.vestahome.playground_presentation import AssistantPlaygro
 from custom_components.vestahome.schedule_runtime import ScheduleRuntime
 from custom_components.vestahome.schedule_store import ScheduleStore
 from custom_components.vestahome.shared_board_application import PENDING
+from tests.schedule_due_fixture import target_change
 from tests.test_physical_import import PhysicalImportFixture
 from tests.test_scheduling import NOW, definition, request
 
@@ -462,7 +463,8 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
         await self.prepare_both_native_playgrounds()
         self.forbid_collection_policy()
         note = self.library.note_playground
-        await note.change_schedule(
+        await target_change(
+            note,
             0,
             "create",
             NOW,
@@ -1000,7 +1002,8 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
             with self.assertRaisesRegex(LibraryError, "publication_target_unavailable"):
                 await pending
         self.assertEqual((await note_row())["appearance"], "White")
-        await note.change_schedule(
+        await target_change(
+            note,
             0,
             "create",
             NOW,
@@ -1101,8 +1104,8 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
         self.assertIsNone((await self.worker(self.native_store.load)).preferred)
         paused = await note.schedules()
         self.assertEqual(paused["entries"][0]["state"], "paused")
-        resumed = await note.change_schedule(
-            paused["revision"], "resume", NOW, row_id=paused["entries"][0]["id"]
+        resumed = await target_change(
+            note, paused["revision"], "resume", NOW, row_id=paused["entries"][0]["id"]
         )
         self.assertEqual(resumed["entries"][0]["state"], "active")
 

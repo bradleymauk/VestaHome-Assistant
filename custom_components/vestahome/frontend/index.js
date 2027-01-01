@@ -1,7 +1,6 @@
 import { EDIT_TEXT, COLUMNS, CELL_COUNT, transitionIntensity, boardTransitionOptions, applicationPreviewTimeline, PreviewPlayer } from './editor.js';
 import {showCapturedReview} from './dialog-chrome.js';
 import {VestaHomeView,setText} from './board-view.js';
-import {boardFeedback} from './board-feedback.js';
 import {SelectedBoardSession,inlineScheduleReady,canPublishEditor,publishEditorDraft} from './session.js';
 import './dashboard-card.js';
 import {actionIcon} from './action-icons.js';
@@ -17,7 +16,7 @@ import {LiveBoardFavorite} from './live-board-favorite.js';
 import {authorBadge,ASSISTANT_AUTHOR} from './author-badge.js';
 import {WorkspaceErrorOverlay} from './workspace-error.js';
 import {EditorDrafts,retainReconnectDraft,discardReconnectDraft} from './reconnect-draft.js';
-import {boardDisplayName,boardIdentity,installBoardTargetPicker,selectedWorkspaceTarget,workspaceTargets} from './board-identity.js';
+import {boardDisplayName,boardIdentity,installBoardTargetPicker,selectedWorkspaceTarget,workspaceTarget,workspaceTargets} from './board-identity.js';
 import {selectEditorFallback} from './workspace-startup-recovery.js';
 import {brandMark} from './brand-mark.js';
 import {ThemedTitles} from './themed-tooltip.js';
@@ -173,12 +172,6 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.update();
   }
   get specialBit(){return this.draft?.product==='Note'?'Heart':super.specialBit;}
-  applyBoardAppearance(){
-    if(!this.selectedBoard?.snapshotTransport){super.applyBoardAppearance();return;}
-    const {appearance}=this.selectedBoard.target;
-    if(this.getAttribute('finish')!==appearance)this.setAttribute('finish',appearance);
-    if(this.getAttribute('special-bit')!=='Heart')this.setAttribute('special-bit','Heart');
-  }
   async publishDraft(){
     try{
       this.error.textContent='';
@@ -228,7 +221,7 @@ class VestaHomeWorkspace extends VestaHomeView {
       return;
     }
     this.editorFallback=null;
-    const entry=workspaceTargets(this,verifiedFallback).find(row=>row.entry_id===target);
+    const entry=workspaceTarget(this,target,null,verifiedFallback);
     if(!entry||!this.selectedBoard.canBrowse){this.syncEditorTarget();return;}
     if(this.selectedEditorId===target){this.syncEditorTarget();return;}
     return this.switchEditorBoard(entry);
@@ -305,26 +298,8 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.schedulePanel?.syncInlineMode?.();
     this.syncEditorTarget();
     this.syncLiveBoardConnectivity();
-    const bindingNotice=this.selectedBoard.publication?.needsBinding?'Add this board to the shared board registry to publish or schedule it.':'';
     const manage=this.shadowRoot.querySelector('[data-open-manage]'),disabled=!this.selectedBoard.canBrowse;
     if(manage&&manage.disabled!==disabled)manage.disabled=disabled;
-    const note=this.selectedBoard.activeAdapter;
-    if(!note){
-      if(bindingNotice)setText(this.health,bindingNotice);
-      return;
-    }
-    this.liveFavorite?.sync();
-    const snapshot=note.visibleSnapshot,transition=note.visualTransition;
-    this.currentVisual.accept(snapshot?.bits??Array(note.draft.cellCount).fill('Blank'),{
-      product:'Note',context:`Note:${note.generation}:${this.getAttribute('finish')}:${Boolean(snapshot)}`,
-      animate:transition?.snapshot===snapshot&&Boolean(transition?.options.strategy)&&!this.motionQuery?.matches,
-      order:this.capabilities.preview_order,finish:this.getAttribute('finish'),options:transition?.options,
-      speed:this.animationSpeed??4,useFlaps:this.animationEnabled!==false,
-    });
-    setText(this.health,note.snapshot?.visible===false?'This Note is hidden.':note.pending?'Checking Note…':
-      bindingNotice);
-    boardFeedback(this.notice,note.notice||'');this.notice.classList.add('notice');
-    this.updateLiveBoardAction();
   }
   syncLiveBoardConnectivity(){
     if(!this.current?.dataset)return;
@@ -557,7 +532,7 @@ class VestaHomeWorkspace extends VestaHomeView {
   }
   update() {
     this.selectedBoard?.restoreVisibleDraft?.();
-    if(!this.selectedBoard?.snapshotTransport)super.update();
+    super.update();
     this.libraryPanel?.rotation?.syncObservation?.();
     this.dashboardHandoff?.sync();
     this.syncWorkspaceError();

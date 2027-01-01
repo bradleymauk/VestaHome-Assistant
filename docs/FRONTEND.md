@@ -656,6 +656,13 @@ an admitted catalog at the verified generation. `rotation-lifecycle.js`
 binds each batch to its review and chooses the appropriate receipt delta.
 Both product views use `LibraryRecovery.recoverOriginal` to settle the
 interrupted batch once. A lost reply leaves later batches unsubmitted.
+The panel passes its live rows and page scope directly to `LibraryRecovery`.
+The client captured for the batch also verifies the projection. Check outcome
+and Review current Library keep the admitted client through adoption, even
+when a shared category receipt releases the catalog client. After reload
+the checkpoint has a review scope without the original row payload. Use
+that scope to refill the visible Rotation section without reading hidden
+Board pages. Recovered commands never resume dispatch.
 
 After a verified original rotation-delete receipt, RotationDraftRefresh's narrow
 detachment helper retires only the matching saved identity/revision link. Saved

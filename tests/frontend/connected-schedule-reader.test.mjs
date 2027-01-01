@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {ScheduleClient,connectedScheduleOwnership} from '../../custom_components/vestahome/frontend/schedule-panel.js';
 import {ConnectedScheduleReader,connectedScheduleRow} from '../../custom_components/vestahome/frontend/connected-schedule-reader.js';
-import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID} from '../../custom_components/vestahome/frontend/note-board-settings.js';
+import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_SCHEDULE_STORE_ID} from '../../custom_components/vestahome/frontend/note-board-settings.js';
 
 const collection='11111111-1111-4111-8111-111111111111',id='22222222-2222-4222-8222-222222222222';
 const message=()=>({version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))});
@@ -25,6 +25,30 @@ function fixture(redacted=false){
   }};
   const client=new ScheduleClient(()=>hass,new Set(['Blank']));return {state,hass,client,reader:client.reader};
 }
+
+test('One authorized installation read admits both journals together and refuses stale target generations',async()=>{
+  const {client,hass,state,reader}=fixture(true),call=hass.callWS;
+  const target={store_id:VIRTUAL_NOTE_SCHEDULE_STORE_ID,executor:VIRTUAL_NOTE_SCHEDULE_STORE_ID,collection,
+    targets:[],entries:[],generation:'4',time_zone:'UTC',state:'ready',policy_revision:state.revision};
+  hass.callWS=async request=>{
+    const reply=await call(request);
+    if(!request.payload||JSON.parse(request.payload).op!=='schedules')return reply;
+    assert.equal(JSON.parse(request.payload).installation,true);
+    return {payload:JSON.stringify({version:2,result:{installation:JSON.parse(reply.payload).result,target}})};
+  };
+  const page=await client.list({includeVirtual:true}),accepted=reader.scope;
+  assert.deepEqual(state.frames.map(frame=>frame.op),['policy','schedules','policy']);
+  assert.equal(page.entries[0].redacted,true);
+  assert.equal(page.rowScopes.get(id).store_id,id);
+  state.generation='2';
+  target.generation='3';
+  await assert.rejects(client.list({includeVirtual:true}),{code:'connected_schedule_read_superseded'});
+  assert.equal(reader.scope,accepted);
+  target.generation='5';
+  target.policy_revision='2';
+  await assert.rejects(client.list({includeVirtual:true}));
+  assert.equal(reader.scope,accepted);
+});
 
 test('Retained Schedule display checks the exact page and fresh policy without reading content',async()=>{
   const {client,state,hass}=fixture(),page=await client.list();

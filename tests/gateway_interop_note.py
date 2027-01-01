@@ -13,7 +13,7 @@ from custom_components.vestahome.library_installation import InstallationReposit
 from custom_components.vestahome.note_history_store import open_installed_note
 from custom_components.vestahome.note_playground import TARGET_ID
 from custom_components.vestahome.schedule_store import ScheduleStore
-from tests.schedule_due_fixture import review_due
+from tests.schedule_due_fixture import review_due, target_change
 from tests.test_note_playground import frame_with
 
 START = datetime(2026, 12, 1, 12, tzinfo=UTC)
@@ -265,7 +265,8 @@ async def step(peer, operation):
             ("2026-12-01T12:01", "once", frame_with("Red")),
             ("2026-12-01T12:02", "daily", frame_with("Blue")),
         ):
-            current = await note.change_schedule(
+            current = await target_change(
+                note,
                 current["revision"],
                 "create",
                 START,
@@ -288,13 +289,13 @@ async def step(peer, operation):
         if any(row["target"] != TARGET_ID for row in current["entries"]):
             raise AssertionError("A captured target was changed while hidden.")
         try:
-            await note.change_schedule(current["revision"], "resume", REOPEN, row_id=once)
+            await target_change(note, current["revision"], "resume", REOPEN, row_id=once)
         except ScheduleError as error:
             if error.code != "note_schedule_future_required":
                 raise
         else:
             raise AssertionError("An expired one-time occurrence was accepted.")
-        await note.change_schedule(current["revision"], "resume", REOPEN, row_id=daily)
+        await target_change(note, current["revision"], "resume", REOPEN, row_id=daily)
         await review_due(note, REOPEN, started=REOPEN)
     elif operation == "note-schedule-due":
         due = REOPEN.replace(minute=2)
@@ -303,7 +304,8 @@ async def step(peer, operation):
         await review_due(note, due, started=REOPEN)
         if await note.schedules() != current or (await note.read())[0] != frame_with("Blue"):
             raise AssertionError("A settled occurrence was applied again.")
-        await note.change_schedule(
+        await target_change(
+            note,
             current["revision"],
             "create",
             due,
@@ -317,8 +319,13 @@ async def step(peer, operation):
         terminal = await note.schedules()
         missed = next(row["id"] for row in terminal["entries"] if row["state"] == "missed")
         try:
-            await note.change_schedule(
-                terminal["revision"], "resume", overdue, row_id=missed, local="2026-12-02T12:06"
+            await target_change(
+                note,
+                terminal["revision"],
+                "resume",
+                overdue,
+                row_id=missed,
+                local="2026-12-02T12:06",
             )
         except ScheduleError as error:
             if error.code != "note_schedule_not_paused":

@@ -636,9 +636,12 @@ test('Missing and ambiguous imported rooms use the existing dropdown without a s
     const {panel}=fixture();const rooms=incoming==='Living room'?[{area_id:'living',name:'Living room'},{area_id:'other',name:'Living room'}]:[{area_id:'living',name:'Living room'}];
     panel.adopt(boardManagementSnapshot(snapshot({areas:rooms})));const actions=panel.native;actions.hass=panel.workspace.hass;
     actions.show({type:'form',flow_id:'room-import',step_id:'board',data_schema:[{name:'board_id',default:'SYNTHETIC'},{name:'origin',default:'http://synthetic.invalid'},{name:'api_key',default:'synthetic-key'},{name:'enablement_token',default:'synthetic-token'}],description_placeholders:{address_checked_origin:'http://synthetic.invalid',import_ready:'true',import_location:incoming}},null);
-    await Promise.resolve();const review=actions.roomReview,area=actions.dialog.querySelectorAll('select')[0],verify=actions.dialog.querySelectorAll('button').find(button=>button.className==='primary');
-    assert.equal(review.host.tagName,'p');assert.equal(review.select,area);assert.equal(area.value,'');assert.equal(verify.disabled,true);assert.equal(panel.workspace.shadowRoot.querySelectorAll('dialog').length,1);
-    area.value=incoming==='Unknown room'?'':'living';area.emit('change');assert.equal(verify.disabled,false);assert.equal(actions.roomReview,null);assert.equal(review.host.removed,true);if(!area.value)assert.equal(actions.configurationMetadata().Location,'No Area');actions.close();
+    const area=actions.dialog.querySelectorAll('select')[0],verify=actions.dialog.querySelectorAll('button').find(button=>button.className==='primary');
+    const warning=area.parent.querySelectorAll('small').find(node=>node.id===area['aria-describedby']);
+    assert.equal(area.parent.querySelectorAll('p').length,0);
+    assert.equal(warning.textContent,`The imported location (${incoming}) does not match a Home Assistant room. Select a room or No room to continue.`);
+    assert.equal(warning.hidden,false);assert.equal(area.value,'');assert.equal(verify.disabled,true);assert.equal(panel.workspace.shadowRoot.querySelectorAll('dialog').length,1);
+    area.value=incoming==='Unknown room'?'':'living';area.emit('change');assert.equal(verify.disabled,false);assert.equal(warning.hidden,true);if(!area.value)assert.equal(actions.configurationMetadata().Location,'No Area');actions.close();
   }
 }));
 
@@ -646,9 +649,9 @@ test('Explicit No room works without rooms; obsolete inline changes cannot admit
   for(const mode of ['empty','obsolete']){
     const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot({areas:mode==='empty'?[]:[{area_id:'living',name:'Living room'}]})));const actions=panel.native,calls=[];actions.hass=panel.workspace.hass;actions.hass.callApi=async(...args)=>calls.push(args);
     actions.show({type:'form',flow_id:'held-room',step_id:'board',data_schema:[{name:'board_id',default:'SYNTHETIC'},{name:'origin',default:'http://synthetic.invalid'},{name:'api_key',default:'synthetic-key'},{name:'enablement_token',default:'synthetic-token'}],description_placeholders:{address_checked_origin:'http://synthetic.invalid',import_ready:'true',import_location:'Missing room'}},null);
-    await Promise.resolve();const review=actions.roomReview,credentials=[...actions.secretFields],verify=actions.dialog.querySelectorAll('button').find(button=>button.className==='primary');
-    if(mode==='empty'){assert.equal(verify.disabled,true);assert.ok(review.host.textContent.includes(T.reconcileRoomEmpty));review.select.value='';review.select.emit('change');assert.equal(verify.disabled,false);}else{panel.snapshot={...panel.snapshot};review.select.value='living';review.select.emit('change');assert.equal(verify.disabled,true);assert.deepEqual(calls,[]);}
-    actions.close();assert.equal(actions.roomReview,null);assert.equal(review.host.removed,true);assert.ok(credentials.every(field=>field.value===''));assert.deepEqual(calls,[['DELETE','config/config_entries/flow/held-room']]);
+    const dialog=actions.dialog,area=dialog.querySelectorAll('select')[0],credentials=[...actions.secretFields],verify=dialog.querySelectorAll('button').find(button=>button.className==='primary');
+    if(mode==='empty'){assert.equal(verify.disabled,true);assert.equal(area.parent.querySelectorAll('p').length,0);area.value='';area.emit('change');assert.equal(verify.disabled,false);}else{panel.snapshot={...panel.snapshot};area.value='living';area.emit('change');assert.equal(verify.disabled,true);assert.deepEqual(calls,[]);}
+    actions.close();assert.equal(dialog.removed,true);assert.ok(credentials.every(field=>field.value===''));assert.deepEqual(calls,[['DELETE','config/config_entries/flow/held-room']]);
   }
 }));
 
@@ -664,14 +667,15 @@ test('Physical import sends the explicit No room choice and retains it after a v
     };
     actions.show({...form,data_schema:[...form.data_schema,{name:'api_key',default:'synthetic-key'},{name:'enablement_token',default:'synthetic-token'}]},null);
     const verify=()=>actions.dialog.querySelectorAll('button').find(button=>button.className==='primary');
-    const area=actions.roomReview.select;
+    const area=actions.dialog.querySelectorAll('select')[0];
+    assert.equal(area.parent.querySelectorAll('small')[0].textContent,'The imported location (Missing room) does not match a Home Assistant room. Select a room or No room to continue.');
     assert.equal(verify().disabled,true);
     area.value='';area.emit('change');
     assert.equal(verify().disabled,false);
     await verify().onclick();
     assert.equal(calls[0][2].area_id,'');
     assert.equal(calls[0][2].area_reviewed,true);
-    assert.equal(actions.roomReview,null);
+    assert.equal(actions.dialog.querySelectorAll('select')[0]['aria-invalid'],'false');
     assert.equal(actions.configurationMetadata().Location,'No Area');
     assert.ok(actions.secretFields.every(field=>field.value===''));
     actions.close();

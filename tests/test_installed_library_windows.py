@@ -38,12 +38,23 @@ class InstalledLibraryWindowTests(ConnectedLibraryFixture, unittest.TestCase):
         ][0][0]
 
     def read(self, product, op="items", *, combined=False, **query):
-        scope = (
-            product | ({"include_originals": True} if combined else {})
-            if product
-            else {"presentation": True, "users_only": not combined}
+        return self.request(
+            "alice", op, presentation=True, users_only=not combined, **product, **query
         )
-        return self.request("alice", op, **scope, **query)
+
+    def test_restricted_scope_defaults_and_rejected_aliases(self):
+        self.board({"product": "Note"}, "Private sample", actor="bob")
+        self.assertEqual(self.request("alice", "items", product="Note")["entries"], [])
+        for product in PRODUCTS:
+            for op in ("items", "categories"):
+                for flag in ("presentation", "users_only"):
+                    with self.assertRaisesRegex(LibraryError, "invalid_page"):
+                        self.request("alice", op, **product, **{flag: 1})
+                with self.assertRaisesRegex(LibraryError, "invalid_library_request"):
+                    self.request("alice", op, **product, include_originals=True)
+        for view in ("recent", "trashed"):
+            with self.assertRaisesRegex(LibraryError, "invalid_page"):
+                self.read({"product": "Note"}, combined=True, **{view: True})
 
     def test_saved_and_combined_windows_round_trip_without_frames_or_writes(self):
         for product in PRODUCTS:
@@ -139,6 +150,8 @@ class InstalledLibraryWindowTests(ConnectedLibraryFixture, unittest.TestCase):
                 for invalid in (0, 65, True):
                     with self.assertRaisesRegex(LibraryError, "invalid_page"):
                         self.read(product, limit=invalid)
+                with self.assertRaisesRegex(LibraryError, "invalid_page"):
+                    self.read(product, cursor=anchor, include_categories=True)
                 with self.assertRaisesRegex(LibraryError, "invalid_library_request"):
                     self.read(product, "categories", backwards=True)
                 self.assertEqual(self.path.read_bytes(), before)
@@ -148,14 +161,10 @@ class InstalledLibraryWindowTests(ConnectedLibraryFixture, unittest.TestCase):
                     ("items", {"cursor": first["next_cursor"]}),
                     ("categories", {"cursor": category}),
                 ):
-                    if product:
-                        self.assertEqual(
-                            self.read(product, op, **options),
-                            {"product": "Note", "status": "stale"},
-                        )
-                    else:
-                        with self.assertRaisesRegex(LibraryError, "stale_page"):
-                            self.read(product, op, **options)
+                    self.assertEqual(
+                        self.read(product, op, **options),
+                        {"product": product.get("product", "Flagship"), "status": "stale"},
+                    )
 
     def test_embedded_category_rail_uses_the_admitted_product_and_original_scope(self):
         visible = [self.board(product, "Visible sample") for product in PRODUCTS]

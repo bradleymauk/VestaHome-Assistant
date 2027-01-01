@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withRecordDom,recordNode} from './record-test-dom.mjs';
-import {deletedFixture,deletedFlush} from './deleted-rotation-fixture.mjs';
+import {deletedFixture,deletedFlush,holdRotationPreview} from './deleted-rotation-fixture.mjs';
 import {RotationBrowser} from '../../custom_components/vestahome/frontend/rotation-browser.js';
 import {RotationEditor} from '../../custom_components/vestahome/frontend/rotation-editor.js';
 import {RotationNavigation} from '../../custom_components/vestahome/frontend/rotation-navigation.js';
@@ -108,11 +108,10 @@ test('A held scroll extension retains current rows and coalesces repeated bounda
 }));
 
 test('A queued Browse read retires before dispatch and background work defers behind foreground mutations',()=>fixture(async({editor,browser,owner,state,client})=>{
-  const entered=deferred(),release=deferred();let held=false;
-  state.hook=async request=>{if(request.op==='policy'&&!held){held=true;entered.resolve();await release.promise;}};
-  const admitted=client.ownedPolicy();await entered.promise;browser.offset=20;const preview=editor.browse({reset:false});
-  const foreground=owner.run(owner.library,async check=>{const row=await client.transport('request',{version:2,op:'rotation_metadata',collection:state.collection,identity:state.entries[0].id});check();assert.equal(row.id,state.entries[0].id);});release.resolve();await admitted;await foreground;
-  assert.deepEqual(state.requests.slice(0,2).map(request=>request.op),['policy','rotation_metadata']);await preview;
+  const {drained,release}=await holdRotationPreview(client,state);
+  browser.offset=20;const preview=editor.browse({reset:false});
+  const foreground=owner.run(owner.library,async check=>{const row=await client.transport('request',{version:2,op:'rotation_metadata',collection:state.collection,identity:state.entries[0].id});check();assert.equal(row.id,state.entries[0].id);});release();await drained;await foreground;
+  assert.deepEqual(state.requests.slice(0,2).map(request=>request.op),['rotation_get_batch','rotation_metadata']);await preview;
   state.requests.length=0;const queue=owner.getCarouselMutations();queue.active={id:'board'};queue.pending.push({});browser.offset=40;editor.browse({reset:false});browser.offset=60;editor.browse({reset:false});await deletedFlush();assert.equal(state.requests.length,0);
   owner.carouselMutations.active=null;owner.carouselMutations.pending=[];browser.sync();await browser.previewTask;assert.equal(browser.offset,60);assert.equal(browser.records.size,20);
 }));

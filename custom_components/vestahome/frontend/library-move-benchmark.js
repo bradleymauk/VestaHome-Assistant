@@ -27,7 +27,7 @@ export class LibraryMoveBenchmark{
     const p=this.panel,e=p.rotation;
     if(p.view!=='boards')return null;
     if(e?.active){
-      if(!e.rotationsNav?.open||e.showDeleted||!e.browser?.authorized())return null;
+      if(!e.rotationsNav?.open||!e.browser?.authorized())return null;
       return {kind:'rotation',scope:e.scope,epoch:e.epoch,category:e.navigation.selected,
         categories:e.navigation.categories,rows:[...e.browser.records.values()].filter(row=>e.browser.canQueue(row,'move'))};
     }

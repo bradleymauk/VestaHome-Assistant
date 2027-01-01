@@ -7,7 +7,7 @@ export class RotationBrowseMenu{
   constructor(browser){this.browser=browser;}
   valid(target){
     const browser=this.browser,editor=browser.editor,owner=editor.owner,nav=editor.navigation;
-    return !!target&&owner.workspace.isConnected&&owner.library.open&&!editor.showDeleted&&!editor.pending
+    return !!target&&owner.workspace.isConnected&&owner.library.open&&!editor.pending
       &&browser.epoch===target.epoch&&editor.epoch===target.editorEpoch&&owner.librarySession===target.session
       &&nav.collection===target.collection&&nav.generation===target.generation&&nav.policyRevision===target.policyRevision
       &&target.record?.revision===target.revision&&target.record?.category_id===target.category

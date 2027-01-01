@@ -1,7 +1,6 @@
 import {libraryRecoveryClient} from './record-read-scope.js';
 import {dialogChrome,confirmDialogOnEnter} from './dialog-chrome.js';
 import {BOARD_LABELS,UI_LABELS,OVERWRITE_PREVIOUS_CONTENTS,savedBoardDeletePrompt,permanentBoardDeletePrompt,permanentRotationDeletePrompt} from './board-labels.js';
-import {libraryError} from './library-client.js';
 import {ownsPreparedReview} from './owned-library-writer.js';
 
 export function unknownLibraryOriginal(client){
@@ -105,18 +104,7 @@ export function installOwnedLibraryWrites(panel){
     const shared=review.categories.length?' and shared categories for both Note and Flagship':'';
     return show(`Review ${count} currently visible ${kind}${shared}. The original outcome remains unknown. Acknowledge only after reviewing the current Library. This will not resend the action.`,null,null,true,review);
   };
-  const reviewCurrent=host=>panel.run(host,async valid=>{
-    const view=panel.view,scope=panel.pageScope,client=panel.client;
-    const current=()=>{
-      valid();
-      if(host===panel.library&&(view!==panel.view||scope!==panel.pageScope||client!==panel.client))
-        throw libraryError('owned_cancelled');
-    };
-    const original=await libraryRecoveryClient(panel).ownedWriter.reviewAndRecoverOriginal({admitted:current,confirm:confirmLibraryReview});
-    current();
-    if(original?.status==='committed')await panel.confirmRecovered(host,original,valid);
-    else if(original)q(host,'[data-status]').textContent='';
-  });
+  const reviewCurrent=host=>panel.reconcileDialog(host,confirmLibraryReview);
   const reviewButtons=[];
   for(const host of [panel.save,panel.overwrite,panel.library,panel.purge,panel.edit,panel.categoryCreate,panel.categoryEdit,panel.categoryDelete]){
     const button=document.createElement('button');button.type='button';button.textContent='review current Library';button.dataset.ownedAcknowledge='';q(host,'.outcome').append(button);reviewButtons.push(button);

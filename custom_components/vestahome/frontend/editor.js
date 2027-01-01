@@ -209,6 +209,8 @@ export class CurrentVisual {
   }
 }
 
+const allowedBit=(value,values,product)=>typeof value==='string'&&values.has(value)&&!(product==='Note'&&value==='Degree');
+
 export function validateMessage(message, values, product = 'Flagship') {
   const note = product === 'Note';
   const rows = note ? NOTE_ROWS : ROWS;
@@ -218,7 +220,7 @@ export function validateMessage(message, values, product = 'Flagship') {
       message.version !== 1 || message.rows !== rows || message.columns !== columns ||
       !Array.isArray(message.bits) || message.bits.length !== rows ||
       message.bits.some(row => !Array.isArray(row) || row.length !== columns ||
-        row.some(value => typeof value !== 'string' || !values.has(value) || note && value === 'Degree'))) {
+        row.some(value => !allowedBit(value,values,product)))) {
     throw new Error('Invalid logical board.');
   }
   return message.bits.flat();
@@ -270,7 +272,8 @@ function expandBoardPaletteRuns(packed, count, invalid) {
 // Both native and revisioned boards build their draft from the same frame alphabet.
 export function editorGlyphs({glyphs,logical_values},product){
   if(product!=='Note')return glyphs;
-  const supported=Object.entries(glyphs).filter(([,value])=>value!=='Degree'&&logical_values.includes(value));
+  const values=new Set(logical_values);
+  const supported=Object.entries(glyphs).filter(([,value])=>allowedBit(value,values,product));
   return {...Object.fromEntries(supported),'♥':'Heart'};
 }
 
@@ -306,8 +309,8 @@ export class Draft {
   paste(text,values) {
     if(typeof text!=='string'||text.length>8192) throw new Error(EDIT_TEXT.invalidClipboard);
     if(!text.trimStart().startsWith('{')) {
-      if(this.product==='Note'&&text.trim().toLowerCase()==='degree')throw new Error(EDIT_TEXT.invalidClipboard);
       const logical=[...values].find(value=>value.toLowerCase()===text.trim().toLowerCase());
+      if(logical!==undefined&&!allowedBit(logical,values,this.product))throw new Error(EDIT_TEXT.invalidClipboard);
       if(logical!==undefined){const count=this.indices().length;this.fill(logical);return {count,value:logical};}
       if(this.product==='Note')this.pasteNoteText(text,values);
       else this.write(text);
@@ -315,7 +318,7 @@ export class Draft {
     }
     let document;
     try {document=selectionDocument(text);} catch {throw new Error(EDIT_TEXT.invalidClipboard);}
-    if(document.version!==1||!Number.isInteger(document.rows)||document.rows<1||document.rows>this.rows||!Number.isInteger(document.columns)||document.columns<1||document.columns>this.columns||!Array.isArray(document.bits)||document.bits.length!==document.rows||document.bits.some(row=>!Array.isArray(row)||row.length!==document.columns||row.some(value=>typeof value!=='string'||!values.has(value)))) throw new Error(EDIT_TEXT.invalidClipboard);
+    if(document.version!==1||!Number.isInteger(document.rows)||document.rows<1||document.rows>this.rows||!Number.isInteger(document.columns)||document.columns<1||document.columns>this.columns||!Array.isArray(document.bits)||document.bits.length!==document.rows||document.bits.some(row=>!Array.isArray(row)||row.length!==document.columns||row.some(value=>!allowedBit(value,values,this.product)))) throw new Error(EDIT_TEXT.invalidClipboard);
     // WPF pastes a block at the active corner, not the rectangle's minimum bounds.
     const first=Math.min(this.caret,this.cellCount-1),row=Math.floor(first/this.columns),column=first%this.columns;
     if(row+document.rows>this.rows||column+document.columns>this.columns) throw new Error(EDIT_TEXT.pasteOverflow);
@@ -334,7 +337,7 @@ export class Draft {
     for(const [line,content] of lines.entries()){
       for(const [offset,glyph] of content.entries()){
         const bit=glyph==='♥'?'Heart':glyph===' '?'Blank':Object.hasOwn(this.glyphs,glyph)?this.glyphs[glyph]:null;
-        if(!values.has(bit)||bit==='Degree')throw new Error(invalid);
+        if(!allowedBit(bit,values,this.product))throw new Error(invalid);
         updated[(row+line)*this.columns+column+offset]=bit;
       }
     }

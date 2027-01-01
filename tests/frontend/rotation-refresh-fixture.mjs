@@ -42,7 +42,7 @@ export async function refreshFixture({browsing=false,active=true}={}){
   const state={generation:'2',revision:'7',collection,requests:[],savedRevision:'1',savedPrivate:false,sourceMode:'public',sourceGate:null,hook:null,boards:[{entry_id:'native-playground',name:'Playground',shared_board:refreshId(200)}]};
   const client=new LibraryClient(new Set(['Blank','White']));
   client.connect({user:browserUser(),connection:observationConnection(),async callWS(command){
-    if(command.type==='vestahome/capabilities')return {boards:structuredClone(state.boards)};
+    if(command.type==='vestahome/capabilities')return {boards:structuredClone(state.boards).map(row=>({product:'Flagship',...row}))};
     if(command.action!=='request')return {state:'ready',error:null,catalog:true,connected:true};
     const request=JSON.parse(command.payload);state.requests.push(request);await state.hook?.(request);
     let result;

@@ -4,6 +4,7 @@ import {LibraryClient} from '../../custom_components/vestahome/frontend/library-
 import {VIRTUAL_NOTE_PLAYBACK_TARGET_ID} from '../../custom_components/vestahome/frontend/note-board-settings.js';
 import {RotationEditor} from '../../custom_components/vestahome/frontend/rotation-editor.js';
 import {RotationTargetPreview} from '../../custom_components/vestahome/frontend/rotation-target-preview.js';
+import {SelectedBoardSession} from '../../custom_components/vestahome/frontend/session.js';
 import {CAPTURED_BOARD_SOURCE_ID} from '../../custom_components/vestahome/frontend/rotation-blank-source.js';
 
 const collection='10000000-1111-4111-8111-111111111111',board='20000000-1111-4111-8111-111111111111';
@@ -160,7 +161,9 @@ for(const product of ['Note','Flagship'])test(`A direct ${product} uses captured
   editor.owner.client={product};
   editor.owner.library={open:true};
   Object.assign(editor.owner.workspace,{entryId:target.entry_id,capabilities:{boards:[target]},
-    values:new Set(['Blank']),draft:{message:()=>frame},selectedBoard:{readiness:{ready:true}},session:{ready:true,entryId:target.entry_id,state:{current:frame}}});
+    values:new Set(['Blank']),draft:{message:()=>frame},session:{ready:true,entryId:target.entry_id,canSend:true,state:{current:frame}}});
+  editor.owner.workspace.selectedBoard=new SelectedBoardSession(editor.owner.workspace);
+  editor.owner.workspace.selectedBoard.bound=target;
   editor.target.value=target.entry_id;
   editor.targetPreview=Object.assign(Object.create(RotationTargetPreview.prototype),{editor,updateVisual(){}});
   editor.targetPreview.update();

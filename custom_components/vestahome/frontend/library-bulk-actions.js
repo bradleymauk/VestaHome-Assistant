@@ -291,7 +291,7 @@ export async function selectLibraryCategory({
 
 // Initial consent and every subsequent batch require the same projection proof.
 export async function verifyBoardSelection(client,surface,scope,filters,entries,action,valid,policy){
-  if(surface&&await verifiedBulkBoardProjection(surface,scope,filters,entries,action,valid,policy))return;
+  if(surface&&await verifiedBulkBoardProjection(client,surface,scope,filters,entries,action,valid,policy))return;
   const rows=await readBulkBoardSelection(client,scope,filters,valid,policy,entries);
   verifyBulkBoardTargets(rows,entries,action);
 }
@@ -312,7 +312,7 @@ function verifyBulkBoardTargets(rows,expected,command){
 // Only the current admitted UI projection qualifies. A fresh global generation
 // proves unchanged remaining revisions after our verified target-only delta.
 // Ordinary page refreshes lack permission flags and require a verified read.
-export async function verifiedBulkBoardProjection(api,scope,filters,expected,command,check,livePolicy){
+export async function verifiedBulkBoardProjection(client,api,scope,filters,expected,command,check,livePolicy){
   const page=api.pageEntries,context=api.pageScope;
   if(!context?.authority||!Array.isArray(page)||expected.some(row=>row.is_original===true)
     ||context.authority.collection!==scope.collection||context.authority.policy_revision!==scope.policyRevision||context.generation!==scope.generation
@@ -320,7 +320,7 @@ export async function verifiedBulkBoardProjection(api,scope,filters,expected,com
     ||Boolean(context.recent)!==Boolean(filters.recent)||Boolean(context.users_only)!==Boolean(filters.users_only))return null;
   const rows=new Map(page.map(row=>[row.id,row]));
   if(rows.size!==page.length||expected.some(row=>!rows.has(row.id)||rows.get(row.id).is_original!==false||!hasBoardLifecyclePermissions(rows.get(row.id))))return null;
-  const policy=livePolicy??bulkScope(await api.client.ownedPolicy(false,check,'validation-policy'));check();
+  const policy=livePolicy??bulkScope(await client.ownedPolicy(false,check,'validation-policy'));check();
   if(!sameAuthority(policy,scope))throw libraryError('connected_unauthorized');
   if(policy.generation!==scope.generation)throw libraryError('stale_generation');
   if(api.pageEntries!==page||api.pageScope!==context)throw libraryError('owned_cancelled');

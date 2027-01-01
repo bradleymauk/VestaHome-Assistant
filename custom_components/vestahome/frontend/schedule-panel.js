@@ -24,7 +24,7 @@ import {SharedQuietHoursClient,QUIET_TEXT as Q} from './shared-quiet-hours-clien
 import {reviewScheduleQuietHours} from './quiet-schedule-review.js';
 import {observeQuietly} from './quiet-observation.js';
 import {watchRefresh} from './refresh-subscription.js';
-import {boardDisplayName,installBoardTargetPicker,selectedWorkspaceTarget,virtualNoteTarget,workspaceTargets} from './board-identity.js';
+import {boardDisplayName,installBoardTargetPicker,selectedWorkspaceTarget,virtualNoteTarget,workspaceTargets,visibleConfiguredTargets,resolveRosterTarget} from './board-identity.js';
 import {captureBrowserAuthority,recordReadCurrent,retainRecordPreview,retainRecordSelection,sameBrowserAuthority} from './record-read-scope.js';
 import {sha256} from './sha256.js';
 import {scheduleCalendar} from './schedule-calendar.js';
@@ -51,33 +51,33 @@ export function scheduleRecovery(client,scope){
 function sharedScheduleTarget(page,identity,workspace){
   const target=page.targets?.find(board=>board.id===identity);
   if(identity===VIRTUAL_NOTE_PLAYBACK_TARGET_ID){
-    const board=virtualNoteTarget(workspace,target??(page.note_rotation_available?{}:null));
-    return board&&{...board,id:identity,special_bit:'Heart'};
+    return noteScheduleTargets(workspace,target??(page.note_rotation_available?{}:null),identity)[0];
   }
   if(!target)return;
-  const native=workspaceTargets(workspace).find(row=>row.shared_board===identity||row.entry_id===identity);
+  const native=resolveRosterTarget(workspaceTargets(workspace),identity,null,row=>row.shared_board??row.entry_id);
   return native?{...native,...target,entry_id:native.entry_id}:target;
 }
-const nativeScheduleBoards=workspace=>workspaceTargets(workspace).filter(row=>row.entry_id!==VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
 function noteScheduleTargets(workspace,verified,id=VIRTUAL_NOTE_WORKSPACE_TARGET_ID){
-  const board=verified&&virtualNoteTarget(workspace,verified);
+  const board=(verified||id===VIRTUAL_NOTE_PLAYBACK_TARGET_ID)&&virtualNoteTarget(workspace,verified);
   return board?[{...board,id,special_bit:'Heart'}]:[];
 }
 const scheduleTarget=(page,id,workspace)=>page?.connected||page?.note
-  ?sharedScheduleTarget(page,id,workspace):nativeScheduleBoards(workspace).find(board=>board.entry_id===id);
-const scheduleRowScope=(page,id)=>page?.virtualPage?.entries.some(row=>row.id===id)
-  ?page.virtualPage:page?.installationPage??page;
+  ?sharedScheduleTarget(page,id,workspace):id&&resolveRosterTarget(visibleConfiguredTargets(workspace.capabilities),id);
+const scheduleRowScope=(page,id)=>page?.rowScopes?.get(id)??page;
 const sameScheduleScope=(page,first,second)=>scheduleRowScope(page,first)===scheduleRowScope(page,second);
 const mixedScheduleRefresh=Object.freeze(['schedules','note_schedules']);
 
-export function combineSchedules(virtualPage,installationPage){
-  if(virtualPage.collection!==undefined)
-    require(installationPage.connected&&installationPage.collection===virtualPage.collection
-      &&installationPage.policy_revision===virtualPage.policy_revision);
-
-  const other=installationPage.entries??[],ids=new Set(virtualPage.entries.map(row=>row.id));
-  require(other.every(row=>!ids.has(row.id)));
-  return {...installationPage,entries:[...virtualPage.entries,...other],virtualPage,installationPage};
+// Index each row once by its reviewed journal. A missing or duplicate identity
+// must never send an action to the other writer.
+export function scheduleProjection(executor,target){
+  require(target.collection===executor.collection&&target.policy_revision===executor.policy_revision);
+  const journals={[installation]:executor,[virtualBoard]:target},rowScopes=new Map(),entries=[];
+  for(const page of Object.values(journals))for(const row of page.entries??[]){
+    require(!rowScopes.has(row.id));
+    rowScopes.set(row.id,page);
+    entries.push(row);
+  }
+  return {...executor,entries,journals,rowScopes};
 }
 const isNoteBoard=message=>message?.kind==='board'&&message.product==='Note';
 
@@ -94,7 +94,7 @@ function scheduleChoices(workspace,page,definition,op='edit'){
     if(!page.connected||message&&!isNoteRotation(message))return [];
     if(!message)return canTargetVirtualRotation(page,'retime',definition)?[sharedScheduleTarget(page,id,workspace)].filter(Boolean):[];
   }
-  const native=nativeScheduleBoards(workspace);
+  const native=visibleConfiguredTargets(workspace.capabilities);
   const origin=page.connected?page.targets?.find(row=>row.id===id):native.find(row=>row.entry_id===id);
   if(!message&&!origin)return [];
   const product=message?(isNoteBoard(message)||isNoteRotation(message)?'Note':'Flagship'):origin.product??'Flagship';
@@ -264,7 +264,8 @@ export class ScheduleClient {
     const hass=this.getHass();if(this.busy||!hass?.callWS||hass.connection?.connected===false)throw fail('schedules_unavailable');this.busy=true;const generation=this.generation,onLost=()=>this.generation++;hass.connection.addEventListener?.('disconnected',onLost);
     try{const value=await exchangeSchedulePayload(hass,{type:'vestahome/schedules',payload:JSON.stringify(payload)},
       ()=>current()&&generation===this.generation&&sameBrowserAuthority(hass,this.getHass()),
-      {limit:payload.op==='original'?2048:256*1024,error:()=>fail('schedules_unavailable')});
+      {limit:payload.op==='original'?2048:payload.installation?512*1024:256*1024,error:()=>fail('schedules_unavailable')});
+      if(payload.installation)return this.installationPage(schedulePage(value.installation),value.target);
       if(payload.op==='get'){
         require(value.store_id===payload.store_id&&value.generation===payload.generation&&value.entry?.id===payload.id);
         const {message,options}=value.entry;
@@ -297,31 +298,38 @@ export class ScheduleClient {
     try{status=await hass.callWS({type:'vestahome/library',action:'status'});}
     finally{read.check();}
     if(usesSharedScheduleExecution(status)===true)this.connected=true;else require(!this.connected);
-    // Both journals must come from the same status check and read lifetime.
-    let virtual;
-    if(journal===virtualBoard||includeVirtual){
-      try{
-        const page=this.readNotePage(this.connected
-          ?await this.reader.readVirtualNoteList(read)
-          :await this.exchangeNoteSchedule({op:'list'},read.check));
-        read.check();
-        virtual=this.admitSchedulePage(page);
-        if(journal===virtualBoard)return virtual;
-      }finally{read.check();}
-    }
-    const page=this.connected?await this.reader.readList(read):await this.request({op:'list'},{current:read.check});
+    try{
+      if(journal===virtualBoard)return this.admitSchedulePage(await this.readTarget(read,this.connected));
+      const page=this.connected
+        ?await this.reader.readList(read,includeVirtual?this.installationPage.bind(this):null)
+        :await this.request(includeVirtual?{op:'list',installation:true}:{op:'list'},{current:read.check});
+      read.check();
+      if(!this.connected)this.admitSchedulePage(page);
+      if(page.journals)this.admitSchedulePage(page.journals[virtualBoard]);
+      return page;
+    }finally{read.check();}
+  }
+  installationPage(executor,reply){
+    return scheduleProjection(executor,this.checkSchedulePage(this.readNotePage(reply)));
+  }
+  async readTarget(read,connected){
+    const page=this.readNotePage(connected?await this.reader.readVirtualNoteList(read)
+      :await this.exchangeNoteSchedule({op:'list'},read.check));
     read.check();
-    const general=this.connected?page:this.admitSchedulePage(page);
-    return virtual?combineSchedules(virtual,general):general;
+    return page;
   }
   currentScheduleScope(page){
     const scope=this.admittedPages.get(pageJournal(page));
     return scope?.generation===this.generation&&scope.authority(this.getHass())?scope:null;
   }
-  admitSchedulePage(page){
+  checkSchedulePage(page){
     const prior=this.currentScheduleScope(page)?.page;
     if(page.state==='ready'&&prior&&prior.collection===page.collection)
       requireScheduleGeneration(page,prior,prior.policy_revision===page.policy_revision);
+    return page;
+  }
+  admitSchedulePage(page){
+    this.checkSchedulePage(page);
     const scope={authority:captureBrowserAuthority(this.getHass()),generation:this.generation,
       page:{store_id:page.store_id,generation:page.generation,collection:page.collection,policy_revision:page.policy_revision}};
     this.admittedPages.set(pageJournal(page),scope);
@@ -459,10 +467,7 @@ export class ScheduleClient {
     // A native original remains actor-bound after provisioning. Only the
     // replacement list moves to the newly authoritative shared policy.
     const read=this.reader.startList(current),provisioned=this.connected&&original.collection===undefined;
-    const page=this.readNotePage(original.collection||provisioned
-      ?await this.reader.readVirtualNoteList(read)
-      :await this.exchangeNoteSchedule({op:'list'},read.check));
-    read.check();
+    const page=await this.readTarget(read,original.collection||provisioned);
     if(!provisioned&&page.collection!==original.collection||reply?.policy_revision!==undefined&&reply.policy_revision!==page.policy_revision)
       throw pendingScheduleOriginal();
     const committed=this.matchesReceipt(reply,original)&&page.generation>=Number(reply.generation??reply.revision);
@@ -661,18 +666,18 @@ export class SchedulePanel {
   async reconcileScheduleOriginal(reviewed=null,recovery=this.recovery){
     const current=this.scheduleReadCurrent();
     if(!recovery||this.schedulePending!==recovery.original)throw pendingScheduleOriginal();
-    const rowPage=recovery.journal===virtualBoard?'virtualPage':'installationPage';
-    const result=await this.client.reconcile({...recovery,current,reviewed:reviewed?.[rowPage]??reviewed});
+    const result=await this.client.reconcile({...recovery,current,reviewed:reviewed?.journals?.[recovery.journal]??reviewed});
     return this.readScheduleResult(result,current);
   }
   // A write returns one journal. Always rebuild a mixed view through the same
   // installation read. Keep the exact reviewed journal for recovery.
   async readScheduleResult(result,current){
-    if(!result||!current()||!this.includeVirtual&&!this.page?.virtualPage)return result;
+    if(!result||!current()||!this.includeVirtual&&!this.page?.journals)return result;
     const combined=await this.readSchedulePage(undefined,current);
     if(!combined||!current())return null;
     if(result.originalMissing){
-      const owning=pageJournal(result)===virtualBoard?combined.virtualPage:combined.installationPage;
+      const owning=combined.journals?.[pageJournal(result)];
+      require(owning);
       require(owning.store_id===result.store_id&&owning.generation===result.generation
         &&owning.collection===result.collection&&owning.policy_revision===result.policy_revision);
       owning.originalMissing=combined.originalMissing=result.originalMissing;
@@ -704,7 +709,7 @@ export class SchedulePanel {
       this.capturedPreview?.replaceChildren();
     }
     this.readFailed=!this.schedulePending;
-    if(retireEditor||this.client.connected||this.page?.virtualPage){this.page=null;this.clearScheduleRows();}
+    if(retireEditor||this.client.connected||this.page?.journals){this.page=null;this.clearScheduleRows();}
     if(this.client.connected)this.client.reader.clear();
     const text=this.client.connected?'Shared schedules are unavailable on this connection. Retry after reconnecting.':this.schedulePending?'The original action is unresolved. Check it before another change. Never repeat a physical publication blindly.':ERRORS[error.code]||'Schedules unavailable. Retry to reload.';
     boardFeedback(this.q('[data-status]'),text,'error');this.edit.querySelector('[data-error]').textContent=text;
@@ -729,7 +734,7 @@ export class SchedulePanel {
     if(this.scheduledMode)this.workspace.update();
   }
   observe(){
-    if(this.scheduleObservationBlocked()||this.observation||(!this.page?.connected&&!this.page?.note&&!this.page?.virtualPage)||!this.workspace.isConnected)return;
+    if(this.scheduleObservationBlocked()||this.observation||(!this.page?.connected&&!this.page?.note&&!this.page?.journals)||!this.workspace.isConnected)return;
     const page=this.page,selected=this.selectedId;
     // The native list request itself holds client.busy. Only check that lock
     // on admission, or the observer rejects its own reply on every refresh.
@@ -789,7 +794,7 @@ export class SchedulePanel {
       const stillDisplayed=()=>current()&&this.page===retained;
       if(error.code==='connected_schedule_read_superseded'&&!error.olderGeneration)throw error;
       if(retained&&stillDisplayed()&&!scheduleAccessLossCodes.has(error.code)){
-        const scopes=retained.virtualPage?[retained.virtualPage,retained.installationPage]:[retained];
+        const scopes=retained.journals?Object.values(retained.journals):[retained];
         const verified=(await Promise.all(scopes.map(scope=>this.client.verifyScheduleDisplay?.(scope,stillDisplayed).catch(()=>false)))).every(Boolean);
         if(verified&&stillDisplayed())throw fail(retainedScheduleReadCode);
       }
@@ -896,11 +901,11 @@ export class SchedulePanel {
   adopt(page){
     // ISO wall times belong to the scheduled zone. Only a dual-scope page
     // needs an identity tie-break because it has no common ledger order.
-    page=chronologicalPage(page,(a,b)=>a.local<b.local?-1:a.local>b.local?1:page.virtualPage?a.id.localeCompare(b.id):0);
+    page=chronologicalPage(page,(a,b)=>a.local<b.local?-1:a.local>b.local?1:page.journals?a.id.localeCompare(b.id):0);
     if(this.readFailed&&this.edit.open)this.edit.querySelector('[data-error]').textContent='';
     this.readFailed=false;
     this.connectedWatch?.resume();
-    const virtualPage=page.virtualPage;
+    const virtualPage=page.journals?.[virtualBoard];
     const context=JSON.stringify([page.note,page.connected,page.collection,page.store_id,page.executor,page.policy_revision,
       virtualPage?.connected,virtualPage?.store_id,virtualPage?.policy_revision,this.epoch,this.client.generation]);
     const scoped=Boolean(page.connected||page.note||virtualPage);
@@ -960,7 +965,7 @@ export class SchedulePanel {
     }
     if(scoped){
       this.syncConnected();
-      const scope=page.virtualPage?mixedScheduleRefresh:page.note?'note_schedules':'schedules';
+      const scope=page.journals?mixedScheduleRefresh:page.note?'note_schedules':'schedules';
       if(this.scheduleWatchScope&&this.scheduleWatchScope!==scope){this.connectedWatch?.stop();this.connectedWatch=null;}
       this.scheduleWatchScope=scope;
       this.connectedWatch??=watchRefresh(this.workspace,{scope,

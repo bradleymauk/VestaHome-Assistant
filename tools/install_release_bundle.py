@@ -41,7 +41,7 @@ def checked_path(root, relative):
     return path
 
 
-def replace_file(target, source, expected, previous):
+def replace_file(target, source, expected, previous, *, before_rename=None):
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = tempfile.NamedTemporaryFile(
         dir=target.parent, prefix=".vestahome-install-", suffix=".tmp", delete=False
@@ -56,6 +56,9 @@ def replace_file(target, source, expected, previous):
             raise ValueError(f"Staged hash mismatch for {target.name}.")
         if file_hash(target) != previous:
             raise ValueError(f"Installed file changed after planning: {target.name}.")
+        if before_rename is not None:
+            # A share can lose both the rename reply and the first readback.
+            before_rename()
         try:
             os.replace(staged, target)
         except OSError:
@@ -65,7 +68,22 @@ def replace_file(target, source, expected, previous):
         staged.unlink(missing_ok=True)
 
 
-def deployment(manifest_path, target_root, evidence, *, apply=False):
+def check_inventory(root, directory, records):
+    """Reject unreviewed files. Never remove stale or interrupted transfers."""
+    for path in directory.iterdir():
+        if path.is_symlink() or path.is_junction():
+            raise ValueError("Unreviewed runtime redirection.")
+        if path.name == "__pycache__" and path.is_dir():
+            continue
+        if path.name == ".storage":
+            raise ValueError("Unexpected storage in the runtime directory.")
+        if path.is_dir():
+            check_inventory(root, path, records)
+        elif path.relative_to(root).as_posix() not in records:
+            raise ValueError("Unexpected runtime file or unfinished transfer.")
+
+
+def deployment(manifest_path, target_root, evidence, *, apply=False, reviewed=None):
     target_root = target_root.absolute()
     evidence = evidence.absolute()
     if (
@@ -123,18 +141,28 @@ def deployment(manifest_path, target_root, evidence, *, apply=False):
         changes = {path: row for path, row in records.items() if row["previous"] != row["sha256"]}
         report = {
             "sourceCommit": manifest["sourceCommit"],
+            "validationRun": manifest["validationRun"],
+            "archiveSha256": manifest["sha256"],
             "runtimeFiles": len(records),
             "transferBytes": sum(row["bytes"] for row in changes.values()),
             "largestTemporaryBytes": max((row["bytes"] for row in changes.values()), default=0),
             "shareAvailableBytesAtPlan": shutil.disk_usage(target_root).free,
             "changes": changes,
         }
+        if reviewed is not None:
+            # Free space may fluctuate. Pin provenance, candidate and the installed baseline.
+            if not isinstance(reviewed, dict) or any(
+                reviewed.get(key) != report[key]
+                for key in ("sourceCommit", "validationRun", "archiveSha256", "changes")
+            ):
+                raise ValueError("The reviewed bundle or installation has changed.")
+            check_inventory(target_root, target_root, records)
         if apply:
-            install(bundle, target_root, evidence, report, records)
+            install(bundle, target_root, evidence, report, records, strict=reviewed is not None)
         return report
 
 
-def install(bundle, root, evidence, report, records):
+def install(bundle, root, evidence, report, records, *, strict):
     changes = report["changes"]
     evidence.mkdir(parents=True, exist_ok=False)
     (evidence / "plan.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -146,35 +174,52 @@ def install(bundle, root, evidence, report, records):
             shutil.copyfile(target, backup)
             if file_hash(backup) != row["previous"]:
                 raise ValueError(f"Local backup hash mismatch: {relative}.")
-    applied = []
+    attempted = {}
     try:
         for relative, row in changes.items():
             target = checked_path(root, relative)
             with bundle.open(PREFIX + relative) as source:
-                replace_file(target, source, row["sha256"], row["previous"])
-            applied.append(relative)
+                replace_file(
+                    target,
+                    source,
+                    row["sha256"],
+                    row["previous"],
+                    before_rename=lambda key=relative, value=row: attempted.update({key: value}),
+                )
         for relative, row in records.items():
             if file_hash(checked_path(root, relative)) != row["sha256"]:
                 raise ValueError(f"Installed hash mismatch: {relative}.")
+        if strict:
+            check_inventory(root, root, records)
     except (OSError, ValueError, zipfile.BadZipFile) as failure:
-        rollback_failures = []
-        for relative in reversed(applied):
-            row = changes[relative]
-            try:
-                target = checked_path(root, relative)
-                if row["previous"] is None:
-                    if file_hash(target) != row["sha256"]:
-                        raise ValueError("New file changed before rollback.")
-                    target.unlink()
-                else:
-                    with (evidence / "backup" / relative).open("rb") as source:
-                        replace_file(target, source, row["previous"], row["sha256"])
-            except OSError, ValueError:
-                rollback_failures.append(relative)
+        rollback_failures = restore_files(root, evidence, attempted)
         raise RuntimeError(
             f"Install failed ({failure}). "
             f"Rollback failures: {rollback_failures}. See {evidence / 'plan.json'} before restart."
         ) from failure
+
+
+def restore_files(root, evidence, changes):
+    """Restore only our own changes. Leave conflicts for review before restart."""
+    failures = []
+    for relative, row in reversed(changes.items()):
+        try:
+            target = checked_path(root, relative)
+            current = file_hash(target)
+            if current == row["previous"]:
+                continue
+            if current != row["sha256"]:
+                raise ValueError("Installed file changed before rollback.")
+            if row["previous"] is None:
+                target.unlink()
+            else:
+                with checked_path(evidence / "backup", relative).open("rb") as source:
+                    replace_file(target, source, row["previous"], current)
+            if file_hash(target) != row["previous"]:
+                raise ValueError("Restored hash mismatch.")
+        except OSError, ValueError:
+            failures.append(relative)
+    return failures
 
 
 def main():
@@ -182,9 +227,19 @@ def main():
     parser.add_argument("manifest", type=Path)
     parser.add_argument("target", type=Path)
     parser.add_argument("local_evidence", type=Path)
+    parser.add_argument(
+        "--reviewed-plan", type=Path, help="Require this dry-run JSON and no extras."
+    )
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
-    report = deployment(args.manifest, args.target, args.local_evidence, apply=args.apply)
+    reviewed = None
+    if args.reviewed_plan:
+        reviewed = json.loads(args.reviewed_plan.read_text(encoding="utf-8-sig"))
+        if not isinstance(reviewed, dict):
+            parser.error("Expected a reviewed dry-run report.")
+    report = deployment(
+        args.manifest, args.target, args.local_evidence, apply=args.apply, reviewed=reviewed
+    )
     print(json.dumps(report, indent=2))
 
 

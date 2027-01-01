@@ -23,7 +23,6 @@ from .domain.connected_scheduling import (
 from .domain.history import NOTE_HISTORY_TARGET, HistoryRecord, HistorySummary
 from .domain.library import LibraryError
 from .domain.message import NoteMessage, validate_board_frame
-from .domain.publication_content import encode as encode_publication
 from .domain.schedule_editor import edit_occurrences
 from .domain.scheduling import (
     ScheduleError,
@@ -258,28 +257,29 @@ class NotePlayground:
                 "frame": note_scheduling.board_frame(row).to_data(),
             }
 
-    async def change_schedule(
+    async def mutate_schedule(
         self,
-        revision,
-        action,
+        command,
         now,
+        timezone,
         *,
-        row_id=None,
-        row_ids=None,
-        local=None,
-        repeat=None,
-        timezone=None,
-        proposed=None,
         admission=None,
         operation=None,
         before_commit=None,
         access=None,
         authorize=None,
         snapshot=None,
-        confirmed=False,
         decorate=None,
     ):
         """Admit a typed edit under the same serialization as visibility and publication."""
+        action, row_id = command["op"], command.get("id")
+        revision = int(command["generation"])
+        parent = max(1, revision)
+        confirmed = command.get("confirmed", command.get("confirm", False))
+        if action in ("resume", "retime", "publish_now") and command["revision"] != parent:
+            raise ScheduleError("stale_schedules")
+        if any(item["revision"] != parent for item in command.get("entries", ())):
+            raise ScheduleError("stale_schedules")
         snapshot = snapshot or self._schedule_snapshot
         async with self._lock:
             (
@@ -333,11 +333,6 @@ class NotePlayground:
                     rows, frame, now, [(row, None, None)]
                 )
             else:
-                if action == "create":
-                    if type(proposed) is not NoteMessage:
-                        raise ScheduleError("invalid_note_schedule")
-                    if row_id is None:
-                        row_id = str(uuid4())
                 if access is not None:
                     if authorize is None or decorate is None:
                         raise ScheduleError("connected_policy_required")
@@ -345,33 +340,16 @@ class NotePlayground:
                 elif action in ("retime", "reauthorize"):
                     raise ScheduleError("invalid_schedule_request")
                 else:
+                    row_ids = {item["id"] for item in command.get("entries", ())}
                     for selected in rows:
-                        if selected["id"] == row_id or selected["id"] in (row_ids or ()):
+                        if selected["id"] == row_id or selected["id"] in row_ids:
                             require_change(None, selected, action)
 
-                fields = dict(
-                    target_id=VIRTUAL_NOTE_PLAYBACK_TARGET_ID,
-                    local=local,
-                    repeat=repeat,
-                    options={},
-                )
-                if proposed is not None:
-                    fields["message"] = encode_publication(proposed)
-                parent = max(1, revision)
-                command = dict(
-                    op=action,
-                    id=row_id,
-                    local=local,
-                    revision=parent,
-                    entries=[dict(id=key, revision=parent) for key in row_ids or ()],
-                    confirm=True,
-                )
                 updated, candidate = edit_occurrences(
                     rows,
                     command,
                     now,
                     timezone,
-                    fields=fields,
                     visible=lambda target: (
                         preferences["visible"] and target == VIRTUAL_NOTE_PLAYBACK_TARGET_ID
                     ),

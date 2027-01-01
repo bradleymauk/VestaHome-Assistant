@@ -29,7 +29,9 @@ from custom_components.vestahome.note_schedule_request import execute_note_sched
 from custom_components.vestahome.publication_author import ASSISTANT_ACTOR
 from custom_components.vestahome.schedule_wire import NativeSchedulePayload, encode
 from tests import test_scheduling as schedules
+from tests.schedule_due_fixture import target_change
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
+from tests.test_note_playground import MemoryStore
 
 
 def production_body(path, name, namespace):
@@ -129,6 +131,13 @@ class ScheduleAuthorityTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.worker(self.store.snapshot), state)
             self.target.readback_status = "matched"
             self.assertEqual((await submit(create))["entries"][0]["state"], "active")
+            owner.note_playground = NotePlayground(MemoryStore())
+            combined = await submit(dict(op="list", installation=True))
+            self.assertEqual(combined["installation"]["entries"][0]["id"], identity)
+            self.assertEqual(combined["target"]["entries"], [])
+            self.assertEqual(
+                await submit(dict(op="list", installation=1)), "invalid_schedule_request"
+            )
             await self.runtime.pause_for_visibility({"synthetic"})
             paused = await self.worker(self.store.snapshot)
             resume = schedules.request(
@@ -170,7 +179,8 @@ class ScheduleAuthorityTests(unittest.IsolatedAsyncioTestCase):
     async def check_note_authority(self, store, stage, change):
         now = datetime(2026, 12, 1, tzinfo=UTC)
         note = NotePlayground(store)
-        page = await note.change_schedule(
+        page = await target_change(
+            note,
             0,
             "create",
             now,

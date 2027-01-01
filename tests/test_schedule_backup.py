@@ -33,6 +33,7 @@ from custom_components.vestahome.note_playground import NotePlayground
 from custom_components.vestahome.publication_author import ASSISTANT_ACTOR, assistant_group
 from custom_components.vestahome.schedule_store import ScheduleStore
 from custom_components.vestahome.shared_settings_store import SharedSettingsStore
+from tests.schedule_due_fixture import target_change
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 from tests.test_scheduling import NOW, definition, request
 from tests.test_shared_settings import BOARD, ZONES, profile_state
@@ -125,7 +126,8 @@ class ScheduleBackupTests(unittest.TestCase):
         def change(action, access, local, row_id):
             nonlocal revision
             self.runner.run(
-                playground.change_schedule(
+                target_change(
+                    playground,
                     revision,
                     action,
                     NOW,
@@ -158,7 +160,8 @@ class ScheduleBackupTests(unittest.TestCase):
             change("create", creator, "2026-10-19T12:03", identity)
             # Only confirmed reauthorization makes the second computer a backup dependency.
             self.runner.run(
-                playground.change_schedule(
+                target_change(
+                    playground,
                     revision,
                     "reauthorize",
                     NOW,

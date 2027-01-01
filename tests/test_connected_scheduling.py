@@ -28,7 +28,7 @@ from custom_components.vestahome.schedule_wire import dispatch
 from custom_components.vestahome.shared_settings_host import SharedSettingsHost
 from custom_components.vestahome.shared_settings_store import SharedSettingsStore
 from tests.catalog_fixture import catalog_installation
-from tests.schedule_due_fixture import review_due
+from tests.schedule_due_fixture import review_due, target_change
 from tests.test_connected_library import ConnectedLibraryFixture, live
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 from tests.test_native_ha_features import NativeDeviceFixture
@@ -136,6 +136,29 @@ class ConnectedScheduleTests(
         note = self.library.note_playground = NotePlayground(TransactionalStore())
         return note
 
+    async def test_installation_list_is_one_controller_projection_with_distinct_journals(self):
+        note = self.install_virtual_note()
+        page = await target_change(
+            note,
+            0,
+            "create",
+            NOW,
+            local="2035-01-01T08:00",
+            repeat="once",
+            timezone="UTC",
+            proposed=frame_with("Heart"),
+        )
+        journals = await self.send("controller", "schedules", installation=True, timing_edits=1)
+        self.assertEqual(journals["installation"]["store_id"], self.snapshot["store_id"])
+        self.assertEqual(journals["target"]["store_id"], VIRTUAL_NOTE_SCHEDULE_STORE_ID)
+        self.assertEqual(journals["target"]["entries"][0]["id"], page["entries"][0]["id"])
+        self.assertNotIn("message", journals["target"]["entries"][0])
+        with self.assertRaisesRegex(ScheduleError, "connected_unauthorized"):
+            await self.send("alice", "schedules", installation=True)
+        for extra in (dict(product="Note"), dict(snapshot_tag=None)):
+            with self.assertRaisesRegex(LibraryError, "invalid_operation"):
+                await self.send("controller", "schedules", installation=True, **extra)
+
     async def test_replaced_playground_cannot_inherit_a_reviewed_destination(self):
         from custom_components.vestahome.execution_targets import review_schedule_write
 
@@ -241,7 +264,8 @@ class ConnectedScheduleTests(
                     definition=definition(local, target=target) | {"message": encode(frame)},
                 )
                 await self.worker(partial(store.mutate, change, NOW, "UTC"))
-            await note.change_schedule(
+            await target_change(
+                note,
                 (await note.schedules())["revision"],
                 "create",
                 NOW,

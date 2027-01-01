@@ -3,46 +3,40 @@ import {selectionPicker} from './area-picker.js';
 import {draftBinding,reconcileEditorDrafts} from './reconnect-draft.js';
 import {noteBoardIdentity,validBoardName,VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_STARTUP_ENTRY_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from './note-board-settings.js';
 
-// Only the wire has two native collections. Reject an ambiguous identity before
-// any consumer can bind it. The snapshot-only Playground is verified separately.
+// Native entries have one ordered roster. A snapshot-only target can only be
+// appended after its independent visibility proof, never by a capabilities row.
 export async function readBoardCapabilities(hass){
-  const {boards,note_boards:notes=[],...metadata}=await hass.callWS({type:'vestahome/capabilities'});
-  if(!Array.isArray(boards)||!Array.isArray(notes)||boards.length+notes.length>256)
-    throw new Error('Invalid board roster.');
-  const seen=new Set(),targets=[];
-  for(const [rows,product] of [[boards,'Flagship'],[notes,'Note']])for(const row of rows){
+  const value=await hass.callWS({type:'vestahome/capabilities'});
+  if(!Array.isArray(value.boards)||value.boards.length>256)throw new Error('Invalid board roster.');
+  const seen=new Set();
+  for(const row of value.boards){
     const id=row?.entry_id;
-    if(typeof id!=='string'||!id||seen.has(id)||id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID
-      ||(row.product??'Flagship')!==product||product==='Note'&&row.virtual)
+    if(typeof id!=='string'||!id||seen.has(id)||id===VIRTUAL_NOTE_WORKSPACE_TARGET_ID||id===VIRTUAL_NOTE_STARTUP_ENTRY_ID
+      ||!['Flagship','Note'].includes(row.product)||row.product==='Note'&&row.virtual)
       throw new Error('Invalid board identity.');
     seen.add(id);
-    if(row.visible!==false)targets.push(row);
   }
-  return {...metadata,boards:targets};
+  return {...value,boards:visibleConfiguredTargets(value)};
 }
 
 export function visibleConfiguredTargets(capabilities,verified){
-  const rows=capabilities?.boards?.filter(board=>board.visible!==false&&board.entry_id!==VIRTUAL_NOTE_WORKSPACE_TARGET_ID)??[];
+  const rows=capabilities?.boards?.filter(board=>board.visible!==false&&board.available!==false&&board.entry_id!==VIRTUAL_NOTE_WORKSPACE_TARGET_ID)??[];
   if(verified&&verified.visible!==false&&verified.available!==false)rows.push(verified);
   return rows;
 }
 
-// Caller already filtered eligibility. Explicit deep links stay strict and
-// virtual Note still needs its separate visibility read before selection.
-export function fallbackTarget(targets,preferred){
-  const id=preferred===VIRTUAL_NOTE_STARTUP_ENTRY_ID?VIRTUAL_NOTE_WORKSPACE_TARGET_ID:preferred;
-  return targets.find(board=>board.entry_id===id)||targets.find(board=>!board.virtual)||targets[0];
-}
-
-export function verifiedFallbackTarget(workspace,capabilities,snapshot){
-  const targets=snapshot?.visible?workspaceTargets(workspace,snapshot):visibleConfiguredTargets(capabilities);
-  return fallbackTarget(targets,capabilities.preferred_entry_id);
+// An explicit entry must resolve exactly. Only preferences may fall back.
+export function resolveRosterTarget(targets,entry,preferred,key=row=>row.entry_id){
+  const id=entry||(preferred===VIRTUAL_NOTE_STARTUP_ENTRY_ID?VIRTUAL_NOTE_WORKSPACE_TARGET_ID:preferred);
+  const matches=id?targets.filter(row=>key(row)===id):[];
+  if(matches.length===1)return matches[0];
+  if(!entry&&!matches.length)return targets.find(board=>!board.virtual)||targets[0];
 }
 
 // The reviewed Settings rows carry current routing even after an initially hidden
 // target is shown. Never reuse a binding from a previous picker or a selected frame.
 export function applyWorkspaceTargets(workspace,value){
-  const rows=value.boards.filter(row=>row.available&&row.visible!==false&&row.entry_id!==VIRTUAL_NOTE_WORKSPACE_TARGET_ID)
+  const rows=visibleConfiguredTargets(value).filter(row=>row.available)
     .map(row=>Object.fromEntries(['entry_id','name','product','virtual','appearance','area_id','special_bit','shared_board','publication_mode']
       .filter(key=>Object.hasOwn(row,key)).map(key=>[key,row[key]])));
   // Retiring a hidden selection releases its frame. Retain only reviewed
@@ -63,7 +57,7 @@ export function reconcileEditorTarget(workspace,previous,settings){
   if(settings||capabilities.boards.length||capabilities.setup_status==='ready'||capabilities.has_hidden_boards)
     reconcileEditorDrafts(workspace,targets);
   const retained=selection?.bound??visibleConfiguredTargets(previous).find(row=>row.entry_id===workspace.entryId);
-  const current=targets.find(row=>row.entry_id===workspace.entryId);
+  const current=workspace.entryId&&resolveRosterTarget(targets,workspace.entryId);
   if(workspace.entryId&&(!current||retained&&draftBinding(retained)!==draftBinding(current))){
     workspace.retireSelectedBoard();
     workspace.update();
@@ -91,13 +85,13 @@ export function virtualNoteTarget(workspace,verifiedFallback,{current}={}){
   return target?.available===false||target?.visible===false?null:target??(verifiedFallback?noteBoardIdentity(verifiedFallback):null);
 }
 
-export function workspaceTargets(workspace,current){
-  return visibleConfiguredTargets(workspace.capabilities,virtualNoteTarget(workspace,null,{current}));
+export function workspaceTargets(workspace,current,capabilities=workspace.capabilities){
+  return visibleConfiguredTargets(capabilities,virtualNoteTarget(workspace,null,{current}));
 }
 
-export function workspaceTarget(workspace,entry,product){
-  const matches=workspaceTargets(workspace).filter(row=>row.entry_id===entry);
-  return matches.length===1&&(!product||(matches[0].product??'Flagship')===product)?matches[0]:null;
+export function workspaceTarget(workspace,entry,product,current){
+  const board=entry&&resolveRosterTarget(workspaceTargets(workspace,current),entry);
+  return board&&(!product||(board.product??'Flagship')===product)?board:null;
 }
 
 // A retained adapter can outlive a selection. Only the selected entry in the

@@ -488,10 +488,8 @@ async def async_client(hass, connection, message, *, bind):
         recoverable_read = (
             failure_phase == "dispatch"
             and isinstance(failure, LibraryError)
-            and (
-                (op in ("items", "categories") and failure.code == "stale_page")
-                or (op == "get" and failure.code == "stale_revision")
-            )
+            and op == "get"
+            and failure.code == "stale_revision"
         )
         if recoverable_read and holder is not None:
             try:

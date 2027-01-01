@@ -3,7 +3,13 @@
 from copy import deepcopy
 
 from .history import identity
-from .scheduling import ScheduleError, demand_reservation, reservation_transition
+from .publication_content import encode
+from .scheduling import (
+    ScheduleError,
+    definition_content,
+    demand_reservation,
+    reservation_transition,
+)
 
 
 def edit_occurrences(
@@ -12,7 +18,6 @@ def edit_occurrences(
     now,
     timezone,
     *,
-    fields=None,
     adjacent=(),
     visible=None,
     decorate=None,
@@ -75,6 +80,16 @@ def edit_occurrences(
             )
         )
     elif action in ("create", "edit", "retime"):
+        fields = command.get("definition")
+        if action == "retime":
+            message = row["message"]
+            fields = command["timing"] | dict(
+                message=message if parent_revision is None else message["frame"],
+                options=row["options"],
+            )
+        content = definition_content(fields, note_board=parent_revision is not None)
+        if parent_revision is not None:
+            fields = fields | {"message": encode(content)}
         if row is not None and any(
             fields.get(key, row[key]) != row[key] for key in ("message", "options")
         ):

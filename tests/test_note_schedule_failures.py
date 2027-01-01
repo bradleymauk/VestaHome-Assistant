@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from custom_components.vestahome.domain.scheduling import ScheduleError
 from custom_components.vestahome.note_playground import NotePlayground
-from tests.schedule_due_fixture import review_due
+from tests.schedule_due_fixture import review_due, target_change
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 from tests.test_note_playground import FileStore, frame_with, publish_frame
 from tests.test_scheduling import synthetic_clock
@@ -51,7 +51,8 @@ class NoteScheduleFailureTests(unittest.IsolatedAsyncioTestCase):
     async def create(self, store, *, repeat="daily"):
         note = NotePlayground(store)
         await publish_frame(note, 0, frame_with("A"))
-        await note.change_schedule(
+        await target_change(
+            note,
             (await note.schedules())["revision"],
             "create",
             BEFORE,
@@ -112,7 +113,8 @@ class NoteScheduleFailureTests(unittest.IsolatedAsyncioTestCase):
         page = await note.schedules()
         missed = page["entries"][0]
         self.assertTrue(missed["can_edit"])
-        await note.change_schedule(
+        await target_change(
+            note,
             page["revision"],
             "edit",
             now,
@@ -175,7 +177,8 @@ class NoteScheduleFailureTests(unittest.IsolatedAsyncioTestCase):
         owner = NotePlayground(FileStore(path))
         with patch("custom_components.vestahome.domain.scheduling.ZoneInfo", return_value=timezone):
             with self.assertRaisesRegex(ScheduleError, "note_schedule_future_required"):
-                await owner.change_schedule(
+                await target_change(
+                    owner,
                     0,
                     "create",
                     first,
@@ -184,7 +187,8 @@ class NoteScheduleFailureTests(unittest.IsolatedAsyncioTestCase):
                     timezone=timezone.key,
                     proposed=frame_with("Heart"),
                 )
-            created = await owner.change_schedule(
+            created = await target_change(
+                owner,
                 0,
                 "create",
                 first - timedelta(minutes=1),
@@ -221,7 +225,8 @@ class NoteScheduleFailureTests(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(overdue=overdue):
                     path = self.root / f"fold-{overdue}.json"
                     owner = NotePlayground(FileStore(path))
-                    await owner.change_schedule(
+                    await target_change(
+                        owner,
                         0,
                         "create",
                         first_fold - timedelta(days=2),
@@ -271,7 +276,8 @@ class NoteScheduleFailureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await reopened.schedules(), settled)
         self.assertFalse(missed[0]["can_edit"])
         with self.assertRaisesRegex(ScheduleError, "invalid_schedule_edit"):
-            await reopened.change_schedule(
+            await target_change(
+                reopened,
                 settled["revision"],
                 "edit",
                 now,
@@ -282,10 +288,11 @@ class NoteScheduleFailureTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(await reopened.schedules(), settled)
         with self.assertRaisesRegex(ScheduleError, "note_schedule_not_paused"):
-            await reopened.change_schedule(
-                settled["revision"], "resume", now, row_id=missed[0]["id"]
+            await target_change(
+                reopened, settled["revision"], "resume", now, row_id=missed[0]["id"]
             )
-        added = await reopened.change_schedule(
+        added = await target_change(
+            reopened,
             (await reopened.schedules())["revision"],
             "create",
             now,
@@ -306,7 +313,8 @@ class NoteScheduleFailureTests(unittest.IsolatedAsyncioTestCase):
                 due = DUE + timedelta(days=1)
 
                 async def add(repeat, local, value, owner=store):
-                    return await owner.change_schedule(
+                    return await target_change(
+                        owner,
                         (await owner.schedules())["revision"],
                         "create",
                         BEFORE,
@@ -325,7 +333,7 @@ class NoteScheduleFailureTests(unittest.IsolatedAsyncioTestCase):
                 unrelated = next(
                     row["id"] for row in updated["entries"] if row["id"] not in (daily, other)
                 )
-                await store.change_schedule(updated["revision"], "delete", BEFORE, row_id=unrelated)
+                await target_change(store, updated["revision"], "delete", BEFORE, row_id=unrelated)
 
                 reopened = NotePlayground(FileStore(path))
                 await review_due(reopened, due, started=due)
@@ -349,7 +357,8 @@ class NoteScheduleFailureTests(unittest.IsolatedAsyncioTestCase):
     async def test_admission_rejects_same_instant_in_different_zones(self):
         owner = NotePlayground(FileStore(self.root / "zone-conflict.json"))
         now = datetime(2026, 6, 1, 12, tzinfo=UTC)
-        created = await owner.change_schedule(
+        created = await target_change(
+            owner,
             0,
             "create",
             now,
@@ -363,7 +372,8 @@ class NoteScheduleFailureTests(unittest.IsolatedAsyncioTestCase):
             patch("custom_components.vestahome.domain.scheduling.ZoneInfo", return_value=timezone),
             self.assertRaisesRegex(ScheduleError, "note_schedule_conflict"),
         ):
-            await owner.change_schedule(
+            await target_change(
+                owner,
                 created["revision"],
                 "create",
                 now,
@@ -391,7 +401,7 @@ class NoteScheduleFailureTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ScheduleError, "stale_schedules"):
             await reopened.schedule_preview(reviewed["revision"], row["id"])
         with self.assertRaisesRegex(ScheduleError, "stale_schedules"):
-            await reopened.change_schedule(reviewed["revision"], "delete", DUE, row_id=row["id"])
+            await target_change(reopened, reviewed["revision"], "delete", DUE, row_id=row["id"])
         current = await reopened.schedules()
         self.assertNotEqual(current["entries"][0]["local"], row["local"])
         preview = await reopened.schedule_preview(current["revision"], row["id"])

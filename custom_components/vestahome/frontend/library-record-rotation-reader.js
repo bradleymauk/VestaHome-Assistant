@@ -1,6 +1,5 @@
 import {readPresentedRotations,rotationTicks,rotationCategoryOptions,rotationDisplayCategories} from './rotation-metadata.js';
-import {validateRotation} from './rotation-definition.js';
-import {readRotationPreviewPage,readVisibleRotationPreviews} from './rotation-preview-reader.js';
+import {readRotationPreviewPage,readVisibleRotationPreviews,validateRotationPreview} from './rotation-preview-reader.js';
 import {libraryError} from './library-client.js';
 
 export const LIBRARY_RECORD_INITIAL_PREVIEW_COUNT=20;
@@ -61,6 +60,6 @@ export async function readLibraryRecordRotationPayloads(client,scope,entries,val
 }
 function validatePreview(value,row,values,trashed,product){
   libraryRecordRotationMetadata(value,trashed);
-  if(value.id!==row.id||value.revision!==row.revision||value.category_id!==row.category_id||value.can_edit!==row.can_edit||['can_restore','can_purge'].some(key=>value[key]!==row[key]))throw libraryError('stale_revision');
-  validateRotation(value.definition,values,product);
+  if(['can_restore','can_purge'].some(key=>value[key]!==row[key]))throw libraryError('stale_revision');
+  validateRotationPreview(value,row,values,product,()=>libraryError('stale_revision'),trashed);
 }

@@ -529,7 +529,7 @@ export class RotationEditor{
       rotationControl(this,'[data-rotation-name]').closest('label').hidden=direct;
       rotationControl(this,'[data-rotation-category]').closest('label').hidden=direct;
     }
-    rotationControl(this,'[data-rotation-delete]').disabled=blocked||refreshing||!this.saved||!!this.showDeleted;
+    rotationControl(this,'[data-rotation-delete]').disabled=blocked||refreshing||!this.saved;
     const localBlocked=this.localDraftBlocked;
     for(const control of this.host.querySelectorAll('[data-move-occurrence-left],[data-move-occurrence-right],[data-remove-rotation-occurrence]'))control.disabled=localBlocked||!this.selected;
     this.transition?.setDisabled(!this.active||localBlocked||!this.selected);
@@ -651,8 +651,8 @@ export class RotationEditor{
     return adoptEditorRotationReceipt(this,result,{target,destination},check);
   }
   async load(){
-    if(this.showDeleted||this.owner.working||this.owner.client.unresolved)return;
-    const row=this.navigation.items?.find(row=>row.id===this.savedSelect.value);if(!row?.can_edit)return;
+    if(!this.active||this.owner.working||this.owner.client.unresolved)return;
+    const row=this.navigation.items?.find(row=>row.id===this.savedSelect.value);if(!row?.can_edit||row.trashed)return;
     // Capture metadata before awaiting review. A later selection cannot redirect
     // this Edit, and a changed/deleted destination cannot replace the draft.
     const target={id:row.id,revision:row.revision};
@@ -696,7 +696,7 @@ export class RotationEditor{
   useSaved(read,current){return new RotationHistoryTransfer(this).load(read,current,{preserveSavedIdentity:true});}
   async delete(){
     const target=this.saved;
-    if(!target||this.showDeleted)return;
+    if(!target||!this.active)return;
     const {collection,generation,policyRevision}=this.navigation;
     await this.run(async check=>{
       const current=()=>{check();if(this.saved!==target)throw libraryError('stale_revision');};

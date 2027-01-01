@@ -156,7 +156,10 @@ async def websocket_schedules(hass, connection, msg):
                     hass.data.get(DATA_KEY) is not owner
                     or owner.scheduler is not scheduler
                     or scheduler.closed
-                    or (journal is not None and (note is None or owner.note_playground is not note))
+                    or (
+                        (journal is not None or payload.installation)
+                        and (note is None or owner.note_playground is not note)
+                    )
                 ):
                     raise ScheduleError("schedules_unavailable")
                 computer_check()
@@ -332,6 +335,7 @@ async def websocket_schedules(hass, connection, msg):
                         fence.retire()
                     if request["op"] == "quiet":
                         scheduler.invalidate()
+                    result = await payload.installation_result(result, note)
             admission()
         except (LibraryError, LibraryStorageError) as error:
             failure = error.code

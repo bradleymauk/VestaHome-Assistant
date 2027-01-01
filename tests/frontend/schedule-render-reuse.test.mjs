@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withRecordDom} from './record-test-dom.mjs';
 import {scheduleRenderFixture} from './schedule-render-fixture.mjs';
-import {captureScheduleScope,combineSchedules,ScheduleClient} from '../../custom_components/vestahome/frontend/schedule-panel.js';
+import {captureScheduleScope,scheduleProjection,ScheduleClient} from '../../custom_components/vestahome/frontend/schedule-panel.js';
 import {noteBoardIdentity,VIRTUAL_NOTE_PLAYBACK_TARGET_ID,VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from '../../custom_components/vestahome/frontend/note-board-settings.js';
 
 const fixture=action=>withRecordDom(async document=>{
@@ -299,7 +299,7 @@ for(const changed of ['unrelated','content','timing','no-proof'])test('Virtual N
     const request=JSON.parse(wire.payload);
     const reply={target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision,visible:true,entries:revision===3?[note]:[note,other]};
     if(request.op==='get')return {payload:JSON.stringify({...reply,row_id:id,frame})};
-    if(request.op==='list'&&request.product!=='Note')return {payload:JSON.stringify({state:'uninitialized'})};
+    if(request.installation)return {payload:JSON.stringify({installation:{state:'uninitialized'},target:reply})};
     if(request.op==='edit'){
       submitted.push(request);assert.equal(request.generation,'4');
       const entries=reply.entries.map(entry=>entry.id===request.id
@@ -670,7 +670,7 @@ for(const product of ['Note','Flagship'])test(product+' Manage combines all auth
     generation:1,store_id:'note-target',entries:[board],targets:[{id:'note-target',name:'Note'}]};
   f.panel.workspace.notePlayground={available:true};
   f.panel.scheduleScope=captureScheduleScope(product==='Note'?noteBoardIdentity():{entry_id:'flagship',product});
-  f.panel.client.list=async({includeVirtual})=>{assert.equal(includeVirtual,true);return combineSchedules(boardScope,{...shared,entries:shared.entries.filter(row=>!f.writes.some(change=>change.id===row.id))});};
+  f.panel.client.list=async({includeVirtual})=>{assert.equal(includeVirtual,true);return scheduleProjection({...shared,entries:shared.entries.filter(row=>!f.writes.some(change=>change.id===row.id))},boardScope);};
   await f.panel.refresh();
   assert.deepEqual(f.panel.page.entries,[rotation,board,timing,other]);
   assert.equal(f.host.children.length,4);
@@ -697,10 +697,10 @@ for(const product of ['Flagship','Note'])test(product+' Manage keeps its initial
     if(wire.action==='status')return {shared_execution:false};
     const request=JSON.parse(wire.payload);
     assert.equal(request.op,'list');
-    const result=request.product==='Note'
-      ?{revision:4,entries:[],visible:true,target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID}
-      :{state:'ready',store_id:store,generation:String(++reads),entries:[],
-        quiet:{enabled:false,periods:Array.from({length:7},()=>({enabled:false,start:'22:00',end:'07:00'}))}};
+    assert.deepEqual(request,{op:'list',installation:true});
+    const result={target:{revision:4,entries:[],visible:true,target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID},
+      installation:{state:'ready',store_id:store,generation:String(++reads),entries:[],
+        quiet:{enabled:false,periods:Array.from({length:7},()=>({enabled:false,start:'22:00',end:'07:00'}))}}};
     return {payload:JSON.stringify(result)};
   };
   panel.client=new ScheduleClient(()=>hass,new Set(['Blank']));
@@ -727,10 +727,10 @@ for(const product of ['Flagship','Note'])test(product+' restarted mixed Schedule
     const request=JSON.parse(wire.payload),board=request.product==='Note';
     calls.push([request.op,board?request.operation:request.request?.request_id]);
     assert.ok(['list','original'].includes(request.op),'Recovery cannot resend');
-    const result=board?{revision:4,receipt:null,entries:[],visible:true,target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID}
-      :{state:'ready',store_id:store,generation:'7',operation_id:localId,original_outcome:'committed',entries:[],
+    const target={revision:4,receipt:null,entries:[],visible:true,target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID};
+    const installation={state:'ready',store_id:store,generation:'7',operation_id:localId,original_outcome:'committed',entries:[],
         quiet:{enabled:false,periods:Array.from({length:7},()=>({enabled:false,start:'22:00',end:'07:00'}))}};
-    return {payload:JSON.stringify(result)};
+    return {payload:JSON.stringify(request.installation?{installation,target}:board?target:installation)};
   };
   const first=new ScheduleClient(()=>hass,new Set(['Blank']));
   first.noteOriginals.retain(first.noteOriginals.key,{request_id:boardId,revision:4});

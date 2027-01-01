@@ -16,7 +16,7 @@ export const BOARD_TEXT=Object.freeze({
   add:'add board',name:'Name',area:'Home Assistant Room',noArea:'No room',
   roomsChanged:'Home Assistant rooms changed. Cancel edits and refresh before saving.',
   noDevice:'Room assignment is unavailable until this board has a Home Assistant device.',
-  reconcileRoomHelp:'The incoming location does not identify one Home Assistant room. Choose a room before continuing.',reconcileRoomEmpty:'Create a room in Home Assistant, then restart this import.',incomingLocation:'Incoming location',useRoom:'use room',cancelImport:'cancel import',
+  importRoomMismatch:name=>`The imported location${name?` (${name})`:''} does not match a Home Assistant room. Select a room or No room to continue.`,
   polling:'Enable monitoring',
   test:'test connection',connection:'Connection settings',remove:'Delete board',
   removeTitle:'Delete this Vestaboard?',deleteBoard:'delete board',removeHelp:'This removes its Home Assistant connection, entities and schedules. Saved boards and History are retained.',

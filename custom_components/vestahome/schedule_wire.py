@@ -30,10 +30,34 @@ class NativeSchedulePayload:
     def target_journal(self):
         return target_journal_for(self.value)
 
+    @property
+    def installation(self):
+        return self.value.get("installation") is True and self.value == {
+            "op": "list",
+            "installation": True,
+        }
+
     @cached_property
     def schedule(self):
         # Other operations on this socket have their own closed request shapes.
+        if self.installation:
+            return {"op": "list"}
         return validate_request(self.value, native_original=True, allow_batch=True)
+
+    async def installation_result(self, result, target):
+        if not self.installation:
+            return result
+        return encode(installation_page(json.loads(result), await target.schedules()))
+
+
+def installation_page(executor, target):
+    """Only combine admitted metadata. Preserve independent revision and action witnesses."""
+    if target is None:
+        return executor
+    ids = {row["id"] for row in target["entries"]}
+    if any(row["id"] in ids for row in executor.get("entries", ())):
+        raise ScheduleError("stale_schedules")
+    return dict(installation=executor, target=target)
 
 
 def native_request(payload):

@@ -7,6 +7,14 @@ import {LibraryRecordRotations} from '../../custom_components/vestahome/frontend
 import {libraryRecordRotationPolicy,rotationRecordScope} from '../../custom_components/vestahome/frontend/library-record-rotation-reader.js';
 
 export const deletedId=n=>n.toString(16).padStart(8,'0')+'-1111-4111-8111-111111111111';
+export async function holdRotationPreview(client,state){
+  const entered=Promise.withResolvers(),held=Promise.withResolvers();
+  state.hook=async request=>{if(request.op==='rotation_get_batch'){entered.resolve();await held.promise;}};
+  const drained=client.readRequest({version:2,op:'rotation_get_batch',presentation:true,collection:state.collection,
+    generation:String(state.generation),identities:state.entries.slice(0,2).map(row=>row.id)},()=>{});
+  await entered.promise;
+  return {drained,release:held.resolve};
+}
 export const deletedFlush=async()=>{for(let i=0;i<160;i++)await Promise.resolve();};
 const node=(tag,key)=>{const value=recordNode(tag);if(key)value.dataset[key]='';return value;};
 
@@ -154,6 +162,10 @@ export async function deletedFixture(document,count=40,product=null,{admin}={}){
     }
     return {payload:JSON.stringify({version:2,result})};
   }});await client.status();client.confirmOwnedChange=async()=>false;
+  return {...deletedPanel(document,client),state,root,folder,empty,collection};
+}
+
+export function deletedPanel(document,client){
   const library=recordNode('dialog');library.open=true;const sidebar=node('aside','librarySidebar'),home=recordNode(),boardRail=node('nav','categoryRail'),anchor=node('button','addCategory'),content=node('section','libraryContent'),footer=node('footer','libraryFooterActions');home.append(boardRail,anchor);sidebar.append(home);library.append(sidebar,content,footer,node('p','error'),node('p','status'),node('div','items'));
   const owner=Object.assign(Object.create(LibraryPanel.prototype),{library,client,view:'deleted',epoch:1,librarySession:1,working:false,workspace:{isConnected:true,ownerDocument:document,shadowRoot:recordNode(),values:new Set(['Blank'])},rotation:{boardsNav:home},refreshes:0,invalidations:0,editorDraft:{name:'Keep me',pixels:['White']},
     cancelLibraryHover(){},closeLibraryContext(){},clearDrag(){},markNameError(){},board(host,value){host.dataset.rendered='';host.logical=value;},clearSelection(){this.boardSelectionCleared=true;},
@@ -161,5 +173,5 @@ export async function deletedFixture(document,count=40,product=null,{admin}={}){
   });
   const view=owner.recordRotations=new LibraryRecordRotations(owner),q=selector=>library.querySelector(selector);
   const initialize=async()=>{await owner.run(library,async check=>{view.begin();const policy=await client.ownedPolicy();check();const stage=await view.prepare(policy,check);await libraryRecordRotationPolicy(client,rotationRecordScope(policy),check);view.commit(stage,check);});};
-  return {owner,view,state,client,root,folder,empty,collection,initialize,q,boardRail,home,anchor};
+  return {owner,view,client,initialize,q,boardRail,home,anchor};
 }

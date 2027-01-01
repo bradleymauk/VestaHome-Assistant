@@ -103,7 +103,7 @@ def websocket_capabilities(hass, connection, msg):
             if (appearance := profiles.get(entry.entry_id, setup_appearance(entry))) is not None
         }
     loaded = set()
-    boards, note_boards = [], []
+    boards = []
     for entry in entries:
         entry_id = entry.entry_id
         target = _loaded_board(hass, entry_id)
@@ -113,14 +113,10 @@ def websocket_capabilities(hass, connection, msg):
         loaded.add(entry_id)
         if not board_visible(hass, entry_id):
             continue
-        row = {"entry_id": entry_id, "name": board_display_name(hass, entry)}
+        row = {"entry_id": entry_id, "name": board_display_name(hass, entry), "product": product}
         row.update(route(entry_id, entry.data.get(CONF_PLAYGROUND) is True))
         if product == "Note":
-            row.update(
-                product="Note",
-                appearance=profiles.get(entry_id, "Black"),
-            )
-            note_boards.append(row)
+            row["appearance"] = profiles.get(entry_id, "Black")
         elif product == "Flagship":
             if entry_id in profiles:
                 row["appearance"] = profiles[entry_id]
@@ -128,7 +124,9 @@ def websocket_capabilities(hass, connection, msg):
                 row["virtual"] = True
             if getattr(entry, "options", {}).get("special_bit") == "Degree":
                 row["special_bit"] = "Degree"
-            boards.append(row)
+        else:
+            continue
+        boards.append(row)
     connection.send_result(
         msg["id"],
         {
@@ -143,7 +141,6 @@ def websocket_capabilities(hass, connection, msg):
                 else {}
             ),
             "boards": boards,
-            "note_boards": note_boards,
             **({"shared_execution": True} if admitted and shared_execution_required(owner) else {}),
             **(
                 {

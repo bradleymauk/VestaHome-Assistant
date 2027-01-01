@@ -55,6 +55,20 @@ test('The Library original-review control keeps one handler across product switc
   assert.deepEqual(calls,[flagship,note,note,flagship,note,flagship]);
 });
 
+for(const reviewing of [false,true])test('Shared category '+(reviewing?'review':'outcome')+' keeps its receipt owner after the pending flag clears',async()=>{
+  const panel=Object.create(LibraryPanel.prototype),calls=[];
+  const note={actor:'user',originalCollection:'collection',unresolved:false};
+  const catalog={...note,unresolved:true,pending:{reviewScope:'boardCategories',reserved:{nonce:'category'},
+    descriptor:{command:'rename_category'}}};
+  const lookup=async()=>{catalog.unresolved=false;return {status:'committed',references:[]};};
+  catalog.reconcile=lookup;catalog.ownedWriter={reviewAndRecoverOriginal:lookup};
+  Object.assign(panel,{library:{open:true},client:note,catalogClient:catalog,view:'deleted',
+    run:(_dialog,work)=>work(()=>{}),refreshCategory:async()=>calls.push('categories')});
+  await panel.reconcileDialog(panel.library,reviewing?()=>assert.fail('Already committed'):null);
+  assert.deepEqual(calls,['categories']);
+  assert.equal(panel.handled,'category');
+});
+
 test('One Library session renders both products and retires pending reads before reopening',()=>withRecordDom(async()=>{
   const library=recordNode('dialog'),trigger=recordNode('button'),nodes=new Map(),calls=[];
   library.querySelector=selector=>{
@@ -254,7 +268,7 @@ test('Paginated board moves reload the current page and fall back if the new pag
     assert.equal(category.value,'from');
     assert.equal(value.railFocus,'from');
     if(!['wrong-anchor','superseded-page'].includes(mode)){
-      assert.deepEqual(events[0],{limit:32,cursor:addedPage?{...anchor,generation:'5'}:null,category_id:'from',trashed:false,
+      assert.deepEqual(events[0],{users_only:false,limit:32,cursor:addedPage?{...anchor,generation:'5'}:null,category_id:'from',trashed:false,
         ...(addedPage?{backwards:true}:{})});
     }
     if(mode==='verified'||mode==='bundled'||mode==='first'){

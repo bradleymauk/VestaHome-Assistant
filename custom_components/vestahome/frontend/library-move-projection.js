@@ -184,9 +184,9 @@ const pageCursorKeys=['itemCursor','itemPrevious','itemNext','itemPageAnchor'];
 
 // Normalize the wire defaults once. Every connected cursor identifies a
 // product, even when the request omits it.
-export function boardPageQuery({product,catalog},{include_originals,users_only,recent,category_id,trashed}){
+export function boardPageQuery({product,catalog},{users_only,recent,category_id,trashed}){
   const note=product==='Note';
-  const usersOnly=note?!include_originals:users_only===true;
+  const usersOnly=users_only??note;
   const prefix=usersOnly?'catalog-user-':'catalog-';
   return {note,usersOnly,catalog:note?!usersOnly:catalog,cursor(items){
     const kind=items?(recent?'items-recent':'items'):'categories';

@@ -278,6 +278,7 @@ class AssistantPlaygroundTests(unittest.TestCase):
             [(row["entry_id"], row["name"]) for row in replies[0]["boards"]],
             [(virtual.entry_id, "Playground Assistant"), (physical.entry_id, "Kitchen")],
         )
+        self.assertEqual([row["product"] for row in replies[0]["boards"]], ["Flagship", "Flagship"])
         self.assertTrue(replies[0]["boards"][0]["virtual"])
         self.assertNotIn("room_setup_required", replies[0]["boards"][0])
         self.assertNotIn("shared_board", replies[0]["boards"][0])
@@ -291,7 +292,7 @@ class AssistantPlaygroundTests(unittest.TestCase):
         namespace["_loaded_board"] = lambda _hass, _native: None
         namespace["websocket_capabilities"](hass, connection, {"id": 2})
         self.assertEqual(replies[-1]["setup_status"], "setup_retry")
-        self.assertEqual(replies[-1]["note_boards"], [])
+        self.assertEqual(replies[-1]["boards"], [])
 
         namespace["_loaded_board"] = lambda _hass, _native: (
             physical,
@@ -299,5 +300,5 @@ class AssistantPlaygroundTests(unittest.TestCase):
         )
         namespace["websocket_capabilities"](hass, connection, {"id": 3})
         self.assertEqual(replies[-1]["setup_status"], "ready")
-        self.assertEqual(replies[-1]["boards"], [])
-        self.assertEqual(replies[-1]["note_boards"][0]["entry_id"], physical.entry_id)
+        self.assertEqual(replies[-1]["boards"][0]["product"], "Note")
+        self.assertEqual(replies[-1]["boards"][0]["entry_id"], physical.entry_id)

@@ -82,7 +82,8 @@ export class BoardPublication{
     return receipt;
   }
 
-  async recover(original,{current,observe,confirmMissing,notify}){
+  async recover(source,original,{current,observe,confirmMissing}){
+    const notify=(notice,error)=>source.setNotice(notice,error);
     const owner=this.capture(),hass=this.workspace._hass;
     const key=this.checkpoint(hass.user.id);
     const valid=()=>current()&&owner.current()&&readOriginalCheckpoint(key,1024)?.operation===original.operation;

@@ -873,22 +873,11 @@ class ScheduleStore:
                     "connected" not in value or authorize is None
                 ):
                     raise ScheduleError("connected_policy_required")
-                fields = None
-                if op in ("create", "edit"):
-                    fields = definition(request["definition"])
-                elif op == "retime":
-                    row = next((r for r in value["entries"] if r["id"] == request["id"]), None)
-                    if row is None:
-                        raise ScheduleError("stale_schedules")
-                    fields = definition(
-                        request["timing"] | {k: row[k] for k in ("message", "options")}
-                    )
                 value["entries"], _ = edit_occurrences(
                     value["entries"],
                     request,
                     now,
                     timezone,
-                    fields=fields,
                     adjacent=value.get("note_entries", ()),
                     visible=is_visible,
                     decorate=decorate,
